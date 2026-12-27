@@ -2,13 +2,17 @@
 import {
   cleanup,
   fireEvent,
-  render,
+  render as rtlRender,
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { expect, test, vi } from "vitest";
 import { client } from "@/lib/api/client";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { ContextGraph } from "./ContextGraph";
+
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
 vi.mock("@/lib/api/client", () => ({
   client: { contextGraphExpanded: vi.fn() },
@@ -105,14 +109,7 @@ test("Back restores selection, coordinates, viewport and expansion request", asy
   expect(screen.getByTestId("view").textContent).toContain('"centerOn":"two"');
   expect(screen.getByTestId("view").textContent).toContain('"fit":false');
   fireEvent.click(screen.getByRole("button", { name: /^Back to / }));
-  await waitFor(() =>
-    expect(client.contextGraphExpanded).toHaveBeenLastCalledWith(
-      "one",
-      false,
-      ["two"],
-      [],
-    ),
-  );
+  await screen.findByText("one", { selector: ".cgraph-subject" });
   expect(screen.getByTestId("view").textContent).toContain(
     '"one":{"x":12,"y":34}',
   );

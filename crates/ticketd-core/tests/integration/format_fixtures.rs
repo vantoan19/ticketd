@@ -5,7 +5,10 @@
 //! show. `scripts/regenerate-format-fixtures` makes them through each commit's own
 //! CLI: v55 (#214), v65 (#284), v72 (#375) and v89 (#568).
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::Connection;
 use ticketd_core::{BackupCheck, FORMAT_VERSION, Workspace};
@@ -17,7 +20,7 @@ fn fixture(version: i64) -> PathBuf {
 }
 
 /// A copy in a fresh folder, so no test touches the checked-in file.
-#[allow(clippy::unwrap_used)] // Setup that fails fails the test.
+#[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
 fn copy_of(version: i64, dir: &Path) -> PathBuf {
     let copy = dir.join(format!("backup-v{version}.sqlite3"));
     std::fs::copy(fixture(version), &copy).unwrap();
@@ -375,7 +378,11 @@ fn migrating_from_format_122_initializes_project_instructions_defaults() {
     drop(connection);
 
     let workspace = Workspace::open(&path).unwrap();
-    assert_eq!(FORMAT_VERSION, 134);
+    let migrated: i64 = Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(migrated, FORMAT_VERSION);
     let instructions = workspace.instructions().unwrap();
     assert_eq!(instructions.active_guide_id.as_deref(), Some("guide-1"));
     assert_eq!(instructions.topics.len(), 1);
@@ -406,4 +413,400 @@ fn migrating_from_format_122_initializes_project_instructions_defaults() {
         .unwrap();
     assert_eq!(exported_topic["project_id"], serde_json::Value::Null);
     assert_eq!(exported_topic["instruction_mode"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_format_134_backup_restores_into_the_named_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let backup = dir.path().join("format-134.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&backup, 134).unwrap();
+    Connection::open(&backup)
+        .unwrap()
+        .execute(
+            "INSERT INTO tickets (id, reference, title, status) VALUES ('old-ticket', 'T-QZ92', 'Saved before named migrations', 'Todo')",
+            [],
+        )
+        .unwrap();
+
+    let path = dir.path().join("restored.sqlite3");
+    Workspace::restore(&path, &backup).unwrap();
+    let workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.show_ticket("T-QZ92").unwrap().title,
+        "Saved before named migrations"
+    );
+    assert!(matches!(
+        workspace.inspect_backup(&backup).unwrap().check,
+        BackupCheck::Valid {
+            format_version: 134,
+            ..
+        }
+    ));
+    drop(workspace);
+
+    let connection = Connection::open(path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, FORMAT_VERSION);
+    let hold_order_applied: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(hold_order_applied);
+}
+
+#[test]
+fn an_unknown_named_migration_blocks_open_and_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("future.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, FORMAT_VERSION).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO workspace_migrations VALUES ('future.change')",
+            [],
+        )
+        .unwrap();
+
+    assert!(matches!(
+        Workspace::open(&path),
+        Err(ticketd_core::Error::UnknownWorkspaceMigration(id)) if id == "future.change"
+    ));
+    let destination = dir.path().join("destination.sqlite3");
+    let workspace = Workspace::open(&destination).unwrap();
+    assert!(matches!(
+        workspace.inspect_backup(&path).unwrap().check,
+        BackupCheck::NewerFormat { backup_version, supported_version }
+            if backup_version == supported_version && i64::from(backup_version) == FORMAT_VERSION
+    ));
+    drop(workspace);
+    let original = fs::read(&destination).unwrap();
+    assert!(Workspace::restore(&destination, &path).is_err());
+    assert_eq!(fs::read(&destination).unwrap(), original);
+    assert!(matches!(
+        Workspace::restore(&path, &destination),
+        Err(ticketd_core::Error::UnknownWorkspaceMigration(_))
+    ));
+}
+
+#[test]
+fn restore_can_replace_a_workspace_with_a_damaged_migration_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.sqlite3");
+    let replacement = dir.path().join("good.sqlite3");
+    for database in [&path, &replacement] {
+        ticketd_core::create_workspace_at_format_version(database, FORMAT_VERSION).unwrap();
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute("DROP TABLE workspace_migrations", [])
+        .unwrap();
+
+    assert!(Workspace::open(&path).is_err());
+    Workspace::restore(&path, &replacement).unwrap();
+    assert!(Workspace::open(&path).is_ok());
+}
+
+#[test]
+fn a_failed_epoch_transition_keeps_a_pre_migration_safety_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 134).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch(
+        "CREATE TABLE workspace_migrations (unexpected INTEGER);
+         INSERT INTO tickets (id, reference, title, status) VALUES ('kept-ticket', 'T-QZ93', 'Keep through failure', 'Todo');",
+    ).unwrap();
+    drop(connection);
+
+    let Err(ticketd_core::Error::Migration { backup, .. }) = Workspace::open(&path) else {
+        panic!("upgrade should fail and report its pre-migration backup");
+    };
+    let connection = Connection::open(&path).unwrap();
+    assert_eq!(
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        134
+    );
+    drop(connection);
+
+    let backup = Connection::open(&backup).unwrap();
+    let title: String = backup
+        .query_row(
+            "SELECT title FROM tickets WHERE id = 'kept-ticket'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(title, "Keep through failure");
+}
+
+/// Opens `path` and checks it ends at the current format with every column and the ledger
+/// that format adds, whichever format it started from.
+#[allow(clippy::unwrap_used)] // Integration-test helper; setup failure fails the test.
+fn assert_upgrades_to_the_current_format(path: &Path) {
+    drop(Workspace::open(path).unwrap());
+    let connection = Connection::open(path).unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, FORMAT_VERSION);
+    assert_eq!(FORMAT_VERSION, 136);
+    for (table, column) in [
+        ("chats", "codex_account"),
+        ("source_connection_status", "retry_attempt_at"),
+        ("github_repository_status", "retry_attempt_at"),
+        ("github_tracked_status", "retry_attempt_at"),
+    ] {
+        let present: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                [table, column],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(present, "{table}.{column} is missing");
+    }
+    let ledger: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM workspace_migrations WHERE id = 'source.order-rate-limit-holds'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ledger, 1);
+    let integrity: String = connection
+        .pragma_query_value(None, "integrity_check", |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+#[test]
+fn a_format_134_workspace_upgrades_to_the_current_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("format-134.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 134).unwrap();
+    assert_upgrades_to_the_current_format(&path);
+}
+
+#[test]
+fn a_format_135_workspace_from_main_upgrades_to_the_current_format() {
+    // Main's 135 added chats.codex_account and had no migration ledger.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main-135.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, 135).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    let ledger: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'workspace_migrations')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!ledger);
+    drop(connection);
+    assert_upgrades_to_the_current_format(&path);
+}
+
+#[test]
+fn a_format_135_workspace_from_an_early_build_of_this_change_upgrades_to_the_current_format() {
+    // That build numbered its epoch 135: ledger and retry columns, no chats.codex_account.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("early-135.sqlite3");
+    ticketd_core::create_workspace_at_format_version(&path, FORMAT_VERSION).unwrap();
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch("ALTER TABLE chats DROP COLUMN codex_account; PRAGMA user_version = 135;")
+        .unwrap();
+    drop(connection);
+    assert_upgrades_to_the_current_format(&path);
+}
+
+fn index_columns(connection: &Connection, index_name: &str) -> rusqlite::Result<Vec<String>> {
+    let mut statement =
+        connection.prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")?;
+    statement
+        .query_map([index_name], |row| row.get::<_, String>(0))?
+        .collect()
+}
+
+#[test]
+fn older_workspace_upgrades_once_creating_chat_tools_and_evidence_indexes_and_preserving_data() {
+    use std::cell::RefCell;
+    use ticketd_core::UpgradeState;
+
+    // Build a format-135 Workspace seeded with Chats, chat_tools, and evidence rows, then
+    // also test a pre-index format-136 Workspace (with only `source.order-rate-limit-holds`).
+    for pre_index_epoch in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pre-index.sqlite3");
+        ticketd_core::create_workspace_at_format_version(&path, 135).unwrap();
+        {
+            let mut connection = Connection::open(&path).unwrap();
+            let tx = connection.transaction().unwrap();
+            if pre_index_epoch {
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS workspace_migrations (id TEXT NOT NULL PRIMARY KEY);
+                     INSERT INTO workspace_migrations (id) VALUES ('source.order-rate-limit-holds');
+                     ALTER TABLE source_connection_status ADD COLUMN retry_attempt_at TEXT;
+                     ALTER TABLE github_repository_status ADD COLUMN retry_attempt_at TEXT;
+                     ALTER TABLE github_tracked_status ADD COLUMN retry_attempt_at TEXT;
+                     PRAGMA user_version = 136;",
+                )
+                .unwrap();
+            }
+            tx.execute(
+                "INSERT INTO tickets (id, reference, title, status) VALUES ('t-1', 'T-UP1', 'Keep evidence', 'In progress')",
+                [],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO chats (id, title, harness, execution_folder) VALUES ('c-1', 'Upgrade chat', 'claude-code', '/work/app')",
+                [],
+            )
+            .unwrap();
+            let tool_rows: i64 = if pre_index_epoch { 10_000 } else { 50 };
+            let evidence_rows: i64 = if pre_index_epoch { 1_000 } else { 20 };
+            for i in 0..tool_rows {
+                tx.execute(
+                    "INSERT INTO chat_tools (id, chat_id, position, turn_id, name, input, state, output, sub_agent_id)
+                     VALUES (?1, 'c-1', ?2, NULL, 'Bash', '{\"cmd\":\"cargo test\"}', 'completed', 'ok', ?3)",
+                    rusqlite::params![
+                        format!("tool-{i}"),
+                        i + 1,
+                        (i % 2 == 0).then_some("sa-1"),
+                    ],
+                )
+                .unwrap();
+            }
+            for i in 0..evidence_rows {
+                tx.execute(
+                    "INSERT INTO evidence (id, ticket_id, kind, name, value)
+                     VALUES (?1, 't-1', ?2, ?3, ?4)",
+                    rusqlite::params![
+                        format!("ev-{i}"),
+                        if i % 2 == 0 { "pull_request" } else { "commit" },
+                        format!("item-{i}"),
+                        if i % 2 == 0 {
+                            format!("https://github.com/vantoan19/ticketd/pull/{i}")
+                        } else {
+                            format!("deadbeef{i:04}")
+                        },
+                    ],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+            // Confirm starting state: old 2-column chat_tools_chat and no evidence_ticket_kind.
+            assert_eq!(
+                index_columns(&connection, "chat_tools_chat").unwrap(),
+                vec!["chat_id", "position"]
+            );
+            assert!(
+                index_columns(&connection, "evidence_ticket_kind")
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        // First open upgrades once and creates both indexes.
+        let first_events = RefCell::new(Vec::new());
+        let workspace = Workspace::open_observed(&path, &|state| {
+            first_events.borrow_mut().push(state);
+        })
+        .unwrap();
+        assert!(
+            first_events
+                .borrow()
+                .iter()
+                .any(|state| matches!(state, UpgradeState::Upgrading)),
+            "expected first open (pre_index_epoch={pre_index_epoch}) to run upgrade, got {:?}",
+            first_events.borrow()
+        );
+        assert!(
+            first_events
+                .borrow()
+                .iter()
+                .any(|state| matches!(state, UpgradeState::Done)),
+            "expected first open to finish upgrade"
+        );
+        let expected_tools: i64 = if pre_index_epoch { 10_000 } else { 50 };
+        let expected_evidence: i64 = if pre_index_epoch { 1_000 } else { 20 };
+        assert_eq!(
+            workspace.show_ticket("T-UP1").unwrap().title,
+            "Keep evidence"
+        );
+        assert_eq!(
+            i64::from(workspace.evidence_page("T-UP1", 50, 0).unwrap().total),
+            expected_evidence
+        );
+        drop(workspace);
+
+        let connection = Connection::open(&path).unwrap();
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, FORMAT_VERSION);
+        assert_eq!(
+            index_columns(&connection, "chat_tools_chat").unwrap(),
+            vec!["chat_id", "position", "id", "sub_agent_id", "state"]
+        );
+        assert_eq!(
+            index_columns(&connection, "evidence_ticket_kind").unwrap(),
+            vec!["ticket_id", "kind"]
+        );
+        for migration_id in [
+            "chats.cover-chat-tools-chat-index",
+            "evidence.index-ticket-kind",
+        ] {
+            let applied: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM workspace_migrations WHERE id = ?1)",
+                    [migration_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(applied, "migration {migration_id} should be recorded");
+        }
+        let tool_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM chat_tools WHERE chat_id = 'c-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tool_count, expected_tools);
+        let evidence_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM evidence WHERE ticket_id = 't-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(evidence_count, expected_evidence);
+        let integrity: String = connection
+            .pragma_query_value(None, "integrity_check", |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        drop(connection);
+
+        // Second open does NOT re-migrate.
+        let second_events = RefCell::new(Vec::new());
+        drop(
+            Workspace::open_observed(&path, &|state| {
+                second_events.borrow_mut().push(state);
+            })
+            .unwrap(),
+        );
+        assert!(
+            second_events.borrow().is_empty(),
+            "reopen should not re-migrate, got {:?}",
+            second_events.borrow()
+        );
+    }
 }

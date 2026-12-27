@@ -1,5 +1,6 @@
 import { MarkerType, type Edge } from "@xyflow/react";
 import type { ContextGraph } from "@/lib/api/client";
+import { graphMarkdownLink } from "@/lib/record-link";
 import { plainText } from "@/lib/plain-text";
 
 type GraphNode = ContextGraph["nodes"][number];
@@ -376,10 +377,10 @@ export function panToInclude(
 
 /**
  * The view that fits `bounds` (flow coordinates) into a view of `size` pixels
- * inside `padding`, zoomed within `zoom`. It is React Flow's fit, except for
- * one case: a graph larger than the view at the lowest zoom (Fit never goes
- * below 100%) is aligned to the top and left padding, so the view opens on the
- * start of the graph rather than partway down its middle.
+ * inside `padding`, zoomed within `zoom`. The zoom goes by width alone, so a
+ * tall graph keeps its cards legible. What still overflows is aligned to the
+ * top and left padding, so the view opens on the start of the graph rather than
+ * partway down its middle.
  */
 export function fitViewport(
   bounds: { x: number; y: number; width: number; height: number },
@@ -391,10 +392,7 @@ export function fitViewport(
     width: size.width - padding.left - padding.right,
     height: size.height - padding.top - padding.bottom,
   };
-  const fitted = Math.min(
-    room.width / bounds.width,
-    room.height / bounds.height,
-  );
+  const fitted = room.width / bounds.width;
   const scale = Math.min(zoom.max, Math.max(zoom.min, fitted));
   const place = (
     start: number,
@@ -411,6 +409,25 @@ export function fitViewport(
     zoom: scale,
     x: place(bounds.x, bounds.width, room.width, padding.left),
     y: place(bounds.y, bounds.height, room.height, padding.top),
+  };
+}
+
+/**
+ * What a node's Copy rows copy: a ticket's reference, and a Markdown link to
+ * the item (a Document or Plan has no reference, only the link).
+ */
+export function nodeCopies(node: GraphNode): {
+  reference: string | undefined;
+  markdownLink: string;
+} {
+  const { ref, title } = cardParts(node);
+  return {
+    reference: ref || undefined,
+    markdownLink: graphMarkdownLink(
+      node.kind,
+      node.kind === "ticket" && ref ? ref : node.id,
+      ref || title,
+    ),
   };
 }
 

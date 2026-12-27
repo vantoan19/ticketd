@@ -17,7 +17,9 @@ use super::super::{
 
 use crate as ticketd_core;
 
-#[path = "../../../tests/support/fake_source.rs"]
+// This unit suite exercises the local Connector trait, which is distinct from
+// the compiled library trait used by integration tests.
+#[path = "../../../../ticketd-test-support/src/fake_source.rs"]
 mod fake_source;
 use fake_source::{FakeSource, PublishMode, discovery_page, issue, issue_in};
 

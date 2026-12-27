@@ -4,6 +4,7 @@
 //! sends, supplies the Drive connection and words the core's values for display.
 
 use std::{
+    borrow::BorrowMut,
     sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -11,11 +12,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord, SyncValue,
-    TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
+    ArtifactView, DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord,
+    SyncValue, TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
     drive::{
-        DesktopOAuthClient, DriveError, DriveErrorKind, DriveRemote, GoogleTransport,
-        PickerSession, PlatformCredentialStore,
+        DesktopOAuthClient, DriveError, DriveRemote, GoogleTransport, PickerSession,
+        PlatformCredentialStore,
     },
     sync::{
         AttachmentAvailability, AttachmentDownload, MAX_FILE_BYTES, S3Binding, SetupOptions,
@@ -104,7 +105,7 @@ fn learn_service(workspace: &mut Workspace, s3: S3Binding) -> S3Binding {
         },
         Err(error) => {
             tracing::warn!(
-                error_kind = error.kind().code(),
+                error_kind = error.diagnostic_name(),
                 %error,
                 "could not record the S3 service of the sync binding"
             );
@@ -170,18 +171,29 @@ pub fn upkeep(workspace: &mut Workspace) -> Result<(), Error> {
 /// run itself begins the app session: downloads the last session left cut
 /// off are fetched again, and this desktop's run token is renewed.
 pub fn at_launch() {
-    let prepared = open_workspace().and_then(|mut workspace| {
+    prepare_at_launch(open_workspace, mac_computer_name);
+}
+
+fn prepare_at_launch<W: BorrowMut<Workspace>>(
+    open: impl FnOnce() -> Result<W, Error>,
+    computer: impl FnOnce() -> Option<String>,
+) {
+    let started = Instant::now();
+    let prepared = open().and_then(|mut workspace| {
         if cfg!(target_os = "macos") {
-            name_this_desktop(&mut workspace, mac_computer_name)?;
+            name_this_desktop(workspace.borrow_mut(), computer)?;
         }
         Ok(())
     });
-    if let Err(error) = prepared {
-        tracing::warn!(
-            error_kind = error.kind().code(),
+    let elapsed_ms = crate::elapsed_ms(started);
+    match prepared {
+        Ok(()) => tracing::info!(elapsed_ms, "Workspace sync launch preparation finished"),
+        Err(error) => tracing::warn!(
+            elapsed_ms,
+            error_kind = error.diagnostic_name(),
             %error,
             "could not prepare Workspace sync"
-        );
+        ),
     }
 }
 
@@ -256,6 +268,26 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     ("Icon".into(), None)
 }
 
+/// The words a discussion is attached to, without the evidence kept to find them.
+fn passage(value: Option<&SyncValue>) -> String {
+    match value {
+        Some(SyncValue::Text(raw)) => serde_json::from_str::<ticketd_core::DiscussionAnchor>(raw)
+            .map_or_else(|_| raw.clone(), |anchor| anchor.quote),
+        _ => "The whole record".into(),
+    }
+}
+
+/// The name of the File a location is in; its details stay as stored.
+fn pinned_file(value: Option<&SyncValue>) -> String {
+    let Some(SyncValue::Text(raw)) = value else {
+        return "No location".into();
+    };
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|pin| pin.get("filename")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "A File".into())
+}
+
 fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
     let Some(SyncValue::Text(value)) = value else {
         return absent.into();
@@ -291,6 +323,7 @@ fn project_guide_mode(value: Option<&SyncValue>) -> ticketd_core::ProjectWorkflo
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ConflictSummary {
     kind: SyncKind,
@@ -298,12 +331,14 @@ pub struct ConflictSummary {
     reference: Option<String>,
     title: String,
     fields: Vec<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     field_labels: std::collections::BTreeMap<String, String>,
     detected_at: String,
     read: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The Activity or Implementation evidence a conflicting field belongs to.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Section {
@@ -314,23 +349,29 @@ pub struct Section {
     name: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ConflictField {
     /// The key the choice is sent back under.
     field: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     /// Set when the field is inside a section, whose key alone names nothing.
     section: Option<Section>,
     local: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     local_image_png: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     local_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     local_changed_at: Option<String>,
     remote: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_image_png: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     remote_guide_mode: Option<ticketd_core::ProjectWorkflowGuideMode>,
     remote_changed_at: Option<String>,
@@ -339,6 +380,7 @@ pub struct ConflictField {
     detected_at: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct Conflict {
     kind: SyncKind,
@@ -419,6 +461,13 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
+                    Some(SyncPartKind::ArtifactVersion) => "artifact_version".to_owned(),
+                    Some(SyncPartKind::ArtifactChoice) => "artifact_choice".to_owned(),
+                    Some(SyncPartKind::ArtifactAcceptance) => "artifact_acceptance".to_owned(),
+                    Some(SyncPartKind::ArtifactGrouping) => "artifact_grouping".to_owned(),
+                    Some(SyncPartKind::ArtifactRelease) => "artifact_release".to_owned(),
+                    Some(SyncPartKind::Comment) => "comment".to_owned(),
+                    Some(SyncPartKind::Outcome) => "outcome".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {
@@ -482,6 +531,11 @@ fn conflict(
                             (SyncKind::WorkspaceInstructions, _, _) => {
                                 display_guide(workspace, value, "No guide")
                             }
+                            (SyncKind::Discussion, "anchor", value) => passage(value),
+                            (SyncKind::Discussion, "pinned", value) => pinned_file(value),
+                            (SyncKind::Discussion, "resolved_at", value) => {
+                                if value.is_some() { "Resolved" } else { "Open" }.into()
+                            }
                             (SyncKind::Project, "workflow_guide", _) => {
                                 let guide = display_guide(workspace, value, "Use Workspace default");
                                 if matches!(value, Some(SyncValue::Text(raw)) if raw.starts_with("trashed ")) {
@@ -532,6 +586,7 @@ fn conflict(
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Choice {
@@ -540,6 +595,7 @@ enum Choice {
     Edited,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One field's decision as the interface sends it.
 #[derive(Debug, Deserialize)]
 pub struct Resolution {
@@ -623,6 +679,7 @@ impl Source {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct VersionEntry {
     id: String,
@@ -637,6 +694,7 @@ pub struct VersionEntry {
     oldest: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct VersionField {
     field: &'static str,
@@ -644,6 +702,7 @@ pub struct VersionField {
     current: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct VersionDetail {
     fields: Vec<VersionField>,
@@ -1012,6 +1071,7 @@ fn restore(
     Ok(())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ExitReport {
     /// The first of what is left; `pending_total` counts all of it.
@@ -1019,12 +1079,12 @@ pub struct ExitReport {
     pending_total: u64,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_conflicts() -> Outcome<Vec<ConflictSummary>> {
     Ok(conflicts(&*open_workspace()?)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_conflict(
     host: tauri::State<'_, SyncHost>,
     kind: SyncKind,
@@ -1034,7 +1094,7 @@ pub fn sync_conflict(
     Ok(conflict(&*open_workspace()?, kind, &id, bound.as_ref())?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn resolve_sync_conflict(
     kind: SyncKind,
     id: String,
@@ -1044,12 +1104,12 @@ pub fn resolve_sync_conflict(
     resolve(&mut *open_workspace()?, kind, id, resolutions, &request_id)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_notices() -> Outcome<Vec<SyncNotice>> {
     Ok(open_workspace()?.sync_notices()?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_sync_read(ids: Vec<String>, read: bool) -> Outcome<()> {
     if ids.len() > 1000 || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
         return rejected("invalid Inbox entries");
@@ -1058,7 +1118,7 @@ pub fn set_sync_read(ids: Vec<String>, read: bool) -> Outcome<()> {
 }
 
 // History reads the storage when asked to, so these run off the UI thread.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn record_versions(
     host: tauri::State<'_, SyncHost>,
     kind: RecordKind,
@@ -1069,7 +1129,7 @@ pub fn record_versions(
     versions(&*open_workspace()?, bound.as_ref(), kind, &id, source)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn record_version(
     host: tauri::State<'_, SyncHost>,
     kind: RecordKind,
@@ -1088,7 +1148,7 @@ pub fn record_version(
     )
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn restore_record_version(
     host: tauri::State<'_, SyncHost>,
     kind: RecordKind,
@@ -1111,7 +1171,7 @@ pub fn restore_record_version(
 
 /// Uploads what is pending, for at most ten seconds, and says what is left.
 /// A failed upload is an answer, not a failure of the command.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_flush_on_exit(host: tauri::State<'_, SyncHost>) -> Outcome<ExitReport> {
     let (pending, pending_total) = host.scheduler.flush(host.started.elapsed(), EXIT_LIMIT)?;
     Ok(ExitReport {
@@ -1129,13 +1189,7 @@ fn failed(error: impl std::fmt::Display) -> BridgeFailure {
 /// (closed, cancelled or timed out) and an unreachable Google each have their
 /// own code. Anything else stays a plain failure.
 fn sign_in_failure(error: DriveError) -> BridgeFailure {
-    let code = match error.kind {
-        DriveErrorKind::Unconfigured => "drive_unconfigured",
-        DriveErrorKind::Cancelled => "sign_in_cancelled",
-        DriveErrorKind::Offline => "offline",
-        _ => "failed",
-    };
-    BridgeFailure::coded(code, error.message)
+    BridgeFailure::coded(error.sign_in_code(), error.message)
 }
 
 /// Google sign-in in the system browser. Returns the connection the credential
@@ -1201,6 +1255,7 @@ const STATUS_EVENT: &str = "sync-status";
 /// going offline and an expired sign-in move no change token.
 const STATUS_READ: Duration = Duration::from_secs(2);
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DesktopSyncStatus {
     #[serde(flatten)]
@@ -1254,7 +1309,7 @@ pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
         tracing::error!(%error, "could not start sending the sync status");
     }
 }
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_status(host: tauri::State<'_, SyncHost>) -> Outcome<DesktopSyncStatus> {
     read_desktop_status(&host.scheduler)
 }
@@ -1266,7 +1321,7 @@ fn woken<T>(outcome: Outcome<T>) -> Outcome<T> {
 }
 
 // Everything below that reaches Google runs off the UI thread.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_connect(app: tauri::AppHandle) -> Outcome<SyncStatus> {
     // Files and Workspace sync share one Google sign-in: one already made for Files is used
     // as it is, with no second consent.
@@ -1282,7 +1337,7 @@ pub fn sync_connect(app: tauri::AppHandle) -> Outcome<SyncStatus> {
 
 /// Signs in with another Google account for Files and Workspace sync together. The interface
 /// has said what changes before it asks; nothing changes until the sign-in has finished.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn use_another_google_account(app: tauri::AppHandle) -> Outcome<SyncStatus> {
     let (connection, account) = sign_in(&app)?;
     let mut workspace = open_workspace()?;
@@ -1292,7 +1347,7 @@ pub fn use_another_google_account(app: tauri::AppHandle) -> Outcome<SyncStatus> 
 
 /// New files go to the Uploads folder inside the folder Workspace sync uses on Google Drive,
 /// with the sign-in sync holds.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn use_sync_uploads_folder() -> Outcome<ticketd_core::AttachmentUploadDestination> {
     let mut workspace = open_workspace()?;
     let connection = workspace
@@ -1319,7 +1374,7 @@ fn follow_uploads(workspace: &mut Workspace) {
     let remote = drive(&connection);
     if let Err(error) = workspace.follow_sync_uploads(remote.as_ref()) {
         tracing::warn!(
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             %error,
             "could not move uploads into the sync folder"
         );
@@ -1336,14 +1391,14 @@ fn follow_uploads_after_replace<W: std::ops::DerefMut<Target = Workspace>>(
     match reopen() {
         Ok(mut workspace) => follow_uploads(&mut workspace),
         Err(error) => tracing::warn!(
-            error_kind = error.kind().code(),
+            error_kind = error.diagnostic_name(),
             %error,
             "could not reopen the Workspace to move uploads into the sync folder"
         ),
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_setup_options() -> Outcome<SetupOptions> {
     let workspace = open_workspace()?;
     let remote = signed_in(&workspace)?;
@@ -1351,7 +1406,7 @@ pub fn sync_setup_options() -> Outcome<SetupOptions> {
 }
 
 /// The first upload itself starts with the scheduler's next look, which this wakes.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_upload_workspace() -> Outcome<SyncStatus> {
     let mut workspace = open_workspace()?;
     let remote = signed_in(&workspace)?;
@@ -1362,7 +1417,7 @@ pub fn sync_upload_workspace() -> Outcome<SyncStatus> {
 
 /// Back to the folder this Workspace synced with before it was disconnected.
 /// The scheduler's next look runs the sync that merges both sides.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_reconnect() -> Outcome<SyncStatus> {
     let mut workspace = open_workspace()?;
     let remote = signed_in(&workspace)?;
@@ -1371,13 +1426,16 @@ pub fn sync_reconnect() -> Outcome<SyncStatus> {
     woken(Ok(status))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The status after a download, and where the replaced Workspace was kept.
 #[derive(Debug, Serialize)]
 pub struct Downloaded {
     #[serde(flatten)]
     status: SyncStatus,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     safety_backup: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     sync_warning: Option<String>,
 }
@@ -1402,7 +1460,7 @@ impl Downloaded {
 /// Replaces the Workspace file, like restoring a backup: sync is held off
 /// meanwhile, the desktop's session lets go of the file, and the handle used
 /// here is the one the core consumes.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_download_workspace(
     host: tauri::State<'_, SyncHost>,
     folder_id: String,
@@ -1425,7 +1483,7 @@ pub fn sync_download_workspace(
     woken(Ok(downloaded))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_now(host: tauri::State<'_, SyncHost>) -> Outcome<SyncStatus> {
     match host.scheduler.sync_now(host.started.elapsed())? {
         Some(status) => Ok(status),
@@ -1433,7 +1491,7 @@ pub fn sync_now(host: tauri::State<'_, SyncHost>) -> Outcome<SyncStatus> {
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_recover(
     app: tauri::AppHandle,
     host: tauri::State<'_, SyncHost>,
@@ -1455,12 +1513,12 @@ pub fn sync_recover(
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_disconnect() -> Outcome<SyncStatus> {
     woken(Ok(open_workspace()?.sync_disconnect()?))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_open_folder(app: tauri::AppHandle) -> Outcome<()> {
     let status = open_workspace()?.sync_status()?;
     let Some(folder) = status.folder else {
@@ -1488,17 +1546,18 @@ pub fn sync_open_folder(app: tauri::AppHandle) -> Outcome<()> {
         .map_err(|_| failed(format!("Could not open the folder in {place}")))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_settings() -> Outcome<SyncSettings> {
     Ok(open_workspace()?.sync_settings()?)
 }
 
 /// The computers that share this Workspace, from this computer's copy of the device registry.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn sync_devices() -> Outcome<Vec<SyncDevice>> {
     Ok(open_workspace()?.sync_devices()?)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Deserialize)]
 pub struct SettingsChange {
     desktop_name: String,
@@ -1518,12 +1577,12 @@ fn change_settings(workspace: &mut Workspace, settings: &SettingsChange) -> Outc
     )?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn set_sync_settings(settings: SettingsChange) -> Outcome<SyncSettings> {
     woken(change_settings(&mut *open_workspace()?, &settings))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn attachment_availability(ids: Vec<String>) -> Outcome<Vec<AttachmentAvailability>> {
     check_attachment_ids(&ids)?;
     Ok(open_workspace()?.attachment_availability(&ids)?)
@@ -1531,7 +1590,7 @@ pub fn attachment_availability(ids: Vec<String>) -> Outcome<Vec<AttachmentAvaila
 
 /// Fetches the file and answers when it is here; progress shows meanwhile
 /// through `attachment_availability`.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn download_attachment(host: tauri::State<'_, SyncHost>, id: String) -> Outcome<()> {
     check_attachment_ids(std::slice::from_ref(&id))?;
     let Some(bound) = host.scheduler.binding()? else {
@@ -1540,7 +1599,7 @@ pub fn download_attachment(host: tauri::State<'_, SyncHost>, id: String) -> Outc
     Ok(open_workspace()?.download_attachment(bound.remote.as_ref(), &id)?)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn download_attachment_revision(
     host: tauri::State<'_, SyncHost>,
     id: String,
@@ -1551,6 +1610,22 @@ pub fn download_attachment_revision(
         return rejected("Sync is not connected");
     };
     Ok(open_workspace()?.download_attachment_revision(bound.remote.as_ref(), &id, &revision)?)
+}
+
+/// Fetches the Files of one version that are not on this computer, then answers with the
+/// version. One that could not be had (no sync, or not in storage) stays marked missing.
+#[tauri::command]
+pub fn artifact_download(
+    host: tauri::State<'_, SyncHost>,
+    id: String,
+    version_id: String,
+) -> Outcome<ArtifactView> {
+    let bound = host.scheduler.binding()?;
+    let mut workspace = open_workspace()?;
+    if let Some(bound) = bound {
+        workspace.download_artifact(bound.remote.as_ref(), &id, Some(&version_id))?;
+    }
+    Ok(workspace.artifact_view(&id, Some(&version_id))?)
 }
 
 #[cfg(test)]
@@ -2462,6 +2537,7 @@ mod tests {
     #[test]
     fn a_failed_sign_in_keeps_the_reason_it_failed_for() {
         let code = |kind| sign_in_failure(DriveError::new(kind, "why")).code;
+        use ticketd_core::drive::DriveErrorKind;
         assert_eq!(code(DriveErrorKind::Unconfigured), "drive_unconfigured");
         assert_eq!(code(DriveErrorKind::Cancelled), "sign_in_cancelled");
         assert_eq!(code(DriveErrorKind::Offline), "offline");
@@ -2692,4 +2768,70 @@ mod tests {
         name_this_desktop(&mut desks.here, || Some("Other".into())).unwrap();
         assert_eq!(named(&desks.here), "Mina's MacBook");
     }
+
+    #[test]
+    fn launch_sync_preparation_logs_elapsed_ms_and_failure() {
+        let mut desks = desks();
+        let logs_dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(logs_dir.path(), Default::default());
+
+        logs.with_default(|| {
+            prepare_at_launch(|| Ok(&mut desks.here), || Some("Workstation".into()));
+            prepare_at_launch::<&mut Workspace>(|| Err(Error::Sync("unavailable".into())), || None);
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(logs_dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+        let ok_line = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync launch preparation finished")
+            .expect("launch prep finished");
+        assert!(ok_line["elapsed_ms"].is_u64());
+
+        let warn_line = lines
+            .iter()
+            .find(|l| l["message"] == "could not prepare Workspace sync")
+            .expect("launch prep warning");
+        assert_eq!(warn_line["level"], "WARN");
+        assert!(warn_line["elapsed_ms"].is_u64());
+        assert!(!ok_line.to_string().contains("Workstation"));
+    }
 }
+
+command_family![
+    sync_conflicts: blocking,
+    sync_conflict: blocking,
+    resolve_sync_conflict: blocking,
+    sync_notices: blocking,
+    set_sync_read: blocking,
+    record_versions: blocking,
+    record_version: blocking,
+    restore_record_version: blocking,
+    sync_flush_on_exit: blocking,
+    sync_status: blocking,
+    sync_connect: blocking,
+    use_another_google_account: blocking,
+    use_sync_uploads_folder: blocking,
+    sync_setup_options: blocking,
+    sync_upload_workspace: blocking,
+    sync_reconnect: blocking,
+    sync_download_workspace: blocking,
+    sync_now: blocking,
+    sync_recover: blocking,
+    sync_disconnect: blocking,
+    sync_open_folder: blocking,
+    sync_settings: blocking,
+    sync_devices: blocking,
+    set_sync_settings: blocking,
+    attachment_availability: blocking,
+    download_attachment: blocking,
+    download_attachment_revision: blocking,
+    artifact_download: blocking,
+];

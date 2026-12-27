@@ -149,7 +149,7 @@ impl Workspace {
     ) -> Result<MarkdownExport, Error> {
         // Use the same file-lock-before-SQLite order as backup and upload recovery.
         let _files = self.attachment_backup_lock()?;
-        let tx = self.connection.unchecked_transaction()?;
+        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
         let mut instructions = None;
         let (mut body, direct, document) = match source {
             MarkdownExportSource::Markdown { body } => (body, Vec::new(), None),

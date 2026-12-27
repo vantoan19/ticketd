@@ -1,7 +1,64 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
 pub mod harnesses;
-pub use search::{MetadataSelection, TicketMetadata, TicketMetadataPage, TicketWithUpdate};
+mod office;
+pub mod terminal_ipc;
+pub use search::{
+    MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
+};
+mod artifact_discovery;
+mod artifact_heads;
+mod artifact_library;
+mod artifact_links;
+mod artifacts;
+pub use artifact_discovery::{
+    ArtifactDiscovery, ArtifactLookup, ArtifactLookupOutcome, ArtifactMatch, ArtifactMatchKind,
+};
+pub use artifact_library::{
+    ArtifactLibraryAttempt, ArtifactLibraryEntry, ArtifactLibraryFilters, ArtifactLibraryPage,
+    ArtifactLibraryQuery, ArtifactLibraryView, ArtifactPlanLink, ArtifactProject,
+    ArtifactThumbnail, ArtifactTicketLink,
+};
+pub use artifact_links::{
+    ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactPlace, ArtifactReference,
+    ArtifactReferenceOwner, ArtifactResolution, ArtifactTarget, LinkedArtifact,
+};
+pub use artifacts::grouping::{
+    ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
+    ArtifactGroupingUndo, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
+    ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, ConfirmedGroup,
+    GroupStatus, GroupedArtifact, UndoStatus, UndoneArtifact,
+};
+pub use artifacts::older::{
+    ArtifactOlderChoice, ArtifactOlderCount, ArtifactOlderExtra, ArtifactOlderFiles,
+    ArtifactOlderGroup, ArtifactOlderStep,
+};
+pub use artifacts::{
+    ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
+    ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
+    ArtifactAttemptTarget, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
+    DesignScreen, DesignState, NewArtifactAttempt,
+};
+pub use artifacts::{
+    Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
+    ArtifactConflict, ArtifactContinuation, ArtifactEdit, ArtifactHistoryEntry, ArtifactKeptMember,
+    ArtifactListing, ArtifactMember, ArtifactProtection, ArtifactProtectionCode, ArtifactRelease,
+    ArtifactReleaseOutcome, ArtifactReleaseStatus, ArtifactReview, ArtifactRevision, ArtifactSave,
+    ArtifactSaveLink, ArtifactSaveOptions, ArtifactSaveStatus, ArtifactSource, ArtifactStart,
+    ArtifactType, ArtifactVersion, ArtifactVersionCleanup, ArtifactView, ArtifactViewAcceptance,
+    ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
+    MissingArtifactMember, NewArtifact, NewArtifactMember,
+};
+pub use office::{
+    Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
+    DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
+    read_spreadsheet,
+};
+mod agent_memory;
+pub use agent_memory::{
+    AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
+    NewAgentMemory, memory_offering_chat, memory_recall_isolated, owner_memory_access,
+};
 mod backlinks;
 pub use backlinks::{
     Backlink, MentionPassage, MentionPassagePage, MentioningTicket, TicketMentions,
@@ -35,7 +92,24 @@ pub use document_links::{
     derive_brief_heading, derive_heading,
 };
 mod current_work;
+mod discussions;
+mod participation;
+pub use change_checks::{ChangeBaseline, ChangeCheck, ChangeTarget};
+mod change_requests;
+pub use change_requests::ChangeRequest;
 pub use current_work::{CurrentWork, CurrentWorkGroup, CurrentWorkPlan};
+pub use discussions::{
+    AnchorState, ArtifactFeedback, ArtifactFeedbackComment, ArtifactSpot, Discussion,
+    DiscussionAnchor, DiscussionEntry, DiscussionOutcome, DiscussionOutcomeKind, DiscussionPage,
+    DiscussionSource, DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator,
+    FileRevisionRef, HtmlStep, NewSelection, OutcomeTarget, OutcomeTicket, REGION_SCALE,
+    TicketDiscussionOrigin,
+};
+pub use participation::{
+    AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
+    ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, MessageReference,
+    MessageReferences, NewAgentRequest,
+};
 mod documents;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -115,14 +189,16 @@ mod relationships;
 pub use relationships::RelationshipKind;
 mod search;
 pub use search::{
-    ActiveTicket, Availability, PrerequisiteCounts, SourcePill, TicketFilter, TicketOrder,
-    TicketRow, TicketTagGroupFilter,
+    ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
+    TicketOrder, TicketRow, TicketTagGroupFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};
 mod hydrate;
 mod read_scope;
 mod session;
+mod workspace_lock;
+mod workspace_storage;
 pub use session::{WorkspaceGuard, WorkspaceSession};
 mod tag_filters;
 pub use tag_filters::LibraryTagFilter;
@@ -147,7 +223,8 @@ pub use ticket_tag_moves::{
 mod write_scope;
 pub use plans::{
     Plan, PlanContext, PlanContextDependency, PlanContextDocument, PlanContextFile,
-    PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCounts, PlanView,
+    PlanContextHeader, PlanContextTicket, PlanContextUpdate, PlanCountOutcome, PlanCounts,
+    PlanView,
 };
 
 use std::{
@@ -155,6 +232,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(not(feature = "perf-lab"), debug_assertions))]
 use directories::ProjectDirs;
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -164,15 +242,22 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{AttentionEntry, InboxAttention, InboxEntry, ReminderState, ReviewState};
+pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewState};
+#[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
+compile_error!(
+    "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
+);
+
 mod activities;
 mod attachment_browse;
 pub use attachment_browse::{AttachmentBrowseCounts, AttachmentBrowseSort, AttachmentBrowseType};
 mod attachment_cleanup;
 mod attachment_current_work;
 pub use attachment_current_work::{
-    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentWork,
-    AttachmentFilesSearch, AttachmentSearchSource, AttachmentSearchStack, AttachmentWorkGroup,
+    AttachmentBrowseRow, AttachmentContactSheetSource, AttachmentCurrentStack,
+    AttachmentCurrentWork, AttachmentCurrentWorkNavigator, AttachmentFilesSearch,
+    AttachmentNavigatorGroup, AttachmentSearchSource, AttachmentSearchStack, AttachmentStackMember,
+    AttachmentWorkGroup,
 };
 mod attachment_home;
 pub use attachment_home::{AttachmentHome, AttachmentHomePlan};
@@ -193,7 +278,8 @@ mod attachments;
 mod upload_destination;
 mod versions;
 pub use attachment_previews::{
-    AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentMedia, AttachmentPreview,
+    ArtifactAttemptHtmlSession, ArtifactHtmlSession, AttachmentHtmlBundle, AttachmentHtmlEntry,
+    AttachmentHtmlPreview, AttachmentHtmlSession, AttachmentMedia, AttachmentPreview,
     HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PreviewStatus, PreviewUsage,
     PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
@@ -201,16 +287,24 @@ pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
 pub mod drive;
 mod embedded_attachments;
-pub mod s3;
-pub use attachment_retention::{AttachmentProtection, AttachmentUsage, DraftRetention};
+pub use attachment_retention::{
+    AttachmentProtection, AttachmentProtectionSummary, AttachmentUsage, DraftRetention,
+};
 pub use attachments::{
     Attachment, AttachmentFamily, AttachmentKind, AttachmentOpenTarget, AttachmentPurgeState,
     DEFAULT_ATTACHMENT_LIMIT, DISPLAY_NAME_LIMIT, MAX_BACKUP_FILE_BYTES, PlanTicketFiles,
     TicketFile,
 };
+pub use ticketd_s3 as s3;
+mod advice;
+mod agent_home;
+mod agent_templates;
+mod agents;
 mod automation_advance;
 mod automation_agents;
 mod automation_background;
+mod change_history;
+mod proposals;
 pub use automation_background::{DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE};
 mod automation_endings;
 mod automation_examples;
@@ -220,6 +314,7 @@ mod automation_runs;
 mod automation_schedule;
 mod automation_steps;
 mod automations;
+mod change_checks;
 mod change_token;
 mod chat_suggestions;
 mod chats;
@@ -228,6 +323,10 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
+pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
+pub use agent_home::{AgentChats, AgentHome};
+pub use agent_templates::{AgentTemplate, agent_templates};
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -244,32 +343,42 @@ pub use automations::{
     AUTOMATION_TRIGGER_ID, Automation, AutomationDefinition, AutomationProblem, Check, Condition,
     NotifyTarget, Schedule, Step, StepAction, StepChange, Trigger, Weekday,
 };
+pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::addressing::{
+    AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
+    ContextSectionKind, SessionModel,
+};
+pub use chats::artifacts::{
+    ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
+};
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
 pub use chats::{
-    AGENT_CHANGES_RECORD_NAME, BACKGROUND_TASK_OUTPUT_LIMIT, BACKGROUND_TASK_TEXT_LIMIT,
-    BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper, CHAT_AGENT_CHANGES_LIMIT,
-    CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE, CHAT_NOTICE_LIMIT,
-    CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange, ChatAttachment,
-    ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask, ChatCatchUp, ChatChange,
+    AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,
+    BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
+    CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
+    CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
+    ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
+    ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
     ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
     ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch, ChatGuidePreview,
     ChatHistoryPage, ChatInputChange, ChatInputReceipt, ChatInputStanding, ChatInstructionProject,
     ChatInteraction, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind,
-    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatMessage, ChatMessageNote,
-    ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
-    ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
-    ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
-    ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun, ChatSubAgentState,
-    ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent, ChatSummary, ChatTool,
-    ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
-    ChatWorkflowGuide, ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit,
-    CliChatLinkResult, CliChatLinksResult, FolderChat, NewChat, PreparedChatInput, ReviewHandoff,
-    ReviewHandoffUnavailable, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent,
-    TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker,
-    TicketWriteCredits, TicketWritingAgent, sub_agent_title,
+    ChatLinkScope, ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatListTicket, ChatMessage,
+    ChatMessageNote, ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch,
+    ChatOwner, ChatPatch, ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit,
+    ChatReceiptReader, ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin,
+    ChatSnapshot, ChatStartPicks, ChatSubAgent, ChatSubAgentInputOutcome, ChatSubAgentRun,
+    ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionAttempt, ChatSubmissionIntent,
+    ChatSummary, ChatTool, ChatToolState, ChatTurn, ChatTurnOrigin, ChatTurnReceipt,
+    ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
+    ChatWorkflowGuideView, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, CodexAccount,
+    FolderChat, NewBranchChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
+    SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
+    TicketWritingAgent, sub_agent_title,
 };
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
 pub use history::{HistoryEntry, Status};
@@ -278,12 +387,15 @@ pub use projects::{
     CheckoutRegistration, CheckoutRemoteMismatch, Project, ProjectArchiveOutcome,
     ProjectRemoteChange,
 };
+pub use proposals::{
+    AffectedAutomation, AppliedChange, Proposal, ProposalReview, ProposalState, ProposedChange,
+};
 pub use readiness::Readiness;
 
 mod format;
 pub use format::FORMAT_VERSION;
 #[cfg(feature = "test-schema")]
-pub use format::create_workspace_at_format_version;
+pub use workspace_storage::create_workspace_at_format_version;
 
 /// What to add to "ticket ... was not found" when the text cannot be a reference.
 /// Identifiers (UUIDs) are left alone: the mistake there is not the format.
@@ -310,6 +422,13 @@ pub enum Error {
     Drive(#[from] drive::DriveError),
     #[error("attachment: {0}")]
     Attachment(String),
+    #[error("artifact: {0}")]
+    Artifact(String),
+    /// A published upload folder whose recovery record cannot be used. Its bytes are kept.
+    #[error(
+        "attachment: damaged upload {id} ({reason}). Its files were kept; repair or remove the folder named {id} in the Workspace's attachments folder, then try again"
+    )]
+    DamagedUpload { id: String, reason: String },
     /// A file is larger than the workspace upload limit, in bytes.
     #[error("attachment: {}", upload_limit_message(*.limit))]
     UploadLimit { limit: u64 },
@@ -381,10 +500,7 @@ pub enum Error {
     Backup(String),
     /// The copy saved before a format migration could not be made, so nothing was migrated.
     /// Shared (`Arc`) so a session can keep the failure for callers queued behind it.
-    #[error(
-        "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
-        workspace.display()
-    )]
+    #[error("{}", pre_migration_backup_message(.workspace, .source))]
     PreMigrationBackup {
         workspace: std::path::PathBuf,
         #[source]
@@ -401,6 +517,13 @@ pub enum Error {
         "backup or restore failed: workspace is in use; close other ticketd operations and retry: {source}"
     )]
     RestoreLock {
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(
+        "another ticketd upload or process is holding the attachment upload lock; wait for it to finish and retry: {source}"
+    )]
+    UploadLock {
         #[source]
         source: std::io::Error,
     },
@@ -527,8 +650,41 @@ pub enum Error {
     },
     #[error("The connection preview changed. Preview again before confirming.")]
     ConnectSourceChanged,
+    #[error("memory '{0}' was not found")]
+    AgentMemoryNotFound(String),
+    #[error("Only an Agent's Home Chat can offer a memory.")]
+    NoHomeChat,
+    #[error(
+        "Agent memories are private to their owner and are not available inside a Chat or an \
+         Automation."
+    )]
+    MemoryPrivate,
+    #[error("invalid memory: {0}")]
+    InvalidAgentMemory(String),
+    #[error(
+        "Only the person changes Agent profiles. Suggest the change with `ticketd proposal add`; \
+         it applies once they accept it."
+    )]
+    ProfileNeedsApproval,
     #[error("agent '{0}' was not found")]
     AutomationAgentNotFound(String),
+    /// Why a request for advice between Agents was refused.
+    #[error("{0}")]
+    Advice(String),
+    #[error("{0}")]
+    InvalidAgent(String),
+    #[error("This Agent already has another Home Chat. Open it, or start a new one from it.")]
+    AgentHomeChanged,
+    #[error("proposal '{0}' was not found")]
+    ProposalNotFound(String),
+    #[error("This proposal was already accepted or declined.")]
+    ProposalDecided,
+    #[error("This changed since you reviewed it. Look at it again, then accept.")]
+    ProposalChanged,
+    #[error("invalid proposal: {0}")]
+    InvalidProposal(String),
+    #[error("earlier configuration '{0}' was not found")]
+    RevisionNotFound(String),
     #[error("invalid agent: {0}")]
     InvalidAutomationAgent(String),
     #[error("This agent is used by {0}. Change that step first.")]
@@ -651,6 +807,28 @@ pub enum Error {
     #[error("activity '{0}' was not found")]
     ActivityNotFound(String),
     #[error(
+        "this discussion is not on a Document, so ticketd cannot confirm a Document change from it; ask for a change in a folder instead"
+    )]
+    ChangeTargetNotAvailable,
+    #[error("the change was not recorded: {0}")]
+    ChangeNotVerified(String),
+    #[error("discussion '{0}' was not found")]
+    DiscussionNotFound(String),
+    #[error("comment '{0}' is not part of this discussion")]
+    CommentNotFound(String),
+    #[error("a comment must not be empty")]
+    EmptyComment,
+    #[error("a comment can be at most 20,000 characters")]
+    CommentTooLong,
+    #[error("the selected text is not in the saved Document")]
+    SelectionNotFound,
+    #[error("the selected text appears in several places; select more of the text around it")]
+    SelectionAmbiguous,
+    #[error("select at most 2,000 characters")]
+    SelectionTooLong,
+    #[error("that location cannot be used: {0}")]
+    FileLocation(&'static str),
+    #[error(
         "{reference} is owned by {provider}; edit its title and description there, and ticketd will synchronize the change"
     )]
     ExternalContent { reference: String, provider: String },
@@ -700,6 +878,8 @@ pub enum Error {
         "workspace schema version {0} is newer than this application supports; update ticketd to open it"
     )]
     NewerSchema(i64),
+    #[error("workspace uses unknown migration {0:?}; update ticketd to open it")]
+    UnknownWorkspaceMigration(String),
     #[error(
         "refusing to migrate default workspace {} from format version {current_version} to {target_version} in a development build; set TICKETD_TEST_WORKSPACE to a disposable workspace file, or set TICKETD_ALLOW_DEV_MIGRATION=1 to migrate it",
         workspace.display()
@@ -711,6 +891,7 @@ pub enum Error {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -721,6 +902,7 @@ pub struct Ticket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Device-local identity of the latest status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_history_number: Option<i64>,
@@ -756,34 +938,41 @@ pub struct Ticket {
     pub children: Vec<hierarchy::RelatedTicket>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TicketPatch {
     pub title: Option<String>,
     pub body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The title the editor last loaded or saved. When set, a title change is
     /// rejected with `TicketChanged` if the stored title has moved on, so an
     /// editor never overwrites someone else's edit. Omitted by the CLI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_title: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The body the editor last loaded or saved; guards a body change like `expected_title`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_body: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The status a person acted on. Check it in the write transaction so a
     /// decision can never overwrite a different status set elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status: Option<Status>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The status change a decision or Undo applies to, checked in the same
     /// transaction. Zero expects a ticket with no recorded status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status_history_number: Option<i64>,
     pub status: Option<Status>,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_project_patch"
     )]
     pub project_id: Option<Option<String>>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -841,6 +1030,20 @@ fn external_status_message(
     }
 }
 
+fn pre_migration_backup_message(workspace: &Path, source: &Error) -> String {
+    if matches!(source, Error::UploadLock { .. } | Error::RestoreLock { .. }) {
+        format!(
+            "backup or restore failed: cannot create a pre-migration backup for {}: {source}",
+            workspace.display()
+        )
+    } else {
+        format!(
+            "backup or restore failed: cannot create a pre-migration backup for {}: {source}; check available disk space and directory permissions, then retry",
+            workspace.display()
+        )
+    }
+}
+
 /// How long an open waits for exclusive use while others merely have the
 /// Workspace open: they may keep it open for as long as they run.
 const OPEN_WORKSPACES_WAIT: Duration = Duration::from_secs(10);
@@ -848,6 +1051,89 @@ const OPEN_WORKSPACES_WAIT: Duration = Duration::from_secs(10);
 /// at work and will finish (the lock is freed if its process dies), and a
 /// migration on a busy machine has taken longer than ten seconds.
 const MIGRATION_WAIT: Duration = Duration::from_secs(600);
+/// Provisional bound on waiting for `.uploads.lock` before starting a pre-migration
+/// backup, so a hung upload does not stall startup indefinitely.
+pub(crate) const UPLOAD_LOCK_WAIT: Duration = Duration::from_secs(30);
+
+pub(crate) fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[derive(Default)]
+struct OpenTrace {
+    upgraded: bool,
+    initialized: bool,
+    from_version: Option<i64>,
+    migration_wait_ms: u64,
+    exclusive_wait_ms: u64,
+    upgrade_logged: bool,
+    migration_wait_started: Option<Instant>,
+    exclusive_wait_started: Option<Instant>,
+}
+
+impl OpenTrace {
+    fn begin_migration_wait(&mut self) {
+        self.finish_exclusive_wait();
+        if self.migration_wait_started.is_none() {
+            self.migration_wait_started = Some(Instant::now());
+            tracing::info!("workspace open waiting for migration lock");
+        }
+    }
+
+    fn finish_migration_wait(&mut self) {
+        if let Some(started) = self.migration_wait_started.take() {
+            let waited = elapsed_ms(started);
+            self.migration_wait_ms = self.migration_wait_ms.saturating_add(waited);
+            tracing::info!(
+                elapsed_ms = waited,
+                "workspace open migration lock wait finished"
+            );
+        }
+    }
+
+    fn begin_exclusive_wait(&mut self) {
+        if self.exclusive_wait_started.is_none() {
+            self.exclusive_wait_started = Some(Instant::now());
+            tracing::info!("workspace open waiting for exclusive lock");
+        }
+    }
+
+    fn finish_exclusive_wait(&mut self) {
+        if let Some(started) = self.exclusive_wait_started.take() {
+            let waited = elapsed_ms(started);
+            self.exclusive_wait_ms = self.exclusive_wait_ms.saturating_add(waited);
+            tracing::info!(
+                elapsed_ms = waited,
+                "workspace open exclusive lock wait finished"
+            );
+        }
+    }
+
+    fn finish_waits(&mut self) {
+        self.finish_migration_wait();
+        self.finish_exclusive_wait();
+    }
+
+    fn note_upgrade_needed(&mut self, version: i64) {
+        self.from_version.get_or_insert(version);
+        if !self.upgrade_logged {
+            self.upgrade_logged = true;
+            tracing::info!(
+                from_version = version,
+                to_version = FORMAT_VERSION,
+                "workspace upgrade started"
+            );
+        }
+    }
+
+    fn emit_info(&self, observed: bool) -> bool {
+        observed
+            || self.upgraded
+            || self.initialized
+            || self.migration_wait_ms > 0
+            || self.exclusive_wait_ms > 0
+    }
+}
 
 fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
     if Instant::now() >= deadline {
@@ -860,6 +1146,15 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
     Ok(())
 }
 
+/// Result of a fast startup check for whether opening a Workspace will run an
+/// upgrade or wait on another process upgrading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceUpgradeCheck {
+    None,
+    NeedsUpgrade,
+    Waiting,
+}
+
 /// Where opening an old Workspace stands. A failed upgrade is the error `open` returns:
 /// [`Error::Migration`] carries the backup path, [`Error::PreMigrationBackup`] the cause. Opening a
 /// current-format Workspace reports nothing.
@@ -867,6 +1162,8 @@ fn wait_for_migration_lock(deadline: Instant) -> Result<(), Error> {
 pub enum UpgradeState {
     /// The format is older than this version's, so a backup and an upgrade will run.
     NeedsUpgrade,
+    /// Waiting for attachment uploads to finish and counting files before copying begins.
+    PreparingBackup,
     /// Saving the backup made before the upgrade; `percent` is whole numbers, 0 to 100.
     BackingUp {
         percent: u8,
@@ -878,8 +1175,31 @@ pub enum UpgradeState {
     Done,
 }
 
+struct OpenOptions<'a> {
+    open_workspaces_wait: Duration,
+    migration_wait: Duration,
+    upload_lock_wait: Duration,
+    create: bool,
+    observer: Option<&'a dyn Fn(UpgradeState)>,
+    migration_guard: &'a MigrationGuard,
+}
+
+impl<'a> OpenOptions<'a> {
+    fn new(migration_guard: &'a MigrationGuard) -> Self {
+        Self {
+            open_workspaces_wait: OPEN_WORKSPACES_WAIT,
+            migration_wait: MIGRATION_WAIT,
+            upload_lock_wait: UPLOAD_LOCK_WAIT,
+            create: true,
+            observer: None,
+            migration_guard,
+        }
+    }
+}
+
 pub struct Workspace {
     connection: Connection,
+    chat_write_budget: Option<write_scope::ChatWriteBudget>,
     _lock: std::fs::File,
 }
 
@@ -888,20 +1208,87 @@ impl Workspace {
         Self::open(default_path()?)
     }
 
+    /// Fast pre-reveal check of whether opening the default Workspace will upgrade
+    /// or wait on another process upgrading it, without creating files or blocking.
+    pub fn check_default_upgrade_needed() -> WorkspaceUpgradeCheck {
+        let Ok(path) = default_path_unchecked() else {
+            return WorkspaceUpgradeCheck::None;
+        };
+        Self::check_upgrade_needed(path)
+    }
+
+    /// Fast non-blocking check of whether opening `path` will run a format upgrade
+    /// or wait on an existing migration lock.
+    pub fn check_upgrade_needed(path: impl AsRef<Path>) -> WorkspaceUpgradeCheck {
+        let guard = MigrationGuard::from_environment();
+        Self::check_upgrade_needed_with_guard(path.as_ref(), &guard)
+    }
+
+    pub(crate) fn check_upgrade_needed_with_guard(
+        path: &Path,
+        guard: &MigrationGuard,
+    ) -> WorkspaceUpgradeCheck {
+        if !path.exists() {
+            return WorkspaceUpgradeCheck::None;
+        }
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let lock_path = workspace_lock::lock_path(&resolved);
+        if lock_path.exists()
+            && let Ok(lock) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+        {
+            use fs2::FileExt;
+            if let Err(error) = FileExt::try_lock_shared(&lock)
+                && error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+            {
+                return WorkspaceUpgradeCheck::Waiting;
+            }
+        }
+        // Only SQLite may open the file. A plain handle closed here would drop every
+        // POSIX lock this process holds on it, and another process closing the
+        // Workspace would then delete the WAL a warm session is still writing to.
+        let read_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let rw_flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let read_state = |flags| -> rusqlite::Result<(i64, bool)> {
+            let connection = Connection::open_with_flags(&resolved, flags)?;
+            connection.busy_timeout(Duration::ZERO)?;
+            let version: i64 =
+                connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version <= 0 || version >= FORMAT_VERSION {
+                return Ok((version, false));
+            }
+            let excluded: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('efforts', 'ticketd_backup_container', 'ticketd_backup_files'))",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok((version, excluded))
+        };
+        let Ok((version, excluded)) = read_state(read_flags).or_else(|_| read_state(rw_flags))
+        else {
+            return WorkspaceUpgradeCheck::None;
+        };
+        if version > 0
+            && version < FORMAT_VERSION
+            && !excluded
+            && guard.check(&resolved, version).is_ok()
+        {
+            WorkspaceUpgradeCheck::NeedsUpgrade
+        } else {
+            WorkspaceUpgradeCheck::None
+        }
+    }
+
     /// [`Workspace::open_default`] telling `observer` how an upgrade goes.
     pub fn open_default_observed(observer: &dyn Fn(UpgradeState)) -> Result<Self, Error> {
         Self::open_observed(default_path()?, observer)
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_within(
-            path.as_ref(),
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            None,
-            &MigrationGuard::from_environment(),
-        )
+        let guard = MigrationGuard::from_environment();
+        Self::open_within(path.as_ref(), OpenOptions::new(&guard))
     }
 
     /// [`Workspace::open`] telling `observer` how an upgrade goes, before it returns.
@@ -909,13 +1296,13 @@ impl Workspace {
         path: impl AsRef<Path>,
         observer: &dyn Fn(UpgradeState),
     ) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
         Self::open_within(
             path.as_ref(),
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            true,
-            Some(observer),
-            &MigrationGuard::from_environment(),
+            OpenOptions {
+                observer: Some(observer),
+                ..OpenOptions::new(&guard)
+            },
         )
     }
 
@@ -931,11 +1318,10 @@ impl Workspace {
     ) -> Result<Self, Error> {
         Self::open_within(
             path,
-            OPEN_WORKSPACES_WAIT,
-            MIGRATION_WAIT,
-            false,
-            None,
-            migration_guard,
+            OpenOptions {
+                create: false,
+                ..OpenOptions::new(migration_guard)
+            },
         )
         .map_err(|source| match source {
             error @ Error::DevWorkspaceMigrationBlocked { .. } => error,
@@ -954,24 +1340,106 @@ impl Workspace {
         open_workspaces: Duration,
         migration: Duration,
     ) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
         Self::open_within(
             path.as_ref(),
-            open_workspaces,
-            migration,
-            true,
-            None,
-            &MigrationGuard::from_environment(),
+            OpenOptions {
+                open_workspaces_wait: open_workspaces,
+                migration_wait: migration,
+                ..OpenOptions::new(&guard)
+            },
         )
     }
 
-    fn open_within(
-        path: &Path,
-        open_workspaces_wait: Duration,
-        migration_wait: Duration,
-        create: bool,
-        observer: Option<&dyn Fn(UpgradeState)>,
-        migration_guard: &MigrationGuard,
+    /// [`Workspace::open_observed`] with custom lock waits, so tests can observe
+    /// bounded pre-backup lock contention without waiting 30 seconds.
+    #[cfg(feature = "test-lock-waits")]
+    pub fn open_observed_with_lock_waits(
+        path: impl AsRef<Path>,
+        open_workspaces: Duration,
+        migration: Duration,
+        upload_lock: Duration,
+        observer: &dyn Fn(UpgradeState),
     ) -> Result<Self, Error> {
+        let guard = MigrationGuard::from_environment();
+        Self::open_within(
+            path.as_ref(),
+            OpenOptions {
+                open_workspaces_wait: open_workspaces,
+                migration_wait: migration,
+                upload_lock_wait: upload_lock,
+                observer: Some(observer),
+                ..OpenOptions::new(&guard)
+            },
+        )
+    }
+
+    fn open_within(path: &Path, options: OpenOptions<'_>) -> Result<Self, Error> {
+        let started = Instant::now();
+        let mut trace = OpenTrace::default();
+        let has_observer = options.observer.is_some();
+        let result = Self::open_within_trace(path, options, &mut trace);
+        trace.finish_waits();
+        let total_ms = elapsed_ms(started);
+        match &result {
+            Ok(_) => {
+                if trace.emit_info(has_observer) {
+                    tracing::info!(
+                        elapsed_ms = total_ms,
+                        upgraded = trace.upgraded,
+                        initialized = trace.initialized,
+                        from_version = trace.from_version,
+                        to_version = FORMAT_VERSION,
+                        migration_wait_ms = trace.migration_wait_ms,
+                        exclusive_wait_ms = trace.exclusive_wait_ms,
+                        "workspace opened"
+                    );
+                } else {
+                    tracing::debug!(
+                        elapsed_ms = total_ms,
+                        to_version = FORMAT_VERSION,
+                        "workspace opened"
+                    );
+                }
+            }
+            Err(error) => {
+                if trace.emit_info(has_observer) {
+                    tracing::warn!(
+                        elapsed_ms = total_ms,
+                        upgraded = trace.upgraded,
+                        initialized = trace.initialized,
+                        from_version = trace.from_version,
+                        to_version = FORMAT_VERSION,
+                        migration_wait_ms = trace.migration_wait_ms,
+                        exclusive_wait_ms = trace.exclusive_wait_ms,
+                        error_kind = error.kind().code(),
+                        "workspace open failed"
+                    );
+                } else {
+                    tracing::debug!(
+                        elapsed_ms = total_ms,
+                        error_kind = error.kind().code(),
+                        "workspace open failed"
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    fn open_within_trace(
+        path: &Path,
+        options: OpenOptions<'_>,
+        trace: &mut OpenTrace,
+    ) -> Result<Self, Error> {
+        let OpenOptions {
+            open_workspaces_wait,
+            migration_wait,
+            upload_lock_wait,
+            create,
+            observer,
+            migration_guard,
+        } = options;
         // The observer hears each change once, and is told when the open is done if it heard anything.
         let last = std::cell::Cell::new(None);
         let tell = |state| {
@@ -1001,17 +1469,19 @@ impl Workspace {
         // let go (ADR 0016).
         let mut release: Option<session::ReleaseRequest> = None;
         loop {
-            let lock = backup::lock_file(path)?;
+            let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_shared(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
                 }
                 // Only a migration or a restore holds the lock exclusively.
                 open_elsewhere = None;
+                trace.begin_migration_wait();
                 tell(UpgradeState::Waiting);
                 wait_for_migration_lock(migrating)?;
                 continue;
             }
+            trace.finish_migration_wait();
             // Another process waits for warm sessions to let go; opening now would
             // hold it off.
             if release.is_none() && session::release_requested(path) {
@@ -1021,7 +1491,7 @@ impl Workspace {
             }
             if restore::pending(path) {
                 drop(lock);
-                let recovery_lock = backup::lock_file(path)?;
+                let recovery_lock = workspace_lock::lock_file(path)?;
                 if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
                     if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                         return Err(error.into());
@@ -1029,12 +1499,14 @@ impl Workspace {
                     if release.is_none() {
                         release = Some(session::ReleaseRequest::new(path)?);
                     }
+                    trace.begin_exclusive_wait();
                     wait_for_migration_lock(
                         *open_elsewhere
                             .get_or_insert_with(|| Instant::now() + open_workspaces_wait),
                     )?;
                     continue;
                 }
+                trace.finish_exclusive_wait();
                 release = None;
                 restore::recover(path)?;
                 continue;
@@ -1045,7 +1517,7 @@ impl Workspace {
             {
                 return Err(Error::Backup("this is an attachment backup container; restore it with `ticketd restore-workspace <backup>` or Settings › Backups & export".into()));
             }
-            session::configure(&connection)?;
+            crate::workspace_storage::configure(&connection)?;
             let version: i64 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let legacy: bool = connection.query_row(
@@ -1055,26 +1527,27 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            if version > FORMAT_VERSION {
-                return Err(Error::NewerSchema(version));
-            }
-            if version > 0 && version < FORMAT_VERSION {
+            let needs_upgrade =
+                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
+            if version > 0 && needs_upgrade {
                 migration_guard.check(path, version)?;
+                trace.note_upgrade_needed(version);
                 tell(UpgradeState::NeedsUpgrade);
             }
-            if version == FORMAT_VERSION {
+            if !needs_upgrade {
                 connection.pragma_update(None, "foreign_keys", "ON")?;
                 if last.get().is_some() {
                     tell(UpgradeState::Done);
                 }
                 return Ok(Self {
                     connection,
+                    chat_write_budget: None,
                     _lock: lock,
                 });
             }
             drop(connection);
             drop(lock);
-            let lock = backup::lock_file(path)?;
+            let lock = workspace_lock::lock_file(path)?;
             if let Err(error) = FileExt::try_lock_exclusive(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
@@ -1082,14 +1555,16 @@ impl Workspace {
                 if release.is_none() {
                     release = Some(session::ReleaseRequest::new(path)?);
                 }
+                trace.begin_exclusive_wait();
                 wait_for_migration_lock(
                     *open_elsewhere.get_or_insert_with(|| Instant::now() + open_workspaces_wait),
                 )?;
                 continue;
             }
+            trace.finish_exclusive_wait();
             release = None;
             let mut connection = Connection::open_with_flags(path, flags)?;
-            session::configure(&connection)?;
+            crate::workspace_storage::configure(&connection)?;
             let version: i64 =
                 connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
             let legacy: bool = connection.query_row(
@@ -1099,21 +1574,22 @@ impl Workspace {
             if legacy {
                 return Err(Error::LegacyEffortWorkspace);
             }
-            if version > FORMAT_VERSION {
-                return Err(Error::NewerSchema(version));
-            }
+            let needs_upgrade =
+                crate::workspace_storage::SCHEMA.needs_upgrade(&connection, version)?;
             if version == 0 && format::is_empty_database(&connection)? {
+                trace.initialized = true;
                 drop(connection);
                 session::remove_wal_files(path)?;
-                format::clone_empty_workspace(path, flags)?;
-            } else if version < FORMAT_VERSION {
+                crate::workspace_storage::clone_empty_workspace(path, flags)?;
+            } else if needs_upgrade {
                 if version > 0 {
                     migration_guard.check(path, version)?;
+                    trace.note_upgrade_needed(version);
                 }
                 let backup = if version > 0 {
                     Some(
-                        Self::migration_backup(&connection, path, &|percent| {
-                            tell(UpgradeState::BackingUp { percent });
+                        Self::migration_backup(&connection, path, upload_lock_wait, &|state| {
+                            tell(state)
                         })
                         .map_err(|source| Error::PreMigrationBackup {
                             workspace: path.to_path_buf(),
@@ -1128,9 +1604,12 @@ impl Workspace {
                     None
                 };
                 if version > 0 {
+                    trace.upgraded = true;
                     tell(UpgradeState::Upgrading);
+                } else {
+                    trace.initialized = true;
                 }
-                let result = format::migrate(&mut connection, version);
+                let result = crate::workspace_storage::SCHEMA.migrate(&mut connection, version);
                 if let Err(source) = result {
                     return Err(match backup {
                         Some(backup) => Error::Migration {
@@ -1273,6 +1752,24 @@ impl Workspace {
         })
     }
 
+    /// Read only a report proven to belong to the specified current Inbox review.
+    pub fn inbox_review_report(
+        &self,
+        reference: &str,
+        review_number: i64,
+    ) -> Result<Option<LatestUpdate>, Error> {
+        self.read(|_| {
+            let ticket = self.show_ticket(reference)?;
+            if ticket.trashed
+                || ticket.status != Status::InReview
+                || ticket.status_history_number != Some(review_number)
+            {
+                return Ok(None);
+            }
+            activities::inbox_review_report(&self.connection, &ticket.id, review_number)
+        })
+    }
+
     /// The first update an agent wrote anywhere in this Workspace, if any.
     pub fn first_agent_update(&self) -> Result<Option<AgentUpdate>, Error> {
         self.read(|_| activities::first_by_agent(&self.connection))
@@ -1351,6 +1848,18 @@ impl Workspace {
         })
     }
 
+    /// A full Ticket plus the eligible progress shown in List and Board rows.
+    pub fn show_ticket_with_update(&self, reference: &str) -> Result<TicketWithUpdate, Error> {
+        read_scope::run(&self.connection, |connection| {
+            let ticket = read_ticket(connection, reference)?;
+            let latest_update = activities::latest(connection, &ticket.id)?;
+            Ok(TicketWithUpdate {
+                ticket,
+                latest_update,
+            })
+        })
+    }
+
     pub fn show_ticket(&self, reference: &str) -> Result<Ticket, Error> {
         read_scope::run(&self.connection, |connection| {
             read_ticket(connection, reference)
@@ -1413,20 +1922,51 @@ pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 
+/// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning
+/// `None` if unset or blank.
+#[cfg(feature = "perf-lab")]
+pub fn perf_lab_home() -> Option<std::path::PathBuf> {
+    perf_lab_home_from(std::env::var_os("TICKETD_PERF_HOME"))
+}
+
+#[cfg(feature = "perf-lab")]
+pub(crate) fn perf_lab_home_from(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    value
+        .filter(|raw| !raw.to_string_lossy().trim().is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Where this device's real default workspace lives, ignoring `TICKETD_TEST_WORKSPACE`.
+#[cfg(any(not(feature = "perf-lab"), debug_assertions))]
 fn os_default_workspace_path() -> Result<std::path::PathBuf, Error> {
     let dirs = ProjectDirs::from("", "", "ticketd").ok_or(Error::NoDataDirectory)?;
     Ok(dirs.data_dir().join("workspace.sqlite3"))
 }
 
+/// Resolves the default workspace path given an optional `TICKETD_TEST_WORKSPACE` override.
+fn resolve_default_path(
+    test_workspace: Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, Error> {
+    #[cfg(feature = "perf-lab")]
+    {
+        test_workspace.ok_or(Error::NoDataDirectory)
+    }
+    #[cfg(not(feature = "perf-lab"))]
+    {
+        // Development builds can exercise the desktop against a disposable workspace.
+        #[cfg(debug_assertions)]
+        if let Some(path) = test_workspace {
+            return Ok(path);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = test_workspace;
+        os_default_workspace_path()
+    }
+}
+
 /// Where the default workspace lives, without creating anything.
 fn default_path_unchecked() -> Result<std::path::PathBuf, Error> {
-    // Development builds can exercise the desktop against a disposable workspace.
-    #[cfg(debug_assertions)]
-    if let Some(path) = test_workspace_env() {
-        return Ok(path);
-    }
-    os_default_workspace_path()
+    resolve_default_path(test_workspace_env())
 }
 
 /// Where the default workspace file is, without opening or creating anything, so a
@@ -1482,5 +2022,41 @@ fn io_reason(error: &std::io::Error) -> String {
             let text = text.split(" (os error").next().unwrap_or(&text);
             text.split(" at path").next().unwrap_or(text).to_lowercase()
         }
+    }
+}
+
+#[cfg(test)]
+mod perf_lab_isolation_tests {
+    use super::resolve_default_path;
+    #[cfg(feature = "perf-lab")]
+    use super::{Error, perf_lab_home_from};
+    use std::path::PathBuf;
+
+    #[test]
+    fn default_workspace_resolution_respects_perf_lab_isolation() {
+        let isolated = PathBuf::from("/tmp/perflab/workspace.sqlite3");
+        let resolved = resolve_default_path(Some(isolated.clone()));
+        assert_eq!(resolved.ok(), Some(isolated));
+
+        let unset = resolve_default_path(None);
+        #[cfg(feature = "perf-lab")]
+        assert!(matches!(unset, Err(Error::NoDataDirectory)));
+        #[cfg(not(feature = "perf-lab"))]
+        assert!(unset.is_ok());
+    }
+
+    #[cfg(feature = "perf-lab")]
+    #[test]
+    fn perf_lab_home_rejects_missing_or_blank_values() {
+        assert_eq!(
+            perf_lab_home_from(Some(std::ffi::OsString::from("/tmp/perflab/home"))),
+            Some(PathBuf::from("/tmp/perflab/home"))
+        );
+        assert_eq!(perf_lab_home_from(None), None);
+        assert_eq!(perf_lab_home_from(Some(std::ffi::OsString::from(""))), None);
+        assert_eq!(
+            perf_lab_home_from(Some(std::ffi::OsString::from("   "))),
+            None
+        );
     }
 }

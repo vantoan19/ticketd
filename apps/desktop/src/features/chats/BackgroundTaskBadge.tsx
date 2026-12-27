@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/lib/icons";
 import { useNow } from "./use-now";
 import {
   isOutcome,

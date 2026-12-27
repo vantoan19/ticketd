@@ -13,6 +13,7 @@ export function DocumentPicker({
   exclude = [],
   autoFocus = true,
   includeSupport = false,
+  rows,
 }: {
   onPick: (document: DocumentSummary) => void;
   /** Document IDs already chosen; they are not offered again. */
@@ -20,6 +21,8 @@ export function DocumentPicker({
   autoFocus?: boolean;
   /** Also offer Activity details, which are Documents that support a ticket. */
   includeSupport?: boolean;
+  /** Rows the list holds open; 0 makes it as tall as its results. */
+  rows?: number;
 }) {
   // A pick clears the search: the linked Document leaves the list, so a kept
   // query would only show "No Documents match".
@@ -30,6 +33,7 @@ export function DocumentPicker({
       things="Documents"
       autoFocus={autoFocus}
       exclude={exclude}
+      {...(rows !== undefined && { rows })}
       search={async (query) => {
         const list = query
           ? await documents.search(query, null, 0, includeSupport)

@@ -1,14 +1,18 @@
+import { LinkedArtifactCard } from "@/features/artifacts/chat/LinkedArtifactCard";
+import { attachmentLinkRead, useReadMany } from "@/lib/workspace-reads";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { FailureCaption } from "@/components/ui/failure-alert";
+import type { FailureDescription } from "@/lib/api/describe-failure";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { useNearStill } from "@/features/attachments/attachment-still";
+import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
 import { AttachmentCardLink } from "@/features/markdown/AttachmentCardLink";
@@ -19,13 +23,17 @@ import {
   type MarkdownProofItem,
 } from "@/features/markdown/MarkdownDocument";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { useAvailability } from "@/features/sync-review/availability";
+import { WebLinkAgentContext } from "@/features/tabs/web-link-routing";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
-import { useWorkspaceChange } from "@/lib/workspace-change";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
   ChatFilesContext,
   SentLinksContext,
+  linkedMessageFiles,
   localChatImagePath,
 } from "./files";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
@@ -71,10 +79,11 @@ function LocalChatImage({
 }) {
   const client = useChatClient();
   const path = localChatImagePath(source);
+  const [ref, near] = useNearViewport<HTMLSpanElement>();
   const [loaded, setLoaded] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!path || !folder) return;
+    if (!near || !path || !folder) return;
     let active = true;
     void client.readLocalImage(chatId, path).then(
       (src) => {
@@ -86,25 +95,39 @@ function LocalChatImage({
     return () => {
       active = false;
     };
-  }, [client, chatId, folder, path]);
-  if (!path || !loaded || failed) return <span>{path || source || alt}</span>;
+  }, [client, chatId, folder, path, near]);
+  if (!path) return <span>{source || alt}</span>;
+  if (!folder || path.split(/[/\\]/).includes(".."))
+    return <span ref={ref}>{path}</span>;
   const title = path.split(/[/\\]/).at(-1) || path;
   return (
-    <button
-      type="button"
-      className="markdown-image"
-      aria-label={`Open ${alt || title}`}
-      onClick={(event) =>
-        onOpen({ kind: "image", title, path, src: loaded }, event.currentTarget)
-      }
-    >
-      <img
-        src={loaded}
-        alt={alt}
-        loading="lazy"
-        onError={() => setFailed(true)}
-      />
-    </button>
+    <span ref={ref}>
+      <button
+        type="button"
+        className="markdown-image"
+        aria-label={`Open ${alt || title}`}
+        onClick={(event) =>
+          onOpen(
+            {
+              kind: "image",
+              title,
+              path,
+              ...(loaded && !failed && { src: loaded }),
+            },
+            event.currentTarget,
+          )
+        }
+      >
+        {loaded && !failed ? (
+          <img src={loaded} alt={alt} onError={() => setFailed(true)} />
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <FileIcon family="image" />
+            {alt || title}
+          </span>
+        )}
+      </button>
+    </span>
   );
 }
 
@@ -123,11 +146,12 @@ function LocalProofCard({
 }) {
   const client = useChatClient();
   const path = localChatImagePath(source);
+  const [ref, near] = useNearViewport<HTMLLIElement>();
   const [loaded, setLoaded] = useState<string>();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!path || !folder) return;
+    if (!near || !path || !folder) return;
     let active = true;
     void client.readLocalImage(chatId, path).then(
       (src) => {
@@ -139,7 +163,7 @@ function LocalProofCard({
     return () => {
       active = false;
     };
-  }, [client, chatId, folder, path]);
+  }, [client, chatId, folder, path, near]);
 
   if (!path) return null;
   const title = path.split(/[/\\]/).at(-1) || path;
@@ -148,7 +172,7 @@ function LocalProofCard({
   const badge = ext === "FILE" ? "IMG" : ext;
 
   return (
-    <li>
+    <li ref={ref}>
       <button
         type="button"
         className="rich-media-card"
@@ -198,32 +222,37 @@ function AttachedProofCard({
   uri,
   attachment,
   label,
+  image = false,
   onOpen,
+  storage,
+  linkFailure,
+  onRetryLink,
 }: {
   uri: string;
-  attachment: ResolvedAttachment;
+  attachment: ResolvedAttachment | null | undefined;
   label: string | undefined;
+  image?: boolean;
   onOpen: OpenChatFile;
+  storage: ThumbnailAvailability;
+  linkFailure: FailureDescription | undefined;
+  onRetryLink: () => void;
 }) {
-  const kept = attachment.kept_version;
-  const currentLocal = !kept && attachment.kind === "local_snapshot";
-  const availability = useAvailability(currentLocal ? [attachment.id] : []);
-  const storage = currentLocal ? availability.of(attachment.id) : undefined;
-  const here =
-    !availability.known ||
-    storage === undefined ||
-    storage.state === "downloaded";
+  const kept = attachment?.kept_version;
   const { ref, still } = useNearStill(
-    kept ? { ...attachment, id: `${attachment.id}~${kept.id}` } : attachment,
-    here,
+    attachment && kept
+      ? { ...attachment, id: `${attachment.id}~${kept.id}` }
+      : (attachment ?? undefined),
     "picture-or-pdf",
+    storage,
   );
-  const title = label || attachment.display_name;
-  const meta = fileType(attachment.original_filename);
-  const badge =
-    meta.family === "pdf"
-      ? "PDF"
-      : extensionLabel(attachment.original_filename) || "IMG";
+  const title =
+    label ||
+    attachment?.display_name ||
+    (image ? "Attachment image" : "Attachment");
+  const fileName = attachment?.original_filename || title;
+  const meta = fileType(fileName);
+  const extension = extensionLabel(fileName);
+  const badge = extension === "FILE" ? "IMG" : extension;
 
   return (
     <li>
@@ -236,7 +265,7 @@ function AttachedProofCard({
             onOpen(
               {
                 kind: "attachment",
-                title: label ?? attachment.display_name,
+                title,
                 target: { uri },
               },
               event.currentTarget,
@@ -262,8 +291,14 @@ function AttachedProofCard({
               />
             ) : (
               <div className="rich-media-tile">
-                <FileIcon family={meta.family} />
-                <span className="rich-media-fallback">{meta.word}</span>
+                <FileIcon
+                  family={
+                    attachment || meta.family === "pdf" ? meta.family : "image"
+                  }
+                />
+                <span className="rich-media-fallback">
+                  {attachment ? meta.word : title}
+                </span>
               </div>
             )}
           </div>
@@ -272,7 +307,7 @@ function AttachedProofCard({
               <span className="rich-media-title">{title}</span>
               <span className="rich-media-badge">{badge}</span>
             </div>
-            {label && label !== attachment.display_name && (
+            {label && attachment && label !== attachment.display_name && (
               <span className="rich-media-caption">
                 {attachment.display_name}
               </span>
@@ -280,6 +315,13 @@ function AttachedProofCard({
           </div>
         </button>
       </span>
+      {linkFailure && (
+        <FailureCaption
+          failure={linkFailure}
+          onRetry={onRetryLink}
+          showSentence
+        />
+      )}
     </li>
   );
 }
@@ -310,51 +352,15 @@ function ChatMarkdownProofGroup({
   onOpen: OpenChatFile;
   onOpenWorkspaceFile?: ((path: string) => Promise<void>) | undefined;
 }) {
-  const change = useWorkspaceChange();
-  const [resolved, setResolved] = useState<
-    Record<string, ResolvedAttachment | null>
-  >({});
-  const fetchedUrisRef = useRef(new Map<string, number>());
-  const uriKey = [
-    ...new Set(
-      proofs.flatMap((item) => {
-        if (item.kind === "attachment") return [item.uri];
-        if (
-          item.kind === "image" &&
-          item.src.startsWith("ticketd://attachment/")
-        ) {
-          return [item.src];
-        }
-        return [];
-      }),
-    ),
-  ].join("\0");
-
-  useEffect(() => {
-    if (!uriKey) return;
-    const uris = uriKey
-      .split("\0")
-      .filter((uri) => fetchedUrisRef.current.get(uri) !== change);
-    if (!uris.length) return;
-    let active = true;
-    for (const uri of uris) {
-      void attachments.resolve(uri).then(
-        (file) => {
-          if (!active) return;
-          fetchedUrisRef.current.set(uri, change);
-          setResolved((prev) => ({ ...prev, [uri]: file }));
-        },
-        () => {
-          if (!active) return;
-          fetchedUrisRef.current.set(uri, change);
-          setResolved((prev) => ({ ...prev, [uri]: null }));
-        },
-      );
-    }
-    return () => {
-      active = false;
-    };
-  }, [uriKey, change]);
+  const resolved = useReadMany(
+    attachmentLinkRead,
+    proofs.flatMap((item) => {
+      if (item.kind === "attachment") return [item.uri];
+      if (item.kind === "image" && item.src.startsWith("ticketd://attachment/"))
+        return [item.src];
+      return [];
+    }),
+  );
 
   const mediaProofs: MarkdownProofItem[] = [];
   const nonMediaAttachments: Extract<
@@ -366,7 +372,7 @@ function ChatMarkdownProofGroup({
       mediaProofs.push(item);
       continue;
     }
-    const found = resolved[item.uri];
+    const found = resolved.value(item.uri);
     const isMedia = found
       ? isMediaOrPdfAttachment(found)
       : isHintedMediaLabel(item.label, item.uri);
@@ -377,9 +383,48 @@ function ChatMarkdownProofGroup({
     }
   }
 
+  const availability = useAvailability(
+    mediaProofs.length < 2
+      ? []
+      : mediaProofs.flatMap((item) => {
+          const uri =
+            item.kind === "attachment"
+              ? item.uri
+              : item.kind === "image"
+                ? item.src
+                : undefined;
+          const file = uri ? resolved.value(uri) : undefined;
+          return file && file.kind === "local_snapshot" && !file.kept_version
+            ? [file.id]
+            : [];
+        }),
+  );
+  function proofRead(uri: string) {
+    const attachment = resolved.value(uri);
+    const storage =
+      attachment && !attachment.kept_version
+        ? availability.thumbnailFor(attachment.id)
+        : { available: true, current: true };
+    return {
+      attachment,
+      storage: {
+        ...storage,
+        current: storage.current && resolved.current(uri),
+      },
+      linkFailure: resolved.failure(uri),
+      onRetryLink: () => void resolved.retry(uri),
+    };
+  }
+
   if (mediaProofs.length < 2) {
     return (
-      <>
+      <div
+        className={
+          proofs.every((item) => item.kind === "attachment")
+            ? "flex flex-wrap gap-2"
+            : undefined
+        }
+      >
         {proofs.map((item, index) => {
           if (item.kind === "image") {
             if (item.src.startsWith("ticketd://attachment/")) {
@@ -429,59 +474,28 @@ function ChatMarkdownProofGroup({
             </p>
           );
         })}
-      </>
+      </div>
     );
   }
 
+  const storageFailure = availability.failedRead();
   return (
     <>
       <div className="rich-media-group">
+        {storageFailure && <FailureCaption showSentence {...storageFailure} />}
         <ul className="rich-media-grid">
           {mediaProofs.map((item, index) => {
             if (item.kind === "image") {
               if (item.src.startsWith("ticketd://attachment/")) {
-                const found = resolved[item.src];
-                if (found) {
-                  return (
-                    <AttachedProofCard
-                      key={`${item.src}-${index}`}
-                      uri={item.src}
-                      attachment={found}
-                      label={item.alt || undefined}
-                      onOpen={onOpen}
-                    />
-                  );
-                }
-                const title = item.alt || "Attachment image";
                 return (
-                  <li key={`${item.src}-${index}`}>
-                    <button
-                      type="button"
-                      className="rich-media-card"
-                      aria-label={`Open ${title}`}
-                      onClick={(event) =>
-                        onOpen(
-                          {
-                            kind: "attachment",
-                            title,
-                            target: { uri: item.src },
-                          },
-                          event.currentTarget,
-                        )
-                      }
-                    >
-                      <div className="media-thumb-stage rich-media-tile">
-                        <FileIcon family="image" />
-                        <span className="rich-media-fallback">{title}</span>
-                      </div>
-                      <div className="rich-media-meta">
-                        <div className="rich-media-meta-row">
-                          <span className="rich-media-title">{title}</span>
-                          <span className="rich-media-badge">IMG</span>
-                        </div>
-                      </div>
-                    </button>
-                  </li>
+                  <AttachedProofCard
+                    key={`${item.src}-${index}`}
+                    uri={item.src}
+                    {...proofRead(item.src)}
+                    label={item.alt || undefined}
+                    image
+                    onOpen={onOpen}
+                  />
                 );
               }
               return (
@@ -529,91 +543,71 @@ function ChatMarkdownProofGroup({
               );
             }
 
-            const found = resolved[item.uri];
-            if (found) {
-              return (
-                <AttachedProofCard
-                  key={`${item.uri}-${index}`}
-                  uri={item.uri}
-                  attachment={found}
-                  label={item.label}
-                  onOpen={onOpen}
-                />
-              );
-            }
-
-            const fallbackName = item.label ?? "Attachment";
-            const fallbackBadge =
-              fileType(fallbackName).family === "pdf" ? "PDF" : "IMG";
             return (
-              <li key={`${item.uri}-${index}`}>
-                <button
-                  type="button"
-                  className="rich-media-card"
-                  aria-label={`Open ${fallbackName}`}
-                  onClick={(event) =>
-                    onOpen(
-                      {
-                        kind: "attachment",
-                        title: fallbackName,
-                        target: { uri: item.uri },
-                      },
-                      event.currentTarget,
-                    )
-                  }
-                >
-                  <div className="media-thumb-stage rich-media-tile">
-                    <FileIcon
-                      family={fallbackBadge === "PDF" ? "pdf" : "image"}
-                    />
-                    <span className="rich-media-fallback">{fallbackName}</span>
-                  </div>
-                  <div className="rich-media-meta">
-                    <div className="rich-media-meta-row">
-                      <span className="rich-media-title">{fallbackName}</span>
-                      <span className="rich-media-badge">{fallbackBadge}</span>
-                    </div>
-                  </div>
-                </button>
-              </li>
+              <AttachedProofCard
+                key={`${item.uri}-${index}`}
+                uri={item.uri}
+                {...proofRead(item.uri)}
+                label={item.label}
+                onOpen={onOpen}
+              />
             );
           })}
         </ul>
       </div>
-      {nonMediaAttachments.map((item, index) => (
-        <div key={`${item.uri}-${index}`} data-cards="">
-          <AttachmentCardLink uri={item.uri} label={item.label} />
+      {nonMediaAttachments.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {nonMediaAttachments.map((item, index) => (
+            <div key={`${item.uri}-${index}`} data-cards="">
+              <AttachmentCardLink uri={item.uri} label={item.label} />
+            </div>
+          ))}
         </div>
-      ))}
+      )}
     </>
   );
 }
+
+const artifactCard = (uri: string, link: ReactNode) => (
+  <LinkedArtifactCard uri={uri}>{link}</LinkedArtifactCard>
+);
 
 export function ChatMarkdown({
   chatId,
   folder,
   source,
   chunkStarts,
+  artifactCards,
   onOpen,
 }: {
   chatId: string;
   folder: string;
   source: string;
   chunkStarts?: readonly number[] | undefined;
+  artifactCards?: boolean | undefined;
   onOpen: OpenChatFile;
 }) {
   const openTicket = useContext(TicketNavigation);
   const sendToChat = useContext(ChatSendToChatContext);
   const { links, trashed } = useContext(SentLinksContext);
-  const { open: openWorkspaceFile } = useContext(ChatFilesContext);
+  const { open: openWorkspaceFile, linkedFiles = linkedMessageFiles } =
+    useContext(ChatFilesContext);
+  const openMessageFile = useCallback<OpenChatFile>(
+    (target, opener) => {
+      const messageFiles = [...linkedFiles(source).values()];
+      if (messageFiles.length > 1) onOpen(target, opener, messageFiles);
+      else onOpen(target, opener);
+    },
+    [linkedFiles, onOpen, source],
+  );
 
   const openAttachment = useCallback(
     (uri: string, label: string | undefined, opener: HTMLElement) =>
-      onOpen(
+      openMessageFile(
         { kind: "attachment", title: label || "Attachment", target: { uri } },
         opener,
       ),
-    [onOpen],
+    [openMessageFile],
   );
   const renderImage = useCallback(
     (url: string, alt: string) => (
@@ -623,10 +617,10 @@ export function ChatMarkdown({
         folder={folder}
         source={url}
         alt={alt}
-        onOpen={onOpen}
+        onOpen={openMessageFile}
       />
     ),
-    [chatId, folder, onOpen],
+    [chatId, folder, openMessageFile],
   );
   const openFileLine = useCallback<FileLineOpenHandler>(
     (path, line, opener) => openFileLineTarget(path, line, onOpen, opener),
@@ -658,11 +652,11 @@ export function ChatMarkdown({
         proofs={proofs}
         chatId={chatId}
         folder={folder}
-        onOpen={onOpen}
+        onOpen={openMessageFile}
         onOpenWorkspaceFile={openWorkspaceFile}
       />
     ),
-    [chatId, folder, onOpen, openWorkspaceFile],
+    [chatId, folder, openMessageFile, openWorkspaceFile],
   );
 
   return (
@@ -670,6 +664,7 @@ export function ChatMarkdown({
       <MarkdownDocument
         source={source}
         chunkStarts={chunkStarts}
+        renderArtifactCard={artifactCards ? artifactCard : undefined}
         attachmentCards
         entityCards
         titledCallouts
@@ -689,26 +684,30 @@ export function ChatMarkdown({
 export function TranscriptMarkdown({
   source,
   chunkStarts,
+  artifactCards,
 }: {
   source: string;
   chunkStarts?: readonly number[] | undefined;
+  /** Show pinned Artifact links standing alone as cards. */
+  artifactCards?: boolean | undefined;
 }) {
   const { chatId, folderPath, preview } = useContext(ChatFilesContext);
-  if (!chatId || !preview)
-    return (
+  const content =
+    !chatId || !preview ? (
       <MarkdownDocument
         source={source}
         chunkStarts={chunkStarts}
         titledCallouts
       />
+    ) : (
+      <ChatMarkdown
+        chatId={chatId}
+        folder={folderPath ?? ""}
+        source={source}
+        chunkStarts={chunkStarts}
+        artifactCards={artifactCards}
+        onOpen={preview}
+      />
     );
-  return (
-    <ChatMarkdown
-      chatId={chatId}
-      folder={folderPath ?? ""}
-      source={source}
-      chunkStarts={chunkStarts}
-      onOpen={preview}
-    />
-  );
+  return <WebLinkAgentContext value={true}>{content}</WebLinkAgentContext>;
 }

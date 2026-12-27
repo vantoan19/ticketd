@@ -6,13 +6,16 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ticketd_core::{ChatItem, ChatObservation, Workspace};
-use tokio::sync::{Mutex, mpsc, oneshot, watch};
+use ticketd_core::{ChatItem, ChatObservation, Error, Workspace};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::host::{Activity, ChatHost, ChatLive, ChatProblem, HostError};
-use crate::supervisor::Command;
+use crate::supervisor::{Command, CommandSender};
 use crate::{ProblemKind, StopReason, TurnEnding, Unattended};
+
+type ShutdownSave = Option<Result<u64, String>>;
+pub(crate) type ShutdownSaveSender = watch::Sender<ShutdownSave>;
 
 /// The registration shared by the Automation waiter and its supervisor.
 pub(crate) struct UnattendedChat {
@@ -23,7 +26,7 @@ pub(crate) struct UnattendedChat {
     pub(crate) turned_off: watch::Sender<bool>,
     pub(crate) turn_id: OnceLock<String>,
     pub(crate) ending: OnceLock<ObservedEnd>,
-    pub(crate) shutdown_save: OnceLock<Result<u64, String>>,
+    shutdown_save: OnceLock<watch::Receiver<ShutdownSave>>,
 }
 
 /// The first terminal observation of this registration's Turn, fenced by its
@@ -51,6 +54,24 @@ impl UnattendedChat {
             ending: OnceLock::new(),
             shutdown_save: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn begin_shutdown_save(&self) -> ShutdownSaveSender {
+        let (finish, saved) = watch::channel(None);
+        let _ = self.shutdown_save.set(saved);
+        finish
+    }
+
+    pub(crate) async fn shutdown_position(&self) -> Result<Option<u64>, HostError> {
+        let Some(mut saved) = self.shutdown_save.get().cloned() else {
+            return Ok(None);
+        };
+        let position = saved
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| HostError::StorageFailed("Chat journal admission did not finish.".into()))?
+            .clone();
+        position.transpose().map_err(HostError::StorageFailed)
     }
 }
 
@@ -104,11 +125,17 @@ impl ChatHost {
         unattended: Unattended,
         time_limit: Duration,
     ) -> Result<TurnEnd, HostError> {
-        self.refresh_journal_workspace()?;
+        self.route_io(|host| host.refresh_journal_workspace())
+            .await?;
         let generation = self.workspace_generation();
         let prompt_fence = self.prompt_fence(&unattended.run_id, generation);
         let unattended = UnattendedChat::new(unattended, prompt_fence, generation);
-        if !self.register_unattended(chat_id, unattended.clone())? {
+        let registration = unattended.clone();
+        let registering = chat_id.to_owned();
+        if !self
+            .route_io(move |host| host.register_unattended(&registering, registration))
+            .await?
+        {
             return Ok(TurnEnd::TakenOver);
         }
         let ended = self
@@ -128,15 +155,9 @@ impl ChatHost {
             return Ok(TurnEnd::TakenOver);
         }
         if matches!(ended, Ok(ref end) if !matches!(end, TurnEnd::TakenOver | TurnEnd::Stopped(_)))
-            && let Some(save) = unattended.shutdown_save.get()
+            && let Some(position) = unattended.shutdown_position().await?
         {
-            self.wait_for_unattended_save(
-                *save
-                    .as_ref()
-                    .map_err(|detail| HostError::StorageFailed(detail.clone()))?,
-                generation,
-            )
-            .await?;
+            self.wait_for_unattended_save(position, generation).await?;
         }
         self.wait_for_takeover(chat_id, generation).await;
         ended
@@ -152,7 +173,12 @@ impl ChatHost {
         // Subscribed before the send, so no step of the turn is missed.
         let mut changed = self.listen(chat_id);
         let mut turned_off = unattended.turned_off.subscribe();
-        let Some(agent) = self.unattended_sender(chat_id, unattended)? else {
+        let routing = chat_id.to_owned();
+        let owner = unattended.clone();
+        let Some(agent) = self
+            .route_io(move |host| host.unattended_sender(&routing, &owner))
+            .await?
+        else {
             return Ok(TurnEnd::TakenOver);
         };
         let (reply, sent) = oneshot::channel();
@@ -168,8 +194,8 @@ impl ChatHost {
             }
         };
         agent.send(first).await.map_err(|_| not_sent())?;
-        sent.await.map_err(|_| not_sent())??;
-        let deadline = Instant::now() + time_limit;
+        let saved_at = sent.await.map_err(|_| not_sent())??;
+        let deadline = saved_at + time_limit;
         let confirmations = self.save_confirmations();
         let waiting = async {
             loop {
@@ -254,7 +280,7 @@ impl ChatHost {
     /// Shuts down the Chat's unattended harness with bounded cleanup.
     /// A reply carries the reason the harness exit could not be confirmed, if any.
     pub(crate) async fn close_unattended(
-        commands: &mpsc::Sender<Command>,
+        commands: &CommandSender,
         why: StopReason,
     ) -> Option<Option<String>> {
         let (reply, done) = oneshot::channel();
@@ -270,32 +296,26 @@ pub(crate) fn set_aside_first_message(
     chat_id: &str,
     message_id: &str,
     why: StopReason,
-) {
+) -> Result<(), Error> {
     // An already delivered Prompt needs no write. In particular, do not wait
     // for a competing writer merely to find that there is nothing to set aside.
-    let Ok(Some(ChatItem::Message(message))) = workspace.chat_history_item(chat_id, message_id)
-    else {
-        return;
+    let Some(ChatItem::Message(message)) = workspace.chat_history_item(chat_id, message_id)? else {
+        return Ok(());
     };
-    let set_aside = if message.queued && !message.editing {
-        workspace
-            .set_aside_queued_chat_input(chat_id, message_id)
-            .is_ok()
+    if message.queued && !message.editing {
+        workspace.set_aside_queued_chat_input(chat_id, message_id)?;
     } else if message.awaits_decision() {
-        workspace
-            .discard_uncertain_chat_submission(chat_id, message_id)
-            .is_ok()
+        workspace.discard_uncertain_chat_submission(chat_id, message_id)?;
     } else {
-        false
-    };
-    if set_aside {
-        let notice = ChatObservation::Notice {
-            notice_id: uuid::Uuid::new_v4().to_string(),
-            text: format!("{}.", why.words()),
-            from_harness: false,
-        };
-        let _ = workspace.record_chat_observations(chat_id, vec![notice]);
+        return Ok(());
     }
+    let notice = ChatObservation::Notice {
+        notice_id: uuid::Uuid::new_v4().to_string(),
+        text: format!("{}.", why.words()),
+        from_harness: false,
+    };
+    let _ = workspace.record_chat_observations(chat_id, vec![notice]);
+    Ok(())
 }
 
 /// What the supervisor's live state says ended the turn, if it does. Chat storage

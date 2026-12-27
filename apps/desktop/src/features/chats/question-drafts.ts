@@ -1,8 +1,18 @@
 import type { RequestAnswer } from "@/features/chats/client";
 import type { Token } from "@/features/chats/composer-mentions";
 
+/** What is chosen and written for one part of a question. */
+export type PartDraft = { values: string[]; other: string };
+
+/** A question in several parts: the open part and what each one holds so far. */
+export type PartsDraft = {
+  open?: string;
+  answers: Record<string, PartDraft>;
+};
+
 export type AnswerDraft = {
   text: string;
+  parts?: PartsDraft;
   pending: RequestAnswer | null;
   inComposer?: boolean;
   tokens?: Token[];
@@ -36,6 +46,11 @@ export class QuestionDrafts {
     return true;
   }
 
+  setParts(id: string, parts: PartsDraft) {
+    if (this.drafts.get(id)?.pending) return;
+    this.update(id, { text: "", pending: null, parts });
+  }
+
   begin(id: string, answer: RequestAnswer, inComposer = false) {
     const current = this.drafts.get(id);
     if (current?.pending) return false;
@@ -53,7 +68,9 @@ export class QuestionDrafts {
     if (draft?.pending !== answer) return;
     this.update(
       id,
-      completed || !draft.text ? null : { ...draft, pending: null },
+      completed || (!draft.text && !draft.parts)
+        ? null
+        : { ...draft, pending: null },
     );
   }
 

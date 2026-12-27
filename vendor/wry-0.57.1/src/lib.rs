@@ -393,6 +393,8 @@ pub(crate) mod webview2;
 #[cfg(target_os = "windows")]
 pub use self::webview2::ScrollBarStyle;
 #[cfg(target_os = "windows")]
+pub use self::webview2::new_window_request_user_initiated;
+#[cfg(target_os = "windows")]
 use self::webview2::*;
 #[cfg(target_os = "windows")]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -407,7 +409,10 @@ pub use cookie;
 pub use dpi;
 pub use error::*;
 pub use http;
-pub use permissions::{PermissionKind, PermissionResponse};
+pub use permissions::{
+  PermissionDeferralHook, PermissionKind, PermissionResponder, PermissionResponse,
+  set_permission_deferral_hook,
+};
 pub use proxy::{ProxyConfig, ProxyEndpoint};
 pub use web_context::WebContext;
 

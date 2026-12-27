@@ -1,5 +1,20 @@
+import { DesktopIcon } from "../../components/ui/desktop-icon";
 import { useContext, useEffect, useState } from "react";
-import { FileText, MessageSquareText, Pencil, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  FileText,
+  Link2,
+  MessageSquareText,
+  Pencil,
+  Unlink,
+  X,
+} from "@/lib/icons";
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+} from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   Dialog,
   DialogClose,
@@ -8,6 +23,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { useCopyText } from "@/components/ui/use-copy-text";
+import { documentLinkMarkdown } from "@/features/documents/document-link";
 import { IconButton } from "@/components/ui/icon-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -20,8 +37,6 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { relativeDateTime } from "@/lib/format";
-import { actorAction } from "./record-origin";
 import { DocumentPage } from "./DocumentPage";
 
 function documentCaption(link: DocumentLink) {
@@ -62,19 +77,9 @@ export function DocumentRow({
   view?: "grid" | "list";
 }) {
   const openDocument = useContext(DocumentNavigation);
+  const copy = useCopyText();
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const caption = documentCaption(link);
-  const originMeta = [
-    link.origin?.source_label,
-    actorAction("Authored", link.origin) ??
-      (link.target_created_at
-        ? `Created ${relativeDateTime(link.target_created_at)}`
-        : null),
-    actorAction("Linked", link.link_origin),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
   function editDescription() {
     window.dispatchEvent(
       new CustomEvent("ticketd:edit-description", {
@@ -114,47 +119,95 @@ export function DocumentRow({
     </IconButton>
   );
 
+  const documentMenu = () => (
+    <>
+      {(openDocument || onPreview) && (
+        <ContextMenuItem onSelect={open}>
+          <ArrowUpRight aria-hidden />
+          Open
+          <ContextMenuShortcut>↵</ContextMenuShortcut>
+        </ContextMenuItem>
+      )}
+      <ContextMenuItem
+        onSelect={() =>
+          copy(
+            "Markdown link",
+            documentLinkMarkdown(link.target_id, link.target_label),
+          )
+        }
+      >
+        <Link2 aria-hidden />
+        Copy Markdown link
+      </ContextMenuItem>
+      {link.explicit && !readOnly && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem variant="destructive" onSelect={onUnlink}>
+            <Unlink aria-hidden />
+            Detach from ticket
+          </ContextMenuItem>
+        </>
+      )}
+    </>
+  );
+
   if (view === "list") {
     return (
-      <li className="ticket-files-list-item">
-        <button
-          type="button"
-          className="ticket-files-list-row"
-          aria-label={link.target_label}
-          onClick={open}
-        >
-          <span className="ticket-files-list-badge">DOC</span>
-          <Tooltip content={link.target_label} overflowOnly>
-            <span className="ticket-files-list-name">{link.target_label}</span>
-          </Tooltip>
-          <span className="ticket-files-list-meta">Document · {caption}</span>
-        </button>
-        {action && <span className="ticket-files-list-action">{action}</span>}
-      </li>
+      <ContextMenuTarget
+        label={`${link.target_label} actions`}
+        ring="row"
+        menu={documentMenu}
+      >
+        <li className="ticket-files-list-item">
+          <button
+            type="button"
+            className="ticket-files-list-row"
+            aria-label={link.target_label}
+            onClick={open}
+          >
+            <DesktopIcon name="FileText" size="inherit" />
+            <Tooltip content={link.target_label} overflowOnly>
+              <span className="ticket-files-list-name">
+                {link.target_label}
+              </span>
+            </Tooltip>
+            <span className="ticket-files-list-meta">
+              Document
+              <span className="ticket-files-list-caption"> · {caption}</span>
+            </span>
+          </button>
+          {action && <span className="ticket-files-list-action">{action}</span>}
+        </li>
+      </ContextMenuTarget>
     );
   }
 
   return (
-    <li className="file-card-item">
-      <FileCard
-        ref={ref}
-        glyph={<FileText aria-hidden="true" />}
-        label="DOC"
-        name={link.target_label}
-        caption={`Document · ${caption}`}
-        meta={originMeta || undefined}
-        still={
-          <DocumentPage
-            id={link.target_id}
-            title={link.target_label}
-            wanted={near}
-          />
-        }
-        onOpen={open}
-        action={action}
-        width={cardWidth}
-      />
-    </li>
+    <ContextMenuTarget
+      label={`${link.target_label} actions`}
+      ring="card"
+      menu={documentMenu}
+    >
+      <li className="file-card-item">
+        <FileCard
+          ref={ref}
+          glyph={<FileText aria-hidden="true" />}
+          label="DOC"
+          name={link.target_label}
+          caption={`Document · ${caption}`}
+          still={
+            <DocumentPage
+              id={link.target_id}
+              title={link.target_label}
+              wanted={near}
+            />
+          }
+          onOpen={open}
+          action={action}
+          width={cardWidth}
+        />
+      </li>
+    </ContextMenuTarget>
   );
 }
 

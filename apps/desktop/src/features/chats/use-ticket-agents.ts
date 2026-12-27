@@ -1,6 +1,11 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { use, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useChatClient } from "@/features/chats/client";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { keepUnchanged } from "@/features/chats/model";
+import {
+  ChatFeatureContext,
+  TicketAgentDigestContext,
+  useChatFeature,
+} from "@/features/chats/use-chats";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 
 /** One host projection for the ticket-scanning views. Null until the host supplies one. */
@@ -8,11 +13,13 @@ export function useTicketAgentDigest(): ReadonlyMap<
   string,
   TicketAgent[]
 > | null {
-  const { overview } = useChatFeature();
-  return useMemo(
-    () => (overview.ticket_agents ? new Map(overview.ticket_agents) : null),
-    [overview.ticket_agents],
-  );
+  const shared = use(TicketAgentDigestContext);
+  // Reads the whole Chat context only where nothing gives the digest alone.
+  const agents =
+    shared === undefined
+      ? use(ChatFeatureContext).overview.ticket_agents
+      : shared;
+  return useMemo(() => (agents ? new Map(agents) : null), [agents]);
 }
 
 /**
@@ -33,7 +40,9 @@ export function useTicketAgents(ticketId: string | null): TicketAgent[] | null {
     if (!ticketId) return;
     let current = true;
     read(ticketId).then(
-      (agents) => current && setState({ ticketId, agents }),
+      (agents) =>
+        current &&
+        setState((last) => keepUnchanged(last, { ticketId, agents })),
       () => current && setState({ ticketId, agents: [] }),
     );
     return () => {

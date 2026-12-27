@@ -76,15 +76,16 @@ export function Picker<T extends string>({
       {...(disabled !== undefined && { disabled })}
     >
       <SelectTrigger
-        size={stacked || inSentence ? "default" : "sm"}
+        size={stacked || inSentence ? "default" : "compact"}
         className={stacked ? "ui-picker ui-picker-field" : "ui-picker"}
         aria-label={`${label}: ${current}`}
       >
         {leading ??
-          (!inSentence && (
+          (!stacked && !inSentence && (
             <span className="text-muted-foreground">{label}</span>
           ))}
         <SelectValue>
+          {(stacked || inSentence) && !leading && option?.icon}
           {/* The value is a flex container; ellipsis belongs on its text child. */}
           <span className="min-w-0 truncate">{current}</span>
         </SelectValue>

@@ -1,17 +1,18 @@
+import { useAgentProfile } from "@/features/chats/agent-chat-context";
+import {
+  useCanSendQueued,
+  useAskedAgent,
+} from "@/features/chats/recipient-context";
 import { cn } from "cn";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
-  describeFailure,
-  type FailureDescription,
-} from "@/lib/api/describe-failure";
-import {
   Fragment,
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  useCallback,
   type ReactNode,
   type Ref,
 } from "react";
@@ -23,21 +24,25 @@ import {
   ChevronRight,
   CornerDownRight,
   CornerUpRight,
-  LoaderCircle,
-  MessageCircleQuestion,
+  Paperclip,
   Pencil,
+  TriangleAlert,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Presence } from "@/components/ui/motion";
+import { Spinner } from "@/components/ui/spinner";
 import { Rise, Space } from "@/features/chats/arrivals";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Count } from "@/components/ui/count";
+import { QueuedRows } from "@/features/chats/chat-menus";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Time } from "@/components/ui/time";
 import { Disclosure } from "@/components/ui/disclosure";
+import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { StatusDot } from "@/components/ui/status-dot";
+import { WaitingCardHead } from "@/features/chats/WaitingCard";
 import type {
   ChatState,
   RequestAnswer,
@@ -49,18 +54,23 @@ import type {
   QuestionDrafts,
 } from "@/features/chats/question-drafts";
 import { requestChoices as choices } from "@/features/chats/dock-focus";
+import { QuestionParts } from "@/features/chats/QuestionParts";
+import { answeredCount } from "@/features/chats/question-parts";
 import {
   approvalTitleParts,
   askerOf,
-  canSteer,
   isDenyOption,
   recordNamer,
   requestAskerTitle,
+  requestTargetKey,
+  shownRequestIndex,
+  type RequestSelection,
   requestLabel,
   ticketdParts,
   type PendingRequest,
   type RecordName,
 } from "@/features/chats/model";
+import { useRequestAnswer } from "@/features/chats/use-request-answer";
 
 type Queued = ChatState["queue"][number];
 
@@ -69,7 +79,6 @@ export type RequestFocusTarget = {
   id: string;
   n?: number | undefined;
 } | null;
-type ApprovalHeading = { label: string; actions: ReactNode };
 
 type IndexedOption = {
   option: PendingRequest["options"][number];
@@ -85,7 +94,7 @@ export type RequestAsker = {
   open?: (agent: SubAgent, opener: string) => void;
 };
 
-/** The sub-agent can open its view directly from an approval heading. */
+/** The sub-agent can open its view directly from a request heading. */
 function ApprovalTitle({
   request,
   asker,
@@ -94,10 +103,14 @@ function ApprovalTitle({
   asker: RequestAsker | undefined;
 }) {
   const agent = asker && askerOf(request, asker.agents);
+  const label =
+    request.request === "question" ? requestLabel(request) : request.title;
   const [name, title] = approvalTitleParts(
-    request.title,
+    label,
     requestAskerTitle(request, asker?.agents ?? []),
   );
+  const separator =
+    request.request === "question" && name && title ? " · " : " ";
   return (
     <>
       {name &&
@@ -112,7 +125,7 @@ function ApprovalTitle({
         ) : (
           <span>{name}</span>
         ))}
-      {name && title && " "}
+      {name && title && separator}
       {title}
     </>
   );
@@ -127,22 +140,54 @@ function CommandWell({
   id?: string;
   copy?: boolean;
 }) {
+  const box = useRef<HTMLPreElement>(null);
+  const [open, setOpen] = useState(false);
+  // Only a command that its box cuts off offers the rest.
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const out = box.current;
+    if (!out || open) return;
+    const measure = () => setCut(out.scrollHeight > out.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(out);
+    return () => observer.disconnect();
+  }, [text, open]);
+  const lines = text.split("\n").length;
   return (
-    <div className="chat-approval-command">
-      <pre
-        className="chat-out"
-        role="region"
-        aria-label="Command text"
-        tabIndex={0}
-      >
-        <code id={id}>{text}</code>
-      </pre>
-      {copy && (
-        <div className="chat-approval-copy">
-          <CopyButton size="icon-compact" text={text} label="Copy command" />
-        </div>
+    <>
+      <div className="chat-approval-command" data-open={open ? "" : undefined}>
+        <pre
+          ref={box}
+          className="chat-out"
+          role="region"
+          aria-label="Command text"
+          tabIndex={0}
+        >
+          <code id={id}>{text}</code>
+        </pre>
+        {copy && (
+          <div className="chat-approval-copy">
+            <CopyButton size="icon-compact" text={text} label="Copy command" />
+          </div>
+        )}
+      </div>
+      {(cut || open) && (
+        <button
+          type="button"
+          className="chat-command-more"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open
+            ? "Show less"
+            : lines > 1
+              ? `Show all ${lines} lines`
+              : "Show the whole command"}
+        </button>
       )}
-    </div>
+    </>
   );
 }
 
@@ -162,7 +207,6 @@ function Request({
   answerDraft,
   questionDrafts,
   focusTitle = false,
-  approvalHeading,
 }: {
   request: PendingRequest;
   /** Names the Chat's linked records by their titles. */
@@ -175,8 +219,6 @@ function Request({
   onPagerFocusRestored?: (requestId: string) => void;
   /** Take focus on the title when shown. */
   focusTitle?: RequestFocus;
-  /** In a sub-agent, the approval shares the compact footer status row. */
-  approvalHeading?: ApprovalHeading;
   onAnswer: (answer: RequestAnswer) => Promise<void | false>;
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
@@ -213,60 +255,52 @@ function Request({
     }
     onPagerFocusRestored?.(request.id);
   }, [restorePagerFocus, onPagerFocusRestored, request.id]);
-  const sending = answerDraft?.pending ?? null;
   const text = answerDraft?.text ?? "";
-  const [error, setError] = useState<FailureDescription | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const question = request.request === "question";
-  const compactApproval = question ? undefined : approvalHeading;
   const showAnswerField = question && request.free_text && !answerInComposer;
   const structured = !!request.ticketd?.length;
   const command =
-    !question && (!structured || compactApproval)
-      ? request.command || (!structured ? request.subject : undefined)
-      : undefined;
+    !question && !structured ? request.command || request.subject : undefined;
   const subject =
     command && request.subject !== command ? request.subject : undefined;
   const exact = command
     ? undefined
     : (request.command ?? (structured ? request.subject : undefined));
-  const submit = (answer: RequestAnswer) => {
-    if (!questionDrafts.begin(request.id, answer, answerInComposer)) return;
-    const origin = document.activeElement;
-    setError(null);
-    onAnswer(answer).then(
-      (result) => {
-        if (result === false) {
-          questionDrafts.settle(request.id, answer, false);
-          return;
+  const parts = question ? request.parts : undefined;
+  const answeredParts = parts
+    ? answeredCount(parts, answerDraft?.parts)
+    : undefined;
+  const {
+    submit,
+    sending,
+    error: refused,
+  } = useRequestAnswer(request.id, questionDrafts, {
+    onAnswer,
+    answerInComposer,
+    onSent: (origin, settle) => {
+      // The main Chat closes the draft when the request leaves pending,
+      // including when live state projects it as expired before a receipt.
+      if (onAnswered) {
+        onAnswered(request.id, origin);
+        return;
+      }
+      settle();
+      if (
+        document.activeElement === origin ||
+        document.activeElement === document.body
+      )
+        onLeave();
+    },
+  });
+  // Picking again is the retry.
+  const error =
+    refused && question && "option_id" in refused.answer
+      ? {
+          ...refused.failure,
+          sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
-        // The main Chat closes the draft when the request leaves pending,
-        // including when live state projects it as expired before a receipt.
-        if (onAnswered) {
-          onAnswered(request.id, origin);
-          return;
-        }
-        questionDrafts.settle(request.id, answer, true);
-        if (
-          document.activeElement === origin ||
-          document.activeElement === document.body
-        )
-          onLeave();
-      },
-      (reason: unknown) => {
-        questionDrafts.settle(request.id, answer, false);
-        const failure = describeFailure(reason, "send your answer");
-        // Picking again is the retry.
-        setError({
-          ...failure,
-          sentence:
-            question && "option_id" in answer
-              ? `${failure.sentence} Pick again to retry.`
-              : failure.sentence,
-        });
-      },
-    );
-  };
+      : (refused?.failure ?? null);
   const pick = (option_id: string) => submit({ option_id });
   const selected = sending && "option_id" in sending ? sending.option_id : null;
   const commandDisclosure = exact ? (
@@ -333,11 +367,7 @@ function Request({
       )}
       {option.label}
       <ButtonKeyHint>
-        {selected === option.id ? (
-          <LoaderCircle size={12} className="chat-spin" />
-        ) : (
-          index + 1
-        )}
+        {selected === option.id ? <Spinner size={12} /> : index + 1}
       </ButtonKeyHint>
     </Button>
   );
@@ -363,14 +393,21 @@ function Request({
               <X className="chat-option-deny" aria-hidden />
             )}
             <span>{option.label}</span>
-            {selected === option.id && (
-              <LoaderCircle size={12} className="chat-spin" aria-hidden />
+            {selected === option.id ? (
+              <Spinner size={12} aria-hidden />
+            ) : (
+              index < 9 && <ButtonKeyHint>{index + 1}</ButtonKeyHint>
             )}
             {described && (
               <small id={descriptionId} aria-hidden="true">
                 {option.description}
                 {option.description && option.warning && <br />}
-                {option.warning}
+                {option.warning && (
+                  <span className="chat-option-warning">
+                    <TriangleAlert aria-hidden />
+                    <span>{option.warning}</span>
+                  </span>
+                )}
               </small>
             )}
           </button>
@@ -379,7 +416,11 @@ function Request({
     </div>
   );
   const titleContent = question ? (
-    requestLabel(request)
+    request.owner && asker?.open ? (
+      <ApprovalTitle request={request} asker={asker} />
+    ) : (
+      requestLabel(request)
+    )
   ) : (
     <>
       <ApprovalTitle request={request} asker={asker} />
@@ -400,87 +441,68 @@ function Request({
       ) : null}
     </>
   );
+  const pager = count > 1 && (
+    <span className="chat-request-pager">
+      <span className="chat-request-count">
+        {position} of {count}
+      </span>
+      {onStep && (
+        <>
+          <IconButton
+            ref={prevButton}
+            type="button"
+            variant="ghost"
+            size="icon-card"
+            label="Previous request"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => onStep("prev", event.detail === 0)}
+          >
+            <ChevronLeft aria-hidden />
+          </IconButton>
+          <IconButton
+            ref={nextButton}
+            type="button"
+            variant="ghost"
+            size="icon-card"
+            label="Next request"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => onStep("next", event.detail === 0)}
+          >
+            <ChevronRight aria-hidden />
+          </IconButton>
+        </>
+      )}
+    </span>
+  );
   const header = (
-    <div
-      className={cn(
-        "chat-request-head",
-        compactApproval && "chat-subagent-foot",
-      )}
-    >
-      {question ? (
-        <MessageCircleQuestion size={16} aria-hidden />
-      ) : compactApproval ? (
-        <StatusDot tone="attention" size={6} />
-      ) : (
-        <StatusDot tone="attention" />
-      )}
-      {/* Focusable so a notification can bring the person straight to it. */}
-      <h3
-        ref={title}
-        id={titleId}
-        className="chat-request-title"
-        tabIndex={-1}
-        aria-describedby={command ? commandId : undefined}
-      >
-        {compactApproval ? (
-          <>
-            <span aria-hidden>{compactApproval.label}</span>
-            <span className="sr-only">{titleContent}</span>
-          </>
-        ) : (
-          titleContent
-        )}
-      </h3>
-      {!question && (
-        <span className="chat-request-age shrink-0">
-          Asked{" "}
-          <Time
-            value={request.at}
-            format={compactApproval ? "compact" : "sentence"}
-          />
-        </span>
-      )}
-      {count > 1 && (
-        <span className="chat-request-pager">
-          <span className="chat-request-count">
-            {position} of {count}
+    <WaitingCardHead
+      title={titleContent}
+      titleId={titleId}
+      titleRef={title}
+      titleTabIndex={-1}
+      titleDescribedBy={command ? commandId : undefined}
+      meta={
+        parts && parts.length > 1 ? (
+          <span className="chat-request-age shrink-0">
+            {answeredParts} of {parts.length} answered
           </span>
-          {onStep && (
-            <>
-              <IconButton
-                ref={prevButton}
-                type="button"
-                variant="ghost"
-                size="icon-card"
-                label="Previous request"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => onStep("prev", event.detail === 0)}
-              >
-                <ChevronLeft aria-hidden />
-              </IconButton>
-              <IconButton
-                ref={nextButton}
-                type="button"
-                variant="ghost"
-                size="icon-card"
-                label="Next request"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => onStep("next", event.detail === 0)}
-              >
-                <ChevronRight aria-hidden />
-              </IconButton>
-            </>
-          )}
-        </span>
-      )}
-      {compactApproval?.actions}
-    </div>
+        ) : undefined
+      }
+      time={
+        <>
+          Asked <Time value={request.at} format="sentence" />
+        </>
+      }
+      aside={pager}
+    />
   );
   return (
     <Rise
       role="group"
+      tabIndex={-1}
       data-request={request.request}
-      data-compact-approval={compactApproval ? "" : undefined}
+      data-wait-card={request.request}
+      data-parts={parts ? "" : undefined}
       aria-labelledby={
         command && request.subject
           ? `${titleId} ${subject ? subjectId : commandId}`
@@ -498,11 +520,28 @@ function Request({
           return;
         }
         const list = choices(event.currentTarget);
+        const onCardHead =
+          event.target === title.current ||
+          event.target === event.currentTarget;
+        // A question in parts moves through its own rows; from its title or
+        // card frame the keys still reach the open part.
+        if (parts) {
+          const digit = /^[1-9]$/.test(event.key);
+          const choice =
+            list[
+              digit ? Number(event.key) - 1 : event.key === "ArrowDown" ? 0 : -1
+            ];
+          if (!onCardHead || !choice) return;
+          event.preventDefault();
+          choice.focus();
+          if (digit) choice.click();
+          return;
+        }
         const at = list.indexOf(event.target as HTMLButtonElement);
         // Opening an approval from Inbox or a notification focuses its title
         // so the request is announced before the person chooses an answer.
         if (
-          (at < 0 && event.target !== title.current) ||
+          (at < 0 && !onCardHead) ||
           event.altKey ||
           event.metaKey ||
           event.ctrlKey ||
@@ -522,7 +561,25 @@ function Request({
         }
       }}
     >
-      {question ? (
+      {parts ? (
+        <>
+          {header}
+          {request.reason && (
+            <p id={reasonId} className="chat-request-reason chat-parts-reason">
+              <CodeSpans text={request.reason} />
+            </p>
+          )}
+          <QuestionParts
+            parts={parts}
+            draft={answerDraft?.parts}
+            sending={sending !== null}
+            onDraft={(next) => questionDrafts.setParts(request.id, next)}
+            onSend={(answers) => submit({ answers })}
+            onLeave={onLeave}
+          />
+          {error && <FailureAlert size="compact" failure={error} />}
+        </>
+      ) : question ? (
         <>
           {header}
           <div className="chat-request-body">
@@ -564,13 +621,9 @@ function Request({
         </>
       ) : (
         <>
-          {compactApproval && header}
           <div className="chat-approval-content">
-            {!compactApproval && header}
+            {header}
             <div className="chat-request-body">
-              {compactApproval && (structured || !request.command) && (
-                <p className="chat-request-reason">{titleContent}</p>
-              )}
               {subject && (
                 <p id={subjectId} className="chat-request-reason">
                   <CodeSpans text={subject} />
@@ -601,6 +654,12 @@ function Request({
                 />
               )}
               {commandDisclosure}
+              {request.folder && (
+                <p className="chat-request-reason wrap-anywhere">
+                  <span>Working folder</span>{" "}
+                  <code className="chat-mono">{request.folder}</code>
+                </p>
+              )}
               {useChoiceRows && choiceRows}
             </div>
           </div>
@@ -631,6 +690,16 @@ function Request({
   );
 }
 
+/** Who a queued message is for, by the handle once the profile is read. */
+function AgentNote({ agent }: { agent: { id: string; name: string } }) {
+  const { handle } = useAgentProfile(agent);
+  return (
+    <span className="chat-queue-note">
+      {handle ? `@${handle}` : `To ${agent.name}`}
+    </span>
+  );
+}
+
 function QueueCard({
   queued,
   canSendNow,
@@ -654,6 +723,7 @@ function QueueCard({
   onRemove: () => void;
 }) {
   const textId = useId();
+  const asked = useAskedAgent(queued.id);
   const row = useRef<HTMLDivElement>(null);
   const reorder = (by: -1 | 1) => {
     // The move button can become disabled at either end of the queue.
@@ -661,102 +731,143 @@ function QueueCard({
     move?.run(by);
   };
   const [sending, setSending] = useState(false);
+  const sendNow = () => {
+    setSending(true);
+    // On success the card leaves the queue; on failure it stays.
+    onSendNow().catch(() => setSending(false));
+  };
+  const filesId = useId();
+  const fileCount = queued.attachments?.length ?? 0;
+  const fileNames = (queued.attachments ?? [])
+    .map((file) => file.name)
+    .join(", ");
   return (
     // Its own space closes with its fade, so the cards below glide up.
     <Space as="li" className="chat-queue-card">
-      <Rise
-        ref={row}
-        className="flex min-h-8 w-full items-center"
-        role="group"
-        aria-labelledby={textId}
-        tabIndex={0}
+      <ContextMenuTarget
+        label="Queued message actions"
+        disabled={sending}
+        menu={() => (
+          <QueuedRows
+            canSendNow={canSendNow}
+            sendLabel={steerEffect === undefined ? "Send now" : "Steer now"}
+            canEdit={!adopted}
+            canRemove={canRemove}
+            move={move && { up: move.up, down: move.down, run: reorder }}
+            onSendNow={sendNow}
+            onEdit={onEdit}
+            onRemove={onRemove}
+          />
+        )}
       >
-        <span className="chat-queue-main">
-          <span id={textId} className="chat-queue-text">
-            {[
-              queued.text,
-              ...(queued.attachments?.map((file) => file.name) ?? []),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+        <Rise
+          ref={row}
+          className="flex min-h-8 w-full items-center"
+          role="group"
+          aria-labelledby={textId}
+          aria-describedby={fileCount ? filesId : undefined}
+          tabIndex={0}
+        >
+          <span className="chat-queue-main" data-to={asked ? "" : undefined}>
+            {asked && <AgentNote agent={asked} />}
+            <span id={textId} className="chat-queue-text">
+              {queued.text || fileNames}
+            </span>
+            {queued.editing && <span className="chat-queue-note">Editing</span>}
+            {!queued.editing && queued.refused_steer && (
+              <span className="chat-queue-note">
+                Couldn't steer; queued · {queued.refused_steer}
+              </span>
+            )}
           </span>
-          {queued.editing && <span className="chat-queue-note">Editing</span>}
-          {!queued.editing && queued.refused_steer && (
-            <span className="chat-queue-note">
-              Couldn't steer; queued · {queued.refused_steer}
+          {fileCount > 0 && (
+            <span id={filesId} hidden>
+              {`${fileCount === 1 ? "1 file" : `${fileCount} files`}: ${fileNames}`}
             </span>
           )}
-        </span>
-        {sending ? (
-          <span className="chat-queue-sending">Sending…</span>
-        ) : (
-          <span className="chat-queue-actions">
-            {move && (
-              <>
+          {Boolean(queued.attachments?.length) && (
+            <Tooltip content={fileNames}>
+              <span
+                className="chat-queue-files"
+                role="img"
+                aria-label={fileCount === 1 ? "1 file" : `${fileCount} files`}
+              >
+                <Paperclip size={14} aria-hidden />
+                <span aria-hidden>{queued.attachments?.length}</span>
+              </span>
+            </Tooltip>
+          )}
+          {sending ? (
+            <span className="chat-queue-sending">Sending…</span>
+          ) : (
+            <span className="chat-queue-actions">
+              {move && (
+                <>
+                  <IconButton
+                    type="button"
+                    label="Move queued message up"
+                    size="icon-row-action"
+                    aria-describedby={textId}
+                    disabled={!move.up}
+                    onClick={() => reorder(-1)}
+                  >
+                    <ArrowUp aria-hidden />
+                  </IconButton>
+                  <IconButton
+                    type="button"
+                    label="Move queued message down"
+                    size="icon-row-action"
+                    aria-describedby={textId}
+                    disabled={!move.down}
+                    onClick={() => reorder(1)}
+                  >
+                    <ArrowDown aria-hidden />
+                  </IconButton>
+                </>
+              )}
+              {canSendNow && (
                 <IconButton
                   type="button"
-                  label="Move queued message up"
+                  label={steerEffect === undefined ? "Send now" : "Steer"}
                   size="icon-row-action"
+                  {...(steerEffect && {
+                    tooltipLabel: `Steer now: ${steerEffect}`,
+                  })}
                   aria-describedby={textId}
-                  disabled={!move.up}
-                  onClick={() => reorder(-1)}
+                  onClick={() => {
+                    setSending(true);
+                    // On success the card leaves the queue; on failure it stays.
+                    onSendNow().catch(() => setSending(false));
+                  }}
                 >
-                  <ArrowUp aria-hidden />
+                  <CornerUpRight aria-hidden />
                 </IconButton>
+              )}
+              {!adopted && (
                 <IconButton
                   type="button"
-                  label="Move queued message down"
+                  label="Edit in the message box"
                   size="icon-row-action"
                   aria-describedby={textId}
-                  disabled={!move.down}
-                  onClick={() => reorder(1)}
+                  onClick={onEdit}
                 >
-                  <ArrowDown aria-hidden />
+                  <Pencil aria-hidden />
                 </IconButton>
-              </>
-            )}
-            {canSendNow && (
+              )}
               <IconButton
                 type="button"
-                label={steerEffect === undefined ? "Send now" : "Steer"}
+                label="Remove from queue"
                 size="icon-row-action"
-                {...(steerEffect && {
-                  tooltipLabel: `Steer now: ${steerEffect}`,
-                })}
+                disabled={!canRemove}
                 aria-describedby={textId}
-                onClick={() => {
-                  setSending(true);
-                  // On success the card leaves the queue; on failure it stays.
-                  onSendNow().catch(() => setSending(false));
-                }}
+                onClick={onRemove}
               >
-                <CornerUpRight aria-hidden />
+                <X aria-hidden />
               </IconButton>
-            )}
-            {!adopted && (
-              <IconButton
-                type="button"
-                label="Edit in the message box"
-                size="icon-row-action"
-                aria-describedby={textId}
-                onClick={onEdit}
-              >
-                <Pencil aria-hidden />
-              </IconButton>
-            )}
-            <IconButton
-              type="button"
-              label="Remove from queue"
-              size="icon-row-action"
-              disabled={!canRemove}
-              aria-describedby={textId}
-              onClick={onRemove}
-            >
-              <X aria-hidden />
-            </IconButton>
-          </span>
-        )}
-      </Rise>
+            </span>
+          )}
+        </Rise>
+      </ContextMenuTarget>
     </Space>
   );
 }
@@ -792,14 +903,15 @@ export function ActivityDock({
   showQueue = true,
   focusTarget = null,
   focusFirst = false,
-  approvalHeading,
+  selection: shownSelection,
 }: {
   chat: ChatState;
+  /** Held by a caller that also needs to know which card shows. */
+  selection?: [RequestSelection, (next: RequestSelection) => void];
   /** Targets a specific pending request to select and focus its title once. */
   focusTarget?: RequestFocusTarget;
   /** Focuses the fallback first request title when no paged request is selected. */
   focusFirst?: RequestFocus;
-  approvalHeading?: ApprovalHeading;
   /** Pending requests in display order; the first one is shown. */
   requests: PendingRequest[];
   /** The plan pill, when the turn has a plan. */
@@ -830,29 +942,26 @@ export function ActivityDock({
   onReorder?: (expected: string[], order: string[]) => Promise<unknown>;
   onResume?: () => void;
 }) {
-  const [selection, setSelection] = useState<{
-    selectedId: string | null;
-    targetKey: string | null;
-  }>({ selectedId: null, targetKey: null });
+  const ownSelection = useState<RequestSelection>({
+    selectedId: null,
+    targetKey: null,
+  });
+  const [selection, setSelection] = shownSelection ?? ownSelection;
   const [pagerFocus, setPagerFocus] = useState<{
     id: string;
     dir: "prev" | "next";
   } | null>(null);
-  const targetKey = focusTarget
-    ? `${focusTarget.id}:${focusTarget.n ?? ""}`
-    : null;
+  const targetKey = requestTargetKey(focusTarget);
   const matchingTarget = focusTarget
     ? requests.find((item) => item.id === focusTarget.id)
     : undefined;
   const targetActive =
     Boolean(matchingTarget) && selection.targetKey !== targetKey;
-  const resolvedSelectedId = targetActive
-    ? (matchingTarget?.id ?? null)
-    : selection.selectedId;
-  const selectedIndex = resolvedSelectedId
-    ? requests.findIndex((item) => item.id === resolvedSelectedId)
-    : -1;
-  const activeIndex = selectedIndex >= 0 ? selectedIndex : 0;
+  const selectedIndex = requests.findIndex(
+    (item) =>
+      item.id === (targetActive ? matchingTarget?.id : selection.selectedId),
+  );
+  const activeIndex = shownRequestIndex(requests, selection, focusTarget);
   const request = requests[activeIndex];
   const stepRequest = (direction: "prev" | "next", byKeyboard: boolean) => {
     if (requests.length < 2) return;
@@ -914,7 +1023,6 @@ export function ActivityDock({
             name={recordNamer(chat.links)}
             {...(asker && { asker })}
             focusTitle={focusTitle}
-            {...(approvalHeading && { approvalHeading })}
           />
         )}
       </Presence>
@@ -967,6 +1075,7 @@ export function ChatQueueSection({
   onResume: () => void;
 }) {
   const { queue, queue_paused: paused } = chat;
+  const canSendNow = useCanSendQueued(chat);
   const [moving, setMoving] = useState(false);
   const canMove = !moving && !draftLocked;
   const reorder = (index: number, by: -1 | 1) => {
@@ -1041,16 +1150,7 @@ export function ChatQueueSection({
                         }
                       : undefined
                   }
-                  canSendNow={
-                    !queued.editing &&
-                    (!live ||
-                      canSteer(
-                        chat,
-                        queued.attachments?.some((file) =>
-                          file.media_type.startsWith("image/"),
-                        ),
-                      ))
-                  }
+                  canSendNow={canSendNow(queued)}
                   {...(live && {
                     steerEffect: chat.steering.effect ?? "",
                   })}

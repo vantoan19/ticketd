@@ -195,6 +195,10 @@ impl DesktopLogs {
     /// Runs `f` with this handle's subscriber as the current one on this thread. For tests,
     /// which cannot share the process-wide subscriber.
     pub fn with_default<T>(&self, f: impl FnOnce() -> T) -> T {
+        // Keep more than one live Dispatch while scoped so tracing-core's `JustOne`
+        // fast path cannot evaluate a new callsite against an unrelated thread's
+        // NoSubscriber and permanently cache `Interest::never()` during parallel tests.
+        let _keep_multi = Dispatch::new(tracing::subscriber::NoSubscriber::default());
         tracing::dispatcher::with_default(&self.dispatch, f)
     }
 

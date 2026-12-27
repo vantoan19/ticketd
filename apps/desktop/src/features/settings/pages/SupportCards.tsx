@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Coffee, ExternalLink, Star } from "lucide-react";
+import { Coffee, ExternalLink, Star } from "@/features/settings/icons";
 import { workspaceClient } from "@/lib/api/workspace";
 import {
   describeFailure,
@@ -38,7 +38,7 @@ export function SupportCards({
         <div className="settings-list support-card" data-kind="star">
           <div className="support-card-main">
             <IconTile>
-              <Star size={24} aria-hidden="true" />
+              <Star size={16} aria-hidden="true" />
             </IconTile>
             <p>Helps other people find ticketd.</p>
           </div>
@@ -59,7 +59,7 @@ export function SupportCards({
           <div className="settings-list support-card" data-kind="coffee">
             <div className="support-card-main">
               <IconTile>
-                <Coffee size={24} aria-hidden="true" />
+                <Coffee size={16} aria-hidden="true" />
               </IconTile>
               <p>Helps one maintainer keep ticketd going.</p>
             </div>

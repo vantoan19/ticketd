@@ -275,3 +275,57 @@ test("Escape closes the Link a Document picker", async () => {
     ).toBeNull(),
   );
 });
+
+test("right-clicking a Document opens its menu with the ⋯ rows plus Open and Copy Markdown link", async () => {
+  bridge.invoke.mockResolvedValue(null);
+  const writeText = vi.fn(async () => undefined);
+  Object.assign(navigator, { clipboard: { writeText } });
+  const open = vi.fn();
+  const view = {
+    ...base,
+    documents: [{ id: "doc", heading: "Proposal", trashed: false }],
+  };
+  render(<Harness view={view} open={open} />);
+  const row = screen.getByRole("button", { name: "Proposal" }).closest("li")!;
+  fireEvent.contextMenu(row);
+  const menu = screen.getByRole("menu", { name: "Proposal actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Open↵", "Set as spec", "Copy Markdown link", "Remove from Plan"]);
+  expect(row.getAttribute("data-ctx-target")).toBe("row");
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),
+  );
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      "[Proposal](ticketd://document/doc)",
+    ),
+  );
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Open/ }));
+  expect(open).toHaveBeenCalledWith("doc", "Back to Plan");
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove from Plan" }));
+  expect(await screen.findByText("Removed Proposal from Plan")).toBeTruthy();
+});
+
+test("an archived Plan's Document menu has no Plan changes", () => {
+  const view = {
+    ...base,
+    plan: { ...plan, archived: true },
+    documents: [{ id: "doc", heading: "Proposal", trashed: false }],
+  };
+  render(<Harness view={view} />);
+  fireEvent.contextMenu(
+    screen.getByRole("button", { name: "Proposal" }).closest("li")!,
+  );
+  const menu = screen.getByRole("menu", { name: "Proposal actions" });
+  expect(
+    within(menu).queryByRole("menuitem", { name: "Remove from Plan" }),
+  ).toBeNull();
+  expect(
+    within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),
+  ).toBeTruthy();
+});

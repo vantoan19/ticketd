@@ -50,6 +50,7 @@ pub fn branch(folder: &Path) -> Option<Branch> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A favicon's bytes and media type, for the Project icon.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Favicon {

@@ -1,21 +1,43 @@
 //! Files of Current work, Finished work, Unused, and the ordered files of one home.
 
-use std::collections::HashMap;
+use crate::format::{
+    ChangeToken::{Moves, Unchanged},
+    Storage, Table,
+};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "attachment_opens",
+        "device-local file viewing history",
+        Unchanged,
+    ),
+    Table::omitted(
+        "attachment_pdf_pages",
+        "page counts derived from local PDF previews",
+        Moves,
+    ),
+]);
+
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet, hash_map::Entry},
+};
 
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
-    AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
+    AttachmentKind, AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
     attachment_home::{home_ctes, home_from_row},
     attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
-    document_links::DOCUMENT_MENTIONS,
+    document_links::document_linked_tickets_from,
     documents::OPEN_TICKET_STATUSES,
     embedded_attachments::destinations_in_order,
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseRow {
     pub attachment: Attachment,
@@ -44,6 +66,51 @@ pub struct AttachmentCurrentWork {
     pub finished: u32,
     pub unused: u32,
     pub unused_size_bytes: u64,
+}
+
+/// Current work for the navigator. A folded stack carries its three stills
+/// in `files` and enough metadata to keep its count, order and unread state.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentCurrentWorkNavigator {
+    pub groups: Vec<AttachmentNavigatorGroup>,
+    pub current: u32,
+    pub finished: u32,
+    pub unused: u32,
+    pub unused_size_bytes: u64,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentNavigatorGroup {
+    pub plan: Option<AttachmentHomePlan>,
+    pub files: Vec<AttachmentBrowseRow>,
+    #[cfg_attr(
+        feature = "desktop-bindings",
+        ts(as = "Option<Vec<AttachmentCurrentStack>>", optional)
+    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stacks: Vec<AttachmentCurrentStack>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folded_count: Option<u32>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentCurrentStack {
+    pub source: AttachmentHome,
+    pub members: Vec<AttachmentStackMember>,
+    pub newest: Option<String>,
+    pub has_tags: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Serialize)]
+pub struct AttachmentStackMember {
+    pub id: String,
+    pub unread: bool,
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -168,7 +235,134 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentCurrentWork, Error> {
-        self.recover_uploads()?;
+        self.read_current_work(
+            file_type,
+            filter,
+            Self::browse_row,
+            &mut CurrentWorkFolds::default(),
+        )
+    }
+
+    /// Send ordinary rows and stack stills in the same order as Current work.
+    /// Tag grouping renders individual rows, so it requests the complete view.
+    pub fn current_work_attachment_navigator(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        include_stack_members: bool,
+    ) -> Result<AttachmentCurrentWorkNavigator, Error> {
+        self.current_work_attachment_navigator_with_folds(
+            file_type,
+            filter,
+            include_stack_members,
+            &[],
+        )
+    }
+
+    /// Folded Plan groups and Open tickets (`None`) return their header count only.
+    pub fn current_work_attachment_navigator_with_folds(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        include_stack_members: bool,
+        folded_groups: &[Option<String>],
+    ) -> Result<AttachmentCurrentWorkNavigator, Error> {
+        let mut folds = CurrentWorkFolds {
+            closed: if include_stack_members {
+                HashSet::new()
+            } else {
+                folded_groups.iter().map(Option::as_deref).collect()
+            },
+            ..Default::default()
+        };
+        let read_row = if include_stack_members {
+            Self::browse_row
+        } else {
+            Self::browse_row_metadata
+        };
+        let work = self.read_current_work(file_type, filter, read_row, &mut folds)?;
+        let mut groups: Vec<_> = work
+            .groups
+            .into_iter()
+            .map(|group| {
+                if include_stack_members {
+                    AttachmentNavigatorGroup {
+                        plan: group.plan,
+                        files: group.files,
+                        stacks: Vec::new(),
+                        folded_count: None,
+                    }
+                } else {
+                    self.compact_work_group(group)
+                }
+            })
+            .collect();
+        folds.merge_into(&mut groups);
+        Ok(AttachmentCurrentWorkNavigator {
+            groups,
+            current: work.current,
+            finished: work.finished,
+            unused: work.unused,
+            unused_size_bytes: work.unused_size_bytes,
+        })
+    }
+
+    fn compact_work_group(&self, group: AttachmentWorkGroup) -> AttachmentNavigatorGroup {
+        let mut files = Vec::new();
+        let mut stacks = Vec::new();
+        for home in group.files.chunk_by(|left, right| left.home == right.home) {
+            if let Some(source) = home[0].home.as_ref().filter(|_| home.len() >= 4) {
+                stacks.push(AttachmentCurrentStack {
+                    source: source.clone(),
+                    members: home
+                        .iter()
+                        .map(|row| AttachmentStackMember {
+                            id: row.attachment.id.clone(),
+                            unread: !row.opened,
+                            local: row.attachment.kind == AttachmentKind::LocalSnapshot,
+                        })
+                        .collect(),
+                    newest: home
+                        .iter()
+                        .filter_map(|row| row.attachment.added_at.as_ref())
+                        .max()
+                        .cloned(),
+                    has_tags: home.iter().any(|row| !row.tags.is_empty()),
+                });
+                // Keep the same image-first stills as the other Files views.
+                let thumbnails = home
+                    .iter()
+                    .filter(|row| row.family == AttachmentFamily::Image)
+                    .chain(
+                        home.iter()
+                            .filter(|row| row.family != AttachmentFamily::Image),
+                    )
+                    .take(3);
+                files.extend(thumbnails.cloned());
+            } else {
+                files.extend(home.iter().cloned());
+            }
+        }
+        // The metadata read skipped filesystem checks for all hidden members.
+        for row in &mut files {
+            row.missing = self.snapshot_missing(&row.attachment);
+        }
+        AttachmentNavigatorGroup {
+            plan: group.plan,
+            files,
+            stacks,
+            folded_count: None,
+        }
+    }
+
+    fn read_current_work(
+        &self,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        read_row: fn(&Self, &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow>,
+        folds: &mut CurrentWorkFolds<'_>,
+    ) -> Result<AttachmentCurrentWork, Error> {
+        self.prepare_discovery()?;
         let mut values = vec![file_type.key().to_owned().into()];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let classified = classified(&tags);
@@ -215,7 +409,14 @@ impl Workspace {
             if work.current == 0 {
                 break;
             }
-            current.push(OrderedFile::read(self, row, &mut source_positions)?);
+            if folds.summarize(row)? {
+                continue;
+            }
+            current.push(OrderedFile::read(
+                read_row(self, row)?,
+                row,
+                &mut source_positions,
+            )?);
         }
         work.groups = group_work(current, &source_positions);
         Ok(work)
@@ -344,7 +545,7 @@ impl Workspace {
                 Some(true) => results.names.push(self.browse_row(row)?),
                 Some(false) => {
                     let rank = row.get("entry_rank")?;
-                    let file = OrderedFile::read(self, row, &mut positions)?;
+                    let file = OrderedFile::read(self.browse_row(row)?, row, &mut positions)?;
                     if let Some((last, _, files)) = stacks.last_mut()
                         && *last == rank
                     {
@@ -465,7 +666,11 @@ impl Workspace {
         let mut files = Vec::new();
         let mut positions = HashMap::new();
         while let Some(row) = rows.next()? {
-            files.push(OrderedFile::read(self, row, &mut positions)?);
+            files.push(OrderedFile::read(
+                self.browse_row(row)?,
+                row,
+                &mut positions,
+            )?);
         }
         if matches!(
             set,
@@ -590,26 +795,36 @@ const ORDER_JOINS: &str = "LEFT JOIN documents d ON d.id = w.source_id AND w.pri
 
 pub(crate) fn classified(tags: &str) -> String {
     let homes = home_ctes();
+    let linked_tickets = document_linked_tickets_from("hd.document_id", "t");
     format!(
         "attachment_ids AS (
              SELECT id FROM attachments a WHERE quarantined = 0 AND purge_state = 'retained'
               AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
                AND (?1 = 'all' OR attachment_browse_type(original_filename) = ?1){tags}
-         ), {homes}, open_ticket_documents AS (
-             SELECT DISTINCT m.target_id
-             FROM {DOCUMENT_MENTIONS} m JOIN tickets t ON t.id = m.source_id
-             WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+         ), {homes}, document_home_open_tickets AS MATERIALIZED (
+             SELECT hd.document_id
+             FROM (
+                 SELECT DISTINCT h.document_id
+                 FROM attachment_homes h
+                 WHERE h.document_id IS NOT NULL
+                   AND coalesce(h.plan_archived, 1) != 0
+             ) hd
+             WHERE EXISTS (
+                 SELECT 1 {linked_tickets}
+                 WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
+             )
          ), classified_work AS (
              SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.reference, h.title, h.status,
                     h.plan_id, h.plan_name, h.plan_archived, h.spec,
                     h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                     CASE WHEN h.attachment_id IS NULL THEN 'unused'
                          WHEN h.plan_archived = 0 OR h.status IN ({OPEN_TICKET_STATUSES})
-                              OR o.target_id IS NOT NULL THEN 'current'
+                              OR o.document_id IS NOT NULL THEN 'current'
                          ELSE 'finished'
                     END AS bucket
-             FROM attachment_ids f LEFT JOIN attachment_homes h ON h.attachment_id = f.id
-             LEFT JOIN open_ticket_documents o ON o.target_id = h.document_id
+             FROM attachment_ids f
+             LEFT JOIN attachment_homes h ON h.attachment_id = f.id
+             LEFT JOIN document_home_open_tickets o ON o.document_id = h.document_id
          )"
     )
 }
@@ -625,13 +840,19 @@ pub(crate) fn usage() -> String {
 
 impl Workspace {
     pub(crate) fn browse_row(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
+        let mut file = self.browse_row_metadata(row)?;
+        file.missing = self.snapshot_missing(&file.attachment);
+        Ok(file)
+    }
+
+    fn browse_row_metadata(&self, row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
         let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
             || row.get::<_, Option<String>>("document_id")?.is_some();
         let attachment = attachment_row(row)?;
         let last_opened_at: Option<String> = row.get("last_opened_at")?;
         Ok(AttachmentBrowseRow {
             family: attachment.family(),
-            missing: self.snapshot_missing(&attachment),
+            missing: false,
             pdf_pages: row.get("pdf_pages")?,
             attachment,
             tags: attachment_tags_from_row(row)?,
@@ -654,9 +875,64 @@ struct OrderedFile {
     source_uri: Option<String>,
 }
 
+#[derive(Default)]
+struct CurrentWorkFolds<'a> {
+    closed: HashSet<Option<&'a str>>,
+    summaries: HashMap<Option<String>, AttachmentNavigatorGroup>,
+    newest: HashMap<Option<String>, (Option<String>, i64)>,
+}
+
+impl CurrentWorkFolds<'_> {
+    fn summarize(&mut self, row: &Row<'_>) -> rusqlite::Result<bool> {
+        if self.closed.is_empty() {
+            return Ok(false);
+        }
+        let plan_id: Option<String> = row.get("plan_id")?;
+        let rank = (row.get("added_at")?, row.get("added_order")?);
+        let newest = self.newest.entry(plan_id.clone()).or_default();
+        if rank > *newest {
+            *newest = rank;
+        }
+        if !self.closed.contains(&plan_id.as_deref()) {
+            return Ok(false);
+        }
+        let group = match self.summaries.entry(plan_id.clone()) {
+            Entry::Occupied(group) => group.into_mut(),
+            Entry::Vacant(group) => group.insert(AttachmentNavigatorGroup {
+                plan: if let Some(id) = plan_id {
+                    Some(AttachmentHomePlan {
+                        id,
+                        name: row.get("plan_name")?,
+                        archived: row.get("plan_archived")?,
+                    })
+                } else {
+                    None
+                },
+                files: Vec::new(),
+                stacks: Vec::new(),
+                folded_count: None,
+            }),
+        };
+        *group.folded_count.get_or_insert(0) += 1;
+        Ok(true)
+    }
+
+    fn merge_into(self, groups: &mut Vec<AttachmentNavigatorGroup>) {
+        if self.summaries.is_empty() {
+            return;
+        }
+        groups.extend(self.summaries.into_values());
+        // The latest File of the latest home is also the latest File in the group.
+        groups.sort_by_cached_key(|group| {
+            let id = group.plan.as_ref().map(|plan| plan.id.clone());
+            (id.is_none(), Reverse(self.newest.get(&id).cloned()))
+        });
+    }
+}
+
 impl OrderedFile {
     fn read(
-        workspace: &Workspace,
+        file: AttachmentBrowseRow,
         row: &Row<'_>,
         source_positions: &mut SourcePositions,
     ) -> rusqlite::Result<Self> {
@@ -669,7 +945,7 @@ impl OrderedFile {
             source_positions.insert(source_id.clone(), positions);
         }
         Ok(Self {
-            row: workspace.browse_row(row)?,
+            row: file,
             added_order: row.get("added_order")?,
             priority: row.get("priority")?,
             source_order: row.get("source_order")?,
@@ -767,4 +1043,89 @@ fn group_work(rows: Vec<OrderedFile>, positions: &SourcePositions) -> Vec<Attach
             files: homes.into_iter().flatten().map(|file| file.row).collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        AttachmentBrowseType, AttachmentStackScope, LibraryTagFilter,
+        document_links::query_plan_tests::{
+            CONTEXT_MENTIONS_TARGET_SEARCHES, FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS,
+            QueryPlanReport, TICKET_DOCUMENTS_TARGET_SEARCH, TICKETS_PK_SEARCH,
+            append_embedded_file, inspect_query_plans, seed_query_plan_fixture,
+        },
+    };
+
+    #[test]
+    fn current_work_and_finished_attachments_use_target_first_document_links() {
+        let mut fixture = seed_query_plan_fixture();
+        // Exercise multiple files sharing both an open non-Plan Document home and a finished
+        // Document home so `document_home_open_tickets` evaluates each distinct Document once.
+        append_embedded_file(
+            &mut fixture.workspace,
+            &fixture.open_doc_id,
+            "open-1.png",
+            b"open-1",
+            "Open 1",
+        );
+        append_embedded_file(
+            &mut fixture.workspace,
+            &fixture.open_doc_id,
+            "open-2.png",
+            b"open-2",
+            "Open 2",
+        );
+        append_embedded_file(
+            &mut fixture.workspace,
+            &fixture.finished_doc_id,
+            "done-2.png",
+            b"done-2",
+            "Done 2",
+        );
+
+        let (work, work_plan) =
+            inspect_query_plans(&fixture.workspace, |ws| ws.current_work_attachments()).unwrap();
+        assert_eq!((work.current, work.finished, work.unused), (3, 2, 0));
+        assert_attachment_work_plan("current_work_attachments", &work_plan);
+
+        let (finished_page, finished_plan) = inspect_query_plans(&fixture.workspace, |ws| {
+            ws.attachment_stack_page(
+                AttachmentStackScope::Finished,
+                AttachmentBrowseType::All,
+                50,
+                0,
+                &LibraryTagFilter::default(),
+            )
+        })
+        .unwrap();
+        assert_eq!(finished_page.rows.len(), 2);
+        assert_attachment_work_plan("attachment_stack_page(Finished)", &finished_plan);
+    }
+
+    fn assert_attachment_work_plan(label: &str, report: &QueryPlanReport) {
+        // Pre-existing non-document-link CTEs in `attachment_home::home_ctes()` (`home_candidates`
+        // using `tickets_recent` before ANALYZE) and `attachment_retention::protection_cte()`
+        // (`attachment_protections` using `SCAN t` after ANALYZE when `ticket_attachments` is
+        // empty) share this statement, so whole-statement `"tickets_recent"` and `SCAN t` checks
+        // would fail on those unrelated CTEs. Verify the materialized deduplicated Document-home
+        // lookup in `document_home_open_tickets` directly via `assert_target_first_subquery_join`,
+        // indexed target-equality searches, and forbidden `numeric_mentions` / scan checks.
+        report.assert_matching_statements(
+            label,
+            |sql| sql.contains("classified_work"),
+            &[
+                "MATERIALIZE document_home_open_tickets",
+                TICKET_DOCUMENTS_TARGET_SEARCH,
+                TICKETS_PK_SEARCH,
+            ],
+            FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS,
+            &["numeric_mentions", "open_ticket_documents"],
+        );
+        report.assert_target_first_subquery_join(label, |sql| sql.contains("classified_work"));
+        report.assert_matching_statements_use_any_detail(
+            label,
+            |sql| sql.contains("classified_work"),
+            CONTEXT_MENTIONS_TARGET_SEARCHES,
+        );
+    }
 }

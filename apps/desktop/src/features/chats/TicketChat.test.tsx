@@ -140,7 +140,9 @@ test("a Codex Chat can find skills after its Project folder is missing", async (
   await screen.findByRole("button", { name: /Codex.*model/i });
   const box = screen.getByLabelText("Describe a task or ask a question");
   fireEvent.change(box, { target: { value: "$ch" } });
-  await waitFor(() => expect(skills).toHaveBeenCalledWith("codex", null));
+  await waitFor(() =>
+    expect(skills).toHaveBeenCalledWith("codex", null, undefined),
+  );
   expect(await screen.findByText("$check-logs")).toBeTruthy();
 
   fireEvent.keyDown(scratch, { key: "Enter" });
@@ -150,7 +152,11 @@ test("a Codex Chat can find skills after its Project folder is missing", async (
   await screen.findByRole("button", { name: "Folder: /work/replacement" });
   fireEvent.change(box, { target: { value: "$che" } });
   await waitFor(() =>
-    expect(skills).toHaveBeenCalledWith("codex", "/work/replacement"),
+    expect(skills).toHaveBeenCalledWith(
+      "codex",
+      "/work/replacement",
+      undefined,
+    ),
   );
   expect(await screen.findByText("$check-logs")).toBeTruthy();
   expect(

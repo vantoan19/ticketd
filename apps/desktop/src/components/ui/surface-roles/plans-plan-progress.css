@@ -33,3 +33,34 @@
 .plan-split-bar[data-variant="summary"] {
   background: var(--accent);
 }
+
+@media (forced-colors: active) {
+  .plan-ring,
+  .plan-split-bar {
+    forced-color-adjust: none;
+  }
+  .plan-ring-track {
+    stroke: GrayText;
+  }
+  .plan-ring-moving {
+    stroke: Highlight;
+  }
+  .plan-ring-done {
+    stroke: CanvasText;
+  }
+  .plan-split-bar[data-variant],
+  .plan-split-bar {
+    background: Canvas;
+    outline: 1px solid GrayText;
+    outline-offset: -1px;
+  }
+  .plan-split-bar [data-segment="done"] {
+    background: CanvasText;
+  }
+  .plan-split-bar [data-segment="review"] {
+    background: Highlight;
+  }
+  .plan-split-bar [data-segment="progress"] {
+    background: GrayText;
+  }
+}

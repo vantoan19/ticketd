@@ -80,7 +80,9 @@ const open = async (patch: Partial<Automation> = {}) => {
     </ChatClientContext>,
   );
   const rows = await screen.findByRole("list", { name: "Automations" });
-  fireEvent.click(within(rows).getAllByRole("button")[0]!);
+  fireEvent.click(
+    await within(rows).findByRole("button", { name: /^Weekly summary/ }),
+  );
   return screen.findByRole("application", { name: "Steps" });
 };
 const triggerCard = (steps: HTMLElement) =>

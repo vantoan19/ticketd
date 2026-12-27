@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
@@ -51,12 +51,17 @@ export function CopyButton({
 }) {
   const { copied, error, copy } = useCopy();
   // The tooltip keeps the short label; the name tells rows apart.
-  const name: object = subject ? { "aria-label": `${label} ${subject}` } : {};
+  const name = subject ? `${label} ${subject}` : label;
   const stateLabel = copied ? "Copied" : error ? "Copy unavailable" : label;
-  const glyph = copied ? <Check aria-hidden /> : (icon ?? <Copy aria-hidden />);
+  const glyphSize =
+    caption || size === "icon-card" || size === "icon-quiet" ? 14 : 16;
+  const glyph = copied ? (
+    <DesktopIcon name="Check" size={glyphSize} />
+  ) : (
+    (icon ?? <DesktopIcon name="Copy" size={glyphSize} />)
+  );
   const buttonProps = {
     type: "button" as const,
-    ...name,
     ...(shortcutId && { "aria-keyshortcuts": ariaKeyShortcuts(shortcutId) }),
     className,
     disabled,
@@ -72,7 +77,7 @@ export function CopyButton({
           <Button
             variant="ghost"
             size="compact-caption"
-            aria-label={stateLabel}
+            aria-label={copied && !subject ? "Copied" : name}
             {...buttonProps}
           >
             {glyph} {copied ? "Copied" : caption}
@@ -81,7 +86,8 @@ export function CopyButton({
       ) : (
         <IconButton
           size={size}
-          label={stateLabel}
+          label={name}
+          tooltipLabel={stateLabel}
           {...(shortcutId &&
             !copied &&
             !error && {

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, RefreshCw, RotateCw } from "lucide-react";
+import { Download, RefreshCw, RotateCw } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -11,6 +11,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { updateClient } from "@/features/updates/client";
+import { DownloadProgress } from "@/features/updates/DownloadProgress";
 import {
   initialUpdateState,
   useUpdates,
@@ -61,6 +62,18 @@ export function AboutUpdates() {
     case "downloading":
       description = `Downloading and checking ticketd ${state.update.version}…`;
       checkLabel = "Downloading…";
+      checking = true;
+      break;
+    case "closing_chats":
+      title = `Updating to ticketd ${state.update.version}`;
+      description = "Closing Chats…";
+      checkLabel = "Closing Chats…";
+      checking = true;
+      break;
+    case "installing":
+      title = `Updating to ticketd ${state.update.version}`;
+      description = "Installing…";
+      checkLabel = "Installing…";
       checking = true;
       break;
     case "up_to_date":
@@ -179,11 +192,16 @@ export function AboutUpdates() {
         <SettingsListFooter actions={action}>
           <div className="flex flex-wrap items-center gap-x-2">
             <div className="min-w-0 wrap-anywhere" role="status">
-              <div className="flex items-center gap-2 font-mono">
+              <div className="about-update-title flex items-center gap-2 font-mono">
                 {state.status === "ready" && <StatusDot tone="unread" />}
                 <span>{title}</span>
               </div>
-              <div>{description}</div>
+              <DownloadProgress
+                description={description}
+                progress={
+                  state.status === "downloading" ? state.percent : undefined
+                }
+              />
             </div>
             {state.status !== "manual_install" && release}
           </div>

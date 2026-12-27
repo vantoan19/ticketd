@@ -1,4 +1,4 @@
-import { toFailure, type FailureCode } from "./bridge-failure";
+import { toFailure, type ReportedFailureCode } from "./bridge-failure";
 
 /**
  * What a failure says to people, decided by its kind: a title naming what did
@@ -6,7 +6,7 @@ import { toFailure, type FailureCode } from "./bridge-failure";
  * and what is safe, the next step, and the raw text for "Details" only.
  */
 export type FailureDescription = {
-  code: FailureCode;
+  code: ReportedFailureCode;
   /** "Couldn't {verb} {object}", sentence case, no period. */
   title: string;
   /** The plain cause and what is safe, ending with a period. */
@@ -68,7 +68,7 @@ export function sentence(text: string): string {
 }
 
 function plainCause(
-  code: FailureCode,
+  code: ReportedFailureCode,
   message: string,
   readable: boolean,
   safetyBackup?: string,
@@ -100,6 +100,13 @@ function plainCause(
     case "worktree_selection_required":
     case "source_repository_not_listed":
       return sentence(message);
+    case "damaged_upload": {
+      // The core names the upload by its ID (a UUID, never user content).
+      const id = message.match(
+        /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
+      )?.[0];
+      return `A damaged upload${id ? ` (ID ${id})` : ""} stopped this. Its files were kept; repair or remove its folder in the Workspace's attachments folder, then try again.`;
+    }
     case "too_large":
       return "The file is larger than the upload limit.";
     case "not_signed_in":
@@ -109,6 +116,8 @@ function plainCause(
       return "This build of ticketd has no Google Drive app configuration. Install a build with Google Drive enabled. Your local files are unaffected.";
     case "sign_in_cancelled":
       return "Sign-in wasn't finished in your browser, so nothing changed.";
+    case "not_configured":
+      return "Configure the source before using it.";
     case "extension_crash_limit":
       return "The source extension stopped after repeated crashes.";
     case "extension_timeout_limit":
@@ -156,8 +165,10 @@ function plainCause(
   }
 }
 
-function nextStep(code: FailureCode): FailureDescription["action"] {
+function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
+    case "unrecognized":
+    case "not_configured":
     case "too_large":
       // Retrying cannot help and the Files page has no limit to change: the text says it.
       return null;
@@ -214,7 +225,11 @@ export function describeFailure(
       code === "installed_workspace_unavailable"
         ? "Couldn't load the replacement Workspace"
         : `Couldn't ${action}`,
-    sentence: plainCause(code, failure.message, readable, failure.safetyBackup),
+    sentence:
+      // A read commits nothing, so an unclassified one can say so.
+      code === "failed" && !readable && action.startsWith("load ")
+        ? "Nothing was changed. Try again, or open Details to see why."
+        : plainCause(code, failure.message, readable, failure.safetyBackup),
     action: nextStep(code),
     details: failure.message,
     ...(code === "installed_workspace_unavailable" &&

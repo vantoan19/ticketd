@@ -1,14 +1,14 @@
 /** The id of the trigger's card; the core names trigger problems the same way. */
 export const TRIGGER_ID = "trigger";
 
-export const CARD_WIDTH = 240;
+export const CARD_WIDTH = 276;
 export const CARD_HEIGHT = 76;
 /** The line between two cards, which is also where a step is inserted. */
 export const GAP = 56;
 /** The + that ends a path. */
 export const END_SIZE = 32;
 /** Between two paths side by side. */
-const PATH_GAP = 48;
+const PATH_GAP = 56;
 /** Added below an If, so its lines have room to part and say Yes and No. */
 const BRANCH_DROP = 20;
 
@@ -97,6 +97,7 @@ function column(
   after: string,
   y: number,
   height: number,
+  gap: number,
   list?: FlowList,
 ): Block {
   const id = `add-${list ? `${list.step}.${list.path}-` : ""}${index}`;
@@ -110,9 +111,9 @@ function column(
       axis: CARD_WIDTH / 2,
       first: id,
     };
-  const below = y + height + GAP;
+  const below = y + height + gap;
   const path = (path: FlowPath, steps: FlowStep[], y: number) =>
-    column(steps, 0, step.id, y, height, { step: step.id, path });
+    column(steps, 0, step.id, y, height, gap, { step: step.id, path });
   let under: Block;
   if (step.yes || step.no) {
     // An If ends its list: the run goes down one of its paths and ends there,
@@ -135,7 +136,7 @@ function column(
       first: "",
     };
   } else {
-    const next = column(steps, index + 1, step.id, below, height, list);
+    const next = column(steps, index + 1, step.id, below, height, gap, list);
     under = { ...next, edges: [edge(step.id, next.first), ...next.edges] };
   }
   // A failure path starts one row down, to the side of all that is under its
@@ -146,7 +147,7 @@ function column(
   const x = under.axis - CARD_WIDTH / 2;
   return {
     items: [
-      { kind: "add", ...place, x, y: y - GAP },
+      { kind: "add", ...place, x, y: y - gap },
       { kind: "card", id: step.id, x, y },
       ...(failure?.items ?? []),
       ...under.items,
@@ -167,13 +168,15 @@ function column(
  * Arranges a flow top to bottom: the trigger, then each step directly below the
  * one before, with a place to add a step on every line and at the end of every
  * path. An If's Yes and No paths sit side by side below it; a failure path sits
- * to the side of its step. `cardHeight` is the height every card is drawn at.
+ * to the side of its step. `cardHeight` is the height every card is drawn at,
+ * `gap` the room between a card and the next.
  */
 export function layoutFlow(
   steps: FlowStep[],
   cardHeight = CARD_HEIGHT,
+  gap = GAP,
 ): FlowLayout {
-  const flow = column(steps, 0, TRIGGER_ID, cardHeight + GAP, cardHeight);
+  const flow = column(steps, 0, TRIGGER_ID, cardHeight + gap, cardHeight, gap);
   return {
     items: [
       { kind: "card", id: TRIGGER_ID, x: flow.axis - CARD_WIDTH / 2, y: 0 },

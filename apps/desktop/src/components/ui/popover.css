@@ -1,0 +1,8 @@
+/* Flip first, then size the surface to the pane when the preferred width cannot fit. */
+.ui-popover[data-slot="popover-content"]:not([data-variant="status"]) {
+  max-width: min(
+    calc(100vw - 32px),
+    var(--radix-popover-content-available-width, 100vw)
+  );
+  overflow-wrap: anywhere;
+}

@@ -1,3 +1,11 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "ticket_history",
+    "number, ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id, sync_snapshot",
+    Moves,
+).legacy_export_order(31)]);
+
 use std::{fmt, str::FromStr};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -5,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     Todo,
@@ -112,8 +121,10 @@ impl FromStr for Status {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::RecordOrigin>,
     pub kind: String,
@@ -172,6 +183,18 @@ pub(crate) fn record(
     to: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
+    record_at(transaction, ticket_id, kind, from, to, agent, None)
+}
+
+pub(crate) fn record_at(
+    transaction: &Connection,
+    ticket_id: &str,
+    kind: &str,
+    from: &str,
+    to: &str,
+    agent: Option<&str>,
+    timestamp: Option<&str>,
+) -> Result<(), Error> {
     let agent = clean_agent(agent);
     if kind == "status"
         && !matches!(
@@ -179,7 +202,10 @@ pub(crate) fn record(
             Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
         )
     {
-        let time = crate::provenance::now(transaction)?;
+        let time = match timestamp {
+            Some(timestamp) => timestamp.to_owned(),
+            None => crate::provenance::now(transaction)?,
+        };
         let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
         transaction.execute(
             "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)

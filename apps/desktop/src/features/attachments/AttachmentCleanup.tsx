@@ -19,6 +19,8 @@ import { AttachmentThumbnail } from "./AttachmentThumbnail";
 import { fileType, purged } from "./file-words";
 import { formatSize } from "./format-size";
 import { usageContext } from "./usage-context";
+import "./file-dialog.css";
+import "./file-review-dialogs.css";
 
 const PAGE = 50;
 
@@ -163,7 +165,12 @@ export function AttachmentCleanup({
     <DialogShell
       {...presence.dialog}
       title="Clean up unused files"
-      description="Move unused files to quarantine. You can restore them until you delete them permanently."
+      description={
+        <span data-file-dialog="cleanup">
+          You can restore files from quarantine until you delete them
+          permanently.
+        </span>
+      }
       primaryLabel={showPrimary ? "Move to quarantine" : null}
       cancelLabel={showPrimary ? "Cancel" : "Close"}
       blockedReason={
@@ -222,6 +229,11 @@ export function AttachmentCleanup({
                   aria-label="Select all unused files"
                   disabled={busy}
                   checked={allChosen}
+                  ref={(box) => {
+                    // A part of the files is chosen: neither checked nor empty.
+                    if (box)
+                      box.indeterminate = !allChosen && selected.length > 0;
+                  }}
                   onChange={(event) =>
                     setSelected(
                       event.target.checked

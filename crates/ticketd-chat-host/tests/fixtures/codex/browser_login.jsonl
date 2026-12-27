@@ -1,0 +1,10 @@
+{"note":"Synthetic app-server login traffic based on OpenAI’s documented browser login flow."}
+{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"}}}}
+{"server":{"id":1,"result":{"platformOs":"windows"}}}
+{"client":{"method":"initialized"}}
+{"client":{"id":2,"method":"account/login/start","params":{"type":"chatgpt"}}}
+{"server":{"id":2,"result":{"type":"chatgpt","loginId":"this-attempt","authUrl":"https://auth.openai.com/oauth/authorize?state=synthetic"}}}
+{"server":{"method":"account/login/completed","params":{"loginId":"old-attempt","success":false,"error":"Old attempt failed"}}}
+{"server":{"method":"account/login/completed","params":{"loginId":"this-attempt","success":true,"error":null}}}
+{"client":{"id":3,"method":"account/read","params":{"refreshToken":false}}}
+{"server":{"id":3,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"requiresOpenaiAuth":true}}}

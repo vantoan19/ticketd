@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { spring } from "@/lib/motion-tokens";
 
-/** Zoom limits every graph shares. Fit never goes below 100%; the canvas pans. */
+/**
+ * Zoom limits every graph shares. `fit` is the floor of a ticket's dependency
+ * Fit; the workspace and context graphs fit their width down to `min`.
+ */
 export const GRAPH_ZOOM = { min: 0.5, max: 2, fit: 1 } as const;
 
 export type GraphGlide = {

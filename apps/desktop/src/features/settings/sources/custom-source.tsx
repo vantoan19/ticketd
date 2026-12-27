@@ -1,4 +1,4 @@
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Plus } from "@/features/settings/icons";
 import { StatusLabel } from "@/components/ui/status-label";
 import {
   SettingsList,
@@ -69,7 +69,7 @@ export function AddCustomSourceRow({
         <SettingsRow
           leading={
             <SettingsRowTile>
-              <Plus />
+              <Plus size={18} />
             </SettingsRowTile>
           }
           title={
@@ -82,7 +82,7 @@ export function AddCustomSourceRow({
               Add a custom source
             </button>
           }
-          description="A program built on ticketd’s ticket source contract, by you or someone else."
+          description="Choose a folder containing a ticket source extension."
           trailing={
             <span className="custom-source-chevron" aria-hidden="true">
               <ChevronRight size={16} />

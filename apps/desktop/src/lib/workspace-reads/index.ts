@@ -2,8 +2,9 @@
 // here; only this folder may import @tanstack/react-query. Test helpers are in
 // "./testing" and "./fake-signal" and are imported by tests only.
 export { WorkspaceReads } from "./WorkspaceReads";
+export { showAnswersByFrame } from "./engine";
 export { Visibility } from "./Visibility";
-export { useVisible } from "./visibility-context";
+export { HiddenContext, useVisible } from "./visibility-context";
 export {
   read,
   pagedRead,
@@ -14,14 +15,22 @@ export {
   updatePagedRead,
 } from "./catalog";
 export type { ReadSpec, PagedReadSpec, Returned, Fill, Skip } from "./catalog";
+export { useReadMany, type BatchedRead } from "./use-read-many";
 export { useRead } from "./use-read";
 export { useKnown } from "./use-known";
 export { usePagedRead } from "./use-paged-read";
 export type { PagedState } from "./use-paged-read";
-export type { ReadState, ReadStatus } from "./read-state";
+export type { ReadOptions, ReadState, ReadStatus } from "./read-state";
 export { withCurrent } from "./read-state";
 export { useWrote } from "./use-wrote";
+export { usePrime } from "./use-prime";
 export { useReplaced } from "./use-replaced";
-export { ticketRead, ticketTagVocabularyRead } from "./reads";
+export {
+  attachmentLinkRead,
+  ticketRead,
+  ticketTagVocabularyRead,
+} from "./reads";
 export { pollWorkspaceChanges } from "./change-signal";
 export type { ChangeSignal } from "./change-signal";
+/** The next value, with every part that reads the same keeping its old object. */
+export { replaceEqualDeep as keepUnchanged } from "@tanstack/react-query";

@@ -6,13 +6,14 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde_json::json;
-use ticketd_chat_host::testing::{FakeAdapter, SubmitReply, Written};
 use ticketd_chat_host::{
     ApprovalDecision, Capabilities, Capability, DeliveryEvidence, EventKind, HarnessSettings,
     InteractionRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeTurnId, NoticeKind,
     Problem, ProblemKind, ProviderDetail, SettingOutcome, ToolStatus, TurnOutcome,
 };
 use ticketd_core::{ChatDelivery, ChatSubmissionIntent};
+use ticketd_test_support::chat::{FakeAdapter, SubmitReply, Written};
+use ticketd_test_support::workspace::temp_workspace;
 
 use crate::chat_view::BranchView;
 
@@ -103,6 +104,16 @@ async fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     .expect(description);
 }
 
+pub(super) async fn wait_for_turn(workspace: &Workspace, chat_id: &str, state: ChatTurnState) {
+    wait_until("the expected Turn state reaches the Workspace", || {
+        workspace
+            .chat_latest_turn(chat_id)
+            .unwrap()
+            .is_some_and(|turn| turn.state == state)
+    })
+    .await;
+}
+
 impl Fixture {
     async fn new() -> Self {
         Self::with_adapter(FakeAdapter::codex()).await
@@ -113,8 +124,7 @@ impl Fixture {
     }
 
     async fn with_adapters(fake: FakeAdapter, claude: Option<FakeAdapter>) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
+        let (dir, path) = temp_workspace().unwrap();
         // The desktop creates its workspace before its session opens it.
         drop(Workspace::open(&path).unwrap());
         let mut adapters: Vec<Arc<dyn HarnessAdapter>> = vec![Arc::new(fake.clone())];
@@ -168,20 +178,36 @@ impl Fixture {
     }
 
     async fn wait_for_turn(&self, chat_id: &str, state: ChatTurnState) {
-        let workspace = self.core();
-        wait_until("the expected Turn state reaches the Workspace", || {
-            workspace
-                .chat_latest_turn(chat_id)
-                .unwrap()
-                .is_some_and(|turn| turn.state == state)
+        wait_for_turn(&self.core(), chat_id, state).await;
+    }
+
+    /// The Chat's problem, once a failure of this kind is saved and shown.
+    async fn wait_for_problem(
+        &self,
+        chat_id: &str,
+        kind: ChatProblemKind,
+    ) -> crate::chat_view::Problem {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (opened, _) = self.open(chat_id).await;
+                if let Some(problem) = opened.snapshot.chat.problem
+                    && problem.kind == kind
+                {
+                    return problem;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         })
-        .await;
+        .await
+        .expect("the problem reaches the view")
     }
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
+            home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(self.dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,
@@ -194,7 +220,7 @@ impl Fixture {
         }
     }
 
-    /// A Chat whose first message was acknowledged and started `turn-1`.
+    /// A Chat created with an initial message.
     async fn chat(&self) -> String {
         let created = self.chats.create(self.input("first")).await.unwrap();
         settle().await;
@@ -234,6 +260,33 @@ impl Fixture {
     async fn emit(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
         settle().await;
+    }
+
+    // Fill the history window in one Workspace transaction. Events under test still use the adapter.
+    fn append_completed_steps(&self, chat_id: &str, count: usize) {
+        let mut workspace = self.core();
+        let turn = workspace.chat_latest_turn(chat_id).unwrap().unwrap();
+        let steps = (0..count)
+            .map(|number| ChatObservation::Tool {
+                tool_id: format!("{}:history-{number}", turn.id),
+                turn_id: Some(turn.id.clone()),
+                owner: ChatOwner::Main,
+                name: "commandExecution".to_owned(),
+                input: r#"{"type":"commandExecution","command":"ls"}"#.to_owned(),
+                state: ChatToolState::Completed,
+                output: None,
+            })
+            .collect();
+        workspace.record_chat_observations(chat_id, steps).unwrap();
+        let recent = workspace.chat_snapshot(chat_id, count).unwrap();
+        assert!(recent.earlier);
+        assert_eq!(recent.items.len(), count);
+        assert!(
+            recent
+                .items
+                .iter()
+                .all(|item| matches!(item, ChatItem::Tool(_)))
+        );
     }
 
     fn submitted(&self) -> Vec<String> {
@@ -322,6 +375,27 @@ async fn options_are_asked_once_per_version_and_say_why_when_there_are_none() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn harness_readiness_is_reused_until_fifteen_minutes_after_completion() {
+    let f = Fixture::new().await;
+    let current = || async {
+        f.chats
+            .harnesses()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|status| status.id == "codex")
+            .unwrap()
+            .status
+    };
+    assert_eq!(current().await, HarnessState::Ready);
+    f.fake.set_inspection(Inspection::NotInstalled);
+    tokio::time::advance(Duration::from_secs(14 * 60 + 59)).await;
+    assert_eq!(current().await, HarnessState::Ready);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(current().await, HarnessState::NotInstalled);
+}
+
+#[tokio::test(start_paused = true)]
 async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     let f = Fixture::new().await;
     let installed = |login| Inspection::Installed {
@@ -335,7 +409,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     f.fake.set_options(codex_options());
     let initial = f.chats.options("codex").await.unwrap();
@@ -352,7 +426,7 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
     f.fake.set_options(updated);
 
     // Within OPTIONS_TTL, the cached list is reused.
-    tokio::time::advance(OPTIONS_TTL - Duration::from_secs(1)).await;
+    tokio::time::advance(ticketd_chat_host::OPTIONS_TTL - Duration::from_secs(1)).await;
     assert_eq!(f.chats.options("codex").await.unwrap().models.len(), 2);
     assert_eq!(f.fake.options_asked(), 1);
 
@@ -369,9 +443,9 @@ async fn options_refresh_after_ttl_or_when_harness_becomes_unusable() {
 
     // Becoming unusable clears the cache so returning to usable re-asks immediately.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.chats.options("codex").await.unwrap();
     assert_eq!(f.fake.options_asked(), 3);
 }
@@ -390,7 +464,7 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         },
     };
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     // Start a probe before sign-out and hold it open across invalidation.
     f.fake.set_options(codex_options());
@@ -403,9 +477,9 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
 
     // Sign out and sign back in at the same CLI version, with updated models.
     f.fake.set_inspection(installed(LoginState::SignedOut));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
     f.fake.set_inspection(installed(LoginState::SignedIn));
-    f.chats.harnesses().await.unwrap();
+    f.chats.harnesses_with(true).await.unwrap();
 
     let mut refreshed_options = codex_options();
     refreshed_options
@@ -428,12 +502,17 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-c"]);
     assert_eq!(f.fake.options_asked(), 2);
 
-    // Now test overlapping refreshes: an older probe finishing after a newer one
-    // cannot overwrite or evict the newer cached result.
-    tokio::time::advance(OPTIONS_TTL).await;
+    // Now test SingleFlight coalescing and overlapping forced refresh: concurrent
+    // non-forced calls share one probe, while an overlapping forced refresh runs a
+    // newer probe that cannot be overwritten by the slower earlier probe.
+    tokio::time::advance(ticketd_chat_host::OPTIONS_TTL).await;
     f.fake.set_options(codex_options());
     let (probing_older, finish_older) = f.fake.hold_next_options();
     let older_task = {
+        let chats = Arc::clone(&f.chats);
+        tokio::spawn(async move { chats.options("codex").await.unwrap() })
+    };
+    let joined_task = {
         let chats = Arc::clone(&f.chats);
         tokio::spawn(async move { chats.options("codex").await.unwrap() })
     };
@@ -446,20 +525,122 @@ async fn stale_in_flight_options_probe_cannot_restore_invalidated_or_overwrite_n
         runs_as: None,
     });
     f.fake.set_options(newest_options);
-    let newest = f.chats.options("codex").await.unwrap();
+    let newest = f
+        .chats
+        .chat_options_with("codex", None, true)
+        .await
+        .unwrap();
     let models: Vec<_> = newest.models.iter().map(|m| m.model.id.as_str()).collect();
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
     assert_eq!(f.fake.options_asked(), 4);
 
     finish_older.send(()).unwrap();
     let older = older_task.await.unwrap();
+    let joined = joined_task.await.unwrap();
     assert_eq!(older.models.len(), 2);
+    assert_eq!(joined.models.len(), 2);
 
     // The newer cached result remains in place without another probe.
     let cached = f.chats.options("codex").await.unwrap();
     let models: Vec<_> = cached.models.iter().map(|m| m.model.id.as_str()).collect();
     assert_eq!(models, ["gpt-a", "gpt-b", "gpt-d"]);
     assert_eq!(f.fake.options_asked(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn named_account_options_route_through_harness_monitor_and_reject_unsupported_harnesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    drop(Workspace::open(&path).unwrap());
+    let account_id = uuid::Uuid::new_v4();
+    let options_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct ProfileOptionsAdapter {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl HarnessAdapter for ProfileOptionsAdapter {
+        fn harness(&self) -> Harness {
+            &ticketd_core::harnesses::CODEX
+        }
+        fn supports_profiles(&self) -> bool {
+            true
+        }
+        fn inspect<'a, 'async_trait>(
+            &'a self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Inspection> + Send + 'async_trait>>
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async { Inspection::NotInstalled })
+        }
+        fn options_target<'a, 'async_trait>(
+            &'a self,
+            target: ticketd_chat_host::HarnessTarget,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<ticketd_chat_host::HarnessOptions, String>>
+                    + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                assert!(target.profile_id.is_some());
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(codex_options())
+            })
+        }
+        fn open<'a, 'async_trait>(
+            &'a self,
+            _request: ticketd_chat_host::OpenRequest,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<
+                            ticketd_chat_host::OpenedRuntime,
+                            ticketd_chat_host::Problem,
+                        >,
+                    > + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            Self: 'async_trait,
+        {
+            panic!("not used")
+        }
+    }
+    let chats = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![
+            Arc::new(ProfileOptionsAdapter {
+                calls: Arc::clone(&options_calls),
+            }),
+            Arc::new(FakeAdapter::claude()),
+        ],
+        Vec::new(),
+        None,
+    );
+
+    let first = chats.chat_options("codex", Some(account_id)).await.unwrap();
+    let second = chats.chat_options("codex", Some(account_id)).await.unwrap();
+    assert_eq!(first.models.len(), 2);
+    assert_eq!(second.models.len(), 2);
+    assert_eq!(options_calls.load(Ordering::SeqCst), 1);
+
+    let rejected = chats
+        .chat_options("claude-code", Some(account_id))
+        .await
+        .unwrap_err();
+    assert!(
+        rejected
+            .message
+            .contains("Named accounts are not supported")
+    );
 }
 
 #[cfg(unix)]
@@ -525,6 +706,7 @@ esac
         .unwrap()
         .make_adapter)(&ticketd_chat_host::HostResources {
         executable_directory: None,
+        locator: None,
     })
     .unwrap();
     let chats = Chats::new(
@@ -1110,7 +1292,16 @@ async fn a_decided_approval_folds_into_the_step_it_answered_and_no_other() {
         option_id: "deny".to_owned(),
     };
     f.chats.answer(&id, &request_id, deny).await.unwrap();
-    settle().await;
+    // The decision reaches the view once the Workspace has saved it. That save is
+    // background work that may be tried again after 125 ms, which the 1 ms of `settle`
+    // cannot cover on the paused clock, so wait for the change instead.
+    wait_until("the decided step reaches the view", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["item"]["steps"][0]["decision"] == "You declined this")
+    })
+    .await;
     // The step it answered is shown again with the decision; the request is folded.
     let changes = seen.lock().unwrap().clone();
     let step = changes
@@ -1321,6 +1512,22 @@ async fn reopening_attaches_to_the_running_chat_and_closing_a_view_stops_nothing
 
 #[tokio::test]
 async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
+    async fn emit_page(f: &Fixture, feed: &Mutex<Vec<Value>>) {
+        // Bound the backlog on slow disks. Wait for each burst to be saved, not a timer per event.
+        for number in 0..205 {
+            let step = format!("cmd-{number}");
+            let event = command_tool(&step, "npm test", ToolStatus::Succeeded);
+            assert!(f.fake.emit(event).await);
+            if number % 5 == 4 {
+                let id = format!(":{step}");
+                wait_until(&format!("{step} reaches the view"), || {
+                    saw_saved_step(&feed.lock().unwrap(), &id, "done")
+                })
+                .await;
+            }
+        }
+    }
+
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -1332,18 +1539,27 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
     })
     .await;
 
-    for number in 0..205 {
-        let step = format!("cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 {
-            let id = format!(":{step}");
-            wait_until("the first page of Steps reaches the view", || {
-                saw_saved_step(&seen.lock().unwrap(), &id, "done")
-            })
-            .await;
-        }
-    }
+    f.start_sub_agent("earlier-agent", json!({"description": "Check history"}))
+        .await;
+    f.core()
+        .record_chat_observations(
+            &id,
+            vec![ChatObservation::Tool {
+                tool_id: "earlier-agent-step".to_owned(),
+                turn_id: None,
+                owner: ChatOwner::SubAgent {
+                    native_id: "earlier-agent".to_owned(),
+                },
+                name: "commandExecution".to_owned(),
+                input: json!({"command": "ls"}).to_string(),
+                state: ChatToolState::Completed,
+                output: Some("fixture output".to_owned()),
+            }],
+        )
+        .unwrap();
+    f.end_sub_agent("earlier-agent").await;
+
+    emit_page(&f, &seen).await;
     f.emit(command_tool("launch", "spawn", ToolStatus::Running))
         .await;
     wait_until(
@@ -1382,21 +1598,77 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
 
     // A busy Chat can grow by more than a page after the snapshot. Load earlier
     // must still reach back from that snapshot's first item.
-    for number in 0..205 {
-        let step = format!("new-cmd-{number}");
-        f.emit(command_tool(&step, "npm test", ToolStatus::Succeeded))
-            .await;
-        if number % 25 == 24 || number == 204 {
-            let id = format!(":{step}");
-            wait_until("the new page of Steps reaches the view", || {
-                saw_saved_step(&recent_feed.lock().unwrap(), &id, "done")
-            })
-            .await;
+    f.append_completed_steps(&id, 204);
+    f.emit(command_tool(
+        "new-cmd-204",
+        "npm test",
+        ToolStatus::Succeeded,
+    ))
+    .await;
+    wait_until("the new page reaches the view", || {
+        saw_saved_step(&recent_feed.lock().unwrap(), ":new-cmd-204", "done")
+    })
+    .await;
+    {
+        let updates = recent_feed.lock().unwrap();
+        for number in 0..204 {
+            let id = format!(":history-{number}");
+            assert!(saw_saved_step(&updates, &id, "done"), "missing Step {id}");
         }
     }
+    let (latest, _) = f.open(&id).await;
+    assert!(latest.snapshot.history_start.unwrap() > recent.snapshot.history_start.unwrap());
+    let before = recent.snapshot.history_start.unwrap();
+    assert!(
+        f.chats
+            .earlier("another-chat", recent.subscription, before)
+            .await
+            .is_err()
+    );
+    f.chats
+        .earlier(&id, recent.subscription, before)
+        .await
+        .unwrap();
+    let updates = recent_feed.lock().unwrap().clone();
+    let page = updates
+        .iter()
+        .find(|update| update["kind"] == "history")
+        .unwrap();
+    let mut combined = page["items"].as_array().unwrap().clone();
+    assert!(combined.iter().any(|item| {
+        item["id"] == "earlier-agent-step"
+            && item["owner"] == "earlier-agent"
+            && item["turn_id"] == "earlier-agent:run-1"
+    }));
+    assert!(combined.len() < 200);
+    assert_eq!(page["earlier"], false);
+    combined.extend(
+        recent
+            .snapshot
+            .items
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap()),
+    );
+    for update in &updates {
+        if update["kind"] != "item" {
+            continue;
+        }
+        let item = &update["item"];
+        let known = combined.iter_mut().find(|known| known["id"] == item["id"]);
+        if let Some(known) = known {
+            *known = item.clone();
+        } else {
+            combined.push(item.clone());
+        }
+    }
+
     let (opened, seen) = f
-        .open_with_history(&id, recent.snapshot.history_start, true)
+        .open_with_history(&id, page["history_start"].as_i64(), false)
         .await;
+    assert_eq!(
+        serde_json::to_value(&opened.snapshot.items).unwrap(),
+        json!(combined)
+    );
     assert!(!opened.snapshot.earlier);
     let messages: Vec<_> = opened
         .snapshot
@@ -1435,6 +1707,109 @@ async fn a_long_chat_keeps_its_earlier_messages_when_the_view_resyncs() {
         .filter_map(|change| change["item"]["text"].as_str())
         .collect();
     assert_eq!(replies, ["The latest reply"]);
+}
+
+#[tokio::test]
+async fn an_earlier_tool_keeps_its_saved_metadata_during_a_live_update() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let (_, full_feed) = f.open(&id).await;
+    let agent = "history-agent";
+    let native_item = "old-step";
+    f.start_sub_agent(agent, json!({"description": "Read reports"}))
+        .await;
+    let detail = || {
+        Some(ProviderDetail::new(
+            "commandExecution",
+            r#"{"type":"commandExecution","command":"ls"}"#,
+        ))
+    };
+    f.emit(EventKind::SubAgentToolUpdated {
+        sub_agent: NativeSubAgentId::new(agent),
+        item: NativeItemId::new(native_item),
+        title: "commandExecution".into(),
+        status: ToolStatus::Running,
+        output: None,
+        detail: detail(),
+    })
+    .await;
+    wait_until("the sub-agent's Step was saved", || {
+        saw_saved_step(&full_feed.lock().unwrap(), ":old-step", "running")
+    })
+    .await;
+    f.end_sub_agent(agent).await;
+    f.append_completed_steps(&id, ticketd_chat_host::SNAPSHOT_ITEMS);
+    let (recent, feed) = f.open(&id).await;
+    let before = recent.snapshot.history_start.unwrap();
+    assert!(recent.snapshot.earlier);
+    // The sub-agent's Step is older than this history, so its count follows the opening.
+    assert_eq!(recent.snapshot.chat.sub_agents[0].steps_count, None);
+    wait_until("the sub-agent's earlier Step is counted", || {
+        let told = feed.lock().unwrap();
+        told.iter()
+            .any(|update| update["chat"]["sub_agents"][0]["steps_count"] == 1)
+    })
+    .await;
+
+    // Hold the Workspace writer while an accepted harness update is already
+    // visible. The earlier-page read can still see the saved row in WAL mode.
+    let writer = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    f.emit(EventKind::ToolUpdated {
+        turn: turn(),
+        item: NativeItemId::new(native_item),
+        title: "commandExecution".into(),
+        status: ToolStatus::Succeeded,
+        output: Some("latest tool output".into()),
+        detail: detail(),
+    })
+    .await;
+    let matches_step = |item: &Value| {
+        item["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with(":old-step"))
+    };
+    wait_until("the accepted Step is projected before it can save", || {
+        feed.lock().unwrap().iter().any(|update| {
+            let item = &update["item"];
+            matches_step(item) && item["steps"][0]["state"] == "done"
+        })
+    })
+    .await;
+    f.chats
+        .earlier(&id, recent.subscription, before)
+        .await
+        .unwrap();
+    let page = feed
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|change| change["kind"] == "history")
+        .unwrap()
+        .clone();
+    let revealed = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| matches_step(item))
+        .unwrap();
+    let (full, _) = f
+        .open_with_history(&id, page["history_start"].as_i64(), false)
+        .await;
+    let expected = full
+        .snapshot
+        .items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .find(matches_step)
+        .unwrap();
+    assert_eq!(expected["owner"], agent);
+    assert_eq!(expected["turn_id"], "history-agent:run-1");
+    assert!(expected["steps"][0]["started_at"].is_string());
+    assert_eq!(expected["steps"][0]["state"], "done");
+    assert_eq!(*revealed, expected);
+    writer.execute_batch("ROLLBACK").unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -1490,6 +1865,13 @@ async fn pinning_reaches_the_chat_list_and_reordering_controls_the_next_message(
         .await
         .unwrap();
     f.end_turn().await;
+    // The queue goes on only after the Workspace has saved the end of the Turn. That
+    // save is background work that takes real time, and the paused clock can pass the
+    // 1 ms of `settle` between its steps, so wait for the result instead.
+    wait_until("the next queued message reaches the Harness", || {
+        f.submitted().len() >= 2
+    })
+    .await;
     assert_eq!(f.submitted(), ["first", "second in queue"]);
 }
 
@@ -1562,7 +1944,10 @@ async fn an_uncertain_submission_waits_for_the_person_and_is_resent_only_when_th
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the Harness receives the requested resend", || {
+        f.submitted().len() >= 2
+    })
+    .await;
 
     assert_eq!(f.submitted(), ["first", "first"]);
     let again = f.chats.resolve_uncertain(&id, &message_id, resend).await;
@@ -1595,6 +1980,7 @@ fn missing_harness_guidance_includes_install_help_and_its_own_sign_in_command() 
 async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays_nothing() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -1606,7 +1992,14 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
+    wait_until("the selected response is saved", || {
+        messages(&f.core(), &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.complete && message.text == "The plan is ready.")
+    })
+    .await;
 
     let selection = HistorySelection::LastMessages { count: 2 };
     f.chats.resume(&id, selection).await.unwrap();
@@ -1626,7 +2019,11 @@ async fn a_fresh_session_starts_with_the_history_the_person_selected_and_replays
         }
     )));
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     let sent = f.submitted().pop().unwrap();
     assert!(sent.contains("User:\nfirst") && sent.contains("Assistant:\nThe plan is ready."));
     assert!(sent.ends_with("\n\ncontinue"));
@@ -1676,13 +2073,15 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     assert!(pending.removed.is_empty());
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link.clone(), another_link.clone()],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -1705,13 +2104,15 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
 
     let reordered = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[another_link.clone(), link.clone()],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap_err();
@@ -1720,13 +2121,15 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     assert_eq!(f.core().chat_queue(&id).unwrap(), queue);
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link.clone(), another_link.clone(), link.clone()],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -1736,18 +2139,29 @@ async fn a_saved_queue_edit_replays_without_relinking_a_removed_record() {
     f.chats.remove_queued(&id, &queue[0].id).await.unwrap();
     let changed = f
         .chats
-        .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+        .send_linking_to(
+            &id,
+            "Edited",
+            SendMode::Queue,
+            &[],
+            Vec::new(),
+            request(),
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert!(changed.message.contains("different"));
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[link, another_link],
             Vec::new(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -1801,7 +2215,16 @@ async fn a_new_queue_edit_receipt_binds_empty_links_without_guessing_legacy_link
             .unwrap();
         } else {
             f.chats
-                .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+                .send_linking_to(
+                    &id,
+                    "Edited",
+                    SendMode::Queue,
+                    &[],
+                    Vec::new(),
+                    request(),
+                    None,
+                    &[],
+                )
                 .await
                 .unwrap();
         }
@@ -1818,18 +2241,29 @@ async fn a_new_queue_edit_receipt_binds_empty_links_without_guessing_legacy_link
         };
         let retry = f
             .chats
-            .send_linking(
+            .send_linking_to(
                 &id,
                 "Edited",
                 SendMode::Queue,
                 &[link],
                 Vec::new(),
                 request(),
+                None,
+                &[],
             )
             .await;
         assert!(retry.unwrap_err().message.contains("different"));
         f.chats
-            .send_linking(&id, "Edited", SendMode::Queue, &[], Vec::new(), request())
+            .send_linking_to(
+                &id,
+                "Edited",
+                SendMode::Queue,
+                &[],
+                Vec::new(),
+                request(),
+                None,
+                &[],
+            )
             .await
             .unwrap();
         assert!(f.core().chat(&id).unwrap().links.is_empty());
@@ -1854,7 +2288,16 @@ async fn a_refused_text_message_does_not_link_records() {
 
     let refused = f
         .chats
-        .send_linking(&id, "Refused", SendMode::Queue, &[link], Vec::new(), None)
+        .send_linking_to(
+            &id,
+            "Refused",
+            SendMode::Queue,
+            &[link],
+            Vec::new(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert!(refused.message.contains("trash"), "{refused:?}");
@@ -1880,13 +2323,15 @@ async fn refused_attachments_leave_ordinary_message_links_and_queue_unchanged() 
         }]
     };
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Accepted",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             None,
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -1894,7 +2339,16 @@ async fn refused_attachments_leave_ordinary_message_links_and_queue_unchanged() 
         .set_attachment_refusal(ticketd_chat_host::Refusal::Unsupported);
     assert!(
         f.chats
-            .send_linking(&id, "Refused", SendMode::Queue, &[refused], files(), None)
+            .send_linking_to(
+                &id,
+                "Refused",
+                SendMode::Queue,
+                &[refused],
+                files(),
+                None,
+                None,
+                &[],
+            )
             .await
             .is_err()
     );
@@ -1923,7 +2377,16 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
         }]
     };
     f.chats
-        .send_linking(&id, "Original", SendMode::Queue, &[], files(), None)
+        .send_linking_to(
+            &id,
+            "Original",
+            SendMode::Queue,
+            &[],
+            files(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap();
     let original = f.core().chat_queue(&id).unwrap().remove(0);
@@ -1951,13 +2414,15 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
 
     let refusal = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             &[rejected],
             files(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap_err();
@@ -1982,25 +2447,29 @@ async fn an_upload_limit_refusal_leaves_the_edit_links_and_original_untouched() 
 
     f.core().set_attachment_upload_limit(100).unwrap();
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
     f.core().set_attachment_upload_limit(1).unwrap();
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Edited",
             SendMode::Queue,
             std::slice::from_ref(&accepted),
             files(),
             request(),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -2025,7 +2494,7 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
     let created = f.chats.create(input).await.unwrap();
     assert_eq!(created.send_error, None);
     let id = created.chat_id;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2034,7 +2503,7 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
     assert!(original.text.is_empty());
     assert_eq!(original.attachments[0].name, "original.txt");
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
 
     f.chats
         .resume(
@@ -2059,7 +2528,11 @@ async fn a_fresh_session_excludes_attachment_only_messages_from_picked_history()
         }
     )));
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    assert_eq!(f.submitted().len(), 2);
     assert_eq!(f.submitted().last().map(String::as_str), Some("continue"));
 }
 
@@ -2075,6 +2548,7 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     ))
     .await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("native-1"),
     })
@@ -2146,6 +2620,17 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
         native_session: NativeSessionId::new("native-2"),
     })
     .await;
+    // The Session record is saved in the background. When that save meets the previous
+    // one still writing, it is tried again after 125 ms, which the 1 ms of `emit` cannot
+    // cover on the paused clock, so wait for the Workspace to hold it.
+    wait_until("the fresh Session is saved to the Workspace", || {
+        let items = f.core().chat_snapshot(&id, 50).unwrap().items;
+        items.iter().any(|item| {
+            matches!(item, ticketd_core::ChatItem::Session(session)
+                if session.origin == ticketd_core::ChatSessionOrigin::FreshSession)
+        })
+    })
+    .await;
 
     let (opened, _) = f.open(&id).await;
     assert!(opened.snapshot.chat.has_composer);
@@ -2159,7 +2644,10 @@ async fn native_only_permission_restart_offers_fresh_recovery_and_refuses_histor
     )));
     f.chats.resume_queue(&id).await.unwrap();
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    wait_until("the fresh session receives the follow-up", || {
+        f.submitted().len() >= 2
+    })
+    .await;
     assert_eq!(f.submitted(), ["first", "continue"]);
 }
 
@@ -2232,7 +2720,10 @@ async fn a_response_is_saved_as_a_document_and_retention_changes_reach_the_list(
     );
     assert_eq!(archived[0].preview.as_deref(), Some("The plan is ready."));
     f.chats.set_retention(&id, Retention::Trash).await.unwrap();
-    assert_eq!(f.chats.working(), 0, "trash stops it");
+    wait_until("trashing the Chat publishes its stopped state", || {
+        f.chats.working() == 0
+    })
+    .await;
     f.chats
         .set_retention(&id, Retention::Restore)
         .await
@@ -2331,13 +2822,18 @@ async fn resending_an_uncertain_message_sends_that_message_alone_as_a_new_submis
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    wait_until("the Harness receives the requested resend", || {
+        f.submitted().len() >= 2
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TurnEnded {
         turn: turn(),
         outcome: TurnOutcome::Completed,
         submissions: Vec::new(),
     })
     .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     assert_eq!(f.submitted(), ["first", "first"], "the queue was not sent");
@@ -2444,9 +2940,12 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
 
     f.chats
         .restore(PathBuf::from(point.path), move |backup| {
-            crate::chat_commands::replace_workspace(&path, &backup, || {
-                WorkspaceSession::for_file(&path)
-            })
+            crate::chat_commands::replace_workspace(
+                &path,
+                &backup,
+                &crate::html_preview::PreviewHost::default(),
+                || WorkspaceSession::for_file(&path),
+            )
         })
         .await
         .unwrap();
@@ -2491,9 +2990,12 @@ async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatche
     let restored = f
         .chats
         .restore(backup, move |backup| {
-            let safety = crate::chat_commands::replace_workspace(&live, &backup, || {
-                ticketd_core::WorkspaceSession::for_file(&live)
-            })?;
+            let safety = crate::chat_commands::replace_workspace(
+                &live,
+                &backup,
+                &crate::html_preview::PreviewHost::default(),
+                || ticketd_core::WorkspaceSession::for_file(&live),
+            )?;
             Err(ticketd_core::Error::RestoreInstalled {
                 safety,
                 source: Box::new(ticketd_core::Error::Directory(std::io::Error::other(
@@ -2947,7 +3449,15 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     )
     .await;
     let (reopened, seen) = f.open(&id).await;
-    assert!(reopened.snapshot.chat.saving_history);
+    // A save is told once it has lasted, so a quick one sends nothing.
+    assert!(!reopened.snapshot.chat.saving_history);
+    wait_until("the save that lasts is told", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] == true)
+    })
+    .await;
     assert_eq!(reopened.snapshot.chat.activity, "working");
     assert_eq!(reopened.snapshot.chat.queue.len(), 1);
     assert_eq!(
@@ -2977,6 +3487,177 @@ async fn reopening_a_running_chat_during_checkout_contention_keeps_its_progress(
     .await
     .unwrap();
     f.storage_locked.store(false, Ordering::SeqCst);
+    wait_until("the slow save clears once finished", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] != true)
+    })
+    .await;
+}
+
+/// A save that never ends, such as one that fails, is told once: the feed must not wake for
+/// it again and again.
+#[tokio::test(start_paused = true)]
+async fn a_save_becomes_slow_once_until_the_next_one() {
+    let saving = Saving::No.now(true);
+    let due = saving.slow_at().unwrap();
+    assert_eq!(due - Instant::now(), SLOW_SAVE);
+    tokio::time::advance(SLOW_SAVE / 2).await;
+    assert_eq!(saving.now(true).slow_at(), Some(due), "the same save");
+
+    assert_eq!(Saving::Slow.now(true), Saving::Slow);
+    assert_eq!(Saving::Slow.slow_at(), None);
+    assert_eq!(Saving::Slow.now(false), Saving::No);
+}
+
+#[tokio::test]
+async fn a_fast_save_does_not_tell_the_view_saving_history() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let host = f.chats.host().unwrap();
+    wait_until("the active Turn has finished saving its startup", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    let (opened, seen) = f.open(&id).await;
+    assert!(!opened.snapshot.chat.saving_history);
+
+    f.emit(EventKind::MessageCompleted {
+        turn: turn(),
+        item: NativeItemId::new("fast-reply"),
+        text: "Saved right away.".into(),
+    })
+    .await;
+    wait_until("the saved message reaches the view", || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "item" && update["item"]["text"] == "Saved right away.")
+    })
+    .await;
+    wait_until("the fast save finishes", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|update| update["kind"] == "chat" && update["chat"]["saving_history"] == true),
+        "a fast save must not flash saving_history",
+    );
+}
+
+/// `ticketd restore` from a terminal replaces the Workspace behind the app, whose count of
+/// changes then stands lower than where the kept rows were read.
+#[tokio::test(start_paused = true)]
+async fn kept_rows_do_not_outlive_a_workspace_replaced_from_a_terminal() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let say = |turn: &str, text: &str| EventKind::MessageCompleted {
+        turn: NativeTurnId::new(turn),
+        item: NativeItemId::new(turn),
+        text: text.into(),
+    };
+    let says = |text: &str| {
+        let preview = |rows: Vec<Summary>| rows[0].preview.clone();
+        assert_eq!(
+            preview(f.chats.list(ChatListFilter::Active).unwrap()).as_deref(),
+            Some(text)
+        );
+        assert_eq!(
+            preview(f.chats.overview_digest().unwrap().1).as_deref(),
+            Some(text)
+        );
+    };
+    f.emit(say("turn-1", "Before the backup")).await;
+    f.end_turn().await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let backup = f.dir.path().join("valid.ticketd-backup");
+    assert!(f.core().backup(&backup).unwrap());
+    says("Before the backup");
+
+    f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(say("turn-2", "After the backup")).await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-2"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    says("After the backup");
+
+    Workspace::restore(f.dir.path().join("workspace.sqlite3"), &backup).unwrap();
+    says("Before the backup");
+}
+
+/// After one Chat changes, both `overview_digest` and `list` read only the changed Chat's
+/// history from SQLite, leaving unchanged Chats' kept histories alone.
+#[tokio::test(start_paused = true)]
+async fn list_and_overview_read_only_the_chat_that_changed() {
+    let f = Fixture::new().await;
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let create = |title: &str| {
+        let mut core = f.core();
+        let chat = core
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(title.to_owned()),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.clone(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        core.save_chat_input(None, &chat.id, title).unwrap();
+        chat.id
+    };
+    let a = create("First chat");
+    let b = create("Second chat");
+    let _c = create("Third chat");
+
+    // Prime overview_digest and list; all 3 histories are read once.
+    f.chats.overview_digest().unwrap();
+    let after_prime = f.chats.row_histories_read.load(Ordering::SeqCst);
+    assert_eq!(after_prime, 3);
+
+    // Calling list with nothing changed reads zero Chat histories.
+    f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - after_prime,
+        0,
+        "list should reuse kept Chat histories when nothing changed"
+    );
+
+    // Change only Chat `a`; overview_digest rebuilds and reads only Chat `a`.
+    f.core().save_chat_input(None, &a, "Updated first").unwrap();
+    let built_before = f.chats.rows_built.load(Ordering::SeqCst);
+    let reads_before = f.chats.row_histories_read.load(Ordering::SeqCst);
+    f.chats.overview_digest().unwrap();
+    assert_eq!(f.chats.rows_built.load(Ordering::SeqCst) - built_before, 1);
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - reads_before,
+        1
+    );
+
+    // Change only Chat `b`; list reads only Chat `b`'s history from SQLite.
+    f.core()
+        .save_chat_input(None, &b, "Updated second")
+        .unwrap();
+    let reads_before = f.chats.row_histories_read.load(Ordering::SeqCst);
+    f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        f.chats.row_histories_read.load(Ordering::SeqCst) - reads_before,
+        1,
+        "list should read only the changed Chat's history"
+    );
 }
 
 #[tokio::test]
@@ -3195,8 +3876,8 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
         submissions: Vec::new(),
     })
     .await;
-    // A failed turn waits for the person until they have seen it.
-    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    // A usage limit ends by itself, so it waits for nobody.
+    assert_eq!(f.chats.overview().unwrap().needs_you, 0);
 
     let (opened, _) = f.open(&id).await;
     let shown = opened.snapshot.chat.problem.unwrap();
@@ -3211,7 +3892,7 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     assert_eq!(
         f.chats.overview().unwrap().needs_you,
         0,
-        "opening it saw it"
+        "nor does opening it"
     );
     f.chats.close(opened.subscription);
 
@@ -3278,6 +3959,7 @@ async fn api_key_and_unknown_sign_in_are_their_own_statuses_with_an_explanation(
 async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_partial_text() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -3285,13 +3967,20 @@ async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_part
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     f.fake.script_submit(SubmitReply::LoseProcess);
     f.chats
         .send(&id, "maybe sent", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    let workspace = f.core();
+    wait_until("the uncertain input is saved", || {
+        messages(&workspace, &id)
+            .unwrap()
+            .iter()
+            .any(|message| message.text == "maybe sent" && message.awaits_decision())
+    })
+    .await;
     let uncertain = messages(&f.core(), &id)
         .unwrap()
         .into_iter()
@@ -3299,22 +3988,29 @@ async fn a_fresh_session_leaves_out_uncertain_input_unless_picked_and_marks_part
         .unwrap();
     assert!(uncertain.awaits_decision());
 
+    let next = f.submitted().len() + 1;
     f.chats.resume(&id, HistorySelection::All).await.unwrap();
     f.chats.send(&id, "continue", SendMode::Auto).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(next))
+        .await
+        .unwrap();
     let sent = f.submitted().pop().unwrap();
     assert!(!sent.contains("maybe sent"));
     assert!(sent.contains("Assistant (incomplete"));
     assert!(sent.contains("Half an ans"));
 
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
     let picked = HistorySelection::Picked {
         ids: vec![uncertain.id],
     };
+    let next = f.submitted().len() + 1;
     f.chats.resume(&id, picked).await.unwrap();
     f.chats.send(&id, "go on", SendMode::Auto).await.unwrap();
-    settle().await;
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(next))
+        .await
+        .unwrap();
     let sent = f.submitted().pop().unwrap();
     assert!(sent.contains("User (it is not known whether"));
     assert!(sent.contains("maybe sent"));
@@ -3576,7 +4272,7 @@ async fn a_new_chat_retry_still_succeeds_after_its_first_input_is_replaced() {
             .unwrap()
     );
     f.chats
-        .send_linking(
+        .send_linking_to(
             id,
             "Edited",
             SendMode::Queue,
@@ -3586,6 +4282,8 @@ async fn a_new_chat_retry_still_succeeds_after_its_first_input_is_replaced() {
                 command_id: uuid::Uuid::new_v4().to_string(),
                 message_ids: vec![original.id.clone()],
             }),
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -3621,20 +4319,47 @@ async fn an_attachment_allows_whitespace_within_the_message_byte_limit() {
     let whitespace = " \t\n";
     let blank = f
         .chats
-        .send_linking(&id, whitespace, SendMode::Queue, &[], Vec::new(), None)
+        .send_linking_to(
+            &id,
+            whitespace,
+            SendMode::Queue,
+            &[],
+            Vec::new(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert_eq!(blank.message, "The message must not be empty");
     let oversized = " ".repeat(MAX_TEXT_BYTES + 1);
     let too_long = f
         .chats
-        .send_linking(&id, &oversized, SendMode::Queue, &[], files(), None)
+        .send_linking_to(
+            &id,
+            &oversized,
+            SendMode::Queue,
+            &[],
+            files(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap_err();
     assert_eq!(too_long.message, "The message is too long");
 
     f.chats
-        .send_linking(&id, whitespace, SendMode::Queue, &[], files(), None)
+        .send_linking_to(
+            &id,
+            whitespace,
+            SendMode::Queue,
+            &[],
+            files(),
+            None,
+            None,
+            &[],
+        )
         .await
         .unwrap();
     let queue = f.core().chat_queue(&id).unwrap();
@@ -3778,6 +4503,74 @@ async fn an_attachment_only_first_message_is_saved_and_replayed_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_committed_named_create_replays_without_a_live_profile() {
+    let f = Fixture::new().await;
+    let mut input = f.input("first");
+    let account = ticketd_core::CodexAccount {
+        recovery: None,
+        id: uuid::Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    input.codex_account_id = Some(account.id);
+    let mut workspace = f.core();
+    let chat = workspace
+        .create_chat_for_first_message(
+            &format!("{}:chat", input.command_id),
+            NewChat {
+                title: Some(input.message.clone()),
+                harness: input.harness_id.clone(),
+                execution_folder: input.folder.clone().unwrap(),
+                folder_managed: false,
+                links: vec![],
+            },
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            &input.message,
+            &[],
+        )
+        .unwrap();
+    workspace
+        .save_chat_input(
+            Some(&format!("{}:first", input.command_id)),
+            &chat.id,
+            &input.message,
+        )
+        .unwrap();
+    drop(workspace);
+
+    assert_eq!(
+        f.chats.create(input.clone()).await.unwrap().chat_id,
+        chat.id
+    );
+    assert!(f.fake.opens().is_empty());
+    for id in [None, Some(uuid::Uuid::new_v4())] {
+        let conflict = f
+            .chats
+            .create(NewChatInput {
+                codex_account_id: id,
+                ..input.clone()
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message.contains("different"), "{conflict:?}");
+    }
+    let uncommitted = f
+        .chats
+        .create(NewChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            ..input
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        uncommitted.message.contains("unavailable"),
+        "{uncommitted:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_legacy_first_message_receipt_still_validates_requested_start_settings() {
     let f = Fixture::new().await;
     f.fake.set_options(codex_options());
@@ -3864,6 +4657,201 @@ async fn the_list_is_not_read_again_for_checkpointed_text_and_shared_folders_are
     assert_eq!(opened.snapshot.chat.folder.shared_with[0].id, id);
     let (opened, _) = f.open(&id).await;
     assert_eq!(titles(&opened), ["second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn folder_peers_open_and_refresh_without_reading_an_unrelated_chat() {
+    let f = Fixture::new().await;
+    let other_folder = f.dir.path().join("unrelated");
+    std::fs::create_dir(&other_folder).unwrap();
+    let mut workspace = f.core();
+    let target = saved_folder_chat(&mut workspace, Some("Target"), f.dir.path());
+    let peer = saved_folder_chat(&mut workspace, Some("Peer"), f.dir.path());
+    let unrelated = saved_folder_chat(&mut workspace, Some("Unrelated"), &other_folder);
+    drop(workspace);
+    let (_, seen) = f.open(&target).await;
+
+    // A malformed account in the other folder makes a full Chat read fail.
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE chats SET codex_account = 'malformed' WHERE id = ?1",
+        [&unrelated],
+    )
+    .unwrap();
+    drop(db);
+    assert!(f.core().chat(&unrelated).is_err());
+
+    let (opened, _) = f.open(&target).await;
+    let shared = &opened.snapshot.chat.folder.shared_with;
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].id, peer);
+    assert_eq!(shared[0].title, "Peer");
+
+    f.core()
+        .set_chat_title(&peer, Some("Renamed peer"))
+        .unwrap();
+    crate::wake::CHANGED.notify();
+    wait_until("the existing view refreshes the peer's title", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["folder"]["shared_with"]
+                == json!([{ "id": peer, "title": "Renamed peer", "retention": "active" }])
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn folder_peers_follow_retention_moves_and_workspace_replacement() {
+    let f = Fixture::new().await;
+    let original = f.dir.path().join("original");
+    let moved = f.dir.path().join("moved");
+    std::fs::create_dir(&original).unwrap();
+    let original = original.canonicalize().unwrap();
+    let mut workspace = f.core();
+    let target = saved_folder_chat(&mut workspace, Some("Current Chat"), &original);
+    let pinned = saved_folder_chat(&mut workspace, Some("Pinned peer"), &original);
+    workspace.set_chat_pinned(&pinned, true).unwrap();
+    let untitled = saved_folder_chat(&mut workspace, None, &original);
+    let archived = saved_folder_chat(&mut workspace, Some("Archived peer"), &original);
+    workspace.set_chat_pinned(&archived, true).unwrap();
+    workspace.set_chat_archived(&archived, true).unwrap();
+    let newer_archive = saved_folder_chat(&mut workspace, Some("Newer archive"), &original);
+    workspace.set_chat_archived(&newer_archive, true).unwrap();
+    let ticket = workspace.create_ticket("Observed work").unwrap();
+    let backup = f.dir.path().join("before-move.ticketd-backup");
+    assert!(workspace.backup(&backup).unwrap());
+    let complete = expected_folder_peers(&workspace, &target);
+    assert_eq!(
+        complete
+            .iter()
+            .map(|chat| chat.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            &pinned[..],
+            &untitled[..],
+            &newer_archive[..],
+            &archived[..]
+        ]
+    );
+    drop(workspace);
+
+    let (opened, seen) = f.open(&target).await;
+    assert_eq!(opened.snapshot.chat.folder.shared_with, complete);
+    assert!(opened.snapshot.chat.links.is_empty());
+
+    async fn refresh(seen: &Arc<Mutex<Vec<Value>>>, peers: &[chat_view::SharedChat]) {
+        let expected = json!(peers);
+        crate::wake::CHANGED.notify();
+        wait_until("the open Chat publishes its new folder peers", || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .any(|event| event["chat"]["folder"]["shared_with"] == expected)
+        })
+        .await;
+    }
+
+    f.chats
+        .set_retention(&archived, Retention::Trash)
+        .await
+        .unwrap();
+    refresh(&seen, &complete[..3]).await;
+    f.chats
+        .set_retention(&archived, Retention::Restore)
+        .await
+        .unwrap();
+    let restored_peers = expected_folder_peers(&f.core(), &target);
+    refresh(&seen, &restored_peers).await;
+
+    // Simulate an accepted link observation that the Workspace has yet to settle.
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO chat_link_observations (chat_id, action, kind, target_id, source)
+         VALUES (?1, 'explicit_link', 'ticket', ?2, 'cli')",
+        [&target, &ticket.id],
+    )
+    .unwrap();
+    drop(db);
+    crate::wake::CHANGED.notify();
+    wait_until("the unresolved link appears in the open Chat", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["links"][0]["id"] == ticket.id
+                && event["chat"]["folder"]["shared_with"] == json!(restored_peers)
+        })
+    })
+    .await;
+
+    std::fs::rename(&original, &moved).unwrap();
+    f.chats.recheck_folders().await.unwrap();
+    let missing_peers = expected_folder_peers(&f.core(), &target);
+    wait_until("the open Chat sees its missing folder", || {
+        seen.lock().unwrap().iter().any(|event| {
+            event["chat"]["folder"]["missing"] == true
+                && event["chat"]["folder"]["shared_with"] == json!(missing_peers)
+        })
+    })
+    .await;
+    f.chats
+        .set_folder(&target, moved.to_str().unwrap())
+        .await
+        .unwrap();
+    refresh(&seen, &[]).await;
+    let (moved_view, _) = f.open(&target).await;
+    assert!(!moved_view.snapshot.chat.folder.missing);
+    assert!(moved_view.snapshot.chat.folder.shared_with.is_empty());
+
+    std::fs::rename(&moved, &original).unwrap();
+    let live = f.dir.path().join("workspace.sqlite3");
+    f.chats
+        .restore(backup, move |backup| {
+            crate::chat_commands::replace_workspace(
+                &live,
+                &backup,
+                &crate::html_preview::PreviewHost::default(),
+                || ticketd_core::WorkspaceSession::for_file(&live),
+            )
+        })
+        .await
+        .unwrap();
+    let (replacement, _) = f.open(&target).await;
+    assert_eq!(replacement.snapshot.chat.folder.shared_with, complete);
+    assert!(!replacement.snapshot.chat.folder.missing);
+    assert!(replacement.snapshot.chat.links.is_empty());
+}
+
+fn expected_folder_peers(workspace: &Workspace, target: &str) -> Vec<chat_view::SharedChat> {
+    let folder = workspace.chat(target).unwrap().execution_folder;
+    let mut chats = workspace.list_chats(ChatListFilter::Active).unwrap();
+    chats.extend(workspace.list_chats(ChatListFilter::Archived).unwrap());
+    chats
+        .into_iter()
+        .filter(|chat| chat.id != target && chat.execution_folder == folder)
+        .map(|chat| {
+            let retention = chat_view::retention(&chat);
+            chat_view::SharedChat {
+                id: chat.id,
+                title: chat.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
+                retention,
+            }
+        })
+        .collect()
+}
+
+fn saved_folder_chat(workspace: &mut Workspace, title: Option<&str>, folder: &Path) -> String {
+    workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: title.map(str::to_owned),
+                harness: "codex".to_owned(),
+                execution_folder: folder.to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap()
+        .id
 }
 
 #[tokio::test(start_paused = true)]
@@ -4157,14 +5145,16 @@ async fn a_failure_of_the_last_turn_is_told_as_past_and_a_live_one_is_not() {
     for (turn, (kind, shown_as)) in kinds.into_iter().enumerate() {
         let turn = format!("turn-{}", turn + 1);
         f.emit(failed_turn(&turn, failure(kind))).await;
-        let (opened, _) = f.open(&id).await;
-        let shown = opened.snapshot.chat.problem.unwrap();
-        assert_eq!((shown.kind, shown.past), (shown_as, true));
+        let shown = f.wait_for_problem(&id, shown_as).await;
+        assert!(shown.past, "{shown_as:?}");
         assert!(!shown.blocks_send, "{shown_as:?}");
         // It says why the last turn stopped; it does not stop the next message.
         f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
         settle().await;
-        assert_eq!(f.submitted().len(), turn_number(&turn) + 1, "{shown_as:?}");
+        wait_until("the next message is submitted", || {
+            f.submitted().len() == turn_number(&turn) + 1
+        })
+        .await;
     }
 
     // The same kind met when the harness cannot be started is the present state.
@@ -4174,13 +5164,8 @@ async fn a_failure_of_the_last_turn_is_told_as_past_and_a_live_one_is_not() {
     settle().await;
     f.fake.fail_next_open(failure(ProblemKind::LoginRequired));
     f.chats.send(&id, "blocked", SendMode::Auto).await.unwrap();
-    settle().await;
-    let (opened, _) = f.open(&id).await;
-    let shown = opened.snapshot.chat.problem.unwrap();
-    assert_eq!(
-        (shown.kind, shown.past),
-        (ChatProblemKind::NotSignedIn, false)
-    );
+    let shown = f.wait_for_problem(&id, ChatProblemKind::NotSignedIn).await;
+    assert!(!shown.past);
     assert!(shown.blocks_send);
     assert_eq!(shown.title, "Codex isn't signed in");
 }
@@ -4370,6 +5355,15 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
     settle().await;
     f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
         .await;
+    // The end of the turn is saved in the background, and a save that meets another one
+    // still writing is tried again after 125 ms, so wait for the Workspace to hold it.
+    wait_until("the second failure is saved to the Workspace", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .unwrap()
+            .is_some_and(|turn| turn.native_turn_id.as_deref() == Some("turn-2"))
+    })
+    .await;
     let (opened, _) = f.open(&id).await;
     assert_eq!(
         opened.snapshot.chat.problem.map(|p| p.kind),
@@ -4403,6 +5397,122 @@ async fn a_usage_limit_shows_its_reset_time_when_the_provider_gave_one() {
         (shown.kind, shown.resets_at),
         (ChatProblemKind::UsageLimit, None)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn schedule_continue_validates_time_keeps_tray_alive_and_fires_once_without_rescheduling() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let mut limit = failure(ProblemKind::QuotaExhausted);
+    limit.resets_at = Some(1_730_948_100);
+    f.emit(failed_turn("turn-1", limit)).await;
+    settle().await;
+
+    // Invalid and past reset times are refused.
+    assert!(f.chats.schedule_continue(&id, "not-a-time").await.is_err());
+    assert!(
+        f.chats
+            .schedule_continue(&id, "2020-01-01T00:00:00Z")
+            .await
+            .is_err()
+    );
+
+    let future = chrono::Utc::now() + chrono::Duration::hours(2);
+    let future_str = future.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    f.chats.schedule_continue(&id, &future_str).await.unwrap();
+    let (opened, _) = f.open(&id).await;
+    assert_eq!(
+        opened.snapshot.chat.continue_at.as_deref(),
+        Some(future_str.as_str())
+    );
+    assert!(f.chats.continues_scheduled());
+    assert_eq!(
+        close_action(
+            f.chats.stopping(),
+            f.chats.automations_on() || f.chats.continues_scheduled()
+        ),
+        CloseAction::KeepRunning
+    );
+    // Scheduled continuation does not count as active work for Quit confirmation.
+    assert_eq!(f.chats.stopping(), Stopping::default());
+
+    // Cancel clears it and allows exiting when the window closes.
+    f.chats.cancel_continue(&id).await.unwrap();
+    assert!(!f.chats.continues_scheduled());
+    assert_eq!(
+        close_action(
+            f.chats.stopping(),
+            f.chats.automations_on() || f.chats.continues_scheduled()
+        ),
+        CloseAction::Exit
+    );
+
+    // Re-schedule: does not fire early, fires once when due, marks turn TicketdContinue,
+    // and never reschedules automatically when hit by the usage limit again.
+    f.chats.schedule_continue(&id, &future_str).await.unwrap();
+    let before = future - chrono::Duration::minutes(1);
+    assert_eq!(f.chats.continue_due_at(before).await.unwrap(), 0);
+    assert!(f.chats.continues_scheduled());
+
+    let submissions_before = f.fake.written().len();
+    assert_eq!(f.chats.continue_due_at(future).await.unwrap(), 1);
+    settle().await;
+    assert!(!f.chats.continues_scheduled());
+    assert_eq!(f.chats.continue_due_at(future).await.unwrap(), 0);
+    let new_submissions: Vec<_> = f
+        .fake
+        .written()
+        .into_iter()
+        .skip(submissions_before)
+        .filter_map(|command| match command {
+            Written::Submit(sub) => Some(sub),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(new_submissions.len(), 1);
+    assert_eq!(new_submissions[0].text, "Continue where you left off.");
+
+    // Second usage limit returns the card with the new reset time without rescheduling.
+    wait_until("continuation turn started", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .ok()
+            .flatten()
+            .is_some_and(|turn| turn.state == ticketd_core::ChatTurnState::Active)
+    })
+    .await;
+    let continued_native = f
+        .core()
+        .chat_latest_turn(&id)
+        .unwrap()
+        .unwrap()
+        .native_turn_id
+        .unwrap();
+    let mut second_limit = failure(ProblemKind::QuotaExhausted);
+    second_limit.resets_at = Some(1_900_000_000);
+    f.emit(failed_turn(&continued_native, second_limit)).await;
+    wait_until("continuation turn failed", || {
+        f.core()
+            .chat_latest_turn(&id)
+            .ok()
+            .flatten()
+            .is_some_and(|turn| turn.state == ticketd_core::ChatTurnState::Failed)
+    })
+    .await;
+    let (opened, _) = f.open(&id).await;
+    assert_eq!(opened.snapshot.chat.continue_at, None);
+    let shown = opened.snapshot.chat.problem.unwrap_or_else(|| {
+        panic!(
+            "expected usage limit problem; activity={}, items={:?}",
+            opened.snapshot.chat.activity, opened.snapshot.items
+        )
+    });
+    assert_eq!(shown.kind, ChatProblemKind::UsageLimit);
+    assert_eq!(shown.resets_at, Some(1_900_000_000));
+    assert!(opened.snapshot.items.iter().any(|item| matches!(
+        item,
+        Item::Turn { origin: Some(origin), .. } if origin.by == "ticketd_continue"
+    )));
 }
 
 #[tokio::test(start_paused = true)]
@@ -4477,7 +5587,18 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, resend)
         .await
         .unwrap();
-    settle().await;
+    let workspace = f.core();
+    wait_until("the Workspace records the refused resend", || {
+        workspace.chat_snapshot(&id, 10).is_ok_and(|snapshot| {
+            snapshot.items.iter().any(|item| {
+                matches!(item, ChatItem::Message(message)
+                if message.id == message_id && message.attempts.last().is_some_and(|attempt| {
+                    attempt.delivery == ChatDelivery::Rejected
+                }))
+            })
+        })
+    })
+    .await;
 
     let (opened, _) = f.open(&id).await;
     // The first attempt may still have arrived: the message does not read "Not sent".
@@ -4497,6 +5618,11 @@ async fn a_refused_resend_asks_the_person_again_and_says_what_happened() {
         .resolve_uncertain(&id, &message_id, discard)
         .await
         .unwrap();
+    let host = f.chats.host().unwrap();
+    wait_until("the refused resend has finished saving its pause", || {
+        host.live().get(&id).is_some_and(|live| !live.saving)
+    })
+    .await;
     f.chats.resume_queue(&id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
     let (opened, _) = f.open(&id).await;
@@ -4527,7 +5653,10 @@ async fn restore_does_not_replace_the_workspace_while_a_harness_is_still_opening
     settle().await;
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     f.chats.resume_queue(&chat).await.unwrap();
-    settle().await;
+    wait_until("the held message has been sent", || {
+        !f.submitted().is_empty()
+    })
+    .await;
     assert_eq!(f.submitted(), ["first"]);
 }
 
@@ -4755,13 +5884,8 @@ async fn a_long_turn_still_says_how_many_files_it_changed_on_the_list() {
     use ticketd_chat_host::{FileChange, FileChangeKind};
     let f = Fixture::new().await;
     let id = f.chat().await;
-    // More records than the list row reads, before the turn's files report.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     f.emit(EventKind::FilesChanged {
         turn: turn(),
         files: vec![FileChange {
@@ -4792,13 +5916,8 @@ async fn checking_again_clears_a_failed_turn_older_than_the_history_window() {
     let id = f.chat().await;
     f.emit(failed_turn("turn-1", failure(ProblemKind::LoginRequired)))
         .await;
-    // More records than the list row reads, after the turn ended.
-    for number in 0..(SUMMARY_ITEMS + 5) {
-        let item = format!("cmd-{number}");
-        f.emit(command_tool(&item, "ls", ToolStatus::Running)).await;
-        f.emit(command_tool(&item, "ls", ToolStatus::Succeeded))
-            .await;
-    }
+    f.wait_for_turn(&id, ChatTurnState::Failed).await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
     let row = |f: &Fixture| f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row(&f).problem, Some(ChatProblemKind::NotSignedIn));
 
@@ -4936,6 +6055,7 @@ async fn a_message_whose_session_did_not_open_is_back_in_the_queue() {
 async fn contact_lost_mid_turn_is_told_once() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     f.emit(EventKind::TextDelta {
         turn: turn(),
         item: NativeItemId::new("m1"),
@@ -4943,7 +6063,7 @@ async fn contact_lost_mid_turn_is_told_once() {
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    f.wait_for_turn(&id, ChatTurnState::Unknown).await;
 
     let (opened, _) = f.open(&id).await;
     let markers = opened
@@ -5308,13 +6428,15 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     assert!(f.chats.linked_to(&link()).unwrap().is_empty());
 
     f.chats
-        .send_linking(
+        .send_linking_to(
             &id,
             "Look at it",
             SendMode::Queue,
             &[link()],
             Vec::new(),
             None,
+            None,
+            &[],
         )
         .await
         .unwrap();
@@ -5333,13 +6455,15 @@ async fn a_ticket_lists_its_chats_and_records_mentioned_in_a_message_link_when_i
     };
     let refused = f
         .chats
-        .send_linking(
+        .send_linking_to(
             &other,
             "And this",
             SendMode::Queue,
             &[gone],
             Vec::new(),
             None,
+            None,
+            &[],
         )
         .await;
     assert!(refused.is_err());
@@ -5752,6 +6876,381 @@ async fn a_step_s_whole_output_is_read_when_its_row_opens() {
     assert_eq!(
         f.chats.step_output(&id, &full.tool_id).unwrap(),
         Some(output)
+    );
+}
+
+#[tokio::test]
+async fn a_long_turn_keeps_previews_and_full_reads_through_a_late_approval_and_reopen() {
+    use std::collections::HashSet;
+
+    let mut measurements = Vec::new();
+    for size in [64 * 1024, 1024 * 1024] {
+        let f = Fixture::new().await;
+        let id = f.chat().await;
+        f.wait_for_turn(&id, ChatTurnState::Active).await;
+        let (opened, seen) = f.open(&id).await;
+        let output = |number| {
+            if number == 0 {
+                format!("match{}", " ".repeat(size - 5))
+            } else {
+                format!("{number:04}{}", "€".repeat((size - 4) / 3))
+            }
+        };
+        for n in 0..100 {
+            f.emit(EventKind::ToolUpdated {
+                turn: turn(),
+                item: NativeItemId::new(format!("long-command-{n}")),
+                title: "commandExecution".to_owned(),
+                status: ToolStatus::Succeeded,
+                output: Some(output(n)),
+                detail: Some(ProviderDetail::new(
+                    "commandExecution",
+                    &json!({
+                        "type": "commandExecution",
+                        "command": format!("rg needle file-{n}"),
+                        "status": "completed",
+                        "exitCode": 0,
+                    })
+                    .to_string(),
+                )),
+            })
+            .await;
+            // Keep 1 MiB outputs below the host's unpublished preview budget.
+            if size == 1024 * 1024 || n % 3 == 2 || n == 99 {
+                let command = format!("long-command-{n}");
+                let saved = format!("the open view sees saved command {n} at {size} bytes");
+                wait_until(&saved, || {
+                    saw_saved_step(&seen.lock().unwrap(), &command, "done")
+                })
+                .await;
+            }
+        }
+        let mut ids = HashSet::new();
+        let mut steps: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|change| &change["item"])
+            .filter(|item| {
+                item["steps"][0]["state"] == "done"
+                    && item["steps"][0]["started_at"].is_string()
+                    && item["id"]
+                        .as_str()
+                        .is_some_and(|id| ids.insert(id.to_owned()))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(steps.len(), 100);
+        let tail = "€".repeat(1365);
+        let blank_tail = " ".repeat(4096);
+        let check_steps = |steps: &[Value]| {
+            for (n, item) in steps.iter().enumerate() {
+                let tool = item["id"].as_str().unwrap();
+                assert!(tool.ends_with(&format!(":long-command-{n}")));
+                let step = &item["steps"][0];
+                assert_eq!(step["kind"], "search");
+                assert_eq!(step["state"], "done");
+                assert_eq!(step["no_matches"], false);
+                assert_eq!(
+                    step["output"].as_str(),
+                    Some(if n == 0 {
+                        blank_tail.as_str()
+                    } else {
+                        tail.as_str()
+                    })
+                );
+                assert_eq!(step["full_output"]["tool_id"], tool);
+                assert_eq!(step["full_output"]["bytes"], size);
+                assert_eq!(f.chats.step_output(&id, tool).unwrap(), Some(output(n)));
+            }
+        };
+        check_steps(&steps);
+
+        f.emit(EventKind::InteractionRequested(InteractionRequest {
+            request: NativeRequestId::new("late-approval"),
+            turn: Some(turn()),
+            owner: None,
+            item: Some(NativeItemId::new("long-command-0")),
+            kind: InteractionKind::Approval {
+                description: "Search the file".to_owned(),
+                reason: None,
+                decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+            },
+            detail: None,
+        }))
+        .await;
+        let request_id = || {
+            seen.lock().unwrap().iter().find_map(|change| {
+                let item = &change["item"];
+                (item["kind"] == "request").then(|| item["id"].as_str().unwrap().to_owned())
+            })
+        };
+        wait_until("the late approval reaches the open view", || {
+            request_id().is_some()
+        })
+        .await;
+        f.chats
+            .answer(
+                &id,
+                &request_id().unwrap(),
+                Answer::Choice {
+                    option_id: "deny".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+        let decided_step = || {
+            seen.lock().unwrap().iter().find_map(|change| {
+                let item = &change["item"];
+                (item["steps"][0]["decision"] == "You declined this").then(|| item.clone())
+            })
+        };
+        wait_until("the settled Step refolds with the late decision", || {
+            decided_step().is_some()
+        })
+        .await;
+        steps[0]["steps"][0]["decision"] = json!("You declined this");
+        assert_eq!(decided_step().unwrap(), steps[0]);
+        let retained = |subscription| {
+            lock(&f.chats.feeds)
+                .get(&subscription)
+                .unwrap()
+                .retained_output_capacity
+        };
+        let live = retained(opened.subscription);
+
+        f.start_sub_agent(
+            "late-worker",
+            json!({ "description": "Finish after the Main agent" }),
+        )
+        .await;
+        f.end_turn().await;
+        f.wait_for_turn(&id, ChatTurnState::Completed).await;
+        f.end_sub_agent("late-worker").await;
+        wait_until(
+            "the Sub-agent's completion reaches the view after the Main agent's Turn",
+            || {
+                seen.lock().unwrap().iter().any(|change| {
+                    let item = &change["item"];
+                    item["kind"] == "sub_agent"
+                        && item["sub_agent"] == "late-worker"
+                        && item["status"] == "completed"
+                })
+            },
+        )
+        .await;
+        f.chats.close(opened.subscription);
+        let (opened, next_seen) = f.open(&id).await;
+        let reopened: Vec<_> = opened
+            .snapshot
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Steps { steps, .. } if steps[0].kind == "search"))
+            .map(|item| serde_json::to_value(item).unwrap())
+            .collect();
+        assert_eq!(reopened, steps);
+        check_steps(&reopened);
+        let reopened = retained(opened.subscription);
+        measurements.push((size, live, reopened));
+        let another = f
+            .core()
+            .create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".to_owned(),
+                    execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            f.chats
+                .step_output(&another.id, steps[0]["id"].as_str().unwrap())
+                .unwrap(),
+            None
+        );
+
+        f.chats
+            .send(&id, "Run another Turn", SendMode::Auto)
+            .await
+            .unwrap();
+        f.wait_for_turn(&id, ChatTurnState::Active).await;
+        f.emit(EventKind::ToolUpdated {
+            turn: NativeTurnId::new("turn-2"),
+            item: NativeItemId::new("next-command"),
+            title: "commandExecution".to_owned(),
+            status: ToolStatus::Succeeded,
+            output: Some("ok".to_owned()),
+            detail: None,
+        })
+        .await;
+        wait_until("the next Turn's Step appears", || {
+            saw_saved_step(&next_seen.lock().unwrap(), "next-command", "done")
+        })
+        .await;
+        assert_eq!(retained(opened.subscription), (2, 0));
+        assert_eq!(
+            f.chats
+                .step_output(&id, steps[0]["id"].as_str().unwrap())
+                .unwrap(),
+            Some(output(0))
+        );
+    }
+    for (size, live, reopened) in measurements {
+        assert_eq!(
+            [live, reopened],
+            [(0, 409_501); 2],
+            "retained (full, preview) bytes in the live and reopened views for {size}-byte commands",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_completed_step_remains_visible_during_locked_stop_and_replays_once() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let (opened, seen) = f.open(&id).await;
+    let output = "é".repeat(32 * 1024);
+    let mut saved = command_tool("saved-command", "cargo test", ToolStatus::Succeeded);
+    if let EventKind::ToolUpdated { output: body, .. } = &mut saved {
+        *body = Some(output.clone());
+    }
+    f.emit(saved).await;
+    f.emit(command_tool(
+        "locked-command",
+        "cargo test",
+        ToolStatus::Running,
+    ))
+    .await;
+    wait_until(
+        "a completed and a running Step are saved before locking",
+        || {
+            let seen = seen.lock().unwrap();
+            saw_saved_step(&seen, "saved-command", "done")
+                && saw_saved_step(&seen, "locked-command", "running")
+                && !f.chats.live(&id).saving
+        },
+    )
+    .await;
+    let path = f.dir.path().join("workspace.sqlite3");
+    let before = ticketd_core::ChatJournalCutoff::capture(&path)
+        .unwrap()
+        .accepted();
+    f.storage_locked.store(true, Ordering::SeqCst);
+    let mut command = command_tool("locked-command", "cargo test", ToolStatus::Succeeded);
+    if let EventKind::ToolUpdated {
+        output: pending, ..
+    } = &mut command
+    {
+        *pending = Some(output.clone());
+    }
+    f.emit(command).await;
+    let preview = || {
+        seen.lock().unwrap().iter().find_map(|update| {
+            let item = &update["item"];
+            (item["steps"][0]["state"] == "done"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.ends_with("locked-command")))
+            .then(|| item.clone())
+        })
+    };
+    wait_until("the unsaved completed Step reaches the open view", || {
+        preview().is_some()
+    })
+    .await;
+    let item = preview().unwrap();
+    let tool_id = item["id"].as_str().unwrap();
+    assert_eq!(item["steps"][0]["output"], "é".repeat(2048));
+    assert_eq!(item["steps"][0]["state"], "done");
+    assert_eq!(item["steps"][0]["full_output"]["bytes"], output.len());
+    assert_eq!(f.core().chat_tool_output(&id, tool_id).unwrap(), None);
+    assert_eq!(
+        lock(&f.chats.feeds)[&opened.subscription].retained_output_capacity,
+        (output.len(), 4096)
+    );
+    let (mixed, told) = f.open(&id).await;
+    assert!(!mixed.snapshot.chat.saving_history);
+    wait_until("the save that lasts is told", || {
+        told.lock()
+            .unwrap()
+            .iter()
+            .any(|change| change["kind"] == "chat" && change["chat"]["saving_history"] == true)
+    })
+    .await;
+    let pending = mixed
+        .snapshot
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Steps { id, steps, .. } if id == tool_id => steps.first(),
+            _ => None,
+        })
+        .unwrap();
+    assert!(pending.started_at.is_some());
+    assert_eq!(pending.state, "done");
+    assert_eq!(pending.output.as_deref(), Some("é".repeat(2048).as_str()));
+    assert_eq!(
+        lock(&f.chats.feeds)[&mixed.subscription].retained_output_capacity,
+        (output.len(), 4096),
+        "the already saved Step releases its copy while the overlaid completion keeps its full output",
+    );
+    wait_until(
+        "the local journal accepts the output while the Workspace is locked",
+        || {
+            ticketd_core::ChatJournalCutoff::capture(&path)
+                .is_ok_and(|cutoff| cutoff.accepted() > before)
+        },
+    )
+    .await;
+    f.chats.stop(&id).await.unwrap();
+    assert!(
+        f.fake
+            .written()
+            .iter()
+            .any(|write| matches!(write, Written::Interrupt(_)))
+    );
+    assert_eq!(f.core().chat_tool_output(&id, tool_id).unwrap(), None);
+
+    // Quit with the drain blocked while the accepted output only exists in the local journal.
+    f.chats.close(opened.subscription);
+    f.chats.close(mixed.subscription);
+    let Fixture {
+        dir: _dir, chats, ..
+    } = f;
+    let _ = chats.quit().await;
+    drop(chats);
+    let restarted = Chats::new(
+        Arc::new(move || ticketd_core::WorkspaceSession::for_file(&path)?.workspace()),
+        vec![Arc::new(FakeAdapter::codex())],
+        Vec::new(),
+        None,
+    );
+    let reopened = restarted
+        .open(&id, None, false, Arc::new(|_| true))
+        .await
+        .unwrap();
+    let steps: Vec<_> = reopened
+        .snapshot
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Steps { id, steps, .. } if id == tool_id => Some(steps),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(
+        steps[0][0].output.as_deref(),
+        Some("é".repeat(2048).as_str())
+    );
+    assert_eq!(restarted.step_output(&id, tool_id).unwrap(), Some(output));
+    assert_eq!(
+        lock(&restarted.feeds)[&reopened.subscription].retained_output_capacity,
+        (0, 8192)
     );
 }
 
@@ -6247,7 +7746,7 @@ async fn a_linked_sub_agents_question_in_the_digest_names_the_exact_live_request
             questions: vec![ticketd_chat_host::Question {
                 id: "build".to_owned(),
                 prompt: prompt.to_owned(),
-                options: vec!["Release candidate".to_owned()],
+                options: vec![choice("Release candidate", None)],
                 multi_select: false,
             }],
         },
@@ -6435,22 +7934,23 @@ async fn an_unrelated_sub_agents_approval_is_not_added_to_a_ticket_another_one_w
 async fn a_request_still_waiting_keeps_its_asker_after_the_history_window_moved_past_it() {
     let f = Fixture::new().await;
     let ticket = f.core().create_ticket("Rate limiter").unwrap();
-    f.linked_chat(&ticket.id).await;
+    let id = f.linked_chat(&ticket.id).await;
     f.start_sub_agent(
         "sa-tests",
         json!({ "description": "Check limiter test coverage" }),
     )
     .await;
     f.sub_agent_asks("sa-tests", "approval-1").await;
-    // More Steps than the list reads, after the request.
-    for step in 0..crate::chats::SUMMARY_ITEMS + 5 {
-        f.emit(command_tool(
-            &format!("cmd-{step}"),
-            "npm test",
-            ToolStatus::Succeeded,
-        ))
-        .await;
-    }
+    let core = f.core();
+    wait_until("the approval reaches the Workspace", || {
+        core.chat_snapshot(&id, SUMMARY_ITEMS)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Interaction(_)))
+    })
+    .await;
+    f.append_completed_steps(&id, SUMMARY_ITEMS + 5);
 
     let row = f.chats.list(ChatListFilter::Active).unwrap().remove(0);
     assert_eq!(row.status.word, "Approval needed");
@@ -6684,8 +8184,8 @@ async fn review_chat(fixture: &Fixture) -> String {
 async fn return_review(
     fixture: &Fixture,
     ticket: &ticketd_core::Ticket,
-) -> crate::SendBackResponse {
-    crate::send_back_to_chat(
+) -> crate::review_commands::SendBackResponse {
+    crate::review_commands::send_back_to_chat(
         &fixture.chats,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -6729,10 +8229,14 @@ async fn review_handoff_resumes_the_credited_idle_chat_once_and_undo_reports_del
         Some(ReviewHandoff::Sent { chat_id }) if chat_id == chat
     ));
 
-    let restored =
-        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &f.chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id.as_deref(), Some(chat.as_str()));
     assert!(
@@ -6766,10 +8270,14 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
     f.end_turn().await;
     assert_eq!(f.submitted(), ["first"]);
 
-    let restored =
-        crate::undo_send_back_in_chat(&f.chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &f.chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
     assert!(!restored.delivery_unconfirmed);
@@ -6786,7 +8294,7 @@ async fn review_handoff_queues_in_order_waits_for_pause_and_can_be_undone() {
             .is_none()
     );
     f.chats.resume_queue(&chat).await.unwrap();
-    settle().await;
+    wait_until("the queue goes on", || f.submitted().len() > 1).await;
     assert_eq!(f.submitted(), ["first", "Earlier queued input"]);
 }
 
@@ -6816,10 +8324,14 @@ async fn review_handoff_undo_reports_unconfirmed_delivery_after_it_commits() {
         Vec::new(),
         None,
     );
-    let restored =
-        crate::undo_send_back_in_chat(&chats, &ticket.reference, "return-review", "undo-review")
-            .await
-            .unwrap();
+    let restored = crate::review_commands::undo_send_back_in_chat(
+        &chats,
+        &ticket.reference,
+        "return-review",
+        "undo-review",
+    )
+    .await
+    .unwrap();
 
     assert_eq!(restored.ticket.status, ticketd_core::Status::InReview);
     assert_eq!(restored.notified_chat_id, None);
@@ -6897,8 +8409,16 @@ async fn review_handoff_keeps_the_ticket_when_the_adapter_refuses_or_cannot_conf
         settle().await;
         assert_eq!(f.submitted().len(), 2);
         if !uncertain {
+            let host = f.chats.host().unwrap();
+            wait_until("the refused handoff finishes saving", || {
+                host.live().get(&chat).is_some_and(|live| !live.saving)
+            })
+            .await;
             f.chats.resume_queue(&chat).await.unwrap();
-            settle().await;
+            wait_until("the Harness receives the resumed handoff", || {
+                f.submitted().len() >= 3
+            })
+            .await;
             let messages = f.submitted();
             assert_eq!(messages.len(), 3);
             assert_eq!(messages[1], messages[2]);
@@ -6931,7 +8451,7 @@ async fn review_handoff_reopens_the_dormant_chat_through_its_saved_native_sessio
         Vec::new(),
         None,
     );
-    crate::send_back_to_chat(
+    crate::review_commands::send_back_to_chat(
         &restarted,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -6999,7 +8519,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
         Vec::new(),
         None,
     );
-    crate::send_back_to_chat(
+    crate::review_commands::send_back_to_chat(
         &restarted,
         &ticket.reference,
         "Handle a narrow window.".to_owned(),
@@ -7046,7 +8566,7 @@ async fn review_handoff_does_not_start_fresh_even_with_earlier_input_queued() {
     assert!(adapter.written().is_empty());
     assert_eq!(workspace.chat_queue(&id).unwrap().len(), 2);
 
-    crate::undo_send_back_in_chat(
+    crate::review_commands::undo_send_back_in_chat(
         &restarted,
         &ticket.reference,
         "return-review",
@@ -8354,8 +9874,10 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
 
     let created = chats
         .create(NewChatInput {
+            home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
+            codex_account_id: None,
             folder: Some(dir.path().to_string_lossy().into_owned()),
             new_worktree: None,
             worktree_id: None,
@@ -8443,4 +9965,1360 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
     assert!(!opened.snapshot.chat.unseen);
     assert!(core.chat(&id).unwrap().seen_through > 0);
     chats.close(opened.subscription);
+}
+
+fn seed_archived_idle_chats(workspace: &mut Workspace, folder: &str, prefix: &str, count: usize) {
+    for i in 0..count {
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(format!("{prefix} {i}")),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.to_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace.set_chat_archived(&chat.id, true).unwrap();
+    }
+}
+
+async fn seed_archived_approval(f: &Fixture, request_id: &str, description: &str) -> String {
+    let chat_id = f.chat().await;
+    f.core().set_chat_archived(&chat_id, true).unwrap();
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new(request_id),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: description.to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+    chat_id
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_returns_empty_lists_without_building_rows_when_workspace_has_no_chats() {
+    let empty = Fixture::new().await;
+    let before_empty = empty.chats.rows_built.load(Ordering::SeqCst);
+    let empty_attention = empty.chats.list_attention().unwrap();
+    assert_eq!(
+        empty.chats.rows_built.load(Ordering::SeqCst) - before_empty,
+        0
+    );
+    assert!(empty_attention.active.is_empty());
+    assert!(empty_attention.archived.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived_lists() {
+    use ticketd_core::{ChatObservation, ChatOwner, NewChat};
+
+    // Mixed 10 active / 90 archived (100 distinct Chats): includes archived Approval,
+    // archived Question, archived Failed, and idle archived rows.
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let folder = f.dir.path().to_string_lossy().into_owned();
+    let mut workspace = f.core();
+    for i in 0..9 {
+        let chat = workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some(format!("Active {i}")),
+                    harness: "codex".to_owned(),
+                    execution_folder: folder.clone(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let turn_id = format!("active-turn-{i}");
+        workspace
+            .record_chat_observations(
+                &chat.id,
+                vec![
+                    ChatObservation::TurnStarted {
+                        turn_id: turn_id.clone(),
+                        native_turn_id: None,
+                        origin: None,
+                    },
+                    ChatObservation::AssistantText {
+                        message_id: format!("active-msg-{i}"),
+                        turn_id: Some(turn_id.clone()),
+                        owner: ChatOwner::Main,
+                        text: format!("Active reply {i}"),
+                        complete: true,
+                    },
+                    ChatObservation::TurnEnded {
+                        turn_id,
+                        state: ChatTurnState::Completed,
+                        detail: None,
+                        problem: None,
+                        problem_resets_at: None,
+                        ending: None,
+                    },
+                ],
+            )
+            .unwrap();
+    }
+    // 10th active Chat (starts working, then loses process so live Rank::Failed stays live).
+    drop(workspace);
+    f.fake.fail_next_open(failure(ProblemKind::Other));
+    f.chats.create(f.input("Active failed")).await.unwrap();
+    settle().await;
+
+    // Seed 87 idle archived Chats first, plus 3 live archived Chats (Approval, Question, Failed).
+    {
+        let mut workspace = f.core();
+        seed_archived_idle_chats(&mut workspace, &folder, "Archived idle", 87);
+    }
+
+    let arch_approval = seed_archived_approval(&f, "arch-approval-req", "Run checks").await;
+
+    let mut claude_input = f.input("Archived question");
+    claude_input.harness_id = "claude-code".to_owned();
+    let arch_question = f.chats.create(claude_input).await.unwrap().chat_id;
+    settle().await;
+    f.core().set_chat_archived(&arch_question, true).unwrap();
+    assert!(
+        claude
+            .emit(EventKind::InteractionRequested(InteractionRequest {
+                request: NativeRequestId::new("arch-question-req"),
+                turn: Some(turn()),
+                owner: None,
+                item: None,
+                kind: InteractionKind::Question {
+                    questions: vec![ticketd_chat_host::Question {
+                        id: "q1".to_owned(),
+                        prompt: "Choose target".to_owned(),
+                        options: vec![choice("A", None)],
+                        multi_select: false,
+                    }],
+                },
+                detail: None,
+            }))
+            .await
+    );
+    settle().await;
+
+    f.fake.fail_next_open(failure(ProblemKind::Other));
+    let arch_failed = f
+        .chats
+        .create(f.input("Archived failed"))
+        .await
+        .unwrap()
+        .chat_id;
+    settle().await;
+    f.core().set_chat_archived(&arch_failed, true).unwrap();
+
+    let before_mixed = f.chats.rows_built.load(Ordering::SeqCst);
+    let mixed = f.chats.list_attention().unwrap();
+    let built_mixed = f.chats.rows_built.load(Ordering::SeqCst) - before_mixed;
+    assert_eq!(built_mixed, 100);
+    assert_eq!(mixed.active.len(), 12);
+    assert_eq!(mixed.archived.len(), 90);
+    assert_eq!(mixed.active, f.chats.list(ChatListFilter::Active).unwrap());
+    assert_eq!(
+        mixed.archived,
+        f.chats.list(ChatListFilter::Archived).unwrap()
+    );
+    assert!(
+        mixed.active[10..]
+            .iter()
+            .map(|row| (&row.id, row.status.rank))
+            .collect::<Vec<_>>()
+            .contains(&(&arch_approval, Rank::Approval))
+    );
+    assert!(
+        mixed.active[10..]
+            .iter()
+            .map(|row| (&row.id, row.status.rank))
+            .collect::<Vec<_>>()
+            .contains(&(&arch_question, Rank::Question))
+    );
+    assert!(!mixed.active.iter().any(|row| row.id == arch_failed));
+    assert!(
+        mixed
+            .archived
+            .iter()
+            .any(|row| row.id == arch_failed && row.status.rank == Rank::Failed)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_keeps_archived_approval_in_both_lists_without_double_building() {
+    // 0 active, 30 archived including 1 archived Approval.
+    let many = Fixture::new().await;
+    let many_folder = many.dir.path().to_string_lossy().into_owned();
+    {
+        let mut many_ws = many.core();
+        seed_archived_idle_chats(&mut many_ws, &many_folder, "Many archived", 29);
+    }
+    let many_approval = seed_archived_approval(&many, "many-approval-req", "Deploy").await;
+
+    let before_many = many.chats.rows_built.load(Ordering::SeqCst);
+    let many_attention = many.chats.list_attention().unwrap();
+    assert_eq!(
+        many.chats.rows_built.load(Ordering::SeqCst) - before_many,
+        30
+    );
+    assert_eq!(many_attention.active.len(), 1);
+    assert_eq!(many_attention.active[0].id, many_approval);
+    assert_eq!(many_attention.archived.len(), 30);
+    assert_eq!(
+        many_attention.active,
+        many.chats.list(ChatListFilter::Active).unwrap()
+    );
+    assert_eq!(
+        many_attention.archived,
+        many.chats.list(ChatListFilter::Archived).unwrap()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and_cut_title() {
+    use ticketd_core::{Status, TicketPatch};
+
+    let f = Fixture::new().await;
+    let project_dir = f.dir.path().join("web-app");
+    let other_dir = f.dir.path().join("other-work");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+
+    let (project, t_first, t_second, doc, plan) = {
+        let mut core = f.core();
+        let project = core
+            .create_project("Web App", &project_dir.to_string_lossy())
+            .unwrap();
+        let t_first = core.create_ticket("First linked ticket").unwrap();
+        let t_second = core.create_ticket("Second linked ticket").unwrap();
+        let doc = core
+            .create_document(Some("Architecture notes"), "Context body")
+            .unwrap();
+        let plan = core.create_plan("Release plan").unwrap();
+        (project, t_first, t_second, doc, plan)
+    };
+
+    // Active Chat in project folder with legacy mid-word-cut stored title (`title_is_custom == false`)
+    // and mixed link kinds.
+    let first_line = "Investigate intermittent database lock contention during concurrent desktop reads and writes";
+    let stored_cut: String = first_line.chars().take(chat_view::TITLE_LIMIT).collect();
+    let active_chat = {
+        let mut core = f.core();
+        let chat = core
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: Some(stored_cut),
+                    harness: "codex".to_owned(),
+                    execution_folder: project_dir.to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: vec![
+                        ChatLink {
+                            id: t_first.id.clone(),
+                            kind: ChatLinkKind::Ticket,
+                        },
+                        ChatLink {
+                            id: doc.id.clone(),
+                            kind: ChatLinkKind::Document,
+                        },
+                        ChatLink {
+                            id: plan.id.clone(),
+                            kind: ChatLinkKind::Plan,
+                        },
+                        ChatLink {
+                            id: t_second.id.clone(),
+                            kind: ChatLinkKind::Ticket,
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        core.save_chat_input(None, &chat.id, first_line).unwrap();
+        chat.id
+    };
+
+    // Archived Chat in non-project folder with explicit Project, Ticket, Document, Plan links and pending Approval.
+    let mut archived_input = f.input("Archived approval with links");
+    archived_input.folder = Some(other_dir.to_string_lossy().into_owned());
+    archived_input.links = vec![
+        LinkRef {
+            kind: LinkKind::Project,
+            id: project.id.clone(),
+        },
+        LinkRef {
+            kind: LinkKind::Ticket,
+            id: t_first.id.clone(),
+        },
+        LinkRef {
+            kind: LinkKind::Document,
+            id: doc.id.clone(),
+        },
+        LinkRef {
+            kind: LinkKind::Plan,
+            id: plan.id.clone(),
+        },
+    ];
+    let archived_chat = f.chats.create(archived_input).await.unwrap().chat_id;
+    settle().await;
+    f.core().set_chat_archived(&archived_chat, true).unwrap();
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("linked-approval"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Approval {
+            description: "Run checks".to_owned(),
+            reason: None,
+            decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+        },
+        detail: None,
+    }))
+    .await;
+
+    // Prime overview cache while Ticket is still Todo.
+    let (_, cached_before, _) = f.chats.overview_digest().unwrap();
+    assert_eq!(
+        cached_before
+            .iter()
+            .find(|row| row.id == active_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "Todo"
+    );
+
+    let before = f.chats.list_attention().unwrap();
+    let active_row = before
+        .active
+        .iter()
+        .find(|row| row.id == active_chat)
+        .unwrap();
+    assert_eq!(
+        active_row.title,
+        chat_view::cut_at_word(first_line, chat_view::TITLE_LIMIT)
+    );
+    assert_eq!(
+        active_row.project.as_ref().map(|p| p.id.as_str()),
+        Some(project.id.as_str())
+    );
+    assert_eq!(
+        active_row
+            .tickets
+            .iter()
+            .map(|t| (t.reference.as_str(), t.status.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (t_first.reference.as_str(), "Todo"),
+            (t_second.reference.as_str(), "Todo")
+        ]
+    );
+
+    let arch_in_active = before
+        .active
+        .iter()
+        .find(|row| row.id == archived_chat)
+        .unwrap();
+    assert_eq!(
+        arch_in_active.project.as_ref().map(|p| p.title.as_str()),
+        Some("Web App")
+    );
+    assert_eq!(
+        arch_in_active
+            .tickets
+            .iter()
+            .map(|t| (t.reference.as_str(), t.status.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(t_first.reference.as_str(), "Todo")]
+    );
+
+    // Move linked Ticket from Todo -> In review.
+    f.core()
+        .change_ticket(
+            &t_first.reference,
+            TicketPatch {
+                status: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Cached overview stays stale without rebuilding rows; list_attention returns fresh In review in both lists.
+    let built_before_overview = f.chats.rows_built.load(Ordering::SeqCst);
+    let (_, cached_after, _) = f.chats.overview_digest().unwrap();
+    assert_eq!(
+        f.chats.rows_built.load(Ordering::SeqCst),
+        built_before_overview
+    );
+    assert_eq!(
+        cached_after
+            .iter()
+            .find(|row| row.id == active_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "Todo"
+    );
+
+    let after = f.chats.list_attention().unwrap();
+    assert_eq!(
+        after
+            .active
+            .iter()
+            .find(|row| row.id == active_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "In review"
+    );
+    assert_eq!(
+        after
+            .active
+            .iter()
+            .find(|row| row.id == archived_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "In review"
+    );
+    assert_eq!(
+        after
+            .archived
+            .iter()
+            .find(|row| row.id == archived_chat)
+            .unwrap()
+            .tickets[0]
+            .status,
+        "In review"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_preserves_missing_folder_note_folder_and_sub_agent_details() {
+    let f = Fixture::new().await;
+    let folder = f.dir.path().join("work");
+    let moved = f.dir.path().join("moved");
+    std::fs::create_dir(&folder).unwrap();
+
+    let ticket = f.core().create_ticket("Sub-agent work ticket").unwrap();
+    let mut input = f.input("Archived sub-agent approval");
+    input.folder = Some(folder.to_string_lossy().into_owned());
+    input.links = vec![LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id.clone(),
+    }];
+    let chat_id = f.chats.create(input).await.unwrap().chat_id;
+    settle().await;
+    f.start_sub_agent("sa-check", json!({ "description": "Verify rate limiter" }))
+        .await;
+    f.core()
+        .set_sub_agent_ticket_link(&chat_id, "sa-check", &ticket.id, true)
+        .unwrap();
+    f.sub_agent_asks("sa-check", "sa-approval").await;
+    f.core().set_chat_archived(&chat_id, true).unwrap();
+
+    let initial = f.chats.list_attention().unwrap();
+    assert_eq!(initial.active.len(), 1);
+    assert_eq!(initial.archived.len(), 1);
+    for row in [&initial.active[0], &initial.archived[0]] {
+        assert_eq!(row.folder_name.as_deref(), Some("work"));
+        assert_eq!(row.problem, None);
+        assert_eq!(row.status.rank, Rank::Approval);
+        assert_eq!(row.status.detail.as_deref(), Some("Verify rate limiter"));
+    }
+
+    let linked = f
+        .chats
+        .linked_to(&LinkRef {
+            kind: LinkKind::Ticket,
+            id: ticket.id.clone(),
+        })
+        .unwrap();
+    assert_eq!(linked.len(), 2);
+    let sub_row = linked.iter().find(|row| row.sub_agent.is_some()).unwrap();
+    assert_eq!(
+        sub_row.sub_agent.as_ref().map(|sub| sub.id.as_str()),
+        Some("sa-check")
+    );
+    let agents = f.chats.ticket_agents(&ticket.id).unwrap();
+    assert!(agents.iter().any(|agent| {
+        agent.sub_agent.as_deref() == Some("sa-check") && agent.approval.is_some()
+    }));
+
+    // Remove the folder without calling recheck_folders first: list_attention detects FolderMissing
+    // and notes it in missing_folders so recheck_folders sees no unreported change.
+    std::fs::rename(&folder, &moved).unwrap();
+    let digest_before = f.chats.digest();
+    let missing = f.chats.list_attention().unwrap();
+    for row in [&missing.active[0], &missing.archived[0]] {
+        assert_eq!(row.folder_name, None);
+        assert_eq!(row.problem, Some(ChatProblemKind::FolderMissing));
+    }
+    f.chats.recheck_folders().await.unwrap();
+    assert_eq!(f.chats.digest(), digest_before);
+
+    // Restoring the folder clears FolderMissing in list_attention and note_folder clears missing_folders.
+    std::fs::rename(&moved, &folder).unwrap();
+    let restored = f.chats.list_attention().unwrap();
+    for row in [&restored.active[0], &restored.archived[0]] {
+        assert_eq!(row.folder_name.as_deref(), Some("work"));
+        assert_eq!(row.problem, None);
+    }
+    f.chats.recheck_folders().await.unwrap();
+    assert_eq!(f.chats.digest(), digest_before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn list_attention_preserves_dispatch_refused_queue_distinction_and_failed_turn_check() {
+    let f = Fixture::new().await;
+    let refused_chat = f.chat().await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&refused_chat, ChatTurnState::Completed)
+        .await;
+
+    f.fake
+        .script_submit(SubmitReply::Reject("harness busy".to_owned()));
+    f.chats
+        .send(&refused_chat, "queued follow-up", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+
+    let with_queue = f.chats.list_attention().unwrap();
+    let refused_row = with_queue
+        .active
+        .iter()
+        .find(|row| row.id == refused_chat)
+        .unwrap();
+    assert_eq!(refused_row.status.rank, Rank::Failed);
+    assert_eq!(
+        refused_row.status.detail.as_deref(),
+        Some("The harness did not accept the message, so it is back in the queue: harness busy")
+    );
+
+    let queued_id = f.core().chat_queue(&refused_chat).unwrap()[0].id.clone();
+    f.chats
+        .remove_queued(&refused_chat, &queued_id)
+        .await
+        .unwrap();
+    let empty_queue = f.chats.list_attention().unwrap();
+    let emptied_row = empty_queue
+        .active
+        .iter()
+        .find(|row| row.id == refused_chat)
+        .unwrap();
+    assert_eq!(emptied_row.status.rank, Rank::Failed);
+    assert_eq!(
+        emptied_row.status.detail.as_deref(),
+        Some("The harness did not accept the message: harness busy")
+    );
+
+    // Failed turn reports past problem until check_again records checked_turn.
+    let failed_turn_chat = f.chat().await;
+    f.emit(failed_turn("turn-2", failure(ProblemKind::LoginRequired)))
+        .await;
+    f.wait_for_turn(&failed_turn_chat, ChatTurnState::Failed)
+        .await;
+    let before_check = f.chats.list_attention().unwrap();
+    let failed_row = before_check
+        .active
+        .iter()
+        .find(|row| row.id == failed_turn_chat)
+        .unwrap();
+    assert_eq!(failed_row.problem, Some(ChatProblemKind::NotSignedIn));
+    assert!(failed_row.problem_past);
+
+    f.fake.set_inspection(Inspection::Installed {
+        executable: PathBuf::from("harness"),
+        version: Some("1.0".to_owned()),
+        login: LoginState::SignedIn,
+        capabilities: Capabilities {
+            steering: Capability::Unknown {
+                reason: String::new(),
+            },
+        },
+    });
+    f.chats.check_again(&failed_turn_chat).await.unwrap();
+    settle().await;
+    let after_check = f.chats.list_attention().unwrap();
+    let cleared_row = after_check
+        .active
+        .iter()
+        .find(|row| row.id == failed_turn_chat)
+        .unwrap();
+    assert_eq!(cleared_row.problem, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn discarding_one_of_two_uncertain_steers_keeps_the_other_offered_live_and_reopened() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    for (n, text) in ["one", "two"].into_iter().enumerate() {
+        f.fake.script_submit(SubmitReply::Timeout);
+        f.chats.send(&id, text, SendMode::Auto).await.unwrap();
+        wait_until("Steer was written", || f.submitted().len() == n + 2).await;
+        settle().await;
+    }
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![],
+    })
+    .await;
+    let waiting = || {
+        messages(&f.core(), &id)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.awaits_decision())
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    wait_until("both messages need decisions", || waiting().len() == 2).await;
+    let (before, seen) = f.open(&id).await;
+    let first = before
+        .snapshot
+        .chat
+        .problem
+        .as_ref()
+        .unwrap()
+        .message_id
+        .clone()
+        .unwrap();
+    let other = waiting().into_iter().find(|v| v != &first).unwrap();
+    f.chats
+        .resolve_uncertain(&id, &first, UncertainDecision::Discard)
+        .await
+        .unwrap();
+    wait_until("the open view gets the discard", || {
+        let updates = seen.lock().unwrap();
+        updates
+            .iter()
+            .any(|c| c["kind"] == "chat" && c["chat"]["problem"]["message_id"] != json!(first))
+            || updates.iter().any(|c| c["kind"] == "resync")
+    })
+    .await;
+    settle().await;
+    let changes = seen.lock().unwrap().clone();
+    let live = changes
+        .iter()
+        .rev()
+        .find(|c| c["kind"] == "chat")
+        .map(|c| c["chat"]["problem"]["message_id"].clone());
+    let resync = changes.iter().any(|c| c["kind"] == "resync");
+    let (after, _) = f.open(&id).await;
+    let reopened = after
+        .snapshot
+        .chat
+        .problem
+        .as_ref()
+        .and_then(|p| p.message_id.as_ref());
+    assert_eq!(waiting(), std::slice::from_ref(&other));
+    assert_eq!(f.submitted(), ["first", "one", "two"]);
+    assert_eq!(reopened, Some(&other));
+    assert!(
+        live == Some(json!(other)) || resync,
+        "the open Chat must still offer the other decision"
+    );
+    // Sending the remaining one again submits only that message, once, and clears the prompt.
+    let other_text = messages(&f.core(), &id)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == other)
+        .unwrap()
+        .text;
+    f.chats
+        .resolve_uncertain(&id, &first, UncertainDecision::Resend)
+        .await
+        .expect_err("a settled message cannot be decided again");
+    f.chats
+        .resolve_uncertain(&id, &other, UncertainDecision::Resend)
+        .await
+        .unwrap();
+    wait_until("only the chosen message is sent again", || {
+        f.submitted().len() == 4
+    })
+    .await;
+    settle().await;
+    assert_eq!(f.submitted(), ["first", "one", "two", other_text.as_str()]);
+    assert!(waiting().is_empty());
+    let (done, _) = f.open(&id).await;
+    assert!(done.snapshot.chat.problem.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn follow_up_sent_while_a_setting_is_pending_queues_once_when_the_turn_starts() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    f.emit(EventKind::SettingsState(HarnessSettings {
+        permission: f.fake.permission_before_session(None, Some("full")),
+        ..HarnessSettings::default()
+    }))
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: turn(),
+        outcome: TurnOutcome::Completed,
+        submissions: vec![],
+    })
+    .await;
+    f.wait_for_turn(&id, ChatTurnState::Completed).await;
+    let answer = f.fake.hold_next_setting();
+    f.chats
+        .change_setting(&id, SettingKey::Permission, "ask")
+        .await
+        .unwrap();
+    wait_until("setting is in flight", || {
+        f.fake
+            .written()
+            .iter()
+            .any(|w| matches!(w, Written::Setting(_)))
+    })
+    .await;
+    f.chats.send(&id, "second", SendMode::Auto).await.unwrap();
+    settle().await;
+
+    // What both composers see: the host reports idle and the saved message is still
+    // sending, so the composer treats the Turn as starting and queues.
+    let (opened, _) = f.open(&id).await;
+    let state = &opened.snapshot.chat;
+    assert_eq!(state.activity, "idle");
+    assert!(state.problem.is_none() && state.has_composer);
+    assert_eq!(user_deliveries(&opened).last(), Some(&"sending"));
+    assert_eq!(f.submitted(), ["first"]);
+
+    // The Turn starts before the composer's command reaches the host.
+    answer.send(SettingOutcome::Applied).unwrap();
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
+    let file = AttachmentInput {
+        name: "notes.txt".to_owned(),
+        data_url: "data:text/plain;base64,bm90ZXM=".to_owned(),
+    };
+    f.chats
+        .send_linking_to(
+            &id,
+            "Follow-up",
+            SendMode::Queue,
+            &[],
+            vec![file],
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    settle().await;
+    let queued = f.core().chat_queue(&id).unwrap();
+    assert_eq!(
+        queued.iter().filter(|m| m.text == "Follow-up").count(),
+        1,
+        "the follow-up waits in the queue exactly once"
+    );
+    let follow_up = queued.iter().find(|m| m.text == "Follow-up").unwrap();
+    assert_eq!(
+        follow_up.attachments.len(),
+        1,
+        "with exactly one copy of its file"
+    );
+    assert_eq!(follow_up.attachments[0].name, "notes.txt");
+    let bytes = f
+        .core()
+        .chat_message_attachment_contents(&id, &follow_up.id)
+        .unwrap();
+    assert_eq!(bytes.len(), 1);
+    assert_eq!(bytes[0].bytes(), b"notes");
+    let steered = f.fake.written().iter().any(|w| {
+        matches!(w, Written::Submit(s)
+            if s.text == "Follow-up" && matches!(s.kind, ticketd_chat_host::SubmissionKind::Steer { .. }))
+    });
+    assert!(!steered, "nothing entered the running Turn");
+    assert_eq!(f.submitted(), ["first", "second"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_message_starts_the_agents_home_chat_and_sends_its_profile() {
+    let f = Fixture::new().await;
+    let agent = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Reviewer".into()),
+            instructions: Some("Look for gaps.".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let start = |replaces: Option<&str>| {
+        Some(AgentHomeStart {
+            agent_id: agent.id.clone(),
+            replaces: replaces.map(str::to_owned),
+            excluded: Vec::new(),
+        })
+    };
+    let first = NewChatInput {
+        home: start(None),
+        ..f.input("Check the retry design")
+    };
+
+    let created = f.chats.create(first.clone()).await.unwrap();
+    // A retry of the same request finds the same Home.
+    assert_eq!(
+        f.chats.create(first).await.unwrap().chat_id,
+        created.chat_id
+    );
+    settle().await;
+
+    let home = f.core().agent_home(&agent.id).unwrap();
+    assert_eq!(home.chat_id.as_deref(), Some(created.chat_id.as_str()));
+    let sent = f.fake.written();
+    assert!(
+        format!("{sent:?}").contains("Agent instructions:\\nLook for gaps."),
+        "{sent:?}"
+    );
+
+    // A second Home needs to name the one it follows.
+    let stale = NewChatInput {
+        home: start(None),
+        ..f.input("Again")
+    };
+    assert!(f.chats.create(stale).await.is_err());
+    let successor = NewChatInput {
+        home: start(Some(&created.chat_id)),
+        ..f.input("Again")
+    };
+    let next = f.chats.create(successor).await.unwrap().chat_id;
+    let home = f.core().agent_home(&agent.id).unwrap();
+    assert_eq!(home.chat_id.as_deref(), Some(next.as_str()));
+    assert_eq!(home.earlier_chat_ids, [created.chat_id]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_memory_skipped_for_a_home_chats_first_message_is_not_sent() {
+    let f = Fixture::new().await;
+    let agent = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Reviewer".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let memory = f
+        .core()
+        .save_agent_memory(
+            &agent.id,
+            ticketd_core::NewAgentMemory {
+                text: "Retry design needs a budget.".into(),
+                scope: ticketd_core::MemoryScope::AllProjects,
+                source: None,
+            },
+        )
+        .unwrap();
+
+    f.chats
+        .create(NewChatInput {
+            home: Some(AgentHomeStart {
+                agent_id: agent.id,
+                replaces: None,
+                excluded: vec![format!("memory:{}", memory.id)],
+            }),
+            ..f.input("Check the retry design")
+        })
+        .await
+        .unwrap();
+    settle().await;
+
+    let sent = format!("{:?}", f.fake.written());
+    assert!(sent.contains("Check the retry design"), "{sent}");
+    assert!(!sent.contains("needs a budget"), "{sent}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_with_one_choice_also_takes_written_words() {
+    let f = Fixture::new().await;
+    let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;
+    settle().await;
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("one"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![ticketd_chat_host::Question {
+                id: "where".to_owned(),
+                prompt: "Where?".to_owned(),
+                options: vec![choice("Here", None), choice("There", None)],
+                multi_select: false,
+            }],
+        },
+        detail: None,
+    }))
+    .await;
+    let (opened, _seen) = f.open(&id).await;
+    let item = opened
+        .snapshot
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Request { .. }))
+        .unwrap();
+    let item = serde_json::to_value(item).unwrap();
+    assert_eq!(item["free_text"], true);
+    assert_eq!(item["options"][1]["id"], "There");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_in_parts_is_answered_part_by_part() {
+    let f = Fixture::new().await;
+    let id = f.chats.create(f.input("Plan")).await.unwrap().chat_id;
+    settle().await;
+    let part = |name: &str, options: &[&str], multi_select| ticketd_chat_host::Question {
+        id: name.to_owned(),
+        prompt: format!("{name}?"),
+        options: options
+            .iter()
+            .map(|&option| choice(option, (option == "A").then_some("The first")))
+            .collect(),
+        multi_select,
+    };
+    f.emit(EventKind::InteractionRequested(InteractionRequest {
+        request: NativeRequestId::new("parts"),
+        turn: Some(turn()),
+        owner: None,
+        item: None,
+        kind: InteractionKind::Question {
+            questions: vec![
+                part("where", &["Here", "There"], false),
+                part("show", &["A", "B"], true),
+            ],
+        },
+        detail: None,
+    }))
+    .await;
+    let (opened, _seen) = f.open(&id).await;
+    let item = opened
+        .snapshot
+        .items
+        .iter()
+        .find(|item| matches!(item, Item::Request { .. }))
+        .unwrap();
+    let item = serde_json::to_value(item).unwrap();
+    assert_eq!(item["free_text"], false);
+    assert_eq!(item["options"], json!([]));
+    assert_eq!(
+        item["parts"][1],
+        json!({"id": "show", "prompt": "show?", "multi_select": true,
+            "options": [{"id": "A", "label": "A", "description": "The first"},
+                {"id": "B", "label": "B"}]})
+    );
+    let request_id = item["id"].as_str().unwrap().to_owned();
+
+    let parts = |answers: &[(&str, &[&str])]| -> Answer {
+        serde_json::from_value(json!({
+            "answers": answers
+                .iter()
+                .map(|(id, values)| json!({"question_id": id, "values": values}))
+                .collect::<Vec<_>>()
+        }))
+        .unwrap()
+    };
+    let refused: [&[(&str, &[&str])]; 6] = [
+        &[("where", &["Here"])],
+        &[("where", &["Here"]), ("why", &["A"])],
+        &[("where", &["Here"]), ("where", &["There"])],
+        &[("where", &["Here", "There"]), ("show", &["A"])],
+        &[("where", &["Here"]), ("show", &[])],
+        &[("where", &["  "]), ("show", &["A"])],
+    ];
+    for answers in refused {
+        let outcome = f.chats.answer(&id, &request_id, parts(answers)).await;
+        assert_eq!(outcome.unwrap_err().code, "failed", "{answers:?}");
+    }
+    let text = Answer::Text {
+        text: "Both".to_owned(),
+    };
+    let outcome = f.chats.answer(&id, &request_id, text).await;
+    assert_eq!(outcome.unwrap_err().code, "failed");
+    assert_eq!(f.fake.respond_calls(), 0);
+
+    // A written answer may stand beside the choices of a part that allows several.
+    let full = parts(&[("show", &["A", "Something else"]), ("where", &["Here"])]);
+    f.chats.answer(&id, &request_id, full).await.unwrap();
+    settle().await;
+    let Some(Written::Respond(sent)) = f.fake.written().pop() else {
+        panic!("the answer reaches the harness");
+    };
+    let answer = |id: &str, values: &[&str]| QuestionAnswer {
+        question_id: id.to_owned(),
+        values: values.iter().map(|&value| value.to_owned()).collect(),
+    };
+    assert_eq!(
+        sent.answer,
+        InteractionAnswer::Answers(vec![
+            answer("where", &["Here"]),
+            answer("show", &["A", "Something else"]),
+        ])
+    );
+}
+
+fn choice(label: &str, description: Option<&str>) -> ticketd_chat_host::QuestionOption {
+    ticketd_chat_host::QuestionOption {
+        label: label.to_owned(),
+        description: description.map(str::to_owned),
+    }
+}
+
+#[tokio::test]
+async fn branch_from_message_copies_setup_links_and_attachments_without_copying_history() {
+    let f = Fixture::new().await;
+    let ticket = f.core().create_ticket("Retry policy").unwrap();
+    let mut first_input = f.input("First message");
+    first_input.links = vec![LinkRef {
+        kind: LinkKind::Ticket,
+        id: ticket.id.clone(),
+    }];
+    let source_id = f.chats.create(first_input).await.unwrap().chat_id;
+    settle().await;
+    f.core()
+        .record_chat_session(
+            &source_id,
+            "codex-source-sess",
+            ticketd_core::ChatSessionOrigin::New,
+        )
+        .unwrap();
+    f.core()
+        .set_chat_effective_settings(
+            &source_id,
+            r#"{"model":"gpt-5","reasoningEffort":"medium","reopen_with":{"permission":"own"}}"#,
+        )
+        .unwrap();
+    settle().await;
+    // Complete turn 1 with native_turn_id "codex-turn-1".
+    let u1 = f
+        .core()
+        .chat_snapshot(&source_id, 20)
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(msg) if msg.role == ChatRole::User => Some(msg),
+            _ => None,
+        })
+        .unwrap();
+    let u1_id = u1.id.clone();
+    let u1_att = if let Some(attempt) = u1.attempts.first() {
+        attempt.id.clone()
+    } else {
+        f.core()
+            .record_chat_submission(
+                &source_id,
+                &u1_id,
+                "att-u1",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        "att-u1".to_owned()
+    };
+    f.core()
+        .record_chat_observations(
+            &source_id,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn-1".into(),
+                    native_turn_id: Some("codex-turn-1".into()),
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: u1_att,
+                    turn_id: "turn-1".into(),
+                },
+                ChatObservation::AssistantText {
+                    message_id: "reply-1".into(),
+                    turn_id: Some("turn-1".into()),
+                    owner: ChatOwner::Main,
+                    text: "First answer".into(),
+                    complete: true,
+                },
+                ChatObservation::TurnEnded {
+                    turn_id: "turn-1".into(),
+                    state: ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: Some("completed".into()),
+                },
+            ],
+        )
+        .unwrap();
+    let att_data = "data:text/plain;base64,aGVsbG8=";
+    f.chats
+        .send_linking_to(
+            &source_id,
+            "Second message",
+            SendMode::Auto,
+            &[],
+            vec![AttachmentInput {
+                name: "notes.txt".into(),
+                data_url: att_data.into(),
+            }],
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    settle().await;
+    let u2 = f
+        .core()
+        .chat_snapshot(&source_id, 20)
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(msg) if msg.text == "Second message" => Some(msg),
+            _ => None,
+        })
+        .unwrap();
+    let kept_att_id = u2.attachments[0].id.clone();
+    let attempt_id = if let Some(attempt) = u2.attempts.first() {
+        attempt.id.clone()
+    } else {
+        f.core()
+            .record_chat_submission(
+                &source_id,
+                &u2.id,
+                "att-u2",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .unwrap();
+        "att-u2".to_owned()
+    };
+    f.core()
+        .record_chat_observations(
+            &source_id,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn-2".into(),
+                    native_turn_id: Some("codex-turn-2".into()),
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id,
+                    turn_id: "turn-2".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+    // 1. Fork failure creates NO broken Chat and leaves the source Chat untouched.
+    let before_count = f.core().list_chats(ChatListFilter::Active).unwrap().len();
+    let targets = f.core().chat_branch_targets(&source_id).unwrap();
+    assert!(targets.contains_key(&u2.id), "targets={targets:?}");
+    f.fake.fail_next_open(failure(ProblemKind::Other));
+    let fail = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: u2.id.clone(),
+            message: "Second message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: vec![kept_att_id.clone()],
+            attachments: Vec::new(),
+            model: None,
+            effort: Some("high".into()),
+            permission: None,
+        })
+        .await;
+    let err = fail.unwrap_err();
+    assert!(
+        !err.message.contains("can't be edited"),
+        "expected fork error, got: {err:?}"
+    );
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        before_count
+    );
+
+    // 2. Successful branch for T_2 forks inclusively at T_1 ("codex-turn-1").
+    let branched = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: u2.id.clone(),
+            message: "Second message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: vec![kept_att_id],
+            attachments: Vec::new(),
+            model: None,
+            effort: Some("high".into()),
+            permission: None,
+        })
+        .await
+        .unwrap();
+    settle().await;
+    let branch_open = f
+        .fake
+        .opens()
+        .into_iter()
+        .find(|open| {
+            matches!(
+                &open.session,
+                ticketd_chat_host::SessionStart::Branch { session, up_to }
+                    if session.0 == "codex-source-sess" && up_to == "codex-turn-1"
+            )
+        })
+        .expect("branch open recorded");
+    assert_eq!(branch_open.settings.model.as_deref(), Some("gpt-5"));
+    assert_eq!(branch_open.settings.effort.as_deref(), Some("high"));
+    assert_eq!(branch_open.settings.permission.as_deref(), Some("own"));
+
+    let (opened, _) = f.open(&branched.chat_id).await;
+    let continued = opened
+        .snapshot
+        .chat
+        .continued_from
+        .expect("continued_from populated");
+    assert_eq!(continued.chat_id, source_id);
+    assert_eq!(continued.message_id, u2.id);
+    assert_eq!(continued.retention, "active");
+    assert!(continued.available);
+    // Archiving the source keeps `available: true` and reports `retention: "archived"`.
+    f.core().set_chat_archived(&source_id, true).unwrap();
+    let (archived_opened, _) = f.open(&branched.chat_id).await;
+    let archived_continued = archived_opened
+        .snapshot
+        .chat
+        .continued_from
+        .expect("continued_from populated for archived source");
+    assert!(archived_continued.available);
+    assert_eq!(archived_continued.retention, "archived");
+    f.core().set_chat_archived(&source_id, false).unwrap();
+    // Earlier messages are NOT copied.
+    assert!(
+        !opened
+            .snapshot
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Response { text, .. } if text == "First answer"))
+    );
+    // Kept attachment & BranchedFilesChanged note are present on the new Chat's first message.
+    assert!(opened.snapshot.items.iter().any(|item| matches!(
+        item,
+        Item::User { text, attachments, note, .. }
+            if text == "Second message edited"
+                && attachments.len() == 1
+                && attachments[0].name == "notes.txt"
+                && note.as_ref().map(|n| n.kind) == Some(ticketd_core::ChatMessageNoteKind::BranchedFilesChanged)
+    )));
+    // Copied linked ticket.
+    assert!(
+        opened
+            .snapshot
+            .chat
+            .links
+            .iter()
+            .any(|link| matches!(link, LinkedRecord::Ticket { id, .. } if id == &ticket.id))
+    );
+
+    // 3. Editing T_1 uses SessionStart::New without a fork call.
+    let opens_before = f.fake.opens().len();
+    let t1_branch = f
+        .chats
+        .branch_from_message(BranchChatInput {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            source_chat_id: source_id.clone(),
+            message_id: u1_id,
+            message: "First message edited".into(),
+            links: Vec::new(),
+            source_attachment_ids: Vec::new(),
+            attachments: Vec::new(),
+            model: None,
+            effort: None,
+            permission: None,
+        })
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(t1_branch.send_error, None);
+    let t1_chat = f.core().chat(&t1_branch.chat_id).unwrap();
+    assert_eq!(
+        t1_chat.continued_from_chat_id.as_deref(),
+        Some(source_id.as_str())
+    );
+    assert_eq!(t1_chat.native_session_id, None);
+    assert!(
+        !f.fake.opens()[opens_before..]
+            .iter()
+            .any(|open| matches!(open.session, ticketd_chat_host::SessionStart::Branch { .. })),
+        "T_1 edit must not fork"
+    );
+    assert_ne!(t1_branch.chat_id, source_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one() {
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let earlier = f.chat().await;
+    let written = f.fake.written().len();
+    let writer = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Writer".into()),
+            instructions: Some("Write plainly.".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::ClaudeCode,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let send = ContinueChatInput {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        chat_id: earlier.clone(),
+        agent_id: writer.id,
+        message: "Word it for me".into(),
+        links: Vec::new(),
+        attachments: Vec::new(),
+        excluded: Vec::new(),
+    };
+
+    let created = f.chats.continue_with(send.clone()).await.unwrap();
+    settle().await;
+    let again = f.chats.continue_with(send).await.unwrap();
+    settle().await;
+
+    assert_eq!(created.send_error, None);
+    assert_eq!(again.chat_id, created.chat_id);
+    assert_ne!(created.chat_id, earlier);
+    let core = f.core();
+    let (new, old) = (
+        core.chat(&created.chat_id).unwrap(),
+        core.chat(&earlier).unwrap(),
+    );
+    assert_eq!(new.harness, "claude-code");
+    assert_eq!(new.execution_folder, old.execution_folder);
+    let sent = format!("{:?}", claude.written());
+    assert_eq!(sent.matches("Word it for me").count(), 1, "{sent}");
+    assert!(sent.contains("Write plainly."), "{sent}");
+    assert!(sent.contains("The person:"), "{sent}");
+    assert_eq!(
+        f.fake.written().len(),
+        written,
+        "the earlier Chat is only read"
+    );
 }

@@ -125,6 +125,7 @@ export type AttentionContext = {
   restoredReviews?: ReadonlyMap<number, HistoryEntry>;
   reminders: ReadonlyMap<string, string | null>;
   latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
+  reviewEntryIds?: ReadonlyMap<string, number | null>;
 };
 export type AttentionGroup = "Needs you" | "Updates" | "Earlier";
 
@@ -137,6 +138,16 @@ export function needsYou(
   if (entry.kind === "status") {
     // Local changes stay in history even when they do not notify the Inbox.
     // An old review must not become urgent again in a later review cycle.
+    const currentId = context.reviewEntryIds?.get(entry.reference);
+    if (currentId !== undefined)
+      return (
+        entry.to_value === "In review" &&
+        entry.editing_agent !== null &&
+        entry.editing_agent !== "local-person" &&
+        context.statuses.get(entry.reference) === "In review" &&
+        (entry.id === currentId ||
+          context.restoredReviews?.has(entry.id) === true)
+      );
     const latest = context.latestStatusChanges.get(entry.reference);
     return (
       entry.to_value === "In review" &&
@@ -171,11 +182,18 @@ export function attentionGroup(
     : "Updates";
 }
 
-/** Chats waiting on the person: the Chat overview's own rule, not a second one. */
-export function waitingChats<T extends { status: ChatStatus }>(
+/** Chats waiting on the person: the Chat overview's own rule, deduplicated by Chat ID in first-seen order. */
+export function waitingChats<T extends { id: string; status: ChatStatus }>(
   chats: T[],
 ): T[] {
-  return chats.filter((chat) => chatNeedsYou(chat.status));
+  const seen = new Set<string>();
+  const waiting: T[] = [];
+  for (const chat of chats) {
+    if (!chatNeedsYou(chat.status) || seen.has(chat.id)) continue;
+    seen.add(chat.id);
+    waiting.push(chat);
+  }
+  return waiting;
 }
 
 /** Exact host transition identity for an explicitly restored review, without rewriting attribution. */

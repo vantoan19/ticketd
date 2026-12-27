@@ -35,7 +35,13 @@ function IconButton({
       {...(shortcut !== undefined && { shortcut })}
       {...(tooltipSide && { side: tooltipSide })}
     >
-      <Button aria-label={label} variant={variant} size={size} {...props} />
+      <Button
+        aria-label={label}
+        data-icon-action=""
+        variant={variant}
+        size={size}
+        {...props}
+      />
     </Tooltip>
   );
 }

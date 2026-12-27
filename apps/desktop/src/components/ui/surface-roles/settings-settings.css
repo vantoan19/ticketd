@@ -8,24 +8,41 @@ body:has(.workspace.settings-open) {
 .settings-nav {
   background: var(--background);
   color: var(--foreground);
+  font-size: var(--text-row);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--text-row-line);
+}
+.settings-nav:not(.settings-nav-sheet) {
+  border-inline-end: 1px solid var(--border);
+}
+.settings-nav > .settings-nav-heading {
+  border-bottom: 1px solid var(--border);
 }
 .settings-back,
 .settings-nav-row {
   border-radius: var(--radius);
   text-align: left;
-  color: var(--muted-foreground);
+  color: var(--foreground);
+  font-size: var(--text-row);
+  font-weight: 400;
+  line-height: var(--text-row-line);
 }
-.settings-nav-row[aria-current="page"] {
+.settings-back > svg,
+.settings-nav-row > svg {
+  color: var(--icon-foreground);
+  stroke-width: var(--icon-stroke);
+}
+.settings-nav-row[aria-current="page"] > svg {
   color: var(--foreground);
 }
 /* The open page's fill is the Glide that travels between rows. */
 .settings-nav-row > [data-slot="glide"] {
+  border-radius: var(--radius);
   background: var(--accent);
 }
 .settings-back:hover,
 .settings-nav-row:hover:not([aria-current="page"]) {
-  background: var(--recessed);
-  color: var(--foreground);
+  background: var(--hover);
 }
 .settings-back:focus-visible,
 .settings-nav-row:focus-visible {
@@ -38,10 +55,38 @@ body:has(.workspace.settings-open) {
 .settings-nav ul {
   list-style: none;
 }
-.settings-nav-heading {
-  font-size: var(--text-caption);
+.settings-nav > nav .settings-nav-heading {
+  font-size: var(--text-row);
   font-weight: 400;
-  line-height: 16px;
+  line-height: var(--text-row-line);
+  color: var(--muted-foreground);
+}
+.settings-nav-search > .ui-search-input > input,
+.shortcut-filter > .ui-search-input > input {
+  background: var(--recessed);
+  border-color: transparent;
+  box-shadow: none;
+}
+.settings-nav-search > .ui-search-input > input::placeholder {
+  color: var(--muted-foreground);
+}
+.settings-nav-search > .ui-search-input > input {
+  border-radius: var(--radius);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.settings-nav-search > .ui-search-input > svg {
+  color: var(--icon-foreground);
+  stroke-width: var(--icon-stroke);
+}
+.settings-nav-search-key > kbd {
+  font-variant-numeric: normal;
+  font-family: inherit;
+  background: none;
+  box-shadow: none;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
   color: var(--muted-foreground);
 }
 .settings-nav.settings-nav-sheet {
@@ -49,8 +94,8 @@ body:has(.workspace.settings-open) {
 }
 
 .settings-hint {
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 .cli-details {
@@ -64,9 +109,6 @@ body:has(.workspace.settings-open) {
 .cli-details dt {
   color: var(--muted-foreground);
 }
-.command-part {
-  white-space: nowrap;
-}
 .agent-skill-folder-label {
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
@@ -77,17 +119,11 @@ body:has(.workspace.settings-open) {
   font-size: var(--text-code);
 }
 .settings-setup-count {
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-variant-numeric: normal;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   color: var(--muted-foreground);
 }
-/* The board's skill folder is a plain 12px mono caption, not the 13px/500 path. */
-.agent-skill-path .ui-path-text {
-  font-size: var(--text-caption);
-  font-weight: 400;
-  line-height: var(--text-caption-line);
-}
-
 /* The setting a Search result opened. The page holds the attribute for 3
    seconds: the fill stays, then fades out over the last of them. Reduced motion
    keeps the fill still until the attribute goes. */
@@ -109,4 +145,210 @@ body:has(.workspace.settings-open) {
   [data-found] {
     animation: none;
   }
+}
+.shortcut-filter > .ui-search-input > input::placeholder {
+  color: var(--disabled-foreground);
+}
+.settings-page .shortcut-keys .ui-kbd-group > span[aria-hidden] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* Who saved a restore point sits in a filled 4px chip. */
+.settings-page .restore-kind > .ui-badge-sm {
+  background: var(--recessed);
+  box-shadow: none;
+  padding-block: 2px;
+}
+.location-mono {
+  font-weight: 400;
+  line-height: 20px;
+}
+/* The tag scope dialog. */
+.ui-dialog:has(.tag-scope-fields) .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog
+  .tag-scope-fields
+  :is(h3, legend, p, label, label > span, li .text-sm, li .text-xs) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog .tag-scope-fields :is(h3, legend) {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.ui-dialog .tag-scope-fields label {
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.ui-dialog .tag-scope-fields label:has(:checked) {
+  background: var(--accent);
+}
+.tag-scope-fields label input {
+  accent-color: var(--primary);
+}
+.tag-scope-fields ul:has(.ticket-tag-review-row) {
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--border);
+}
+/* A section's own action stays as quiet as its caption. */
+.settings-page
+  .ui-section-header
+  [data-slot="section-header-actions"]
+  > .ui-button[data-variant="ghost"] {
+  color: var(--muted-foreground);
+}
+.settings-page .settings-list-row-title label {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* The restore reviews, at interface size. */
+.ui-dialog:has(.restore-compare, .restore-file) {
+  border: 0;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-modal);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-form
+  .dialog-shell-body {
+  border: 0;
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-form
+  .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog:has(.restore-compare, .restore-file) .dialog-shell-note {
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-footer
+  .ui-button[data-variant="ghost"] {
+  color: var(--foreground);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-footer
+  .ui-button-destructive {
+  background: var(--error-surface);
+  color: var(--error-foreground);
+  font-weight: 500;
+}
+.ui-dialog:has(.restore-compare, .restore-file) .dialog-shell-form .ui-notice {
+  border: 0;
+  border-radius: var(--radius-card);
+}
+.ui-dialog:has(.restore-compare, .restore-file) .restore-compare :is(th, td) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-compare
+  :is(thead th, thead td, tbody th) {
+  color: var(--muted-foreground);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-compare
+  [data-differs="true"] {
+  font-weight: 400;
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-file-path
+  .ui-path-name {
+  font-family: Geist, sans-serif;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-file-path
+  .ui-path-folder {
+  font-size: var(--text-code);
+  line-height: 20px;
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-file
+  [data-slot="status-label"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .restore-compare
+  thead
+  :is(th, td) {
+  font-variant-numeric: normal;
+}
+.ui-dialog:has(.restore-compare, .restore-file)
+  .dialog-shell-form
+  :is(button, textarea):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+/* A state written beside a row's name carries the name's weight. */
+.settings-page[data-github]
+  .settings-list-row-title
+  > span
+  [data-slot="status-label"] {
+  font-weight: 500;
+}
+/* A conflict under a row is a line of text, not a filled block. */
+.settings-page .quick-capture-row-alert > .ui-notice {
+  padding: 0;
+  background: none;
+}
+/* The one-time code to type on GitHub, set apart from the sentence. */
+.github-device-code {
+  --code-radius: 4px;
+  display: inline-block;
+  margin: 0 2px;
+  padding: 1px 6px;
+  border-radius: var(--code-radius);
+  background: var(--recessed);
+  color: var(--foreground);
+  line-height: 20px;
+}
+.settings-page [data-slot="field-label"] {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+.settings-page [data-slot="field-description"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-page .github-login-form [data-slot="input"] {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.settings-page .ui-badge-experimental {
+  --badge-radius: 4px;
+  border-radius: var(--badge-radius);
+}
+.ui-dialog:has(.restore-compare) .ui-notice {
+  box-shadow: none;
+}
+.settings-page .codex-account-row .ui-meter-value,
+.settings-page .settings-list-row-detail :is(.min-w-9, .account-reset) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-dialog:has(.program-facts) .dialog-shell-footer {
+  border: 0;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.ui-dialog .program-facts .cli-code {
+  line-height: 20px;
+}
+.ui-dialog:has(.program-facts) .dialog-shell-note {
+  text-align: left;
 }

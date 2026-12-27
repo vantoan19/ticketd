@@ -3,14 +3,19 @@
 .ticket-notices .ui-notice,
 .ticket-notices
   .ui-notice:has(> [data-slot="alert-actions"][data-layout="footer"]) {
-  border-radius: var(--radius-sheet);
+  border-radius: var(--radius-card);
 }
 .ticket-notices .ui-notice {
   background: var(--well-tray);
-  box-shadow: var(--shadow-tray);
+  box-shadow: inset 0 0 0 1px var(--well-ring);
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ticket-notices .ui-notice .ui-footer-trailing .ui-button {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
 }
 .ticket-notices .ui-notice.ui-notice-error {
   background: var(--error-surface);
@@ -40,10 +45,6 @@
 .ticket-notices .ui-notice > [data-slot="alert-actions"][data-layout="footer"] {
   background: transparent;
   box-shadow: none;
-}
-.ticket-notices .ui-footer-trailing .ui-button {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 
 .ticket-notices-fold {

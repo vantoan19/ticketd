@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowUpRight, MessageSquare, Paperclip } from "lucide-react";
+import { ArrowUpRight, MessageSquare, Paperclip } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -11,7 +11,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Reference } from "@/components/ui/reference";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Time } from "@/components/ui/time";
 import {
   agentTask,
@@ -20,7 +19,7 @@ import {
   type TicketAgent,
   type TicketAgentRequest,
 } from "@/features/chats/ticket-agents";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -32,18 +31,30 @@ import {
   agentTarget,
   openAgentChat,
 } from "@/features/tickets/ticket-agent-state";
+import type { PlanChoice } from "@/features/tickets/ticket-actions-support";
 import type { Project } from "@/lib/api/client";
 import type { PlanTicketFiles, View } from "@/lib/api/plans";
 import { firstSentence } from "@/lib/plain-text";
 import type { PlanOverviewWork } from "./plan-overview-work";
+import { PlanTicketMenu } from "./PlanTicketMenu";
+import {
+  isPromoteClick,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
 import "./plan-overview-work.css";
 
 type WorkSections = PlanOverviewWork["sections"];
 type WorkItem = WorkSections[keyof WorkSections][number];
-type OpenTicket = (reference: string, trigger?: HTMLElement) => void;
+type OpenTicket = (
+  reference: string,
+  trigger?: HTMLElement,
+  options?: RecordClickOptions,
+) => void;
 type AIWork = { agents: TicketAgent[]; requests: TicketAgentRequest[] };
 
 export function PlanOverviewSections({
+  planId,
+  plans,
   work,
   updates,
   statusSince,
@@ -53,6 +64,8 @@ export function PlanOverviewSections({
   files,
   onOpenFiles,
 }: {
+  planId: string;
+  plans: readonly PlanChoice[];
   work: PlanOverviewWork;
   updates: View["latest_updates"];
   statusSince: View["status_since"];
@@ -86,9 +99,10 @@ export function PlanOverviewSections({
   const waiting = ordinary(blocked);
   const sections = [
     {
-      label: "Needs you",
+      // Design v4 names the group by its status; a pending request in
+      // another status still leads it.
+      label: "In review",
       items: [...pending, ...ordinary(inReview)],
-      attention: true,
     },
     { label: "In progress", items: ordinary(inProgress) },
     { label: "Ready", items: ordinary(ready) },
@@ -106,10 +120,17 @@ export function PlanOverviewSections({
     },
   ];
   const rows = (items: readonly WorkItem[]) => (
-    <ul className="plan-overview-ticket-rows" role="list">
+    <FoldedRows
+      selectedAt={items.findIndex(
+        ({ ticket }) => ticket.reference === selected,
+      )}
+    >
       {items.map((item) => (
         <PlanOverviewRow
           key={item.ticket.reference}
+          planId={planId}
+          plans={plans}
+          projects={projects}
           item={item}
           brief={updates[item.ticket.reference]?.brief.text ?? ""}
           timestamp={statusSince[item.ticket.reference]}
@@ -127,14 +148,14 @@ export function PlanOverviewSections({
           live={liveWork.get(item.ticket.reference)}
         />
       ))}
-    </ul>
+    </FoldedRows>
   );
 
   const everyTicketDone =
     done.length > 0 &&
     [inReview, inProgress, ready, blocked, held].every((g) => !g.length) &&
     !pending.length;
-  return sections.map(({ label, items, attention, folded, extra }) => {
+  return sections.map(({ label, items, folded, extra }) => {
     if (!items.length && !extra?.length) return null;
     const content = (
       <>
@@ -163,34 +184,60 @@ export function PlanOverviewSections({
         {content}
       </FoldedWorkSection>
     ) : (
-      <WorkSection
-        key={label}
-        label={label}
-        count={items.length}
-        attention={attention}
-      >
+      <WorkSection key={label} label={label} count={items.length}>
         {content}
       </WorkSection>
     );
   });
 }
 
+/** Eight tickets of a group first; a single extra one is shown, not folded. */
+function FoldedRows({
+  selectedAt,
+  children,
+}: {
+  selectedAt: number;
+  children: ReactNode[];
+}) {
+  const [all, setAll] = useState(false);
+  const rest = children.length > 9 ? children.length - 8 : 0;
+  // The open ticket's row never hides.
+  const open = all || selectedAt >= 8;
+  return (
+    <>
+      <ul className="plan-overview-ticket-rows" role="list">
+        {open || !rest ? children : children.slice(0, 8)}
+      </ul>
+      {rest > 0 && (
+        <div className="plan-overview-more">
+          <Button
+            type="button"
+            variant="ghost"
+            size="quiet"
+            aria-expanded={open}
+            onClick={() => setAll(!open)}
+          >
+            {open ? "Show fewer" : `Show ${rest.toLocaleString("en-US")} more`}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function WorkSection({
   label,
   count,
-  attention,
   children,
 }: {
   label: string;
   count: number;
-  attention: boolean | undefined;
   children: ReactNode;
 }) {
   const title = useId();
   return (
     <section aria-labelledby={title}>
       <h2 className="plan-overview-section-heading plan-overview-work-heading">
-        {attention && <StatusDot tone="attention" />}
         <span id={title}>{label}</span>
         <Count>{count}</Count>
       </h2>
@@ -250,6 +297,9 @@ function NotCounted({ children }: { children: ReactNode }) {
 }
 
 function PlanOverviewRow({
+  planId,
+  plans,
+  projects,
   item: { ticket, group, unblocks, waitsOn },
   brief,
   timestamp,
@@ -261,6 +311,9 @@ function PlanOverviewRow({
   onOpenFiles,
   live,
 }: {
+  planId: string;
+  plans: readonly PlanChoice[];
+  projects: readonly Project[];
   item: WorkItem;
   brief: string;
   timestamp: string | undefined;
@@ -295,10 +348,11 @@ function PlanOverviewRow({
   let meta = "";
   if (blocker) {
     const more = waitsOn.length - 1;
-    meta = `after ${blocker.reference}${more ? ` +${more}` : ""}`;
+    meta = `Waiting on ${blocker.reference}${more ? ` +${more}` : ""}`;
   } else if (group === "Ready") {
     if (subtickets) meta = `Parent of ${subtickets}`;
     else if (unblocks) meta = `Unblocks ${unblocks}`;
+    else meta = "No open blockers";
   }
   const name = [
     `${ticket.reference} ${ticket.title}`,
@@ -317,89 +371,106 @@ function PlanOverviewRow({
     .join(", ");
 
   return (
-    <li
-      className="plan-overview-ticket-row"
-      data-selected={selected ? "" : undefined}
+    <PlanTicketMenu
+      member={ticket}
+      planId={planId}
+      projects={projects}
+      plans={plans}
+      open={selected}
+      onOpen={() => onOpen(ticket.reference)}
     >
-      <button
-        type="button"
-        aria-label={name}
-        aria-describedby={
-          [(note || live) && noteId, meta && !blocker && metaId]
-            .filter(Boolean)
-            .join(" ") || undefined
-        }
-        aria-current={selected || undefined}
-        data-overview-reference={ticket.reference}
-        className="plan-overview-row-open plan-overview-ticket-row-button"
-        onClick={(event) => onOpen(ticket.reference, event.currentTarget)}
+      <li
+        className="plan-overview-ticket-row"
+        data-selected={selected ? "" : undefined}
       >
-        <StatusIcon
-          status={ticket.status}
-          className="plan-overview-row-status"
-          size={14}
-          decorative
-        />
-        <Reference>{ticket.reference}</Reference>
-        <span className="plan-overview-row-title">{ticket.title}</span>
-        {meta && (
-          <span className="plan-overview-row-meta" id={metaId}>
-            {meta}
-          </span>
-        )}
-        {(note || live) && (
-          <span className="plan-overview-row-note" id={noteId}>
-            {live ? (
-              <span className="plan-overview-live-note">
-                <TicketAgentSignal agents={live.agents} requests={requests} />
-                {note && <span className="truncate">{note}</span>}
+        <button
+          type="button"
+          aria-label={name}
+          aria-describedby={
+            [(note || live) && noteId, meta && !blocker && metaId]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
+          aria-current={selected || undefined}
+          data-overview-reference={ticket.reference}
+          className="plan-overview-row-open plan-overview-ticket-row-button"
+          onClick={(event) =>
+            onOpen(ticket.reference, event.currentTarget, {
+              promote: isPromoteClick(event),
+            })
+          }
+        >
+          <StatusIcon
+            status={ticket.status}
+            className="plan-overview-row-status"
+            size={14}
+            decorative
+          />
+          <Reference>{ticket.reference}</Reference>{" "}
+          <span className="plan-overview-row-title">{ticket.title}</span>
+          {meta && (
+            <span
+              className="plan-overview-row-meta"
+              id={metaId}
+              data-blocker={blocker ? "" : undefined}
+            >
+              {meta}
+            </span>
+          )}
+          {(note || live) && (
+            <span className="plan-overview-row-note" id={noteId}>
+              {live ? (
+                <span className="plan-overview-live-note">
+                  <TicketAgentSignal agents={live.agents} requests={requests} />
+                  {note && <span className="truncate">{note}</span>}
+                </span>
+              ) : (
+                note
+              )}
+            </span>
+          )}
+        </button>
+        {!requests.length &&
+          files &&
+          (group === "In review" || group === "In progress") && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="card"
+              className="min-h-6 min-w-8"
+              data-overview-files=""
+              aria-label={`${files.files.length} ${files.files.length === 1 ? "file" : "files"} for ${ticket.reference}`}
+              onClick={() => onOpenFiles(files)}
+            >
+              <span className="inline-flex items-center gap-1 px-1">
+                <Paperclip data-icon="inline-start" aria-hidden="true" />
+                <Count>{files.files.length}</Count>
               </span>
-            ) : (
-              note
-            )}
-          </span>
+            </Button>
+          )}
+        {requests.length > 0 && (
+          <PlanRequestAction reference={ticket.reference} requests={requests} />
         )}
-      </button>
-      {!requests.length &&
-        files &&
-        (group === "In review" || group === "In progress") && (
+        {chat && (
           <Button
             type="button"
             variant="ghost"
-            size="card"
-            className="min-h-6 min-w-8"
-            data-overview-files=""
-            aria-label={`${files.files.length} ${files.files.length === 1 ? "file" : "files"} for ${ticket.reference}`}
-            onClick={() => onOpenFiles(files)}
+            size="compact"
+            data-overview-action=""
+            aria-label={`Start in Chat: ${ticket.reference}`}
+            onClick={chat}
           >
-            <span className="inline-flex items-center gap-1 px-1">
-              <Paperclip data-icon="inline-start" aria-hidden="true" />
-              <Count>{files.files.length}</Count>
-            </span>
+            <MessageSquare data-icon="inline-start" aria-hidden="true" />
+            Start in Chat
           </Button>
         )}
-      {requests.length > 0 && (
-        <PlanRequestAction reference={ticket.reference} requests={requests} />
-      )}
-      {chat && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="compact"
-          data-overview-action=""
-          aria-label={`Start in Chat: ${ticket.reference}`}
-          onClick={chat}
-        >
-          <MessageSquare data-icon="inline-start" aria-hidden="true" />
-          Start in Chat
-        </Button>
-      )}
-      {timestamp && (
-        <span className="plan-overview-row-time">
-          <Time value={timestamp} format="compact" />
-        </span>
-      )}
-    </li>
+        {timestamp && (
+          <span className="plan-overview-row-time">
+            <Time value={timestamp} format="compact" />
+          </span>
+        )}
+      </li>
+    </PlanTicketMenu>
   );
 }
 
@@ -410,7 +481,7 @@ function PlanRequestAction({
   reference: string;
   requests: TicketAgentRequest[];
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const open = ({ agent, id }: TicketAgentRequest) =>
     requestChat(openAgentChat(agentTarget(agent, id), reference, true));
   const first = requests[0];

@@ -40,20 +40,25 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
+import * as changeSignals from "@/lib/workspace-reads/change-signal";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { MotionProvider } from "@/components/ui/motion";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import { freezeMotionClock } from "@/test/motion-clock";
 import { EXIT_MS, SETTLED_MS } from "@/test/motion-testbed";
 import { applyTokens } from "@/test/motion-tokens";
 import {
   bridge,
   bulkTicket,
-  findChatContextTrigger,
-  openChatContext,
   openLinkedTicketFromHeader,
   renderBulk,
   setupAppTestLifecycle,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -260,7 +265,7 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   const list = () =>
     within(document.querySelector<HTMLElement>(".documents-list-view")!);
   fireEvent.pointerDown(
-    await list().findByRole("button", { name: "Display" }),
+    await list().findByRole("button", { name: /^Display/ }),
     {
       button: 0,
       ctrlKey: false,
@@ -338,24 +343,293 @@ test("Documents keeps pin grouping under keyboard focus, exposes exact times and
   ).toBeTruthy();
 });
 
-test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async () => {
+test("Inbox and Chats share one fresh summary pass across Files visits", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const ids = Array.from({ length: 100 }, (_, index) => `sample-${index}`);
+  const client = createMockChatClient({
+    chats: ids.map((id, index) => {
+      const at = new Date(
+        Date.UTC(2026, 11, 1, 0, 0, 99 - index),
+      ).toISOString();
+      const approval = index === 10;
+      return {
+        chat: chatState({
+          id,
+          title: index === 0 ? "First title" : `Chat ${index}`,
+          retention: index < 10 ? "active" : "archived",
+          ...(approval && { activity: "waiting" }),
+          links: [
+            {
+              kind: "ticket",
+              id: `ticket-${index}`,
+              reference: `T-C${index}`,
+              title: `Ticket ${index}`,
+              status: "Todo",
+            },
+          ],
+        }),
+        created_at: at,
+        updated_at: at,
+        items: [
+          ...Array.from({ length: approval ? 49 : 50 }, (_, turn) => ({
+            id: `reply-${turn}`,
+            at,
+            kind: "response" as const,
+            text: `Reply ${turn}`,
+            state: "complete" as const,
+          })),
+          ...(approval
+            ? [
+                {
+                  id: "approval",
+                  at,
+                  kind: "request" as const,
+                  request: "approval" as const,
+                  title: "Run check",
+                  state: "pending" as const,
+                  options: [{ id: "allow", label: "Allow" }],
+                  free_text: false,
+                },
+              ]
+            : []),
+        ],
+      };
+    }),
+  });
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(1);
+  onTestFinished(() => {
+    token.mockRestore();
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  const readFresh = client.listAttentionChats.bind(client);
+  const attention = vi.spyOn(client, "listAttentionChats");
+  const list = vi.spyOn(client, "listChats");
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Chats(?:,|$)/ }));
+  const original = await screen.findByRole("button", { name: /^First title,/ });
+  const pane = screen.getByRole("region", { name: "Chat list" });
+  const rowIds = () =>
+    Array.from(pane.querySelectorAll("[data-chat-id]"), (row) =>
+      row.getAttribute("data-chat-id"),
+    );
+  expect(rowIds()).toEqual([ids[10], ...ids.slice(0, 10)]);
+  expect(
+    screen.getByRole("button", { name: "Inbox, 1 needs you" }),
+  ).toBeTruthy();
+  await openFiles();
+  await screen.findByRole("region", { name: "Files" });
+  expect(original.closest("[hidden]")).toBeTruthy();
+
+  async function changeTitle(title: string) {
+    attention.mockClear();
+    list.mockClear();
+    bridge.invoke.mockClear();
+    await act(async () => client.patch(ids[0]!, { title }));
+    expect(attention).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+    const commands = bridge.invoke.mock.calls.map(([command]) => command);
+    expect(commands).not.toContain("inbox_attention");
+    expect(commands).not.toContain("current_work_attachments");
+  }
+
+  await changeTitle("Second title");
+  type Summaries = Awaited<ReturnType<typeof readFresh>>;
+  let finish!: (rows: Summaries) => void;
+  const pending = new Promise<Summaries>((resolve) => {
+    finish = resolve;
+  });
+  attention.mockReturnValueOnce(pending);
+  await changeTitle("Latest title");
+  fireEvent.click(screen.getByRole("button", { name: /^Chats(?:,|$)/ }));
+  expect(screen.getByRole("button", { name: /^Second title,/ })).toBeTruthy();
+  expect(attention).toHaveBeenCalledTimes(1);
+  await act(async () => finish(await readFresh()));
+  await screen.findByRole("button", { name: /^Latest title,/ });
+  expect(attention).toHaveBeenCalledTimes(1);
+  expect(list).not.toHaveBeenCalled();
+  expect(rowIds()).toEqual([ids[10], ...ids.slice(0, 10)]);
+  await changeTitle("Visible update");
+  await screen.findByRole("button", { name: /^Visible update,/ });
+
+  fireEvent.click(within(pane).getByRole("button", { name: /^Chat 1,/ }));
+  await screen.findByRole("heading", { name: "Chat 1" });
+  await act(async () =>
+    client.patch(ids[1]!, { title: "Second Chat updated" }),
+  );
+  await screen.findByRole("heading", { name: "Second Chat updated" });
+
+  attention.mockClear();
+  list.mockClear();
+  fireEvent.keyDown(within(pane).getByRole("button", { name: "Chats" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: "Archived Chats" }),
+  );
+  expect(rowIds()).toEqual(ids.slice(10));
+  expect(attention).not.toHaveBeenCalled();
+  expect(list).not.toHaveBeenCalled();
+});
+
+test("returning to a minimized window refreshes dirty Chat summaries once", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({ id: "minimized", title: "Before minimize" }),
+        items: [],
+      },
+    ],
+  });
+  const signal = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(fakeChangeSignal());
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  onTestFinished(() => {
+    signal.mockRestore();
+    visibility.mockRestore();
+  });
+  const summaries = vi.spyOn(client, "listAttentionChats");
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Chats(?:,|$)/ }));
+  await screen.findByRole("button", { name: /^Before minimize,/ });
+  summaries.mockClear();
+  function setVisibility(state: DocumentVisibilityState) {
+    visibility.mockReturnValue(state);
+    fireEvent(document, new Event("visibilitychange"));
+  }
+  setVisibility("hidden");
+  await act(async () =>
+    client.patch("minimized", { title: "While minimized" }),
+  );
+  await act(async () => client.patch("minimized", { title: "Latest title" }));
+  expect(summaries).not.toHaveBeenCalled();
+  setVisibility("visible");
+  await screen.findByRole("button", { name: /^Latest title,/ });
+  expect(summaries).toHaveBeenCalledTimes(1);
+  setVisibility("hidden");
+  setVisibility("visible");
+  expect(summaries).toHaveBeenCalledTimes(1);
+});
+
+test("a linked Ticket refresh supersedes an in-flight Chat overview read", async ({
+  onTestFinished,
+}) => {
+  const { ChatClientContext } = await import("@/features/chats/client");
+  const { createMockChatClient, chatState } =
+    await import("@/features/chats/mock-client");
+  const client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "linked",
+          title: "Linked Chat",
+          links: [
+            {
+              kind: "ticket",
+              id: "1",
+              reference: "T-KQ1",
+              title: "Linked Ticket",
+              status: "Todo",
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  const original = await client.listAttentionChats();
+  let finish!: (rows: typeof original) => void;
+  const pending = new Promise<typeof original>((resolve) => {
+    finish = resolve;
+  });
+  const read = vi.spyOn(client, "listAttentionChats");
+  const list = vi.spyOn(client, "listChats");
+  const signal = fakeChangeSignal();
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(signal);
+  onTestFinished(() => {
+    poll.mockRestore();
+  });
+  bridge.invoke.mockImplementation(bridgeDefault);
+  render(
+    <ChatClientContext value={client}>
+      <App />
+    </ChatClientContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chats" }));
+  const row = await screen.findByRole("button", { name: /^Linked Chat,/ });
+  const ticketStatus = () =>
+    row.querySelector("[data-status]")?.getAttribute("data-status");
+  expect(ticketStatus()).toBe("Todo");
+
+  read.mockClear();
+  read.mockReturnValueOnce(pending);
+  await act(async () => client.patch("linked", { title: "Linked Chat" }));
+  expect(read).toHaveBeenCalledTimes(1);
+
+  read.mockResolvedValue({
+    ...original,
+    active: original.active.map((chat) => ({
+      ...chat,
+      tickets: [{ reference: "T-KQ1", status: "In review" }],
+    })),
+  });
+  // The linked Ticket moves behind the desktop without a Chat overview event.
+  await act(async () => signal.change());
+  expect(ticketStatus()).toBe("In review");
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => finish(original));
+  expect(ticketStatus()).toBe("In review");
+  expect(list).not.toHaveBeenCalled();
+});
+
+test("Chats distinguishes an unknown list from empty and keeps known rows after a failed refresh", async ({
+  onTestFinished,
+}) => {
   const { ChatClientContext } = await import("@/features/chats/client");
   const { createMockChatClient, chatState } =
     await import("@/features/chats/mock-client");
   const client = createMockChatClient({
     chats: [{ chat: chatState({ id: "known", title: "Known Chat" }) }],
   });
-  const read = client.listChats.bind(client);
+  const read = client.listAttentionChats.bind(client);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => {
     release = resolve;
   });
   const list = vi
-    .spyOn(client, "listChats")
-    .mockImplementation(async (scope) => {
+    .spyOn(client, "listAttentionChats")
+    .mockImplementation(async () => {
       await waiting;
-      throw new Error(`Synthetic initial ${scope} read failure`);
+      throw new Error("Synthetic initial Chat read failure");
     });
+  // Keep the shared Workspace poll from consuming the one-shot refresh failure.
+  const poll = vi
+    .spyOn(changeSignals, "pollWorkspaceChanges")
+    .mockReturnValue(fakeChangeSignal());
+  onTestFinished(() => {
+    poll.mockRestore();
+  });
   bridge.invoke.mockImplementation(bridgeDefault);
   render(
     <ChatClientContext value={client}>
@@ -430,7 +704,15 @@ test.each([
           name: "Claude Code, model Opus 5.5",
         }),
       );
-      fireEvent.click(screen.getByRole("radio", { name: "High" }));
+      const effortSlider = screen.getByRole("slider", { name: "Effort" });
+      for (
+        let step = 0;
+        step < 10 && effortSlider.getAttribute("aria-valuetext") !== "High";
+        step += 1
+      ) {
+        fireEvent.keyDown(effortSlider, { key: "ArrowRight" });
+      }
+      expect(effortSlider.getAttribute("aria-valuetext")).toBe("High");
       fireEvent.keyDown(document.body, { key: "Escape" });
     }
     fireEvent.click(screen.getByRole("button", { name: action }));
@@ -463,11 +745,20 @@ test("New Chat exposes its complete current pick before the first message", asyn
   expect(client.created).toHaveLength(0);
   fireEvent.click(trigger);
   const tab = await screen.findByRole("tab", { name: "Claude Code" });
+  expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(
-    within(tab).getByText("Claude Code").classList.contains("shrink-0"),
+    within(tab).getByText("Claude Code").classList.contains("sr-only"),
   ).toBe(true);
   fireEvent.click(screen.getByRole("radio", { name: /^Sonnet 5/ }));
-  fireEvent.click(screen.getByRole("radio", { name: "High" }));
+  const effortSlider = screen.getByRole("slider", { name: "Effort" });
+  for (
+    let step = 0;
+    step < 10 && effortSlider.getAttribute("aria-valuetext") !== "High";
+    step += 1
+  ) {
+    fireEvent.keyDown(effortSlider, { key: "ArrowRight" });
+  }
+  expect(effortSlider.getAttribute("aria-valuetext")).toBe("High");
   expect(
     screen.getByRole("button", {
       name: "Claude Code, model Sonnet 5, effort High",
@@ -487,10 +778,10 @@ test("Files folds search in its header and shares the Documents navigator keys a
     locator: `fixture/${name}`,
     added_at: "2026-11-14T10:46:00Z",
   }));
-  bridge.invoke.mockImplementation(
+  mockFileViewReads(
     (
       command: string,
-      args: { id?: string; query?: { search: string } } = {},
+      args: { id?: string; ids?: string[]; query?: { search: string } } = {},
     ) => {
       if (command === "browse_attachments")
         return files.map((file) => attachmentBrowseFixture(file, "file"));
@@ -510,6 +801,10 @@ test("Files folds search in its header and shares the Documents navigator keys a
           .map((file) => attachmentBrowseFixture(file, "text"));
         return { names, homes: [], names_count: names.length, work_count: 0 };
       }
+      if (command === "attachment_availability")
+        return files
+          .filter(({ id }) => args.ids?.includes(id))
+          .map(({ id }) => ({ id, state: "downloaded", progress: null }));
       if (command === "attachment_preview")
         return {
           attachment: files.find((file) => file.id === args.id),
@@ -523,9 +818,10 @@ test("Files folds search in its header and shares the Documents navigator keys a
       if (command === "open_attachment") return null;
       return bridgeDefault(command, args);
     },
+    bridge.invoke,
   );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   fireEvent.click(await screen.findByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: "icon.png" });
   const header = screen
@@ -569,6 +865,9 @@ test("Files folds search in its header and shares the Documents navigator keys a
   });
   fireEvent.change(palette, { target: { value: "attachments" } });
   expect(screen.getByRole("option", { name: /Back to Files/ })).toBeTruthy();
+  fireEvent.keyDown(palette, { key: "Escape" });
+  expect(palette).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(palette);
   fireEvent.keyDown(palette, { key: "Escape" });
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(
@@ -614,10 +913,15 @@ test.each(["missing", "quarantined", "unavailable"])(
       quarantined: state === "quarantined" && !restored,
     });
     const owner = bulkTicket(1, { title: "Attachment owner" });
-    bridge.invoke.mockImplementation(
+    mockFileViewReads(
       (
         command: string,
-        args: { id?: string; reference?: string; quarantined?: boolean } = {},
+        args: {
+          id?: string;
+          ids?: string[];
+          reference?: string;
+          quarantined?: boolean;
+        } = {},
       ) => {
         if (command === "find_tickets") return [owner];
         if (command === "show_ticket") return owner;
@@ -629,6 +933,10 @@ test.each(["missing", "quarantined", "unavailable"])(
         if (command === "browse_attachments")
           return Boolean(args.quarantined) === file().quarantined
             ? [attachmentBrowseFixture(file(), "text")]
+            : [];
+        if (command === "attachment_availability")
+          return args.ids?.includes(file().id)
+            ? [{ id: file().id, state: "downloaded", progress: null }]
             : [];
         if (command === "attachment_preview")
           return {
@@ -663,11 +971,16 @@ test.each(["missing", "quarantined", "unavailable"])(
           restored = true;
           return file();
         }
+        if (command === "quarantine_attachment") {
+          restored = false;
+          return file();
+        }
         return bridgeDefault(command, args);
       },
+      bridge.invoke,
     );
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+    await openFiles();
     if (state === "quarantined") {
       fireEvent.pointerDown(
         await screen.findByRole("button", { name: "More library actions" }),
@@ -701,6 +1014,13 @@ test.each(["missing", "quarantined", "unavailable"])(
       );
       expect(bridge.invoke).toHaveBeenCalledWith(
         "restore_attachment",
+        expect.objectContaining({ id: "attachment-state" }),
+      );
+      await screen.findByText("Restored notes.txt");
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await within(pane).findByRole("button", { name: "Restore file" });
+      expect(bridge.invoke).toHaveBeenCalledWith(
+        "quarantine_attachment",
         expect.objectContaining({ id: "attachment-state" }),
       );
     } else {
@@ -1007,10 +1327,8 @@ test("empty Ticket Files adds an existing file and detaches with Undo", async ()
     await screen.findByRole("checkbox", { name: "Select review.txt" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Insert selected" }));
-  fireEvent.click(await screen.findByRole("button", { name: "review.txt" }));
-  fireEvent.pointerDown(
-    await screen.findByRole("button", { name: "More actions" }),
-    { button: 0, ctrlKey: false },
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: "review.txt" }),
   );
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Detach from ticket" }),
@@ -1096,7 +1414,7 @@ test("Linked shows a blocking subticket once and the scrolled title reuses its h
   ).toBeNull();
 });
 
-test("an empty Ticket folds Activity and R opens its existing composer without losing its draft", async () => {
+test("an empty Ticket shows its empty Activity and R opens its composer without losing its draft", async () => {
   const current = bulkTicket(99, { title: "Quiet outcome" });
   bridge.invoke.mockImplementation((command: string) => {
     if (command === "find_tickets") return [current];
@@ -1106,9 +1424,9 @@ test("an empty Ticket folds Activity and R opens its existing composer without l
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: /Quiet outcome/ }));
   await screen.findByRole("button", { name: "Add ticket property" });
-  await vi.waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull(),
-  );
+  expect(
+    await screen.findByText("No updates or recorded changes yet."),
+  ).toBeTruthy();
   expect(
     screen.getAllByRole("group", { name: "Ticket properties" }),
   ).toHaveLength(1);
@@ -1177,7 +1495,7 @@ test.each([
       if (command === "find_tickets") return [ticket, nextTicket];
       if (command === "show_ticket")
         return args.reference === nextTicket.reference ? nextTicket : ticket;
-      if (command === "inbox") {
+      if (command === "inbox_attention") {
         if (deferWalkRead) {
           deferWalkRead = false;
           await new Promise<void>((resolve, reject) => {
@@ -1187,10 +1505,36 @@ test.each([
                 : () => reject(new Error("Inbox read failed"));
           });
         }
-        return entries;
+        return {
+          entries,
+          reviews: [ticket, nextTicket].map((item) => ({
+            reference: item.reference,
+            status: item.status,
+            latest_status_change: null,
+          })),
+          reminders: [],
+        };
       }
-      if (command === "get_github_integration")
-        return githubIntegration(signedIn ? "connected" : "not_signed_in");
+      if (command === "get_github_repositories") {
+        const integration = githubIntegration(
+          signedIn ? "connected" : "not_signed_in",
+        );
+        return {
+          id: integration.id,
+          repositories: integration.repositories,
+          project_sites_without_rules: integration.project_sites_without_rules,
+          has_tracked_tickets: integration.has_tracked_tickets,
+        };
+      }
+      if (command === "get_github_readiness") {
+        const integration = githubIntegration(
+          signedIn ? "connected" : "not_signed_in",
+        );
+        return {
+          hosts: integration.hosts,
+          migration_notices: integration.migration_notices,
+        };
+      }
       if (command === "get_github_host_readiness")
         return githubIntegration(signedIn ? "connected" : "not_signed_in")
           .hosts[0];
@@ -1233,7 +1577,7 @@ test.each([
       await user.click(
         await screen.findByRole("button", { name: "Open navigation" }),
       );
-    await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+    await user.click(await screen.findByRole("button", { name: /^Inbox/ }));
     const entryAction = { name: /T-KQ1.*Review the integration/ };
     await user.click(await screen.findByRole("button", entryAction));
     expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();
@@ -1285,9 +1629,174 @@ test.each([
   },
 );
 
+test("Inbox shows one preview for an update that is also the ticket's latest report", async () => {
+  const ticket = bulkTicket(1, { status: "In progress" });
+  const timestamp = "2026-11-15T00:00:00Z";
+  const brief = "The checkout receipt matches the charge.";
+  const update = {
+    id: "receipt",
+    ticket_id: ticket.id,
+    brief,
+    reported_at: timestamp,
+    updated_at: timestamp,
+    editing_agent: "codex",
+    supporting_document_id: null,
+  };
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    latest_update: () => ({
+      ...update,
+      activity_id: update.id,
+      brief: { text: brief, truncated: false },
+    }),
+    get_activity: () => update,
+    activity_update_count: () => 1,
+    activity_feed: () => [{ type: "authored", activity: update }],
+    inbox_attention: () => ({
+      entries: [
+        {
+          id: 11,
+          reference: ticket.reference,
+          title: ticket.title,
+          kind: "activity",
+          from_value: update.id,
+          to_value: brief,
+          timestamp,
+          editing_agent: "codex",
+          read: true,
+        },
+      ],
+      reviews: [],
+      reminders: [],
+    }),
+  });
+  const flush = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /T-KQ1.*First/ }));
+  await flush();
+  expect(screen.queryByRole("region", { name: "Latest update" })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Inbox triage" })).getByText(
+      brief,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("region", { name: "Activity" })).getByText(brief),
+  ).toBeTruthy();
+});
+
+test("Inbox can send back the original review, cancel without a decision, and retry the same reason", async () => {
+  let ticket = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
+  const timestamp = "2026-11-15T00:00:00Z";
+  const entry = {
+    id: 201,
+    reference: ticket.reference,
+    title: ticket.title,
+    kind: "status",
+    from_value: "In progress",
+    to_value: "In review",
+    timestamp,
+    editing_agent: "codex",
+    read: true,
+  };
+  const report = {
+    activity_id: "original-review",
+    brief: { text: "Verified the original payment report.", truncated: false },
+    reported_at: timestamp,
+    updated_at: timestamp,
+    editing_agent: "codex",
+    supporting_document_id: null,
+  };
+  const reason = "Please verify the receipt on the second retry.";
+  const sendBack = vi
+    .fn()
+    .mockRejectedValueOnce({ code: "failed", message: "Disconnected" })
+    .mockImplementationOnce(() => {
+      ticket = { ...ticket, status: "In progress", status_history_number: 13 };
+      return ticket;
+    });
+  await renderBulk({
+    find_tickets: () => [ticket],
+    show_ticket: () => ticket,
+    latest_review_report: () => report,
+    latest_update: () => ({
+      ...report,
+      activity_id: "later",
+      brief: { text: "Later update", truncated: false },
+    }),
+    inbox_attention: () => ({
+      entries: [entry],
+      reviews: [
+        {
+          reference: ticket.reference,
+          status: ticket.status,
+          status_history_number: ticket.status_history_number,
+          latest_status_change: entry,
+          current_review_entry_id: entry.id,
+        },
+      ],
+      reminders: [],
+    }),
+    send_back: sendBack,
+  });
+  const flush = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /waiting for you/ }));
+  await flush();
+  const card = within(screen.getByRole("region", { name: "Inbox triage" }));
+  const open = () =>
+    fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  expect(card.getByText(report.brief.text)).toBeTruthy();
+  open();
+  const field = card.getByRole("textbox", { name: "What needs to change?" });
+  expect(document.activeElement).toBe(field);
+  fireEvent.click(card.getByRole("button", { name: "Cancel" }));
+  expect(sendBack).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(
+    card.getByRole("button", { name: "Send back" }),
+  );
+  open();
+  fireEvent.change(
+    card.getByRole("textbox", { name: "What needs to change?" }),
+    { target: { value: reason } },
+  );
+  fireEvent.click(card.getByRole("button", { name: "Send back" }));
+  await flush();
+  expect(
+    card.getByRole("textbox", { name: "What needs to change?" }),
+  ).toHaveProperty("value", reason);
+  const failure = screen.getByText(/Couldn't send T-KQ1 back/);
+  fireEvent.click(
+    within(failure.closest('[role="alert"]') as HTMLElement).getByRole(
+      "button",
+      { name: "Retry" },
+    ),
+  );
+  await flush();
+  expect(card.getByText(reason)).toBeTruthy();
+  expect(sendBack).toHaveBeenCalledTimes(2);
+  expect(sendBack.mock.calls[1]).toEqual(sendBack.mock.calls[0]);
+  expect(ticket.status).toBe("In progress");
+});
+
 test("Inbox triage accepts review with Undo, keeps the reading queue still, and uses the folded Activity composer", async () => {
   await import("@/features/markdown/MarkdownEditor");
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   let due: string | null = "2020-01-01T00:00:00Z";
   const timestamp = "2026-11-15T00:00:00Z";
@@ -1336,7 +1845,25 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
         : [],
     reminder: ({ reference }: { reference: string }) =>
       reference === "T-KQ2" ? due : null,
-    inbox: () => entries,
+    inbox_attention: () => ({
+      entries,
+      reviews: [
+        {
+          reference: "T-KQ1",
+          status: first.status,
+          status_history_number: first.status_history_number,
+          current_review_entry_id: first.status === "In review" ? 201 : null,
+          latest_status_change: {
+            kind: "status",
+            from_value: "In progress",
+            to_value: first.status,
+            timestamp,
+            editing_agent: "codex",
+          },
+        },
+      ],
+      reminders: due ? [{ reference: "T-KQ2", due_at: due }] : [],
+    }),
     set_inbox_read: ({ ids, read }: { ids: number[]; read: boolean }) => {
       entries = entries.map((entry) =>
         ids.includes(entry.id) ? { ...entry, read } : entry,
@@ -1368,7 +1895,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   ).toBeTruthy();
   expect(screen.getByText("1 of 2")).toBeTruthy();
   const order = () =>
-    [...document.querySelectorAll(".inbox-ticket")].map(
+    [...document.querySelectorAll(".inbox-title")].map(
       (row) => row.textContent,
     );
   const before = order();
@@ -1376,6 +1903,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   await flush();
   expect(first.status).toBe("Done");
   expect(order()).toEqual(before);
+  expect(review.textContent).toContain("Review resolved · Done");
   expect(review.closest("section")?.querySelector("h2")?.textContent).toContain(
     "Needs you",
   );
@@ -1421,6 +1949,7 @@ test("Inbox triage accepts review with Undo, keeps the reading queue still, and 
   fireEvent.keyDown(review, { key: "j" });
   await flush();
   expect(screen.getByText("2 of 2")).toBeTruthy();
+  expect(document.activeElement).toBe(reminder);
   fireEvent.keyDown(review, { key: "h" });
   await flush();
   fireEvent.click(screen.getByRole("menuitem", { name: /In 1 hour/ }));
@@ -1448,7 +1977,10 @@ test.for([
     const { ChatClientContext } = await import("@/features/chats/client");
     const { createMockChatClient, chatState } =
       await import("@/features/chats/mock-client");
-    let ticket = bulkTicket(1, { status: "In review" });
+    let ticket = {
+      ...bulkTicket(1, { status: "In review" }),
+      status_history_number: 12,
+    };
     const review = {
       id: 301,
       reference: "T-KQ1",
@@ -1492,7 +2024,20 @@ test.for([
           return ticket;
         }
         if (command === "ticket_history") return [review];
-        if (command === "inbox") return [review];
+        if (command === "inbox_attention")
+          return {
+            entries: [review],
+            reviews: [
+              {
+                reference: "T-KQ1",
+                status: ticket.status,
+                status_history_number: ticket.status_history_number,
+                latest_status_change: review,
+                current_review_entry_id: review.id,
+              },
+            ],
+            reminders: [],
+          };
         return bridgeDefault(command, args);
       },
     );
@@ -1724,7 +2269,10 @@ test.for([
 );
 
 test("Inbox triage reports accepting a review as one write", async () => {
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const timestamp = "2026-11-15T00:00:00Z";
   const entries = [
     {
@@ -1755,7 +2303,25 @@ test("Inbox triage reports accepting a review as one write", async () => {
       },
     ],
     reminder: () => null,
-    inbox: () => entries,
+    inbox_attention: () => ({
+      entries,
+      reviews: [
+        {
+          reference: "T-KQ1",
+          status: first.status,
+          status_history_number: first.status_history_number,
+          current_review_entry_id: first.status === "In review" ? 201 : null,
+          latest_status_change: {
+            kind: "status",
+            from_value: "In progress",
+            to_value: first.status,
+            timestamp,
+            editing_agent: "codex",
+          },
+        },
+      ],
+      reminders: [],
+    }),
     change_ticket: ({ patch }: { patch: { status: string } }) => {
       first = { ...first, status: patch.status };
       return first;
@@ -1785,7 +2351,10 @@ test("Inbox triage reports accepting a review as one write", async () => {
 test.each([true, false])(
   "Inbox triage says a deleted Ticket no longer exists instead of loading for good (still listed: %s)",
   async (stillListed) => {
-    const first = bulkTicket(1, { status: "In review" });
+    const first = {
+      ...bulkTicket(1, { status: "In review" }),
+      status_history_number: 12,
+    };
     const timestamp = "2026-11-15T00:00:00Z";
     let gone = false;
     await renderBulk({
@@ -1807,19 +2376,37 @@ test.each([true, false])(
         },
       ],
       reminder: () => null,
-      inbox: () => [
-        {
-          id: 301,
-          reference: "T-KQ1",
-          title: "First",
-          kind: "status",
-          from_value: "In progress",
-          to_value: "In review",
-          timestamp,
-          editing_agent: "codex",
-          read: false,
-        },
-      ],
+      inbox_attention: () => ({
+        entries: [
+          {
+            id: 301,
+            reference: "T-KQ1",
+            title: "First",
+            kind: "status",
+            from_value: "In progress",
+            to_value: "In review",
+            timestamp,
+            editing_agent: "codex",
+            read: false,
+          },
+        ],
+        reviews: [
+          {
+            reference: "T-KQ1",
+            status: first.status,
+            status_history_number: first.status_history_number,
+            current_review_entry_id: 301,
+            latest_status_change: {
+              kind: "status",
+              from_value: "In progress",
+              to_value: "In review",
+              timestamp,
+              editing_agent: "codex",
+            },
+          },
+        ],
+        reminders: [],
+      }),
     });
     fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
     const flush = () =>
@@ -1849,7 +2436,10 @@ test.each([true, false])(
 
 test("Inbox Retry preserves its operation identity and Undo restores Needs you after reload until a genuine later review", async () => {
   vi.useFakeTimers();
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   const original = {
     kind: "status",
@@ -1882,7 +2472,22 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
         return args?.reference === "T-KQ1" ? first : second;
       if (command === "ticket_history")
         return args?.reference === "T-KQ1" ? [transition] : [];
-      if (command === "inbox") return entries;
+      if (command === "inbox_attention")
+        return {
+          entries,
+          reviews: [
+            {
+              reference: "T-KQ1",
+              status: first.status,
+              status_history_number: first.status_history_number,
+              latest_status_change: transition,
+              current_review_entry_id:
+                first.status_history_number === 12 ? 401 : null,
+              current_review_transition: transition,
+            },
+          ],
+          reminders: [],
+        };
       if (command === "set_inbox_read") {
         const ids = args?.ids as number[];
         entries = entries.map((entry) =>
@@ -1904,7 +2509,11 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
             timestamp: `2026-11-16T00:0${accepted.size}:00Z`,
             editing_agent: "local-person",
           };
-          first = { ...first, status };
+          first = {
+            ...first,
+            status,
+            status_history_number: first.status_history_number + 1,
+          };
         }
         if (lostReply) {
           lostReply = false;
@@ -1992,6 +2601,7 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
     from_value: "Done",
     timestamp: "2026-11-16T01:00:00Z",
   };
+  first = { ...first, status_history_number: first.status_history_number + 1 };
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2000);
   });
@@ -2004,7 +2614,10 @@ test("Inbox Retry preserves its operation identity and Undo restores Needs you a
 
 test("Undo of a review with no agent reports the restored status at once and never says it failed", async () => {
   vi.useFakeTimers();
-  let first = bulkTicket(1, { status: "In review" });
+  let first = {
+    ...bulkTicket(1, { status: "In review" }),
+    status_history_number: 12,
+  };
   const second = bulkTicket(2);
   let transition = {
     kind: "status",
@@ -2024,7 +2637,22 @@ test("Undo of a review with no agent reports the restored status at once and nev
         return args?.reference === "T-KQ1" ? first : second;
       if (command === "ticket_history")
         return args?.reference === "T-KQ1" ? [transition] : [];
-      if (command === "inbox") return entries;
+      if (command === "inbox_attention")
+        return {
+          entries,
+          reviews: [
+            {
+              reference: "T-KQ1",
+              status: first.status,
+              status_history_number: first.status_history_number,
+              latest_status_change: transition,
+              current_review_entry_id:
+                first.status_history_number === 12 ? 401 : null,
+              current_review_transition: transition,
+            },
+          ],
+          reminders: [],
+        };
       if (command === "set_inbox_read") return;
       if (command === "change_ticket") {
         const status = (args?.patch as { status: string }).status;
@@ -2035,7 +2663,11 @@ test("Undo of a review with no agent reports the restored status at once and nev
           timestamp: "2026-11-16T00:00:00Z",
           editing_agent: null,
         };
-        first = { ...first, status };
+        first = {
+          ...first,
+          status,
+          status_history_number: first.status_history_number + 1,
+        };
         return first;
       }
       return bridgeDefault(command, args);
@@ -2060,14 +2692,30 @@ test("Undo of a review with no agent reports the restored status at once and nev
   fireEvent.keyDown(row, { key: "Enter", ctrlKey: true });
   await flush();
   expect(first.status).toBe("Done");
-  expect(moveToDone().disabled).toBe(true);
+  expect(
+    within(screen.getByRole("region", { name: "Inbox triage" })).getByText(
+      "Moved to Done",
+    ),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(first.status).toBe("In review");
-  // The card shows the restored status without waiting for the next poll.
+  // The returned Undo revision authorizes the same card before the next poll.
   expect(moveToDone().disabled).toBe(false);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(moveToDone());
+  await flush();
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "change_ticket",
+    expect.objectContaining({
+      patch: {
+        status: "Done",
+        expected_status: "In review",
+        expected_status_history_number: 14,
+      },
+    }),
+  );
 });
 
 test("Inbox opens an unlinked Chat directly and mark all read sends only real Inbox IDs", async () => {
@@ -2089,20 +2737,24 @@ test("Inbox opens an unlinked Chat directly and mark all read sends only real In
   let read = false;
   bridge.invoke.mockImplementation(
     (command: string, args?: Record<string, unknown>) => {
-      if (command === "inbox")
-        return [
-          {
-            id: 501,
-            reference: "T-KQ1",
-            title: "First",
-            kind: "activity",
-            from_value: "activity",
-            to_value: "A new update",
-            timestamp: "2026-11-16T00:00:00Z",
-            editing_agent: "codex",
-            read,
-          },
-        ];
+      if (command === "inbox_attention")
+        return {
+          entries: [
+            {
+              id: 501,
+              reference: "T-KQ1",
+              title: "First",
+              kind: "activity",
+              from_value: "activity",
+              to_value: "A new update",
+              timestamp: "2026-11-16T00:00:00Z",
+              editing_agent: "codex",
+              read,
+            },
+          ],
+          reviews: [],
+          reminders: [],
+        };
       if (command === "set_inbox_read") {
         read = args?.read as boolean;
         return;
@@ -2321,20 +2973,10 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
       .querySelector(".ticket-workspace")
       ?.hasAttribute("data-chat-beside"),
   ).toBe(true);
-  // The Chat never moves, so its transcript scroll, sub-agent views and
-  // pending state stay: the header context trigger stays mounted and its
-  // linked chip marks T-KQ1 as current.
-  expect(await findChatContextTrigger()).toBe(trigger);
-  const contextDialog = await openChatContext();
-  expect(
-    within(contextDialog)
-      .getByRole("button", { name: "Open T-KQ1 First" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  fireEvent.keyDown(contextDialog, { key: "Escape" });
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
-  );
+  // The Chat stays mounted with its pending approval and hides beside-inapplicable header toggles.
+  expect(trigger).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Details/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Tabs/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Close Chat" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Expand Chat" })).toBeNull();
   expect(
@@ -2349,5 +2991,10 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
   expect(
     screen.getByRole("heading", { name: "Approve the first ticket" }),
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  expect(
+    await screen.findByRole("menuitem", { name: "Close Chat" }),
+  ).toBeTruthy();
 });

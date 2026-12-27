@@ -1,4 +1,4 @@
-import { BookOpenText, ChevronDown, Plus, X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -152,7 +152,7 @@ export function WorkflowGuideSection({
             title={blockedReason ?? undefined}
             onClick={() => void open()}
           >
-            <Plus data-icon="inline-start" aria-hidden />
+            <DesktopIcon name="Plus" />
             New guide
           </Button>
         )
@@ -182,7 +182,7 @@ export function WorkflowGuideSection({
           <SettingsRow
             leading={
               <SettingsRowTile>
-                <BookOpenText aria-hidden="true" />
+                <DesktopIcon name="BookOpenText" size={18} />
               </SettingsRowTile>
             }
             title={
@@ -244,7 +244,7 @@ export function WorkflowGuideSection({
                         title={blockedReason ?? undefined}
                       >
                         {active ? "Change" : "Choose"}
-                        <ChevronDown data-icon="inline-end" aria-hidden />
+                        <DesktopIcon name="ChevronDown" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
@@ -261,13 +261,13 @@ export function WorkflowGuideSection({
                             value={guide.id}
                             textValue={guide.heading}
                           >
-                            <BookOpenText aria-hidden="true" />
+                            <DesktopIcon name="BookOpenText" size={18} />
                             <span className="truncate">{guide.heading}</span>
                           </DropdownMenuRadioItem>
                         ))}
                         {hasGuides && <DropdownMenuSeparator />}
                         <DropdownMenuRadioItem value="">
-                          <X aria-hidden="true" />
+                          <DesktopIcon name="X" />
                           No guide
                         </DropdownMenuRadioItem>
                       </DropdownMenuRadioGroup>

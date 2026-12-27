@@ -137,6 +137,11 @@ try {
     await browser.$('nav[aria-label="Project scopes"]')
   ).$("button=Benchmark project");
   await projectButton.waitForDisplayed({ timeout: 10000 });
+  await browser.waitUntil(
+    async () =>
+      (await projectButton.isStable()) && (await projectButton.isClickable()),
+    { timeout: 10000, timeoutMsg: "Benchmark project button did not settle" },
+  );
   let clock = Date.now();
   await projectButton.click();
   await browser.waitUntil(

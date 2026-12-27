@@ -1,6 +1,31 @@
 //! Workspace vocabulary travels independently of individual ticket choices.
 //! Membership and order share one snapshot; artwork is bounded per tag.
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "document_tag_sync_format",
+        "device-local Workspace sync format markers",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_tag_sync_format",
+        "device-local Workspace sync format markers",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_tag_sync_known_groups",
+        "device-local history of the group identities used by Workspace sync",
+        Unchanged,
+    ),
+    Table::omitted(
+        "ticket_tag_sync_known_memberships",
+        "device-local history of the tag memberships used by Workspace sync",
+        Unchanged,
+    ),
+]);
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};

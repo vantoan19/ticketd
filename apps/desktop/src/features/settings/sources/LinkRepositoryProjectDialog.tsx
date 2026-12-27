@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { WaitingGate } from "@/components/ui/waiting";
 import {
   Select,
   SelectContent,
@@ -16,6 +17,7 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 
 type Choices = { projects: Project[] } | { failure: FailureDescription };
@@ -77,6 +79,10 @@ export function LinkRepositoryProjectDialog({
   const projectId =
     projects.find((project) => project.id === selected)?.id ?? "";
   const loadFailure = choices && "failure" in choices ? choices.failure : null;
+  const waitingProjects = useWaitingDelay(
+    choices === null,
+    `${revision}:${version}`,
+  );
 
   async function link() {
     if (!projectId) return;
@@ -113,6 +119,7 @@ export function LinkRepositoryProjectDialog({
         if (closing?.action === "reload") onReloadRoutes();
       }}
       resolveReturnFocus={resolveReturnFocus}
+      size="sm"
       title="Link to project"
       description={`Choose which project receives new issues from ${repository}.`}
       primaryLabel={projects.length ? "Link project" : null}
@@ -166,37 +173,43 @@ export function LinkRepositoryProjectDialog({
         ) : null
       }
     >
-      {choices === null && <p role="status">Loading projects…</p>}
+      {choices === null && (
+        <WaitingGate when={waitingProjects}>
+          <p role="status">Loading projects…</p>
+        </WaitingGate>
+      )}
       {choices && !loadFailure && !projects.length && (
         <p>No existing projects are available to link.</p>
       )}
       {projects.length > 0 && (
-        <FieldGroup>
-          <Field data-disabled={busy || undefined}>
-            <FieldLabel htmlFor={id}>Project</FieldLabel>
-            <Select
-              value={projectId}
-              onValueChange={(value) => {
-                setSelected(value);
-                setFailure(null);
-              }}
-              disabled={busy}
-            >
-              <SelectTrigger id={id}>
-                <SelectValue placeholder="Choose a project…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>
-                      {project.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </Field>
-        </FieldGroup>
+        <div className="source-link-fields">
+          <FieldGroup>
+            <Field data-disabled={busy || undefined}>
+              <FieldLabel htmlFor={id}>Project</FieldLabel>
+              <Select
+                value={projectId}
+                onValueChange={(value) => {
+                  setSelected(value);
+                  setFailure(null);
+                }}
+                disabled={busy}
+              >
+                <SelectTrigger id={id}>
+                  <SelectValue placeholder="Choose a project…" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          </FieldGroup>
+        </div>
       )}
     </DialogShell>
   );

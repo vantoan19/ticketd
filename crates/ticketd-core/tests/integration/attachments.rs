@@ -1063,6 +1063,10 @@ fn completed_bytes_and_identity_survive_a_failed_database_commit() {
     let source = dir.path().join(".ticketd-upload.json");
     std::fs::write(&source, b"original valid bytes").unwrap();
     let mut workspace = Workspace::open(&path).unwrap();
+    let previous = workspace
+        .read_after_attachment_discovery(|w| w.attachment_browse_counts(false))
+        .unwrap();
+    assert_eq!(previous.all, 0);
     let faults = rusqlite::Connection::open(&path).unwrap();
     faults.execute_batch("PRAGMA foreign_keys=ON;
         CREATE TABLE commit_failure (id TEXT REFERENCES tickets(id) DEFERRABLE INITIALLY DEFERRED);
@@ -1078,15 +1082,37 @@ fn completed_bytes_and_identity_survive_a_failed_database_commit() {
         .unwrap();
     drop(workspace);
     let mut workspace = Workspace::open(&path).unwrap();
-    let recovered = workspace.attachments(50, 0).unwrap();
+    let read_page = |workspace: &Workspace, quarantined| {
+        workspace.read_after_attachment_discovery(|w| {
+            Ok((
+                w.browse_attachments(
+                    ticketd_core::AttachmentBrowseType::All,
+                    ticketd_core::AttachmentBrowseSort::Added,
+                    quarantined,
+                    50,
+                    0,
+                )?,
+                w.attachment_browse_counts(quarantined)?,
+            ))
+        })
+    };
+    let (recovered, totals) = read_page(&workspace, false).unwrap();
     assert_eq!(recovered.len(), 1);
+    assert_eq!(totals.all, 1);
     let retried = workspace
         .import_attachment("recover-upload", &source, None)
         .unwrap();
-    assert_eq!(retried, recovered[0]);
+    assert_eq!(retried, recovered[0].attachment);
     let export = dir.path().join("recovered.json");
     workspace.export_attachment(&retried.id, &export).unwrap();
     assert_eq!(std::fs::read(export).unwrap(), b"original valid bytes");
+
+    workspace.quarantine_attachment(&retried.id).unwrap();
+    let (quarantined, totals) = read_page(&workspace, true).unwrap();
+    assert_eq!(totals.quarantined, 1);
+    assert_eq!(totals.all, 1);
+    assert_eq!(quarantined.len(), 1);
+    assert_eq!(quarantined[0].attachment.id, retried.id);
 }
 
 #[test]
@@ -1377,4 +1403,1120 @@ fn missing_bytes_retain_identity_and_references_but_cannot_be_exported_or_newly_
     workspace
         .set_ticket_attachment(&ticket.reference, &file.id, false)
         .unwrap();
+}
+
+fn attachments_root(workspace_path: &std::path::Path) -> std::path::PathBuf {
+    let mut root = workspace_path.as_os_str().to_os_string();
+    root.push(".attachments");
+    std::path::PathBuf::from(root)
+}
+
+#[allow(clippy::unwrap_used)] // Setup failures fail the calling test.
+fn uuid_directories(root: &std::path::Path) -> std::collections::BTreeSet<String> {
+    if !root.exists() {
+        return std::collections::BTreeSet::new();
+    }
+    std::fs::read_dir(root)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            uuid::Uuid::parse_str(&name).ok().map(|_| name)
+        })
+        .collect()
+}
+
+#[allow(clippy::unwrap_used)] // Setup failures fail the calling test.
+fn publish_interrupted_upload(
+    workspace: &mut Workspace,
+    workspace_path: &std::path::Path,
+    request_id: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> String {
+    let root = attachments_root(workspace_path);
+    let before = uuid_directories(&root);
+    let faults = rusqlite::Connection::open(workspace_path).unwrap();
+    faults
+        .execute_batch(
+            "CREATE TRIGGER fail_upload BEFORE INSERT ON attachments
+             BEGIN SELECT RAISE(ABORT, 'failed metadata save'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .import_attachment_bytes(request_id, filename, bytes, |_, _| true)
+            .is_err()
+    );
+    faults.execute_batch("DROP TRIGGER fail_upload;").unwrap();
+    let after = uuid_directories(&root);
+    let mut added = after.difference(&before);
+    let id = added.next().unwrap().clone();
+    assert!(added.next().is_none());
+    id
+}
+
+#[test]
+fn attachment_history_recovers_interrupted_upload_and_preserves_retry_identity() {
+    for reopen in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let bytes = b"published before registration";
+        let mut workspace = Workspace::open(&path).unwrap();
+        let id =
+            publish_interrupted_upload(&mut workspace, &path, "history-retry", "notes.txt", bytes);
+        if reopen {
+            drop(workspace);
+            workspace = Workspace::open(&path).unwrap();
+        }
+
+        let history = workspace.attachment_history(&id).unwrap();
+        assert_eq!(history.len(), 1, "reopen={reopen}");
+        assert_eq!(history[0].id, id);
+        assert_eq!(history[0].filename, "notes.txt");
+        assert_eq!(history[0].size_bytes, bytes.len() as u64);
+        assert!(history[0].current);
+
+        let retried = workspace
+            .import_attachment_bytes("history-retry", "notes.txt", bytes, |_, _| true)
+            .unwrap();
+        assert_eq!(retried.id, id);
+        let export = dir.path().join("exported.txt");
+        workspace.export_attachment(&retried.id, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn attachment_revision_path_and_version_export_recover_interrupted_upload() {
+    for (reopen, use_version_export) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let bytes = b"kept revision bytes before db commit";
+        let mut workspace = Workspace::open(&path).unwrap();
+        let id =
+            publish_interrupted_upload(&mut workspace, &path, "revision-retry", "draft.bin", bytes);
+        if reopen {
+            drop(workspace);
+            workspace = Workspace::open(&path).unwrap();
+        }
+
+        if use_version_export {
+            let export = dir.path().join("exported.bin");
+            workspace
+                .export_attachment(&format!("{id}~{id}"), &export)
+                .unwrap();
+            assert_eq!(std::fs::read(export).unwrap(), bytes);
+        } else {
+            let resolved = workspace.attachment_revision_path(&id, &id).unwrap();
+            assert_eq!(std::fs::read(resolved).unwrap(), bytes);
+        }
+
+        let retried = workspace
+            .import_attachment_bytes("revision-retry", "draft.bin", bytes, |_, _| true)
+            .unwrap();
+        assert_eq!(retried.id, id);
+    }
+}
+
+#[test]
+fn damaged_or_mismatched_manifest_errors_for_missing_id_without_disrupting_recorded_files() {
+    for mismatch in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let recorded = workspace
+            .import_attachment_bytes("recorded", "recorded.txt", b"recorded bytes", |_, _| true)
+            .unwrap();
+        let kept = workspace
+            .keep_attachment_version(&recorded.id, None, "Baseline", None, None)
+            .unwrap();
+
+        let broken_id = publish_interrupted_upload(
+            &mut workspace,
+            &path,
+            "broken-retry",
+            "broken.txt",
+            b"preserve broken bytes",
+        );
+        let root = attachments_root(&path);
+        let unrecognized_dir = root.join("unrecognized-staging");
+        std::fs::create_dir_all(&unrecognized_dir).unwrap();
+        let unrecognized_file = unrecognized_dir.join("notes.bin");
+        std::fs::write(&unrecognized_file, b"unrecognized bytes").unwrap();
+
+        let manifest = root.join(&broken_id).join(".ticketd-upload.json");
+        if mismatch {
+            let mut parsed: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+            parsed["attachment"]["id"] =
+                serde_json::Value::String(uuid::Uuid::new_v4().to_string());
+            std::fs::write(&manifest, serde_json::to_vec(&parsed).unwrap()).unwrap();
+        } else {
+            std::fs::write(&manifest, b"{not valid json").unwrap();
+        }
+
+        // Already-recorded files skip folder scans and stay readable despite unrelated broken folders.
+        let recorded_history = workspace.attachment_history(&recorded.id).unwrap();
+        assert_eq!(recorded_history.len(), 2);
+        assert_eq!(
+            std::fs::read(
+                workspace
+                    .attachment_revision_path(&recorded.id, &kept.id)
+                    .unwrap()
+            )
+            .unwrap(),
+            b"recorded bytes"
+        );
+
+        let history_err = workspace.attachment_history(&broken_id).unwrap_err();
+        assert!(
+            history_err.to_string().contains(&broken_id),
+            "{history_err}"
+        );
+        assert!(
+            workspace
+                .attachment_revision_path(&broken_id, &broken_id)
+                .is_err()
+        );
+        assert!(workspace.attachments(50, 0).is_err());
+        assert!(
+            workspace
+                .import_attachment_bytes("blocked-upload", "other.txt", b"other", |_, _| true)
+                .is_err()
+        );
+        assert!(workspace.backup(dir.path().join("backup.sqlite3")).is_err());
+        assert_eq!(
+            std::fs::read(root.join(&broken_id).join("bytes/broken.txt")).unwrap(),
+            b"preserve broken bytes"
+        );
+        assert_eq!(
+            std::fs::read(&unrecognized_file).unwrap(),
+            b"unrecognized bytes"
+        );
+    }
+}
+
+#[test]
+fn read_scope_keeps_unrecorded_history_recovery_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let recorded = workspace
+        .import_attachment_bytes("recorded", "recorded.txt", b"recorded bytes", |_, _| true)
+        .unwrap();
+    let unrecorded = publish_interrupted_upload(
+        &mut workspace,
+        &path,
+        "query-only-check",
+        "pending.txt",
+        b"pending",
+    );
+
+    assert_eq!(
+        workspace
+            .read(|w| w.attachment_history(&recorded.id))
+            .unwrap()
+            .len(),
+        1
+    );
+    let readonly_err = workspace
+        .read(|w| w.attachment_history(&unrecorded))
+        .unwrap_err()
+        .to_string()
+        .to_lowercase();
+    assert!(readonly_err.contains("readonly"), "{readonly_err}");
+
+    // Recovering outside read_scope still succeeds afterwards.
+    assert_eq!(workspace.attachment_history(&unrecorded).unwrap().len(), 1);
+}
+
+#[test]
+fn history_reads_preserve_quarantine_and_locator_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = workspace
+        .import_attachment_bytes("checked", "checked.txt", b"initial bytes", |_, _| true)
+        .unwrap();
+    let kept = workspace
+        .keep_attachment_version(&file.id, None, "Snapshot", None, None)
+        .unwrap();
+    let replacement = dir.path().join("next.txt");
+    std::fs::write(&replacement, b"newer bytes").unwrap();
+    workspace
+        .update_attachment_content(&file.id, &replacement, None)
+        .unwrap();
+
+    workspace.quarantine_attachment(&file.id).unwrap();
+    assert_eq!(
+        std::fs::read(
+            workspace
+                .attachment_revision_path(&file.id, &kept.id)
+                .unwrap()
+        )
+        .unwrap(),
+        b"initial bytes"
+    );
+    workspace.purge_attachment(&file.id).unwrap();
+    assert!(
+        workspace
+            .attachment_revision_path(&file.id, &kept.id)
+            .is_err()
+    );
+
+    let bad_locator = workspace
+        .import_attachment_bytes("bad-locator", "safe.txt", b"safe bytes", |_, _| true)
+        .unwrap();
+    let bad_kept = workspace
+        .keep_attachment_version(&bad_locator.id, None, "Kept", None, None)
+        .unwrap();
+    let db =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .unwrap();
+    db.execute(
+        "UPDATE attachments SET locator = '../escape/safe.txt' WHERE id = ?1",
+        [&bad_locator.id],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE attachment_revisions SET filename = '../escape.txt' WHERE attachment_id = ?1 AND id = ?2",
+        rusqlite::params![&bad_locator.id, &bad_kept.id],
+    )
+    .unwrap();
+    drop(db);
+    let current_err = workspace
+        .export_attachment(&bad_locator.id, dir.path().join("out-current.txt"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        current_err.contains("Invalid managed snapshot locator"),
+        "{current_err}"
+    );
+    let err = workspace
+        .attachment_revision_path(&bad_locator.id, &bad_kept.id)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Invalid managed snapshot locator"), "{err}");
+    assert!(
+        workspace
+            .export_attachment(
+                &format!("{}~{}", bad_locator.id, bad_kept.id),
+                dir.path().join("out.txt")
+            )
+            .is_err()
+    );
+}
+
+/// Registration state seen by a separate read-only connection, so the check cannot
+/// itself trigger recovery.
+#[derive(Debug, PartialEq, Eq)]
+struct Registration {
+    attachments: i64,
+    outcomes: i64,
+    origins: i64,
+    ticket_links: i64,
+    plan_links: i64,
+}
+
+#[allow(clippy::unwrap_used)] // Setup failures fail the calling test.
+fn observe_registration(path: &std::path::Path, id: &str, request_id: &str) -> Registration {
+    let observer =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let count =
+        |sql: &str, key: &str| -> i64 { observer.query_row(sql, [key], |r| r.get(0)).unwrap() };
+    Registration {
+        attachments: count("SELECT COUNT(*) FROM attachments WHERE id=?1", id),
+        outcomes: count(
+            "SELECT COUNT(*) FROM request_outcomes WHERE id=?1",
+            request_id,
+        ),
+        origins: count(
+            "SELECT COUNT(*) FROM record_origins WHERE kind='attachment' AND record_id=?1",
+            id,
+        ),
+        ticket_links: count(
+            "SELECT COUNT(*) FROM ticket_attachments WHERE attachment_id=?1",
+            id,
+        ),
+        plan_links: count(
+            "SELECT COUNT(*) FROM plan_attachments WHERE attachment_id=?1",
+            id,
+        ),
+    }
+}
+
+const NOT_REGISTERED: Registration = Registration {
+    attachments: 0,
+    outcomes: 0,
+    origins: 0,
+    ticket_links: 0,
+    plan_links: 0,
+};
+const REGISTERED_UNLINKED: Registration = Registration {
+    attachments: 1,
+    outcomes: 1,
+    origins: 1,
+    ticket_links: 0,
+    plan_links: 0,
+};
+
+#[test]
+fn library_search_is_the_first_read_to_recover_an_interrupted_upload() {
+    for reopen in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let bytes = b"found by library search";
+        let mut workspace = Workspace::open(&path).unwrap();
+        let recorded = workspace
+            .import_attachment_bytes("recorded", "unrelated.txt", b"unrelated", |_, _| true)
+            .unwrap();
+        let id =
+            publish_interrupted_upload(&mut workspace, &path, "search-1", "quarterly.txt", bytes);
+        assert_eq!(observe_registration(&path, &id, "search-1"), NOT_REGISTERED);
+        if reopen {
+            drop(workspace);
+            workspace = Workspace::open(&path).unwrap();
+        }
+        // Incomplete staging stays invisible to the scan.
+        let staging = attachments_root(&path).join(".upload-half-done");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("partial.bin"), b"partial").unwrap();
+
+        let query = |search: &str, limit: u32, offset: u32| ticketd_core::AttachmentQuery {
+            search: search.into(),
+            limit,
+            offset,
+            ..Default::default()
+        };
+        let found = workspace
+            .search_attachments(&query("quarterly", 50, 0))
+            .unwrap();
+        assert_eq!(found.len(), 1, "reopen={reopen}");
+        assert_eq!(found[0].attachment.id, id);
+        // Registered by the very first read, before any other Workspace operation.
+        assert_eq!(
+            observe_registration(&path, &id, "search-1"),
+            REGISTERED_UNLINKED
+        );
+
+        // Other filters and pages expose neither unrelated Files nor duplicates.
+        let miss = workspace
+            .search_attachments(&query("nomatch", 50, 0))
+            .unwrap();
+        assert!(miss.is_empty());
+        let all = workspace.search_attachments(&query("", 50, 0)).unwrap();
+        let mut ids: Vec<_> = all.iter().map(|r| r.attachment.id.clone()).collect();
+        ids.sort();
+        let mut expected = vec![id.clone(), recorded.id.clone()];
+        expected.sort();
+        assert_eq!(ids, expected);
+        let first = workspace.search_attachments(&query("", 1, 0)).unwrap();
+        let second = workspace.search_attachments(&query("", 1, 1)).unwrap();
+        let third = workspace.search_attachments(&query("", 1, 2)).unwrap();
+        assert_eq!((first.len(), second.len(), third.len()), (1, 1, 0));
+        assert_ne!(first[0].attachment.id, second[0].attachment.id);
+
+        // Repeat discovery, retry the original request and reopen: one registration.
+        let retried = workspace
+            .import_attachment_bytes("search-1", "quarterly.txt", bytes, |_, _| true)
+            .unwrap();
+        assert_eq!(retried.id, id);
+        drop(workspace);
+        let workspace = Workspace::open(&path).unwrap();
+        assert_eq!(
+            workspace
+                .search_attachments(&query("quarterly", 50, 0))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            observe_registration(&path, &id, "search-1"),
+            REGISTERED_UNLINKED
+        );
+        let export = dir.path().join("out.txt");
+        workspace.export_attachment(&id, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), bytes);
+        assert!(staging.join("partial.bin").exists());
+    }
+}
+
+#[test]
+fn plan_file_listing_is_the_first_read_to_recover_and_never_links_the_file() {
+    for reopen in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let bytes = b"found by plan listing";
+        let mut workspace = Workspace::open(&path).unwrap();
+        let plan = workspace.create_plan("Launch").unwrap();
+        let ticket = workspace.create_ticket("Member").unwrap();
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                ticketd_core::TicketPatch {
+                    plan_id: Some(Some(plan.id.clone())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let id = publish_interrupted_upload(&mut workspace, &path, "plan-1", "plan.txt", bytes);
+        assert_eq!(observe_registration(&path, &id, "plan-1"), NOT_REGISTERED);
+        if reopen {
+            drop(workspace);
+            workspace = Workspace::open(&path).unwrap();
+        }
+
+        assert!(workspace.plan_attachments(&plan.id).unwrap().is_empty());
+        assert_eq!(
+            observe_registration(&path, &id, "plan-1"),
+            REGISTERED_UNLINKED
+        );
+
+        // A member Ticket link alone does not add it to the Plan's own Files.
+        workspace
+            .set_ticket_attachment(&ticket.reference, &id, true)
+            .unwrap();
+        assert!(workspace.plan_attachments(&plan.id).unwrap().is_empty());
+        let earlier = workspace
+            .import_attachment_bytes("later", "later.txt", b"later", |_, _| true)
+            .unwrap();
+        workspace
+            .set_plan_attachment(&plan.id, &earlier.id, true)
+            .unwrap();
+        workspace.set_plan_attachment(&plan.id, &id, true).unwrap();
+        let listed: Vec<_> = workspace
+            .plan_attachments(&plan.id)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect();
+        // Registration order: the recovered upload was registered before "later".
+        assert_eq!(
+            listed,
+            vec![id.clone(), earlier.id.clone()],
+            "reopen={reopen}"
+        );
+
+        // Retry the original upload, reopen: same File, independent links, one registration.
+        let retried = workspace
+            .import_attachment_bytes("plan-1", "plan.txt", bytes, |_, _| true)
+            .unwrap();
+        assert_eq!(retried.id, id);
+        drop(workspace);
+        let workspace = Workspace::open(&path).unwrap();
+        assert_eq!(workspace.plan_attachments(&plan.id).unwrap().len(), 2);
+        assert_eq!(
+            workspace
+                .ticket_attachments(&ticket.reference)
+                .unwrap()
+                .len(),
+            1
+        );
+        let registration = observe_registration(&path, &id, "plan-1");
+        assert_eq!(
+            registration,
+            Registration {
+                ticket_links: 1,
+                plan_links: 1,
+                ..REGISTERED_UNLINKED
+            }
+        );
+    }
+}
+
+#[test]
+fn discovery_uses_the_published_folder_name_verbatim_and_retries_after_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let saved = workspace
+        .import_attachment_bytes("saved", "first.txt", b"first", |_, _| true)
+        .unwrap();
+    let pending = publish_interrupted_upload(&mut workspace, &path, "pending", "next.txt", b"next");
+    let root = attachments_root(&path);
+    let simple = uuid::Uuid::parse_str(&pending)
+        .unwrap()
+        .simple()
+        .to_string();
+    std::fs::rename(root.join(&pending), root.join(&simple)).unwrap();
+
+    // The UUID parses, but the manifest names the original hyphenated folder.
+    let error = workspace.attachment_browse_counts(false).unwrap_err();
+    assert!(matches!(error, ticketd_core::Error::DamagedUpload { id, .. } if id == simple));
+    assert_eq!(
+        observe_registration(&path, &pending, "pending"),
+        NOT_REGISTERED
+    );
+    assert_eq!(
+        std::fs::read(root.join(&simple).join("bytes/next.txt")).unwrap(),
+        b"next"
+    );
+    assert_eq!(workspace.attachment(&saved.id).unwrap(), saved);
+
+    std::fs::rename(root.join(&simple), root.join(&pending)).unwrap();
+    assert_eq!(workspace.attachment_browse_counts(false).unwrap().all, 2);
+    assert_eq!(
+        observe_registration(&path, &pending, "pending"),
+        REGISTERED_UNLINKED
+    );
+    let replay = workspace
+        .import_attachment_bytes("pending", "next.txt", b"next", |_, _| true)
+        .unwrap();
+    assert_eq!(replay.id, pending);
+    assert_eq!(workspace.attachment_browse_counts(false).unwrap().all, 2);
+}
+
+#[test]
+fn discovery_keeps_bytes_on_invalid_manifest_and_never_registers_inside_a_read_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let plan = workspace.create_plan("Launch").unwrap();
+    let good = publish_interrupted_upload(&mut workspace, &path, "good", "good.txt", b"good");
+
+    // Inside a read snapshot both operations succeed read-only and register nothing.
+    let query = ticketd_core::AttachmentQuery::default();
+    let in_read = workspace.read(|w| {
+        assert!(w.search_attachments(&query)?.is_empty());
+        assert!(w.plan_attachments(&plan.id)?.is_empty());
+        Ok(())
+    });
+    in_read.unwrap();
+    assert_eq!(observe_registration(&path, &good, "good"), NOT_REGISTERED);
+    // A later outer read still recovers it.
+    assert_eq!(workspace.search_attachments(&query).unwrap().len(), 1);
+    assert_eq!(
+        observe_registration(&path, &good, "good"),
+        REGISTERED_UNLINKED
+    );
+
+    // An invalid manifest reports an error and preserves its bytes and unrelated bytes.
+    let broken = publish_interrupted_upload(
+        &mut workspace,
+        &path,
+        "broken",
+        "broken.txt",
+        b"broken bytes",
+    );
+    let root = attachments_root(&path);
+    std::fs::write(
+        root.join(&broken).join(".ticketd-upload.json"),
+        b"{not valid json",
+    )
+    .unwrap();
+    assert!(workspace.search_attachments(&query).is_err());
+    assert!(workspace.plan_attachments(&plan.id).is_err());
+    assert_eq!(
+        std::fs::read(root.join(&broken).join("bytes/broken.txt")).unwrap(),
+        b"broken bytes"
+    );
+    assert_eq!(
+        std::fs::read(root.join(&good).join("bytes/good.txt")).unwrap(),
+        b"good"
+    );
+    assert_eq!(
+        observe_registration(&path, &broken, "broken"),
+        NOT_REGISTERED
+    );
+}
+
+#[test]
+fn saves_and_file_reads_do_not_wait_for_the_upload_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Before").unwrap();
+    publish_interrupted_upload(&mut workspace, &path, "late", "late.txt", b"late");
+    let lock = std::fs::File::options()
+        .write(true)
+        .open(attachments_root(&path).join(".uploads.lock"))
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    // Holds the lock as a restore point does. A call that waits is let go in the end, and told.
+    let (finish, finished) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let waited = finished.recv_timeout(std::time::Duration::from_secs(10));
+        drop(lock);
+        waited
+    });
+
+    workspace
+        .write(
+            Some("rename"),
+            ticketd_core::WriteRequest::ChangeTicket {
+                reference: ticket.reference,
+                patch: ticketd_core::TicketPatch {
+                    title: Some("During".into()),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    let query = ticketd_core::AttachmentQuery::default();
+    assert!(workspace.search_attachments(&query).unwrap().is_empty());
+    let _ = finish.send(());
+    assert_eq!(
+        holder.join().unwrap(),
+        Ok(()),
+        "a save or a read waited for the upload lock"
+    );
+    // What was left unregistered meanwhile is not lost.
+    assert_eq!(workspace.search_attachments(&query).unwrap().len(), 1);
+}
+
+#[allow(clippy::unwrap_used)] // Test observers fail the calling test.
+fn observer(path: &std::path::Path) -> rusqlite::Connection {
+    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+}
+
+#[allow(clippy::unwrap_used)] // Test observers fail the calling test.
+fn registered_count(path: &std::path::Path, id: &str) -> (i64, i64) {
+    let db = observer(path);
+    let files = db
+        .query_row("SELECT COUNT(*) FROM attachments WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let outcomes = db
+        .query_row("SELECT COUNT(*) FROM request_outcomes", [], |r| r.get(0))
+        .unwrap();
+    (files, outcomes)
+}
+
+#[allow(clippy::unwrap_used)] // Setup failures fail the calling test.
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[allow(clippy::unwrap_used)] // Setup failures fail the calling test.
+fn damage_manifest(root: &std::path::Path, id: &str, mismatch: bool) {
+    let manifest = root.join(id).join(".ticketd-upload.json");
+    if mismatch {
+        let mut parsed: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        parsed["attachment"]["id"] = serde_json::Value::String(uuid::Uuid::new_v4().to_string());
+        std::fs::write(&manifest, serde_json::to_vec(&parsed).unwrap()).unwrap();
+    } else {
+        std::fs::write(&manifest, b"{not valid json").unwrap();
+    }
+}
+
+#[test]
+fn a_damaged_upload_error_names_the_upload_and_keeps_its_bytes() {
+    for mismatch in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let broken = publish_interrupted_upload(
+            &mut workspace,
+            &path,
+            "damaged-error",
+            "broken.txt",
+            b"keep these bytes",
+        );
+        let root = attachments_root(&path);
+        damage_manifest(&root, &broken, mismatch);
+        let manifest = root.join(&broken).join(".ticketd-upload.json");
+        let manifest_before = std::fs::read(&manifest).unwrap();
+
+        for error in [
+            workspace.attachment_history(&broken).unwrap_err(),
+            workspace.attachments(50, 0).unwrap_err(),
+            workspace
+                .read_after_attachment_discovery(|w| w.attachment_browse_counts(false))
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(&error, ticketd_core::Error::DamagedUpload { id, .. } if *id == broken),
+                "{error:?}"
+            );
+            assert_eq!(error.kind().code(), "damaged_upload");
+            assert_eq!(error.bridge_code(), "damaged_upload");
+            let message = error.to_string();
+            assert!(message.contains(&broken), "{message}");
+            assert!(message.contains("files were kept"), "{message}");
+            assert!(message.contains("repair or remove"), "{message}");
+        }
+        assert_eq!(registered_count(&path, &broken).0, 0);
+        assert_eq!(std::fs::read(&manifest).unwrap(), manifest_before);
+        assert_eq!(
+            std::fs::read(root.join(&broken).join("bytes/broken.txt")).unwrap(),
+            b"keep these bytes"
+        );
+    }
+}
+
+#[test]
+fn known_file_reads_ignore_an_unrelated_damaged_upload() {
+    use sha2::{Digest, Sha256};
+    for mismatch in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let recorded = workspace
+            .import_attachment_bytes("recorded", "recorded.txt", b"saved bytes", |_, _| true)
+            .unwrap();
+        let kept = workspace
+            .keep_attachment_version(&recorded.id, None, "Baseline", None, None)
+            .unwrap();
+        let healthy = publish_interrupted_upload(
+            &mut workspace,
+            &path,
+            "healthy-pending",
+            "healthy.txt",
+            b"healthy pending",
+        );
+        // A second interrupted publish would first recover the healthy one, so clone its
+        // directory under a new ID to stage the damaged upload.
+        let root = attachments_root(&path);
+        let broken = uuid::Uuid::new_v4().to_string();
+        copy_dir(&root.join(&healthy), &root.join(&broken));
+        let manifest = root.join(&broken).join(".ticketd-upload.json");
+        let mut parsed: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        parsed["attachment"]["id"] = broken.clone().into();
+        parsed["attachment"]["locator"] = format!("{broken}/bytes/healthy.txt").into();
+        std::fs::write(&manifest, serde_json::to_vec(&parsed).unwrap()).unwrap();
+        std::fs::write(root.join(&broken).join("bytes/healthy.txt"), b"keep me").unwrap();
+        damage_manifest(&root, &broken, mismatch);
+
+        // Registered: no scan, so the damage is not reached through any entry point.
+        assert_eq!(workspace.attachment(&recorded.id).unwrap(), recorded);
+        assert_eq!(workspace.attachment_history(&recorded.id).unwrap().len(), 2);
+        let revision = workspace
+            .attachment_revision_path(&recorded.id, &kept.id)
+            .unwrap();
+        assert_eq!(std::fs::read(revision).unwrap(), b"saved bytes");
+
+        // Unregistered but healthy: only its own directory is recovered.
+        let history = workspace.attachment_history(&healthy).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(registered_count(&path, &healthy).0, 1);
+        assert_eq!(registered_count(&path, &broken).0, 0);
+        assert_eq!(
+            Sha256::digest(
+                std::fs::read(
+                    workspace
+                        .attachment_revision_path(&healthy, &healthy)
+                        .unwrap()
+                )
+                .unwrap()
+            )[..],
+            Sha256::digest(b"healthy pending")[..]
+        );
+
+        // The damaged one reports an error through every known-ID entry and keeps its bytes.
+        assert!(workspace.attachment(&broken).is_err());
+        assert!(workspace.attachment_history(&broken).is_err());
+        assert!(
+            workspace
+                .attachment_revision_path(&broken, &broken)
+                .is_err()
+        );
+        assert_eq!(registered_count(&path, &broken).0, 0);
+        assert_eq!(
+            std::fs::read(root.join(&broken).join("bytes/healthy.txt")).unwrap(),
+            b"keep me"
+        );
+    }
+}
+
+#[test]
+fn each_first_known_file_read_recovers_exactly_one_registration() {
+    use sha2::{Digest, Sha256};
+    for first in ["history", "revision", "attachment"] {
+        for reopen in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("workspace.sqlite3");
+            let bytes = b"interrupted before registration";
+            let mut workspace = Workspace::open(&path).unwrap();
+            let id =
+                publish_interrupted_upload(&mut workspace, &path, "first-read", "a.bin", bytes);
+            assert_eq!(registered_count(&path, &id), (0, 0));
+            if reopen {
+                drop(workspace);
+                workspace = Workspace::open(&path).unwrap();
+                assert_eq!(registered_count(&path, &id), (0, 0));
+            }
+            match first {
+                "history" => {
+                    let history = workspace.attachment_history(&id).unwrap();
+                    assert_eq!(history.len(), 1);
+                    assert_eq!(history[0].id, id);
+                    assert_eq!(history[0].size_bytes, bytes.len() as u64);
+                }
+                "revision" => {
+                    let revision = workspace.attachment_revision_path(&id, &id).unwrap();
+                    assert_eq!(
+                        Sha256::digest(std::fs::read(revision).unwrap())[..],
+                        Sha256::digest(bytes)[..]
+                    );
+                }
+                _ => assert_eq!(workspace.attachment(&id).unwrap().id, id),
+            }
+            assert_eq!(registered_count(&path, &id), (1, 1), "{first} {reopen}");
+
+            let retried = workspace
+                .import_attachment_bytes("first-read", "a.bin", bytes, |_, _| true)
+                .unwrap();
+            assert_eq!(retried.id, id);
+            assert_eq!(registered_count(&path, &id), (1, 1));
+            assert_eq!(workspace.attachment_history(&id).unwrap().len(), 1);
+
+            // The same File survives a restart and a backup restore.
+            drop(workspace);
+            let mut workspace = Workspace::open(&path).unwrap();
+            assert_eq!(
+                workspace.attachment(&id).unwrap().size_bytes,
+                Some(bytes.len() as u64)
+            );
+            let backup = dir.path().join("backup.sqlite3");
+            workspace.backup(&backup).unwrap();
+            drop(workspace);
+            let target = dir.path().join("restored.sqlite3");
+            Workspace::restore(&target, &backup).unwrap();
+            let restored = Workspace::open(&target).unwrap();
+            let output = dir.path().join("out.bin");
+            restored.export_attachment(&id, &output).unwrap();
+            assert_eq!(std::fs::read(output).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn nested_read_never_locks_or_writes_for_an_unregistered_file() {
+    use fs2::FileExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let recorded = workspace
+        .import_attachment_bytes("recorded", "recorded.txt", b"recorded", |_, _| true)
+        .unwrap();
+    let pending = publish_interrupted_upload(&mut workspace, &path, "pending", "p.txt", b"pending");
+    let root = attachments_root(&path);
+
+    // Another handle owns the upload lock; a nested read that tried to take it would hang.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".uploads.lock"))
+        .unwrap();
+    held.lock_exclusive().unwrap();
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let recorded_ok = workspace
+            .read(|w| {
+                Ok((
+                    w.attachment(&recorded.id)?.id,
+                    w.attachment_history(&recorded.id)?.len(),
+                ))
+            })
+            .is_ok();
+        let errors = [
+            workspace
+                .read(|w| w.attachment_history(&pending))
+                .unwrap_err(),
+            workspace.read(|w| w.attachment(&pending)).unwrap_err(),
+            workspace
+                .read(|w| w.attachment_revision_path(&pending, &pending).map(|_| ()))
+                .unwrap_err(),
+        ]
+        .map(|error| error.to_string());
+        sender.send((recorded_ok, errors)).unwrap();
+        (workspace, pending)
+    });
+    let (recorded_ok, errors) = receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("a nested read must not wait for the upload lock");
+    assert!(recorded_ok);
+    for error in errors {
+        assert!(error.contains("readonly snapshot"), "{error}");
+    }
+    held.unlock().unwrap();
+    let (workspace, pending) = worker.join().unwrap();
+
+    // Nothing was written: a separate connection sees no registration or request outcome.
+    assert_eq!(registered_count(&path, &pending), (0, 1));
+    // A later outer read recovers it.
+    assert_eq!(workspace.attachment_history(&pending).unwrap().len(), 1);
+    assert_eq!(registered_count(&path, &pending), (1, 2));
+}
+
+#[test]
+fn saved_ticket_files_return_before_an_unrelated_copy_resumes() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let empty = workspace.create_ticket("Empty Ticket").unwrap();
+    let linked = workspace.create_ticket("Ticket with saved links").unwrap();
+    let first = workspace
+        .import_attachment_bytes("first", "first.txt", b"first", |_, _| true)
+        .unwrap();
+    let second = workspace
+        .import_attachment_bytes("second", "second.txt", b"second", |_, _| true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&linked.reference, &second.id, true)
+        .unwrap();
+    workspace
+        .set_ticket_attachment(&linked.reference, &first.id, true)
+        .unwrap();
+    workspace
+        .set_attachment_tag(&first.id, "saved", true)
+        .unwrap();
+
+    let timeout = Duration::from_secs(10);
+    for complete in [false, true] {
+        let mut uploader = Workspace::open(&path).unwrap();
+        let (paused_tx, paused_rx) = mpsc::channel();
+        let (files_tx, files_rx) = mpsc::channel();
+        let result = thread::scope(|scope| {
+            let (resume_tx, resume_rx) = mpsc::channel();
+            let upload = scope.spawn(move || {
+                let upload_bytes = vec![b'x'; 65_537];
+                let mut paused = false;
+                uploader.import_attachment_bytes(
+                    "unrelated",
+                    "unrelated.txt",
+                    &upload_bytes,
+                    |copied, _| {
+                        if copied > 0 && !paused {
+                            paused = true;
+                            paused_tx.send(()).unwrap();
+                            return resume_rx.recv().unwrap_or(false);
+                        }
+                        true
+                    },
+                )
+            });
+            paused_rx
+                .recv_timeout(timeout)
+                .expect("copy reached the barrier");
+            let reader = &mut workspace;
+            let empty_ref = &empty.reference;
+            let linked_ref = &linked.reference;
+            scope.spawn(move || {
+                let _ = files_tx.send((
+                    reader.ticket_files(empty_ref),
+                    reader.ticket_files(linked_ref),
+                ));
+            });
+            let before_resume = files_rx.recv_timeout(timeout);
+            resume_tx.send(complete).unwrap();
+            let uploaded = upload.join().unwrap();
+            let (empty_files, saved_files) =
+                before_resume.expect("saved Ticket files must return before the copy is released");
+            assert!(empty_files.unwrap().is_empty());
+            assert_eq!(
+                saved_files
+                    .unwrap()
+                    .into_iter()
+                    .map(|file| file.attachment)
+                    .collect::<Vec<_>>(),
+                [first.clone(), second.clone()]
+            );
+            uploaded
+        });
+        assert_eq!(
+            workspace.ticket_attachments(&linked.reference).unwrap(),
+            [first.clone(), second.clone()]
+        );
+        assert_eq!(workspace.attachment_tags(&first.id).unwrap(), ["saved"]);
+        if complete {
+            let uploaded = result.unwrap();
+            workspace
+                .set_ticket_attachment(&linked.reference, &uploaded.id, true)
+                .unwrap();
+            assert_eq!(
+                workspace.ticket_attachments(&linked.reference).unwrap(),
+                [first.clone(), second.clone(), uploaded]
+            );
+        } else {
+            assert!(result.unwrap_err().to_string().contains("canceled"));
+        }
+    }
+}
+
+#[test]
+fn ticket_files_leave_interrupted_imports_for_library_and_direct_plan_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let ticket = workspace.create_ticket("Saved links").unwrap();
+    let plan = workspace.create_plan("Saved direct Plan files").unwrap();
+    let saved = workspace
+        .import_attachment_bytes("saved", "saved.txt", b"saved", |_, _| true)
+        .unwrap();
+    workspace
+        .set_plan_attachment(&plan.id, &saved.id, true)
+        .unwrap();
+
+    let bytes = b"published before registration";
+    let library_id =
+        publish_interrupted_upload(&mut workspace, &path, "library", "library.txt", bytes);
+    assert!(
+        workspace
+            .ticket_files(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        workspace
+            .attachment_availability(std::slice::from_ref(&library_id))
+            .unwrap()
+            .is_empty()
+    );
+    let library_read = workspace.attachments(50, 0).unwrap();
+    assert_eq!(library_read.len(), 2);
+    assert_eq!(library_read[0].id, library_id);
+    assert_eq!(workspace.attachments(50, 0).unwrap(), library_read);
+    let retried = workspace
+        .import_attachment_bytes("library", "library.txt", bytes, |_, _| true)
+        .unwrap();
+    assert_eq!(retried, library_read[0]);
+    assert_eq!(workspace.attachment_history(&library_id).unwrap().len(), 1);
+    assert!(
+        workspace
+            .ticket_files(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+
+    let plan_id = publish_interrupted_upload(&mut workspace, &path, "plan", "plan.txt", bytes);
+    assert!(
+        workspace
+            .attachment_availability(std::slice::from_ref(&plan_id))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        workspace.plan_attachments(&plan.id).unwrap(),
+        std::slice::from_ref(&saved)
+    );
+    assert_eq!(
+        workspace.attachment_availability(&[plan_id]).unwrap().len(),
+        1
+    );
+    assert!(
+        workspace
+            .ticket_files(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
 }

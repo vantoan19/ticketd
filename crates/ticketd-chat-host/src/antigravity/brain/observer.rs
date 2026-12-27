@@ -115,6 +115,8 @@ pub(crate) enum BrainDelta {
         child_id: String,
         run: u32,
         outcome: BrainChildOutcome,
+        /// Failure reason when the source reports one; `None` until captured.
+        detail: Option<String>,
     },
 }
 
@@ -2018,6 +2020,7 @@ impl BrainObserver {
                 child_id: child.id.clone(),
                 run: child.run,
                 outcome,
+                detail: None,
             });
         }
         let wake_after_retire = child.pending_wakeup_after_retire

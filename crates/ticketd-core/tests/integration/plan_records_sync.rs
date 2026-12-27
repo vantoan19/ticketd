@@ -298,7 +298,7 @@ fn evidence_sync_review_preserves_both_agents_who_saved_the_same_value() {
 fn evidence_sync_round_trips_a_corrected_pull_request_with_non_url_history() {
     const URL: &str = "https://github.com/example/repository/pull/7";
     const TEXT: &str = "verification was run locally";
-    let mut devices = Devices::new(&["Left", "Right"]);
+    let mut devices = Devices::with_rollback_journal(&["Left", "Right"]);
     let owners = [SyncKind::Ticket, SyncKind::Plan]
         .map(|kind| EvidenceOwner::create(&mut devices.workspaces[0], kind));
     let initial = owners.each_ref().map(|owner| {

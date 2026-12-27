@@ -1,5 +1,5 @@
-import { FolderOpen, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { CopyButton } from "@/components/ui/copy-button";
 import { FailureDetails } from "@/components/ui/failure-alert";
 import { IconTile } from "@/components/ui/icon-tile";
@@ -14,7 +14,7 @@ function cause(reason: unknown): string {
   const failure = toFailure(reason);
   switch (failure.kind) {
     case "workspace_unreadable":
-      return "The file can't be read: it may have moved, or ticketd lacks permission.";
+      return "Check that the file is still here and that ticketd can read it.";
     case "workspace_read_only":
       return "Its folder is read-only, so ticketd can't prepare it.";
     case "workspace_locked":
@@ -44,7 +44,7 @@ export function WorkspacePath({ path }: { path: string }) {
           size="sm"
           onClick={() => void workspaceClient.reveal(path).catch(() => {})}
         >
-          <FolderOpen aria-hidden />
+          <DesktopIcon name="FolderOpen" size="inherit" />
           Show in {fileManagerName()}
         </Button>
       </div>
@@ -73,7 +73,7 @@ export function RecoveryScreen({
       <div role="alert" className="recovery-screen-body">
         <p className="recovery-wordmark">ticketd</p>
         <IconTile>
-          <TriangleAlert />
+          <DesktopIcon name="TriangleAlert" size={20} />
         </IconTile>
         <h1 className="recovery-title">ticketd can't open this workspace</h1>
         <p className="recovery-sentence">

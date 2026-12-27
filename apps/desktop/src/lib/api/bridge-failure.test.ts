@@ -23,6 +23,6 @@ describe("bridge-failure", () => {
       code: "some_unknown_future_code",
       message: "raw unknown details",
     });
-    expect(unknown.code).toBe("failed");
+    expect(unknown.code).toBe("unrecognized");
   });
 });

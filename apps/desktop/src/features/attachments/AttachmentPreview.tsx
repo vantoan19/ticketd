@@ -2,9 +2,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -14,7 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { Check, Columns2, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { open } from "@tauri-apps/plugin-dialog";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -54,7 +54,8 @@ import {
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { ariaKeyShortcuts, matchesShortcut } from "@/lib/shortcuts";
-import { syncApi } from "@/lib/sync-api";
+import { useFileDiscussions } from "@/features/discussions/use-file-discussions";
+import { previewPlaces, showsPicture } from "./preview-places";
 import { AttachmentContactSheet } from "./AttachmentContactSheet";
 import { AttachmentHistory, HistoryTabs } from "./AttachmentHistory";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -84,6 +85,7 @@ import {
   type Preview,
   type PreviewTarget,
 } from "./use-attachment-preview";
+import { useHistoricalPreview } from "./use-historical-preview";
 import "./attachment-preview.css";
 
 export type { AttachmentPreviewCommands } from "./PreviewHeader";
@@ -134,6 +136,41 @@ function usePreviewDetails(showOnOpen = false) {
     toggle: () => {
       setOpenedWithDetails(false);
       setPreference("attachmentDetails", !shown);
+    },
+  };
+}
+
+/** Below this a Files preview has no room for Details beside the file. */
+const DETAILS_ROOM = 696;
+
+/**
+ * Details beside a file in the Files pane. A narrow pane folds it away; asking
+ * for it there lays it over the file.
+ */
+function usePaneDetails(pane: RefObject<HTMLElement | null>) {
+  const details = usePreviewDetails();
+  const [narrow, setNarrow] = useState(false);
+  const [asked, setAsked] = useState(false);
+  useLayoutEffect(() => {
+    const element = pane.current;
+    if (!element) return;
+    // A pane that is not laid out yet has no width to judge.
+    const measure = () =>
+      setNarrow(element.clientWidth > 0 && element.clientWidth < DETAILS_ROOM);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [pane]);
+  const shown = details.shown && (!narrow || asked);
+  return {
+    narrow,
+    shown,
+    toggle: () => {
+      if (narrow) setAsked(true);
+      // Already the preference: only the narrow pane was holding it back.
+      if (shown || !details.shown) details.toggle();
     },
   };
 }
@@ -240,109 +277,6 @@ function KeepVersionPopover({
       </PopoverContent>
     </Popover>
   );
-}
-
-function useHistoricalPreview(
-  preview: Preview,
-  selection: AttachmentRevision | undefined,
-) {
-  const id = preview.file?.id;
-  const workspace = preview.workspace;
-  const [retry, setRetry] = useState(0);
-  const [mediaError, setMediaError] = useState<string>();
-  const autoFetched = useRef(new Set<string>());
-  const [fetching, setFetching] = useState<string>();
-  const [loaded, setLoaded] = useState<{
-    target: string;
-    retry: number;
-    info?: PreviewInfo;
-    failure?: ReturnType<typeof describeFailure>;
-  }>();
-  const revision = selection?.id;
-  const pinned = revision !== undefined && revision === preview.pinned?.id;
-  const target = id && revision ? `${id}~${revision}` : undefined;
-  const selected =
-    loaded?.target === target && loaded?.retry === retry ? loaded : undefined;
-  useEffect(() => {
-    if (!workspace || !id || !revision || !target) return;
-    let ignore = false;
-    void (async () => {
-      const info = await attachments.preview(workspace, target);
-      if (ignore) return;
-      setLoaded({ target, retry, info });
-      if (
-        !pinned ||
-        (info.status !== "missing" && info.status !== "incomplete") ||
-        autoFetched.current.has(target)
-      )
-        return;
-      setFetching(target);
-      try {
-        const settings = await syncApi.settings();
-        if (ignore) return;
-        autoFetched.current.add(target);
-        if (settings.attachment_download !== "on_open") return;
-        await attachments.downloadRevision(id, revision);
-        const downloaded = await attachments.preview(workspace, target);
-        if (!ignore) setLoaded({ target, retry, info: downloaded });
-      } catch (error: unknown) {
-        if (!ignore)
-          setLoaded({
-            target,
-            retry,
-            info,
-            failure: describeFailure(error, "download this version"),
-          });
-      } finally {
-        if (!ignore) setFetching(undefined);
-      }
-    })().catch((error: unknown) => {
-      if (!ignore)
-        setLoaded({
-          target,
-          retry,
-          failure: describeFailure(error, "read this version"),
-        });
-    });
-    return () => {
-      ignore = true;
-      setFetching((current) => (current === target ? undefined : current));
-    };
-  }, [workspace, id, revision, target, retry, pinned]);
-  const info = selected?.info;
-  const snapshot = info?.attachment ?? preview.file;
-  const filename = selection?.filename;
-  const file = useMemo(
-    () =>
-      snapshot && target && filename
-        ? { ...snapshot, id: target, original_filename: filename }
-        : null,
-    [snapshot, target, filename],
-  );
-  const reload = () => setRetry((count) => count + 1);
-  if (!file) return preview;
-  const mediaKey = `${target}/${retry}`;
-  return {
-    ...preview,
-    file,
-    info: info ?? null,
-    error: selected?.failure ?? preview.error,
-    availability: { ...preview.availability, known: true },
-    pictureSize: null,
-    setPictureSize: () => {},
-    retry: reload,
-    mediaFailed: () => setMediaError(mediaKey),
-    attempt: retry,
-    failed: Boolean(selected?.failure) || mediaError === mediaKey,
-    busy: preview.busy || fetching === target,
-    missing: info?.status === "missing" || info?.status === "incomplete",
-    awaited: false,
-    stored: undefined,
-    link:
-      selection?.label && workspace
-        ? `<ticketd://attachment/${workspace}/${target}>`
-        : "",
-  };
 }
 
 const revisionDate = new Intl.DateTimeFormat(undefined, {
@@ -477,7 +411,7 @@ function CompareRevisions({
             size="icon-compact"
             onClick={() => setZoom(stepZoom(scale, -1))}
           >
-            <ZoomOut aria-hidden="true" />
+            <DesktopIcon name="ZoomOut" />
           </IconButton>
           <span className="view-bar-value">{Math.round(scale * 100)}%</span>
           <IconButton
@@ -485,7 +419,7 @@ function CompareRevisions({
             size="icon-compact"
             onClick={() => setZoom(stepZoom(scale, 1))}
           >
-            <ZoomIn aria-hidden="true" />
+            <DesktopIcon name="ZoomIn" />
           </IconButton>
           <Button
             variant="ghost"
@@ -587,8 +521,11 @@ export function AttachmentPreview({
   browse: openingBrowse,
   source,
   showDetailsOnOpen,
+  start,
 }: {
   target: PreviewTarget;
+  /** Opens already renaming or choosing a replacement (a card's menu asked for it). */
+  start?: "rename" | "replace";
   showDetailsOnOpen?: boolean;
   onClose: () => void;
   /**
@@ -639,14 +576,22 @@ export function AttachmentPreview({
   const fromOpeningReference =
     homeWalk === null || homeWalk.selected.id === homeWalk.referenceId;
   const [warm] = useState(() => new Map<string, PreviewInfo>());
-  const preview = usePreview(target, warm);
+  // The opening selection is a snapshot. A replacement keeps its File ID.
+  const liveFile =
+    "id" in target
+      ? browse?.files.find((file) => file.id === target.id)
+      : undefined;
+  const preview = usePreview(
+    liveFile ? { id: liveFile.id, initial: liveFile } : target,
+    warm,
+  );
   const { file } = preview;
   const presence = useDialogPresence(onClose);
   const [picker, setPicker] = useState<
     "open" | "committing" | "closing" | null
-  >(null);
+  >(start === "replace" ? "open" : null);
   const [fullWindow, setFullWindow] = useState(false);
-  const [renaming, setRenaming] = useState(false);
+  const [renaming, setRenaming] = useState(start === "rename");
   const [commands, setCommands] = useState<AttachmentPreviewCommands | null>(
     null,
   );
@@ -709,6 +654,20 @@ export function AttachmentPreview({
     shownPreview.info.media_type?.startsWith("image/"),
   );
   const comparing = canCompare && compare;
+  const comments = useFileDiscussions({
+    fileId: file && !preview.gone ? file.id : null,
+    revisionId: historical?.id,
+    shownLocator: shownPreview.info?.attachment.locator ?? null,
+    picture: showsPicture(shownPreview),
+    places: previewPlaces(shownPreview),
+    onLeave: onClose,
+    onViewRevision: (revisionId) =>
+      void preview.action("open the reviewed version", async () => {
+        const revisions = await attachments.history(file!.id);
+        const revision = revisions.find((entry) => entry.id === revisionId);
+        if (revision) chooseRevision(revision);
+      }),
+  });
   const compareButton = managed && (
     <Button
       variant="ghost"
@@ -717,7 +676,7 @@ export function AttachmentPreview({
       disabled={!canCompare}
       onClick={() => setCompare(!comparing)}
     >
-      <Columns2 aria-hidden="true" data-icon="inline-start" /> Compare
+      <DesktopIcon name="Columns2" size={14} data-icon="inline-start" /> Compare
     </Button>
   );
   function chooseRevision(revision: AttachmentRevision) {
@@ -824,6 +783,11 @@ export function AttachmentPreview({
     if (!details.shown) details.toggle();
   }
   function toggleDetails() {
+    if (comments.open) {
+      comments.hide();
+      showDetails();
+      return;
+    }
     if (historyShown || !detailsShown) showDetails();
     else details.toggle();
   }
@@ -952,7 +916,19 @@ export function AttachmentPreview({
     committed: boolean;
   } | null>(null);
   const openSettings = useContext(SettingsNavigation);
-  useEffect(() => () => replacementRequest.current?.controller.abort(), []);
+  useEffect(() => {
+    if (
+      start === "replace" &&
+      (!replacementRequest.current ||
+        replacementRequest.current.controller.signal.aborted)
+    ) {
+      replacementRequest.current = {
+        controller: new AbortController(),
+        committed: false,
+      };
+    }
+    return () => replacementRequest.current?.controller.abort();
+  }, [start]);
   function close() {
     replacementRequest.current?.controller.abort();
     presence.close();
@@ -1045,6 +1021,14 @@ export function AttachmentPreview({
           origin.focus?.isConnected ? origin.focus : (fallbackFocus?.() ?? null)
         }
         onEscapeKeyDown={(event) => {
+          // Comments handle their own Esc: leaving a region or closing the panel.
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.closest(".file-discussions, .file-regions")
+          ) {
+            event.preventDefault();
+            return;
+          }
           if (sheet) {
             event.preventDefault();
             returnToFile();
@@ -1177,12 +1161,16 @@ export function AttachmentPreview({
                 onKeepContent={
                   versionsAvailable && !historical ? showKeepPrompt : undefined
                 }
+                tools={comments.button}
                 history={
                   managed
                     ? {
-                        shown: historyShown,
+                        shown: historyShown && !comments.open,
                         toggle: () => {
-                          if (historyShown) setHistoryShown(false);
+                          if (comments.open) {
+                            comments.hide();
+                            showHistory();
+                          } else if (historyShown) setHistoryShown(false);
                           else showHistory();
                         },
                       }
@@ -1192,7 +1180,7 @@ export function AttachmentPreview({
                 menuItems={
                   historical && !shownPreview.missing ? (
                     <DropdownMenuItem onSelect={backToCurrent}>
-                      <RotateCcw aria-hidden="true" />
+                      <DesktopIcon name="RotateCcw" />
                       Back to current
                     </DropdownMenuItem>
                   ) : fromOpeningReference && !historical ? (
@@ -1202,7 +1190,7 @@ export function AttachmentPreview({
                 renaming={renaming}
                 onRenamingChange={setRenaming}
                 details={{
-                  shown: !historyShown && detailsShown,
+                  shown: !comments.open && !historyShown && detailsShown,
                   toggle: toggleDetails,
                 }}
                 compact={compact}
@@ -1260,7 +1248,7 @@ export function AttachmentPreview({
                         fileId: file.id,
                         outcome: {
                           message: `Merged 1 file into ${destination.display_name}`,
-                          icon: <Check />,
+                          icon: <DesktopIcon name="Check" />,
                           undo: async () => {
                             await attachments.undoMerge(merge);
                             refreshCurrent(file.id);
@@ -1279,8 +1267,13 @@ export function AttachmentPreview({
                 )}
                 <PreviewBody
                   preview={shownPreview}
+                  pictureOverlay={comments.overlay}
+                  pdfPlacing={comments.pdf}
+                  htmlPlacing={comments.html}
+                  mediaPlacing={comments.media}
                   sidePanel={
-                    historyShown && managed ? (
+                    comments.panel ||
+                    (historyShown && managed ? (
                       <AttachmentHistory
                         key={file.id}
                         id={file.id}
@@ -1314,6 +1307,7 @@ export function AttachmentPreview({
                       <PreviewDetails
                         preview={preview}
                         onNavigate={close}
+                        onClose={toggleDetails}
                         heading={
                           managed ? (
                             <HistoryTabs
@@ -1327,35 +1321,21 @@ export function AttachmentPreview({
                           ) : undefined
                         }
                       />
-                    ) : null
+                    ) : null)
                   }
                   versionBanner={
                     historical &&
                     shownPreview.missing && (
                       <div className="attachment-version-banner text-sm">
                         <span>Viewing {revisionCaption(historical)}</span>
-                        {preview.availability.known && (
-                          <Button
-                            variant="ghost"
-                            size="compact"
-                            disabled={shownPreview.busy}
-                            onClick={() => {
-                              if (!file) return;
-                              void preview.action(
-                                "download this version",
-                                async () => {
-                                  await attachments.downloadRevision(
-                                    file.id,
-                                    historical.id,
-                                  );
-                                  shownPreview.retry();
-                                },
-                              );
-                            }}
-                          >
-                            Download version
-                          </Button>
-                        )}
+                        <Button
+                          variant="ghost"
+                          size="compact"
+                          disabled={shownPreview.busy}
+                          onClick={() => void shownPreview.downloadVersion?.()}
+                        >
+                          Download version
+                        </Button>
                         <Button
                           variant="ghost"
                           size="compact"
@@ -1476,10 +1456,12 @@ function ViewerContactSheet({
  */
 export function AttachmentPreviewPane({
   file: initial,
+  active = true,
   onClose,
   onChanged,
   menuItems,
   renameRequest = 0,
+  onRenameRequestHandled,
   onCommandsChange,
   onOpenHome,
   onOpenPlan,
@@ -1492,6 +1474,8 @@ export function AttachmentPreviewPane({
   onRenamed,
 }: {
   file: Attachment;
+  /** False while Files is hidden in a kept page; pauses preview side effects without unmounting drafts. */
+  active?: boolean;
   onClose: () => void;
   onChanged: () => void;
   /** The file no longer exists: the pane drops out without a word. */
@@ -1501,6 +1485,8 @@ export function AttachmentPreviewPane({
   menuItems?: ReactNode;
   /** Bumped by the list's "Rename…" to start renaming in the header. */
   renameRequest?: number;
+  /** Clears a handled rename request so returning to Files never restarts a completed rename. */
+  onRenameRequestHandled?: () => void;
   onOpenHome?: (home: AttachmentHome) => void;
   onOpenPlan?: ((id: string) => void) | undefined;
   initialHome?: AttachmentHome | null | undefined;
@@ -1510,11 +1496,11 @@ export function AttachmentPreviewPane({
   notice?: ReactNode;
   onCommandsChange?: (commands: AttachmentPreviewCommands | null) => void;
 }) {
-  const preview = usePreview({ id: initial.id, initial });
+  const preview = usePreview({ id: initial.id, initial }, undefined, active);
   useRecordAttachmentOpen(
     preview.workspace,
     initial.id,
-    preview.info !== null && !preview.gone,
+    active && preview.info !== null && !preview.gone,
   );
   const missingFile =
     preview.info === null && preview.error?.code === "not_found";
@@ -1529,16 +1515,28 @@ export function AttachmentPreviewPane({
   useEffect(() => {
     if (renamed) onRenamed?.(renamed);
   }, [renamed, onRenamed]);
-  const details = usePreviewDetails();
+  const paneRef = useRef<HTMLElement>(null);
+  const details = usePaneDetails(paneRef);
   const compact = useCompact();
   const [renaming, setRenaming] = useState(renameRequest > 0);
   const [mergeSource, setMergeSource] = useState<Attachment>();
-  const renameTarget = `${initial.id}:${renameRequest}`;
-  const [seenRenameTarget, setSeenRenameTarget] = useState(renameTarget);
-  if (seenRenameTarget !== renameTarget) {
-    setSeenRenameTarget(renameTarget);
+  const [seenRename, setSeenRename] = useState({
+    id: initial.id,
+    request: renameRequest,
+  });
+  if (seenRename.id !== initial.id) {
+    setSeenRename({ id: initial.id, request: renameRequest });
     setRenaming(renameRequest > 0);
+  } else if (seenRename.request !== renameRequest) {
+    setSeenRename({ id: initial.id, request: renameRequest });
+    if (renameRequest > 0) setRenaming(true);
   }
+  const handleRenameRequestHandled = useEffectEvent(() =>
+    onRenameRequestHandled?.(),
+  );
+  useEffect(() => {
+    if (renameRequest > 0) handleRenameRequestHandled();
+  }, [initial.id, renameRequest]);
   if (mergeSource && mergeSource.id !== initial.id) setMergeSource(undefined);
   const { file, info } = preview;
   const canMerge =
@@ -1555,6 +1553,12 @@ export function AttachmentPreviewPane({
   const heading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const htmlStageCommands = useRef<HtmlStageCommands>(null);
+  const comments = useFileDiscussions({
+    fileId: file && !preview.gone ? file.id : null,
+    shownLocator: info?.attachment.locator ?? null,
+    picture: showsPicture(preview),
+    places: previewPlaces(preview),
+  });
   const at = browse?.files.findIndex((file) => file.id === initial.id) ?? -1;
   const position: Position | undefined =
     browse && at >= 0
@@ -1575,18 +1579,23 @@ export function AttachmentPreviewPane({
     stage.current.scrollTop = 0;
     stage.current.scrollLeft = 0;
   }, [initial.id]);
-  useLayoutEffect(() => {
-    const active = document.activeElement;
+  const focusHeadingIfActive = useEffectEvent(() => {
+    if (!active) return;
+    const focused = document.activeElement;
     if (
-      active === document.body ||
-      (active instanceof HTMLButtonElement && active.disabled)
+      focused === document.body ||
+      (focused instanceof HTMLButtonElement && focused.disabled)
     )
       heading.current?.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
+    focusHeadingIfActive();
   }, [initial.id, paneWidth?.expanded]);
   return (
     <section
+      ref={paneRef}
       className="attachment-preview"
-      data-overlay-details={!paneWidth || undefined}
+      data-overlay-details={!paneWidth || details.narrow || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (event.defaultPrevented || mergeSource) return;
@@ -1650,7 +1659,17 @@ export function AttachmentPreviewPane({
         paneWidth={paneWidth}
         position={position}
         preview={preview}
-        details={details}
+        details={{
+          shown: !comments.open && details.shown,
+          toggle: () => {
+            if (!comments.open) details.toggle();
+            else {
+              comments.hide();
+              if (!details.shown) details.toggle();
+            }
+          },
+        }}
+        tools={comments.button}
         compact={compact}
         title={(name, visuallyHidden) => (
           <h2
@@ -1677,8 +1696,28 @@ export function AttachmentPreviewPane({
       </div>
       <PreviewBody
         preview={preview}
-        sidePanel={details.shown ? <PreviewDetails preview={preview} /> : null}
+        pictureOverlay={comments.overlay}
+        pdfPlacing={comments.pdf}
+        htmlPlacing={comments.html}
+        mediaPlacing={comments.media}
+        sidePanel={
+          comments.panel ||
+          (details.shown ? (
+            <PreviewDetails
+              preview={preview}
+              onClose={() => {
+                // The X goes with the panel: hand focus back so the file's keys keep working.
+                const opener = paneRef.current?.querySelector<HTMLElement>(
+                  `button[aria-keyshortcuts="${ariaKeyShortcuts("attachments-details")}"]`,
+                );
+                (opener ?? heading.current)?.focus({ preventScroll: true });
+                details.toggle();
+              }}
+            />
+          ) : null)
+        }
         renaming={renaming}
+        htmlPreviewActive={active}
         stageRef={stage}
         notice={notice}
         onHtmlEscape={onClose}
@@ -1705,7 +1744,7 @@ export function AttachmentPreviewPane({
             refresh();
             statusLine.show({
               message: `Merged 1 file into ${destination.display_name}`,
-              icon: <Check />,
+              icon: <DesktopIcon name="Check" />,
               undo: async () => {
                 await attachments.undoMerge(merge);
                 refresh();

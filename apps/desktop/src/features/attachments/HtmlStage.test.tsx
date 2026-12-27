@@ -7,12 +7,17 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Attachment, HtmlPreviewSession } from "@/lib/api/attachments";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
-import { HtmlStage } from "./HtmlStage";
+import {
+  HtmlStage,
+  type HtmlPlacing,
+  type HtmlStageCommands,
+} from "./HtmlStage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("./pdf-document", () => ({
@@ -114,6 +119,82 @@ function preview(attempt = 0) {
     />
   );
 }
+
+test("reading position commands stay bound to the live report frame", async () => {
+  const commands = createRef<HtmlStageCommands>();
+  render(
+    <HtmlStage
+      workspace="workspace"
+      file={file}
+      attempt={0}
+      commands={commands}
+      onRetry={vi.fn()}
+    />,
+  );
+  const frame = await report();
+  send(frame, {
+    type: "location",
+    path: "index.html",
+    documentId: "e".repeat(32),
+  });
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  const capture = commands.current?.captureReadingPosition();
+  expect(capture).toBeInstanceOf(Promise);
+  expect(post).toHaveBeenCalledWith(
+    { type: "save-reading-position", requestId: 1, nonce: session.nonce },
+    session.origin,
+  );
+  let acknowledged = false;
+  void capture?.then(() => {
+    acknowledged = true;
+  });
+  send(frame, { type: "reading-position-saved", requestId: 2 });
+  await Promise.resolve();
+  expect(acknowledged).toBe(false);
+  send(frame, { type: "reading-position-saved", requestId: 1 });
+  await capture;
+  expect(acknowledged).toBe(true);
+  commands.current?.restoreReadingPosition();
+  expect(post).toHaveBeenCalledWith(
+    { type: "restore-reading-position", nonce: session.nonce },
+    session.origin,
+  );
+  expect(await report()).toBe(frame);
+});
+
+test("a wide, tall HTML report stays hidden until its fitted layout is ready", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(432);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(632);
+  render(preview());
+  const frame = await report();
+  const page = frame.parentElement;
+  if (!page) throw new Error("The report page is unavailable.");
+  const metrics = (width: number, viewportWidth: number) =>
+    send(frame, {
+      type: "metrics",
+      width,
+      height: 1_000_001,
+      viewportWidth,
+      clientWidth: viewportWidth,
+    });
+
+  send(frame, {
+    type: "location",
+    path: "index.html",
+    documentId: "e".repeat(32),
+  });
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  expect(screen.getByRole("status", { name: "Loading preview" })).toBeTruthy();
+  metrics(800, 400);
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  metrics(960, 800);
+  expect(getComputedStyle(page).visibility).toBe("hidden");
+  metrics(960, 960);
+  expect(getComputedStyle(page).visibility).toBe("visible");
+  expect(screen.queryByRole("status", { name: "Loading preview" })).toBeNull();
+  expect(page.style.width).toBe("400px");
+  expect(frame.style.width).toBe("960px");
+});
 
 test.each([
   [
@@ -285,4 +366,90 @@ test("a report canvas follows the active document's browser canvas", async () =>
   reportCanvas(second, "url(https://example.test/synthetic)");
   reportCanvas(second, "rgb(999, 0, 0)");
   expect(page.style.backgroundColor).toBe("rgb(30, 30, 30)");
+});
+
+function placing(overrides: Partial<HtmlPlacing> = {}): HtmlPlacing {
+  return {
+    picking: false,
+    show: null,
+    onPicked: vi.fn(),
+    onPickEnded: vi.fn(),
+    onShown: vi.fn(),
+    ...overrides,
+  };
+}
+const stage = (place: HtmlPlacing) => (
+  <HtmlStage
+    workspace="workspace"
+    file={file}
+    attempt={0}
+    onRetry={vi.fn()}
+    placing={place}
+  />
+);
+const loaded = (frame: HTMLIFrameElement, path = "index.html") =>
+  send(frame, { type: "location", path, documentId: "e".repeat(32) });
+
+test("picking waits for the report and names the page the place is on", async () => {
+  const picked = vi.fn();
+  render(stage(placing({ picking: true, onPicked: picked })));
+  const frame = await report();
+  const post = vi.spyOn(frame.contentWindow!, "postMessage");
+  loaded(frame);
+  expect(post).toHaveBeenCalledWith(
+    { type: "anchor-pick", nonce: session.nonce },
+    session.origin,
+  );
+  send(frame, {
+    type: "anchor-picked",
+    selector: "p",
+    quote: "words",
+    heading: "H",
+    excerpt: "words",
+  });
+  expect(picked).toHaveBeenCalledWith({
+    page: "index.html",
+    selector: "p",
+    quote: "words",
+    heading: "H",
+    excerpt: "words",
+  });
+});
+
+test("a place on another page of the bundle is opened there, then outlined", async () => {
+  const shown = vi.fn();
+  const place = { page: "detail.html", selector: "p", quote: "words" };
+  render(stage(placing({ show: place, onShown: shown })));
+  loaded(await report());
+  await vi.waitFor(() =>
+    expect(screen.getByLabelText("Report: Report")).toHaveProperty(
+      "src",
+      expect.stringContaining("detail.html"),
+    ),
+  );
+  const next = await report();
+  const post = vi.spyOn(next.contentWindow!, "postMessage");
+  loaded(next, "detail.html");
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      {
+        type: "anchor-show",
+        requestId: 1,
+        selector: "p",
+        quote: "words",
+        nonce: session.nonce,
+      },
+      session.origin,
+    ),
+  );
+  send(next, { type: "anchor-shown", requestId: 1, found: true });
+  expect(shown).toHaveBeenCalledWith(true, undefined);
+});
+
+test("a place on a page the bundle no longer has is reported as not found", async () => {
+  const shown = vi.fn();
+  const place = { page: "gone.html", selector: "p", quote: "words" };
+  render(stage(placing({ show: place, onShown: shown })));
+  loaded(await report());
+  await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(false));
 });

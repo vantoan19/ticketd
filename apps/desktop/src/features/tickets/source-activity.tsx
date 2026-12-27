@@ -24,8 +24,11 @@ export type SourceActivity = {
   github?: GithubIntegration | null;
   catalogFailure?: FailureDescription | null;
   githubFailure?: FailureDescription | null;
+  githubReadinessFailure?: FailureDescription | null;
   /** Requests a new read of the source catalog. */
   readCatalog?: () => void;
+  refreshGithubReadiness?: (force?: boolean) => Promise<boolean>;
+  checkGithubReadiness?: () => void;
   /** How often sources refresh by themselves, in seconds; `null` when unknown. */
   intervalSecs: number | null;
   /** Opens the connection's settings, or the Sources overview. */

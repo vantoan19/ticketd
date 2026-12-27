@@ -105,7 +105,10 @@ function problem(inspection: BackupInspection) {
     case "newer_format":
       return {
         title: "Saved by a newer ticketd",
-        detail: `It uses workspace format ${check.backup_version}; this app reads up to ${check.supported_version}. Update ticketd, then try again.`,
+        detail:
+          check.backup_version === check.supported_version
+            ? "It uses newer Workspace migrations. Update ticketd, then try again."
+            : `It uses workspace format ${check.backup_version}; this app reads up to ${check.supported_version}. Update ticketd, then try again.`,
       };
     case "not_ticketd":
       return {
@@ -446,9 +449,11 @@ export function RestoreDialog({
       description={
         done
           ? "The workspace now matches the backup."
-          : review
-            ? `With the restore point from ${inSentence(when)}. Changes made since then are replaced.`
-            : `${name}. Nothing changes until you replace the workspace.`
+          : invalid
+            ? "Choose another file or return to restore points."
+            : review
+              ? `With the restore point from ${inSentence(when)}. Changes made since then are replaced.`
+              : `${name}. Nothing changes until you replace the workspace.`
       }
       {...(done
         ? {
@@ -545,7 +550,7 @@ export function RestoreDialog({
           <Alert tone="attention" role="note">
             <AlertTitle>This replaces everything in this workspace</AlertTitle>
             <AlertDescription>
-              Including follows, reminders and inbox state.
+              This includes follows, reminders and Inbox state.
               {valid &&
                 inspection &&
                 ` ${differences(inspection.current, valid.summary)}`}

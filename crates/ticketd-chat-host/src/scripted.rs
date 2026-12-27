@@ -159,7 +159,6 @@ impl Peer {
                 let frame = self.bound(frame, &step.at)?;
                 self.send(&format!("{frame}\n")).await;
             } else if let Some(expected) = step.line.get("client") {
-                let expected = self.bound(expected, &step.at)?;
                 let actual = self
                     .try_written()
                     .await
@@ -168,9 +167,12 @@ impl Peer {
                     return Err(format!(
                         "{}: the fixture expects the adapter to write\n  {}\nbut it wrote nothing in 5 s",
                         step.at,
-                        shown(&expected),
+                        shown(expected),
                     ));
                 };
+                // An outgoing frame can refer to state created as the adapter
+                // prepared it, such as the persisted submission attempt.
+                let expected = self.bound(expected, &step.at)?;
                 if actual != expected {
                     return Err(format!(
                         "{}: the adapter wrote a frame the fixture does not expect\n  fixture: {}\n  adapter: {}\n  first difference: {}",
@@ -323,6 +325,9 @@ pub(crate) fn brief(kind: &EventKind) -> String {
             None => format!("turn-started {}", turn.0),
             Some(origin) => format!("turn-started {} by {origin:?}", turn.0),
         },
+        EventKind::TurnBranchPoint { turn, branch_point } => {
+            format!("turn-branch-point {} {branch_point}", turn.0)
+        }
         EventKind::TextDelta { item, text, .. } => format!("delta {} {text:?}", item.0),
         EventKind::MessageCompleted { item, text, .. } => format!("message {} {text:?}", item.0),
         EventKind::ToolUpdated {
@@ -499,7 +504,17 @@ pub(crate) fn brief(kind: &EventKind) -> String {
                 let question = &questions[0];
                 format!(
                     "question {} {} {:?} {:?}",
-                    request.request.0, question.id, question.prompt, question.options
+                    request.request.0,
+                    question.id,
+                    question.prompt,
+                    question
+                        .options
+                        .iter()
+                        .map(|option| match &option.description {
+                            Some(description) => format!("{}: {description}", option.label),
+                            None => option.label.clone(),
+                        })
+                        .collect::<Vec<_>>()
                 )
             }
         },
@@ -577,6 +592,12 @@ pub(crate) fn brief(kind: &EventKind) -> String {
                 .map(|category| format!("{} {}", category.name, category.tokens))
                 .collect::<Vec<_>>(),
             usage.compacts_at
+        ),
+        EventKind::RateLimitsUpdated(update) => format!(
+            "rate_limits {:?} replaces={} windows={}",
+            update.status,
+            update.replaces_all,
+            update.windows.len()
         ),
         EventKind::Compacted => "compacted".to_owned(),
         EventKind::CommandsListed(commands) => format!(

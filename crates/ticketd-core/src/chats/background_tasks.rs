@@ -17,6 +17,14 @@
 //! Chat keeps a notice for the next message to tell the harness (`chats.
 //! background_restart_notice`; sub-agents have their own).
 
+use crate::format::{ChangeToken::Unchanged, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
+    "chat_background_tasks",
+    "id, chat_id, native_id, run_id, kind, owner_sub_agent_id, tool_id, turn_id, state, stopped_by, stop_reason, title, command, summary, output_file, output_preview, detail, payload, position, started_at, ended_at, updated_at, exit_code",
+    Unchanged,
+).legacy_export_order(68)]);
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -197,16 +205,109 @@ impl ChatBackgroundTask {
     }
 
     fn earlier_runs(&self) -> Vec<String> {
-        self.payload_map()
-            .get("earlier_runs")
-            .and_then(Value::as_array)
-            .map(|runs| {
-                runs.iter()
-                    .filter_map(|run| run.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+        earlier_runs(&self.payload_map())
     }
+}
+
+fn earlier_runs(payload: &Map<String, Value>) -> Vec<String> {
+    payload
+        .get("earlier_runs")
+        .and_then(Value::as_array)
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|run| run.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The retained run IDs needed to classify new background task frames.
+#[derive(Default)]
+pub struct ChatBackgroundTaskRuns {
+    run_id: Option<String>,
+    earlier_runs: Vec<String>,
+    ended: bool,
+}
+
+impl ChatBackgroundTaskRuns {
+    pub fn run_id(&self) -> Option<&str> {
+        self.run_id.as_deref()
+    }
+
+    pub fn start(&mut self, incoming: Option<String>) -> bool {
+        match classify_start(&self.run_id, self.ended, &incoming, |run| {
+            self.earlier_runs.contains(run)
+        }) {
+            Run::Late => return false,
+            Run::Current if self.ended => return false,
+            Run::Current => {
+                if self.run_id.is_none() {
+                    self.run_id = incoming;
+                }
+            }
+            Run::Newer => {
+                if let Some(old) = std::mem::replace(&mut self.run_id, incoming) {
+                    if self.earlier_runs.len() >= EARLIER_RUNS_KEPT {
+                        self.earlier_runs.remove(0);
+                    }
+                    self.earlier_runs.push(old);
+                }
+            }
+        }
+        self.ended = false;
+        true
+    }
+
+    pub fn observe_run(&mut self, incoming: Option<&str>) {
+        if self.run_id.is_none()
+            && let Some(incoming) = incoming
+            && !self.earlier_runs.iter().any(|earlier| earlier == incoming)
+        {
+            self.run_id = Some(incoming.to_owned());
+        }
+    }
+
+    pub fn end(&mut self, incoming: Option<String>) {
+        if !self.ended
+            && matches!(
+                classify_run(&self.run_id, &incoming, |run| self
+                    .earlier_runs
+                    .contains(run)),
+                Run::Current
+            )
+        {
+            self.observe_run(incoming.as_deref());
+            self.ended = true;
+        }
+    }
+
+    pub fn ignores_snapshot(&self, incoming: Option<&str>) -> bool {
+        incoming.is_some_and(|run| self.earlier_runs.iter().any(|earlier| earlier == run))
+            || (self.ended && incoming.is_none_or(|run| self.run_id() == Some(run)))
+    }
+}
+
+pub(super) fn read_runs(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<std::collections::HashMap<String, ChatBackgroundTaskRuns>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT native_id, run_id, state, payload FROM chat_background_tasks WHERE chat_id = ?1",
+    )?;
+    let rows = statement.query_map([chat_id], |row| {
+        let state: String = row.get(2)?;
+        let payload: String = row.get(3)?;
+        let payload: Map<String, Value> = serde_json::from_str(&payload).unwrap_or_default();
+        Ok((
+            row.get(0)?,
+            ChatBackgroundTaskRuns {
+                run_id: row.get(1)?,
+                ended: state != BackgroundTaskState::Running.as_str(),
+                earlier_runs: earlier_runs(&payload),
+            },
+        ))
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// What a harness observation does to a task record. See [`super::ChatObservation`].
@@ -347,19 +448,41 @@ enum Run {
 }
 
 fn relation(task: &ChatBackgroundTask, incoming: &Option<String>) -> Run {
+    classify_run(&task.run_id, incoming, |run| task.left_run(run))
+}
+
+fn classify_run(
+    current: &Option<String>,
+    incoming: &Option<String>,
+    is_earlier: impl FnOnce(&String) -> bool,
+) -> Run {
     let Some(incoming) = incoming else {
         return Run::Current;
     };
-    if task.run_id.as_ref() == Some(incoming) {
+    if current.as_ref() == Some(incoming) {
         return Run::Current;
     }
     // A remembered run stays late even when the task's current run has no name.
-    if task.earlier_runs().contains(incoming) {
+    if is_earlier(incoming) {
         return Run::Late;
     }
-    match &task.run_id {
+    match current {
         None => Run::Current,
         Some(_) => Run::Newer,
+    }
+}
+
+fn classify_start(
+    current: &Option<String>,
+    ended: bool,
+    incoming: &Option<String>,
+    is_earlier: impl FnOnce(&String) -> bool,
+) -> Run {
+    match classify_run(current, incoming, is_earlier) {
+        // An unnamed start continues a running task and starts over an ended one.
+        // A named start over an ended unnamed run also begins a new run.
+        Run::Current if ended && (incoming.is_none() || current.is_none()) => Run::Newer,
+        run => run,
     }
 }
 
@@ -408,19 +531,11 @@ pub(super) fn observe(connection: &Connection, chat_id: &str, change: Change) ->
                 )?;
                 return Ok(());
             };
-            let run = match relation(&task, &run_id) {
-                Run::Late => return Ok(()),
-                // A frame that names no run continues a running task and starts over an
-                // ended one.
-                // A run named over an ended task whose run had no name is a new run too.
-                Run::Current
-                    if !task.state.is_live() && (run_id.is_none() || task.run_id.is_none()) =>
-                {
-                    Run::Newer
-                }
-                other => other,
-            };
+            let run = classify_start(&task.run_id, !task.state.is_live(), &run_id, |run| {
+                task.left_run(run)
+            });
             match run {
+                Run::Late => return Ok(()),
                 Run::Current => {
                     // The same run announced again changes nothing but what was unknown, and
                     // what kind of task it is: a first report (a snapshot) may have guessed.

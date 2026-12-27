@@ -9,9 +9,9 @@ use ticketd_chat_host::attention::{self, Asking, Facts, Rank, Status};
 use ticketd_chat_host::conditions::ChatProblemKind;
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, CONTEXT_RECORD_NAME, ChatLive,
-    ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, ReadAction, RunAction,
-    SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence, ToolStep, TurnEnding,
-    WebAction, read_tool_steps,
+    ChatProblem, FileTargets, InteractionKind, OmittedFiles, ProblemKind, QuestionOption,
+    ReadAction, RunAction, SearchScope, StepAction, StepOutcomeOverride, StopState, ToolEvidence,
+    ToolStep, TurnEnding, WebAction, read_tool_steps,
 };
 pub use ticketd_core::SubAgentLinkedTicket;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
@@ -39,6 +39,7 @@ pub fn help_url(harness: &str) -> Option<&'static str> {
     ticketd_core::harnesses::descriptor(harness).map(|descriptor| descriptor.help_url)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Problem {
     pub kind: ChatProblemKind,
@@ -47,6 +48,7 @@ pub struct Problem {
     /// Observed now, it keeps the Chat from taking a new message.
     pub blocks_send: bool,
     pub message: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history_recovery: Option<HistoryRecovery>,
     pub command: Option<String>,
@@ -61,6 +63,7 @@ pub struct Problem {
     pub past: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryRecovery {
@@ -76,6 +79,7 @@ fn history_recovery(harness: &str) -> Option<HistoryRecovery> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LinkedRecord {
@@ -100,6 +104,7 @@ pub enum LinkedRecord {
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// What a step acted on: a path relative to the Chat's folder (`~` for the home
 /// folder outside it), a pattern, a query or a page.
 /// One of New Chat's suggestions, with the tickets it links as the composer shows them.
@@ -148,6 +153,7 @@ impl From<ChatSuggestion> for Suggestion {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StepTarget {
     pub text: String,
@@ -157,6 +163,8 @@ pub struct StepTarget {
     pub scope: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ChatStep"))]
 /// One tool call as a step row. Classified from the stored tool each time the view is
 /// built, so older records read the same way and nothing new is stored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -170,10 +178,12 @@ pub struct Step {
     /// ticketd did.
     pub target: String,
     pub targets: Vec<StepTarget>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted_files: Option<OmittedFilesView>,
     /// The command without its shell wrappers, for a command step.
     pub command: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The harness's own one-line account of a command, when it gave one. Absent from
     /// the record, so a view that predates it reads the same row.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,12 +220,14 @@ pub struct Step {
     pub awaiting: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OmittedFilesView {
     /// Older compact patches can reveal missing paths without their count.
     pub count: Option<u32>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Where a step's whole output is read when its row opens (`chat_step_output`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FullOutput {
@@ -243,14 +255,31 @@ fn output_tail(output: &str) -> &str {
     &output[start..]
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestOption {
     pub id: String,
     pub label: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
 
+/// One part of a question that has several, or that allows several answers.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RequestPart {
+    pub id: String,
+    pub prompt: String,
+    /// Empty when the answer is written.
+    pub options: Vec<RequestOption>,
+    pub multi_select: bool,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
@@ -258,15 +287,18 @@ pub enum Item {
         id: String,
         at: String,
         text: String,
+        #[cfg_attr(test, ts(as = "Option<_>", optional))]
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<ChatAttachment>,
         delivery: &'static str,
         /// The turn or sub-agent run that took this message.
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
         /// Sent to steer a turn in progress: what follows is a new segment of it.
         steer: bool,
+        #[cfg_attr(test, ts(optional))]
         /// What ticketd added for the harness, when it did.
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<ChatMessageNote>,
@@ -277,6 +309,7 @@ pub enum Item {
         text: String,
         state: &'static str,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose words these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -286,6 +319,7 @@ pub enum Item {
         at: String,
         steps: Vec<Step>,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose Steps these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -306,6 +340,7 @@ pub enum Item {
         /// For each net change, as `gone` is for `changes`.
         net_gone: Vec<Option<&'static str>>,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose run's changes these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -322,10 +357,12 @@ pub enum Item {
         /// `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
         /// `failed` or `lost` (contact was lost, so how it ended is unknown).
         outcome: &'static str,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose run this is (its `turn_id` is then the run's); absent for
         /// the main agent's turns.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// Who started the turn when the person did not; absent when their message did.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<TurnOriginView>,
@@ -335,6 +372,7 @@ pub enum Item {
         at: String,
         /// For a sub-agent's request, the run it asked in (the sub-agent's own "turn").
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent that asked; absent for the main agent. Its title is written before
         /// `title` by the interface, which is why `title` then has no harness name.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,6 +384,10 @@ pub enum Item {
         reason: Option<String>,
         options: Vec<RequestOption>,
         free_text: bool,
+        #[cfg_attr(test, ts(optional))]
+        /// A pending question's parts, when one choice or one text cannot answer it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<RequestPart>>,
         state: &'static str,
         outcome: Option<String>,
         /// For an answered question, the answer as given.
@@ -358,6 +400,7 @@ pub enum Item {
         resolved_at: Option<String>,
         /// Exactly what would run, when `subject` shows it shortened or as sentences.
         command: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The command’s execution folder when it differs from the Chat’s.
         #[serde(skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
@@ -371,12 +414,18 @@ pub enum Item {
         message: Option<String>,
         /// Set for the marker that ends a turn.
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent it is about; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// For `sub_agents_stopped`: how many.
         #[serde(skip_serializing_if = "Option::is_none")]
         count: Option<i64>,
+        #[cfg_attr(test, ts(optional))]
+        /// A turn that failed at the provider's usage limit: a stop, not a failure.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage_limit: Option<bool>,
     },
     Session {
         id: String,
@@ -391,6 +440,7 @@ pub enum Item {
         id: String,
         at: String,
         turn_id: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
         /// The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
@@ -399,6 +449,10 @@ pub enum Item {
         status: &'static str,
         stopped_by: Option<&'static str>,
         stop_reason: Option<String>,
+        #[cfg_attr(test, ts(optional))]
+        /// Why this run failed, when `status` is `failed` and the harness reported a reason.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         started_at: String,
         ended_at: Option<String>,
     },
@@ -412,6 +466,7 @@ pub enum Item {
         ended_at: Option<i64>,
         text: Option<String>,
         heading: Option<String>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose reasoning it is; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
@@ -432,29 +487,37 @@ pub enum Item {
         turn_id: String,
         state: &'static str,
         files: Vec<FileView>,
+        #[cfg_attr(test, ts(optional))]
         /// The sub-agent whose run's files these are; absent for the main agent's.
         #[serde(skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Who started a turn the person did not: the Chat's harness resuming the main agent by
-/// itself (`harness`) or ticketd waking it (`ticketd`), and the sub-agent whose finish it
-/// follows when that is known.
+/// itself (`harness`), ticketd waking it after a sub-agent finished (`ticketd`), or
+/// ticketd continuing it after a usage limit reset (`ticketd_continue`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TurnOriginView {
     pub by: &'static str,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_agent: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessRef {
     pub id: String,
     pub name: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_id: Option<&'static str>,
     pub permissions: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// Another Chat that uses the same folder, as the context popover lists it to open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SharedChat {
@@ -464,6 +527,7 @@ pub struct SharedChat {
     pub retention: &'static str,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Folder {
     pub path: String,
@@ -477,6 +541,7 @@ pub struct Folder {
     pub project: Option<ProjectRef>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// `branch` (with its name), `detached` (with the short commit) or `unreadable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchView {
@@ -503,12 +568,14 @@ impl From<&Branch> for BranchView {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectRef {
     pub id: String,
     pub title: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// A linked ticket as a list row's context item names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TicketRef {
@@ -516,12 +583,14 @@ pub struct TicketRef {
     pub status: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Doing {
     pub label: String,
     pub since: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Steering {
     pub available: bool,
@@ -531,11 +600,13 @@ pub struct Steering {
     pub interrupts_tools: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Queued {
     pub id: String,
     pub text: String,
     pub editing: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ChatAttachment>,
     /// It was sent to steer the running turn and the harness did not take it: why, as
@@ -543,22 +614,62 @@ pub struct Queued {
     pub refused_steer: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CodexAccountView {
+    pub id: uuid::Uuid,
+    pub name: String,
+    pub can_restore: bool,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContinuedFromView {
+    pub chat_id: String,
+    pub title: String,
+    pub message_id: String,
+    /// `"active"`, `"archived"`, or `"trashed"`, keeping the right list scope when opened.
+    pub retention: &'static str,
+    /// `false` when the source Chat is trashed or missing.
+    pub available: bool,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChatState {
     pub id: String,
     pub title: String,
     pub harness: HarnessRef,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<CodexAccountView>,
     pub folder: Folder,
     pub retention: &'static str,
     pub activity: &'static str,
+    #[cfg_attr(test, ts(optional))]
     /// `false` while only sub-agents run: no turn does. Absent otherwise (a turn runs, or
     /// nothing does).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_running: Option<bool>,
+    #[cfg_attr(test, ts(optional))]
     /// Set while ticketd holds a note on lost sub-agents for the next message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_notice: Option<RestartNotice>,
+    #[cfg_attr(test, ts(optional))]
+    /// RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
+    /// usage limit resets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The earlier Chat and message this Chat branched from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<ContinuedFromView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Main-lane turn-starting user message IDs that can open a new branched Chat.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub editable_message_ids: Vec<String>,
     pub problem: Option<Problem>,
+    #[cfg_attr(test, ts(optional))]
     /// A storage failure when another problem already has the main notice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage_problem: Option<Problem>,
@@ -570,16 +681,20 @@ pub struct ChatState {
     /// Stop was asked for and the harness has not ended the turn; Stop waits. Not set
     /// once the wait ran out unconfirmed, so Stop can be asked for again.
     pub stopping: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub saving_history: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// Stop can retry cleanup after the Chat goes idle.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_retry_stop: bool,
     pub links: Vec<LinkedRecord>,
     pub queue: Vec<Queued>,
     pub queue_paused: bool,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_guide: Option<ticketd_core::ChatWorkflowGuideStatus>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_guide_source: Option<ticketd_core::EffectiveGuideSource>,
     /// How full the live session's context window is, when the harness reported it.
@@ -589,11 +704,13 @@ pub struct ChatState {
     /// The last turn ended after the person last saw the Chat, or they marked it unread.
     pub unseen: bool,
     pub muted: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
     /// There is something to type into: the Chat is not in trash, and neither its
     /// folder nor its session is gone.
     pub has_composer: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub automation_ended_without_work: bool,
     /// The last transcript item the person had in view: the New marker goes after it.
@@ -605,12 +722,14 @@ pub struct ChatState {
     /// Every sub-agent of the Chat, oldest first: the one place a sub-agent's title, type,
     /// model, brief and latest status live. Rows and items name one by its `id`.
     pub sub_agents: Vec<SubAgentView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// Every background task of the Chat, oldest first; absent while there is none.
     /// Rows name their owner by `SubAgentView::id` (`None`: the main agent).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTaskView>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One background task of a Chat (shell command, monitor, MCP task, workflow, long-running
 /// process), as the screens read it. Contract: `bg-tasks/contract.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -622,25 +741,33 @@ pub struct BackgroundTaskView {
     pub kind: &'static str,
     /// `running`, `completed`, `failed`, `stopped` or `lost`.
     pub state: &'static str,
+    #[cfg_attr(test, ts(optional))]
     /// `SubAgentView::id` of the owning sub-agent; absent for the main agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The Step that started it (`Item::Step` id), when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_id: Option<String>,
     pub title: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// `person`, `ticketd`, `main_agent` or `harness`, when `state` is `stopped`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<&'static str>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
     pub started_at: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// Milliseconds the task ran (live: until the view was built).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u64>,
@@ -650,25 +777,30 @@ pub struct BackgroundTaskView {
     pub output_available: bool,
     /// `rpc` (stored by ticketd), `file` (Claude `output_file`, read bounded) or `none`.
     pub output_source: &'static str,
+    #[cfg_attr(test, ts(optional))]
     /// Claude's recorded log path: shown in the log footer, never read through this field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_file: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     /// The exit code the harness reported, when it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// The sub-agents that lost contact when ticketd quit, until the person's next message
 /// tells the harness. `resume`: the harness can resume them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartNotice {
     pub sub_agents: Vec<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// `BackgroundTaskView::id`s that lost contact; absent when none did.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<String>,
     pub resume: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// One sub-agent of a Chat, as the screens read it. Title, type and model are worded from
 /// what the harness said, each time the view is built.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -676,44 +808,80 @@ pub struct SubAgentView {
     /// The harness's own ID for it, which is also what `owner` and `parent` name.
     pub id: String,
     pub native_id: String,
+    #[cfg_attr(test, ts(optional))]
     /// The sub-agent that started it; absent when the main agent did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub title: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// Where its latest run stands: `running`, `completed`, `failed`, `stopped` or `lost`.
     pub status: &'static str,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_by: Option<&'static str>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// Why its latest run failed, when `status` is `failed` and the harness reported a reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    /// The finished sub-agent's last complete answer, when reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
     pub started_at: String,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
     pub runs: usize,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
-    pub steps_count: usize,
-    pub files_changed: usize,
+    /// Both absent while Steps it ran before the history shown are still being counted.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps_count: Option<usize>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_changed: Option<usize>,
+    #[cfg_attr(test, ts(optional))]
+    /// Working folder reported by the sub-agent's steps, only when it differs from the Chat's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    /// Files changed by this sub-agent, derived from its file records and completed edit steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileView>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<SubAgentUsage>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefView>,
+    /// Whether it runs in the background (so the main agent can keep working beside it).
+    #[serde(default)]
+    pub background: bool,
     pub capabilities: SubAgentCapabilities,
     #[serde(default)]
     pub linked_tickets: Vec<SubAgentLinkedTicket>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub struct SubAgentUsage {
     pub total_tokens: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BriefView {
+    #[cfg_attr(test, ts(optional))]
     /// What it was asked; absent when the harness does not say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -721,6 +889,7 @@ pub struct BriefView {
     pub source: &'static str,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 /// What the Chat's harness lets ticketd show of its sub-agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SubAgentCapabilities {
@@ -735,6 +904,7 @@ pub struct SubAgentCapabilities {
     pub direct_message: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandView {
     /// Without its slash: "review".
@@ -742,6 +912,7 @@ pub struct CommandView {
     pub description: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkedSubAgentView {
     pub id: String,
@@ -749,6 +920,7 @@ pub struct LinkedSubAgentView {
     pub status: &'static str,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub id: String,
@@ -756,6 +928,7 @@ pub struct Summary {
     pub harness_id: String,
     pub harness_name: String,
     pub folder_name: Option<String>,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub turn_running: bool,
@@ -780,14 +953,22 @@ pub struct Summary {
     pub updated_at: String,
     /// The ranked status every Chat surface shows (spec 21.3).
     pub status: Status,
+    #[cfg_attr(test, ts(optional))]
     /// The current Main Chat Step, when the harness reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step: Option<String>,
+    /// When the usage limit behind the Chat's problem resets, in seconds since the Unix epoch.
+    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_resets_at: Option<i64>,
     pub muted: bool,
+    #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_agent: Option<LinkedSubAgentView>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     /// Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
     #[serde(skip_serializing_if = "is_zero")]
     pub quiet_tasks: usize,
@@ -810,6 +991,7 @@ pub struct FreshHistory {
 /// What the Chat's own record does not say and the workspace has to be asked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Surroundings {
+    pub local_codex_name: Option<String>,
     pub folder_missing: bool,
     pub automation_ended_without_work: bool,
     /// The other Chats that use the same folder.
@@ -833,6 +1015,20 @@ pub struct Surroundings {
     pub background_restart_notice: Vec<String>,
     /// Tickets linked to each sub-agent, keyed by sub-agent `native_id` in link order.
     pub sub_agent_links: HashMap<String, Vec<SubAgentLinkedTicket>>,
+    /// Source Chat and message when this Chat branched from an earlier message.
+    pub continued_from: Option<ContinuedFromView>,
+    /// Turn-starting user message IDs that currently offer Edit.
+    pub editable_message_ids: Vec<String>,
+}
+
+/// A submission waiting for the person's decision about whether it arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uncertain {
+    id: String,
+    position: i64,
+    /// Why the resend they asked for was not accepted, when that is how it came back.
+    refused: Option<String>,
+    text: String,
 }
 
 /// What a view has to remember from the history it has seen, because a change names
@@ -843,17 +1039,17 @@ pub struct Tracker {
     /// The latest note that the person stopped sub-agents with no turn running: where it
     /// stands in the history and how many.
     sub_agents_stopped: Option<(i64, i64)>,
-    /// A submission whose delivery the person has to decide about, and why the resend
-    /// they asked for was not accepted, when that is how it came back to them.
-    uncertain: Option<(String, Option<String>)>,
-    /// The text of that submission.
-    uncertain_text: Option<String>,
+    /// Every submission whose delivery the person has to decide about, in the order this
+    /// view noted them (not necessarily history order).
+    /// Settling one removes only that message; the Chat offers the latest remaining one,
+    /// the same one a fresh read of the history finds.
+    uncertain: Vec<Uncertain>,
     /// Requests stored as pending; whether one can be answered is the host's live state.
     pending: HashMap<String, ChatInteraction>,
     /// What the person decided about the approval asked for each tool call, by tool id.
     decided: Decided,
     /// The latest turn's tool calls, to show again when an approval for one is decided.
-    turn_tools: HashMap<String, ChatTool>,
+    turn_tools: HashMap<String, TrackedTool>,
     /// Tool calls whose approval was just decided, to show again with the decision.
     refold: Vec<String>,
     /// Assistant messages that are not complete; they stop streaming when their turn ends.
@@ -885,6 +1081,192 @@ pub struct Tracker {
     sub_agent_tools: HashMap<String, ChatTool>,
     /// Earlier Step evidence contributes to counts without reopening transcript rows.
     pub(crate) older_sub_agent_tools: Vec<ChatTool>,
+    /// Each sub-agent's latest complete assistant message `(position, text)`.
+    sub_agent_results: HashMap<String, (i64, String)>,
+    /// Set while the Steps before this position are still being read: what a sub-agent that
+    /// began before it did is not known yet.
+    pub(crate) steps_unread_before: Option<i64>,
+    /// What each finished Step of a sub-agent adds to its row, by tool id. The row is told
+    /// again on every change of the Chat, and reading a Step's input is most of that work.
+    step_tallies: HashMap<String, StepTally>,
+    /// The Chat folder the tallies name files from.
+    tallied_in: String,
+}
+
+/// What one Step adds to its sub-agent's row and Details rail.
+#[derive(Debug, Clone, Default)]
+struct StepTally {
+    /// Whether it is work the agent did, not a record the host keeps about its run.
+    is_step: bool,
+    steps: usize,
+    files: Vec<std::path::PathBuf>,
+    file_entries: Vec<(std::path::PathBuf, FileView, bool)>,
+    working_dir: Option<String>,
+}
+
+/// The Steps sub-agents ran before a view's history, read aside from the view.
+pub(crate) struct OlderSteps {
+    tools: Vec<ChatTool>,
+    tallies: HashMap<String, StepTally>,
+    /// The Chat folder the tallies name files from.
+    tallied_in: String,
+}
+
+impl OlderSteps {
+    pub(crate) fn read(tools: Vec<ChatTool>, chat: &Chat) -> Self {
+        let tallies = tools
+            .iter()
+            .filter(|tool| tool.state != ChatToolState::Running)
+            .map(|tool| (tool.id.clone(), StepTally::read(tool, chat)))
+            .collect();
+        Self {
+            tools,
+            tallies,
+            tallied_in: chat.execution_folder.clone(),
+        }
+    }
+}
+
+impl StepTally {
+    fn read(tool: &ChatTool, chat: &Chat) -> Self {
+        use ticketd_chat_host::records::{self, FilesRecord};
+
+        #[cfg(test)]
+        note_step_tally_read();
+        let folder = &chat.execution_folder;
+        let normalized = |file: &str| {
+            std::path::Path::new(&shown_path(file, folder, None))
+                .components()
+                .filter(|component| *component != std::path::Component::CurDir)
+                .collect::<std::path::PathBuf>()
+        };
+        if let Some(report) =
+            records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
+        {
+            let mut files = Vec::new();
+            let mut file_entries = Vec::with_capacity(report.files.len());
+            for file in &report.files {
+                let key = normalized(&file.path);
+                let entry = FileView {
+                    path: shown_path(&file.path, folder, None),
+                    open_path: chat_reports::absolute(&file.path, folder),
+                    kind: file.kind.clone(),
+                    from: file
+                        .from
+                        .as_deref()
+                        .map(|from| shown_path(from, folder, None)),
+                    added_lines: file.added_lines,
+                    removed_lines: file.removed_lines,
+                    confirmed: file.confirmed,
+                };
+                if file.confirmed {
+                    files.push(key.clone());
+                }
+                file_entries.push((key, entry, true));
+            }
+            return Self {
+                is_step: false,
+                steps: 0,
+                files,
+                file_entries,
+                working_dir: None,
+            };
+        }
+        if tool.name == records::REASONING_RECORD_NAME || tool.name == AGENT_CHANGES_RECORD_NAME {
+            return Self::default();
+        }
+        let actions = read_tool_steps(
+            &chat.harness,
+            ToolEvidence {
+                name: &tool.name,
+                input: &tool.input,
+                output: None,
+                state: tool.state,
+                working_directory: folder,
+            },
+        );
+        let steps = actions.len();
+        let mut working_dir = None;
+        for action in &actions {
+            let dir = action
+                .command
+                .as_ref()
+                .and_then(|command| command.working_directory.as_deref())
+                .or(match &action.action {
+                    StepAction::Run(RunAction::CommandUnavailable {
+                        working_directory: Some(dir),
+                        ..
+                    }) => Some(dir.as_str()),
+                    _ => None,
+                });
+            if let Some(dir) = dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+                working_dir = Some(dir.to_owned());
+            }
+        }
+        let mut files = Vec::new();
+        let mut file_entries = Vec::new();
+        if tool.state == ChatToolState::Completed {
+            for action in actions {
+                let (kind, paths, added_lines, removed_lines) = match action.action {
+                    StepAction::Edit {
+                        targets: FileTargets::Paths(paths),
+                        counts,
+                    } => ("modified", paths, counts.added, counts.removed),
+                    StepAction::Create {
+                        targets: FileTargets::Paths(paths),
+                        counts,
+                    } => ("added", paths, counts.added, counts.removed),
+                    StepAction::Delete { paths, counts } => {
+                        ("deleted", paths, counts.added, counts.removed)
+                    }
+                    _ => continue,
+                };
+                let single = paths.len() == 1;
+                for raw_path in paths {
+                    let key = normalized(&raw_path);
+                    files.push(key.clone());
+                    let entry = FileView {
+                        path: shown_path(&raw_path, folder, None),
+                        open_path: chat_reports::absolute(&raw_path, folder),
+                        kind: kind.to_owned(),
+                        from: None,
+                        added_lines: single.then_some(added_lines).flatten(),
+                        removed_lines: single.then_some(removed_lines).flatten(),
+                        confirmed: true,
+                    };
+                    file_entries.push((key, entry, false));
+                }
+            }
+        }
+        Self {
+            is_step: true,
+            steps,
+            files,
+            file_entries,
+            working_dir,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static STEP_TALLY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn note_step_tally_read() {
+    STEP_TALLY_READS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+fn take_step_tally_reads() -> usize {
+    STEP_TALLY_READS.with(|count| count.replace(0))
+}
+
+#[derive(Debug, Clone)]
+struct TrackedTool {
+    tool: ChatTool,
+    steps: Option<Vec<Step>>,
 }
 
 /// What one ticketd call changed, and the segment of its turn it ran in.
@@ -941,6 +1323,66 @@ impl Tracker {
         let mut tracker = Self::from_items(items);
         tracker.sub_agents = sub_agents.to_vec();
         tracker
+    }
+
+    pub(crate) fn include_earlier<'a>(
+        &mut self,
+        items: impl IntoIterator<Item = &'a ChatItem>,
+        start: Option<i64>,
+    ) {
+        let mut rebuilt = Self::default();
+        for item in items {
+            rebuilt.note(item);
+        }
+        // The Steps read so far still read the same; only the ones the page brings are new.
+        rebuilt.step_tallies = std::mem::take(&mut self.step_tallies);
+        rebuilt.tallied_in = std::mem::take(&mut self.tallied_in);
+        rebuilt.sub_agents = std::mem::take(&mut self.sub_agents);
+        rebuilt.background_tasks = std::mem::take(&mut self.background_tasks);
+        rebuilt.older_sub_agent_tools = std::mem::take(&mut self.older_sub_agent_tools);
+        rebuilt.steps_unread_before = self.steps_unread_before.and(start);
+        rebuilt
+            .older_sub_agent_tools
+            .retain(|tool| start.is_some_and(|start| tool.position < start));
+        // A live text delta can reach the view before its first stored checkpoint.
+        rebuilt.open.extend(std::mem::take(&mut self.open));
+        rebuilt.refold.clear();
+        *self = rebuilt;
+    }
+
+    /// Reads the finished sub-agent Steps not read yet, so telling the Chat's state again
+    /// reads only what changed.
+    pub(crate) fn tally_steps(&mut self, chat: &Chat) {
+        if self.tallied_in != chat.execution_folder {
+            self.tallied_in.clone_from(&chat.execution_folder);
+            self.step_tallies.clear();
+        }
+        let older = self
+            .older_sub_agent_tools
+            .iter()
+            .filter(|tool| !self.sub_agent_tools.contains_key(&tool.id));
+        for tool in self.sub_agent_tools.values().chain(older) {
+            if tool.state != ChatToolState::Running && !self.step_tallies.contains_key(&tool.id) {
+                self.step_tallies
+                    .insert(tool.id.clone(), StepTally::read(tool, chat));
+            }
+        }
+    }
+
+    /// Adds the Steps that ran before the history. The history can have reached some of them
+    /// while they were read: it has the newer ones.
+    pub(crate) fn include_older_steps(&mut self, mut older: OlderSteps, start: Option<i64>) {
+        older
+            .tools
+            .retain(|tool| start.is_some_and(|start| tool.position < start));
+        if self.tallied_in == older.tallied_in {
+            older
+                .tallies
+                .retain(|id, _| !self.sub_agent_tools.contains_key(id));
+            self.step_tallies.extend(older.tallies);
+        }
+        self.older_sub_agent_tools = older.tools;
+        self.steps_unread_before = None;
     }
 
     /// Starts from every background task of the Chat.
@@ -1012,8 +1454,8 @@ impl Tracker {
                         .runs
                         .iter()
                         .any(|run| run.tool_id.as_deref() == Some(tool.id.as_str()))
-        }) || (harness == "claude-code"
-            && matches!(tool.name.as_str(), "Agent" | "Task")
+        }) || (ticketd_core::harnesses::descriptor(harness)
+            .is_some_and(|d| d.sub_agents.launch_tool_names.contains(&tool.name.as_str()))
             && tool.state == ChatToolState::Running)
     }
 
@@ -1082,6 +1524,18 @@ impl Tracker {
                 tools_by_owner.entry(native_id).or_default().push(tool);
             }
         }
+        // The calls that started a sub-agent, whose row tells them.
+        let starters: HashSet<&str> = self
+            .sub_agents
+            .iter()
+            .flat_map(|record| {
+                record
+                    .tool_id
+                    .iter()
+                    .chain(record.runs.iter().filter_map(|run| run.tool_id.as_ref()))
+            })
+            .map(String::as_str)
+            .collect();
         self.sub_agents
             .iter()
             .filter_map(|record| {
@@ -1090,8 +1544,23 @@ impl Tracker {
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
                 let mut view = sub_agent_view(record, chat, live, tickets)?;
+                if let Some(latest) = record.latest()
+                    && latest.state == ChatSubAgentState::Completed
+                    && let Some((position, text)) = self.sub_agent_results.get(&record.native_id)
+                    && *position >= latest.position
+                {
+                    view.result = Some(text.clone());
+                }
                 if let Some(tools) = tools_by_owner.get(record.native_id.as_str()) {
-                    self.note_sub_agent_telemetry(chat, record, tools, &mut view);
+                    self.note_sub_agent_telemetry(chat, record, tools, &starters, &mut view);
+                }
+                let began = record.runs.first().map(|run| run.position);
+                if self
+                    .steps_unread_before
+                    .is_some_and(|start| began.is_none_or(|began| began < start))
+                {
+                    view.steps_count = None;
+                    view.files_changed = None;
                 }
                 Some(view)
             })
@@ -1103,10 +1572,9 @@ impl Tracker {
         chat: &Chat,
         record: &ChatSubAgent,
         tools: &[&ChatTool],
+        starters: &HashSet<&str>,
         view: &mut SubAgentView,
     ) {
-        use ticketd_chat_host::records::{self, FilesRecord};
-
         let folder = &chat.execution_folder;
         let normalized = |file: &str| {
             std::path::Path::new(&shown_path(file, folder, None))
@@ -1114,59 +1582,82 @@ impl Tracker {
                 .filter(|component| *component != std::path::Component::CurDir)
                 .collect::<std::path::PathBuf>()
         };
-        let mut files = HashSet::new();
+        let mut sorted = tools.to_vec();
+        sorted.sort_by_key(|tool| tool.position);
+        let mut steps = 0;
+        let mut files: HashSet<std::borrow::Cow<'_, std::path::Path>> = HashSet::new();
+        let mut file_entries: Vec<(FileView, bool)> = Vec::new();
+        let mut file_index: HashMap<std::path::PathBuf, usize> = HashMap::new();
+        let mut last_dir: Option<String> = None;
         let mut current: Option<&ChatTool> = None;
         let active = record
             .latest()
             .filter(|run| run.state == ChatSubAgentState::Running);
-        for &tool in tools {
-            if let Some(report) =
-                records::read::<FilesRecord>(&tool.name, records::FILES_RECORD_NAME, &tool.input)
-            {
-                files.extend(
-                    report
-                        .files
-                        .iter()
-                        .filter(|file| file.confirmed)
-                        .map(|file| normalized(&file.path)),
-                );
-                continue;
+        let merge_file_entry = |file_index: &mut HashMap<std::path::PathBuf, usize>,
+                                file_entries: &mut Vec<(FileView, bool)>,
+                                key: &std::path::Path,
+                                entry: FileView,
+                                from_record: bool| {
+            if from_record {
+                if let Some(&index) = file_index.get(key) {
+                    file_entries[index] = (entry, true);
+                } else {
+                    file_index.insert(key.to_path_buf(), file_entries.len());
+                    file_entries.push((entry, true));
+                }
+                return;
             }
-            if self.starts_sub_agent(tool, &chat.harness)
-                || tool.name == records::REASONING_RECORD_NAME
-                || tool.name == AGENT_CHANGES_RECORD_NAME
-            {
-                continue;
-            }
-            let actions = read_tool_steps(
-                &chat.harness,
-                ToolEvidence {
-                    name: &tool.name,
-                    input: &tool.input,
-                    output: None,
-                    state: tool.state,
-                    working_directory: folder,
-                },
-            );
-            view.steps_count += actions.len();
-            if tool.state == ChatToolState::Completed {
-                for action in actions {
-                    match action.action {
-                        StepAction::Edit {
-                            targets: FileTargets::Paths(paths),
-                            ..
-                        }
-                        | StepAction::Create {
-                            targets: FileTargets::Paths(paths),
-                            ..
-                        }
-                        | StepAction::Delete { paths, .. } => {
-                            files.extend(paths.iter().map(|path| normalized(path)));
-                        }
-                        _ => {}
+            match file_index.get(key).copied() {
+                Some(index) => {
+                    let (existing, existing_from_record) = &file_entries[index];
+                    if !existing_from_record
+                        && existing.added_lines.is_none()
+                        && entry.added_lines.is_some()
+                    {
+                        file_entries[index] = (entry, false);
                     }
                 }
-            } else if tool.state == ChatToolState::Running
+                None => {
+                    file_index.insert(key.to_path_buf(), file_entries.len());
+                    file_entries.push((entry, false));
+                }
+            }
+        };
+        for tool in sorted {
+            if starters.contains(tool.id.as_str()) {
+                continue;
+            }
+            if let Some(tally) = self.step_tallies.get(&tool.id) {
+                steps += tally.steps;
+                files.extend(tally.files.iter().map(|file| file.as_path().into()));
+                if let Some(dir) = &tally.working_dir {
+                    last_dir = Some(dir.clone());
+                }
+                for (key, entry, from_record) in &tally.file_entries {
+                    merge_file_entry(
+                        &mut file_index,
+                        &mut file_entries,
+                        key,
+                        entry.clone(),
+                        *from_record,
+                    );
+                }
+                continue;
+            }
+            if self.starts_sub_agent(tool, &chat.harness) {
+                continue;
+            }
+            let tally = StepTally::read(tool, chat);
+            steps += tally.steps;
+            files.extend(tally.files.into_iter().map(Into::into));
+            if let Some(dir) = tally.working_dir {
+                last_dir = Some(dir);
+            }
+            for (key, entry, from_record) in tally.file_entries {
+                merge_file_entry(&mut file_index, &mut file_entries, &key, entry, from_record);
+            }
+            if tally.is_step
+                && tool.state == ChatToolState::Running
                 && active.is_some_and(|run| tool.position >= run.position)
                 && current.is_none_or(|last| last.position < tool.position)
                 && !self.awaits(&tool.id)
@@ -1175,7 +1666,25 @@ impl Tracker {
             }
         }
         view.current_step = current.and_then(|tool| running_words(tool, chat));
-        view.files_changed = files.len();
+        view.steps_count = Some(steps);
+        view.files_changed = Some(files.len());
+        view.files = file_entries.into_iter().map(|(file, _)| file).collect();
+        view.folder = last_dir.and_then(|dir| {
+            let shown = shown_path(&dir, folder, None);
+            if shown == "." || shown.is_empty() {
+                return None;
+            }
+            let resolved = normalized(&chat_reports::absolute(&dir, folder));
+            if !folder.is_empty() && resolved == normalized(folder) {
+                return None;
+            }
+            Some(shown)
+        });
+    }
+
+    /// The decision the Chat offers: the latest message still waiting.
+    fn offered(&self) -> Option<&Uncertain> {
+        self.uncertain.iter().max_by_key(|waiting| waiting.position)
     }
 
     pub fn note(&mut self, item: &ChatItem) {
@@ -1194,12 +1703,14 @@ impl Tracker {
             ChatItem::Message(message)
                 if message.role == ChatRole::User && message.owner == ChatOwner::Main =>
             {
+                self.uncertain.retain(|waiting| waiting.id != message.id);
                 if message.awaits_decision() {
-                    self.uncertain = Some((message.id.clone(), refused_resend(message)));
-                    self.uncertain_text = Some(message.text.clone());
-                } else if self.uncertain.as_ref().map(|(id, _)| id) == Some(&message.id) {
-                    self.uncertain = None;
-                    self.uncertain_text = None;
+                    self.uncertain.push(Uncertain {
+                        id: message.id.clone(),
+                        position: message.position,
+                        refused: refused_resend(message),
+                        text: message.text.clone(),
+                    });
                 }
                 self.touch(Some(message.created_at.as_str()));
                 // A steer starts the next segment of the turn it joined.
@@ -1223,6 +1734,18 @@ impl Tracker {
             // change nothing the turn's records say.
             ChatItem::Message(message) if message.owner != ChatOwner::Main => {
                 self.touch(Some(message.created_at.as_str()));
+                if message.role == ChatRole::Assistant
+                    && message.complete
+                    && !message.text.trim().is_empty()
+                    && let ChatOwner::SubAgent { native_id } = &message.owner
+                    && self
+                        .sub_agent_results
+                        .get(native_id)
+                        .is_none_or(|(position, _)| *position <= message.position)
+                {
+                    self.sub_agent_results
+                        .insert(native_id.clone(), (message.position, message.text.clone()));
+                }
             }
             ChatItem::Message(message) => {
                 self.touch(Some(message.created_at.as_str()));
@@ -1276,6 +1799,7 @@ impl Tracker {
             // changes nothing the turn's records, reports or approvals say.
             ChatItem::Tool(tool) if tool.owner != ChatOwner::Main => {
                 self.touch(tool.started_at.as_deref());
+                self.step_tallies.remove(&tool.id);
                 self.sub_agent_tools.insert(tool.id.clone(), tool.clone());
             }
             ChatItem::SubAgentRun(run) => {
@@ -1329,8 +1853,14 @@ impl Tracker {
                 }
                 // Only the latest turn's calls can still be asked about.
                 self.turn_tools
-                    .retain(|_, kept| kept.turn_id == tool.turn_id);
-                self.turn_tools.insert(tool.id.clone(), tool.clone());
+                    .retain(|_, kept| kept.tool.turn_id == tool.turn_id);
+                self.turn_tools.insert(
+                    tool.id.clone(),
+                    TrackedTool {
+                        tool: tool.clone(),
+                        steps: None,
+                    },
+                );
             }
             ChatItem::Notice(notice) => {
                 if let Some(count) = notice.sub_agents_stopped {
@@ -1510,7 +2040,75 @@ impl Tracker {
     fn tool(&self, id: &str) -> Option<&ChatTool> {
         self.turn_tools
             .get(id)
+            .map(|kept| &kept.tool)
             .or_else(|| self.sub_agent_tools.get(id))
+    }
+
+    /// Keep the Harness reader's result once the full output can be read from history.
+    /// The feed can project an earlier revision after noting a newer one in the same batch.
+    pub(crate) fn release_saved_output(&mut self, record: &ChatItem, shown: &[Item]) {
+        if let (ChatItem::Tool(tool), [Item::Steps { steps, .. }]) = (record, shown)
+            && matches!(
+                tool.state,
+                ChatToolState::Completed | ChatToolState::Failed | ChatToolState::Declined
+            )
+            && steps.iter().any(|step| step.full_output.is_some())
+            && let Some(kept) = self.turn_tools.get_mut(&tool.id)
+            && kept.tool.output.is_some()
+            && kept.tool == *tool
+        {
+            kept.steps = Some(steps.clone());
+            kept.tool.output = None;
+        }
+    }
+
+    /// Drops what a row never says: the output of Steps and background tasks, and the input of
+    /// a finished Step no request waits on. A workspace keeps one of these for every Chat.
+    pub(crate) fn release_for_row(&mut self) {
+        let asked: HashSet<&str> = self
+            .pending
+            .values()
+            .filter_map(|request| request.tool_id.as_deref())
+            .collect();
+        let turn = self.turn_tools.values_mut().map(|kept| &mut kept.tool);
+        for tool in turn.chain(self.sub_agent_tools.values_mut()) {
+            if tool.state != ChatToolState::Running {
+                tool.output = None;
+                if !asked.contains(tool.id.as_str()) {
+                    tool.input = String::new();
+                }
+            }
+        }
+        for task in &mut self.background_tasks {
+            task.output_preview = String::new();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_output_capacity(&self) -> (usize, usize) {
+        let full = self
+            .turn_tools
+            .values()
+            .filter_map(|kept| kept.tool.output.as_ref())
+            .map(String::capacity)
+            .sum();
+        let previews = self
+            .turn_tools
+            .values()
+            .filter_map(|kept| kept.steps.as_ref())
+            .flatten()
+            .filter_map(|step| step.output.as_ref())
+            .map(String::capacity)
+            .sum();
+        (full, previews)
+    }
+
+    fn tool_steps(&self, tool: &ChatTool, harness: &str, chat: &Chat) -> Vec<Step> {
+        self.turn_tools
+            .get(&tool.id)
+            .and_then(|kept| kept.steps.as_ref().filter(|_| kept.tool == *tool))
+            .cloned()
+            .unwrap_or_else(|| steps(tool, harness, chat, home_folder().as_deref()))
     }
 
     /// Tool calls to show again because an approval asked for them was decided since
@@ -1541,6 +2139,17 @@ fn approval_option(decision: ApprovalDecision) -> RequestOption {
     RequestOption {
         id: id.to_owned(),
         label: label.to_owned(),
+        description: None,
+        warning: None,
+    }
+}
+
+/// A question's choice: its words are its id.
+fn written_option(option: &QuestionOption) -> RequestOption {
+    RequestOption {
+        id: option.label.clone(),
+        label: option.label.clone(),
+        description: option.description.clone(),
         warning: None,
     }
 }
@@ -1725,30 +2334,39 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
                 .map(|option| RequestOption {
                     id: option.id.clone(),
                     label: option.label.clone(),
+                    description: None,
                     warning: option.warning.clone(),
                 })
                 .collect(),
             false,
         ),
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
-            [question] if !question.options.is_empty() => (
-                question
-                    .options
-                    .iter()
-                    .map(|option| RequestOption {
-                        id: option.clone(),
-                        label: option.clone(),
-                        warning: None,
-                    })
-                    .collect(),
-                false,
-            ),
-            // ponytail: several questions in one request are answered with one text,
-            // given as the answer to each. Give each question its own answer when the
-            // Chat screens can show more than one.
-            _ => (Vec::new(), true),
+            [question] if question.options.is_empty() => (Vec::new(), true),
+            // Both harnesses take written words where they offer choices.
+            [question] if !question.multi_select => {
+                (question.options.iter().map(written_option).collect(), true)
+            }
+            _ => (Vec::new(), false),
         },
         None => (Vec::new(), false),
+    };
+    let parts = match asked.map(|request| &request.kind) {
+        Some(InteractionKind::Question { questions }) => match questions.as_slice() {
+            [] => None,
+            [question] if question.options.is_empty() || !question.multi_select => None,
+            _ => Some(
+                questions
+                    .iter()
+                    .map(|question| RequestPart {
+                        id: question.id.clone(),
+                        prompt: question.prompt.clone(),
+                        options: question.options.iter().map(written_option).collect(),
+                        multi_select: question.multi_select,
+                    })
+                    .collect(),
+            ),
+        },
+        _ => None,
     };
     let response = interaction
         .response
@@ -1771,6 +2389,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             .filter(|reason| !reason.is_empty()),
         options,
         free_text,
+        parts,
         state,
         outcome,
         answer: response.filter(|_| !approval).map(str::to_owned),
@@ -1840,7 +2459,13 @@ fn page(url: &str) -> String {
     rest.trim_end_matches('/').to_owned()
 }
 
-fn word_tool_step(action: ToolStep, base: &Step, folder: &str, home: Option<&str>) -> Step {
+fn word_tool_step(
+    action: ToolStep,
+    base: &Step,
+    folder: &str,
+    home: Option<&str>,
+    raw_output: Option<&str>,
+) -> Step {
     let mut step = base.clone();
     step.omitted_files = action.omitted_files.map(|omitted| OmittedFilesView {
         count: match omitted {
@@ -1955,7 +2580,7 @@ fn word_tool_step(action: ToolStep, base: &Step, folder: &str, home: Option<&str
         step.ticketd = command
             .ticketd_calls
             .as_deref()
-            .and_then(chat_ticketd::sentences);
+            .and_then(|calls| chat_ticketd::sentences_with_output(calls, raw_output));
         step.command = Some(command.display);
         step.description = action.description;
         step.folder = command
@@ -2065,7 +2690,7 @@ fn steps_while(
         },
     )
     .into_iter()
-    .map(|action| word_tool_step(action, &base, folder, home))
+    .map(|action| word_tool_step(action, &base, folder, home, tool.output.as_deref()))
     .collect()
 }
 
@@ -2105,6 +2730,7 @@ pub fn item(
                     turn_id: None,
                     owner: None,
                     count: None,
+                    usage_limit: None,
                 },
             }
         }
@@ -2190,7 +2816,16 @@ pub fn item(
             }
         }
         ChatItem::Turn(turn) => {
-            let (reason, message) = match TurnEnding::of(turn)? {
+            let ending = TurnEnding::of(turn)?;
+            let usage_limit = matches!(
+                ending,
+                TurnEnding::Failed {
+                    kind: ProblemKind::QuotaExhausted,
+                    ..
+                }
+            )
+            .then_some(true);
+            let (reason, message) = match ending {
                 TurnEnding::Completed => return None,
                 // ticketd stopped it, whether or not the harness reported the turn.
                 TurnEnding::StoppedByTicketd(stop) => (stop.marker(), None),
@@ -2215,6 +2850,7 @@ pub fn item(
                 turn_id: Some(turn.id.clone()),
                 owner: None,
                 count: None,
+                usage_limit,
             }
         }
         // The call that started a sub-agent is told by the sub-agent's own row.
@@ -2284,7 +2920,8 @@ pub fn item(
         ChatItem::Tool(tool) => Item::Steps {
             id: tool.id.clone(),
             at: String::new(),
-            steps: steps(tool, harness, chat, home_folder().as_deref())
+            steps: tracker
+                .tool_steps(tool, harness, chat)
                 .into_iter()
                 .map(|step| Step {
                     decision: tracker.decided().get(&tool.id).cloned(),
@@ -2300,7 +2937,7 @@ pub fn item(
                 .tool_id
                 .as_deref()
                 .and_then(|id| tracker.tool(id))
-                .map(|tool| steps(tool, harness, chat, home_folder().as_deref()))
+                .map(|tool| tracker.tool_steps(tool, harness, chat))
                 .unwrap_or_default();
             // An accepted request can reach the view before the sub-agent record.
             let mut item = request(interaction, live, harness, &rows);
@@ -2321,6 +2958,7 @@ pub fn item(
             turn_id: None,
             owner: None,
             count: notice.sub_agents_stopped,
+            usage_limit: None,
         },
         ChatItem::Notice(notice) => Item::Marker {
             id: notice.id.clone(),
@@ -2335,6 +2973,7 @@ pub fn item(
             turn_id: None,
             owner: None,
             count: None,
+            usage_limit: None,
         },
     })
 }
@@ -2415,9 +3054,23 @@ fn turn_item(turn: &ChatTurn) -> Item {
             by: match origin.by {
                 ChatTurnStarter::Harness => "harness",
                 ChatTurnStarter::Ticketd => "ticketd",
+                ChatTurnStarter::TicketdContinue => "ticketd_continue",
             },
             sub_agent: origin.sub_agent.clone(),
         }),
+    }
+}
+
+/// Whether a row can read differently when earlier context becomes visible.
+pub(crate) fn depends_on_history(item: &ChatItem) -> bool {
+    match item {
+        ChatItem::Interaction(_) => true,
+        ChatItem::Tool(tool) => tool.name == AGENT_CHANGES_RECORD_NAME,
+        ChatItem::Session(_)
+        | ChatItem::Message(_)
+        | ChatItem::Turn(_)
+        | ChatItem::Notice(_)
+        | ChatItem::SubAgentRun(_) => false,
     }
 }
 
@@ -2473,6 +3126,15 @@ fn stopper_word(stopper: ChatSubAgentStopper) -> &'static str {
     }
 }
 
+fn failed_detail(state: ChatSubAgentState, detail: Option<&str>) -> Option<String> {
+    (state == ChatSubAgentState::Failed)
+        .then_some(detail)
+        .flatten()
+        .map(str::trim)
+        .filter(|detail| !detail.is_empty())
+        .map(str::to_owned)
+}
+
 /// What one run of a sub-agent gives the transcript: its row in the transcript of the agent
 /// that started it, the run as a turn of the sub-agent's own, and a note when it failed.
 fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) -> Vec<Item> {
@@ -2502,6 +3164,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             status: status_word(run.state),
             stopped_by: run.stopped_by.map(stopper_word),
             stop_reason: run.stop_reason.clone(),
+            detail: failed_detail(run.state, run.detail.as_deref()),
             started_at: run.started_at.clone(),
             ended_at: run.ended_at.clone(),
         });
@@ -2538,6 +3201,7 @@ fn sub_agent_run_items(run: &ChatSubAgentRun, chat: &Chat, tracker: &Tracker) ->
             turn_id: Some(this_run),
             owner: Some(native.to_owned()),
             count: None,
+            usage_limit: None,
         });
     }
     items
@@ -2666,12 +3330,16 @@ fn sub_agent_view(
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
+        detail: failed_detail(latest.state, latest.detail.as_deref()),
+        result: None,
         started_at: latest.started_at.clone(),
         ended_at: latest.ended_at.clone(),
         runs: record.runs.len(),
         current_step: None,
-        steps_count: 0,
-        files_changed: 0,
+        steps_count: Some(0),
+        files_changed: Some(0),
+        folder: None,
+        files: Vec::new(),
         usage: capabilities
             .usage
             .then(|| serde_json::from_str::<serde_json::Value>(&record.payload).ok())
@@ -2685,6 +3353,7 @@ fn sub_agent_view(
                 "main_agent"
             },
         }),
+        background: record.background,
         capabilities,
         linked_tickets: linked_tickets.to_vec(),
     })
@@ -2824,7 +3493,12 @@ fn found_problem(
             ..Problem::default()
         });
     }
-    if let Some((message_id, refused)) = &tracker.uncertain {
+    if let Some(Uncertain {
+        id: message_id,
+        refused,
+        ..
+    }) = tracker.offered()
+    {
         return Some(Problem {
             kind: ChatProblemKind::UncertainDelivery,
             message: refused.as_ref().map(|reason| {
@@ -3083,10 +3757,19 @@ pub fn chat_state(
             .is_some_and(|problem| !problem.past && problem.kind.removes_composer());
     ChatState {
         id: chat.id.clone(),
+        codex_account: chat.codex_account.as_ref().map(|account| CodexAccountView {
+            id: account.id,
+            name: around
+                .local_codex_name
+                .clone()
+                .unwrap_or_else(|| account.name.clone()),
+            can_restore: account.recovery.is_some(),
+        }),
         title: display_title(chat, around),
         harness: HarnessRef {
             id: chat.harness.clone(),
             name: name.to_owned(),
+            mark_id: descriptor(&chat.harness).map(|descriptor| descriptor.mark_id),
             permissions: Some(permissions(name, chat.effective_settings.as_deref())),
         },
         folder: Folder {
@@ -3118,6 +3801,9 @@ pub fn chat_state(
                 .is_some_and(|descriptor| descriptor.sub_agents.resume),
         }),
         problem,
+        continue_at: chat.continue_at.clone(),
+        continued_from: around.continued_from.clone(),
+        editable_message_ids: around.editable_message_ids.clone(),
         storage_problem,
         doing: chat
             .active_turn
@@ -3292,7 +3978,7 @@ fn asking(chat: &Chat, live: &ChatLive, tracker: &Tracker, harness: &str) -> Vec
                 .tool_id
                 .as_deref()
                 .and_then(|id| tracker.tool(id))
-                .map(|tool| steps(tool, harness, chat, home_folder().as_deref()))
+                .map(|tool| tracker.tool_steps(tool, harness, chat))
                 .unwrap_or_default();
             let Item::Request { title, subject, .. } = self::request(request, live, harness, &rows)
             else {
@@ -3330,7 +4016,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         harness,
         live,
         last_turn: tracker.last_turn.as_ref(),
-        uncertain: tracker.uncertain_text.as_deref(),
+        uncertain: tracker.offered().map(|waiting| waiting.text.as_str()),
         problem: problem.as_ref().map(|problem| (problem.kind, problem.past)),
         failure: problem
             .as_ref()
@@ -3355,6 +4041,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         tracker
             .turn_tools
             .values()
+            .map(|kept| &kept.tool)
             .filter(|tool| {
                 tool.state == ChatToolState::Running
                     && tool.turn_id.as_deref() == Some(turn.id.as_str())
@@ -3401,6 +4088,10 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         activity,
         needs_you: status.rank.needs_you(),
         problem_past: problem.as_ref().is_some_and(|problem| problem.past),
+        limit_resets_at: problem
+            .as_ref()
+            .filter(|problem| problem.kind == ChatProblemKind::UsageLimit)
+            .and_then(|problem| problem.resets_at),
         problem: problem.map(|problem| problem.kind),
         interruption,
         first_change,
@@ -3442,6 +4133,7 @@ pub fn sub_agent_summary<'a>(
     row.legacy_ticket_request = None;
     row.interruption = None;
     row.problem = None;
+    row.limit_resets_at = None;
     row.problem_past = false;
     row.status.unseen = false;
     row.status.detail = None;
@@ -3519,14 +4211,16 @@ mod tests {
     use super::{
         BackgroundTaskState, BackgroundTaskStopper, Chat, ChatBackgroundTask, ChatInteraction,
         ChatInteractionKind, ChatInteractionState, ChatLive, ChatProblem, ChatProblemKind,
-        ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, Queued, Step, Surroundings,
-        Tracker, background_task_stoppable, background_task_views, chat_state, items, opening,
-        request, steps,
+        ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, OlderSteps, Queued, Step,
+        Surroundings, Tracker, background_task_stoppable, background_task_views, chat_state, items,
+        opening, request, steps,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
     use ticketd_chat_host::attention;
-    use ticketd_chat_host::{ApprovalDecision, STOPPED_BY_TICKETD, StopReason, TurnEnding};
+    use ticketd_chat_host::{
+        ApprovalDecision, ProblemKind, STOPPED_BY_TICKETD, StopReason, TurnEnding,
+    };
     use ticketd_core::{BackgroundTaskKind, ChatSessionOrigin};
     use ticketd_core::{ChatItem, ChatOwner, ChatTurnStarter};
 
@@ -3550,7 +4244,12 @@ mod tests {
     #[test]
     fn storage_failure_remains_visible_beside_uncertain_delivery() {
         let tracker = Tracker {
-            uncertain: Some(("input".into(), None)),
+            uncertain: vec![super::Uncertain {
+                id: "input".into(),
+                position: 1,
+                refused: None,
+                text: String::new(),
+            }],
             ..Tracker::default()
         };
         let live = ChatLive {
@@ -3581,6 +4280,7 @@ mod tests {
             archived: false,
             trashed: false,
             queue_paused: false,
+            codex_account: None,
             effective_settings: None,
             native_session_id: None,
             links: Vec::new(),
@@ -3596,6 +4296,7 @@ mod tests {
                 started_at: String::new(),
                 ended_at: None,
                 origin: None,
+                branch_point_id: None,
             }),
             seen_through: 0,
             read_through: None,
@@ -3603,6 +4304,9 @@ mod tests {
             muted: false,
             pinned: false,
             restart_notice: Vec::new(),
+            continue_at: None,
+            continued_from_chat_id: None,
+            continued_from_message_id: None,
             created_at: String::new(),
         }
     }
@@ -3912,6 +4616,121 @@ mod tests {
                 .is_none(),
             "an older record still parses without it"
         );
+    }
+
+    #[test]
+    fn terminal_read_and_list_steps_render_across_claude_codex_and_antigravity() {
+        let bin = "/Users/me/ticketd/target/debug/ticketd";
+        let list_cmd = format!("{bin} terminal list");
+        let read_cmd = format!("{bin} terminal read term-9 --offset 0 --limit 200");
+        let list_output = r#"[{"id":"term-9","title":"npm run dev","shell_name":"zsh","folder":"/work/limiter","status":{"kind":"running"},"owner":{"kind":"chat","id":"c1"}}]"#;
+        let read_output = r#"{"terminal_id":"term-9","title":"npm run dev","owner":{"kind":"chat","id":"c1"},"status":{"kind":"running"},"lines":["VITE v8 ready on :5173"],"offset":0,"next_offset":1,"total_lines":1,"truncated":false,"has_more":false}"#;
+
+        let harness_cases: [(&str, &str, String, String); 3] = [
+            (
+                "claude-code",
+                "Bash",
+                json!({ "command": list_cmd }).to_string(),
+                json!({ "command": read_cmd }).to_string(),
+            ),
+            (
+                "codex",
+                "commandExecution",
+                json!({ "type": "commandExecution", "command": list_cmd, "cwd": "/work/limiter", "exitCode": 0 }).to_string(),
+                json!({ "type": "commandExecution", "command": read_cmd, "cwd": "/work/limiter", "exitCode": 0 }).to_string(),
+            ),
+            (
+                "antigravity",
+                "run_command",
+                json!({
+                    "toolCallId": "call-list",
+                    "title": "Run command",
+                    "kind": "execute",
+                    "status": "completed",
+                    "rawInput": { "CommandLine": list_cmd, "Cwd": "/work/limiter" },
+                    "rawOutput": { "exit_code": 0 }
+                })
+                .to_string(),
+                json!({
+                    "toolCallId": "call-read",
+                    "title": "Run command",
+                    "kind": "execute",
+                    "status": "completed",
+                    "rawInput": { "CommandLine": read_cmd, "Cwd": "/work/limiter" },
+                    "rawOutput": { "exit_code": 0 }
+                })
+                .to_string(),
+            ),
+        ];
+
+        for (harness, tool_name, list_input, read_input) in harness_cases {
+            let mut chat_record = chat(None);
+            chat_record.harness = harness.to_owned();
+
+            let list_steps = steps(
+                &tool(
+                    tool_name,
+                    &list_input,
+                    ChatToolState::Completed,
+                    Some(list_output),
+                ),
+                harness,
+                &chat_record,
+                None,
+            );
+            assert_eq!(list_steps.len(), 1, "{harness} list");
+            let list_step = &list_steps[0];
+            assert_eq!(list_step.kind, "run");
+            assert_eq!(list_step.target, "ticketd terminal list");
+            assert_eq!(list_step.command.as_deref(), Some(list_cmd.as_str()));
+            assert_eq!(list_step.output.as_deref(), Some(list_output));
+            let list_calls = list_step.ticketd.as_ref().expect("list ticketd sentence");
+            assert_eq!(list_calls[0].verb, "list");
+            assert_eq!(list_calls[0].words[0].text, "terminals");
+
+            let read_steps = steps(
+                &tool(
+                    tool_name,
+                    &read_input,
+                    ChatToolState::Completed,
+                    Some(read_output),
+                ),
+                harness,
+                &chat_record,
+                None,
+            );
+            assert_eq!(read_steps.len(), 1, "{harness} read");
+            let read_step = &read_steps[0];
+            assert_eq!(read_step.kind, "run");
+            assert_eq!(
+                read_step.target,
+                "ticketd terminal read term-9 --offset 0 --limit 200"
+            );
+            assert_eq!(read_step.command.as_deref(), Some(read_cmd.as_str()));
+            assert!(
+                read_step
+                    .output
+                    .as_deref()
+                    .is_some_and(|out| out.contains("VITE v8 ready on :5173")),
+                "{harness}: expandable Step must carry the output read"
+            );
+            let read_calls = read_step.ticketd.as_ref().expect("read ticketd sentence");
+            assert_eq!(read_calls[0].verb, "read");
+            assert_eq!(read_calls[0].words[0].text, "the terminal");
+            assert_eq!(read_calls[0].words[1].text, "npm run dev");
+            assert!(read_calls[0].words[1].code);
+
+            // While running with no output yet, the Step falls back to the terminal ID.
+            let running_steps = steps(
+                &tool(tool_name, &read_input, ChatToolState::Running, None),
+                harness,
+                &chat_record,
+                None,
+            );
+            let running_calls = running_steps[0].ticketd.as_ref().expect("running sentence");
+            assert_eq!(running_calls[0].verb, "read");
+            assert_eq!(running_calls[0].words[1].text, "term-9");
+        }
     }
 
     #[test]
@@ -4588,6 +5407,7 @@ mod tests {
                 started_at: "2026-11-10T10:00:00Z".to_owned(),
                 ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
                 origin: None,
+                branch_point_id: None,
             })
         };
         let outcome = |record: &ChatItem| match items(
@@ -4680,6 +5500,7 @@ mod tests {
                 started_at: "2026-11-10T10:00:00Z".to_owned(),
                 ended_at: Some("2026-11-10T10:00:40Z".to_owned()),
                 origin: None,
+                branch_point_id: None,
             })
         };
         for (reason, expected) in [
@@ -4692,6 +5513,33 @@ mod tests {
             assert_eq!(marker(&record), expected);
             assert_eq!(outcome(&record), ("quit", 1));
         }
+
+        // The stored failure kind, not the wording, says a turn ran into a usage limit.
+        let mut limited = ended(&TurnEnding::Failed {
+            kind: ProblemKind::QuotaExhausted,
+            message: Some("Try again later.".to_owned()),
+            resets_at: None,
+        });
+        if let ChatItem::Turn(turn) = &mut limited {
+            turn.problem = Some("quota_exhausted".to_owned());
+        }
+        assert!(matches!(
+            items(
+                &limited,
+                &chat(None),
+                &ChatLive::idle(),
+                None,
+                &Tracker::default()
+            )
+            .as_slice(),
+            [
+                _,
+                Item::Marker {
+                    usage_limit: Some(true),
+                    ..
+                }
+            ]
+        ));
     }
 
     /// The marker names are a closed set shared with the frontend, which keeps its own
@@ -5290,6 +6138,7 @@ mod tests {
             started_at: "2026-11-24T22:00:00Z".to_owned(),
             ended_at: None,
             origin: None,
+            branch_point_id: None,
         };
         let message = ChatMessage {
             id: "m".to_owned(),
@@ -5356,6 +6205,7 @@ mod tests {
             started_at: String::new(),
             ended_at: None,
             origin: None,
+            branch_point_id: None,
         };
         let mut tracker = Tracker::default();
         assert_eq!(tracker.files_changed(), None);
@@ -5451,6 +6301,7 @@ mod tests {
                 by: ChatTurnStarter::Harness,
                 sub_agent: sub_agent.map(str::to_owned),
             }),
+            branch_point_id: None,
         })
     }
 
@@ -5628,6 +6479,56 @@ mod tests {
         assert!(!background_task_stoppable(&running, "antigravity"));
         assert!(!background_task_stoppable(&ended, "claude-code"));
         assert!(!background_task_stoppable(&running, "unknown"));
+    }
+
+    #[test]
+    fn a_restored_codex_chat_displays_the_local_name_and_keeps_its_verifier_private() {
+        let mut chat = chat(None);
+        let id = uuid::Uuid::new_v4();
+        chat.codex_account = Some(ticketd_core::CodexAccount {
+            id,
+            name: "Work".into(),
+            recovery: Some("private".into()),
+        });
+        let around = Surroundings {
+            local_codex_name: Some("Work (restored)".into()),
+            ..Surroundings::default()
+        };
+        let state = chat_state(&chat, &ChatLive::idle(), &Tracker::default(), &around);
+        assert_eq!(
+            serde_json::to_value(state.codex_account).unwrap(),
+            json!({
+                "id": id, "name": "Work (restored)", "can_restore": true
+            })
+        );
+    }
+
+    #[test]
+    fn a_chat_state_carries_the_harnesses_mark_id_for_known_harnesses() {
+        for (harness_id, expected_mark) in [
+            ("codex", Some("codex")),
+            ("claude-code", Some("claude-code")),
+            ("antigravity", Some("antigravity")),
+            ("unknown-harness", None),
+        ] {
+            let mut chat = claude_chat(None);
+            chat.harness = harness_id.to_owned();
+            let state = chat_state(
+                &chat,
+                &ChatLive::idle(),
+                &Tracker::default(),
+                &Surroundings::default(),
+            );
+            assert_eq!(state.harness.mark_id, expected_mark);
+            let encoded = serde_json::to_value(&state.harness).unwrap();
+            match expected_mark {
+                Some(mark) => assert_eq!(
+                    encoded.get("mark_id").and_then(|value| value.as_str()),
+                    Some(mark)
+                ),
+                None => assert!(encoded.get("mark_id").is_none()),
+            }
+        }
     }
 
     #[test]
@@ -5922,7 +6823,119 @@ mod tests {
         let stop = view_of(&ChatItem::SubAgentRun(stopped), &tracker, &chat);
         assert_eq!(stop[0]["stopped_by"], "ticketd");
         assert_eq!(stop[0]["stop_reason"], "turned_off");
+        assert!(stop[0].get("detail").is_none());
         assert_eq!(stop.len(), 2);
+    }
+
+    #[test]
+    fn sub_agent_views_expose_failure_detail_and_last_complete_answer() {
+        use ticketd_core::{ChatMessage, ChatRole};
+        let chat = claude_chat(Some("turn"));
+        let msg = |id: &str, position: i64, owner: ChatOwner, complete: bool, text: &str| {
+            ChatItem::Message(ChatMessage {
+                id: id.to_owned(),
+                position,
+                role: ChatRole::Assistant,
+                text: text.to_owned(),
+                attachments: Vec::new(),
+                complete,
+                turn_id: Some("turn".to_owned()),
+                native_sub_agent_run_id: None,
+                owner,
+                queued: false,
+                editing: false,
+                requires_link_context: false,
+                note: None,
+                attempts: Vec::new(),
+                created_at: "2026-11-27T10:01:00.000Z".to_owned(),
+            })
+        };
+        let sub_owner = |native: &str| ChatOwner::SubAgent {
+            native_id: native.to_owned(),
+        };
+
+        let mut failed_old = sub_agent_run("a", 1, 10, ChatSubAgentState::Failed);
+        failed_old.detail = Some("  Hit the output limit.  ".to_owned());
+        let resumed_done = sub_agent_run("a", 2, 30, ChatSubAgentState::Completed);
+        let done_no_msg = sub_agent_run("b", 1, 40, ChatSubAgentState::Completed);
+        let mut failed_empty = sub_agent_run("c", 1, 50, ChatSubAgentState::Failed);
+        failed_empty.detail = Some("   ".to_owned());
+        let mut stopped = sub_agent_run("d", 1, 60, ChatSubAgentState::Stopped);
+        stopped.detail = Some("ignored".to_owned());
+
+        let records = [
+            sub_agent_record(
+                "a",
+                None,
+                json!({"description": "Find bypasses"}),
+                vec![failed_old.clone(), resumed_done],
+            ),
+            sub_agent_record(
+                "b",
+                None,
+                json!({"description": "Old run"}),
+                vec![done_no_msg],
+            ),
+            sub_agent_record(
+                "c",
+                None,
+                json!({"description": "Blank fail"}),
+                vec![failed_empty],
+            ),
+            sub_agent_record("d", None, json!({"description": "Stopped"}), vec![stopped]),
+        ];
+        let items = [
+            msg("m1", 15, sub_owner("a"), true, "Old run answer."),
+            msg("m2", 31, sub_owner("a"), true, "First complete answer."),
+            msg(
+                "m3",
+                32,
+                sub_owner("a"),
+                true,
+                "Found one bypass. More details follow.",
+            ),
+            msg("m4", 33, sub_owner("a"), false, "Partial streaming draft."),
+            msg("m5", 34, sub_owner("a"), true, "   "),
+            msg("m6", 35, ChatOwner::Main, true, "Main agent reply."),
+            // Completed run `b` only has an earlier message before its run started (position 40).
+            msg("m7", 20, sub_owner("b"), true, "Stale earlier answer."),
+            msg("m8", 55, sub_owner("c"), true, "Answer on a failed run."),
+        ];
+        let tracker = Tracker::from_snapshot(&items, &records);
+        let views = tracker.sub_agent_views(&chat, &ChatLive::idle());
+
+        let view_a = views.iter().find(|v| v.id == "a").expect("sub-agent a");
+        assert_eq!(view_a.detail, None, "latest run of a completed");
+        assert_eq!(
+            view_a.result.as_deref(),
+            Some("Found one bypass. More details follow.")
+        );
+
+        let old_row = view_of(&ChatItem::SubAgentRun(failed_old), &tracker, &chat);
+        assert_eq!(old_row[0]["detail"], "Hit the output limit.");
+
+        let view_b = views.iter().find(|v| v.id == "b").expect("sub-agent b");
+        assert_eq!(view_b.result, None);
+
+        let view_c = views.iter().find(|v| v.id == "c").expect("sub-agent c");
+        assert_eq!(view_c.detail, None);
+        assert_eq!(view_c.result, None);
+
+        let view_d = views.iter().find(|v| v.id == "d").expect("sub-agent d");
+        assert_eq!(view_d.detail, None);
+        assert_eq!(view_d.result, None);
+
+        // `include_earlier` keeps the latest complete answer across history prepends.
+        let mut expanded = tracker.clone();
+        expanded.include_earlier(&items, Some(10));
+        let expanded_views = expanded.sub_agent_views(&chat, &ChatLive::idle());
+        assert_eq!(
+            expanded_views
+                .iter()
+                .find(|v| v.id == "a")
+                .and_then(|v| v.result.as_deref()),
+            Some("Found one bypass. More details follow.")
+        );
     }
 
     /// Stop one is offered where the harness declares it and only for a sub-agent that
@@ -6221,6 +7234,47 @@ mod tests {
         }
     }
 
+    fn unconfirmed(
+        id: &str,
+        position: i64,
+        decision: Option<ticketd_core::ChatDeliveryDecision>,
+    ) -> ChatItem {
+        let attempt = ticketd_core::ChatSubmissionAttempt {
+            id: format!("attempt-{id}"),
+            intent: ticketd_core::ChatSubmissionIntent::Steer,
+            delivery: ticketd_core::ChatDelivery::Uncertain,
+            turn_id: None,
+            detail: None,
+            decision,
+            recorded_at: "2026-11-27T10:00:30.000Z".to_owned(),
+        };
+        ChatItem::Message(ticketd_core::ChatMessage {
+            role: ticketd_core::ChatRole::User,
+            owner: ChatOwner::Main,
+            turn_id: None,
+            attempts: vec![attempt],
+            ..said_by("a", id, position, id)
+        })
+    }
+
+    #[test]
+    fn setting_one_message_aside_leaves_the_other_decision_offered() {
+        use ticketd_core::ChatDeliveryDecision::Discarded;
+        let (one, two) = (unconfirmed("one", 1, None), unconfirmed("two", 2, None));
+        let mut live = Tracker::from_items(&[one.clone(), two.clone()]);
+        assert_eq!(live.offered().map(|w| w.id.as_str()), Some("two"));
+        // The live change names only the settled message.
+        live.note(&unconfirmed("two", 2, Some(Discarded)));
+        assert_eq!(live.offered().map(|w| w.id.as_str()), Some("one"));
+        let fresh = Tracker::from_items(&[one.clone(), unconfirmed("two", 2, Some(Discarded))]);
+        assert_eq!(live.uncertain, fresh.uncertain);
+        // Replaying the old change cannot revive it, and settling the other clears the prompt.
+        live.note(&unconfirmed("two", 2, Some(Discarded)));
+        assert_eq!(live.offered().map(|w| w.id.as_str()), Some("one"));
+        live.note(&unconfirmed("one", 1, Some(Discarded)));
+        assert!(live.offered().is_none());
+    }
+
     #[test]
     fn direct_input_projects_to_its_own_run_even_when_the_message_was_saved_before_it() {
         let mut chat = claude_chat(Some("turn"));
@@ -6247,7 +7301,7 @@ mod tests {
         assert_eq!(view_of(&item, &tracker, &chat)[0]["kind"], "user");
         assert_eq!(view_of(&item, &tracker, &chat)[0]["owner"], "a");
         assert_eq!(view_of(&item, &tracker, &chat)[0]["turn_id"], "a:run-2");
-        assert_eq!(tracker.uncertain, None);
+        assert!(tracker.uncertain.is_empty());
         assert!(
             !tracker.sub_agent_views(&chat, &ChatLive::idle())[0]
                 .capabilities
@@ -6476,19 +7530,395 @@ mod tests {
             ],
             &[record],
         );
-        tracker.older_sub_agent_tools = vec![first];
         let live = ChatLive {
             sub_agents: 1,
             ..ChatLive::idle()
         };
+        // A Step before the history is still being read: no count is better than a short one.
+        tracker.steps_unread_before = Some(12);
+        let waiting = &tracker.sub_agent_views(&chat, &live)[0];
+        assert_eq!((waiting.steps_count, waiting.files_changed), (None, None));
+        tracker.include_older_steps(OlderSteps::read(vec![first], &chat), Some(12));
         let agent = &tracker.sub_agent_views(&chat, &live)[0];
         assert_eq!(agent.current_step.as_deref(), Some("Reading src/limit.rs"));
-        assert_eq!(agent.steps_count, 4);
-        assert_eq!(agent.files_changed, 1);
+        assert_eq!(agent.steps_count, Some(4));
+        assert_eq!(agent.files_changed, Some(1));
         assert_eq!(
             serde_json::to_value(agent.usage.as_ref()).unwrap(),
             json!({"total_tokens": 731})
         );
+    }
+
+    /// Steps are read once and kept, so the count must follow a Step that ends and a Chat
+    /// whose folder moves, as reading every Step again would.
+    #[test]
+    fn steps_read_once_count_as_steps_read_again_when_one_ends_or_the_folder_moves() {
+        let mut chat = claude_chat(None);
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({}),
+            vec![sub_agent_run("a", 1, 10, ChatSubAgentState::Running)],
+        );
+        let edit = |id: &str, position, path: &str| {
+            report_by(
+                "a",
+                id,
+                position,
+                "Edit",
+                &json!({ "file_path": path }).to_string(),
+            )
+        };
+        let running = ChatTool {
+            state: ChatToolState::Running,
+            ..edit("e3", 13, "other.txt")
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(edit("e2", 12, "note.txt")),
+                ChatItem::Tool(running),
+            ],
+            &[record],
+        );
+        tracker.tally_steps(&chat);
+        let older = OlderSteps::read(vec![edit("e1", 11, "/work/limiter/note.txt")], &chat);
+        tracker.include_older_steps(older, Some(12));
+        let counts = |tracker: &Tracker, chat: &Chat| {
+            let live = ChatLive::idle();
+            let read_again = {
+                let agent = &tracker.sub_agent_views(chat, &live)[0];
+                (agent.steps_count, agent.files_changed)
+            };
+            let mut unread = tracker.clone();
+            unread.step_tallies.clear();
+            let agent = &unread.sub_agent_views(chat, &live)[0];
+            assert_eq!(read_again, (agent.steps_count, agent.files_changed));
+            read_again
+        };
+        tracker.tally_steps(&chat);
+        assert_eq!(
+            tracker.step_tallies.len(),
+            2,
+            "the running Step is not kept"
+        );
+        assert_eq!(counts(&tracker, &chat), (Some(3), Some(1)));
+
+        tracker.note(&ChatItem::Tool(edit("e3", 13, "other.txt")));
+        tracker.tally_steps(&chat);
+        assert_eq!(counts(&tracker, &chat), (Some(3), Some(2)));
+
+        // The absolute path no longer names a file of the Chat's folder.
+        chat.execution_folder = "/work/moved".to_owned();
+        tracker.tally_steps(&chat);
+        assert_eq!(counts(&tracker, &chat), (Some(3), Some(3)));
+    }
+
+    /// A workspace keeps one of these for every Chat, so it holds no text a row never says.
+    #[test]
+    fn a_tracker_kept_for_a_row_holds_only_the_step_a_request_waits_on() {
+        let finished = |id: &str, position| ChatTool {
+            output: Some("a long log".to_owned()),
+            ..report_by("a", id, position, "Bash", r#"{"command":"cargo test"}"#)
+        };
+        let waiting = ChatInteraction {
+            tool_id: Some("asked".to_owned()),
+            ..pending_approval("codex").2
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(finished("plain", 11)),
+                ChatItem::Tool(finished("asked", 12)),
+                ChatItem::Interaction(waiting),
+            ],
+            &[],
+        );
+        tracker.release_for_row();
+        let held = |id: &str| {
+            let tool = tracker.tool(id).unwrap();
+            (tool.input.is_empty(), tool.output.is_none())
+        };
+        assert_eq!(held("plain"), (true, true));
+        assert_eq!(held("asked"), (false, true));
+    }
+
+    #[test]
+    fn repeated_sub_agent_views_read_only_the_step_that_changed() {
+        let chat = claude_chat(None);
+        let record = sub_agent_record(
+            "a",
+            None,
+            json!({}),
+            vec![sub_agent_run("a", 1, 10, ChatSubAgentState::Running)],
+        );
+        let edit = |id: &str, position, path: &str| {
+            report_by(
+                "a",
+                id,
+                position,
+                "Edit",
+                &json!({ "file_path": path }).to_string(),
+            )
+        };
+        let running = ChatTool {
+            state: ChatToolState::Running,
+            ..edit("e4", 14, "d.txt")
+        };
+        let mut tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(edit("e1", 11, "a.txt")),
+                ChatItem::Tool(edit("e2", 12, "b.txt")),
+                ChatItem::Tool(edit("e3", 13, "c.txt")),
+                ChatItem::Tool(running),
+            ],
+            &[record],
+        );
+        let live = ChatLive::idle();
+        let _ = super::take_step_tally_reads();
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            4,
+            "initial pass reads the 3 finished Steps and 1 running Step"
+        );
+
+        // A second read with no finished Step changed must not re-read the 3 finished Steps.
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            1,
+            "only the single running Step should be read again"
+        );
+
+        // Finishing the 1 running Step reads only that Step, not all 4.
+        tracker.note(&ChatItem::Tool(edit("e4", 14, "d.txt")));
+        let _ = super::take_step_tally_reads();
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            1,
+            "only the newly finished Step should be read"
+        );
+
+        // Once all Steps are finished and tallied, repeated views read zero Steps.
+        tracker.tally_steps(&chat);
+        let _ = tracker.sub_agent_views(&chat, &live);
+        assert_eq!(
+            super::take_step_tally_reads(),
+            0,
+            "no finished Step should be read again"
+        );
+    }
+
+    #[test]
+    fn a_sub_agent_exposes_its_own_files_and_differing_folder() {
+        let codex = chat(None);
+        let record = sub_agent_record(
+            "cx",
+            None,
+            json!({"usage": {"total_tokens": 120}}),
+            vec![sub_agent_run("cx", 1, 10, ChatSubAgentState::Completed)],
+        );
+        let file_change = report_by(
+            "cx",
+            "fc1",
+            11,
+            "Edit src/a.rs, src/b.rs",
+            &json!({
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                    {
+                        "path": "/work/limiter/src/a.rs",
+                        "kind": {"type": "update"},
+                        "diff": "@@ -1 +1,2 @@\n-old\n+new\n+more\n"
+                    },
+                    {
+                        "path": "src/b.rs",
+                        "kind": {"type": "add"},
+                        "diff": "hello\n"
+                    }
+                ]
+            })
+            .to_string(),
+        );
+        let multi_edit = report_by(
+            "cx",
+            "fc2",
+            12,
+            "Edit src/c.rs, src/d.rs",
+            &json!({
+                "type": "fileChange",
+                "status": "completed",
+                "changes": [
+                    {"path": "src/c.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+                    {"path": "src/d.rs", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-c\n+d\n"}
+                ]
+            })
+            .to_string(),
+        );
+        let legacy_edit = report_by("cx", "fc3", 13, "Edit src/e.rs, src/f.rs", "{}");
+        let same_cwd = report_by(
+            "cx",
+            "cmd1",
+            14,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/limiter/"
+            })
+            .to_string(),
+        );
+        let pending_file = report_by(
+            "cx",
+            "fr1",
+            15,
+            ticketd_chat_host::records::FILES_RECORD_NAME,
+            r#"{"files":[{"path":"src/a.rs","kind":"modified","added_lines":10,"removed_lines":3,"confirmed":true},{"path":"pending.txt","kind":"modified","confirmed":false}]}"#,
+        );
+        let live = ChatLive::idle();
+
+        let same_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(pending_file.clone()),
+                ChatItem::Tool(legacy_edit.clone()),
+                ChatItem::Tool(multi_edit.clone()),
+                ChatItem::Tool(file_change.clone()),
+                ChatItem::Tool(same_cwd),
+            ],
+            std::slice::from_ref(&record),
+        );
+        let agent = &same_tracker.sub_agent_views(&codex, &live)[0];
+        assert_eq!(agent.folder, None);
+        assert_eq!(agent.files_changed, Some(6));
+        let paths: Vec<_> = agent
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.path.as_str(),
+                    f.open_path.as_str(),
+                    f.kind.as_str(),
+                    f.added_lines,
+                    f.removed_lines,
+                    f.confirmed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                (
+                    "src/a.rs",
+                    "/work/limiter/src/a.rs",
+                    "modified",
+                    Some(10),
+                    Some(3),
+                    true,
+                ),
+                (
+                    "src/b.rs",
+                    "/work/limiter/src/b.rs",
+                    "added",
+                    Some(1),
+                    Some(0),
+                    true,
+                ),
+                (
+                    "src/c.rs",
+                    "/work/limiter/src/c.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/d.rs",
+                    "/work/limiter/src/d.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/e.rs",
+                    "/work/limiter/src/e.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "src/f.rs",
+                    "/work/limiter/src/f.rs",
+                    "modified",
+                    None,
+                    None,
+                    true,
+                ),
+                (
+                    "pending.txt",
+                    "/work/limiter/pending.txt",
+                    "modified",
+                    None,
+                    None,
+                    false,
+                ),
+            ]
+        );
+
+        let other_cwd = report_by(
+            "cx",
+            "cmd2",
+            16,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/wt-sub"
+            })
+            .to_string(),
+        );
+        let edit_no_cwd = report_by("cx", "fc4", 17, "Edit src/e.rs", "{}");
+        let diff_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(file_change),
+                ChatItem::Tool(other_cwd.clone()),
+                ChatItem::Tool(edit_no_cwd.clone()),
+            ],
+            std::slice::from_ref(&record),
+        );
+        assert_eq!(
+            diff_tracker.sub_agent_views(&codex, &live)[0]
+                .folder
+                .as_deref(),
+            Some("/work/wt-sub")
+        );
+
+        let back_cwd = report_by(
+            "cx",
+            "cmd3",
+            18,
+            "cargo test",
+            &json!({
+                "type": "commandExecution",
+                "command": "cargo test",
+                "cwd": "/work/limiter"
+            })
+            .to_string(),
+        );
+        let back_tracker = Tracker::from_snapshot(
+            &[
+                ChatItem::Tool(other_cwd),
+                ChatItem::Tool(edit_no_cwd),
+                ChatItem::Tool(back_cwd),
+            ],
+            &[record],
+        );
+        assert_eq!(back_tracker.sub_agent_views(&codex, &live)[0].folder, None);
     }
 
     #[test]
@@ -6883,6 +8313,13 @@ mod tests {
             // While the turn that started them still runs, it is the turn that works.
             let no_turn = (running > 0 && name != "in_turn").then_some(false);
             assert_eq!(state.turn_running, no_turn, "{name}");
+            // SubAgentView exposes background so the UI keeps "Working for…" while background sub-agents run in-turn.
+            let backgrounds: Vec<bool> = state
+                .sub_agents
+                .iter()
+                .map(|agent| agent.background)
+                .collect();
+            assert_eq!(backgrounds, vec![true, true, true], "{name}");
         }
     }
 

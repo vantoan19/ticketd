@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Upload } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert, FailureDetails } from "@/components/ui/failure-alert";
@@ -737,7 +737,7 @@ export function AttachmentPicker({
                 enqueue(Array.from(event.dataTransfer.files));
               }}
             >
-              <Upload aria-hidden="true" />
+              <DesktopIcon name="Upload" />
               <p>
                 {over
                   ? "Drop to upload"
@@ -914,10 +914,9 @@ function UploadRow({
   const failure = row.state === "failed" ? row.failure : undefined;
   return (
     <li aria-label={row.name} className="attachment-upload-row">
-      <FileIcon
-        family={fileType(row.name).family}
-        className="attachment-upload-glyph"
-      />
+      <span className="attachment-upload-glyph">
+        <FileIcon family={fileType(row.name).family} />
+      </span>
       <div className="attachment-upload-text">
         <span className="attachment-upload-name">{row.name}</span>
         {failure ? (

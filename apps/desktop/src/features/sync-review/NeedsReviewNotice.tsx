@@ -1,5 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useState } from "react";
-import { GitCompare } from "lucide-react";
+import { GitCompare } from "@/lib/icons";
 import {
   Alert,
   AlertActions,

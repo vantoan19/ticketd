@@ -48,6 +48,7 @@ import {
   renderBulk,
   setupAppTestLifecycle,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -55,7 +56,7 @@ setupAppTestLifecycle();
 test("command palette opens with navigation and returns focus on Escape", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const opener = await screen.findByRole("button", { name: "Files" });
+  const opener = await screen.findByRole("button", { name: "Artifacts" });
   opener.focus();
   fireEvent.keyDown(opener, { key: "k", ctrlKey: true });
   const input = await screen.findByRole(
@@ -130,11 +131,8 @@ test("the command palette finds Files by name and by its former name", async () 
   fireEvent.change(input, { target: { value: "attachments" } });
   fireEvent.click(screen.getByRole("option", { name: "Files" }));
   expect(await screen.findByRole("region", { name: "Files" })).toBeTruthy();
-  expect(
-    within(context)
-      .getByRole("button", { name: "Files" })
-      .getAttribute("aria-current"),
-  ).toBe("page");
+  // Files is reached from here and from its owners, not from a sidebar row.
+  expect(within(context).queryByRole("button", { name: "Files" })).toBeNull();
 });
 
 test.each([
@@ -145,7 +143,7 @@ test.each([
 ])("G then %s navigates to %s", async (key, label) => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   fireEvent.keyDown(document.body, { key: "g" });
   fireEvent.keyDown(document.body, { key });
   await vi.waitFor(() =>
@@ -179,7 +177,7 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
       },
     );
     render(<App />);
-    await screen.findByRole("button", { name: "Files" });
+    await screen.findByRole("button", { name: "Artifacts" });
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole("combobox", {
       name: "Search tickets and destinations",
@@ -198,6 +196,108 @@ test.each(["fv1", "T-FV11", "Unloaded title"])(
     expect(screen.queryByRole("dialog")).toBeNull();
   },
 );
+
+test("palette results distinguish duplicate titles by reference, scope and matching passage", async () => {
+  const title =
+    "Confirm the retry produces one charge for every supported checkout configuration";
+  const first = bulkTicket(1, {
+    reference: "T-FV11",
+    title,
+    status: "In review",
+    project_id: "billing",
+    body: "A retry should preserve the payment receipt.",
+  });
+  const second = bulkTicket(2, {
+    reference: "T-FV12",
+    title,
+    status: "Todo",
+    body: "The payment export needs a separate check.",
+  });
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_tickets") return [first, second];
+    if (command === "list_projects")
+      return [{ id: "billing", name: "Billing", path: "", paths: [] }];
+    if (command === "search_documents")
+      return [
+        {
+          id: "receipt",
+          heading: title,
+          origin_ticket: "T-FV11",
+          snippet: "Compare the payment receipt with the ledger.",
+        },
+      ];
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Search or jump to…" }),
+  );
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "payment" } });
+  const tickets = await screen.findByRole("group", { name: "Tickets" });
+  expect(
+    within(tickets).getByRole("option", {
+      name: /T-FV11.*In review.*Billing.*preserve the payment receipt/,
+    }),
+  ).toBeTruthy();
+  expect(
+    within(tickets).getByRole("option", {
+      name: /T-FV12.*Todo.*payment export/,
+    }),
+  ).toBeTruthy();
+  const documents = await screen.findByRole("group", { name: "Documents" });
+  expect(
+    within(documents).getByRole("option", {
+      name: /Confirm the retry.*T-FV11.*Compare the payment receipt/,
+    }),
+  ).toBeTruthy();
+});
+
+test("an empty search can clear its query or close back to the unfinished Chat draft", async () => {
+  bridge.invoke.mockImplementation(bridgeDefault);
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Chats" }));
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Describe a task or ask a question",
+  });
+  draft.focus();
+  fireEvent.change(draft, {
+    target: { value: "Remember the retry checklist" },
+  });
+  fireEvent.keyDown(draft, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole<HTMLInputElement>("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  expect(
+    await screen.findByText("No tickets or destinations found."),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "> new ticket" } });
+  expect(screen.getByRole("option", { name: "New ticket" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect(draft.value).toBe("Remember the retry checklist");
+  fireEvent.keyDown(draft, { key: "k", ctrlKey: true });
+  const reopened = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(reopened, { target: { value: "> new ticket" } });
+  fireEvent.keyDown(reopened, { key: "Enter" });
+  const create = await screen.findByRole("dialog", { name: "New ticket" });
+  await user.click(within(create).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(draft));
+  expect(draft.value).toBe("Remember the retry checklist");
+});
 
 test("command palette finds a linked sub-agent entry when filtering by 'sub-agent'", async () => {
   const ticket = bulkTicket(1, {
@@ -311,9 +411,12 @@ test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
       command === "find_tickets" ? [bulkTicket(1)] : bridgeDefault(command),
     );
     render(<App />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: new RegExp(`^${view}$`) }),
-    );
+    await screen.findByRole("button", { name: "Artifacts" });
+    if (view === "Files") await openFiles();
+    else
+      fireEvent.click(
+        await screen.findByRole("button", { name: new RegExp(`^${view}$`) }),
+      );
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const input = await screen.findByRole(
       "combobox",
@@ -429,7 +532,7 @@ test.each([
   async (interruption) => {
     bridge.invoke.mockImplementation(bridgeDefault);
     render(<App />);
-    await screen.findByRole("button", { name: "Files" });
+    await screen.findByRole("button", { name: "Artifacts" });
     fireEvent.keyDown(document.body, { key: "g" });
     fireEvent.keyDown(document.body, interruption);
     fireEvent.keyDown(document.body, { key: "i" });
@@ -444,7 +547,7 @@ test.each([
 test("a G sequence expires after one second", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  await screen.findByRole("button", { name: "Files" });
+  await screen.findByRole("button", { name: "Artifacts" });
   vi.useFakeTimers();
   fireEvent.keyDown(document.body, { key: "g" });
   await act(async () => vi.advanceTimersByTimeAsync(1001));
@@ -819,6 +922,11 @@ test("palette actions come first, > excludes ticket search, and Tab and Backspac
   expect(
     bridge.invoke.mock.calls.some(([command]) => command === "search_tickets"),
   ).toBe(false);
+  fireEvent.click(screen.getByRole("option", { name: /Change status/ }));
+  expect(await screen.findByText("Status of T-KQ2")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.getByRole("option", { name: /Change status/ })).toBeTruthy();
+  expect(document.activeElement).toBe(input);
 });
 
 test.each(["Todo", "Duplicate"])(
@@ -1423,19 +1531,24 @@ test("narrow header Search opens the shared palette outside the navigation sheet
   ).toBeTruthy();
 });
 
-test("sidebar Plan progress uses full Plan counts and omits archived rows", async () => {
+test("sidebar and palette share full Plan progress and omit archived rows", async ({
+  onTestFinished,
+}) => {
+  const { restore } = dialogAnimationSignals();
+  onTestFinished(restore);
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
   bridge.invoke.mockImplementation(
     (command: string, args: Record<string, unknown>) => {
       if (command === "list_plans")
         return [
           { id: "P-1", name: "Board polish", archived: false },
           { id: "P-2", name: "Old plan", archived: true },
+          { id: "P-3", name: "Next step", archived: false },
         ];
-      if (command === "show_plan")
+      if (command === "active_plan_counts")
         return {
-          plan: { id: args.id, name: "Board polish", archived: false },
-          members: [],
-          counts: {
+          "P-1": {
             todo: 2,
             in_progress: 1,
             in_review: 1,
@@ -1443,14 +1556,258 @@ test("sidebar Plan progress uses full Plan counts and omits archived rows", asyn
             canceled: 2,
             duplicate: 1,
           },
+          "P-3": counted({}),
         };
       return bridgeDefault(command, args);
     },
   );
   render(<App />);
   const plan = await screen.findByRole("button", { name: /Board polish/ });
+  expect(bridge.invoke.mock.calls.map(([command]) => command)).not.toContain(
+    "show_plan",
+  );
   await vi.waitFor(() => expect(plan.textContent).toContain("1/5"));
   expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  const destination = screen.getByRole("option", { name: /Board polish/ });
+  expect(destination.textContent).toContain("1 of 5 done");
+  expect(screen.queryByText("Old plan")).toBeNull();
+  fireEvent.change(input, { target: { value: "Board" } });
+  expect(
+    within(destination).getByText("Board", { selector: "mark" }),
+  ).toBeTruthy();
+  fireEvent.change(input, { target: { value: "Board polish" } });
+  expect(
+    within(destination).getByText("Board polish", { selector: "mark" }),
+  ).toBeTruthy();
+  expect(destination.textContent).toContain("1 of 5 done");
+  expect(
+    await screen.findByRole("option", { name: /Board polish.*1\/5/ }),
+  ).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" }); // Clear the search.
+  fireEvent.keyDown(input, { key: "Escape" });
+  const dialog = input.closest('[role="dialog"]')!;
+  expect(dialog.getAttribute("data-state")).toBe("closed");
+  expect(dialog.contains(destination)).toBe(true);
+  expect(destination.textContent).toContain("1 of 5 done");
+
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect(dialog.getAttribute("data-state")).toBe("open");
+  expect(destination.textContent).toContain("1 of 5 done");
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) =>
+        command === "show_plan" || command === "active_plan_counts",
+    ),
+  ).toEqual([["active_plan_counts", { ids: ["P-1", "P-3"] }]]);
+});
+
+test("palette keeps stale Plan progress and offers one keyboard Retry until recovery", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const plans = [
+    { id: "p1", name: "Launch", archived: false },
+    { id: "p2", name: "Follow up", archived: false },
+  ];
+  let fail = false;
+  let progress = counted({ todo: 1, done: 1 });
+  let batches = 0;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans") return plans;
+    if (command === "active_plan_counts") {
+      batches++;
+      if (fail) throw new Error("temporary failure");
+      return { p1: progress, p2: counted({}) };
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  const tick = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+  await tick(10);
+  const sidebar = screen.getByRole("button", { name: "Launch" });
+  expect(sidebar.textContent).toContain("1/2");
+  fail = true;
+  token.mockReturnValue(1);
+  await tick(2000);
+  const open = async () => {
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    await tick(10);
+    return screen.getByRole("combobox", {
+      name: "Search tickets and destinations",
+    });
+  };
+  const input = await open();
+  const retry = () => screen.getByRole("button", { name: "Retry" });
+  expect(screen.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(retry()).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await tick(10);
+  const reopened = await open();
+  const row = screen.getByRole("option", { name: /Launch/ });
+  expect(row.textContent).toContain("1 of 2 done");
+  expect(batches).toBe(2);
+
+  await user.tab();
+  expect(document.activeElement).toBe(retry());
+  await user.keyboard("{Enter}");
+  await tick(4000);
+  expect(document.activeElement).toBe(reopened);
+  expect(batches).toBe(3);
+  expect(row.textContent).toContain("1 of 2 done");
+  fail = false;
+  progress = counted({ done: 2 });
+  fireEvent.click(retry());
+  await tick(10);
+  expect(row.textContent).toContain("2 of 2 done");
+  expect(sidebar.textContent).toContain("2/2");
+  expect(screen.queryByText(/Couldn't load Plan progress/)).toBeNull();
+  expect(batches).toBe(4);
+
+  fireEvent.keyDown(reopened, { key: "Escape" });
+  await tick(10);
+  progress = counted({ done: 3 });
+  token.mockReturnValue(2);
+  await tick(2000);
+  expect(sidebar.textContent).toContain("3/3");
+  await open();
+  expect(screen.getByRole("option", { name: /Launch/ }).textContent).toContain(
+    "3 of 3 done",
+  );
+  expect(batches).toBe(5);
+});
+
+test("palette cycles lookup errors and keeps Plan progress visible after search recovers", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  let failSearch = true;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived: false }];
+    if (command === "active_plan_counts") throw new Error("private Plan cause");
+    if (command === "search_documents" && failSearch)
+      throw new Error("private search cause");
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Launch" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  const next = await screen.findByRole("button", {
+    name: "Next error, 1 of 2",
+  });
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(screen.getByText("Some results couldn't be loaded.")).toBeTruthy();
+  next.focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(next);
+  expect(alert.getByText(/Couldn't search Documents/)).toBeTruthy();
+  await user.click(alert.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText("private search cause")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  failSearch = false;
+  await user.click(alert.getByRole("button", { name: "Retry" }));
+  expect(
+    await screen.findByText("No tickets or destinations found."),
+  ).toBeTruthy();
+  expect(alert.queryByRole("button", { name: /Next error/ })).toBeNull();
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+
+  expect(screen.queryByText(/private Plan cause/)).toBeNull();
+  expect(
+    alert.getByText(
+      "Nothing was changed. Try again, or open Details to see why.",
+    ),
+  ).toBeTruthy();
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Clear search" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    alert.getByRole("button", { name: "Retry" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
+    alert.getByRole("button", { name: "Details" }),
+  );
+  await user.keyboard("{Enter}");
+  const details = await screen.findByRole("dialog", {
+    name: "Failure details",
+  });
+  await user.click(
+    within(details).getByRole("button", { name: "Copy details" }),
+  );
+  expect(await navigator.clipboard.readText()).toBe("private Plan cause");
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      alert.getByRole("button", { name: "Details" }),
+    ),
+  );
+  expect(input).toHaveProperty("value", "unmatched title");
+});
+
+test("palette keeps Plan details focused when a ticket search retry fails", async ({
+  onTestFinished,
+}) => {
+  const user = userEvent.setup();
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  let retry = false;
+  let rejectRetry: ((reason: Error) => void) | undefined;
+  bridge.invoke.mockImplementation((command: string, args) => {
+    if (command === "list_plans")
+      return [{ id: "p1", name: "Launch", archived: false }];
+    if (command === "active_plan_counts") throw new Error("private Plan cause");
+    if (command === "search_tickets") {
+      if (!retry) throw new Error("ticket search failed");
+      return new Promise((_, reject) => {
+        rejectRetry = reject;
+      });
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Launch" });
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const input = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  await screen.findByText(/Couldn't load Plan progress/);
+  fireEvent.change(input, { target: { value: "unmatched title" } });
+  const alert = within(screen.getByRole("alert"));
+  await user.click(await alert.findByRole("button", { name: /Next error/ }));
+  expect(alert.getByText(/Couldn't search tickets/)).toBeTruthy();
+  retry = true;
+  await user.click(alert.getByRole("button", { name: "Retry" }));
+  await user.click(alert.getByRole("button", { name: "Details" }));
+  const copy = await screen.findByRole("button", { name: "Copy details" });
+  copy.focus();
+  await vi.waitFor(() => expect(rejectRetry).toBeTypeOf("function"));
+  await act(async () => rejectRetry?.(new Error("ticket search failed again")));
+
+  const next = await alert.findByRole("button", { name: /Next error/ });
+  expect(alert.getByText(/Couldn't load Plan progress/)).toBeTruthy();
+  expect(screen.getByText("private Plan cause")).toBeTruthy();
+  expect(document.activeElement).toBe(copy);
+  await user.keyboard("{Escape}");
+  await user.click(next);
+  expect(alert.getByText(/Couldn't search tickets/)).toBeTruthy();
 });
 
 test("footer destinations share their registered go-to sequences", async () => {
@@ -1519,7 +1876,7 @@ test("ledger uses the existing page update in Detailed and clears checkbox selec
     within(pane).queryByRole("button", { name: "Search tickets" }),
   ).toBeNull();
   expect(within(row).queryByText("Ready")).toBeNull();
-  fireEvent.click(within(pane).getByRole("button", { name: "Display" }));
+  fireEvent.click(within(pane).getByRole("button", { name: /^Display/ }));
   fireEvent.click(await screen.findByRole("radio", { name: "Detailed" }));
   expect(await screen.findByText("Kept the drop slot until save")).toBeTruthy();
   expect(
@@ -1549,19 +1906,23 @@ test("Inbox shares Needs you counts with the sidebar and keeps E/H on the opened
       ready: 0,
       in_progress: 0,
     }),
-    inbox: () => [
-      {
-        id: 71,
-        reference: "T-KQ1",
-        title: "First",
-        kind: "reminder",
-        from_value: "",
-        to_value: due,
-        timestamp: new Date().toISOString(),
-        read,
-        editing_agent: null,
-      },
-    ],
+    inbox_attention: () => ({
+      entries: [
+        {
+          id: 71,
+          reference: "T-KQ1",
+          title: "First",
+          kind: "reminder",
+          from_value: "",
+          to_value: due,
+          timestamp: new Date().toISOString(),
+          read,
+          editing_agent: null,
+        },
+      ],
+      reviews: [],
+      reminders: [{ reference: "T-KQ1", due_at: due }],
+    }),
     set_inbox_read: ({ read: next }: { read: boolean }) => {
       read = next;
     },
@@ -1719,7 +2080,7 @@ test("J and K swap the open document and Escape returns focus to its navigator r
 });
 
 test.each(["All tickets", "Plan"])(
-  "%s keeps a narrow unselected list in the 36px ledger and uses the 52px navigator only for an open ticket",
+  "%s keeps a narrow unselected list in the 36px ledger and a Plan beside its ticket uses the 52px navigator",
   async (view) => {
     viewportState.ticketListWidth = 480;
     const ticket = bulkTicket(1, {
@@ -1754,20 +2115,30 @@ test.each(["All tickets", "Plan"])(
 
     fireEvent.click(row);
     await screen.findByRole("textbox", { name: "Title" });
-    expect(row.closest("li")?.getAttribute("data-variant")).toBe("navigator");
+    // A list beside its reader keeps the one-line rows; a Plan's takes two.
+    const beside = view === "Plan" ? "navigator" : "ledger";
+    expect(row.closest("li")?.getAttribute("data-variant")).toBe(beside);
     expect(within(row).getByText("T-KQ1")).toBeTruthy();
-    expect(caption()).toBeTruthy();
+    expect(Boolean(caption())).toBe(view === "Plan");
     expect(within(row).queryByText("narrow")).toBeNull();
-    expect(row.querySelector(".ticket-row-state")).toBeNull();
+    expect(row.querySelector(".ticket-row-state")?.textContent ?? "").toBe("");
 
-    fireEvent.keyDown(document.getElementById("detail-heading")!, {
-      key: "Escape",
-    });
-    await vi.waitFor(() =>
-      expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
-    );
-    expect(caption()).toBeNull();
-    expect(document.activeElement).toBe(row);
+    if (view === "Plan") {
+      fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
+      await vi.waitFor(() =>
+        expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
+      );
+      expect(caption()).toBeNull();
+    } else {
+      fireEvent.keyDown(document.getElementById("detail-heading")!, {
+        key: "Escape",
+      });
+      await vi.waitFor(() =>
+        expect(row.closest("li")?.getAttribute("data-variant")).toBe("ledger"),
+      );
+      expect(caption()).toBeNull();
+      expect(document.activeElement).toBe(row);
+    }
   },
 );
 
@@ -1831,9 +2202,7 @@ test("a compact ticket row reports both PR reasons and opens from the keyboard",
   expect(document.activeElement).toBe(affected);
   fireEvent.keyDown(affected, { key: "Enter" });
   await screen.findByRole("textbox", { name: "Title" });
-  expect(affected.closest("li")?.getAttribute("data-variant")).toBe(
-    "navigator",
-  );
+  expect(affected.closest("li")?.getAttribute("data-variant")).toBe("ledger");
   expect(
     screen.getByRole("button", {
       name: /Failed and reviewed/,
@@ -2077,8 +2446,10 @@ test.each(["project", "Plan"])(
     );
     fireEvent.click(await screen.findByRole("radio", { name: "List" }));
     const row = await screen.findByRole("button", { name: /First/ });
+    row.focus();
     fireEvent.click(row);
     await screen.findByRole("textbox", { name: "Title" });
+    row.focus();
     fireEvent.keyDown(row, { key: property === "project" ? "p" : "l" });
     const next = await screen.findByRole("option", {
       name: property === "project" ? /^Next project/ : /^Next Plan/,
@@ -2088,8 +2459,11 @@ test.each(["project", "Plan"])(
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("button", { name: /First/ })).toBe(row);
     expect(row.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Close T-KQ1" }));
     fireEvent.click(screen.getByRole("heading", { name: "Todo" }));
-    expect(screen.queryByRole("button", { name: /First/ })).toBeNull();
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("button", { name: /First/ })).toBeNull(),
+    );
   },
 );
 
@@ -2268,4 +2642,27 @@ test("T-UB732: rapid overlay Escape -> P opens Project palette even while a clos
   } finally {
     restore();
   }
+});
+
+test("a failed file search says so and can be run again", async () => {
+  let attempts = 0;
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "search_files") {
+      attempts += 1;
+      return Promise.reject(new Error("index is busy"));
+    }
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Search or jump to…" }),
+  );
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "receipt" } },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(attempts).toBe(2));
 });

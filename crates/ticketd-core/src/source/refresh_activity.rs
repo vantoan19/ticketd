@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use tokio::sync::watch;
 
-use super::{GITHUB_INTEGRATION, RefreshProgress, github_integration::GithubRefreshJob};
+use super::{GITHUB_INTEGRATION, RefreshProgress, configured_storage};
 
 /// In-memory activity for saved connections selected by a full refresh.
 #[derive(Clone, Default, Serialize)]
@@ -19,7 +19,7 @@ impl SourceRefreshActivity {
     pub fn for_client(mut self) -> Self {
         let mut github: Option<Option<RefreshProgress>> = None;
         self.connections.retain(|id, progress| {
-            if GithubRefreshJob::parse(id).is_none() {
+            if !configured_storage::is_internal_job(id) {
                 return true;
             }
             let combined = github.get_or_insert(None);

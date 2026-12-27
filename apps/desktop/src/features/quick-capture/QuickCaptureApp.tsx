@@ -8,7 +8,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { Crop, Folder, Layers, Paperclip, Plus, Tag, X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -81,7 +81,9 @@ export function QuickCaptureApp({
   const [interactiveCapture, setInteractiveCapture] = useState(false);
   const [platform, setPlatform] = useState<string>("macos");
 
-  const [permissionNeeded, setPermissionNeeded] = useState(false);
+  const [captureNotice, setCaptureNotice] = useState<
+    "permission-denied" | "cancelled" | null
+  >(null);
   const [submitting, setSubmitting] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,7 +174,7 @@ export function QuickCaptureApp({
     const el = bodyRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(180, Math.max(56, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(180, Math.max(60, el.scrollHeight))}px`;
   }, [body]);
 
   // Dynamically resize the frameless native window to fit content cleanly.
@@ -259,12 +261,12 @@ export function QuickCaptureApp({
     if (capturing || submitting) return;
     const generation = draftGenerationRef.current;
     setError(null);
+    setCaptureNotice(null);
     setCapturing(true);
     try {
       const result = await client.captureScreenshot();
       if (draftGenerationRef.current !== generation) return;
       if (result.status === "captured") {
-        setPermissionNeeded(false);
         setImages((prev) => [
           ...prev,
           {
@@ -276,8 +278,11 @@ export function QuickCaptureApp({
             byteSize: result.byteSize,
           },
         ]);
-      } else if (result.status === "permission-denied") {
-        setPermissionNeeded(true);
+      } else if (
+        result.status === "permission-denied" ||
+        result.status === "cancelled"
+      ) {
+        setCaptureNotice(result.status);
       } else if (result.status === "failed") {
         setError(result.message);
       }
@@ -359,6 +364,7 @@ export function QuickCaptureApp({
     setTags([]);
     setPlanId("");
     setError(null);
+    setCaptureNotice(null);
     setPreviewImage(null);
     requestIdRef.current = null;
     submittedFingerprintRef.current = null;
@@ -433,6 +439,7 @@ export function QuickCaptureApp({
         setImages([]);
         setTags([]);
         setPlanId("");
+        setCaptureNotice(null);
         setPreviewImage(null);
         requestIdRef.current = null;
         submittedFingerprintRef.current = null;
@@ -519,7 +526,7 @@ export function QuickCaptureApp({
       ...projects.map((project) => ({
         value: project.id,
         label: project.name,
-        icon: <Folder aria-hidden="true" />,
+        icon: <DesktopIcon name="Folder" size={14} />,
       })),
       { value: "", label: "No project" },
     ],
@@ -531,7 +538,7 @@ export function QuickCaptureApp({
       ...plans.map((plan) => ({
         value: plan.id,
         label: plan.name,
-        icon: <Layers aria-hidden="true" />,
+        icon: <DesktopIcon name="Layers" size={14} />,
       })),
       { value: "", label: "No Plan" },
     ],
@@ -610,7 +617,7 @@ export function QuickCaptureApp({
             label="Hide Quick Capture"
             onClick={() => void client.hide()}
           >
-            <X aria-hidden="true" />
+            <DesktopIcon name="X" size={16} />
           </IconButton>
         </div>
       </header>
@@ -676,7 +683,7 @@ export function QuickCaptureApp({
                       )
                     }
                   >
-                    <X size={12} aria-hidden="true" />
+                    <DesktopIcon name="X" size={12} />
                   </button>
                 </div>
               ))}
@@ -690,7 +697,7 @@ export function QuickCaptureApp({
                     : handleAttachClick
                 }
               >
-                <Plus size={15} aria-hidden="true" />
+                <DesktopIcon name="Plus" size={15} />
                 <span>Add</span>
               </button>
             </div>
@@ -699,6 +706,15 @@ export function QuickCaptureApp({
           {error && (
             <Alert tone="error" size="compact" role="alert">
               <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          {captureNotice === "cancelled" && (
+            <Alert size="compact" role="status">
+              <AlertDescription>
+                Screenshot canceled. Choose Screenshot to try again, or continue
+                writing.
+              </AlertDescription>
             </Alert>
           )}
 
@@ -712,7 +728,7 @@ export function QuickCaptureApp({
                 <DraftPropertyPicker
                   label="Project"
                   display={selectedProjectName}
-                  icon={<Folder aria-hidden="true" />}
+                  icon={<DesktopIcon name="Folder" size={14} />}
                   selected={projectId}
                   disabled={submitting}
                   onSelect={(next) => {
@@ -727,7 +743,7 @@ export function QuickCaptureApp({
               <DraftPropertyPicker
                 label="Plan"
                 display={selectedPlanName}
-                icon={<Layers aria-hidden="true" />}
+                icon={<DesktopIcon name="Layers" size={14} />}
                 selected={planId}
                 disabled={submitting}
                 onSelect={setPlanId}
@@ -744,14 +760,14 @@ export function QuickCaptureApp({
                 onClick={() => toggleTag(tag)}
               >
                 <span>{tag}</span>
-                <X size={12} aria-hidden="true" />
+                <DesktopIcon name="X" size={12} />
               </button>
             ))}
             <span className="qc-prop qc-prop-empty">
               <DraftPropertyPicker
                 label="Tags"
                 display="Add tag"
-                icon={<Tag aria-hidden="true" />}
+                icon={<DesktopIcon name="Tag" size={14} />}
                 selected={tags}
                 disabled={submitting}
                 onSelect={toggleTag}
@@ -777,7 +793,7 @@ export function QuickCaptureApp({
               disabled={submitting || capturing}
               onClick={() => void runScreenshot()}
             >
-              <Crop aria-hidden="true" />
+              <DesktopIcon name="Crop" size={15} />
               <span>{capturing ? "Capturing…" : "Screenshot"}</span>
             </Button>
           )}
@@ -803,7 +819,7 @@ export function QuickCaptureApp({
             disabled={submitting || capturing}
             onClick={handleAttachClick}
           >
-            <Paperclip aria-hidden="true" />
+            <DesktopIcon name="Paperclip" size={15} />
             <span>Attach</span>
           </Button>
         </div>
@@ -843,17 +859,18 @@ export function QuickCaptureApp({
         </div>
       </footer>
 
-      {permissionNeeded && (
+      {captureNotice === "permission-denied" && (
         <section
           className="qc-permission"
+          role="alert"
           aria-label="Screen recording permission"
         >
           <div className="qc-permission-copy">
             <span className="qc-permission-title">
-              <StatusDot tone="blocked" />
+              <StatusDot tone="blocked" size={8} />
               <span>Screen capture needs permission</span>
             </span>
-            <span className="qc-permission-desc">
+            <span>
               Allow ticketd in System Settings › Privacy &amp; Security › Screen
               Recording.
             </span>
@@ -871,7 +888,10 @@ export function QuickCaptureApp({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setPermissionNeeded(false)}
+              onClick={() => {
+                setCaptureNotice(null);
+                bodyRef.current?.focus();
+              }}
             >
               Not now
             </Button>

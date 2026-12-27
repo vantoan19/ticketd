@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Folder } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { PathText } from "@/components/ui/path-text";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -41,7 +41,7 @@ export function FolderPicker({
     <Field>
       <FieldLabel>{label}</FieldLabel>
       <div className="folder-picker">
-        <Folder aria-hidden="true" className="folder-picker-icon" />
+        <DesktopIcon name="Folder" />
         <span className="folder-path" data-empty={!path}>
           {path ? <PathText path={path} layout="inline" /> : "No folder chosen"}
         </span>

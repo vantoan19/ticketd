@@ -9,7 +9,9 @@ import {
 } from "@/features/settings/sources/CustomSource";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
-import { CircleDot } from "lucide-react";
+import type { SettingsPageId } from "@/features/settings/settings-sections";
+import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
+import { CircleDot } from "@/features/settings/icons";
 import "@/features/settings/sources/sources.css";
 
 /**
@@ -32,7 +34,7 @@ export function SourcePage({
   /** Called after the connection was removed or added, so the catalog can be read again. */
   onChanged?: (added?: SourceEntry) => Promise<void>;
   /** Opens another source's page (a connection just added). */
-  onOpen?: (id: string) => void;
+  onOpen?: (id: SettingsPageId) => void;
   onProjectLinked?: (projectId: string, connection: string) => void;
 }) {
   const schedule = useSourceActivity();
@@ -40,6 +42,11 @@ export function SourcePage({
   const [visited, setVisited] = useState(active);
   if (active && !visited) setVisited(true);
   if (!visited) return null;
+  const openCreated = (source: NonNullable<SourceEntry["saved"]>) => {
+    if (onChanged) void onChanged({ ...entry, saved: source });
+    else schedule.readCatalog?.();
+    if (source.id) onOpen?.(sourceConnectionPageId(source.id));
+  };
   const connection = entry.saved?.id;
   const manage = connection ? (
     <SourceManage
@@ -83,11 +90,8 @@ export function SourcePage({
           id: entry.next_id,
           onCancel: () => setAdding(false),
           onAdded: (source) => {
-            void (async () => {
-              await onChanged?.({ ...entry, saved: source });
-              setAdding(false);
-              if (source.id) onOpen?.(source.id);
-            })();
+            setAdding(false);
+            openCreated(source);
           },
         }}
       />
@@ -119,12 +123,7 @@ export function SourcePage({
             onBack();
           })();
         }}
-        onConnected={(source) => {
-          void (async () => {
-            await onChanged?.({ ...entry, saved: source });
-            if (source.id) onOpen?.(source.id);
-          })();
-        }}
+        onConnected={openCreated}
       />
     );
   return (
@@ -132,6 +131,7 @@ export function SourcePage({
       entry={entry}
       hidden={!active}
       onBack={onBack}
+      {...(!entry.saved && entry.next_id && { onCreated: openCreated })}
       manage={
         custom ? (
           <>

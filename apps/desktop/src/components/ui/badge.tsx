@@ -1,8 +1,9 @@
+import { Tooltip } from "@/components/ui/tooltip";
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { Slot } from "radix-ui";
-import { X } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import "./patterns.css";
 
 const badgeVariants = cva("ui-badge", {
@@ -78,12 +79,15 @@ function Badge({
 function FilterChip({
   dimension,
   value,
+  valueTitle,
   onEdit,
   onRemove,
   removeLabel,
 }: {
   dimension: string;
   value: string;
+  /** The full value, on hover, when `value` is shortened. */
+  valueTitle?: string | undefined;
   onEdit?: () => void;
   onRemove: () => void;
   removeLabel: string;
@@ -91,7 +95,9 @@ function FilterChip({
   const words = (
     <>
       <span className="ui-badge-dimension">{dimension}</span>
-      <span data-slot="badge-value">{value}</span>
+      <Tooltip content={valueTitle}>
+        <span data-slot="badge-value">{value}</span>
+      </Tooltip>
     </>
   );
   return (
@@ -113,7 +119,7 @@ function FilterChip({
         aria-label={removeLabel}
         onClick={onRemove}
       >
-        <X aria-hidden="true" />
+        <DesktopIcon name="X" />
       </button>
     </span>
   );

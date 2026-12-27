@@ -2,25 +2,18 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
-import {
-  Archive,
-  ArchiveRestore,
-  ChevronDown,
-  FileText,
-  MessageCircle,
-  MoreHorizontal,
-  Network,
-  Pencil,
-  Plus,
-  SlidersHorizontal,
-} from "lucide-react";
-import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
+import { ArchiveRestore } from "@/lib/icons";
+import { shortcutLabel } from "@/lib/shortcuts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -29,13 +22,15 @@ import {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { PaneHeader, PaneHeaderButton } from "@/components/ui/list-header";
+import {
+  PaneHeader,
+  PaneHeaderButton,
+  ReturnCrumb,
+} from "@/components/ui/list-header";
 import {
   Popover,
   PopoverAnchor,
@@ -43,23 +38,29 @@ import {
 } from "@/components/ui/popover";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
+import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { noun } from "@/lib/format";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { AddTicketsDialog } from "./AddTicketsDialog";
+import { PlanActionRows } from "./PlanActionRows";
 import { PlanDocumentPicker } from "./PlanDocuments";
 import { PlanRing } from "./PlanProgress";
 import {
-  useArchivePlan,
   usePlanAction,
+  usePlanArchive,
   type PlanViewState,
 } from "./usePlanView";
 import type { PlanHeaderState } from "./usePlanHeaderState";
 import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
+
+const CONDENSE_VIEW_BELOW = 520;
+/** A main object's header keeps one row with its actions, so it folds earlier. */
+const CONDENSE_MAIN_OBJECT_BELOW = 764;
 
 const PLAN_VIEWS: { value: PlanMode; label: string }[] = [
   { value: "overview", label: "Overview" },
@@ -80,6 +81,17 @@ export function PlanHeader({
   compact = false,
   narrow = false,
   edit,
+  backTo,
+  onBack,
+  detailsOpen = false,
+  detailsDocked = false,
+  detailsId,
+  detailsToggleRef,
+  detailsAttention = false,
+  onToggleDetails,
+  tabsOpen = false,
+  tabsRunningTerminal = false,
+  onToggleTabs,
 }: {
   plan: Plan;
   plans: Plan[];
@@ -100,9 +112,21 @@ export function PlanHeader({
   narrow?: boolean;
   /** The header's transient state, held by the workspace so it outlives a move. */
   edit: PlanHeaderState;
+  /** The place a Plan promoted from another main object returns to, by name. */
+  backTo?: string | undefined;
+  onBack?: (() => void) | undefined;
+  detailsOpen?: boolean | undefined;
+  detailsDocked?: boolean | undefined;
+  detailsId?: string | undefined;
+  detailsToggleRef?: RefObject<HTMLButtonElement | null> | undefined;
+  detailsAttention?: boolean | undefined;
+  onToggleDetails?: (() => void) | undefined;
+  tabsOpen?: boolean | undefined;
+  tabsRunningTerminal?: boolean | undefined;
+  onToggleTabs?: (() => void) | undefined;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
   const {
@@ -119,11 +143,30 @@ export function PlanHeader({
   } = edit;
   // The list's own copy is current after a change; the loaded view adds counts.
   const current = view?.plan.id === plan.id ? view.plan : plan;
-  const archive = useArchivePlan(current, state);
+  const {
+    archive,
+    pending: archivePending,
+    dialog: archiveDialog,
+  } = usePlanArchive(current, state);
 
   const header = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
+  const [narrowHeader, setNarrowHeader] = useState(false);
+  const hosting = Boolean(onToggleDetails && onToggleTabs);
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0)
+        setNarrowHeader(
+          width < (hosting ? CONDENSE_MAIN_OBJECT_BELOW : CONDENSE_VIEW_BELOW),
+        );
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hosting]);
   // What a menu item opened, so the menu does not take focus back from it.
   const afterMenu = useRef<"rename" | "link" | "options" | null>(null);
   function startRename() {
@@ -218,15 +261,25 @@ export function PlanHeader({
   const total = view
     ? Object.values(view.counts).reduce((sum, n) => sum + n, 0)
     : null;
-  const viewSwitch = compact ? (
+  // A Plan that hosts Details and Tabs keeps one 48px row once it is narrow:
+  // the view switch and Start chat fold into a menu and an icon, as they do
+  // beside a list.
+  const singleRowCondensed = compact || (hosting && narrowHeader);
+  const condensed = singleRowCondensed || narrowHeader;
+  const viewSwitch = condensed ? (
     // The same trigger as the Chats list's scope menu ("Chats ⌄").
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button
+          variant="ghost"
+          size="compact"
+          data-plan-view=""
+          title="Plan view"
+        >
           <span className="truncate">
             {PLAN_VIEWS.find((item) => item.value === mode)?.label}
           </span>
-          <ChevronDown aria-hidden />
+          <DesktopIcon name="ChevronDown" size="inherit" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -251,14 +304,33 @@ export function PlanHeader({
     />
   );
   return (
-    <div className="plan-header" ref={header}>
+    <div
+      className="plan-header"
+      data-condensed={condensed || undefined}
+      data-main-object={hosting || undefined}
+      ref={header}
+    >
       <PaneHeader
-        variant={compact ? "default" : "responsive"}
+        variant={singleRowCondensed ? "default" : "responsive"}
         title={current.name}
         titleId="tickets-heading"
+        {...(onBack && {
+          leading: (
+            <ReturnCrumb
+              origin="Back"
+              label={`Back to ${backTo ?? "the previous page"}`}
+              separator={false}
+              iconOnly
+              onReturn={onBack}
+            />
+          ),
+        })}
         titleLevel={mode === "overview" ? null : 1}
         icon={
-          view ? (
+          hosting ? (
+            // Design v4: the Plan's own icon leads a main object's header.
+            <DesktopIcon name="Layers" />
+          ) : view ? (
             <PlanRing name={current.name} counts={view.counts} decorative />
           ) : (
             <span className="plan-ring-slot" />
@@ -297,47 +369,54 @@ export function PlanHeader({
         }
         actions={
           <>
-            {compact && viewSwitch}
-            {view && !loadError && !current.archived && compact && (
+            {condensed && viewSwitch}
+            {view && !loadError && !current.archived && condensed && (
               <IconButton
-                label="Start a chat with this plan"
+                size="icon-compact"
+                label="Start chat with this plan"
                 onClick={startChat}
               >
-                <MessageCircle />
+                <DesktopIcon name="MessageCircle" size={16} />
               </IconButton>
             )}
-            {view && !loadError && !current.archived && !compact && (
+            {view && !loadError && !current.archived && !condensed && (
               <span className="plan-start-chat">
-                <Tooltip content="Start a chat with this plan" side="bottom">
+                <Tooltip content="Start chat with this plan" side="bottom">
                   <Button
-                    aria-label="Start a chat with this plan"
+                    aria-label="Start chat with this plan"
                     variant="outline"
                     size="compact"
                     className="w-full"
                     onClick={startChat}
                   >
-                    <MessageCircle aria-hidden="true" />
+                    <DesktopIcon name="MessageCircle" size={14} />
                     <span>Start chat</span>
                   </Button>
                 </Tooltip>
               </span>
             )}
-            {!compact && viewSwitch}
+            {!condensed && viewSwitch}
             {current.archived ? (
               <PaneHeaderButton
-                variant={compact ? "ghost" : "outline"}
+                variant={condensed ? "ghost" : "outline"}
                 icon={<ArchiveRestore />}
                 label="Reactivate"
-                iconOnly={compact || narrow}
+                iconOnly={condensed || narrow}
                 disabled={pending}
                 onClick={reactivate}
               />
-            ) : (
+            ) : mode === "overview" && !compact ? null : (
+              // The Overview has Add tickets beside its Plan | Tickets switch.
               <PaneHeaderButton
-                variant={compact ? "ghost" : "outline"}
-                icon={<Plus />}
+                variant={condensed ? "ghost" : "outline"}
+                icon={
+                  <DesktopIcon
+                    name="Plus"
+                    size={condensed || narrow ? 16 : 14}
+                  />
+                }
                 label="Add tickets"
-                iconOnly={compact || narrow}
+                iconOnly={condensed || narrow}
                 disabled={pending}
                 onClick={() => setAdding(true)}
               />
@@ -350,7 +429,7 @@ export function PlanHeader({
                   label="Open graph"
                   onClick={() => openGraph(plan.id)}
                 >
-                  <Network />
+                  <DesktopIcon name="Network" />
                 </IconButton>
               )
             ) : (
@@ -359,14 +438,15 @@ export function PlanHeader({
                   <PopoverAnchor asChild>
                     <DropdownMenuTrigger asChild>
                       <IconButton ref={actionsButton} label="Plan actions">
-                        <MoreHorizontal />
+                        <DesktopIcon name="Ellipsis" />
                       </IconButton>
                     </DropdownMenuTrigger>
                   </PopoverAnchor>
                   <DropdownMenuContent
                     align="end"
+                    style={{ minWidth: 208 }}
                     onCloseAutoFocus={(event) => {
-                      // Rename and Link move focus to what they opened.
+                      // The next surface takes focus after the menu releases it.
                       if (!afterMenu.current) return;
                       event.preventDefault();
                       if (afterMenu.current === "rename") {
@@ -376,54 +456,49 @@ export function PlanHeader({
                       afterMenu.current = null;
                     }}
                   >
-                    <DropdownMenuItem
-                      disabled={pending}
-                      aria-keyshortcuts={ariaKeyShortcuts("plan-rename")}
-                      onSelect={() => {
-                        afterMenu.current = "rename";
-                        startRename();
+                    <PlanActionRows
+                      actions={{
+                        ...(openGraph && {
+                          onOpenGraph: () => openGraph(plan.id),
+                        }),
+                        extra: controls && (
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              afterMenu.current = "options";
+                              onShowTicketView();
+                              setOptionsOpen(true);
+                            }}
+                          >
+                            <DesktopIcon name="SlidersHorizontal" size={14} />
+                            Filter and display…
+                          </DropdownMenuItem>
+                        ),
+                        rename: {
+                          disabled: pending,
+                          inline: { shortcut: shortcutLabel("plan-rename") },
+                          run: () => {
+                            afterMenu.current = "rename";
+                            startRename();
+                          },
+                        },
+                        linkDocument: {
+                          disabled: pending || !view,
+                          run: () => {
+                            afterMenu.current = "link";
+                            setLinking(true);
+                          },
+                        },
+                        ...(view &&
+                          !loadError && {
+                            startChat: { run: startChat },
+                          }),
+                        archive: {
+                          archived: false,
+                          disabled: pending || archivePending,
+                          run: archive,
+                        },
                       }}
-                    >
-                      <Pencil aria-hidden="true" /> Rename
-                      <DropdownMenuShortcut>
-                        {shortcutLabel("plan-rename")}
-                      </DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={pending || !view}
-                      onSelect={() => {
-                        afterMenu.current = "link";
-                        setLinking(true);
-                      }}
-                    >
-                      <FileText aria-hidden="true" /> Link a Document…
-                    </DropdownMenuItem>
-                    {(openGraph || controls) && <DropdownMenuSeparator />}
-                    {openGraph && (
-                      <DropdownMenuItem onSelect={() => openGraph(plan.id)}>
-                        <Network aria-hidden="true" /> Open graph
-                      </DropdownMenuItem>
-                    )}
-                    {controls && (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          afterMenu.current = "options";
-                          onShowTicketView();
-                          setOptionsOpen(true);
-                        }}
-                      >
-                        <SlidersHorizontal aria-hidden="true" />
-                        Filter and display…
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      disabled={pending}
-                      onSelect={archive}
-                    >
-                      <Archive aria-hidden="true" /> Archive Plan
-                    </DropdownMenuItem>
+                    />
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <PopoverContent
@@ -437,6 +512,20 @@ export function PlanHeader({
                   <div className="plan-list-options">{controls}</div>
                 </PopoverContent>
               </Popover>
+            )}
+            {!compact && onToggleDetails && onToggleTabs && (
+              <MainObjectHeaderControls
+                detailsLabel="Plan details"
+                detailsOpen={detailsOpen}
+                detailsDocked={detailsDocked}
+                detailsId={detailsId}
+                detailsToggleRef={detailsToggleRef}
+                detailsAttention={detailsAttention}
+                onToggleDetails={onToggleDetails}
+                tabsOpen={tabsOpen}
+                tabsRunningTerminal={tabsRunningTerminal}
+                onToggleTabs={onToggleTabs}
+              />
             )}
           </>
         }
@@ -472,6 +561,7 @@ export function PlanHeader({
         onOpenChange={setAdding}
         state={state}
       />
+      {archiveDialog}
     </div>
   );
 }
