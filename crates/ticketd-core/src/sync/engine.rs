@@ -70,6 +70,7 @@ const COMMANDS_OFF: &str = "Command execution off";
 const COMMANDS_ANY: &str = "Any command when enabled";
 const COMMANDS_LISTED: &str = "Only listed commands when enabled";
 const LISTED_COMMAND: &str = "Listed command ";
+
 enum PreparedUpload {
     Skipped,
     Ready(Box<UploadPayload>),
@@ -104,7 +105,7 @@ struct UploadPayload {
 enum RemoteUploadOutcome {
     Oversized,
     Written {
-        file: RemoteFile,
+        file: Box<RemoteFile>,
         /// The text this upload displaced, or why the storage could not say.
         replaced: Result<Option<String>, Error>,
         written_paged: bool,
@@ -156,7 +157,7 @@ fn execute_remote_upload(
                 _ => Ok(None),
             };
             Ok(RemoteUploadOutcome::Written {
-                file,
+                file: Box::new(file),
                 replaced,
                 written_paged,
             })
@@ -3328,7 +3329,7 @@ impl Workspace {
                     Err(error) => {
                         let record = DisplacedRecord {
                             root,
-                            published: file,
+                            published: *file,
                             written: local,
                             written_paged,
                         };
@@ -3350,7 +3351,7 @@ impl Workspace {
                 if !recovered {
                     self.in_write_scope(|workspace| {
                         let connection = &workspace.connection;
-                        store_written(connection, kind, file, local, written_paged)?;
+                        store_written(connection, kind, *file, local, written_paged)?;
                         if root.is_some() {
                             return mark_dirty(connection, dirty.kind, &dirty.id);
                         }
