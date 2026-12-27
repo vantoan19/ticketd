@@ -908,6 +908,24 @@ function Page({
       }
       return;
     }
+    // A note's chips are buttons: Tab stops on each before it leaves the note,
+    // and Enter and Space are theirs.
+    const card = note ? from.closest<HTMLElement>("[data-note]") : null;
+    const chips = [...(card?.querySelectorAll<HTMLElement>("button") ?? [])];
+    const chip = chips.indexOf(from);
+    if (chip >= 0 && (event.key === "Enter" || event.key === " ")) return;
+    if (event.key === "Tab" && onCanvas) {
+      const inner = event.shiftKey
+        ? chip < 0
+          ? undefined
+          : (chips[chip - 1] ?? card!)
+        : chips[chip + 1];
+      if (inner) {
+        done();
+        inner.focus({ preventScroll: true });
+        return;
+      }
+    }
     if (event.key === "Tab" && onCanvas && list.length) {
       const order = readingOrder(list);
       const at = order.findIndex((note) => note.id === focused);
