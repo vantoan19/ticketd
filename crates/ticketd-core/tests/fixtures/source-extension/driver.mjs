@@ -91,6 +91,8 @@ const problem = (kind, message, classification, detail) => ({
 });
 let reads = 0;
 const published = [];
+const lifetimeSockets = [];
+const retirementSockets = new Map();
 
 async function dispatch({ id, method, params }, signal) {
   if (method === "describe") {
@@ -213,11 +215,20 @@ async function dispatch({ id, method, params }, signal) {
   }
   switch (method) {
     case "check_connection":
+      if (mode === "lifetime") {
+        const socket = createConnection(Number(port), "127.0.0.1");
+        await new Promise((resolve, reject) => {
+          socket.once("connect", resolve);
+          socket.once("error", reject);
+        });
+        lifetimeSockets.push(socket);
+        socket.write("ready");
+      }
       if (mode === "noisy") process.stderr.write("x".repeat(150_000));
       return {
         result: {
           connection: {
-            account: ["session", "idle_noise"].includes(mode)
+            account: ["session", "idle_noise", "lifetime"].includes(mode)
               ? `${params.connection_id}:${process.pid}`
               : mode === "credential_account" && credential !== "private-first"
                 ? "another-account"
@@ -235,6 +246,20 @@ async function dispatch({ id, method, params }, signal) {
     case "options":
       return { result: [] };
     case "discover": {
+      if (mode === "retire_cooperative" || mode === "retire_ignore") {
+        const socket = createConnection(Number(port), "127.0.0.1");
+        await new Promise((resolve, reject) => {
+          socket.once("connect", resolve);
+          socket.once("error", reject);
+        });
+        retirementSockets.set(id, {
+          socket,
+          cooperative: mode === "retire_cooperative",
+        });
+        if (mode === "retire_ignore") process.on("SIGTERM", () => {});
+        socket.write("ready");
+        await pause(9_000, undefined, { signal });
+      }
       if (mode === "missing_creation") {
         return {
           result: {
@@ -393,14 +418,23 @@ const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of lines) {
   const request = JSON.parse(line);
   if (request.method === "cancel") {
+    const retiring = retirementSockets.get(request.params.id);
+    if (retiring) {
+      retiring.socket.write(
+        retiring.cooperative ? "cancel received\n" : "cancel ignored\n",
+      );
+    }
     pending.get(request.params.id)?.abort();
     continue;
   }
   const mode = request.params.config?.mode;
   const cooperative =
     (request.method === "describe" && hangHelloMode() === "cooperative") ||
-    (request.method === "discover" && mode === "cooperative");
-  const unacked = request.method === "discover" && mode === "ignore_cancel";
+    (request.method === "discover" &&
+      ["cooperative", "retire_cooperative"].includes(mode));
+  const unacked =
+    request.method === "discover" &&
+    ["ignore_cancel", "retire_ignore"].includes(mode);
   if (cooperative || unacked) {
     const controller = new AbortController();
     if (cooperative) pending.set(request.id, controller);
@@ -417,3 +451,8 @@ for await (const line of lines) {
   }
 }
 for (const controller of pending.values()) controller.abort();
+
+for (const socket of lifetimeSockets) socket.end();
+for (const { socket, cooperative } of retirementSockets.values()) {
+  if (cooperative) socket.end();
+}

@@ -19,6 +19,7 @@ use super::{
         PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
         StateCategory,
     },
+    extension::{ExtensionApprovals, RegistryApprovals},
     schema::{ChoiceOption, ConfigValues, FieldKind, OptionSource},
 };
 
@@ -82,6 +83,7 @@ pub struct DiscoverySummary {
 pub struct Engine {
     connectors: Vec<std::sync::Arc<dyn Connector>>,
     refresh: Option<super::RefreshControl>,
+    extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
 }
 
 impl Engine {
@@ -106,6 +108,7 @@ impl Engine {
     ) -> Self {
         Self {
             refresh: self.refresh.clone(),
+            extension_approvals: self.extension_approvals.clone(),
             connectors: self
                 .connectors
                 .iter()
@@ -167,6 +170,7 @@ impl Engine {
     ) -> Self {
         Self {
             connectors: self.connectors.clone(),
+            extension_approvals: self.extension_approvals.clone(),
             refresh: Some(
                 self.refresh
                     .clone()
@@ -205,7 +209,18 @@ impl Engine {
         Self {
             connectors: super::builtin_connectors(),
             refresh: None,
+            extension_approvals: None,
         }
+    }
+
+    pub(super) fn set_extension_approvals(&mut self, approvals: RegistryApprovals) {
+        self.extension_approvals = Some(approvals.into());
+    }
+
+    // Workspace save and refresh use the guard that belongs to the engine
+    // which gathered the results, rather than acquiring a fresh engine.
+    pub(super) fn lock_extension_approvals(&self) -> Result<ExtensionApprovals<'_>, SourceError> {
+        ExtensionApprovals::lock(self.extension_approvals.as_deref())
     }
 
     /// Adds a connector, refusing one that speaks another contract version or
