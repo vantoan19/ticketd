@@ -109,6 +109,17 @@ it("puts the earlier text and its writer back, as a step to undo", async () => {
   });
 });
 
+it("offers Restore for a rewrite folded under N more", () => {
+  renderWithReads(
+    <ReceiptRow
+      changes={[changes[0]!, changes[0]!, changes[1]!]}
+      onMore={() => {}}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "1 more" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+});
+
 it("says when the Undo of a Restore fails", async () => {
   let writes = 0;
   mockIPC((command) => {
