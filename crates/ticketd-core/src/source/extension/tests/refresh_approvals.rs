@@ -136,6 +136,159 @@ fn scheduled_refresh_reports_unconfirmed_shutdown_without_delaying_replacement()
     refresh_with_unconfirmed_shutdown(RefreshCaller::Scheduled, "extension_shutdown_unconfirmed");
 }
 
+#[test]
+fn manual_refresh_retains_an_approved_programs_idle_shutdown_failure() {
+    refresh_after_unconfirmed_idle_shutdown(
+        RefreshCaller::Coordinator,
+        "extension_shutdown_unconfirmed",
+    );
+}
+
+#[test]
+fn scheduled_refresh_retains_an_approved_programs_idle_shutdown_failure() {
+    refresh_after_unconfirmed_idle_shutdown(
+        RefreshCaller::Scheduled,
+        "extension_shutdown_unconfirmed",
+    );
+}
+
+#[test]
+fn workspace_refresh_keeps_the_public_code_after_an_unconfirmed_idle_shutdown() {
+    refresh_after_unconfirmed_idle_shutdown(RefreshCaller::Workspace, "unavailable");
+}
+
+#[tokio::test]
+async fn external_removal_reports_an_unconfirmed_idle_shutdown_without_a_refresh() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    install_fixture(&registry, &fixture_folder());
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let open = || Workspace::open(&database);
+    let mut workspace = open().unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &configuration("normal"))
+        .unwrap();
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200)));
+    let coordinator = RefreshCoordinator::new(clock, RefreshPolicy::default());
+    let seed = coordinator.refresh_now(&engine, &open, None).unwrap();
+    assert!(seed.failures.is_empty(), "{:?}", seed.failures);
+    assert!(!seed.imported.is_empty());
+    let before = open().unwrap().source_statuses().unwrap();
+    registry.set_host_limits(Limits {
+        retire: Duration::ZERO,
+        ..Limits::default()
+    });
+    retire_extension_process(&folder, None);
+
+    let notices = tokio::time::timeout(Duration::from_secs(5), registry.next_shutdown_notices())
+        .await
+        .expect("the idle host should warn without a refresh or a registry read")
+        .expect("the host is running");
+    let [notice] = notices.as_slice() else {
+        panic!("expected one host notice, got {notices:?}");
+    };
+    assert_eq!(notice.desktop_code(), "extension_shutdown_unconfirmed");
+    assert!(notice.to_string().contains("scripted"), "{notice}");
+    assert!(
+        notice.to_string().contains("Quit and restart ticketd"),
+        "{notice}"
+    );
+    assert!(registry.list().unwrap().is_empty());
+    assert!(matches!(
+        coordinator
+            .tick(&registry.engine().unwrap(), &open)
+            .unwrap(),
+        Run::Skipped(Skip::NotDue { .. })
+    ));
+    assert_eq!(open().unwrap().source_statuses().unwrap(), before);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), registry.next_shutdown_notices())
+            .await
+            .is_err()
+    );
+}
+
+fn refresh_after_unconfirmed_idle_shutdown(caller: RefreshCaller, expected_code: &str) {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &fixture_folder());
+    let engine = registry.engine().unwrap();
+    let database = scratch.path().join("workspace.sqlite3");
+    let open = || Workspace::open(&database);
+    let mut workspace = open().unwrap();
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &configuration("normal"))
+        .unwrap();
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200)));
+    let coordinator = RefreshCoordinator::new(clock.clone(), RefreshPolicy::default());
+    let seed = coordinator.refresh_now(&engine, &open, None).unwrap();
+    assert!(seed.failures.is_empty(), "{:?}", seed.failures);
+    assert!(!seed.imported.is_empty());
+    clock.0.store(1_772_496_000, Ordering::Relaxed);
+
+    let listener = fixture_listener();
+    let mut lifetime = configuration("lifetime");
+    lifetime.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    registry.set_host_limits(Limits {
+        idle: Duration::ZERO,
+        retire: Duration::ZERO,
+        ..Limits::default()
+    });
+    engine
+        .for_connection("scripted", "scripted", &lifetime)
+        .check_connection("scripted", &lifetime)
+        .unwrap();
+    let mut child = fixture_socket(&listener, Duration::from_secs(5));
+    match child.read(&mut [0]) {
+        Ok(count) => assert_eq!(count, 0),
+        Err(error) if cfg!(windows) && error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(error) => panic!("the source fixture did not close its socket: {error}"),
+    }
+    assert_eq!(registry.list().unwrap().len(), 1);
+
+    let report = match caller {
+        RefreshCaller::Workspace => workspace
+            .refresh_connection(&engine, "scripted", &RefreshOptions::default())
+            .unwrap(),
+        RefreshCaller::Coordinator => coordinator
+            .refresh_connection_now(&engine, &open, Some("scripted"), None)
+            .unwrap(),
+        RefreshCaller::Scheduled => {
+            let Run::Ran(report) = coordinator.tick(&engine, &open).unwrap() else {
+                panic!("the seeded refresh should be due");
+            };
+            report
+        }
+    };
+
+    assert_eq!(report.failures.len(), 1 + seed.imported.len());
+    for failure in report.failures {
+        assert_eq!(failure.code, expected_code, "{failure:?}");
+        assert!(
+            failure.message.contains("Quit and restart ticketd"),
+            "{failure:?}"
+        );
+        assert!(
+            !failure.message.contains("removed or replaced"),
+            "{failure:?}"
+        );
+    }
+    let reopened = open().unwrap();
+    assert_eq!(
+        reopened.source_statuses().unwrap()[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .code,
+        "unavailable"
+    );
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RefreshCaller {
     Workspace,

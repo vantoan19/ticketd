@@ -551,13 +551,15 @@ fn hold_transfers_from_inactive_origins(
                     // candidates pending without suppressing the redirect target.
                 }
                 Err(error) => {
-                    let failure = refresh_failure(&error, &mut batch.retry_limit, received_at);
+                    let (failure, lifecycle) =
+                        refresh_failure(&error, &mut batch.retry_limit, received_at);
                     batch.failures.push(Found {
                         scope: FailureScope::Partition,
                         reference: Some(origin.reference.clone()),
                         conversation_of: None,
                         provider: github::PROVIDER.into(),
                         failure,
+                        lifecycle,
                     });
                     if error.failure_code().interrupts_source() {
                         batch.conversation_engine = None;
@@ -588,6 +590,7 @@ pub(super) fn apply_transfer(
             conversation_of: None,
             provider: ticket.provider.clone(),
             failure: failure_of(&SourceError::Protocol(message)),
+            lifecycle: None,
         });
     };
     let [ticket] = claimed else {
@@ -962,6 +965,7 @@ pub(super) fn hold_unverified_identity(
                 code: "github_host_unverified".into(),
                 message,
             },
+            lifecycle: None,
         });
     }
     Ok(true)

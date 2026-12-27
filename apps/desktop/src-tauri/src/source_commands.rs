@@ -2,10 +2,7 @@ use crate::command_dispatch::blocking;
 use crate::{BridgeFailure, open_workspace, wake};
 use ticketd_core::{
     Project, Ticket, TicketFilter, WriteRequest, WriteResult,
-    source::{
-        ExtensionLifecycleFailure, ExtensionRegistry, FailureScope, RefreshControl,
-        RefreshProgress, RefreshReport, SourceError,
-    },
+    source::{ExtensionRegistry, RefreshControl, RefreshProgress, SourceError},
 };
 
 #[tauri::command]
@@ -791,14 +788,30 @@ pub(super) fn publish_source_refresh_activity(
     });
 }
 
+pub(super) fn publish_source_shutdown_notices(app: tauri::AppHandle, sources: SourceRegistry) {
+    tauri::async_runtime::spawn(async move {
+        while let Some(notices) = sources.next_shutdown_notices().await {
+            for notice in notices {
+                emit_source_shutdown_notice(&app, notice);
+            }
+        }
+    });
+}
+
+fn emit_source_shutdown_notice<R: tauri::Runtime>(app: &tauri::AppHandle<R>, notice: SourceError) {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "source-extension-shutdown-unconfirmed",
+        notice.message_for(ticketd_core::source::Surface::Desktop),
+    );
+}
+
 /// Starts the periodic refresh while the desktop runs. It wakes every few seconds only
 /// to ask the coordinator whether a run is due; nothing outlives the app.
 pub(super) fn start_periodic_refresh(
-    app: tauri::AppHandle,
     coordinator: std::sync::Arc<ticketd_core::source::RefreshCoordinator>,
     sources: SourceRegistry,
 ) {
-    use tauri::Emitter;
     use ticketd_core::source::{Run, Skip};
 
     let spawned = std::thread::Builder::new()
@@ -823,14 +836,7 @@ pub(super) fn start_periodic_refresh(
                     _ => std::time::Duration::from_secs(10),
                 };
                 match tick {
-                    Ok(run) => {
-                        reported = None;
-                        if let Run::Ran(report) = run
-                            && let Some(message) = scheduled_shutdown_warning(&report)
-                        {
-                            let _ = app.emit("source-extension-shutdown-unconfirmed", message);
-                        }
-                    }
+                    Ok(_) => reported = None,
                     Err(error) => {
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
@@ -848,17 +854,6 @@ pub(super) fn start_periodic_refresh(
     if let Err(error) = spawned {
         tracing::error!(%error, "could not start periodic source refresh");
     }
-}
-
-fn scheduled_shutdown_warning(report: &RefreshReport) -> Option<&str> {
-    report
-        .failures
-        .iter()
-        .find(|failure| {
-            failure.scope == FailureScope::Source
-                && failure.code == ExtensionLifecycleFailure::ShutdownUnconfirmed.desktop_code()
-        })
-        .map(|failure| failure.message.as_str())
 }
 
 command_family![
@@ -899,6 +894,7 @@ command_family![
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ticketd_core::source::ExtensionLifecycleFailure;
 
     #[test]
     fn a_source_failure_crosses_the_bridge_with_the_public_message() {
@@ -942,38 +938,28 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_notice_only_uses_the_host_shutdown_failure() {
-        let failure = |scope, code: &str, message: &str| ticketd_core::source::RefreshFailure {
-            provider: "fixture".into(),
-            connection_id: Some("fixture".into()),
-            reference: None,
-            scope,
-            code: code.into(),
-            message: message.into(),
-            retry_after_secs: None,
-        };
-        let shutdown = ExtensionLifecycleFailure::ShutdownUnconfirmed.desktop_code();
-        let mut report = RefreshReport {
-            failures: vec![
-                failure(FailureScope::Source, "unavailable", "transport failure"),
-                failure(
-                    FailureScope::Source,
-                    ExtensionLifecycleFailure::ApprovalRetired.desktop_code(),
-                    "confirmed retirement",
-                ),
-                failure(FailureScope::Partition, shutdown, "extension warning"),
-            ],
-            ..RefreshReport::default()
-        };
-        assert_eq!(scheduled_shutdown_warning(&report), None);
-        report.failures.push(failure(
-            FailureScope::Source,
-            shutdown,
-            "host could not confirm shutdown",
-        ));
+    fn a_host_shutdown_notice_crosses_the_bridge_as_a_string() {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let (sent, received) = std::sync::mpsc::channel();
+        app.listen("source-extension-shutdown-unconfirmed", move |event| {
+            sent.send(event.payload().to_owned())
+                .expect("listener is active");
+        });
+        emit_source_shutdown_notice(
+            app.handle(),
+            SourceError::ExtensionLifecycle {
+                failure: ExtensionLifecycleFailure::ShutdownUnconfirmed,
+                message: "host could not confirm shutdown".into(),
+                source: None,
+            },
+        );
         assert_eq!(
-            scheduled_shutdown_warning(&report),
-            Some("host could not confirm shutdown")
+            received.try_recv().expect("shutdown event"),
+            r#""host could not confirm shutdown""#,
         );
     }
 }
