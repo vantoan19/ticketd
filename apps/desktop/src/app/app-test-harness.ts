@@ -395,6 +395,12 @@ export async function openLinkedTicketFromHeader(
 
 /** Files has no sidebar row: a person opens it from the command palette. */
 export async function openFiles() {
+  // Wait for WorkspaceReads to finish the initial token check before opening the palette.
+  // Skip findByRole when already mounted: RTL's asyncWrapper awaits setTimeout(0),
+  // which stalls under vi.useFakeTimers().
+  if (!screen.queryByRole("link", { name: "Skip to content" })) {
+    await screen.findByRole("link", { name: "Skip to content" });
+  }
   const mac = window.navigator.platform.startsWith("Mac");
   await act(async () => {
     fireEvent.keyDown(document.body, {

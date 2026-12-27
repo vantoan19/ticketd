@@ -46,6 +46,7 @@ import {
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import type { NoteTarget } from "@/features/whiteboards/Whiteboards";
 import { SCRATCHPAD_BOARD_ID, whiteboardApi } from "@/features/whiteboards/api";
+import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
   navSectionOf,
@@ -1151,7 +1152,11 @@ function AppContent() {
   }, []);
   const openSourceSettings = useSteady((connection?: string) => {
     openView("settings");
-    setSettingsSection(connection ? `source-${connection}` : "ticket-sources");
+    setSettingsSection(
+      connection
+        ? resolveSettingsPage(sourceSettingsPageId(connection))
+        : "ticket-sources",
+    );
   });
   const refreshAllSources = useSteady(() => refreshSources());
   // Ticket pages read this, the hidden ones too: it changes only with its parts.

@@ -9,12 +9,16 @@ import { WaitingGate } from "@/components/ui/waiting";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
-import { sectionMeta } from "@/features/settings/settings-sections";
+import {
+  sectionMeta,
+  type SettingsPageId,
+} from "@/features/settings/settings-sections";
 import { AddCustomSourceRow } from "@/features/settings/sources/custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
+  sourcePageId,
   sourceRows,
   type SourceRow,
   type SourceRowStatus,
@@ -43,7 +47,7 @@ export function SourcesPage({
   onChanged,
   projectSetup,
 }: {
-  onOpen: (id: string) => void;
+  onOpen: (id: SettingsPageId) => void;
   onChanged?: ((added?: SourceEntry) => Promise<void>) | undefined;
   projectSetup?: {
     setup: ProjectSourceSetup;
@@ -70,7 +74,7 @@ export function SourcesPage({
     );
     if (!entry) return;
     // The page leaves with the navigation, so there is nothing to reset.
-    onOpen(entry.saved?.id ?? opening);
+    onOpen(sourcePageId(entry));
   }, [opening, entries, onOpen]);
   const { sources: health } = useSourceActivity();
   const now = useNow();
@@ -184,7 +188,7 @@ function SourceTableRow({
   onOpen,
 }: {
   row: SourceRow;
-  onOpen: (id: string) => void;
+  onOpen: (id: SettingsPageId) => void;
 }) {
   return (
     <tr onClick={() => onOpen(row.id)}>

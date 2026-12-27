@@ -5,6 +5,7 @@ import { syncApi } from "@/lib/sync-api";
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import { skip, useRead, useVisible, useWrote } from "@/lib/workspace-reads";
 import { attachmentVersionPreviewRead } from "./file-reads";
+import { purged } from "./file-words";
 import type { Preview } from "./use-attachment-preview";
 
 export function useHistoricalPreview(
@@ -182,6 +183,7 @@ export function useHistoricalPreview(
         (request) => request.scope === scope && request.target === target,
       ),
     missing,
+    gone: purged(file),
     awaited: false,
     stored: undefined,
     link:

@@ -1,4 +1,5 @@
 import {
+  CancelledError,
   QueryClient,
   hashKey,
   isCancelledError,
@@ -7,7 +8,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { createBatchReads } from "./batch";
-import type { ChangeSignal } from "./change-signal";
+import { sampling, type ChangeSignal } from "./change-signal";
 import { fillsFor, type Fill, type Returned } from "./catalog";
 // Declared reads fill from returned Tickets only once they are declared.
 import "./reads";
@@ -54,8 +55,12 @@ export type Reads = {
   readonly batch: ReturnType<typeof createBatchReads>;
   /** Keeps a failure visible while an initially unanswered read is retried. */
   failure(queryKey: QueryKey): unknown;
+  /** Runs `call` only after any active token sample settles (and wasn't superseded). */
+  gate<T>(call: () => Promise<T>, abort?: AbortSignal): Promise<T>;
   /** The Workspace changed behind our back: make every visible read stale. */
   changed(): void;
+  /** A delayed baseline token arrived: reconcile active reads without retrying failed ones. */
+  reconcile(): void;
   /** A stable Workspace token can still advance a visible download. */
   unchanged(): void;
   /** The desktop's own write succeeded; see `useWrote`. */
@@ -216,10 +221,15 @@ export function createReads(
     }
   };
 
+  // Bumped whenever `supersede()` cancels in-flight fetches so reads still
+  // waiting on an active token sample skip the bridge call once released.
+  let superseded = 0;
+
   // A call cannot be aborted, but its answer can be dropped: cancelling reverts
   // the entry to what it held before the call and ignores the late answer. A
   // page being added is remembered, not just dropped (`takeShowingMore`).
   const supersede = () => {
+    superseded += 1;
     takeShowingMore();
     void client.cancelQueries(
       { predicate: (query) => query.state.fetchStatus === "fetching" },
@@ -250,20 +260,32 @@ export function createReads(
     !query.observers.some(
       ({ options }) => options.meta?.visible && !options.meta.defer,
     );
-  const makeStale = async (deferInteractions = false) => {
-    epoch += 1;
+  const invalidate = async (
+    deferInteractions: boolean,
+    eligible?: (query: Query) => boolean,
+  ) => {
     if (deferInteractions)
       void client.invalidateQueries({
-        predicate: deferred,
+        predicate: (query) => (!eligible || eligible(query)) && deferred(query),
         refetchType: "none",
       });
+    const activePredicate =
+      deferInteractions || eligible
+        ? (query: Query) =>
+            (!eligible || eligible(query)) &&
+            (!deferInteractions || !deferred(query))
+        : undefined;
     await client.invalidateQueries(
       {
         refetchType: "active",
-        ...(deferInteractions && { predicate: (query) => !deferred(query) }),
+        ...(activePredicate && { predicate: activePredicate }),
       },
       { cancelRefetch: false },
     );
+  };
+  const makeStale = async (deferInteractions = false) => {
+    epoch += 1;
+    await invalidate(deferInteractions);
   };
 
   // Whether a view shows the entry now: mounted, visible and not skipped. The
@@ -278,10 +300,45 @@ export function createReads(
     query.state.fetchStatus === "idle" &&
     !wanted.has(query.queryHash);
 
+  const reconcile = () => {
+    const retrying = new Set<string>();
+    for (const query of cache.findAll()) {
+      if (query.state.fetchStatus !== "fetching") continue;
+      const saved = failures.get(query.queryHash);
+      if (!saved) continue;
+      retrying.add(query.queryHash);
+      failures.set(query.queryHash, { ...saved, epoch: epoch - 1 });
+    }
+    supersede();
+    // A missing baseline is not evidence that a failed read should retry.
+    const eligible = (query: Query) =>
+      query.state.status !== "error" || retrying.has(query.queryHash);
+    void invalidate(true, eligible).catch(() => {});
+    moved();
+  };
+
   return {
     client,
     batch: createBatchReads(),
     failure: (queryKey) => failures.get(hashKey(queryKey))?.error,
+    gate<T>(call: () => Promise<T>, abort?: AbortSignal): Promise<T> {
+      const invoke = () => {
+        if (abort?.aborted) {
+          return Promise.reject(
+            new CancelledError({ revert: true, silent: true }),
+          );
+        }
+        return call();
+      };
+      const wait = signal[sampling]?.wait();
+      if (!wait) return invoke();
+      const generation = superseded;
+      return wait.then(() => {
+        if (generation !== superseded)
+          throw new CancelledError({ revert: true, silent: true });
+        return invoke();
+      });
+    },
     prime(returned) {
       applyFills(fillsFor(returned));
     },
@@ -299,6 +356,7 @@ export function createReads(
       void makeStale(true).catch(() => {});
       moved();
     },
+    reconcile,
     unchanged() {
       void client.refetchQueries(
         {
@@ -390,12 +448,15 @@ export function createReads(
       // Reads sent before the write may not include it.
       supersede();
       applyFills(fillsFor(returned));
+      const guard = signal[sampling]?.open();
       // The poll must see the token this write produced as already seen.
       await signal.catchUp().catch(() => {});
       // A page asked for while the token was being read started after the
       // supersede above, so it was not dropped. It follows pages that are about
       // to be re-read, so it is dropped and remembered now, as before them.
-      takeShowingMore();
+      guard?.done();
+      if (guard?.bypassed()) supersede();
+      else takeShowingMore();
       const settled = makeStale();
       moved();
       await settled.catch(() => {});

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Profiler, memo, useState } from "react";
+import { Profiler, memo, useEffect, useState } from "react";
 import {
   act,
   cleanup,
@@ -8,7 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Kept } from "@/components/layout/Kept";
 import { WorkspaceSidebar } from "@/components/layout/WorkspaceSidebar";
 import { rowTokens } from "@/components/ui/row-motion";
@@ -26,14 +26,18 @@ import type { RowScope } from "@/features/tickets/ticket-row";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import { usePullRequestAttention } from "@/features/tickets/use-pull-request-attention";
 import type { Ticket } from "@/lib/api/client";
+import { useWorkspaceChange } from "@/lib/workspace-change";
 import { frames } from "@/test/motion-clock";
 import { createComponentDrawCounter } from "@/test/component-draws";
 import { read } from "./catalog";
+import { pollWorkspaceChanges } from "./change-signal";
 import { fakeChangeSignal } from "./fake-signal";
 import { ticketRead } from "./reads";
+import { deferred } from "./test-support";
 import { TestReads } from "./testing";
 import { useRead } from "./use-read";
 import { Visibility } from "./Visibility";
+import { WorkspaceReads } from "./WorkspaceReads";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -524,4 +528,544 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
   expect(counter.draws("tickets")).toBe(0);
   expect(counter.draws("ticket")).toBe(0);
   expect(counter.draws("sidebar")).toBe(0);
+});
+
+describe("startup and missing-baseline reconciliation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function mountViews(
+    listSpec: ReturnType<typeof read<null, string>>,
+    detailSpec: ReturnType<typeof read<null, string>>,
+    readReminders: () => Promise<number>,
+    extra?: {
+      failingSpec: ReturnType<typeof read<null, string>>;
+      onRetryReady?: (retry: () => Promise<void>) => void;
+    },
+  ) {
+    function ListView() {
+      const state = useRead(listSpec, null);
+      return (
+        <div data-testid="list">
+          {state.value ?? ""}:{String(state.current)}
+        </div>
+      );
+    }
+    function DetailView() {
+      const state = useRead(detailSpec, null);
+      return (
+        <div data-testid="detail">
+          {state.value ?? ""}:{String(state.current)}
+        </div>
+      );
+    }
+    function InboxBadge() {
+      const version = useWorkspaceChange();
+      const [count, setCount] = useState<number | null>(null);
+      useEffect(() => {
+        let active = true;
+        void readReminders().then((next) => {
+          if (active) setCount(next);
+        });
+        return () => {
+          active = false;
+        };
+      }, [version]);
+      return <div data-testid="inbox">{count ?? ""}</div>;
+    }
+    function FailingView() {
+      const state = useRead(extra!.failingSpec, null);
+      useEffect(() => {
+        extra?.onRetryReady?.(state.retry);
+      }, [state.retry]);
+      return (
+        <div data-testid="failing">
+          {state.status}:{state.value ?? ""}
+        </div>
+      );
+    }
+    return (
+      <>
+        <ListView />
+        <DetailView />
+        <InboxBadge />
+        {extra && <FailingView />}
+      </>
+    );
+  }
+
+  test("shows an outside change during startup across List, Open Ticket and Inbox badge by the next poll, with one read each", async () => {
+    const firstToken = deferred<number>();
+    let dbToken = 0;
+    let dbTitle = "Old";
+    let dbReminders = 0;
+    let listReads = 0;
+    let detailReads = 0;
+    let inboxReads = 0;
+    let tokenCalls = 0;
+
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") {
+        tokenCalls += 1;
+        return tokenCalls === 1 ? firstToken.promise : Promise.resolve(dbToken);
+      }
+      if (command === "list_titles") {
+        listReads += 1;
+        return Promise.resolve(dbTitle);
+      }
+      if (command === "show_detail") {
+        detailReads += 1;
+        return Promise.resolve(dbTitle);
+      }
+      if (command === "inbox_badge") {
+        inboxReads += 1;
+        return Promise.resolve(dbReminders);
+      }
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "startup-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "startup-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const readReminders = () => bridge.invoke("inbox_badge") as Promise<number>;
+
+    render(
+      <WorkspaceReads>
+        {mountViews(listSpec, detailSpec, readReminders)}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Outside change commits before the first token poll answers.
+    dbTitle = "New";
+    dbReminders = 1;
+    dbToken = 1;
+    await act(async () => {
+      firstToken.resolve(1);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(screen.getByTestId("list").textContent).toBe("New:true");
+    expect(screen.getByTestId("detail").textContent).toBe("New:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("1");
+    expect(listReads).toBe(1);
+    expect(detailReads).toBe(1);
+    expect(inboxReads).toBe(1);
+  });
+
+  test("makes no extra Workspace reads on a quiet startup", async () => {
+    let listReads = 0;
+    let detailReads = 0;
+    let inboxReads = 0;
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") return Promise.resolve(7);
+      if (command === "list_titles") {
+        listReads += 1;
+        return Promise.resolve("Stable");
+      }
+      if (command === "show_detail") {
+        detailReads += 1;
+        return Promise.resolve("Stable");
+      }
+      if (command === "inbox_badge") {
+        inboxReads += 1;
+        return Promise.resolve(2);
+      }
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "quiet-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "quiet-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const readReminders = () => bridge.invoke("inbox_badge") as Promise<number>;
+
+    render(
+      <WorkspaceReads>
+        {mountViews(listSpec, detailSpec, readReminders)}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(screen.getByTestId("list").textContent).toBe("Stable:true");
+    expect(screen.getByTestId("detail").textContent).toBe("Stable:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("2");
+    expect(listReads).toBe(1);
+    expect(detailReads).toBe(1);
+    expect(inboxReads).toBe(1);
+  });
+
+  test("releases immediately on a failed first check and catches outside changes by the next poll", async () => {
+    let dbToken = 0;
+    let dbTitle = "Old";
+    let dbReminders = 0;
+    let tokenCalls = 0;
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") {
+        tokenCalls += 1;
+        return tokenCalls === 1
+          ? Promise.reject(new Error("offline"))
+          : Promise.resolve(dbToken);
+      }
+      if (command === "list_titles") return Promise.resolve(dbTitle);
+      if (command === "show_detail") return Promise.resolve(dbTitle);
+      if (command === "inbox_badge") return Promise.resolve(dbReminders);
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "failed-first-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "failed-first-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const readReminders = () => bridge.invoke("inbox_badge") as Promise<number>;
+
+    render(
+      <WorkspaceReads>
+        {mountViews(listSpec, detailSpec, readReminders)}
+      </WorkspaceReads>,
+    );
+    // Releases immediately without waiting for the 100ms slow-check bound.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("list").textContent).toBe("Old:true");
+    expect(screen.getByTestId("detail").textContent).toBe("Old:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("0");
+
+    dbTitle = "New";
+    dbReminders = 1;
+    dbToken = 1;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(screen.getByTestId("list").textContent).toBe("New:true");
+    expect(screen.getByTestId("detail").textContent).toBe("New:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("1");
+  });
+
+  test("releases a slow first check after 100ms and catches outside changes when the delayed baseline lands", async () => {
+    const firstToken = deferred<number>();
+    let dbTitle = "Old";
+    let dbReminders = 0;
+    let tokenCalls = 0;
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") {
+        tokenCalls += 1;
+        return tokenCalls === 1 ? firstToken.promise : Promise.resolve(1);
+      }
+      if (command === "list_titles") return Promise.resolve(dbTitle);
+      if (command === "show_detail") return Promise.resolve(dbTitle);
+      if (command === "inbox_badge") return Promise.resolve(dbReminders);
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "slow-first-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "slow-first-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const readReminders = () => bridge.invoke("inbox_badge") as Promise<number>;
+
+    render(
+      <WorkspaceReads>
+        {mountViews(listSpec, detailSpec, readReminders)}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(99);
+    });
+    expect(screen.queryByTestId("list")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.getByTestId("list").textContent).toBe("Old:true");
+    expect(screen.getByTestId("detail").textContent).toBe("Old:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("0");
+
+    dbTitle = "New";
+    dbReminders = 1;
+    await act(async () => {
+      firstToken.resolve(1);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByTestId("list").textContent).toBe("New:true");
+    expect(screen.getByTestId("detail").textContent).toBe("New:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("1");
+  });
+
+  test("does not auto-retry an idle failed read on a missing baseline, yet retries on a real token move or explicit Retry", async () => {
+    let dbToken = 0;
+    let dbTitle = "Old";
+    let tokenCalls = 0;
+    let failingCalls = 0;
+    let retry!: () => Promise<void>;
+
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") {
+        tokenCalls += 1;
+        return tokenCalls === 1
+          ? Promise.reject(new Error("offline"))
+          : Promise.resolve(dbToken);
+      }
+      if (command === "list_titles") return Promise.resolve(dbTitle);
+      if (command === "show_detail") return Promise.resolve(dbTitle);
+      if (command === "inbox_badge") return Promise.resolve(0);
+      if (command === "failing_read") {
+        failingCalls += 1;
+        return failingCalls === 1
+          ? Promise.reject(new Error("locked"))
+          : Promise.resolve(`Recovered-${failingCalls}`);
+      }
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "adr-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "adr-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const failingSpec = read({
+      key: "adr-failing",
+      call: () => bridge.invoke("failing_read") as Promise<string>,
+      failure: "load failing",
+    });
+
+    render(
+      <WorkspaceReads>
+        {mountViews(
+          listSpec,
+          detailSpec,
+          () => bridge.invoke("inbox_badge") as Promise<number>,
+          { failingSpec, onRetryReady: (fn) => (retry = fn) },
+        )}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("failing").textContent).toBe("failed:");
+    expect(failingCalls).toBe(1);
+
+    // Recovered baseline after failed first poll reconciles healthy reads only.
+    dbTitle = "New";
+    dbToken = 1;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByTestId("list").textContent).toBe("New:true");
+    expect(screen.getByTestId("failing").textContent).toBe("failed:");
+    expect(failingCalls).toBe(1);
+
+    // A genuine token move retries the failed read.
+    dbToken = 2;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByTestId("failing").textContent).toBe("ready:Recovered-2");
+    expect(failingCalls).toBe(2);
+
+    await act(async () => {
+      await retry();
+    });
+    expect(screen.getByTestId("failing").textContent).toBe("ready:Recovered-3");
+    expect(failingCalls).toBe(3);
+  });
+
+  test("restarts an in-flight manual Retry when missing-baseline reconciliation fires", async () => {
+    const retryRead = deferred<string>();
+    let dbToken = 0;
+    let dbTitle = "Old";
+    let tokenCalls = 0;
+    let failingCalls = 0;
+    let retry!: () => Promise<void>;
+
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") {
+        tokenCalls += 1;
+        return tokenCalls === 1
+          ? Promise.reject(new Error("offline"))
+          : Promise.resolve(dbToken);
+      }
+      if (command === "list_titles") return Promise.resolve(dbTitle);
+      if (command === "show_detail") return Promise.resolve(dbTitle);
+      if (command === "inbox_badge") return Promise.resolve(0);
+      if (command === "failing_retry_inflight") {
+        failingCalls += 1;
+        if (failingCalls === 1) return Promise.reject(new Error("locked"));
+        if (failingCalls === 2) return retryRead.promise;
+        return Promise.resolve(dbTitle);
+      }
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "retry-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "retry-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const failingSpec = read({
+      key: "retry-inflight",
+      call: () => bridge.invoke("failing_retry_inflight") as Promise<string>,
+      failure: "load failing",
+    });
+
+    render(
+      <WorkspaceReads>
+        {mountViews(
+          listSpec,
+          detailSpec,
+          () => bridge.invoke("inbox_badge") as Promise<number>,
+          { failingSpec, onRetryReady: (fn) => (retry = fn) },
+        )}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("failing").textContent).toBe("failed:");
+
+    let retryResolved = false;
+    act(() => {
+      void retry().then(() => {
+        retryResolved = true;
+      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(failingCalls).toBe(2);
+
+    dbTitle = "New";
+    dbToken = 1;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(failingCalls).toBe(3);
+
+    await act(async () => {
+      retryRead.resolve("Old");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("failing").textContent).toBe("ready:New");
+    expect(retryResolved).toBe(true);
+  });
+
+  test("catches outside changes after closing and reopening views sharing a change signal", async () => {
+    const shared = pollWorkspaceChanges();
+    const remountToken = deferred<number>();
+    let dbToken = 0;
+    let dbTitle = "Old";
+    let dbInbox = 0;
+    let tokenCalls = 0;
+    bridge.invoke.mockImplementation((command: string) => {
+      if (command === "workspace_change_token") {
+        tokenCalls += 1;
+        if (tokenCalls === 2) return remountToken.promise;
+        return Promise.resolve(dbToken);
+      }
+      if (command === "list_titles") return Promise.resolve(dbTitle);
+      if (command === "show_detail") return Promise.resolve(dbTitle);
+      if (command === "inbox_badge") return Promise.resolve(dbInbox);
+      return Promise.resolve(null);
+    });
+
+    const listSpec = read({
+      key: "reopen-list",
+      call: () => bridge.invoke("list_titles") as Promise<string>,
+      failure: "load list",
+    });
+    const detailSpec = read({
+      key: "reopen-detail",
+      call: () => bridge.invoke("show_detail") as Promise<string>,
+      failure: "load ticket",
+    });
+    const readReminders = () => bridge.invoke("inbox_badge") as Promise<number>;
+
+    const first = render(
+      <WorkspaceReads signal={shared}>
+        {mountViews(listSpec, detailSpec, readReminders)}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId("list").textContent).toBe("Old:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("0");
+    first.unmount();
+
+    // Reopen while the new mount's first baseline poll is still pending.
+    render(
+      <WorkspaceReads signal={shared}>
+        {mountViews(listSpec, detailSpec, readReminders)}
+      </WorkspaceReads>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    dbTitle = "After reopen";
+    dbInbox = 3;
+    dbToken = 1;
+    await act(async () => {
+      remountToken.resolve(1);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(screen.getByTestId("list").textContent).toBe("After reopen:true");
+    expect(screen.getByTestId("detail").textContent).toBe("After reopen:true");
+    expect(screen.getByTestId("inbox").textContent).toBe("3");
+  });
 });

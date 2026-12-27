@@ -198,7 +198,9 @@ test("adding approves exactly what was shown, then opens the new source's page",
       name: "Add source",
     }),
   );
-  await waitFor(() => expect(onOpen).toHaveBeenCalledWith("jira"));
+  await waitFor(() =>
+    expect(onOpen).toHaveBeenCalledWith("source-provider:jira"),
+  );
   expect(sourcesClient.addExtension).toHaveBeenCalledWith("token-1");
   expect(readCatalog).toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -368,4 +370,45 @@ test("removing a source asks first and returns to the table", async () => {
   await waitFor(() => expect(onBack).toHaveBeenCalled());
   expect(sourcesClient.removeExtension).toHaveBeenCalledWith("jira");
   expect(onChanged).toHaveBeenCalled();
+});
+
+test("adding a custom source whose provider ID collides with a saved connection opens the unsaved provider page", async () => {
+  const existing: SourceEntry = {
+    ...jira,
+    connector: { ...jira.connector, provider: "desk", name: "Desk" },
+    saved: {
+      id: "desk-2",
+      name: "Desk Studio",
+      provider: "desk",
+      account: "studio",
+      config: {},
+      saved_at: "2026-01-01T00:00:00Z",
+    },
+    extension: undefined,
+  };
+  const colliding: SourceEntry = {
+    ...jira,
+    connector: { ...jira.connector, provider: "desk-2", name: "Desk Next" },
+    saved: null,
+    next_id: "desk-2-2",
+    extension: { ...extension, id: "desk-2" },
+  };
+  vi.mocked(sourcesClient.prepareExtension).mockResolvedValue({
+    ...consent,
+    extension: { ...extension, id: "desk-2" },
+  });
+  vi.mocked(sourcesClient.addExtension).mockResolvedValue({
+    ...extension,
+    id: "desk-2",
+  });
+  const { onOpen } = showTable([existing, colliding]);
+  await pickFolder();
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Add source",
+    }),
+  );
+  await waitFor(() =>
+    expect(onOpen).toHaveBeenCalledWith("source-provider:desk-2"),
+  );
 });

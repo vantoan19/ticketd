@@ -33,6 +33,7 @@ pub(super) fn has_hold_order(connection: &Connection) -> Result<bool, Error> {
 // own status rows and lifetimes, independently of extension connections.
 pub(super) struct StatusQueries {
     pub(super) partitions: &'static str,
+    pub(super) last_attempt: &'static str,
     pub(super) success: &'static str,
     pub(super) failure: &'static str,
     pub(super) hold: &'static str,
@@ -44,20 +45,19 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
         ($table:literal, $key:literal) => {
             StatusQueries {
                 partitions: concat!("SELECT read_partitions, last_refreshed_at IS NOT NULL FROM ", $table, " WHERE ", $key, " = ?1"),
+                last_attempt: concat!("SELECT last_attempt_at FROM ", $table, " WHERE ", $key, " = ?1"),
                 success: concat!(
                     "INSERT INTO ", $table, " (", $key, ", last_attempt_at, last_refreshed_at, partial_message, last_checked_tickets, read_partitions) VALUES (?1, ?2, ?2, ?3, ?4, ?5)
                      ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, last_refreshed_at = ?2,
                      error_code = NULL, error_message = NULL, failing_since = NULL,
                      retry_after = CASE WHEN julianday(retry_attempt_at) > julianday(?2) THEN retry_after END,
                      retry_attempt_at = CASE WHEN julianday(retry_attempt_at) > julianday(?2) THEN retry_attempt_at END,
-                     partial_message = ?3, last_checked_tickets = ?4, read_partitions = ?5
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
+                     partial_message = ?3, last_checked_tickets = ?4, read_partitions = ?5"),
                 failure: concat!(
                     "INSERT INTO ", $table, " (", $key, ", last_attempt_at, error_code, error_message, failing_since)
                      VALUES (?1, ?2, ?3, ?4, ?2)
                      ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, error_code = ?3, error_message = ?4,
-                     failing_since = COALESCE(failing_since, ?2), partial_message = NULL
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
+                     failing_since = COALESCE(failing_since, ?2), partial_message = NULL"),
                 hold: concat!(
                     "INSERT INTO ", $table, " (", $key, ", retry_after, retry_attempt_at) VALUES (?1, ?2, ?4)
                      ON CONFLICT(", $key, ") DO UPDATE SET retry_attempt_at = ?4, retry_after = CASE
