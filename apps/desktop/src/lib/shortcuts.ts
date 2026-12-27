@@ -115,12 +115,6 @@ export const SHORTCUTS = [
     label: "Move the selected notes",
   },
   {
-    id: "whiteboard-tags",
-    keys: [["T"]],
-    scope: "Whiteboards",
-    label: "Tag the selected notes",
-  },
-  {
     id: "whiteboard-width",
     keys: [
       ["Mod", "ArrowLeft"],
@@ -131,9 +125,21 @@ export const SHORTCUTS = [
     label: "Make the selected notes narrower or wider",
   },
   {
+    id: "whiteboard-tags",
+    keys: [["T"]],
+    scope: "Whiteboards",
+    label: "Tag the selected notes",
+  },
+  {
+    id: "whiteboard-chat",
+    keys: [["Mod", "L"]],
+    scope: "Whiteboards",
+    label: "Add the selected notes to a Chat",
+  },
+  {
     id: "whiteboard-trash",
     keys: [["Backspace"], ["Delete"]],
-    shown: [["Backspace"]],
+    shown: [["⌫"]],
     scope: "Whiteboards",
     label: "Move the selected notes to Trash",
   },
