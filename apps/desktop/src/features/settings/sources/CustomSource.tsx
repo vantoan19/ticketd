@@ -14,6 +14,7 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { ProgramFacts } from "@/features/settings/sources/custom-source";
 import { useAddCustomSource } from "@/features/settings/sources/use-add-custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
   plural,
@@ -180,7 +181,6 @@ export function CustomSourceEmpty({
   onConnected: (source: SavedSource) => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const { readCatalog } = useSourceActivity();
   const { connector } = entry;
   if (adding && entry.next_id)
     return (
@@ -188,7 +188,7 @@ export function CustomSourceEmpty({
         entry={entry}
         hidden={hidden}
         {...(catalogMissing && {
-          onCheckMissingProgram: () => readCatalog?.(),
+          missingProgramRecovery: <MissingSourceRecovery entry={entry} />,
         })}
         adding={{
           id: entry.next_id,

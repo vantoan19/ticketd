@@ -15,6 +15,7 @@ import {
 } from "@/features/settings/settings-sections";
 import { AddCustomSourceRow } from "@/features/settings/sources/custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
+import { MissingSourceRecovery } from "@/features/settings/sources/MissingSourceRecovery";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
@@ -91,18 +92,46 @@ export function SourcesPage({
   }, [active, opening, checking, blocked, entries, onOpen]);
   const now = useNow();
   const waiting = useWaitingDelay(loading || checking);
-  const projectEntry = projectSetup
+  const projectPage =
+    projectSetup &&
+    JSON.stringify([projectSetup.setup.projectId, projectSetup.setup.provider]);
+  const currentProjectEntry = projectSetup
     ? entries.find(
-        ({ connector, next_id }) =>
-          connector.provider === projectSetup.setup.provider && next_id,
+        ({ connector, next_id, unavailable }) =>
+          connector.provider === projectSetup.setup.provider &&
+          next_id &&
+          !unavailable,
       )
     : undefined;
+  const [activeProjectEntry, setActiveProjectEntry] = useState<{
+    page: string;
+    entry: SourceEntry;
+  } | null>(null);
+  if (
+    projectPage &&
+    currentProjectEntry &&
+    (activeProjectEntry?.page !== projectPage ||
+      activeProjectEntry.entry !== currentProjectEntry)
+  )
+    setActiveProjectEntry({ page: projectPage, entry: currentProjectEntry });
+  else if (activeProjectEntry && activeProjectEntry.page !== projectPage)
+    setActiveProjectEntry(null);
+  const projectEntry =
+    currentProjectEntry ??
+    (activeProjectEntry?.page === projectPage
+      ? activeProjectEntry.entry
+      : null);
 
   if (projectSetup && projectEntry?.next_id) {
     return (
       <SourceCard
-        key={projectEntry.next_id}
+        key={projectPage}
         entry={{ ...projectEntry, saved: null }}
+        {...(!currentProjectEntry && {
+          missingProgramRecovery: (
+            <MissingSourceRecovery entry={projectEntry} />
+          ),
+        })}
         initialRepository={projectSetup.setup.repository}
         adding={{
           id: projectEntry.next_id,

@@ -325,3 +325,23 @@
 .settings-page [data-slot="status-label"] > [data-slot="status-dot"] {
   --status-dot-size: 8px;
 }
+
+/* Ticket sources retain their rows during a catalog check. */
+.sources-table tbody tr:has(.sources-table-open:enabled) {
+  cursor: pointer;
+}
+.sources-table tbody tr:has(.sources-table-open:enabled):hover {
+  background: var(--hover);
+}
+.sources-table-open:enabled {
+  cursor: pointer;
+}
+.sources-table-open:disabled {
+  color: var(--disabled-foreground);
+}
+.custom-source-add:enabled {
+  cursor: pointer;
+}
+.custom-source-add:disabled {
+  color: var(--disabled-foreground);
+}

@@ -10,7 +10,10 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { sourcePageId } from "@/features/settings/sources/source-rows";
+import {
+  sourcePageId,
+  sourceProviderPageId,
+} from "@/features/settings/sources/source-rows";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -133,38 +136,38 @@ export function SettingsView({
   const chosen = resolveSettingsPage(chosenName, { browserSupported });
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
-  const [activeCustomSource, setActiveCustomSource] = useState<{
+  const [activeProvider, setActiveProvider] = useState<{
     entry: SourceEntry;
     restores: number;
   } | null>(null);
-  const listedSource = sources.find(
-    (entry) => sourcePageId(entry) === selected,
-  );
-  // A removed unsaved provider can disappear while its open form is waiting for
-  // a save reply. Retain only the active detail, until the person leaves it.
-  if (
-    listedSource?.extension &&
-    !listedSource.saved &&
-    !listedSource.development
-  ) {
-    if (
-      activeCustomSource?.entry !== listedSource ||
-      activeCustomSource.restores !== restores
-    )
-      setActiveCustomSource({ entry: listedSource, restores });
-  } else if (
-    activeCustomSource &&
-    (sourcePageId(activeCustomSource.entry) !== selected ||
-      activeCustomSource.restores !== restores)
-  ) {
-    setActiveCustomSource(null);
-  }
-  const removedSource =
-    !listedSource &&
-    activeCustomSource?.restores === restores &&
-    sourcePageId(activeCustomSource.entry) === selected
-      ? activeCustomSource.entry
+  const rememberedProvider =
+    activeProvider?.restores === restores &&
+    sourceProviderPageId(activeProvider.entry.connector.provider) === selected
+      ? activeProvider.entry
       : null;
+  const listedProvider = sources.find(
+    (entry) =>
+      !entry.saved && entry.extension && sourcePageId(entry) === selected,
+  );
+  // After a competing first save, the catalog lists connections instead of the
+  // provider. Keep the active form on its provider route with the latest next ID.
+  const currentProvider = sources.find(
+    (entry) =>
+      entry.connector.provider ===
+        (listedProvider ?? rememberedProvider)?.connector.provider &&
+      entry.next_id &&
+      !entry.unavailable,
+  );
+  if (currentProvider && currentProvider !== rememberedProvider)
+    setActiveProvider({ entry: currentProvider, restores });
+  else if (activeProvider && !rememberedProvider) setActiveProvider(null);
+  const retainedProvider =
+    rememberedProvider && (!listedProvider || !currentProvider)
+      ? { ...(currentProvider ?? rememberedProvider), saved: null }
+      : null;
+  const sourcePages = retainedProvider
+    ? [...sources.filter((entry) => entry !== listedProvider), retainedProvider]
+    : sources;
   // Every page shares one scroll container, so a page would otherwise open at
   // the scroll offset the previous one was left at. Before paint: no jump.
   const scroller = useRef<HTMLDivElement>(null);
@@ -342,7 +345,7 @@ export function SettingsView({
           void refreshGithubReadiness?.(false);
         }}
       />
-      {(removedSource ? [...sources, removedSource] : sources)
+      {sourcePages
         .filter(({ connector }) => connector.provider !== "github")
         .map((entry) => {
           const pageId = sourcePageId(entry);
@@ -350,7 +353,7 @@ export function SettingsView({
             <SourcePage
               key={`${restores}:${pageId}`}
               entry={entry}
-              catalogMissing={entry === removedSource}
+              catalogMissing={entry === retainedProvider && !currentProvider}
               active={selected === pageId}
               onBack={() => onSelect?.("ticket-sources")}
               {...(onSourcesChanged && {
