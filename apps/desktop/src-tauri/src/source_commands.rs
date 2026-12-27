@@ -2,7 +2,9 @@ use crate::command_dispatch::blocking;
 use crate::{BridgeFailure, open_workspace, wake};
 use ticketd_core::{
     Project, Ticket, TicketFilter, WriteRequest, WriteResult,
-    source::{ExtensionRegistry, RefreshControl, RefreshProgress},
+    source::{
+        ExtensionLifecycleFailure, ExtensionRegistry, RefreshControl, RefreshProgress, SourceError,
+    },
 };
 
 #[tauri::command]
@@ -138,22 +140,29 @@ impl From<ticketd_core::source::AddError> for SourceFailure {
     }
 }
 
-impl From<ticketd_core::source::SourceError> for SourceFailure {
-    fn from(error: ticketd_core::source::SourceError) -> Self {
-        use ticketd_core::source::{ExtensionLifecycleFailure, SourceError, Surface};
-
-        let code = match &error {
-            SourceError::ExtensionLifecycle { failure, .. } => match failure {
-                ExtensionLifecycleFailure::ApprovalRetired => "extension_approval_retired",
-                ExtensionLifecycleFailure::ShutdownUnconfirmed => "extension_shutdown_unconfirmed",
-                ExtensionLifecycleFailure::RegistrationChanged => "extension_registration_changed",
-            },
-            _ => error.code(),
-        };
-        Self {
-            code,
+impl From<SourceError> for SourceFailure {
+    fn from(error: SourceError) -> Self {
+        let report = Self {
+            code: error.code(),
             fields: error.issues().to_vec(),
-            message: error.message_for(Surface::Desktop),
+            message: error.message_for(ticketd_core::source::Surface::Desktop),
+        };
+        match error {
+            SourceError::ExtensionLifecycle { failure, .. } => match failure {
+                ExtensionLifecycleFailure::ApprovalRetired => Self {
+                    code: "extension_approval_retired",
+                    ..report
+                },
+                ExtensionLifecycleFailure::ShutdownUnconfirmed => Self {
+                    code: "extension_shutdown_unconfirmed",
+                    ..report
+                },
+                ExtensionLifecycleFailure::RegistrationChanged => Self {
+                    code: "extension_registration_changed",
+                    ..report
+                },
+            },
+            _ => report,
         }
     }
 }
@@ -887,8 +896,6 @@ mod tests {
 
     #[test]
     fn a_source_failure_crosses_the_bridge_with_the_public_message() {
-        use ticketd_core::source::SourceError;
-
         let error = SourceError::Unavailable("GitHub could not be reached".into())
             .with_detail("synthetic transport diagnostic");
         let failure = serde_json::to_value(SourceFailure::from(error)).expect("serializable");
@@ -904,8 +911,6 @@ mod tests {
 
     #[test]
     fn desktop_source_failures_distinguish_approval_and_shutdown_from_transport() {
-        use ticketd_core::source::{ExtensionLifecycleFailure, SourceError};
-
         for (failure, code) in [
             (
                 ExtensionLifecycleFailure::ApprovalRetired,
