@@ -1672,6 +1672,7 @@ test.each([
 
 test.each([
   ["behind the save bar", 540, 440, true],
+  ["with only Details covered", 500, 400, true],
   ["already visible", 400, 300, false],
   ["after scrolling away", 680, 580, false],
 ] as const)(
@@ -1687,6 +1688,11 @@ test.each([
     const footer = screen.getByRole("region", { name: "Save changes" });
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function (this: Element) {
+        if (
+          this.classList.contains("settings-list-row") &&
+          this.querySelector('[role="alert"]')
+        )
+          return new DOMRect(0, top, 240, 88);
         const y =
           this === footer
             ? 550
@@ -1701,7 +1707,9 @@ test.each([
     expect(alert.textContent).toContain(
       "Changes from the old program were discarded",
     );
-    expect(scroll.mock.instances.includes(alert)).toBe(reveal);
+    expect(scroll.mock.instances.some((target) => target.contains(alert))).toBe(
+      reveal,
+    );
   },
 );
 

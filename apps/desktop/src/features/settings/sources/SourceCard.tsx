@@ -476,7 +476,7 @@ export function SourceCard({
     : null;
   const syncRequestedHere = useRef(false);
   const syncAction = useRef<HTMLButtonElement>(null);
-  const syncAlert = useRef<HTMLSpanElement>(null);
+  const syncFailureRow = useRef<HTMLDivElement>(null);
   const saveBarRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // The popup shares these outcomes. Only reveal a result requested on this
@@ -484,16 +484,16 @@ export function SourceCard({
     if (hidden) syncRequestedHere.current = false;
     if (!syncRequestedHere.current || activeSync) return;
     syncRequestedHere.current = false;
-    const alert = syncAlert.current;
-    if (!alert || !syncAction.current || !saveBarRef.current) return;
+    const row = syncFailureRow.current;
+    if (!row || !syncAction.current || !saveBarRef.current) return;
     const action = syncAction.current.getBoundingClientRect();
     const bottom = saveBarRef.current.getBoundingClientRect().top;
     if (
       action.bottom > 0 &&
       action.top < bottom &&
-      alert.getBoundingClientRect().bottom > bottom
+      row.getBoundingClientRect().bottom > bottom
     )
-      alert.scrollIntoView({ block: "center" });
+      row.scrollIntoView({ block: "center" });
   }, [hidden, activeSync, outcome, refreshes.active]);
   const retry = isExtensionLatched(outcome?.error?.code ?? health?.error?.code);
   const progress =
@@ -1001,8 +1001,9 @@ export function SourceCard({
           />
           {(syncFailure || outcome?.cancelError) && (
             <SettingsRow
+              ref={syncFailureRow}
               description={
-                <span ref={syncAlert} role="alert">
+                <span role="alert">
                   {outcome?.cancelError
                     ? describeFailure(outcome.cancelError, "cancel this sync")
                         .sentence

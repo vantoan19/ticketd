@@ -34,6 +34,7 @@ export function SettingsList({
  * and the focus target when returning to the row.
  */
 export function SettingsRow({
+  ref,
   className,
   leading,
   title,
@@ -51,6 +52,7 @@ export function SettingsRow({
   openButtonRef,
   children,
 }: {
+  ref?: Ref<HTMLDivElement>;
   className?: string;
   leading?: ReactNode;
   title?: ReactNode;
@@ -91,6 +93,7 @@ export function SettingsRow({
   };
   return (
     <div
+      ref={ref}
       className={cn("settings-list-row", className)}
       data-variant={variant}
       data-tight={tight || undefined}
