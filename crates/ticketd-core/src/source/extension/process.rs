@@ -29,6 +29,8 @@ use super::{
     },
 };
 
+use super::host::Close;
+
 pub(super) use super::wire::LINE_LIMIT;
 const STDERR_LIMIT: usize = 16 * 1024;
 const STDERR_QUEUE: usize = 256;
@@ -86,7 +88,7 @@ pub(super) struct CallBudget {
 
 pub(super) struct CallControl<'a> {
     pub refresh: Option<&'a RefreshControl>,
-    pub closing: &'a mut watch::Receiver<bool>,
+    pub closing: &'a mut watch::Receiver<Close>,
     pub deadline: Option<Instant>,
     pub source_id: Option<&'a str>,
 }
@@ -94,7 +96,7 @@ pub(super) struct CallControl<'a> {
 impl CallControl<'_> {
     async fn canceled(&mut self) {
         tokio::select! {
-            _ = self.closing.wait_for(|closed| *closed) => (),
+            _ = self.closing.wait_for(|closed| *closed != Close::Open) => (),
             _ = async {
                 if let Some(refresh) = self.refresh {
                     refresh.canceled().await;
@@ -362,14 +364,14 @@ impl Process {
         }
     }
 
-    pub(super) async fn shutdown(mut self) {
+    pub(super) async fn shutdown(mut self) -> bool {
         self.stdin.take();
         // Continue draining both pipes while EOF and termination take effect.
         // Output produced during shutdown is never reused by another session.
         let drain_stdout = async {
             let _ = tokio::io::copy(&mut self.stdout.reader, &mut tokio::io::sink()).await;
         };
-        let (_, ()) = tokio::join!(
+        let (_, confirmed) = tokio::join!(
             timeout(EOF_GRACE + REAP_LIMIT, drain_stdout),
             shutdown_child(&mut self.child),
         );
@@ -384,7 +386,12 @@ impl Process {
             let _ = writer.await;
         }
         let captured = self.stderr_bytes.load(Ordering::Relaxed);
-        tracing::debug!(captured_stderr_bytes = captured, "source extension stopped");
+        tracing::debug!(
+            captured_stderr_bytes = captured,
+            confirmed,
+            "source extension shutdown"
+        );
+        confirmed
     }
 }
 
@@ -487,7 +494,7 @@ async fn run_password_command(args: &[String]) -> Result<String, ()> {
     String::from_utf8(bytes).map_err(|_| ())
 }
 
-async fn shutdown_child(child: &mut OwnedChild) {
+async fn shutdown_child(child: &mut OwnedChild) -> bool {
     sleep(EOF_GRACE).await;
     #[cfg(unix)]
     if child.terminate().is_ok() {
@@ -496,5 +503,7 @@ async fn shutdown_child(child: &mut OwnedChild) {
     if let Err(error) = child.start_kill() {
         tracing::warn!(%error, "could not terminate the source extension process tree");
     }
-    let _ = timeout(REAP_LIMIT, child.wait()).await;
+    timeout(REAP_LIMIT, child.wait())
+        .await
+        .is_ok_and(|status| status.is_ok())
 }

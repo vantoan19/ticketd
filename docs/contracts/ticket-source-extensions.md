@@ -213,6 +213,15 @@ next call until the connection reaches five crashes within three minutes, or
 switches it off after three consecutive request or handshake timeouts.
 **Retry** clears those limits.
 
+Removing or replacing an extension revokes that specific approval. ticketd
+keeps saved Source connections and previously committed Ticket data. Other
+extensions keep running. A host that sees an approval revoked cancels any
+active request, then closes stdin and stops the affected process tree. A
+separate ticketd process notices the change on a subsequent registry check.
+The operation that changed the registration waits a bounded time for the
+children it owns and reports when it cannot confirm exit. If it reports an
+unconfirmed shutdown, quit and restart ticketd before retrying.
+
 The handshake, including the process's start, has 15 seconds. An ordinary
 request has a 30-second inactivity timeout and a five-minute hard deadline. To keep a long call active, send a
 `progress` notification with the active request's ID and the amount of work

@@ -5,6 +5,7 @@ use std::{
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use fs2::FileExt;
@@ -28,6 +29,71 @@ const PACKAGE_PREFIX: &str = ".source-package-";
 const STAGING_PREFIX: &str = ".source-stage-";
 const PACKAGE_DIR: &str = "package";
 const OWNERSHIP_MARKER: &str = ".ticketd-source-install";
+const APPROVAL_LOCK_LIMIT: Duration = Duration::from_secs(5);
+
+/// The same approval survives metadata reloads. New installed copies have unique
+/// package paths, and links have a generation, including when relinking the same folder.
+#[derive(Clone)]
+pub(super) struct Approval {
+    folder: Arc<Path>,
+    pub(super) launch: Arc<Launch>,
+}
+
+impl Approval {
+    // Record readers can observe an atomic cutover without waiting on a writer.
+    pub(super) fn check(&self) -> Result<(), SourceError> {
+        match read_record(&self.folder, &self.launch.manifest.id) {
+            Ok(record) if record.launch == *self.launch => Ok(()),
+            Ok(_) | Err(SourceError::UnknownProvider(_)) => Err(self.retired_error()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn lock(&self) -> Result<File, SourceError> {
+        let lock = approval_lock(&self.folder, false)?;
+        self.check()?;
+        Ok(lock)
+    }
+
+    pub(super) fn retired_error(&self) -> SourceError {
+        SourceError::NotSent(format!(
+            "source extension '{}' was removed or replaced. Add it again or retry with the current extension",
+            self.launch.manifest.id
+        ))
+    }
+}
+
+pub(in crate::source) struct RegistryApprovals {
+    folder: Arc<Path>,
+    entries: BTreeMap<String, Approval>,
+}
+
+/// Keep this alive through a local commit. Acquire before starting the SQLite
+/// write, and never call a connector while this guard is held.
+pub(in crate::source) struct ExtensionApprovals<'a> {
+    approvals: Option<&'a RegistryApprovals>,
+    _lock: Option<File>,
+}
+
+impl<'a> ExtensionApprovals<'a> {
+    pub(in crate::source) fn lock(
+        approvals: Option<&'a RegistryApprovals>,
+    ) -> Result<Self, SourceError> {
+        Ok(Self {
+            approvals,
+            _lock: approvals
+                .map(|a| approval_lock(&a.folder, false))
+                .transpose()?,
+        })
+    }
+
+    pub(in crate::source) fn check(&self, provider: &str) -> Result<(), SourceError> {
+        match self.approvals.and_then(|a| a.entries.get(provider)) {
+            Some(approval) => approval.check(),
+            None => Ok(()),
+        }
+    }
+}
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A device-local extension registration. Connections keep their own settings.
@@ -79,7 +145,7 @@ impl PreparedExtension {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Manifest {
     pub id: String,
@@ -186,7 +252,7 @@ impl Manifest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub(super) struct Launch {
     pub manifest: Manifest,
     folder: PathBuf,
@@ -196,7 +262,7 @@ pub(super) struct Launch {
     mode: LaunchMode,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 enum LaunchMode {
     #[default]
     Development,
@@ -370,7 +436,7 @@ struct Cache {
 /// Holds connector registrations and subprocess sessions for one ticketd
 /// process. Construct one on desktop and one for the duration of a CLI command.
 pub struct ExtensionRegistry {
-    folder: PathBuf,
+    folder: Arc<Path>,
     host: Arc<Host>,
     cache: Mutex<Cache>,
 }
@@ -421,7 +487,7 @@ impl ExtensionRegistry {
     /// An explicit registry path is also useful for isolated development fixtures.
     pub fn new(folder: PathBuf) -> Self {
         Self {
-            folder,
+            folder: folder.into(),
             host: Arc::new(Host::default()),
             cache: Mutex::new(Cache {
                 files: BTreeMap::new(),
@@ -431,20 +497,29 @@ impl ExtensionRegistry {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn set_host_limits(&self, limits: super::host::Limits) {
+        self.host.set_limits(limits);
+    }
+
     /// Lists cached metadata without asking subprocesses to start. A link made
     /// by a CLI while the desktop is open is visible on the next list.
     pub fn engine(&self) -> Result<Engine, SourceError> {
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
         let files = registry_files(&self.folder)?;
         if files != cache.files {
+            self.host.observe_retirements();
             let mut engine = Engine::builtin();
+            let mut approvals = BTreeMap::new();
             let mut development = BTreeSet::new();
             for (path, bytes) in &files {
                 let result: Result<_, SourceError> = (|| {
                     let record = decode_record(path.file_stem().and_then(OsStr::to_str), bytes)?;
                     let id = record.launch.manifest.id.clone();
                     let development = record.launch.is_development();
-                    engine.register(self.connector(record)?)?;
+                    let (connector, approval) = self.connector(record)?;
+                    engine.register(Box::new(connector))?;
+                    approvals.insert(id.clone(), approval);
                     Ok((id, development))
                 })();
                 match result {
@@ -456,6 +531,12 @@ impl ExtensionRegistry {
                         tracing::warn!(error_kind = error.code(), "could not load source extension")
                     }
                 }
+            }
+            if !approvals.is_empty() {
+                engine.set_extension_approvals(RegistryApprovals {
+                    folder: self.folder.clone(),
+                    entries: approvals,
+                });
             }
             *cache = Cache {
                 files,
@@ -482,10 +563,19 @@ impl ExtensionRegistry {
         options: &ConformanceOptions,
     ) -> Result<ConformanceReport, SourceError> {
         let engine = self.engine()?;
-        let record = self.read_record(provider)?;
+        let record = {
+            let approvals = engine.lock_extension_approvals()?;
+            approvals.check(provider)?;
+            self.read_record(provider)?
+        };
         record.launch.verify_trust()?;
         let probe = Host::default();
-        let refusal = probe.probe(Arc::new(record.launch), &[0]).and_then(|hello| {
+        let launch = Arc::new(record.launch);
+        let approval = Approval {
+            folder: self.folder.clone(),
+            launch: launch.clone(),
+        };
+        let refusal = probe.probe_registered(launch, approval, &[0]).and_then(|hello| {
             if ticketd_source_sdk::conformance::refused_version(&hello, 0, CONTRACT_VERSION) {
                 Ok(())
             } else {
@@ -510,9 +600,10 @@ impl ExtensionRegistry {
     pub fn link(&self, path: &Path) -> Result<RegisteredExtension, SourceError> {
         let launch = Launch::load(path)?;
         let _lock = self.lock()?;
-        if self
-            .read_record(&launch.manifest.id)
-            .is_ok_and(|record| record.launch.is_installed())
+        let previous = self.read_record(&launch.manifest.id).ok();
+        if previous
+            .as_ref()
+            .is_some_and(|record| record.launch.is_installed())
         {
             return Err(SourceError::NotSent(
                 "this source extension is installed; remove it before linking a development folder"
@@ -521,6 +612,7 @@ impl ExtensionRegistry {
         }
         let result = launch.registration();
         self.probe_and_record(launch)?;
+        self.finish_retirement(previous, "replaced")?;
         Ok(result)
     }
 
@@ -697,10 +789,7 @@ impl ExtensionRegistry {
             remove_package(&destination);
             return Err(error);
         }
-        if let Some(record) = previous {
-            self.remove_legacy_package(&record);
-        }
-        self.reap_packages();
+        self.finish_retirement(previous, "replaced")?;
         Ok(consent.extension)
     }
 
@@ -740,10 +829,30 @@ impl ExtensionRegistry {
         let record = self.read_record(id)?;
         // The atomic record update is authoritative. Deleting its package first
         // would let an interrupted removal strand a registered extension.
-        fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)?;
-        self.remove_legacy_package(&record);
+        {
+            let _approval_lock = approval_lock(&self.folder, true)?;
+            fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)?;
+        }
+        self.finish_retirement(Some(record), "removed")
+    }
+
+    fn finish_retirement(&self, previous: Option<Record>, action: &str) -> Result<(), SourceError> {
+        let result = if let Some(previous) = previous {
+            let stopped = self.host.retire(&previous.launch);
+            self.remove_legacy_package(&previous);
+            if stopped {
+                Ok(())
+            } else {
+                Err(SourceError::Unavailable(format!(
+                    "source extension '{}' was {action}, but ticketd could not confirm that its old program stopped. Quit and restart ticketd before retrying",
+                    previous.launch.manifest.id
+                )))
+            }
+        } else {
+            Ok(())
+        };
         self.reap_packages();
-        Ok(())
+        result
     }
 
     fn lock(&self) -> Result<File, SourceError> {
@@ -807,18 +916,7 @@ impl ExtensionRegistry {
     }
 
     fn read_record(&self, id: &str) -> Result<Record, SourceError> {
-        if !valid_id(id) {
-            return Err(SourceError::UnknownProvider(id.to_owned()));
-        }
-        let path = self.folder.join(format!("{id}.json"));
-        let bytes = read_limited(&path, RECORD_LIMIT).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                SourceError::UnknownProvider(id.to_owned())
-            } else {
-                storage_error(error)
-            }
-        })?;
-        decode_record(Some(id), &bytes)
+        read_record(&self.folder, id)
     }
 
     fn probe_and_record(&self, launch: Launch) -> Result<(), SourceError> {
@@ -843,17 +941,18 @@ impl ExtensionRegistry {
                 "the extension description is too large".into(),
             ));
         }
-        validation.register(self.connector(record)?)?;
+        validation.register(Box::new(self.connector(record)?.0))?;
         fs::create_dir_all(&self.folder).map_err(storage_error)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.folder).map_err(storage_error)?;
         file.write_all(&bytes).map_err(storage_error)?;
         file.as_file().sync_all().map_err(storage_error)?;
+        let _approval_lock = approval_lock(&self.folder, true)?;
         file.persist(&record_path)
             .map_err(|error| storage_error(error.error))?;
         Ok(())
     }
 
-    fn connector(&self, record: Record) -> Result<Box<dyn super::Connector>, SourceError> {
+    fn connector(&self, record: Record) -> Result<(ProcessConnector, Approval), SourceError> {
         record.launch.manifest.validate()?;
         validate_handshake(&record.launch, &record.hello)?;
         let mut description = record.hello.description.clone().ok_or_else(|| {
@@ -882,19 +981,28 @@ impl ExtensionRegistry {
             .presentation
             .hosts
             .clone_from(&record.launch.manifest.hosts);
-        Ok(Box::new(ProcessConnector {
-            definition: Definition {
-                launch: Arc::new(record.launch),
-                cached: Some(Arc::new(record.hello)),
+        let launch = Arc::new(record.launch);
+        let approval = Approval {
+            folder: self.folder.clone(),
+            launch: launch.clone(),
+        };
+        Ok((
+            ProcessConnector {
+                definition: Definition {
+                    launch,
+                    approval: Some(approval.clone()),
+                    cached: Some(Arc::new(record.hello)),
+                },
+                description,
+                connection_id: None,
+                credentials: Default::default(),
+                permitted_env: None,
+                workflow_credentials: None,
+                host: self.host.clone(),
+                refresh: None,
             },
-            description,
-            connection_id: None,
-            credentials: Default::default(),
-            permitted_env: None,
-            workflow_credentials: None,
-            host: self.host.clone(),
-            refresh: None,
-        }))
+            approval,
+        ))
     }
 }
 
@@ -946,6 +1054,21 @@ fn registry_files(folder: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, SourceErr
     Ok(files)
 }
 
+fn read_record(folder: &Path, id: &str) -> Result<Record, SourceError> {
+    if !valid_id(id) {
+        return Err(SourceError::UnknownProvider(id.to_owned()));
+    }
+    let path = folder.join(format!("{id}.json"));
+    let bytes = read_limited(&path, RECORD_LIMIT).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            SourceError::UnknownProvider(id.to_owned())
+        } else {
+            storage_error(error)
+        }
+    })?;
+    decode_record(Some(id), &bytes)
+}
+
 fn decode_record(id: Option<&str>, bytes: &[u8]) -> Result<Record, SourceError> {
     let record: Record = serde_json::from_slice(bytes)
         .map_err(|_| SourceError::Protocol("invalid source extension record".into()))?;
@@ -977,6 +1100,38 @@ fn registry_lock(folder: &Path) -> Result<File, SourceError> {
         .map_err(storage_error)?;
     FileExt::lock_exclusive(&file).map_err(storage_error)?;
     Ok(file)
+}
+
+// Writers already serialize package changes with the registry lock. Keep
+// approval locking separate so no reader waits on a probe or package cleanup.
+fn approval_lock(folder: &Path, exclusive: bool) -> Result<File, SourceError> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(folder.join(".approvals.lock"))
+        .map_err(storage_error)?;
+    let deadline = Instant::now() + APPROVAL_LOCK_LIMIT;
+    loop {
+        let result = if exclusive {
+            FileExt::try_lock_exclusive(&file)
+        } else {
+            FileExt::try_lock_shared(&file)
+        };
+        match result {
+            Ok(()) => return Ok(file),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                if Instant::now() >= deadline {
+                    return Err(SourceError::Unavailable(
+                        "the source extension registry is busy. Try again".into(),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(storage_error(error)),
+        }
+    }
 }
 
 fn package_provider(name: &str) -> Option<&str> {
