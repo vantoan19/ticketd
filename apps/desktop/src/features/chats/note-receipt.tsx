@@ -138,7 +138,12 @@ export function RestoreNotes({
     });
   };
   return (
-    <Button variant="ghost" size="compact" onClick={() => void restore()}>
+    <Button
+      variant="ghost"
+      size="compact"
+      data-named-restore={named || undefined}
+      onClick={() => void restore()}
+    >
       {named
         ? `Restore ${noteWords(change).count}${onBoard && boardName ? ` on ${boardName}` : ""}`
         : "Restore"}
