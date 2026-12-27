@@ -16,7 +16,7 @@ use serde_json::Value;
 use ticketd_process::{Frame, FrameBuffer, Overflow, OwnedChild};
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    process::{ChildStdin, ChildStdout, Command},
+    process::{ChildStdout, Command},
     sync::{Notify, mpsc, watch},
     task::JoinHandle,
     time::{Instant, Interval, interval, sleep, sleep_until, timeout},
@@ -33,6 +33,15 @@ use super::{
 };
 
 use super::{host::Close, registry::Approval};
+
+#[cfg(windows)]
+mod windows_stdin;
+#[cfg(unix)]
+use tokio::process::ChildStdin as ExtensionStdin;
+#[cfg(windows)]
+use windows_stdin::WindowsStdin as ExtensionStdin;
+#[cfg(all(test, windows))]
+pub(super) use windows_stdin::WindowsStdin;
 
 pub(super) use super::wire::LINE_LIMIT;
 const STDERR_LIMIT: usize = 16 * 1024;
@@ -155,7 +164,7 @@ enum Inbound {
 
 pub(super) struct Process {
     pub child: OwnedChild,
-    stdin: Option<ChildStdin>,
+    stdin: Option<ExtensionStdin>,
     pub stdout: Lines,
     redactions: Redactions,
     stderr_bytes: Arc<AtomicUsize>,
@@ -169,14 +178,22 @@ impl Process {
         redactions: Redactions,
         log: Option<Arc<ExtensionLog>>,
     ) -> Result<Self, SourceError> {
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        command.stdin(Stdio::piped());
+        #[cfg(windows)]
+        let stdin = {
+            let (reader, writer) = ExtensionStdin::pipe().map_err(|error| {
+                SourceError::NotSent(format!("could not open the extension stdin pipe: {error}"))
+            })?;
+            command.stdin(Stdio::from(reader));
+            writer
+        };
         let mut child = OwnedChild::spawn(command).map_err(|error| {
             SourceError::NotSent(format!("could not start the source extension: {error}"))
         })?;
         let missing_pipe = || SourceError::NotSent("could not open the extension pipes".into());
+        #[cfg(unix)]
         let stdin = child.stdin().ok_or_else(missing_pipe)?;
         let stdout = child.stdout().ok_or_else(missing_pipe)?;
         let mut reader = child.stderr().ok_or_else(missing_pipe)?;
