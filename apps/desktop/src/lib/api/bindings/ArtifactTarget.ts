@@ -4,8 +4,4 @@ import type { ArtifactCandidate } from "./ArtifactCandidate";
 /**
  * What following a reference reaches.
  */
-export type ArtifactTarget =
-  | { state: "version"; version_id: string; number: number }
-  | { state: "released"; version_id: string; number: number }
-  | { state: "unresolved"; candidates: Array<ArtifactCandidate> }
-  | { state: "missing" };
+export type ArtifactTarget = { "state": "version", version_id: string, number: number, } | { "state": "released", version_id: string, number: number, } | { "state": "unresolved", candidates: Array<ArtifactCandidate>, } | { "state": "missing" };

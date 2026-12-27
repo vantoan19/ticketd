@@ -3,19 +3,16 @@
 /**
  * One computer of the device registry, as Settings lists the computers that share this Workspace.
  */
-export type SyncDevice = {
-  id: string;
-  name: string;
-  /**
-   * The two-letter code in the references of tickets made on that computer.
-   */
-  code: string;
-  /**
-   * When that computer last uploaded a change; `None` until it has.
-   */
-  last_synced_at: string | null;
-  /**
-   * Whether this is the computer the list is read on.
-   */
-  this: boolean;
-};
+export type SyncDevice = { id: string, name: string,
+/**
+ * The two-letter code in the references of tickets made on that computer.
+ */
+code: string,
+/**
+ * When that computer last uploaded a change; `None` until it has.
+ */
+last_synced_at: string | null,
+/**
+ * Whether this is the computer the list is read on.
+ */
+this: boolean, };

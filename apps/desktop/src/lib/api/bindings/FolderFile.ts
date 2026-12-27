@@ -4,9 +4,7 @@
  * A file or folder offered by the composer's `@` menu, relative to the Chat's folder.
  */
 export type FolderFile = {
-  /**
-   * With `/` separators on every platform, as the composer inserts it.
-   */
-  path: string;
-  folder: boolean;
-};
+/**
+ * With `/` separators on every platform, as the composer inserts it.
+ */
+path: string, folder: boolean, };

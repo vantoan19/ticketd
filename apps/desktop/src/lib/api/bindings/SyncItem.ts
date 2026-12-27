@@ -4,19 +4,16 @@ import type { RecordKind } from "./RecordKind";
 /**
  * A record or Attachment named in the status.
  */
-export type SyncItem = {
-  kind: RecordKind;
-  id: string;
-  /**
-   * The Ticket reference; `None` for other kinds.
-   */
-  reference: string | null;
-  /**
-   * The record's title or name, or the Attachment's display name.
-   */
-  title: string;
-  /**
-   * Managed Attachment size, when the pending item is a file.
-   */
-  size_bytes?: number;
-};
+export type SyncItem = { kind: RecordKind, id: string,
+/**
+ * The Ticket reference; `None` for other kinds.
+ */
+reference: string | null,
+/**
+ * The record's title or name, or the Attachment's display name.
+ */
+title: string,
+/**
+ * Managed Attachment size, when the pending item is a file.
+ */
+size_bytes?: number, };

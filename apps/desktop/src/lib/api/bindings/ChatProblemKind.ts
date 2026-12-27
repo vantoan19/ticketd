@@ -3,19 +3,4 @@
 /**
  * Why a Chat cannot continue as it is (spec 21.6), in the Chat screens' terms.
  */
-export type ChatProblemKind =
-  | "not_installed"
-  | "incompatible"
-  | "unavailable"
-  | "probe_failed"
-  | "not_signed_in"
-  | "not_subscription"
-  | "sign_in_unknown"
-  | "usage_limit"
-  | "sandbox_unavailable"
-  | "uncertain_delivery"
-  | "folder_missing"
-  | "history_lost"
-  | "session_in_use"
-  | "stop_unconfirmed"
-  | "failed";
+export type ChatProblemKind = "not_installed" | "incompatible" | "unavailable" | "probe_failed" | "not_signed_in" | "not_subscription" | "sign_in_unknown" | "usage_limit" | "sandbox_unavailable" | "uncertain_delivery" | "folder_missing" | "history_lost" | "session_in_use" | "stop_unconfirmed" | "failed";

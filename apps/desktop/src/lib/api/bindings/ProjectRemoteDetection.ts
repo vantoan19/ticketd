@@ -5,10 +5,8 @@ import type { ProjectRemoteCandidate } from "./ProjectRemoteCandidate";
  * The checkout's valid hosted remotes, with a preferred Project remote when one is named
  * upstream or origin.
  */
-export type ProjectRemoteDetection = {
-  suggested: string | null;
-  /**
-   * Valid alternatives, or all candidates if there is no suggestion.
-   */
-  candidates: Array<ProjectRemoteCandidate>;
-};
+export type ProjectRemoteDetection = { suggested: string | null,
+/**
+ * Valid alternatives, or all candidates if there is no suggestion.
+ */
+candidates: Array<ProjectRemoteCandidate>, };

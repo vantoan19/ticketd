@@ -4,10 +4,8 @@ import type { MemoryScope } from "./MemoryScope";
 /**
  * One side of a change made differently on two desktops.
  */
-export type MemoryVersion = {
-  text: string;
-  /**
-   * `None` when the other desktop's scope cannot be read.
-   */
-  scope: MemoryScope | null;
-};
+export type MemoryVersion = { text: string,
+/**
+ * `None` when the other desktop's scope cannot be read.
+ */
+scope: MemoryScope | null, };

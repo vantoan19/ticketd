@@ -3,4 +3,4 @@
 /**
  * A favicon's bytes and media type, for the Project icon.
  */
-export type Favicon = { mime: string; bytes: Array<number> };
+export type Favicon = { mime: string, bytes: Array<number>, };

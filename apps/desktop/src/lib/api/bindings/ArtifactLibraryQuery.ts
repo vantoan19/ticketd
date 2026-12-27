@@ -5,42 +5,37 @@ import type { ArtifactType } from "./ArtifactType";
 /**
  * Every filter given must hold. Archived Artifacts are only in the Archived view.
  */
-export type ArtifactLibraryQuery = {
-  view: ArtifactLibraryView;
-  project_id: string | null;
-  /**
-   * Words that must all appear in the title, summary, type, tags, author, Plan names
-   * or ticket references.
-   */
-  text: string;
-  /**
-   * Any of these; empty means every type.
-   */
-  types: Array<ArtifactType>;
-  /**
-   * All of these.
-   */
-  tags: Array<string>;
-  /**
-   * The Agent that saved the current version; empty for a person.
-   */
-  author: string | null;
-  /**
-   * A ticket ID or reference the Artifact is directly linked to.
-   */
-  ticket_id: string | null;
-  /**
-   * A Plan the Artifact is directly linked to.
-   */
-  plan_id: string | null;
-  /**
-   * Inclusive, as an RFC 3339 UTC time or a date.
-   */
-  changed_since: string | null;
-  /**
-   * Inclusive, to the precision given: a date covers its whole day.
-   */
-  changed_until: string | null;
-  limit: number;
-  offset: number;
-};
+export type ArtifactLibraryQuery = { view: ArtifactLibraryView, project_id: string | null,
+/**
+ * Words that must all appear in the title, summary, type, tags, author, Plan names
+ * or ticket references.
+ */
+text: string,
+/**
+ * Any of these; empty means every type.
+ */
+types: Array<ArtifactType>,
+/**
+ * All of these.
+ */
+tags: Array<string>,
+/**
+ * The Agent that saved the current version; empty for a person.
+ */
+author: string | null,
+/**
+ * A ticket ID or reference the Artifact is directly linked to.
+ */
+ticket_id: string | null,
+/**
+ * A Plan the Artifact is directly linked to.
+ */
+plan_id: string | null,
+/**
+ * Inclusive, as an RFC 3339 UTC time or a date.
+ */
+changed_since: string | null,
+/**
+ * Inclusive, to the precision given: a date covers its whole day.
+ */
+changed_until: string | null, limit: number, offset: number, };

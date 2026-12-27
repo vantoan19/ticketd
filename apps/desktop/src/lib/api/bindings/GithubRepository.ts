@@ -2,13 +2,4 @@
 import type { SourceFailure } from "./SourceFailure";
 import type { SourceRepositoryProject } from "./SourceRepositoryProject";
 
-export type GithubRepository = {
-  project: SourceRepositoryProject | null;
-  project_login: string | null;
-  tracked_tickets: number;
-  last_refreshed_at: string | null;
-  error: SourceFailure | null;
-  repository: string;
-  assignee: string | null;
-  labels: Array<string>;
-};
+export type GithubRepository = { project: SourceRepositoryProject | null, project_login: string | null, tracked_tickets: number, last_refreshed_at: string | null, error: SourceFailure | null, repository: string, assignee: string | null, labels: Array<string>, };

@@ -6,15 +6,12 @@ import type { SettingView } from "./SettingView";
  * What New Chat's picker offers for one harness before any session: what the
  * installed harness itself reported.
  */
-export type HarnessOptionsView = {
-  harness_id: string;
-  models: Array<ModelChoiceView>;
-  /**
-   * `current` is unset: before a session only the harness's own setting applies.
-   */
-  permission: SettingView | null;
-  /**
-   * Why the picker offers only the harness's default model.
-   */
-  unavailable: string | null;
-};
+export type HarnessOptionsView = { harness_id: string, models: Array<ModelChoiceView>,
+/**
+ * `current` is unset: before a session only the harness's own setting applies.
+ */
+permission: SettingView | null,
+/**
+ * Why the picker offers only the harness's default model.
+ */
+unavailable: string | null, };

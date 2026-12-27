@@ -2,13 +2,11 @@
 import type { SourceStatus } from "./SourceStatus";
 
 export type DesktopSourceHealth = {
-  /**
-   * A refresh is running now (startup, periodic or explicit).
-   */
-  refreshing: boolean;
-  sources: Array<SourceStatus>;
-  /**
-   * How often the periodic refresh runs while the app is open, in seconds.
-   */
-  interval_secs: number;
-};
+/**
+ * A refresh is running now (startup, periodic or explicit).
+ */
+refreshing: boolean, sources: Array<SourceStatus>,
+/**
+ * How often the periodic refresh runs while the app is open, in seconds.
+ */
+interval_secs: number, };

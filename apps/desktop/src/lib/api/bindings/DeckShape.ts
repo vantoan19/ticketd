@@ -4,20 +4,8 @@ import type { DeckLine } from "./DeckLine";
 import type { DeckPicture } from "./DeckPicture";
 import type { DeckText } from "./DeckText";
 
-export type DeckShape = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  /**
-   * Degrees clockwise.
-   */
-  rotation: number;
-  flip_h: boolean;
-  flip_v: boolean;
-  geometry: "rect" | "round_rect" | "ellipse" | "line";
-  fill: DeckFill | null;
-  line: DeckLine | null;
-  picture: DeckPicture | null;
-  text: DeckText | null;
-};
+export type DeckShape = { x: number, y: number, width: number, height: number,
+/**
+ * Degrees clockwise.
+ */
+rotation: number, flip_h: boolean, flip_v: boolean, geometry: "rect" | "round_rect" | "ellipse" | "line", fill: DeckFill | null, line: DeckLine | null, picture: DeckPicture | null, text: DeckText | null, };

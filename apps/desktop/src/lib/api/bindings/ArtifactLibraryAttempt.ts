@@ -5,10 +5,8 @@ import type { ArtifactLibraryEntry } from "./ArtifactLibraryEntry";
 /**
  * An open or unfinished attempt as the library lists it.
  */
-export type ArtifactLibraryAttempt = {
-  attempt: ArtifactAttempt;
-  /**
-   * The Artifact it writes; absent while the attempt would create one.
-   */
-  entry: ArtifactLibraryEntry | null;
-};
+export type ArtifactLibraryAttempt = { attempt: ArtifactAttempt,
+/**
+ * The Artifact it writes; absent while the attempt would create one.
+ */
+entry: ArtifactLibraryEntry | null, };

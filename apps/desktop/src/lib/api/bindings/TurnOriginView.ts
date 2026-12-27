@@ -5,4 +5,4 @@
  * itself (`harness`), ticketd waking it after a sub-agent finished (`ticketd`), or
  * ticketd continuing it after a usage limit reset (`ticketd_continue`).
  */
-export type TurnOriginView = { by: string; sub_agent?: string };
+export type TurnOriginView = { by: string, sub_agent?: string, };

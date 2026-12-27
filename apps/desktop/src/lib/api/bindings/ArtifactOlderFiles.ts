@@ -5,7 +5,4 @@ import type { ArtifactOlderGroup } from "./ArtifactOlderGroup";
 /**
  * What there is to review, and what was grouped before and can still be undone.
  */
-export type ArtifactOlderFiles = {
-  groups: Array<ArtifactOlderGroup>;
-  groupings: Array<ArtifactGrouping>;
-};
+export type ArtifactOlderFiles = { groups: Array<ArtifactOlderGroup>, groupings: Array<ArtifactGrouping>, };

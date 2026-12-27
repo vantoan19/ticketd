@@ -5,25 +5,24 @@ import type { ArtifactViewPin } from "./ArtifactViewPin";
  * A record that links to the Artifact.
  */
 export type ArtifactViewLink = {
-  /**
-   * `ticket`, `plan` or `document`.
-   */
-  kind: "ticket" | "plan" | "document";
-  /**
-   * The ticket reference, Plan ID or Document ID.
-   */
-  record: string;
-  /**
-   * The ticket reference, Plan name or Document title.
-   */
-  label: string;
-  /**
-   * The version the link pins; absent when it follows current.
-   */
-  pinned: ArtifactViewPin | null;
-  /**
-   * Added as a link, so it can be removed here. A link written in the record's text
-   * is removed by editing the text.
-   */
-  removable: boolean;
-};
+/**
+ * `ticket`, `plan` or `document`.
+ */
+kind: "ticket" | "plan" | "document",
+/**
+ * The ticket reference, Plan ID or Document ID.
+ */
+record: string,
+/**
+ * The ticket reference, Plan name or Document title.
+ */
+label: string,
+/**
+ * The version the link pins; absent when it follows current.
+ */
+pinned: ArtifactViewPin | null,
+/**
+ * Added as a link, so it can be removed here. A link written in the record's text
+ * is removed by editing the text.
+ */
+removable: boolean, };

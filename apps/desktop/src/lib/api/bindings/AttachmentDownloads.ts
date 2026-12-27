@@ -3,4 +3,4 @@
 /**
  * Attachment bytes this device is still to fetch.
  */
-export type AttachmentDownloads = { count: number; bytes_left: number };
+export type AttachmentDownloads = { count: number, bytes_left: number, };

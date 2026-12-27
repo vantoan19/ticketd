@@ -7,16 +7,11 @@ import type { ArtifactTicketLink } from "./ArtifactTicketLink";
  * What the filter menus offer: the values in use outside the archive.
  */
 export type ArtifactLibraryFilters = {
-  /**
-   * Agents that saved a current version.
-   */
-  authors: Array<string>;
-  /**
-   * Whether a person saved one.
-   */
-  by_person: boolean;
-  tags: Array<string>;
-  tickets: Array<ArtifactTicketLink>;
-  plans: Array<ArtifactPlanLink>;
-  projects: Array<ArtifactProject>;
-};
+/**
+ * Agents that saved a current version.
+ */
+authors: Array<string>,
+/**
+ * Whether a person saved one.
+ */
+by_person: boolean, tags: Array<string>, tickets: Array<ArtifactTicketLink>, plans: Array<ArtifactPlanLink>, projects: Array<ArtifactProject>, };

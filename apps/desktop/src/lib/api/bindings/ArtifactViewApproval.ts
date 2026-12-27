@@ -3,4 +3,4 @@
 /**
  * The most recently approved version.
  */
-export type ArtifactViewApproval = { version_id: string; number: number };
+export type ArtifactViewApproval = { version_id: string, number: number, };

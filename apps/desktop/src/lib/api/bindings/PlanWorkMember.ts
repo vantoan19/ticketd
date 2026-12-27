@@ -2,10 +2,4 @@
 import type { PlanWorkBlocker } from "./PlanWorkBlocker";
 import type { PlanWorkGroup } from "./PlanWorkGroup";
 
-export type PlanWorkMember = {
-  group: PlanWorkGroup;
-  unblocks: number;
-  waits_on: Array<PlanWorkBlocker>;
-  section_order: number;
-  strip_order: number | null;
-};
+export type PlanWorkMember = { group: PlanWorkGroup, unblocks: number, waits_on: Array<PlanWorkBlocker>, section_order: number, strip_order: number | null, };

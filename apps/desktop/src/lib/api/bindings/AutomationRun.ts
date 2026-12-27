@@ -6,47 +6,39 @@ import type { AutomationRunTicket } from "./AutomationRunTicket";
 import type { RunAnswer } from "./RunAnswer";
 import type { WorkspaceEvent } from "./WorkspaceEvent";
 
-export type AutomationRun = {
-  id: string;
-  automation_id: string;
-  /**
-   * The Automation as it is called now, deleted or not.
-   */
-  automation_name: string;
-  /**
-   * The Workspace event that started it. `None` when a schedule or Run now did:
-   * nothing happened to a ticket, and the run has no ticket either.
-   */
-  event: WorkspaceEvent | null;
-  ticket: AutomationRunTicket | null;
-  /**
-   * The Automation as it was when the run was created. The run executes this, so
-   * a later edit never changes a run.
-   */
-  definition: AutomationDefinition;
-  status: AutomationRunStatus;
-  /**
-   * Why it needs attention.
-   */
-  reason: string | null;
-  /**
-   * It ended as Needs attention and the person has not yet run it again, taken
-   * it over or dismissed it.
-   */
-  needs_you: boolean;
-  /**
-   * How the person answered it, once a Needs attention run no longer needs them.
-   */
-  answer: RunAnswer | null;
-  /**
-   * Its Automation has been deleted since, so it cannot be run again.
-   */
-  automation_deleted: boolean;
-  created_at: string;
-  started_at: string | null;
-  ended_at: string | null;
-  /**
-   * The steps reached so far, in the order they ran.
-   */
-  steps: Array<AutomationRunStep>;
-};
+export type AutomationRun = { id: string, automation_id: string,
+/**
+ * The Automation as it is called now, deleted or not.
+ */
+automation_name: string,
+/**
+ * The Workspace event that started it. `None` when a schedule or Run now did:
+ * nothing happened to a ticket, and the run has no ticket either.
+ */
+event: WorkspaceEvent | null, ticket: AutomationRunTicket | null,
+/**
+ * The Automation as it was when the run was created. The run executes this, so
+ * a later edit never changes a run.
+ */
+definition: AutomationDefinition, status: AutomationRunStatus,
+/**
+ * Why it needs attention.
+ */
+reason: string | null,
+/**
+ * It ended as Needs attention and the person has not yet run it again, taken
+ * it over or dismissed it.
+ */
+needs_you: boolean,
+/**
+ * How the person answered it, once a Needs attention run no longer needs them.
+ */
+answer: RunAnswer | null,
+/**
+ * Its Automation has been deleted since, so it cannot be run again.
+ */
+automation_deleted: boolean, created_at: string, started_at: string | null, ended_at: string | null,
+/**
+ * The steps reached so far, in the order they ran.
+ */
+steps: Array<AutomationRunStep>, };

@@ -5,47 +5,33 @@ import type { ArtifactThumbnail } from "./ArtifactThumbnail";
 import type { ArtifactTicketLink } from "./ArtifactTicketLink";
 import type { ArtifactType } from "./ArtifactType";
 
-export type ArtifactLibraryEntry = {
-  id: string;
-  title: string;
-  summary: string | null;
-  artifact_type: ArtifactType;
-  /**
-   * While offline saves compete, the version they share.
-   */
-  current_version_id: string;
-  number: number;
-  /**
-   * When the newest of the current or competing versions was saved. Renaming and
-   * other edits of the Artifact do not count.
-   */
-  changed_at: string;
-  /**
-   * The Agent that saved it; absent for a person.
-   */
-  author: string | null;
-  projects: Array<ArtifactProject>;
-  /**
-   * Directly linked Plans. A ticket link is never its Plan's.
-   */
-  plans: Array<ArtifactPlanLink>;
-  /**
-   * Directly linked tickets.
-   */
-  tickets: Array<ArtifactTicketLink>;
-  tags: Array<string>;
-  favorite: boolean;
-  archived: boolean;
-  unresolved: boolean;
-  /**
-   * A member's contents are not on this computer.
-   */
-  incomplete: boolean;
-  member_count: number;
-  /**
-   * The member name that opens first, and the filename it was saved from.
-   */
-  primary: string;
-  primary_filename: string;
-  thumbnail: ArtifactThumbnail | null;
-};
+export type ArtifactLibraryEntry = { id: string, title: string, summary: string | null, artifact_type: ArtifactType,
+/**
+ * While offline saves compete, the version they share.
+ */
+current_version_id: string, number: number,
+/**
+ * When the newest of the current or competing versions was saved. Renaming and
+ * other edits of the Artifact do not count.
+ */
+changed_at: string,
+/**
+ * The Agent that saved it; absent for a person.
+ */
+author: string | null, projects: Array<ArtifactProject>,
+/**
+ * Directly linked Plans. A ticket link is never its Plan's.
+ */
+plans: Array<ArtifactPlanLink>,
+/**
+ * Directly linked tickets.
+ */
+tickets: Array<ArtifactTicketLink>, tags: Array<string>, favorite: boolean, archived: boolean, unresolved: boolean,
+/**
+ * A member's contents are not on this computer.
+ */
+incomplete: boolean, member_count: number,
+/**
+ * The member name that opens first, and the filename it was saved from.
+ */
+primary: string, primary_filename: string, thumbnail: ArtifactThumbnail | null, };

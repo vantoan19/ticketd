@@ -2,18 +2,12 @@
 import type { ProposalState } from "./ProposalState";
 import type { ProposedChange } from "./ProposedChange";
 
-export type Proposal = {
-  id: string;
-  change: ProposedChange;
-  /**
-   * Why it was suggested, for the person to read.
-   */
-  note: string;
-  /**
-   * The Harness or tool that suggested it; a label with no authority.
-   */
-  proposed_by: string | null;
-  state: ProposalState;
-  created_at: string;
-  decided_at: string | null;
-};
+export type Proposal = { id: string, change: ProposedChange,
+/**
+ * Why it was suggested, for the person to read.
+ */
+note: string,
+/**
+ * The Harness or tool that suggested it; a label with no authority.
+ */
+proposed_by: string | null, state: ProposalState, created_at: string, decided_at: string | null, };

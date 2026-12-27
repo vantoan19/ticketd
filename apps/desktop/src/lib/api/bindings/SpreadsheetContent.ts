@@ -4,7 +4,4 @@ import type { Sheet } from "./Sheet";
 /**
  * What a Spreadsheet member holds.
  */
-export type SpreadsheetContent =
-  | { kind: "workbook"; sheets: Array<Sheet> }
-  | { kind: "text"; text: string }
-  | { kind: "unreadable"; reason: string };
+export type SpreadsheetContent = { "kind": "workbook", sheets: Array<Sheet>, } | { "kind": "text", text: string, } | { "kind": "unreadable", reason: string, };

@@ -3,13 +3,4 @@
 /**
  * A browsing category inferred from the original filename, without reading bytes.
  */
-export type AttachmentFamily =
-  | "image"
-  | "audio"
-  | "video"
-  | "text"
-  | "code"
-  | "table"
-  | "pdf"
-  | "archive"
-  | "file";
+export type AttachmentFamily = "image" | "audio" | "video" | "text" | "code" | "table" | "pdf" | "archive" | "file";

@@ -5,23 +5,8 @@ import type { DocumentRole } from "./DocumentRole";
 import type { DocumentTicketContext } from "./DocumentTicketContext";
 import type { InstructionMode } from "./InstructionMode";
 
-export type DocumentSearchResult = {
-  id: string;
-  heading: string;
-  snippet: string;
-  origin_ticket: string | null;
-  tags: Array<string>;
-  updated_at: string;
-  plans: Array<DocumentPlanContext>;
-  tickets: Array<DocumentTicketContext>;
-  opened: boolean;
-  /**
-   * Whether this computer has pinned the Document.
-   */
-  pinned: boolean;
-  summary: string | null;
-  role?: DocumentRole;
-  active_workflow_guide?: boolean;
-  instruction_project?: DocumentInstructionProject;
-  instruction_mode?: InstructionMode;
-};
+export type DocumentSearchResult = { id: string, heading: string, snippet: string, origin_ticket: string | null, tags: Array<string>, updated_at: string, plans: Array<DocumentPlanContext>, tickets: Array<DocumentTicketContext>, opened: boolean,
+/**
+ * Whether this computer has pinned the Document.
+ */
+pinned: boolean, summary: string | null, role?: DocumentRole, active_workflow_guide?: boolean, instruction_project?: DocumentInstructionProject, instruction_mode?: InstructionMode, };

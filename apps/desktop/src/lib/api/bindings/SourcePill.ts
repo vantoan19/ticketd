@@ -6,25 +6,16 @@ import type { Status } from "./Status";
 /**
  * What the row shows about an external source and which actions are available.
  */
-export type SourcePill = {
-  provider: string;
-  /**
-   * What people call the provider, such as "GitHub".
-   */
-  provider_name: string;
-  /**
-   * Where the issue lives, such as "owner/repo".
-   */
-  place: string;
-  /**
-   * The provider's short number for the issue, such as "#98".
-   */
-  number: string;
-  display: string;
-  ownership: Ownership;
-  provider_icon_svg?: string;
-  place_label: string;
-  unavailable: boolean;
-  status_choices: Array<Status>;
-  duplicate_target: DuplicateTarget | null;
-};
+export type SourcePill = { provider: string,
+/**
+ * What people call the provider, such as "GitHub".
+ */
+provider_name: string,
+/**
+ * Where the issue lives, such as "owner/repo".
+ */
+place: string,
+/**
+ * The provider's short number for the issue, such as "#98".
+ */
+number: string, display: string, ownership: Ownership, provider_icon_svg?: string, place_label: string, unavailable: boolean, status_choices: Array<Status>, duplicate_target: DuplicateTarget | null, };

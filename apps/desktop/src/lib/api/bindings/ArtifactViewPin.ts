@@ -3,4 +3,4 @@
 /**
  * The version a link pins.
  */
-export type ArtifactViewPin = { version_id: string; number: number };
+export type ArtifactViewPin = { version_id: string, number: number, };

@@ -3,20 +3,12 @@
 /**
  * A note on a board's card: its place and the start of its text.
  */
-export type PreviewNote = {
-  id: string;
-  x: number;
-  y: number;
-  width: number;
-  color: string | null;
-  /**
-   * At most 200 characters of its Markdown, without pictures.
-   */
-  text: string;
-  /**
-   * The first picture's link.
-   */
-  picture: string | null;
-  group: string | null;
-  connects: Array<string>;
-};
+export type PreviewNote = { id: string, x: number, y: number, width: number, color: string | null,
+/**
+ * At most 200 characters of its Markdown, without pictures.
+ */
+text: string,
+/**
+ * The first picture's link.
+ */
+picture: string | null, group: string | null, connects: Array<string>, };

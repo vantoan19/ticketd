@@ -3,9 +3,4 @@
 /**
  * A change to an Artifact that adds no version.
  */
-export type ArtifactEditInput = {
-  title: string | null;
-  summary: string | null;
-  add_tags: Array<string>;
-  remove_tags: Array<string>;
-};
+export type ArtifactEditInput = { title: string | null, summary: string | null, add_tags: Array<string>, remove_tags: Array<string>, };

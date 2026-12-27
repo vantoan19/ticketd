@@ -3,23 +3,21 @@
 /**
  * Counts and the local ticket agents, with one digest shared by the renderer.
  */
-export type ChatOverview<T> = {
-  ticket_agents: T | null;
-  /**
-   * Chats waiting for the person (a request, uncertain delivery, an unseen failure),
-   * muted ones included: the sidebar count.
-   */
-  needs_you: number;
-  /**
-   * Chats with an unseen outcome that does not wait for the person.
-   */
-  unread: number;
-  /**
-   * Waiting Chats that are not muted: the app-icon count.
-   */
-  app_icon: number;
-  /**
-   * Chats running without waiting on the person: no Chat is in both counts.
-   */
-  working: number;
-};
+export type ChatOverview<T> = { ticket_agents: T | null,
+/**
+ * Chats waiting for the person (a request, uncertain delivery, an unseen failure),
+ * muted ones included: the sidebar count.
+ */
+needs_you: number,
+/**
+ * Chats with an unseen outcome that does not wait for the person.
+ */
+unread: number,
+/**
+ * Waiting Chats that are not muted: the app-icon count.
+ */
+app_icon: number,
+/**
+ * Chats running without waiting on the person: no Chat is in both counts.
+ */
+working: number, };

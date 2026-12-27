@@ -4,14 +4,4 @@ import type { WorkspaceSummary } from "./WorkspaceSummary";
 /**
  * The result of checking a backup file.
  */
-export type BackupCheck =
-  | { status: "valid"; format_version: number; summary: WorkspaceSummary }
-  | {
-      status: "newer_format";
-      backup_version: number;
-      supported_version: number;
-    }
-  | { status: "not_ticketd" }
-  | { status: "missing_tables"; tables: Array<string> }
-  | { status: "current_workspace" }
-  | { status: "damaged"; reason: string };
+export type BackupCheck = { "status": "valid", format_version: number, summary: WorkspaceSummary, } | { "status": "newer_format", backup_version: number, supported_version: number, } | { "status": "not_ticketd" } | { "status": "missing_tables", tables: Array<string>, } | { "status": "current_workspace" } | { "status": "damaged", reason: string, };

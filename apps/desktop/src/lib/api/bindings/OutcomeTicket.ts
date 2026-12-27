@@ -3,16 +3,12 @@
 /**
  * The ticket asked for from a conclusion.
  */
-export type OutcomeTicket = {
-  title: string;
-  body: string;
-  project_id?: string | null;
-  /**
-   * The agent creating it; none means the person.
-   */
-  agent?: string | null;
-  /**
-   * Make the local person follow the new ticket.
-   */
-  follow: boolean;
-};
+export type OutcomeTicket = { title: string, body: string, project_id?: string | null,
+/**
+ * The agent creating it; none means the person.
+ */
+agent?: string | null,
+/**
+ * Make the local person follow the new ticket.
+ */
+follow: boolean, };

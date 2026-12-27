@@ -4,19 +4,13 @@ import type { WorkspaceEventType } from "./WorkspaceEventType";
 import type { JsonValue } from "./serde_json/JsonValue";
 
 export type WorkspaceEvent = {
-  /**
-   * Grows with every event and is never reused: the cursor a reader keeps.
-   */
-  id: number;
-  type: WorkspaceEventType;
-  at: string;
-  ticket_id: string;
-  /**
-   * What changed, before and after, as an object of the changed fields. A created
-   * ticket, an added tag and a posted update have no previous value; a removed tag
-   * has no current one.
-   */
-  previous: JsonValue | null;
-  current: JsonValue | null;
-  actor: WorkspaceActor;
-};
+/**
+ * Grows with every event and is never reused: the cursor a reader keeps.
+ */
+id: number, type: WorkspaceEventType, at: string, ticket_id: string,
+/**
+ * What changed, before and after, as an object of the changed fields. A created
+ * ticket, an added tag and a posted update have no previous value; a removed tag
+ * has no current one.
+ */
+previous: JsonValue | null, current: JsonValue | null, actor: WorkspaceActor, };

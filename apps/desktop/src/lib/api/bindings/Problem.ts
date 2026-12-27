@@ -2,30 +2,22 @@
 import type { ChatProblemKind } from "./ChatProblemKind";
 import type { HistoryRecovery } from "./HistoryRecovery";
 
-export type Problem = {
-  kind: ChatProblemKind;
-  /**
-   * What the notice is titled; the list row says the same of a failed turn.
-   */
-  title: string;
-  /**
-   * Observed now, it keeps the Chat from taking a new message.
-   */
-  blocks_send: boolean;
-  message: string | null;
-  history_recovery?: HistoryRecovery;
-  command: string | null;
-  help_url: string | null;
-  path: string | null;
-  message_id: string | null;
-  /**
-   * When the provider said a usage limit resets, in seconds since the Unix epoch.
-   * `None` when it did not say.
-   */
-  resets_at: number | null;
-  /**
-   * The problem is why the last turn stopped, not a condition observed now: it is
-   * told, and it does not stop the next message.
-   */
-  past: boolean;
-};
+export type Problem = { kind: ChatProblemKind,
+/**
+ * What the notice is titled; the list row says the same of a failed turn.
+ */
+title: string,
+/**
+ * Observed now, it keeps the Chat from taking a new message.
+ */
+blocks_send: boolean, message: string | null, history_recovery?: HistoryRecovery, command: string | null, help_url: string | null, path: string | null, message_id: string | null,
+/**
+ * When the provider said a usage limit resets, in seconds since the Unix epoch.
+ * `None` when it did not say.
+ */
+resets_at: number | null,
+/**
+ * The problem is why the last turn stopped, not a condition observed now: it is
+ * told, and it does not stop the next message.
+ */
+past: boolean, };

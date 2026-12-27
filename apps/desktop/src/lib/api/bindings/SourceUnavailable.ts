@@ -3,11 +3,8 @@
 /**
  * Why and since when a ticket cannot be refreshed. Present only while it can't.
  */
-export type SourceUnavailable = {
-  code: string;
-  message: string;
-  /**
-   * When the first failed attempt of the current streak happened.
-   */
-  since: string;
-};
+export type SourceUnavailable = { code: string, message: string,
+/**
+ * When the first failed attempt of the current streak happened.
+ */
+since: string, };

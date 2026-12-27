@@ -3,5 +3,4 @@
 /**
  * Where a save that met a newer version should go.
  */
-export type ArtifactAttemptChoice =
-  { kind: "onto"; version_id: string } | { kind: "alternative"; title: string };
+export type ArtifactAttemptChoice = { "kind": "onto", version_id: string, } | { "kind": "alternative", title: string, };

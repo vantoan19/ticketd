@@ -4,9 +4,4 @@ import type { ArtifactType } from "./ArtifactType";
 /**
  * A related Artifact that a File could continue.
  */
-export type ArtifactContinuation = {
-  artifact_id: string;
-  title: string;
-  artifact_type: ArtifactType;
-  current_version_id: string;
-};
+export type ArtifactContinuation = { artifact_id: string, title: string, artifact_type: ArtifactType, current_version_id: string, };

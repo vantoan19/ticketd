@@ -2,13 +2,4 @@
 import type { MainObjectOwner } from "./MainObjectOwner";
 import type { TerminalStatus } from "./TerminalStatus";
 
-export type TerminalInfo = {
-  id: string;
-  owner: MainObjectOwner;
-  folder: string;
-  shell_name: string;
-  title: string;
-  status: TerminalStatus;
-  hidden_from_agents: boolean;
-  order: number;
-};
+export type TerminalInfo = { id: string, owner: MainObjectOwner, folder: string, shell_name: string, title: string, status: TerminalStatus, hidden_from_agents: boolean, order: number, };

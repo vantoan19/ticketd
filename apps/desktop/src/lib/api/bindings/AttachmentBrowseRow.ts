@@ -3,15 +3,4 @@ import type { Attachment } from "./Attachment";
 import type { AttachmentFamily } from "./AttachmentFamily";
 import type { AttachmentHome } from "./AttachmentHome";
 
-export type AttachmentBrowseRow = {
-  attachment: Attachment;
-  tags: Array<string>;
-  family: AttachmentFamily;
-  missing: boolean;
-  pdf_pages: number | null;
-  home: AttachmentHome | null;
-  used_in: number;
-  legacy_drafts_pending: boolean;
-  opened: boolean;
-  last_opened_at: string | null;
-};
+export type AttachmentBrowseRow = { attachment: Attachment, tags: Array<string>, family: AttachmentFamily, missing: boolean, pdf_pages: number | null, home: AttachmentHome | null, used_in: number, legacy_drafts_pending: boolean, opened: boolean, last_opened_at: string | null, };

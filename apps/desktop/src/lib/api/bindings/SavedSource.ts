@@ -7,16 +7,8 @@ import type { JsonValue } from "./serde_json/JsonValue";
  * Saving a source records only how to discover issues. It does not import
  * tickets and holds no credential.
  */
-export type SavedSource = {
-  id: string;
-  name: string;
-  provider: string;
-  config: { [key in string]: JsonValue };
-  /**
-   * The account the connection was validated as when the configuration was saved.
-   */
-  account: string;
-  saved_at: string;
-  secret_fields?: Array<string>;
-  session_secret_fields?: Array<string>;
-};
+export type SavedSource = { id: string, name: string, provider: string, config: { [key in string]: JsonValue },
+/**
+ * The account the connection was validated as when the configuration was saved.
+ */
+account: string, saved_at: string, secret_fields?: Array<string>, session_secret_fields?: Array<string>, };

@@ -5,17 +5,12 @@ import type { UsageWindow } from "./UsageWindow";
 /**
  * A device-local account observation from the harness, independent of any Chat.
  */
-export type HarnessUsage = {
-  state: UsageState;
-  /**
-   * An opaque, process-local key to distinguish accounts with the same display name.
-   */
-  identity?: string;
-  account: string | null;
-  plan: string | null;
-  /**
-   * Unix seconds when the harness last answered the usage request.
-   */
-  read_at: number | null;
-  windows: Array<UsageWindow>;
-};
+export type HarnessUsage = { state: UsageState,
+/**
+ * An opaque, process-local key to distinguish accounts with the same display name.
+ */
+identity?: string, account: string | null, plan: string | null,
+/**
+ * Unix seconds when the harness last answered the usage request.
+ */
+read_at: number | null, windows: Array<UsageWindow>, };

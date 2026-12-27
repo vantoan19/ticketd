@@ -4,7 +4,4 @@ import type { ArtifactGroupingMember } from "./ArtifactGroupingMember";
 /**
  * One proposed handoff: its complete member set.
  */
-export type ArtifactProposalVersion = {
-  saved_at?: string | null;
-  members: Array<ArtifactGroupingMember>;
-};
+export type ArtifactProposalVersion = { saved_at?: string | null, members: Array<ArtifactGroupingMember>, };

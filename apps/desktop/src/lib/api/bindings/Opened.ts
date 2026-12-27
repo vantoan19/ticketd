@@ -2,9 +2,7 @@
 import type { Snapshot } from "./Snapshot";
 
 export type Opened = {
-  /**
-   * Names the feed, to close it.
-   */
-  subscription: number;
-  snapshot: Snapshot;
-};
+/**
+ * Names the feed, to close it.
+ */
+subscription: number, snapshot: Snapshot, };

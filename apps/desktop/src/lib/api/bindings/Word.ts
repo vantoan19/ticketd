@@ -5,4 +5,4 @@
  * `record` word names a Project, Document or Plan by id, which the view shows by its
  * title when it knows it.
  */
-export type Word = { text: string; code: boolean; record: string | null };
+export type Word = { text: string, code: boolean, record: string | null, };

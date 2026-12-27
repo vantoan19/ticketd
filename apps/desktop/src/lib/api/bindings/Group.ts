@@ -3,4 +3,4 @@
 /**
  * A named group of notes on one board.
  */
-export type Group = { id: string; name: string };
+export type Group = { id: string, name: string, };

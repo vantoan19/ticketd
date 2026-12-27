@@ -3,12 +3,4 @@
 /**
  * A change the Chat's agent made in ticketd, through the CLI under its agent name.
  */
-export type ChatAgentChange =
-  | {
-      kind: "status";
-      reference: string;
-      title: string;
-      from: string;
-      to: string;
-    }
-  | { kind: "update"; reference: string; excerpt: string };
+export type ChatAgentChange = { "kind": "status", reference: string, title: string, from: string, to: string, } | { "kind": "update", reference: string, excerpt: string, };

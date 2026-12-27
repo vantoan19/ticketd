@@ -3,10 +3,4 @@
 /**
  * First local raster image attached to a ticket, for Board card previews.
  */
-export type BoardCardImage = {
-  id: string;
-  display_name: string;
-  original_filename: string;
-  locator: string;
-  image_count: number;
-};
+export type BoardCardImage = { id: string, display_name: string, original_filename: string, locator: string, image_count: number, };

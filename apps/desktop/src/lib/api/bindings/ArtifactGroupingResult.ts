@@ -2,9 +2,7 @@
 import type { ConfirmedGroup } from "./ConfirmedGroup";
 
 export type ArtifactGroupingResult = {
-  /**
-   * Absent when every group was refused.
-   */
-  grouping_id: string | null;
-  groups: Array<ConfirmedGroup>;
-};
+/**
+ * Absent when every group was refused.
+ */
+grouping_id: string | null, groups: Array<ConfirmedGroup>, };

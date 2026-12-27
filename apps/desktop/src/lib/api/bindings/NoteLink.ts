@@ -4,21 +4,16 @@ import type { NoteLinkKind } from "./NoteLinkKind";
 /**
  * What a note shows about one record made from it.
  */
-export type NoteLink = {
-  note_id: string;
-  kind: NoteLinkKind;
-  /**
-   * The ticket's or Document's ID.
-   */
-  record_id: string;
-  /**
-   * A ticket's reference, or a Document's heading.
-   */
-  label: string;
-  title: string;
-  /**
-   * A ticket's status; none for a Document.
-   */
-  status: string | null;
-  trashed: boolean;
-};
+export type NoteLink = { note_id: string, kind: NoteLinkKind,
+/**
+ * The ticket's or Document's ID.
+ */
+record_id: string,
+/**
+ * A ticket's reference, or a Document's heading.
+ */
+label: string, title: string,
+/**
+ * A ticket's status; none for a Document.
+ */
+status: string | null, trashed: boolean, };

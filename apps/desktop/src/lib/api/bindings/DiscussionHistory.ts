@@ -3,5 +3,4 @@
 /**
  * Whether this desktop holds the history behind a discussion's Agent replies.
  */
-export type DiscussionHistory =
-  "no_agent" | "here" | "not_on_this_computer" | "restored";
+export type DiscussionHistory = "no_agent" | "here" | "not_on_this_computer" | "restored";

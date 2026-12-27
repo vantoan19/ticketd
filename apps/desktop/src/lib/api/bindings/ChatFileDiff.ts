@@ -2,10 +2,4 @@
 import type { ChatDiffHunk } from "./ChatDiffHunk";
 import type { ChatFileDiffKind } from "./ChatFileDiffKind";
 
-export type ChatFileDiff = {
-  path: string;
-  binary: boolean;
-  baseline_missing?: boolean;
-  change?: ChatFileDiffKind;
-  hunks: Array<ChatDiffHunk>;
-};
+export type ChatFileDiff = { path: string, binary: boolean, baseline_missing?: boolean, change?: ChatFileDiffKind, hunks: Array<ChatDiffHunk>, };

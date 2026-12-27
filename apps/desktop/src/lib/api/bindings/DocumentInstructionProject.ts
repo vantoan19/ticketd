@@ -3,8 +3,4 @@
 /**
  * The Project a Project-scoped topic instruction Document belongs to, as a list row names it.
  */
-export type DocumentInstructionProject = {
-  id: string;
-  name: string;
-  archived: boolean;
-};
+export type DocumentInstructionProject = { id: string, name: string, archived: boolean, };

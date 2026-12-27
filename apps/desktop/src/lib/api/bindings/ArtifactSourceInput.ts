@@ -5,7 +5,4 @@ import type { ChatArtifactFile } from "./ChatArtifactFile";
  * Where a saved File comes from: one the Workspace already manages, one chosen on disk,
  * or a private file of a Chat, which this save copies in.
  */
-export type ArtifactSourceInput =
-  | { kind: "file"; id: string }
-  | { kind: "path"; path: string }
-  | { kind: "chat_file"; chat_id: string; file: ChatArtifactFile };
+export type ArtifactSourceInput = { "kind": "file", id: string, } | { "kind": "path", path: string, } | { "kind": "chat_file", chat_id: string, file: ChatArtifactFile, };

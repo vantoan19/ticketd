@@ -3,11 +3,4 @@
 /**
  * What the whole deliverable is. A member's own format selects its viewer.
  */
-export type ArtifactType =
-  | "design"
-  | "image"
-  | "video"
-  | "audio"
-  | "presentation"
-  | "spreadsheet"
-  | "file";
+export type ArtifactType = "design" | "image" | "video" | "audio" | "presentation" | "spreadsheet" | "file";

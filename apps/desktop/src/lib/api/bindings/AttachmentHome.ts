@@ -5,19 +5,4 @@ import type { Status } from "./Status";
 /**
  * The live ticket or Document where a file belongs in Files.
  */
-export type AttachmentHome =
-  | {
-      kind: "ticket";
-      id: string;
-      reference: string;
-      title: string;
-      status: Status;
-      plan: AttachmentHomePlan | null;
-    }
-  | {
-      kind: "document";
-      id: string;
-      title: string;
-      plan: AttachmentHomePlan | null;
-      spec: boolean;
-    };
+export type AttachmentHome = { "kind": "ticket", id: string, reference: string, title: string, status: Status, plan: AttachmentHomePlan | null, } | { "kind": "document", id: string, title: string, plan: AttachmentHomePlan | null, spec: boolean, };

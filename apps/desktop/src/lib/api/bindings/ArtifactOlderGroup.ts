@@ -6,14 +6,12 @@ import type { ArtifactProposal } from "./ArtifactProposal";
 /**
  * One proposal to review.
  */
-export type ArtifactOlderGroup = {
-  proposal: ArtifactProposal;
-  /**
-   * Oldest first.
-   */
-  steps: Array<ArtifactOlderStep>;
-  /**
-   * Files of the same owner that stay out unless the person adds them.
-   */
-  uncertain: Array<ArtifactOlderExtra>;
-};
+export type ArtifactOlderGroup = { proposal: ArtifactProposal,
+/**
+ * Oldest first.
+ */
+steps: Array<ArtifactOlderStep>,
+/**
+ * Files of the same owner that stay out unless the person adds them.
+ */
+uncertain: Array<ArtifactOlderExtra>, };

@@ -4,7 +4,4 @@ import type { ArtifactVersionCleanup } from "./ArtifactVersionCleanup";
 /**
  * Every version of an Artifact, oldest first, as cleanup sees it.
  */
-export type ArtifactCleanup = {
-  id: string;
-  versions: Array<ArtifactVersionCleanup>;
-};
+export type ArtifactCleanup = { id: string, versions: Array<ArtifactVersionCleanup>, };

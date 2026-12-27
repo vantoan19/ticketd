@@ -6,7 +6,4 @@ import type { LinkedRecord } from "./LinkedRecord";
  * folder outside it), a pattern, a query or a page.
  * One of New Chat's suggestions, with the tickets it links as the composer shows them.
  */
-export type Suggestion =
-  | { kind: "continue"; ticket: LinkedRecord; at: string | null }
-  | { kind: "review"; ticket: LinkedRecord; at: string | null }
-  | { kind: "triage"; count: number; links: Array<LinkedRecord>; at: string };
+export type Suggestion = { "kind": "continue", ticket: LinkedRecord, at: string | null, } | { "kind": "review", ticket: LinkedRecord, at: string | null, } | { "kind": "triage", count: number, links: Array<LinkedRecord>, at: string, };

@@ -2,9 +2,4 @@
 import type { ArtifactReleaseStatus } from "./ArtifactReleaseStatus";
 import type { ArtifactVersionCleanup } from "./ArtifactVersionCleanup";
 
-export type ArtifactReleaseOutcome = {
-  id: string;
-  status: ArtifactReleaseStatus;
-  released: Array<string>;
-  refused: Array<ArtifactVersionCleanup>;
-};
+export type ArtifactReleaseOutcome = { id: string, status: ArtifactReleaseStatus, released: Array<string>, refused: Array<ArtifactVersionCleanup>, };

@@ -7,26 +7,13 @@ import type { SourceFailure } from "./SourceFailure";
  * One try at creating an external issue for a ticket. Holds exactly what was
  * (or would be) sent; never a credential.
  */
-export type PublicationAttempt = {
-  id: string;
-  reference: string;
-  provider: string;
-  destination: string;
-  destination_label?: string;
-  /**
-   * The site that received the create request, or a legacy hostname hint.
-   */
-  destination_host: string | null;
-  destination_site_unconfirmed?: boolean;
-  title: string;
-  body: string;
-  /**
-   * The effective state: a stored `in_flight` attempt past its lease reads
-   * as `unresolved`.
-   */
-  state: AttemptState;
-  started_at: string;
-  updated_at: string;
-  failure: SourceFailure | null;
-  issue: PublishedIssue | null;
-};
+export type PublicationAttempt = { id: string, reference: string, provider: string, destination: string, destination_label?: string,
+/**
+ * The site that received the create request, or a legacy hostname hint.
+ */
+destination_host: string | null, destination_site_unconfirmed?: boolean, title: string, body: string,
+/**
+ * The effective state: a stored `in_flight` attempt past its lease reads
+ * as `unresolved`.
+ */
+state: AttemptState, started_at: string, updated_at: string, failure: SourceFailure | null, issue: PublishedIssue | null, };

@@ -2,13 +2,11 @@
 import type { ArtifactView } from "./ArtifactView";
 
 export type ArtifactVersionSave = {
-  /**
-   * `saved`, `unchanged`, or `conflict` when a newer version is current.
-   */
-  status: "saved" | "unchanged" | "conflict";
-  view: ArtifactView;
-  /**
-   * On a conflict, the version that keeps the person's save beside current.
-   */
-  draft_version_id: string | null;
-};
+/**
+ * `saved`, `unchanged`, or `conflict` when a newer version is current.
+ */
+status: "saved" | "unchanged" | "conflict", view: ArtifactView,
+/**
+ * On a conflict, the version that keeps the person's save beside current.
+ */
+draft_version_id: string | null, };

@@ -2,24 +2,23 @@
 import type { FileRevisionRef } from "./FileRevisionRef";
 
 export type FileAnchor = {
-  /**
-   * Where the discussion is pinned; only a relocation changes it.
-   */
-  pinned: FileRevisionRef;
-  /**
-   * Where it was first pinned. Never changes.
-   */
-  original: FileRevisionRef;
-  /**
-   * Whether the pinned bytes can still be opened.
-   */
-  reviewed_available: boolean;
-  /**
-   * The display number of the pinned Artifact version, when it is here.
-   */
-  version_number?: number | null;
-  /**
-   * The same for the version it was first pinned to.
-   */
-  original_version_number?: number | null;
-};
+/**
+ * Where the discussion is pinned; only a relocation changes it.
+ */
+pinned: FileRevisionRef,
+/**
+ * Where it was first pinned. Never changes.
+ */
+original: FileRevisionRef,
+/**
+ * Whether the pinned bytes can still be opened.
+ */
+reviewed_available: boolean,
+/**
+ * The display number of the pinned Artifact version, when it is here.
+ */
+version_number?: number | null,
+/**
+ * The same for the version it was first pinned to.
+ */
+original_version_number?: number | null, };

@@ -4,13 +4,12 @@
  * Why an Automation cannot be switched on yet.
  */
 export type AutomationProblem = {
-  /**
-   * The step that is unfinished, `AUTOMATION_TRIGGER_ID` for the trigger, or
-   * `None` when the Automation as a whole is (it has no steps).
-   */
-  step_id: string | null;
-  /**
-   * What it needs, as shown on its card.
-   */
-  message: string;
-};
+/**
+ * The step that is unfinished, `AUTOMATION_TRIGGER_ID` for the trigger, or
+ * `None` when the Automation as a whole is (it has no steps).
+ */
+step_id: string | null,
+/**
+ * What it needs, as shown on its card.
+ */
+message: string, };

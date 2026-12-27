@@ -3,24 +3,17 @@
 /**
  * One File of the shown version.
  */
-export type ArtifactViewFile = {
-  name: string;
-  role: string;
-  primary: boolean;
-  file_id: string;
-  filename: string;
-  size_bytes: number;
-  /**
-   * Names the exact stored bytes.
-   */
-  locator: string;
-  /**
-   * `file~revision`, which the File previews open; absent when no revision still
-   * names these bytes.
-   */
-  target: string | null;
-  /**
-   * Why these bytes cannot be read now.
-   */
-  missing: string | null;
-};
+export type ArtifactViewFile = { name: string, role: string, primary: boolean, file_id: string, filename: string, size_bytes: number,
+/**
+ * Names the exact stored bytes.
+ */
+locator: string,
+/**
+ * `file~revision`, which the File previews open; absent when no revision still
+ * names these bytes.
+ */
+target: string | null,
+/**
+ * Why these bytes cannot be read now.
+ */
+missing: string | null, };

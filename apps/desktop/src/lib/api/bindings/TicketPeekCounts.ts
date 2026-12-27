@@ -3,4 +3,4 @@
 /**
  * Exact totals for the Linked and Files sections, independently of their loaded pages.
  */
-export type TicketPeekCounts = { linked: number; files: number };
+export type TicketPeekCounts = { linked: number, files: number, };

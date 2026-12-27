@@ -7,13 +7,7 @@ import type { PermissionSemantics } from "./PermissionSemantics";
  * are available for a given session.
  */
 export type PermissionChoice = {
-  /**
-   * The existing mode identifier used in setting picks and stored settings.
-   */
-  id: string;
-  label: string;
-  description: string | null;
-  semantics: PermissionSemantics;
-  availability: PermissionAvailability;
-  is_default: boolean;
-};
+/**
+ * The existing mode identifier used in setting picks and stored settings.
+ */
+id: string, label: string, description: string | null, semantics: PermissionSemantics, availability: PermissionAvailability, is_default: boolean, };

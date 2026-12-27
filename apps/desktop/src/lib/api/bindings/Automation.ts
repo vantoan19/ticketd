@@ -4,37 +4,34 @@ import type { Condition } from "./Condition";
 import type { Step } from "./Step";
 import type { Trigger } from "./Trigger";
 
-export type Automation = {
-  id: string;
-  /**
-   * Whether it is on for this device.
-   */
-  enabled: boolean;
-  /**
-   * It came from another device through Workspace sync and has not been
-   * switched on here since.
-   */
-  arrived_off: boolean;
-  /**
-   * Empty when it can be switched on. In the order the steps run.
-   */
-  problems: Array<AutomationProblem>;
-  /**
-   * Whether its runs act on a ticket. One started by a schedule or by hand has
-   * none: its conditions are kept but not asked, and it takes no ticket step.
-   */
-  has_ticket: boolean;
-  name: string;
-  /**
-   * `None` until the person chooses what starts it.
-   */
-  trigger: Trigger | null;
-  /**
-   * Narrow the trigger; every one must match.
-   */
-  conditions: Array<Condition>;
-  /**
-   * The steps in the order they run.
-   */
-  steps: Array<Step>;
-};
+export type Automation = { id: string,
+/**
+ * Whether it is on for this device.
+ */
+enabled: boolean,
+/**
+ * It came from another device through Workspace sync and has not been
+ * switched on here since.
+ */
+arrived_off: boolean,
+/**
+ * Empty when it can be switched on. In the order the steps run.
+ */
+problems: Array<AutomationProblem>,
+/**
+ * Whether its runs act on a ticket. One started by a schedule or by hand has
+ * none: its conditions are kept but not asked, and it takes no ticket step.
+ */
+has_ticket: boolean, name: string,
+/**
+ * `None` until the person chooses what starts it.
+ */
+trigger: Trigger | null,
+/**
+ * Narrow the trigger; every one must match.
+ */
+conditions: Array<Condition>,
+/**
+ * The steps in the order they run.
+ */
+steps: Array<Step>, };

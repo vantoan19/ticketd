@@ -6,16 +6,12 @@ import type { ArtifactType } from "./ArtifactType";
 /**
  * What saving one File or path as an Artifact can do.
  */
-export type ArtifactSaveOptions = {
-  filename: string;
-  suggested_type: ArtifactType;
-  /**
-   * The ticket reference or Document title that holds the File.
-   */
-  owner: string | null;
-  continuations: Array<ArtifactContinuation>;
-  /**
-   * Records the new Artifact can be linked to: the Chat's tickets and Plans.
-   */
-  links: Array<ArtifactSaveLink>;
-};
+export type ArtifactSaveOptions = { filename: string, suggested_type: ArtifactType,
+/**
+ * The ticket reference or Document title that holds the File.
+ */
+owner: string | null, continuations: Array<ArtifactContinuation>,
+/**
+ * Records the new Artifact can be linked to: the Chat's tickets and Plans.
+ */
+links: Array<ArtifactSaveLink>, };

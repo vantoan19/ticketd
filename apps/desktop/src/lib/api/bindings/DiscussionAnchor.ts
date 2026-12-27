@@ -4,22 +4,19 @@
  * The words a discussion was attached to and the evidence used to find them again.
  */
 export type DiscussionAnchor = {
-  /**
-   * The words the discussion is attached to now; a relocation replaces them.
-   */
-  quote: string;
-  /**
-   * The words first selected. Never changes.
-   */
-  original_quote: string;
-  prefix: string;
-  suffix: string;
-  /**
-   * Where the passage started, counted in visible characters without white space.
-   */
-  position: number;
-  /**
-   * Fingerprint of the Document text when the passage was recorded.
-   */
-  revision: string;
-};
+/**
+ * The words the discussion is attached to now; a relocation replaces them.
+ */
+quote: string,
+/**
+ * The words first selected. Never changes.
+ */
+original_quote: string, prefix: string, suffix: string,
+/**
+ * Where the passage started, counted in visible characters without white space.
+ */
+position: number,
+/**
+ * Fingerprint of the Document text when the passage was recorded.
+ */
+revision: string, };

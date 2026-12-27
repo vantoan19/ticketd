@@ -6,20 +6,17 @@
  * underlying cause for the interface's "Details".
  */
 export type BridgeFailure = {
-  /**
-   * The core's [`ticketd_core::FailureKind`] code (such as `workspace_read_only`,
-   * `not_found` or `cycle`), a source or publication code, `batch_operation`
-   * (see `index` and `cause`), `review_changed`, `review_mode`, or `failed`.
-   */
-  code: string;
-  /**
-   * For `batch_operation`, which operation of the batch was rejected.
-   */
-  index: number | null;
-  /**
-   * For `batch_operation`, the kind of the rejected operation's failure.
-   */
-  cause?: string;
-  safety_backup?: string;
-  message: string;
-};
+/**
+ * The core's [`ticketd_core::FailureKind`] code (such as `workspace_read_only`,
+ * `not_found` or `cycle`), a source or publication code, `batch_operation`
+ * (see `index` and `cause`), `review_changed`, `review_mode`, or `failed`.
+ */
+code: string,
+/**
+ * For `batch_operation`, which operation of the batch was rejected.
+ */
+index: number | null,
+/**
+ * For `batch_operation`, the kind of the rejected operation's failure.
+ */
+cause?: string, safety_backup?: string, message: string, };

@@ -4,14 +4,8 @@ import type { SyncCounts } from "./SyncCounts";
 /**
  * A Workspace folder found in the storage, as far as the storage can tell.
  */
-export type ExistingWorkspace = {
-  folder_id: string;
-  folder_name: string;
-  devices: number;
-  /**
-   * The desktop that last uploaded a change, and when.
-   */
-  last_synced_by: string | null;
-  last_synced_at: string | null;
-  counts: SyncCounts;
-};
+export type ExistingWorkspace = { folder_id: string, folder_name: string, devices: number,
+/**
+ * The desktop that last uploaded a change, and when.
+ */
+last_synced_by: string | null, last_synced_at: string | null, counts: SyncCounts, };
