@@ -3,7 +3,7 @@
 
 use ticketd_core::{
     AgentChanges, Automation, AutomationDefinition, Error, MarkdownExportSource, Step, StepAction,
-    TicketFilter, TicketPatch, Trigger, Workspace,
+    SyncKind, TicketFilter, TicketPatch, Trigger, Workspace,
 };
 
 use crate::support::sync_desks::Devices;
@@ -202,7 +202,8 @@ fn assigning_starts_nothing_on_this_desktop_or_the_next() {
     let mut devices = Devices::new(&["desk", "laptop"]);
     let desk = &mut devices.workspaces[0];
     let folio = agent(desk, "Folio");
-    let reference = desk.create_ticket("Film the reel").unwrap().reference;
+    let ticket = desk.create_ticket("Film the reel").unwrap();
+    let reference = ticket.reference;
     devices.sync(0);
     devices.sync(1);
     let watching = [0, 1].map(|device| {
@@ -223,7 +224,17 @@ fn assigning_starts_nothing_on_this_desktop_or_the_next() {
         .unwrap()
         .assigned_agent
         .unwrap();
-    assert_eq!((arrived.id, arrived.name.as_str()), (folio, "Folio"));
+    // The ticket's file names the Agent beside its ID.
+    let desk = &mut devices.workspaces[0];
+    let record = desk
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    let file = desk.sync_file_text(&record).unwrap();
+    assert!(file.contains(&format!("\"{folio}\" # Folio")), "{file}");
+    assert_eq!(
+        (arrived.id, arrived.name.as_str()),
+        (folio.clone(), "Folio")
+    );
     for (device, (started, before, cursor)) in watching.into_iter().enumerate() {
         let workspace = &mut devices.workspaces[device];
         assert_eq!(runs(workspace, &started), before, "desktop {device}");
