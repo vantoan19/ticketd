@@ -23,7 +23,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
 
 ## Status, Plan progress, and Sync indicators
 
-- **`StatusIcon`:** Custom 16-unit SVG family (16px rows/headers, 14px cards/chips, 12px min; never uses Lucide stroke): empty circle (`Todo`), right-half pie (`In progress`), three-quarter pie (`In review`), solid disc with surface check (`Done`), circle with slash (`Canceled`), circle with equals (`Duplicate`, always naming its canonical ticket). Moving states use `--foreground`, Todo/Done use `--muted-foreground`, Canceled/Duplicate use `--disabled-foreground`. Status changes sweep clockwise (`--dur-4`); Done fills and draws its check (`--dur-settle`, `--motion-swift`); initial mounts and history stay still.
+- **`StatusIcon`:** Custom 16-unit SVG family (16px rows/headers, 14px cards/chips, 12px min; never uses Lucide stroke): empty circle (`Todo`), right-half pie (`In progress`), three-quarter pie (`In review`), solid disc with surface check (`Done`), circle with slash (`Canceled`), circle with equals (`Duplicate`, always naming its canonical ticket). Moving states use `--foreground`, Todo/Done use `--muted-foreground`, Canceled/Duplicate use `--disabled-foreground`. Status changes sweep clockwise (`--dur-4`); Done fills and draws its check (`--dur-settle`, `--motion-swift`); initial mounts and history stay still. The `status` kind decides the shape; an optional `color` (one of the tag colors) replaces the kind’s own color.
 - **Status dots (one meaning everywhere, never shown without words):**
   - **Green (`--status-ready`):** Ready, synced, open external source.
   - **Orange (`--status-blocked`):** Needs you, Source unavailable, unrecognized tracker state, unresolved publication: a person is needed.

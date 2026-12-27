@@ -13,19 +13,17 @@ import {
   type StatusCounts,
   type Ticket,
 } from "@/lib/api/client";
-import {
-  statusCountKey,
-  ticketStatuses,
-  type TicketStatus,
-} from "@/lib/statuses";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import type { TicketStatus } from "@/lib/statuses";
 import {
   skip,
   updatePagedRead,
   updateRead,
-  usePagedRead,
+  usePagedReads,
   usePrime,
   useRead,
   type Fill,
+  type PagedState,
 } from "@/lib/workspace-reads";
 import { progressSummary } from "./ticket-row";
 import {
@@ -34,12 +32,22 @@ import {
   mergeTicketPreservingSummary,
   statusCountsRead,
 } from "./ticket-workspace-reads";
+import {
+  builtInBoardColumns,
+  columnById,
+  type BoardColumnSource,
+  type BoardColumnSpec,
+} from "./board-columns";
 
 const EMPTY_TICKETS: BrowseTicket[] = [];
 const NO_FRESH: ReadonlySet<string> = new Set();
 
 export type BoardColumn = {
+  /** The kind. A column that says nothing more is that built-in status's. */
   status: TicketStatus;
+  id?: string;
+  name?: string;
+  color?: TicketTagColor | undefined;
   tickets: BrowseTicket[];
   total: number | null;
   hasNextPage: boolean;
@@ -56,8 +64,9 @@ type ColumnWaiter = {
   resolve: () => void;
 };
 
-type ColumnHookResult = {
-  status: TicketStatus;
+type ColumnRead = BoardColumn & {
+  id: string;
+  name: string;
   skipped: boolean;
   tickets: BrowseTicket[];
   pageCount: number;
@@ -70,13 +79,15 @@ type ColumnHookResult = {
   failed: boolean;
   current: boolean;
   signature: string;
+  /** Reads toward the extent the column had when it was last shown. */
+  hydrate: (() => void) | undefined;
   loadMore: () => Promise<void>;
   retryCards: () => Promise<void>;
 };
 
 type PendingPlacement = {
   ticket: BrowseTicket;
-  status: TicketStatus | null;
+  column: string | null;
   at?: number;
   atSignature: string;
 };
@@ -84,20 +95,26 @@ type PendingPlacement = {
 type CountMove = {
   key: string;
   token: string;
-  // Null is an Undo from outside the filter. Undefined means the origin is unknown.
-  from: TicketStatus | null | undefined;
+  // A column ID. Null is an Undo from outside the filter. Undefined means the
+  // origin is unknown.
+  from: string | null | undefined;
   finish: () => void;
   finished: boolean;
 };
 
-function boardStatus(ticket: BrowseTicket, filter: FindFilter) {
+/** The column the ticket belongs in; null when the filter leaves it out. */
+function columnOnBoard(
+  source: BoardColumnSource,
+  ticket: BrowseTicket,
+  filter: FindFilter,
+) {
   if (
     ticket.trashed ||
     (filter.status && filter.status !== ticket.status) ||
     (filter.availability && filter.availability !== ticket.availability)
   )
     return null;
-  return ticket.status as TicketStatus;
+  return source.columnOf(ticket);
 }
 
 // Keep the shared count key. Only an overlapping refresh needs to observe
@@ -128,7 +145,7 @@ const EMPTY_PATCHES: ReadonlyMap<string, PendingPlacement> = new Map();
 type FreshTracker = {
   key: string;
   ids: ReadonlySet<string>;
-  pageCounts: readonly number[];
+  pageCounts: ReadonlyMap<string, number>;
   settled: boolean;
   lastSignature: string;
   fresh: ReadonlySet<string>;
@@ -138,7 +155,7 @@ function createFreshTracker(key: string): FreshTracker {
   return {
     key,
     ids: new Set(),
-    pageCounts: ticketStatuses.map(() => 0),
+    pageCounts: new Map(),
     settled: false,
     lastSignature: "",
     fresh: NO_FRESH,
@@ -150,7 +167,7 @@ function advanceFreshTracker(
   key: string,
   active: boolean,
   baseSignature: string,
-  columns: readonly ColumnHookResult[],
+  columns: readonly ColumnRead[],
 ): FreshTracker {
   if (current.key !== key) {
     const reset = createFreshTracker(key);
@@ -167,7 +184,7 @@ function advanceFreshTracker(
     return {
       key,
       ids,
-      pageCounts: columns.map((col) => col.pageCount),
+      pageCounts: new Map(columns.map((col) => [col.id, col.pageCount])),
       settled: true,
       lastSignature: baseSignature,
       fresh: NO_FRESH,
@@ -178,17 +195,17 @@ function advanceFreshTracker(
 
   const ids = new Set<string>(current.ids);
   const arrived = new Set<string>();
-  const pageCounts = columns.map((col, index) => {
-    const previousPages = current.pageCounts[index] ?? 0;
-    const grewByPaging = col.pageCount > previousPages;
+  const pageCounts = new Map<string, number>();
+  for (const col of columns) {
+    const grewByPaging = col.pageCount > (current.pageCounts.get(col.id) ?? 0);
     for (const item of col.tickets) {
       if (!ids.has(item.id)) {
         if (!grewByPaging && !col.loading) arrived.add(item.id);
         ids.add(item.id);
       }
     }
-    return col.pageCount;
-  });
+    pageCounts.set(col.id, col.pageCount);
+  }
 
   return {
     key,
@@ -216,27 +233,136 @@ const noopAsync = async () => {};
 
 type BoardCountsState = ReturnType<typeof useRead<FindFilter, StatusCounts>>;
 
-function useBoardColumnRead(
-  status: TicketStatus,
+/** Intersect, rather than replace, an explicit status constraint. */
+function skips(column: BoardColumnSpec, filter: FindFilter) {
+  return Boolean(filter.status && filter.status !== column.kind);
+}
+
+function columnArgs(
+  source: BoardColumnSource,
+  column: BoardColumnSpec,
+  board: FindFilter,
+) {
+  return { name: column.name, filter: source.filterFor(column, board), board };
+}
+
+/** Every column's read: its pages, its count, its failure and its retry. */
+function useBoardColumnReads(
+  source: BoardColumnSource,
   filter: FindFilter,
   countsState: BoardCountsState,
   active: boolean,
   desiredLimits?: () => Record<string, number> | undefined,
-): ColumnHookResult {
-  // Intersect, rather than replace, an explicit status constraint.
-  const skipped = Boolean(filter.status && filter.status !== status);
-  const args = useMemo(
-    () => (skipped ? skip : { status, filter }),
-    [skipped, status, filter],
+): ColumnRead[] {
+  const cards = usePagedReads(
+    boardColumnCardsRead,
+    source.columns.map(
+      (column) =>
+        [
+          column.id,
+          skips(column, filter) ? skip : columnArgs(source, column, filter),
+        ] as const,
+    ),
+    { active, keepPreviousData: true },
   );
-  const cardsState = usePagedRead(boardColumnCardsRead, args, {
-    active,
-    keepPreviousData: true,
+
+  const waitersRef = useRef(new Map<string, ColumnWaiter[]>());
+  useEffect(() => {
+    for (const [id, waiters] of waitersRef.current) {
+      const index = source.columns.findIndex((column) => column.id === id);
+      const column = source.columns[index];
+      const state = cards[index];
+      const remaining: ColumnWaiter[] = [];
+      for (const waiter of waiters) {
+        if (state?.loadingMore) {
+          waiter.sawFetching = true;
+          remaining.push(waiter);
+          continue;
+        }
+        const done =
+          !column ||
+          !state ||
+          skips(column, filter) ||
+          !active ||
+          state.failure !== null ||
+          !state.more ||
+          (state.value?.pageCount ?? 0) > waiter.fromPageCount ||
+          waiter.sawFetching;
+        if (done) waiter.resolve();
+        else remaining.push(waiter);
+      }
+      if (remaining.length) waitersRef.current.set(id, remaining);
+      else waitersRef.current.delete(id);
+    }
   });
+
+  // Flush any pending loadMore waiters if the Board unmounts.
+  useEffect(() => {
+    const waiting = waitersRef.current;
+    return () => {
+      for (const waiters of waiting.values())
+        for (const waiter of waiters) waiter.resolve();
+      waiting.clear();
+    };
+  }, []);
+
+  const loadMore = (id: string, state: PagedState<{ pageCount: number }>) => {
+    if (
+      !active ||
+      state.loadingMore ||
+      state.status !== "ready" ||
+      !state.more ||
+      state.failure !== null
+    )
+      return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      waitersRef.current.set(id, [
+        ...(waitersRef.current.get(id) ?? []),
+        {
+          fromPageCount: state.value?.pageCount ?? 0,
+          sawFetching: false,
+          resolve,
+        },
+      ]);
+      state.showMore();
+    });
+  };
+
+  const columns = source.columns.map((column, index) => {
+    const state = cards[index]!;
+    const read = readColumn(
+      column,
+      state,
+      skips(column, filter),
+      countsState.value ? source.total(countsState.value, column) : null,
+      active,
+      desiredLimits?.()?.[column.id] ?? 0,
+    );
+    // A skipped column has no next page, so this does nothing there.
+    return { ...read, loadMore: () => loadMore(column.id, state) };
+  });
+  useEffect(() => {
+    for (const column of columns) column.hydrate?.();
+  });
+  return columns;
+}
+
+function readColumn(
+  column: BoardColumnSpec,
+  cardsState: PagedState<{ tickets: BrowseTicket[]; pageCount: number }>,
+  skipped: boolean,
+  countTotal: number | null,
+  active: boolean,
+  desiredLimit: number,
+): Omit<ColumnRead, "loadMore"> {
+  const spec = {
+    id: column.id,
+    status: column.kind,
+    name: column.name,
+    color: column.color,
+  };
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
-  const countTotal = countsState.value?.[statusCountKey[status]] ?? null;
-  const desiredLimit = desiredLimits?.()?.[status] ?? 0;
   const hydratingLimit =
     !skipped &&
     active &&
@@ -246,78 +372,9 @@ function useBoardColumnRead(
     cardsState.more &&
     cardsState.failure === null;
 
-  useEffect(() => {
-    if (
-      hydratingLimit &&
-      cardsState.status === "ready" &&
-      !cardsState.loadingMore
-    ) {
-      cardsState.showMore();
-    }
-  }, [hydratingLimit, cardsState]);
-
-  const waitersRef = useRef<ColumnWaiter[]>([]);
-  useEffect(() => {
-    const waiters = waitersRef.current;
-    if (waiters.length === 0) return;
-    const remaining: ColumnWaiter[] = [];
-    for (const waiter of waiters) {
-      if (cardsState.loadingMore) {
-        waiter.sawFetching = true;
-        remaining.push(waiter);
-        continue;
-      }
-      const done =
-        skipped ||
-        !active ||
-        cardsState.failure !== null ||
-        !cardsState.more ||
-        pageCount > waiter.fromPageCount ||
-        waiter.sawFetching;
-      if (done) waiter.resolve();
-      else remaining.push(waiter);
-    }
-    waitersRef.current = remaining;
-  }, [
-    skipped,
-    active,
-    cardsState.loadingMore,
-    cardsState.failure,
-    cardsState.more,
-    pageCount,
-  ]);
-
-  // Flush any pending loadMore waiters if the column unmounts.
-  useEffect(
-    () => () => {
-      for (const waiter of waitersRef.current.splice(0)) waiter.resolve();
-    },
-    [],
-  );
-
-  const loadMore = useCallback(() => {
-    if (
-      skipped ||
-      !active ||
-      cardsState.loadingMore ||
-      cardsState.status !== "ready" ||
-      !cardsState.more ||
-      cardsState.failure !== null
-    )
-      return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      waitersRef.current.push({
-        fromPageCount: pageCount,
-        sawFetching: false,
-        resolve,
-      });
-      cardsState.showMore();
-    });
-  }, [skipped, active, cardsState, pageCount]);
-
   if (skipped) {
     return {
-      status,
+      ...spec,
       skipped: true,
       tickets: EMPTY_TICKETS,
       pageCount: 0,
@@ -330,7 +387,7 @@ function useBoardColumnRead(
       failed: false,
       current: true,
       signature: "skipped",
-      loadMore: noopAsync,
+      hydrate: undefined,
       retryCards: noopAsync,
     };
   }
@@ -356,7 +413,7 @@ function useBoardColumnRead(
     .join(",")}`;
 
   return {
-    status,
+    ...spec,
     skipped: false,
     tickets: loadedTickets,
     pageCount,
@@ -375,13 +432,34 @@ function useBoardColumnRead(
     failed: failure !== null,
     current: cardsState.value !== undefined && cardsState.current,
     signature,
-    loadMore,
+    hydrate:
+      hydratingLimit && cardsState.status === "ready" && !cardsState.loadingMore
+        ? cardsState.showMore
+        : undefined,
     retryCards: cardsState.retry,
   };
 }
 
+/** A read column as the Board shows it. */
+function shownColumn(column: ColumnRead): BoardColumn {
+  return {
+    id: column.id,
+    status: column.status,
+    name: column.name,
+    color: column.color,
+    tickets: column.tickets,
+    total: column.total,
+    hasNextPage: column.hasNextPage,
+    paging: column.paging,
+    loading: column.loading,
+    error: column.error,
+    current: column.current,
+    failed: column.failed,
+  };
+}
+
 function applyColumnPatches(
-  baseColumns: readonly ColumnHookResult[],
+  baseColumns: readonly ColumnRead[],
   patches: ReadonlyMap<string, PendingPlacement>,
   baseSignature: string,
 ): BoardColumn[] {
@@ -391,12 +469,11 @@ function applyColumnPatches(
     if (allSettled && patch.atSignature !== baseSignature) {
       const presentInOtherColumn = baseColumns.some(
         (col) =>
-          col.status !== patch.status &&
-          col.tickets.some((item) => item.id === id),
+          col.id !== patch.column && col.tickets.some((item) => item.id === id),
       );
       const matchesTarget = Boolean(
         baseColumns
-          .find((col) => col.status === patch.status)
+          .find((col) => col.id === patch.column)
           ?.tickets.some((item) => item.id === id),
       );
       if (matchesTarget && !presentInOtherColumn) continue;
@@ -404,34 +481,15 @@ function applyColumnPatches(
     activePatches.set(id, patch);
   }
 
-  if (activePatches.size === 0) {
-    return baseColumns.map((column) => ({
-      status: column.status,
-      tickets: column.tickets,
-      total: column.total,
-      hasNextPage: column.hasNextPage,
-      paging: column.paging,
-      loading: column.loading,
-      error: column.error,
-      current: column.current,
-      failed: column.failed,
-    }));
-  }
+  if (activePatches.size === 0) return baseColumns.map(shownColumn);
 
   const result = baseColumns.map((column) => ({
-    status: column.status,
+    ...shownColumn(column),
     tickets: column.tickets.filter((item) => !activePatches.has(item.id)),
-    total: column.total,
-    hasNextPage: column.hasNextPage,
-    paging: column.paging,
-    loading: column.loading,
-    error: column.error,
-    current: column.current,
-    failed: column.failed,
   }));
 
   for (const patch of activePatches.values()) {
-    const target = result.find((column) => column.status === patch.status);
+    const target = result.find((column) => column.id === patch.column);
     if (!target) continue;
     const slot = patch.at ?? slotOf(target.tickets, patch.ticket);
     target.tickets = [
@@ -452,6 +510,7 @@ export function useTicketBoard(
   filter: FindFilter,
   active: boolean,
   desiredLimits?: () => Record<string, number> | undefined,
+  source: BoardColumnSource = builtInBoardColumns,
 ) {
   // List pagination is deliberately absent: each column owns its own extent.
   const key = JSON.stringify({ ...filter, offset: 0, limit: PAGE_SIZE });
@@ -467,52 +526,12 @@ export function useTicketBoard(
   });
   const retryCounts = countsState.retry;
 
-  // Fixed six status columns in display order for unconditional hook order.
-  const col0 = useBoardColumnRead(
-    ticketStatuses[0],
+  const rawColumns = useBoardColumnReads(
+    source,
     requestFilter,
     countsState,
     active,
     desiredLimits,
-  );
-  const col1 = useBoardColumnRead(
-    ticketStatuses[1],
-    requestFilter,
-    countsState,
-    active,
-    desiredLimits,
-  );
-  const col2 = useBoardColumnRead(
-    ticketStatuses[2],
-    requestFilter,
-    countsState,
-    active,
-    desiredLimits,
-  );
-  const col3 = useBoardColumnRead(
-    ticketStatuses[3],
-    requestFilter,
-    countsState,
-    active,
-    desiredLimits,
-  );
-  const col4 = useBoardColumnRead(
-    ticketStatuses[4],
-    requestFilter,
-    countsState,
-    active,
-    desiredLimits,
-  );
-  const col5 = useBoardColumnRead(
-    ticketStatuses[5],
-    requestFilter,
-    countsState,
-    active,
-    desiredLimits,
-  );
-  const rawColumns = useMemo(
-    () => [col0, col1, col2, col3, col4, col5],
-    [col0, col1, col2, col3, col4, col5],
   );
 
   const prime = usePrime();
@@ -565,14 +584,14 @@ export function useTicketBoard(
       const token = crypto.randomUUID();
       boardCounts.pending.set(token, ticket.id);
       const from =
-        boardStatus(ticket, requestFilter) === null
+        columnOnBoard(source, ticket, requestFilter) === null
           ? null
           : latestRef.current.rawColumns.find(
               (column) =>
                 !column.skipped &&
-                column.status === ticket.status &&
+                column.id === source.columnOf(ticket) &&
                 column.tickets.some((item) => item.id === ticket.id),
-            )?.status;
+            )?.id;
       const move = {
         key,
         token,
@@ -585,7 +604,7 @@ export function useTicketBoard(
       };
       return move;
     },
-    [boardCounts, key, requestFilter],
+    [boardCounts, key, requestFilter, source],
   );
 
   const refresh = useCallback(async () => {
@@ -603,7 +622,7 @@ export function useTicketBoard(
           : current,
       );
     }
-  }, [active, key, retryCounts]);
+  }, [active, key, retryCounts, setFreshTracker]);
 
   const retryFailed = useCallback(async () => {
     if (!active) return;
@@ -620,17 +639,15 @@ export function useTicketBoard(
     ]);
   }, [active, countsState.failure, refresh, retryCounts]);
 
-  const loadMore = useCallback(async (status: TicketStatus) => {
-    const column = latestRef.current.rawColumns.find(
-      (item) => item.status === status,
-    );
+  const loadMore = useCallback(async (id: string) => {
+    const column = latestRef.current.rawColumns.find((item) => item.id === id);
     if (!column) return;
     await column.loadMore();
   }, []);
 
   const matches = useCallback(
     async (ticket: Ticket): Promise<boolean> => {
-      if (!boardStatus(ticket, requestFilter)) return false;
+      if (!columnOnBoard(source, ticket, requestFilter)) return false;
       // Ask the core with the same filters. A newly moved card can be beyond the loaded prefix.
       for (let offset = 0; ; offset += PAGE_SIZE) {
         const page = await client.findTicketRows({
@@ -644,7 +661,7 @@ export function useTicketBoard(
         if (page.length < PAGE_SIZE) return false;
       }
     },
-    [requestFilter],
+    [requestFilter, source],
   );
 
   const confirmTicket = useCallback(
@@ -655,7 +672,7 @@ export function useTicketBoard(
         ids.add(ticket.id);
         return { ...current, ids, fresh: NO_FRESH };
       });
-      const targetStatus = boardStatus(ticket, requestFilter);
+      const target = columnOnBoard(source, ticket, requestFilter);
       const existingAt = latestRef.current.patches.get(ticket.id)?.at;
       const columns = latestRef.current.rawColumns;
       const wasOnBoard =
@@ -669,9 +686,13 @@ export function useTicketBoard(
 
       for (const col of columns) {
         if (col.skipped) continue;
-        const colArgs = { status: col.status, filter: requestFilter };
+        const colArgs = columnArgs(
+          source,
+          columnById(source, col.id),
+          requestFilter,
+        );
         const inCol = col.tickets.some((item) => item.id === ticket.id);
-        if (col.status !== targetStatus) {
+        if (col.id !== target) {
           if (!inCol) continue;
           fills.push(
             updatePagedRead(boardColumnCardsRead, colArgs, (page) => {
@@ -730,20 +751,10 @@ export function useTicketBoard(
             // A read begun before this move still counts the origin. A later
             // snapshot tells us exactly where (or whether) it counted the card.
             const observed = counts.counted?.[move.token];
-            const source = observed === undefined ? origin : observed;
-            if (source === targetStatus) return counts;
-            const next = { ...counts };
-            if (source) {
-              const from = statusCountKey[source];
-              if (!next[from]) return counts;
-              next[from]--;
-              next.total--;
-            }
-            if (targetStatus) {
-              next[statusCountKey[targetStatus]]++;
-              next.total++;
-            }
-            return next;
+            const from = observed === undefined ? origin : observed;
+            return from === target
+              ? counts
+              : source.recount(counts, from, target);
           }),
         );
       }
@@ -756,16 +767,17 @@ export function useTicketBoard(
         return { key, byId: next };
       });
     },
-    [key, prime, requestFilter],
+    [key, prime, requestFilter, source, setFreshTracker],
   );
 
   const placeTicket = useCallback(
+    /** Shows the ticket in its column; answers where it was (a column ID). */
     (ticket: BrowseTicket, at?: number): { status: string; index: number } => {
       let from = { status: "", index: -1 };
       for (const column of latestRef.current.displayed) {
         const index = column.tickets.findIndex((item) => item.id === ticket.id);
         if (index >= 0) {
-          from = { status: column.status, index };
+          from = { status: column.id ?? column.status, index };
           break;
         }
       }
@@ -783,7 +795,7 @@ export function useTicketBoard(
             : new Map<string, PendingPlacement>();
         base.set(ticket.id, {
           ticket,
-          status: boardStatus(ticket, requestFilter),
+          column: columnOnBoard(source, ticket, requestFilter),
           ...(at !== undefined && { at }),
           atSignature,
         });
@@ -791,10 +803,12 @@ export function useTicketBoard(
       });
       return from;
     },
-    [key, requestFilter],
+    [key, requestFilter, source, setFreshTracker],
   );
 
   return {
+    /** Absent only on a stand-in Board, which has the built-in columns. */
+    source: source as BoardColumnSource | undefined,
     columns: displayed,
     countsFailed: countsState.failure !== null,
     countsCurrent: countsState.current,
