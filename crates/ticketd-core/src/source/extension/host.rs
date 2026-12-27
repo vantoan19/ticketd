@@ -257,10 +257,9 @@ impl Endpoint {
 impl Host {
     #[cfg(test)]
     pub(super) fn with_limits(limits: Limits) -> Self {
-        Self {
-            limits: Arc::new(Mutex::new(limits)),
-            ..Self::default()
-        }
+        let host = Self::default();
+        host.set_limits(limits);
+        host
     }
 
     #[cfg(test)]
