@@ -22,3 +22,10 @@ it("says Quick Capture's keys switch the type", () => {
     "In Quick Capture, switch to Note, Ticket or Document",
   );
 });
+
+it("draws arrow keys as arrows, never as their names", () => {
+  for (const row of SHORTCUTS.filter((each) => each.scope === "Whiteboards")) {
+    const drawn = ("shown" in row ? row.shown : row.keys).flat();
+    expect(drawn.join(" "), row.id).not.toMatch(/Arrow/);
+  }
+});

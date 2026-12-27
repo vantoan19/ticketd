@@ -194,6 +194,7 @@ export const SHORTCUTS = [
   {
     id: "whiteboard-pan",
     keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
+    shown: [["←", "↑", "↓", "→"]],
     scope: "Whiteboards",
     label: "Move the canvas when nothing is selected",
   },
