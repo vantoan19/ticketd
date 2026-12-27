@@ -141,10 +141,10 @@ export type Place =
 /** Whiteboards' Trash, where a board's ID would stand. */
 export const TRASH = "trash";
 
-/** The permanent board every Workspace has; the core seeds it with this id. */
 /** Quick Capture saved a note; `detail` is its ID. */
 export const NOTE_CAPTURED = "ticketd:note-captured";
 
+/** The permanent board every Workspace has; the core seeds it with this id. */
 export const SCRATCHPAD_BOARD_ID = "6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11";
 
 export const boardsRead = read({
