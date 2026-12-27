@@ -12,7 +12,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("requests retained shutdown notices after its event listener is active", async () => {
   const event = "source-extension-shutdown-unconfirmed";
-  const message = "the first source program may still be running";
+  const notice = {
+    id: 1,
+    message: "the first source program may still be running",
+  };
   const handler = vi.fn();
   const unlisten = vi.fn();
   const registered = deferred<() => void>();
@@ -21,7 +24,7 @@ test("requests retained shutdown notices after its event listener is active", as
   vi.mocked(emitTo).mockImplementationOnce(async () => {
     const registration = vi.mocked(listen).mock.calls[0];
     expect(registration?.[0]).toBe(event);
-    registration?.[1]({ event, id: 1, payload: message });
+    registration?.[1]({ event, id: 1, payload: notice });
   });
 
   const subscribed = onSourceExtensionShutdownUnconfirmed(handler);
@@ -33,5 +36,5 @@ test("requests retained shutdown notices after its event listener is active", as
     { kind: "App" },
     "source-extension-shutdown-listening",
   );
-  expect(handler).toHaveBeenCalledExactlyOnceWith(message);
+  expect(handler).toHaveBeenCalledExactlyOnceWith(notice);
 });

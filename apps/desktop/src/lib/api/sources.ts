@@ -351,15 +351,22 @@ export async function onSourceRefreshActivity(
   });
 }
 
+const sourceShutdownNoticeSchema = lazySchema(() =>
+  z.object({
+    id: z.number().int().positive(),
+    message: z.string().regex(/\S/),
+  }),
+);
+
 export async function onSourceExtensionShutdownUnconfirmed(
-  handler: (details: string) => void,
+  handler: (notice: z.infer<typeof sourceShutdownNoticeSchema>) => void,
 ): Promise<() => void> {
   if (!("__TAURI_INTERNALS__" in window)) return () => {};
   const unlisten = await listen<unknown>(
     "source-extension-shutdown-unconfirmed",
     (event) => {
-      if (typeof event.payload === "string" && event.payload.trim())
-        handler(event.payload);
+      const notice = sourceShutdownNoticeSchema.safeParse(event.payload);
+      if (notice.success) handler(notice.data);
     },
   );
   try {
