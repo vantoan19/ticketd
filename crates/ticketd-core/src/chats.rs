@@ -4348,17 +4348,18 @@ impl Workspace {
     /// Chats with the most recently changed first.
     // ponytail: unpaged; add a limit when workspaces hold thousands of Chats.
     pub fn list_chats(&self, filter: ChatListFilter) -> Result<Vec<Chat>, Error> {
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT id FROM chats WHERE {} ORDER BY {}",
-            list_scope(filter),
-            chat_list_order(filter)
-        ))?;
-        let ids = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        ids.iter()
-            .map(|id| read_chat(&self.connection, id))
-            .collect()
+        // A pending auto-link can become a stored link between the two reads.
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT id FROM chats WHERE {} ORDER BY {}",
+                list_scope(filter),
+                chat_list_order(filter)
+            ))?;
+            let ids = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            ids.iter().map(|id| read_chat(connection, id)).collect()
+        })
     }
 
     /// The other Chats in this saved execution folder, in Active then Archived list order.
