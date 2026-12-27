@@ -1,15 +1,22 @@
 import { useLayoutEffect, useRef } from "react";
 import { Circle } from "@/lib/icons";
 import { statusIcons } from "./status-icons";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 
-/** The icon for a ticket status. Named by the status unless it sits beside the status word. */
+/**
+ * The icon for a ticket status. `status` is the kind, which decides the shape;
+ * `color` replaces the kind's own color. Named by the status unless it sits
+ * beside the status word.
+ */
 export function StatusIcon({
   status,
+  color,
   size = 16,
   className,
   decorative = false,
 }: {
   status: string;
+  color?: TicketTagColor | undefined;
   size?: number;
   className?: string;
   decorative?: boolean;
@@ -31,8 +38,24 @@ export function StatusIcon({
     }
   }, [status]);
   const Icon = statusIcons[status] ?? Circle;
+  const tint = color && {
+    "data-color": color,
+    // Inline, so it wins over every place that colors a status by kind.
+    style: {
+      color:
+        color === "neutral"
+          ? "var(--muted-foreground)"
+          : `var(--tag-${color}-mark)`,
+    },
+  };
   return decorative ? (
-    <Icon ref={element} aria-hidden="true" size={size} className={className} />
+    <Icon
+      ref={element}
+      aria-hidden="true"
+      size={size}
+      className={className}
+      {...tint}
+    />
   ) : (
     <Icon
       ref={element}
@@ -40,6 +63,7 @@ export function StatusIcon({
       aria-label={status}
       size={size}
       className={className}
+      {...tint}
     />
   );
 }

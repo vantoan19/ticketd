@@ -104,6 +104,7 @@ import {
   type RowContextKind,
 } from "./ticket-row";
 import { externalSource, ticketStatusChoices } from "./ticket-source";
+import { builtInBoardColumns, columnById, columnSpec } from "./board-columns";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 import type { BoardMove } from "./useBoardStatus";
 import { useBoardDrag } from "./useBoardDrag";
@@ -121,8 +122,8 @@ import type { PlanChoice } from "./ticket-actions-support";
 /** Cards the board reads per column at a time (useTicketBoard). */
 const BOARD_PAGE = 50;
 /**
- * Any column can fold to a 40px header; these start folded until someone opens
- * them. Which columns are folded is kept in memory for the session.
+ * Any column can fold to a 40px header; these kinds start folded until someone
+ * opens them. Which columns are folded is kept in memory for the session.
  */
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
@@ -330,18 +331,36 @@ export function TicketBoard({
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
-  const [folded, setFolded] = useState<ReadonlySet<string>>(
-    () => new Set(FOLDED_BY_DEFAULT),
+  const source = workspace.board.source ?? builtInBoardColumns;
+  // What the person folded or opened; other columns follow their kind.
+  const [foldChoices, setFoldChoices] = useState<ReadonlyMap<string, boolean>>(
+    new Map(),
   );
-  const unfold = (...statuses: string[]) =>
-    setFolded((old) => new Set([...old].filter((s) => !statuses.includes(s))));
-  const fold = (status: string) => setFolded((old) => new Set(old).add(status));
+  const folded: ReadonlySet<string> = useMemo(
+    () =>
+      new Set(
+        workspace.board.columns
+          .map(columnSpec)
+          .filter(
+            ({ id, kind }) =>
+              foldChoices.get(id) ?? FOLDED_BY_DEFAULT.has(kind),
+          )
+          .map(({ id }) => id),
+      ),
+    [workspace.board.columns, foldChoices],
+  );
+  const setFolds = (ids: string[], value: boolean) =>
+    setFoldChoices(
+      (old) => new Map([...old, ...ids.map((id) => [id, value] as const)]),
+    );
+  const unfold = (...ids: string[]) => setFolds(ids, false);
+  const fold = (id: string) => setFolds([id], true);
   const unfolded: ReadonlySet<string> = useMemo(
     () =>
       new Set(
         workspace.board.columns
-          .map((c) => c.status)
-          .filter((s) => !folded.has(s)),
+          .map((column) => columnSpec(column).id)
+          .filter((id) => !folded.has(id)),
       ),
     [workspace.board.columns, folded],
   );
@@ -355,7 +374,7 @@ export function TicketBoard({
   if (moving.length > 0) setMoved(new Set([...moved, ...moving]));
   const landed = workspace.board.columns.filter(
     (column) =>
-      folded.has(column.status) &&
+      folded.has(columnSpec(column).id) &&
       column.tickets.some(
         (ticket) =>
           moved.has(ticket.reference) &&
@@ -367,9 +386,10 @@ export function TicketBoard({
       landed.flatMap((column) => column.tickets.map((t) => t.reference)),
     );
     setMoved(new Set([...moved].filter((r) => !arrived.has(r))));
-    unfold(...landed.map((c) => c.status));
-    const [first] = landed;
-    if (first) setColumnReveal({ status: first.status, kind: "open" });
+    const ids = landed.map((column) => columnSpec(column).id);
+    unfold(...ids);
+    const [first] = ids;
+    if (first) setColumnReveal({ status: first, kind: "open" });
   }
   // A palette jump targeting a card inside a folded column unfolds that column
   // before scrolling the card into view.
@@ -378,9 +398,10 @@ export function TicketBoard({
         column.tickets.some((ticket) => ticket.reference === revealTarget),
       )
     : undefined;
-  if (revealColumn && folded.has(revealColumn.status)) {
-    unfold(revealColumn.status);
-    setColumnReveal({ status: revealColumn.status, kind: "open" });
+  const revealColumnId = revealColumn && columnSpec(revealColumn).id;
+  if (revealColumnId && folded.has(revealColumnId)) {
+    unfold(revealColumnId);
+    setColumnReveal({ status: revealColumnId, kind: "open" });
   }
   const prevUnfolded = useRef<ReadonlySet<string>>(unfolded);
   useLayoutEffect(() => {
@@ -395,7 +416,7 @@ export function TicketBoard({
     for (const status of unfolded) {
       if (next.has(status)) continue;
       const column = workspace.board.columns.find(
-        (item) => item.status === status,
+        (item) => columnSpec(item).id === status,
       );
       if (!column || isBoardColumnUnavailable(column, saved.limits?.[status]))
         continue;
@@ -408,8 +429,8 @@ export function TicketBoard({
     }
     prevUnfolded.current = next;
   }, [unfolded, workspace.board.columns, workspace, boardRef]);
-  const revealColumnFolded = revealColumn
-    ? folded.has(revealColumn.status)
+  const revealColumnFolded = revealColumnId
+    ? folded.has(revealColumnId)
     : false;
   const revealCardId =
     visible && !empty && revealTarget && revealColumn && !revealColumnFolded
@@ -476,7 +497,7 @@ export function TicketBoard({
     const pending = arriving.current;
     if (!pending) return;
     const column = workspace.board.columns.find(
-      (item) => item.status === pending.status,
+      (item) => columnSpec(item).id === pending.status,
     );
     if (!column || column.loading || column.tickets.length <= pending.from)
       return;
@@ -535,9 +556,11 @@ export function TicketBoard({
     plans: workspace.plans,
     projects: workspace.projects,
   };
+  const reviewed =
+    statusAction.review && columnById(source, statusAction.review.status);
   return (
     <BoardTagDisplay value={tagDisplay}>
-      {statusAction.review?.status === "Duplicate" && (
+      {reviewed?.kind === "Duplicate" && statusAction.review && (
         <Duplicates
           ticket={statusAction.review.ticket}
           open
@@ -555,13 +578,13 @@ export function TicketBoard({
       <ConfirmLeaveDuplicate
         canonical={statusAction.review?.ticket.duplicate_of ?? ""}
         status={
-          statusAction.review?.status !== "Duplicate"
-            ? (statusAction.review?.status ?? null)
-            : null
+          reviewed?.kind !== "Duplicate" ? (reviewed?.name ?? null) : null
         }
         returnFocus={statusAction.returnFocus}
         onCancel={statusAction.cancelReview}
-        onConfirm={statusAction.confirmLeave}
+        onConfirm={() => {
+          if (reviewed) statusAction.confirmLeave(reviewed.id);
+        }}
       />
       {allFailed && (
         <div className="ticket-scroll">
@@ -611,10 +634,10 @@ export function TicketBoard({
               .filter((column) =>
                 isBoardColumnUnavailable(
                   column,
-                  saved?.limits?.[column.status],
+                  saved?.limits?.[columnSpec(column).id],
                 ),
               )
-              .map((column) => column.status),
+              .map((column) => columnSpec(column).id),
           );
           workspace.rememberBoard(
             readBoardScroll(event.currentTarget, saved?.columns, unavailable),
@@ -672,11 +695,14 @@ export function TicketBoard({
         }}
       >
         {workspace.board.columns.map((column, position) => {
-          const { status, tickets: items, total, loading, error } = column;
+          const { tickets: items, total, loading, error } = column;
+          // `status` is the column's ID, which on a built-in column is the
+          // status's name; `kind` and `name` say what it is.
+          const { id: status, kind, name, color } = columnSpec(column);
           // The card's own column is not refused, only not a place to drop.
           const allowed =
-            drag && status !== drag.ticket.status
-              ? ticketStatusChoices(drag.ticket).includes(status)
+            drag && status !== source.columnOf(drag.ticket)
+              ? ticketStatusChoices(drag.ticket).includes(kind)
               : undefined;
           const isFolded = folded.has(status);
           const foldedPrerequisite =
@@ -691,7 +717,7 @@ export function TicketBoard({
             "data-board-status": status,
             "data-drop-allowed": allowed,
             "data-drop-target": drag?.target === status || undefined,
-            "aria-label": `${status} column`,
+            "aria-label": `${name} column`,
             "data-reveal":
               columnReveal?.status === status ? columnReveal.kind : undefined,
           };
@@ -794,16 +820,16 @@ export function TicketBoard({
           return (
             <ColumnMenu
               key={status}
-              status={status}
+              name={name}
               disabled={isFolded}
               {...(onAdd &&
-                status !== "Duplicate" && {
+                kind !== "Duplicate" && {
                   onAdd: () => {
                     const add =
                       boardRef.current?.querySelector<HTMLButtonElement>(
                         `[data-board-status="${status}"] [data-project-add]`,
                       );
-                    if (add) onAdd(status, add);
+                    if (add) onAdd(kind, add);
                   },
                 })}
               onFold={() => {
@@ -824,14 +850,14 @@ export function TicketBoard({
                 >
                   {isFolded ? (
                     <>
-                      <Tooltip content={`Show ${status}`} side="bottom">
+                      <Tooltip content={`Show ${name}`} side="bottom">
                         <button
                           type="button"
                           className="board-column-fold"
                           data-prerequisite={
                             foldedPrerequisite ? "" : undefined
                           }
-                          aria-label={`Show ${status}, ${total ?? "unknown"} ${total === 1 ? "ticket" : "tickets"}`}
+                          aria-label={`Show ${name}, ${total ?? "unknown"} ${total === 1 ? "ticket" : "tickets"}`}
                           aria-description={
                             foldedPrerequisite
                               ? `Contains prerequisite ${foldedPrerequisite}`
@@ -846,9 +872,9 @@ export function TicketBoard({
                             setColumnReveal({ status, kind: "open" });
                           }}
                         >
-                          <StatusIcon status={status} decorative />
+                          <StatusIcon status={kind} color={color} decorative />
                           <span className="board-column-fold-label">
-                            {status}
+                            {name}
                           </span>
                           <Count>{total ?? "…"}</Count>
                           {foldedPrerequisite && (
@@ -885,8 +911,8 @@ export function TicketBoard({
                   ) : (
                     <>
                       <header className="board-column-header" tabIndex={-1}>
-                        <StatusIcon status={status} />
-                        <h2>{status}</h2>
+                        <StatusIcon status={kind} color={color} />
+                        <h2>{name}</h2>
                         <Count
                           aria-label={`${total ?? "Unknown"} matching tickets`}
                         >
@@ -900,7 +926,7 @@ export function TicketBoard({
                         )}
                         <span className="board-column-actions">
                           <IconButton
-                            label={`Fold ${status}`}
+                            label={`Fold ${name}`}
                             disabled={
                               Boolean(drag) || statusAction.pending.size > 0
                             }
@@ -911,12 +937,12 @@ export function TicketBoard({
                           >
                             <DesktopIcon name="ChevronsLeftRight" />
                           </IconButton>
-                          {onAdd && status !== "Duplicate" && (
+                          {onAdd && kind !== "Duplicate" && (
                             <IconButton
-                              label={`Add ${status} ticket`}
+                              label={`Add ${name} ticket`}
                               data-project-add=""
                               onClick={(event) =>
-                                onAdd(status, event.currentTarget)
+                                onAdd(kind, event.currentTarget)
                               }
                             >
                               <DesktopIcon name="Plus" />
@@ -929,7 +955,7 @@ export function TicketBoard({
                           <div className="board-read-error" role="status">
                             <span>
                               {total === null
-                                ? `Couldn’t load ${status}.`
+                                ? `Couldn’t load ${name}.`
                                 : "Can’t refresh. Showing the saved tickets."}
                             </span>
                             <Button
@@ -948,7 +974,7 @@ export function TicketBoard({
                         )}
                         {cards}
                         {loading && total === null && waitingColumns && (
-                          <BoardColumnSkeleton status={status} />
+                          <BoardColumnSkeleton status={kind} />
                         )}
                         {!loading &&
                           !error &&
@@ -976,7 +1002,7 @@ export function TicketBoard({
                                   total - items.length,
                                 ),
                               })}
-                            noun={status}
+                            noun={name}
                             loading={column.paging}
                             onMore={() => {
                               arriving.current = {
@@ -1035,7 +1061,7 @@ export function TicketBoard({
           </Card>
           <p className="sr-only" role="status">
             {drag.target
-              ? `Drop to change status to ${drag.target}.`
+              ? `Drop to change status to ${columnById(source, drag.target).name}.`
               : "Drag to an allowed status column. Escape cancels."}
           </p>
         </>
@@ -1130,14 +1156,14 @@ const previewActions: CardActions = {
  * space) with the column's own two actions. Cards inside open their own menu.
  */
 function ColumnMenu({
-  status,
+  name,
   onAdd,
   onFold,
   foldDisabled,
   disabled = false,
   children,
 }: {
-  status: string;
+  name: string;
   onAdd?: () => void;
   onFold?: () => void;
   foldDisabled: boolean;
@@ -1146,13 +1172,13 @@ function ColumnMenu({
 }) {
   return (
     <ContextMenuTarget
-      label={`${status} column actions`}
+      label={`${name} column actions`}
       ring="card"
       selected
       disabled={disabled || (!onAdd && !onFold)}
       menu={() => (
         <ColumnActions
-          status={status}
+          name={name}
           {...(onAdd && { onAdd })}
           {...(onFold && { onFold })}
           foldDisabled={foldDisabled}
@@ -1165,12 +1191,12 @@ function ColumnMenu({
 }
 
 function ColumnActions({
-  status,
+  name,
   onAdd,
   onFold,
   foldDisabled,
 }: {
-  status: string;
+  name: string;
   onAdd?: () => void;
   onFold?: () => void;
   foldDisabled: boolean;
@@ -1181,13 +1207,13 @@ function ColumnActions({
       {onAdd && (
         <Item onSelect={onAdd}>
           <DesktopIcon name="SquarePen" />
-          Add {status} ticket…
+          Add {name} ticket…
         </Item>
       )}
       {onFold && (
         <Item disabled={foldDisabled} onSelect={onFold}>
           <DesktopIcon name="ChevronsLeftRight" />
-          Fold {status}
+          Fold {name}
         </Item>
       )}
     </>

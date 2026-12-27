@@ -59,12 +59,35 @@ export function statusOf(
   return enabled ? "loading" : "idle";
 }
 
-type Kept = {
+export type Kept = {
   identity: string;
   error: unknown;
   action: string;
   more: boolean;
 };
+
+/** The failure `useFailure` shows: the kept one, a new one or none. */
+export function keptFailure(
+  kept: Kept | null,
+  query: {
+    status: "pending" | "error" | "success";
+    error: unknown;
+    errorUpdatedAt: number;
+  },
+  identity: string,
+  action: string,
+  more: boolean,
+): Kept | null {
+  if (query.status === "error")
+    return kept?.error === query.error
+      ? kept
+      : { identity, error: query.error, action, more };
+  return query.status === "pending" &&
+    query.errorUpdatedAt > 0 &&
+    kept?.identity === identity
+    ? kept
+    : null;
+}
 
 /**
  * The failure in people's words, and whether it was a failed "Show more"; the
@@ -89,21 +112,9 @@ export function useFailure(
   more = false,
 ): { failure: FailureDescription | null; more: boolean } {
   const [kept, setKept] = useState<Kept | null>(null);
-  let shown: Kept | null = null;
-  if (query.status === "error") {
-    shown =
-      kept?.error === query.error
-        ? kept
-        : { identity, error: query.error, action, more };
-    // Only a new failure is stored (a store on success would render twice).
-    if (shown !== kept) setKept(shown);
-  } else if (
-    query.status === "pending" &&
-    query.errorUpdatedAt > 0 &&
-    kept?.identity === identity
-  ) {
-    shown = kept;
-  }
+  const shown = keptFailure(kept, query, identity, action, more);
+  // Only a new failure is stored (a store on success would render twice).
+  if (query.status === "error" && shown !== kept) setKept(shown);
   const error = shown?.error ?? null;
   const worded = shown?.action ?? "";
   const failure = useMemo(
@@ -146,6 +157,40 @@ export function useLatest<Args extends unknown[], Result>(
  * Keeps the immediately preceding arguments' value only across direct argument
  * changes of the same declared read, never across `skip` or onto a failed retry.
  */
+export function previousPlaceholder(
+  reads: {
+    client: {
+      getQueryState: (
+        key: readonly unknown[],
+      ) => { errorUpdatedAt: number } | undefined;
+    };
+  },
+  spec: { kind: string; key: string },
+  queryKey: readonly unknown[],
+  lastReady: RefObject<string | null>,
+  skipped: boolean,
+  keepPreviousData: boolean,
+) {
+  return <Data>(
+    previousData: Data | undefined,
+    previousQuery: { queryKey: readonly unknown[] } | undefined,
+  ): Data | undefined => {
+    if (!keepPreviousData || skipped) return undefined;
+    const kept = lastReady.current;
+    if (
+      !kept ||
+      !previousQuery ||
+      previousQuery.queryKey[0] !== spec.kind ||
+      previousQuery.queryKey[1] !== spec.key ||
+      JSON.stringify(previousQuery.queryKey) !== kept
+    )
+      return undefined;
+    if (reads.client.getQueryState(queryKey)?.errorUpdatedAt) return undefined;
+    return previousData;
+  };
+}
+
+/** `previousPlaceholder`, the same function until what it reads changes. */
 export function useKeepPreviousPlaceholder(
   reads: {
     client: {
@@ -160,33 +205,16 @@ export function useKeepPreviousPlaceholder(
   skipped: boolean,
   keepPreviousData: boolean,
 ) {
-  return useCallback(
-    <Data>(
-      previousData: Data | undefined,
-      previousQuery: { queryKey: readonly unknown[] } | undefined,
-    ): Data | undefined => {
-      if (!keepPreviousData || skipped) return undefined;
-      const kept = lastReady.current;
-      if (
-        !kept ||
-        !previousQuery ||
-        previousQuery.queryKey[0] !== spec.kind ||
-        previousQuery.queryKey[1] !== spec.key ||
-        JSON.stringify(previousQuery.queryKey) !== kept
-      )
-        return undefined;
-      if (reads.client.getQueryState(queryKey)?.errorUpdatedAt)
-        return undefined;
-      return previousData;
-    },
-    [
-      keepPreviousData,
-      skipped,
-      lastReady,
-      spec.kind,
-      spec.key,
-      reads,
-      queryKey,
-    ],
+  return useMemo(
+    () =>
+      previousPlaceholder(
+        reads,
+        spec,
+        queryKey,
+        lastReady,
+        skipped,
+        keepPreviousData,
+      ),
+    [keepPreviousData, skipped, lastReady, spec, reads, queryKey],
   );
 }
