@@ -171,10 +171,14 @@ test("leaving FirstRunGuide for unloaded Settings keeps FirstRunGuide visible in
     within(guide).getByRole("button", { name: "Set up ticketd" }),
   );
 
-  // FirstRunGuide stays mounted and visible while Settings chunks are pending.
+  // FirstRunGuide stays mounted and visible while Settings chunks are pending,
+  // and Settings's wayBack crumb does not leak onto the outgoing tickets header.
   expect(
     screen.getByRole("region", { name: "Your workspace is ready" }),
   ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /Back to All tickets/i }),
+  ).toBeNull();
   expect(screen.getByRole("main").textContent?.trim()).not.toBe("");
 
   await act(async () => {

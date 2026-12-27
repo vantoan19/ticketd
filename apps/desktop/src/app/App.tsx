@@ -436,9 +436,9 @@ function AppContent() {
   const nav = useNavigation({ onArrive: (place) => arrive.current?.(place) });
   const { view, graphOrigin } = nav.place;
   const destinationKey = `${view}:${graphOrigin ?? ""}`;
-  const placeSnapshotKey = `${destinationKey}:${nav.place.key ?? ""}:${nav.place.record ?? ""}:${nav.graph.local ?? ""}:${nav.graph.localDependencies ? "1" : "0"}:${nav.graph.workspaceOpen ? "1" : "0"}:${nav.graph.workspaceMounted ? "1" : "0"}:${nav.graph.workspacePlan ?? ""}`;
+  const placeSnapshotKey = `${destinationKey}:${nav.place.key ?? ""}:${nav.place.record ?? ""}:${nav.graph.local ?? ""}:${nav.graph.localDependencies ? "1" : "0"}:${nav.graph.workspaceOpen ? "1" : "0"}:${nav.graph.workspaceMounted ? "1" : "0"}:${nav.graph.workspacePlan ?? ""}:${nav.wayBack?.to ?? ""}:${nav.wayBack?.name ?? ""}:${nav.wayBack?.label ?? ""}:${nav.wayBack?.preferReturnCrumb ? "1" : "0"}:${nav.wayBack?.key ?? ""}:${nav.wayBack?.record ?? ""}`;
   const prepared = usePreparedView(
-    { place: nav.place, graph: nav.graph },
+    { place: nav.place, graph: nav.graph, wayBack: nav.wayBack },
     destinationKey,
     (destination) =>
       viewsForDestination(
@@ -450,6 +450,7 @@ function AppContent() {
   const preparedPlace = prepared.place;
   const shownView = preparedPlace.view;
   const shownGraphOrigin = preparedPlace.graphOrigin;
+  const shownWayBack = prepared.wayBack;
   const {
     local: shownLocalGraphOrigin,
     localDependencies: shownGraphDependencies,
@@ -1864,18 +1865,18 @@ function AppContent() {
                                     resolveReturnFocus={resolveSettingsFocus}
                                     selected={settingsSection}
                                     onSelect={setSettingsSection}
-                                    {...(nav.wayBack && {
+                                    {...(shownWayBack && {
                                       // Tickets: the step's open ticket, else its scope name.
                                       origin:
-                                        nav.wayBack.to === "tickets"
+                                        shownWayBack.to === "tickets"
                                           ? ticketsWayBackName(
-                                              nav.wayBack.key,
-                                              nav.wayBack.record,
+                                              shownWayBack.key,
+                                              shownWayBack.record,
                                               projects,
                                               plans,
-                                              nav.wayBack.name,
+                                              shownWayBack.name,
                                             )
-                                          : nav.wayBack.name,
+                                          : shownWayBack.name,
                                     })}
                                     onBack={() => {
                                       returnToSettingsEntry.current = true;
@@ -1983,11 +1984,11 @@ function AppContent() {
                                             />
                                           ) : (
                                             shownView === "tickets" &&
-                                            nav.wayBack && (
+                                            shownWayBack && (
                                               // A jump or link replaced a place: the
                                               // list header names it, and does what Back does.
                                               <ReturnCrumb
-                                                origin={nav.wayBack.name}
+                                                origin={shownWayBack.name}
                                                 separator={false}
                                                 onReturn={nav.back}
                                               />
@@ -2370,12 +2371,11 @@ function AppContent() {
                                                       walk(null);
                                                   }}
                                                   backLabel={
-                                                    nav.wayBack?.label ??
+                                                    shownWayBack?.label ??
                                                     "Back to Documents"
                                                   }
                                                   preferReturnCrumb={
-                                                    nav.wayBack
-                                                      ?.preferReturnCrumb ??
+                                                    shownWayBack?.preferReturnCrumb ??
                                                     false
                                                   }
                                                   capture={capture}
@@ -2709,10 +2709,9 @@ function AppContent() {
                                                         fullWidthTicketRequest
                                                       }
                                                       wayBack={
-                                                        nav.wayBack
+                                                        shownWayBack
                                                           ? {
-                                                              name: nav.wayBack
-                                                                .name,
+                                                              name: shownWayBack.name,
                                                               back: nav.back,
                                                             }
                                                           : undefined
