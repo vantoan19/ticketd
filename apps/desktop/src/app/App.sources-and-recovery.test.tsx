@@ -233,7 +233,13 @@ test("entering Ticket sources checks the registry after an older startup read fi
     startup.resolve([githubSource, { ...beaconSource, saved: null }]);
   });
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2), { timeout: 1000 });
-  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: /^Beacon Tracker/,
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
   await act(async () => afterEntry.resolve([githubSource]));
   await screen.findByRole("row", { name: /^GitHub/ });
   expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
@@ -266,7 +272,20 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
     await screen.findByRole("button", { name: "Back to Ticket sources" }),
   );
   await screen.findByRole("heading", { name: "Ticket sources" });
-  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+  const staleRow = screen.getByRole("row", { name: /^Beacon Tracker/ });
+  const open = within(staleRow).getByRole("button") as HTMLButtonElement;
+  const add = screen.getByRole("button", {
+    name: "Add a custom source",
+  }) as HTMLButtonElement;
+  expect(open.disabled).toBe(true);
+  expect(add.disabled).toBe(true);
+  open.focus();
+  expect(document.activeElement).not.toBe(open);
+  fireEvent.keyDown(open, { key: "Enter" });
+  fireEvent.click(staleRow);
+  fireEvent.click(open);
+  fireEvent.click(add);
+  expect(screen.getByRole("heading", { name: "Ticket sources" })).toBeTruthy();
 
   // A native frame may not have delivered the observer notification yet.
   const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
@@ -276,9 +295,9 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
     expect(screen.getByRole("alert").textContent).toContain(
       "Couldn't load ticket sources",
     );
-    expect(
-      screen.queryByRole("button", { name: /^Beacon Tracker/ }),
-    ).toBeNull();
+    expect(screen.getByRole("row", { name: /^Beacon Tracker/ })).toBe(staleRow);
+    expect(open.disabled).toBe(true);
+    expect(add.disabled).toBe(true);
   } finally {
     stopFraming();
     frame.mockRestore();
@@ -287,8 +306,147 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
   unreadable = false;
   listed = [githubSource];
   fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
-  await screen.findByRole("row", { name: /^GitHub/ });
+  await waitFor(() => expect(add.disabled).toBe(false));
   expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+});
+
+test("a first-save draft survives its program leaving the catalog and can save with the replacement", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let token = 0;
+  const changes = vi
+    .spyOn(bridge.token, "next")
+    .mockImplementation(() => token);
+  onTestFinished(() => changes.mockRestore());
+  const source = {
+    ...beaconSource.saved!,
+    id: "beacon",
+    name: "Beacon Tracker",
+  };
+  const preview = {
+    provider: "beacon",
+    account: "demo",
+    matched: 0,
+    complete: true,
+    issues: [],
+  };
+  const extension = {
+    id: "beacon",
+    version: "0.1.0",
+    path: "/fixture/a",
+    approval_revision: "a".repeat(64),
+    development: false,
+    hosts: [],
+    command: "beacon",
+    stopped: false,
+    bundled: false,
+  };
+  const unsaved = {
+    ...beaconSource,
+    saved: null,
+    next_id: "beacon",
+    extension,
+  };
+  let catalog: SourceEntry[] = [githubSource, unsaved];
+  const list = vi.fn(() => catalog);
+  const firstSave = deferred<unknown>();
+  const save = vi
+    .fn<() => unknown>(() => ({ source, preview }))
+    .mockImplementationOnce(() => firstSave.promise);
+  await renderReviewApp({
+    list_sources: list,
+    source_check_connection: { account: "demo" },
+    source_preview: preview,
+    add_source_connection: save,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: /^Beacon Tracker/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Beacon Tracker/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Add a connection" }),
+  );
+  fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+    target: { value: "PLATFORM" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+  await screen.findByRole("button", { name: "Saving…" });
+
+  const publish = async (entries: SourceEntry[]) => {
+    catalog = entries;
+    token++;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(list).toHaveLastReturnedWith(entries);
+  };
+  await publish([githubSource]);
+  firstSave.reject({
+    code: "extension_approval_retired",
+    message: "approval retired",
+  });
+  await screen.findByText(
+    /This source was removed or replaced/,
+    {},
+    { timeout: 1_000 },
+  );
+  expect(screen.getByPlaceholderText("e.g. PLATFORM")).toHaveProperty(
+    "value",
+    "PLATFORM",
+  );
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Add connection",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  const replacement = {
+    ...unsaved,
+    extension: {
+      ...extension,
+      version: "0.2.0",
+      path: "/fixture/b",
+      approval_revision: "b".repeat(64),
+    },
+  };
+  catalog = [githubSource, replacement];
+  fireEvent.click(screen.getByRole("button", { name: "Check for source" }));
+  await waitFor(() => expect(list).toHaveLastReturnedWith(catalog));
+  expect(screen.getByPlaceholderText("e.g. PLATFORM")).toHaveProperty(
+    "value",
+    "PLATFORM",
+  );
+  const previewButton = screen.getByRole("button", {
+    name: "Preview matches",
+  }) as HTMLButtonElement;
+  await waitFor(() => expect(previewButton.disabled).toBe(false));
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Add connection",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  fireEvent.click(previewButton);
+  await screen.findByRole("region", { name: "Preview" });
+  catalog = [githubSource, { ...replacement, saved: source }];
+  fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+  await screen.findByText("Saved configuration");
+  expect(save).toHaveBeenCalledTimes(2);
 });
 
 test("returning to Ticket sources shows a saved connection as unavailable after its program is removed", async ({
