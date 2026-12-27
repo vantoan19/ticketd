@@ -209,6 +209,7 @@ export function CustomSourceEmpty({
         label={connector.name}
         icon={CircleDot}
         lede="This source was removed. Go back to Ticket sources to add it again."
+        children={null}
       />
     );
   const target = connector.presentation?.target;

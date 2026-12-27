@@ -256,7 +256,7 @@ export function SourceCard({
   const { connector } = entry;
   const { presentation, provider } = connector;
   const programMissing = onCheckMissingProgram !== undefined;
-  const programPath = entry.extension?.path;
+  const approvalRevision = entry.extension?.approval_revision;
   const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
   const [name, setName] = useState(connector.name);
   const firstConnectionId = !saved ? entry.next_id : undefined;
@@ -300,7 +300,7 @@ export function SourceCard({
   const checks = useRef(0);
   const [previewed, setPreviewed] = useState<{
     key: string;
-    programPath: string | undefined;
+    approvalRevision: string | undefined;
     preview: DiscoveryPreview;
   } | null>(null);
   const [notice, setNotice] = useState("");
@@ -358,7 +358,7 @@ export function SourceCard({
   const preview =
     !programMissing &&
     previewed?.key === key &&
-    previewed.programPath === programPath
+    previewed.approvalRevision === approvalRevision
       ? previewed.preview
       : null;
   const stale = previewed !== null && preview === null;
@@ -534,7 +534,7 @@ export function SourceCard({
       "previewing",
       () => sourcesClient.preview(connector.provider, config, connectionId),
       (result) => {
-        setPreviewed({ key, programPath, preview: result });
+        setPreviewed({ key, approvalRevision, preview: result });
         // The preview ran as this account: that answers the check too.
         checks.current += 1;
         setAccount({ status: "signed_in", account: result.account });
@@ -563,7 +563,7 @@ export function SourceCard({
         setDraft(draftFromConfig(fields, outcome.source.config));
         setPreviewed({
           key: configKey(outcome.source.config),
-          programPath,
+          approvalRevision,
           preview: outcome.preview,
         });
         setNotice(
@@ -594,7 +594,7 @@ export function SourceCard({
       : saved && !dirty
         ? "These rules are the saved configuration."
         : stale
-          ? previewed.programPath === programPath
+          ? previewed.approvalRevision === approvalRevision
             ? "The rules changed. Preview matches again before saving."
             : "The program changed. Preview matches again before saving."
           : null;

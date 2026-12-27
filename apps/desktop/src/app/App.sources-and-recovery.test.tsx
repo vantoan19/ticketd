@@ -335,7 +335,7 @@ test("a first-save draft survives its program leaving the catalog and can save w
     id: "beacon",
     version: "0.1.0",
     path: "/fixture/a",
-    approval_revision: "fixture-a",
+    approval_revision: "a".repeat(64),
     development: false,
     hosts: [],
     command: "beacon",
@@ -420,7 +420,7 @@ test("a first-save draft survives its program leaving the catalog and can save w
       ...extension,
       version: "0.2.0",
       path: "/fixture/b",
-      approval_revision: "fixture-b",
+      approval_revision: "b".repeat(64),
     },
   };
   catalog = [githubSource, replacement];
