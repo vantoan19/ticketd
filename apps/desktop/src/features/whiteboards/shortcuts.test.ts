@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { keyGlyph, SHORTCUTS } from "@/lib/shortcuts";
+import { keyGlyph, shortcut, SHORTCUTS } from "@/lib/shortcuts";
 
 // The design's list for Settings, screen 7.2, in its order.
 it("lists the Whiteboards keys as the design does", () => {
@@ -15,4 +15,10 @@ it("lists the Whiteboards keys as the design does", () => {
   expect(
     "shown" in trash && trash.shown[0].map((key) => keyGlyph(key)),
   ).toEqual(["⌫"]);
+});
+
+it("says Quick Capture's keys switch the type", () => {
+  expect(shortcut("quick-capture-type").label).toBe(
+    "In Quick Capture, switch to Note, Ticket or Document",
+  );
 });

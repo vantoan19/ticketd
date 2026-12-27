@@ -340,7 +340,7 @@ export const SHORTCUTS = [
       ["Mod", "3"],
     ],
     scope: "Everywhere",
-    label: "In Quick Capture, save a note, ticket or Document",
+    label: "In Quick Capture, switch to Note, Ticket or Document",
   },
   {
     id: "add-to-chat",
