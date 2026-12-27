@@ -2006,6 +2006,18 @@ enum StatusCommand {
         #[arg(long)]
         after: Option<String>,
     },
+    /// Delete a status and move its tickets, those in Trash too
+    Delete {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        /// The status its tickets move to; needed when it has tickets
+        #[arg(long)]
+        to: Option<String>,
+        /// The agent deleting it; omit for the person
+        #[arg(long)]
+        agent: Option<String>,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -3323,50 +3335,61 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ProjectCommand::Statuses { project } => {
                 serde_json::to_string(&workspace.project_statuses(&project)?)?
             }
-            ProjectCommand::Status { command } => {
-                serde_json::to_string(&match command {
-                    StatusCommand::Add {
-                        project,
-                        name,
-                        kind,
-                        color,
-                        before,
-                        after,
-                    } => workspace.add_project_status(
-                        &project,
-                        &name,
-                        kind,
-                        color,
-                        status_place(&before, &after),
-                    )?,
-                    StatusCommand::Edit {
-                        project,
-                        status,
+            ProjectCommand::Status { command } => match command {
+                StatusCommand::Add {
+                    project,
+                    name,
+                    kind,
+                    color,
+                    before,
+                    after,
+                } => serde_json::to_string(&workspace.add_project_status(
+                    &project,
+                    &name,
+                    kind,
+                    color,
+                    status_place(&before, &after),
+                )?)?,
+                StatusCommand::Edit {
+                    project,
+                    status,
+                    name,
+                    kind,
+                    color,
+                    default,
+                } => serde_json::to_string(&workspace.edit_project_status(
+                    &project,
+                    &status,
+                    ProjectStatusEdit {
                         name,
                         kind,
                         color,
                         default,
-                    } => workspace.edit_project_status(
-                        &project,
-                        &status,
-                        ProjectStatusEdit {
-                            name,
-                            kind,
-                            color,
-                            default,
-                        },
-                    )?,
-                    StatusCommand::Move {
-                        project,
-                        status,
-                        before,
-                        after,
-                    } => {
-                        let place = status_place(&before, &after).ok_or("name a place")?;
-                        workspace.move_project_status(&project, &status, place)?
-                    }
-                })?
-            }
+                    },
+                )?)?,
+                StatusCommand::Move {
+                    project,
+                    status,
+                    before,
+                    after,
+                } => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    serde_json::to_string(
+                        &workspace.move_project_status(&project, &status, place)?,
+                    )?
+                }
+                StatusCommand::Delete {
+                    project,
+                    status,
+                    to,
+                    agent,
+                } => serde_json::to_string(&workspace.delete_project_status(
+                    &project,
+                    &status,
+                    to.as_deref(),
+                    agent.as_deref(),
+                )?)?,
+            },
             ProjectCommand::Create {
                 name,
                 path,
