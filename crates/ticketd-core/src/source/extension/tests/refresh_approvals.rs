@@ -1,17 +1,21 @@
-use std::{fs, net::Shutdown};
+use std::{
+    fs,
+    net::Shutdown,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::{
     Workspace,
-    source::{Clock, RefreshCoordinator, RefreshOptions, RefreshPolicy, Run, Skip},
+    source::{Clock, RefreshCoordinator, RefreshPolicy, Run, Skip},
 };
 
 use super::*;
 
-struct RefreshClock;
+struct RefreshClock(AtomicU64);
 
 impl Clock for RefreshClock {
     fn now_secs(&self) -> u64 {
-        1_772_496_000 // 2026-03-03 UTC
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -76,14 +80,12 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
             .add_source_connection(&engine, provider, Some(provider), None, &config)
             .unwrap();
     }
-    let seed = workspace
-        .refresh_sources(
-            &engine,
-            &RefreshOptions {
-                ticket: None,
-                now: Some("2026-03-01T00:00:00Z".into()),
-            },
-        )
+    // The coordinator staggers a cold start. Seed both connections together
+    // so that both will be due on the later scheduled tick.
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200))); // 2026-03-01 UTC
+    let coordinator = RefreshCoordinator::new(clock.clone(), RefreshPolicy::default());
+    let seed = coordinator
+        .refresh_now(&engine, &|| Workspace::open(&database), None)
         .unwrap();
     assert!(seed.failures.is_empty(), "{:?}", seed.failures);
     assert_eq!(seed.imported.len(), 2);
@@ -112,7 +114,7 @@ fn refresh_with_changed_approval(scheduled: bool, change: impl FnOnce(&Extension
     drop(workspace);
 
     fs::write(root.join("refresh"), "").unwrap();
-    let coordinator = RefreshCoordinator::new(Arc::new(RefreshClock), RefreshPolicy::default());
+    clock.0.store(1_772_496_000, Ordering::Relaxed); // 2026-03-03 UTC
     let report = thread::scope(|scope| {
         let run = scope.spawn(|| {
             let open = || Workspace::open(&database);
