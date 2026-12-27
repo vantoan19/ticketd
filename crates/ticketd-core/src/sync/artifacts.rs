@@ -710,19 +710,36 @@ fn replace_tags(
     Ok(())
 }
 
-/// The payload IDs the storage already holds.
+/// The payloads the storage is known to hold.
+pub(crate) struct StoredPayloads {
+    ids: BTreeSet<String>,
+    /// Whether all raw files were listed. A run's own listing leaves them out where it can.
+    complete: bool,
+}
+
+impl StoredPayloads {
+    fn add(&mut self, listing: &[RemoteFile]) {
+        self.ids.extend(
+            listing
+                .iter()
+                .filter(|file| file.key.kind == RemoteKind::Attachment)
+                .map(|file| file.key.id.clone()),
+        );
+    }
+}
+
+/// The payloads that the shared manifest and the run's listing name.
 pub(crate) fn stored_payloads(
     workspace: &Workspace,
     listing: &[RemoteFile],
-) -> Result<BTreeSet<String>, Error> {
-    let (_, mut payloads) = workspace.published_attachments()?;
-    payloads.extend(
-        listing
-            .iter()
-            .filter(|file| file.key.kind == RemoteKind::Attachment)
-            .map(|file| file.key.id.clone()),
-    );
-    Ok(payloads)
+) -> Result<StoredPayloads, Error> {
+    let (_, ids) = workspace.published_attachments()?;
+    let mut stored = StoredPayloads {
+        ids,
+        complete: false,
+    };
+    stored.add(listing);
+    Ok(stored)
 }
 
 /// Names the notice that a version's stored contents could not be fetched.
@@ -765,7 +782,7 @@ pub(crate) fn upload_payloads(
     remote: &dyn RemoteStorage,
     folder: &str,
     artifact_id: &str,
-    stored: &mut BTreeSet<String>,
+    stored: &mut StoredPayloads,
 ) -> Result<bool, Error> {
     let (files, _) = workspace.published_attachments()?;
     let root = workspace.attachment_directory()?;
@@ -780,7 +797,7 @@ pub(crate) fn upload_payloads(
             complete = false;
             continue;
         }
-        if stored.contains(&member.payload_id) {
+        if stored.ids.contains(&member.payload_id) {
             continue;
         }
         let path = root.join(artifacts::locator(
@@ -792,6 +809,14 @@ pub(crate) fn upload_payloads(
             (digest(&mut file).ok()? == (member.sha256.clone(), member.size_bytes)).then_some(file)
         });
         let Some(mut source) = source else {
+            // Before it counts as missing, every raw file is listed, once a run.
+            if !stored.complete {
+                stored.add(&remote.list(folder)?);
+                stored.complete = true;
+            }
+            if stored.ids.contains(&member.payload_id) {
+                continue;
+            }
             notify(
                 &workspace.connection,
                 &format!("artifact-payload:{artifact_id}:{}", member.payload_id),
@@ -809,7 +834,7 @@ pub(crate) fn upload_payloads(
             Ok(_) | Err(RemoteError::PreconditionFailed { current: Some(_) }) => {}
             Err(error) => return Err(error.into()),
         }
-        stored.insert(member.payload_id);
+        stored.ids.insert(member.payload_id);
     }
     Ok(complete || !held)
 }
