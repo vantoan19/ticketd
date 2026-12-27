@@ -43,6 +43,14 @@ pub struct PlanCounts {
     #[serde(default)]
     pub duplicate: u64,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum PlanCountOutcome {
+    Counts(PlanCounts),
+    Failed { code: &'static str, message: String },
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanDocument {
@@ -162,6 +170,14 @@ const PLAN_COUNTS: &str =
 const ACTIVE_PLAN_COUNTS: &str = "SELECT requested.key, t.status FROM json_each(?1) requested
      JOIN plans p ON p.id = requested.value AND p.archived = 0
      LEFT JOIN tickets t ON t.plan_id = p.id AND t.trashed = 0";
+
+fn member_status(row: &rusqlite::Row<'_>) -> Result<Option<Status>, Error> {
+    let status = row
+        .get_ref(1)?
+        .as_str_or_null()
+        .map_err(rusqlite::Error::from)?;
+    Ok(status.map(str::parse).transpose()?)
+}
 
 impl PlanCounts {
     fn add(&mut self, status: Status, count: u64) {
@@ -444,7 +460,7 @@ impl Workspace {
     pub fn active_plan_counts(
         &self,
         ids: &[String],
-    ) -> Result<BTreeMap<String, PlanCounts>, Error> {
+    ) -> Result<BTreeMap<String, PlanCountOutcome>, Error> {
         if ids.len() > 500 || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
             return Err(Error::InvalidBatch(
                 "supply at most 500 nonempty Plan IDs of at most 128 bytes each".into(),
@@ -453,18 +469,24 @@ impl Workspace {
         let mut ids = ids.to_vec();
         ids.sort_unstable();
         ids.dedup();
-        let mut progress = vec![None::<PlanCounts>; ids.len()];
+        let mut progress = vec![None; ids.len()];
         let mut statement = self.connection.prepare_cached(ACTIVE_PLAN_COUNTS)?;
         let mut rows = statement.query([serde_json::to_string(&ids)?])?;
         while let Some(row) = rows.next()? {
             let index = row.get::<_, usize>(0)?;
-            let counts = progress[index].get_or_insert_default();
-            let status = row
-                .get_ref(1)?
-                .as_str_or_null()
-                .map_err(rusqlite::Error::from)?;
-            if let Some(status) = status {
-                counts.add(status.parse()?, 1);
+            let outcome = progress[index]
+                .get_or_insert_with(|| PlanCountOutcome::Counts(PlanCounts::default()));
+            if let PlanCountOutcome::Counts(counts) = outcome {
+                match member_status(row) {
+                    Ok(Some(status)) => counts.add(status, 1),
+                    Ok(None) => {}
+                    Err(error) => {
+                        *outcome = PlanCountOutcome::Failed {
+                            code: error.bridge_code(),
+                            message: error.to_string(),
+                        }
+                    }
+                }
             }
         }
         Ok(ids
@@ -1091,6 +1113,56 @@ mod tests {
             })
         );
         assert_eq!(workspace.change_token().unwrap(), token);
+    }
+
+    #[test]
+    fn a_bad_status_fails_only_its_plan_until_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let broken = workspace.create_plan("Broken").unwrap().id;
+        let healthy = workspace.create_plan("Healthy").unwrap().id;
+        let mut add_member = |plan: &str| {
+            let ticket = workspace.create_ticket("Member").unwrap();
+            workspace
+                .set_plan(&ticket.reference, Some(plan), None)
+                .unwrap()
+                .id
+        };
+        let ticket = add_member(&broken);
+        add_member(&broken);
+        add_member(&healthy);
+        let ids = [broken.clone(), healthy.clone()];
+        // Store even invalid UTF-8 as TEXT because the event triggers reject BLOBs.
+        let set_status = |status: &[u8]| {
+            workspace
+                .connection
+                .execute(
+                    "UPDATE tickets SET status = CAST(?1 AS TEXT) WHERE id = ?2",
+                    params![status, ticket],
+                )
+                .unwrap();
+        };
+        for status in [b"unknown".as_slice(), &[0xff]] {
+            set_status(status);
+            let result = serde_json::to_value(workspace.active_plan_counts(&ids).unwrap()).unwrap();
+            assert_eq!(result[&healthy]["todo"], 1);
+            assert_eq!(result[&broken]["code"], "failed");
+            assert!(
+                result[&broken]["message"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty())
+            );
+            assert!(result[&broken].get("todo").is_none());
+        }
+        set_status(b"In review");
+        let result = serde_json::to_value(
+            workspace
+                .active_plan_counts(std::slice::from_ref(&broken))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result[&broken]["in_review"], 1);
+        assert_eq!(result[&broken]["todo"], 1);
     }
 
     #[test]

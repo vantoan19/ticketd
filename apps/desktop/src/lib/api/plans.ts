@@ -1,4 +1,4 @@
-import { invoke } from "@/lib/api/bridge-failure";
+import { invoke, toFailure } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
 import { ticketStatuses } from "@/lib/statuses";
@@ -28,12 +28,21 @@ const planSchema = lazySchema(() =>
     purpose: z.string().default(""),
   }),
 );
-const activePlanCountsSchema = lazySchema(() =>
-  z.record(
-    z.string().min(1),
+const activePlanCountsSchema = lazySchema(() => {
+  const outcome = z.union([
     statusCountsSchema.omit({ counted: true, total: true }),
-  ),
-);
+    z
+      .object({ code: z.literal("failed"), message: z.string() })
+      .transform(toFailure),
+  ]);
+  return z.record(
+    z.string().min(1),
+    z.unknown().transform((value) => {
+      const parsed = outcome.safeParse(value);
+      return parsed.success ? parsed.data : new Error(parsed.error.message);
+    }),
+  );
+});
 const workGroupSchema = lazySchema(() =>
   z.enum([
     "In review",
