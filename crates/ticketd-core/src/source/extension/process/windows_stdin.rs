@@ -11,6 +11,7 @@ use tokio::{
 };
 use win_pipes_sys::{PipeMode, PipeStateUpdate, set_named_pipe_handle_state};
 
+const WRITE_CHUNK: usize = 4 * 1024;
 const RETRY_DELAY: Duration = Duration::from_millis(10);
 
 pub(in crate::source::extension) struct WindowsStdin {
@@ -57,7 +58,10 @@ impl AsyncWrite for WindowsStdin {
         let Some(writer) = &mut self.writer else {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         };
-        match writer.write(bytes) {
+        // A NOWAIT write larger than the pipe buffer can accept zero bytes
+        // even with a reader. Offer one small chunk per approval check so
+        // retrying a large frame can make progress without queuing a write.
+        match writer.write(&bytes[..bytes.len().min(WRITE_CHUNK)]) {
             Ok(0) => {}
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             result => return Poll::Ready(result),
