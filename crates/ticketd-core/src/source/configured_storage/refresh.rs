@@ -551,15 +551,13 @@ fn hold_transfers_from_inactive_origins(
                     // candidates pending without suppressing the redirect target.
                 }
                 Err(error) => {
-                    let (failure, lifecycle) =
-                        refresh_failure(&error, &mut batch.retry_limit, received_at);
+                    let failure = refresh_failure(&error, &mut batch.retry_limit, received_at);
                     batch.failures.push(Found {
                         scope: FailureScope::Partition,
                         reference: Some(origin.reference.clone()),
                         conversation_of: None,
                         provider: github::PROVIDER.into(),
                         failure,
-                        lifecycle,
                     });
                     if error.failure_code().interrupts_source() {
                         batch.conversation_engine = None;
@@ -589,8 +587,7 @@ pub(super) fn apply_transfer(
             reference: Some(ticket.reference.clone()),
             conversation_of: None,
             provider: ticket.provider.clone(),
-            failure: failure_of(&SourceError::Protocol(message)),
-            lifecycle: None,
+            failure: failure_of(&SourceError::Protocol(message)).into(),
         });
     };
     let [ticket] = claimed else {
@@ -954,7 +951,7 @@ pub(super) fn hold_unverified_identity(
         }
     }
     if !failures.iter().any(|found| {
-        found.reference.as_deref() == Some(&reference) && found.failure.message == message
+        found.reference.as_deref() == Some(&reference) && found.failure.stable.message == message
     }) {
         failures.push(Found {
             provider: issue.reference.identity.provider.clone(),
@@ -964,8 +961,8 @@ pub(super) fn hold_unverified_identity(
             failure: SourceFailure {
                 code: "github_host_unverified".into(),
                 message,
-            },
-            lifecycle: None,
+            }
+            .into(),
         });
     }
     Ok(true)
