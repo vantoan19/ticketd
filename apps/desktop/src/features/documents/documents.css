@@ -2382,23 +2382,6 @@
 .ui-dialog[data-surface="capture"]:has(.seeded-title) .document-status {
   margin-right: 6px;
 }
-.ui-dialog[data-surface="capture"]:has(.seeded-title) .rich-document ul > li {
-  position: relative;
-  list-style: none;
-}
-.ui-dialog[data-surface="capture"]:has(.seeded-title)
-  .rich-document
-  ul
-  > li::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  left: -14px;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: currentColor;
-}
 .ui-dialog[data-surface="capture"]:has(.seeded-title) .dialog-shell-footer {
   padding-block: 0;
 }
