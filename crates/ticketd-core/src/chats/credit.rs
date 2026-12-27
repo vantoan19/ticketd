@@ -759,7 +759,7 @@ pub(super) fn sub_agent_changes(
         "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp
          FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
          JOIN chat_record_writes w ON w.history_number = h.number
-         WHERE w.chat_id = ?1 AND h.kind = 'status'
+         WHERE w.chat_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
          UNION ALL
          SELECT 1, a.number, a.id, w.call_id, t.reference, t.title, '', a.brief, a.reported_at
          FROM activities a JOIN tickets t ON t.id = a.ticket_id

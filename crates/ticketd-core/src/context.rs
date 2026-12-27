@@ -51,6 +51,8 @@ pub struct ContextTicket {
     pub title: BoundedText,
     pub body: BoundedText,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub availability: Option<String>,
     pub tags: ContextPage<BoundedText>,
@@ -66,6 +68,8 @@ pub struct ContextRelated {
     pub reference: String,
     pub title: BoundedText,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub unresolved: bool,
 }
@@ -304,7 +308,13 @@ fn related(
     id: &str,
     offset: u32,
 ) -> Result<ContextPage<ContextRelated>, Error> {
-    let mut stmt = conn.prepare(sql)?;
+    // Every caller selects from a ticket row named `t`.
+    let sql = sql.replacen(
+        "t.trashed FROM",
+        &format!("t.trashed, {} FROM", crate::statuses::ref_sql("t")),
+        1,
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let items = stmt
         .query_map(params![id, PAGE as u32 + 1, offset], |r| {
             let status: Status = r.get::<_, String>(2)?.parse().map_err(|e| {
@@ -318,6 +328,7 @@ fn related(
                 reference: r.get::<_, String>(0)?,
                 title: text(r.get(1)?, LABEL),
                 status,
+                project_status: r.get(4)?,
                 trashed: r.get(3)?,
                 unresolved: crate::readiness::unresolved(status),
             })
@@ -571,6 +582,14 @@ impl Workspace {
                     title: text(ticket.title, LABEL),
                     body: text(ticket.body, TEXT),
                     status: ticket.status,
+                    project_status: tx.query_row(
+                        &format!(
+                            "SELECT {} FROM tickets t WHERE t.id = ?1",
+                            crate::statuses::ref_sql("t")
+                        ),
+                        [&id],
+                        |row| row.get(0),
+                    )?,
                     trashed: ticket.trashed,
                     availability,
                     tags,

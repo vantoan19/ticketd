@@ -60,7 +60,7 @@ field. Use full reads and the optional guards described in `skills get writes`
 when editing shared text. `--clear-project` unlinks the project. A request ID is
 not supported on direct `create`/`change`; use `write` for retry protection.
 
-Statuses are `Todo`, `In progress`, `In review`, `Done`, `Canceled`, and
+Status kinds are `Todo`, `In progress`, `In review`, `Done`, `Canceled`, and
 `Duplicate`. Only Done satisfies a blocking dependency. Ready means a non-trashed
 Todo ticket with all prerequisites Done; Blocked means Todo with unresolved
 prerequisites. Other statuses have neither indicator. These indicators do not
@@ -109,6 +109,26 @@ are independent between parent and child. Detach with `set-parent T-KQ2` (no
 Evidence kinds include `branch`, `worktree`, `pull-request`, `commit`, and
 `verification`; values are recorded text, not execution or verification by ticketd.
 Use evidence IDs returned by `evidence list` for edit/delete operations.
+
+## Project statuses
+
+A Project can have its own statuses, each with one of the kinds above except
+Duplicate. Ticket output keeps `status` as the kind and adds
+`project_status` when the Project has its own.
+
+```sh
+ticketd project statuses PROJECT_ID
+ticketd project status add PROJECT_ID Drafting --kind "In progress" --color teal
+ticketd project status edit PROJECT_ID Drafting --name Writing --default
+ticketd project status move PROJECT_ID Writing --before "In review"
+ticketd change T-KQ1 --status Writing
+```
+
+Wherever a status is accepted by `change`, `write` and `batch`, an exact name
+in the ticket's Project wins, then a kind. An unknown name lists the choices.
+Naming only a kind leaves a ticket of that kind unchanged. A new ticket gets the
+default Todo status. Changing a status's kind moves its tickets with it. These
+statuses stay on this computer for now, and `list` and `search` filter by kind.
 
 ## Projects and trash
 

@@ -863,6 +863,7 @@ impl ParityFixture {
             Status::Todo | Status::InProgress | Status::InReview
         );
         DocumentTicketContext {
+            project_status: None,
             reference: ticket.reference.clone(),
             title: ticket.title.clone(),
             status: ticket.status.to_string(),

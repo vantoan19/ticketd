@@ -464,7 +464,8 @@ pub(super) fn read_changes(
                     NULL AS activity_id, NULL AS reported_at, h.ticket_id AS ticket_id
              FROM ticket_history h CROSS JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN chat_record_writes w ON w.history_number = h.number
-             WHERE h.kind = 'status' AND h.number > :history_start AND h.number <= :history_end
+             WHERE h.kind = 'status' AND h.from_value <> h.to_value
+               AND h.number > :history_start AND h.number <= :history_end
              UNION ALL
              SELECT 'update', t.reference, t.title, '', a.brief, ticketd_receipt_timestamp(a.reported_at), 1, a.number, a.editing_agent, w.chat_id,
                     w.history_number IS X'', a.number > :observed_activities_start, a.id, a.reported_at, a.ticket_id

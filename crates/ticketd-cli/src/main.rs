@@ -9,9 +9,9 @@ use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource,
     DocumentPatch, EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope,
-    NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectRemoteChange, RestoreOutcome,
-    Status, TagCollection, TicketFilter, TicketPatch, TicketTagGroupFilter, TicketWorkAction,
-    Workspace, WriteRequest, WriteResult,
+    NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectRemoteChange, ProjectStatusEdit,
+    RestoreOutcome, Status, StatusPlace, TagCollection, TicketFilter, TicketPatch, TicketTagColor,
+    TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
 };
 
 mod artifact;
@@ -1028,8 +1028,9 @@ enum Command {
         body: Option<String>,
         #[arg(long)]
         body_file: Option<String>,
-        #[arg(long, value_parser = parse_status)]
-        status: Option<Status>,
+        /// A status of the ticket's Project by name, or a kind such as "In progress"
+        #[arg(long)]
+        status: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         /// Link the ticket to this project ID
@@ -1881,6 +1882,13 @@ enum ProposalCommand {
 
 #[derive(Subcommand)]
 enum ProjectCommand {
+    /// List the statuses a project uses, in order
+    Statuses { project: String },
+    /// Add or change a project's own statuses
+    Status {
+        #[command(subcommand)]
+        command: StatusCommand,
+    },
     /// Create a project for a repository path
     Create {
         /// The project's name
@@ -1948,6 +1956,55 @@ enum ProjectCommand {
         id: String,
         /// The registered checkout folder to remove
         path: String,
+    },
+}
+
+/// Each change prints the statuses of the project as they are afterwards. A project's
+/// first change gives it its own Todo, In progress, In review and Done.
+#[derive(Subcommand)]
+enum StatusCommand {
+    /// Add a status, at the end unless placed
+    Add {
+        project: String,
+        name: String,
+        /// Todo, In progress, In review, Done or Canceled
+        #[arg(long, value_parser = parse_status)]
+        kind: Status,
+        #[arg(long, value_parser = parse_color, default_value = "neutral")]
+        color: TicketTagColor,
+        /// Put it before this status
+        #[arg(long, conflicts_with = "after")]
+        before: Option<String>,
+        /// Put it after this status
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Rename or color a status, change its kind, or make it its kind's default
+    Edit {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Its tickets move to this kind with it
+        #[arg(long, value_parser = parse_status)]
+        kind: Option<Status>,
+        #[arg(long, value_parser = parse_color)]
+        color: Option<TicketTagColor>,
+        /// Use it when only its kind is named
+        #[arg(long)]
+        default: bool,
+    },
+    /// Put a status before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
     },
 }
 
@@ -2261,6 +2318,22 @@ fn read_brief(
             text
         }
     }))
+}
+
+fn parse_color(value: &str) -> Result<TicketTagColor, String> {
+    serde_json::from_value(value.to_lowercase().into()).map_err(|_| {
+        format!("'{value}' is not a color; choose one of: neutral, red, orange, yellow, green, teal, purple")
+    })
+}
+
+fn status_place<'a>(
+    before: &'a Option<String>,
+    after: &'a Option<String>,
+) -> Option<StatusPlace<'a>> {
+    before
+        .as_deref()
+        .map(StatusPlace::Before)
+        .or_else(|| after.as_deref().map(StatusPlace::After))
 }
 
 /// Parse a ticket status. The canonical spelling ("In progress") is what the app
@@ -3247,6 +3320,53 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             serde_json::to_string(&advice)?
         }
         Command::Project { command } => match command {
+            ProjectCommand::Statuses { project } => {
+                serde_json::to_string(&workspace.project_statuses(&project)?)?
+            }
+            ProjectCommand::Status { command } => {
+                serde_json::to_string(&match command {
+                    StatusCommand::Add {
+                        project,
+                        name,
+                        kind,
+                        color,
+                        before,
+                        after,
+                    } => workspace.add_project_status(
+                        &project,
+                        &name,
+                        kind,
+                        color,
+                        status_place(&before, &after),
+                    )?,
+                    StatusCommand::Edit {
+                        project,
+                        status,
+                        name,
+                        kind,
+                        color,
+                        default,
+                    } => workspace.edit_project_status(
+                        &project,
+                        &status,
+                        ProjectStatusEdit {
+                            name,
+                            kind,
+                            color,
+                            default,
+                        },
+                    )?,
+                    StatusCommand::Move {
+                        project,
+                        status,
+                        before,
+                        after,
+                    } => {
+                        let place = status_place(&before, &after).ok_or("name a place")?;
+                        workspace.move_project_status(&project, &status, place)?
+                    }
+                })?
+            }
             ProjectCommand::Create {
                 name,
                 path,
@@ -3396,7 +3516,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 TicketPatch {
                     title,
                     body,
-                    status,
+                    project_status: status,
                     editing_agent: agent,
                     plan_id: None,
                     project_id: if clear_project {

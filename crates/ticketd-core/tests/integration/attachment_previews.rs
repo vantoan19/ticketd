@@ -43,6 +43,7 @@ fn preview_names_shared_usage_without_flattening_documents_drafts_or_trash() {
     assert_eq!(
         preview.home,
         Some(AttachmentHome::Ticket {
+            project_status: None,
             id: ticket.id,
             reference: ticket.reference.clone(),
             title: "Investigate screenshot".into(),

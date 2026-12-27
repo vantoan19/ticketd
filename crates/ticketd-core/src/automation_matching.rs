@@ -47,7 +47,9 @@ pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent)
     match trigger {
         Some(Trigger::TicketCreated | Trigger::TicketUpdated | Trigger::ActivityCreated) => true,
         Some(Trigger::StatusChanged { to, from }) => {
-            to.is_some_and(|to| now("status") == Some(&json!(to)))
+            // A move within a kind does not start what waits for the kind.
+            was("status") != now("status")
+                && to.is_some_and(|to| now("status") == Some(&json!(to)))
                 && from.is_none_or(|from| was("status") == Some(&json!(from)))
         }
         Some(Trigger::TagAdded { tag }) => now("tag") == Some(&json!(tag)),

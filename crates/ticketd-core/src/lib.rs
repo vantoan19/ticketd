@@ -187,6 +187,10 @@ mod project_remote;
 mod projects;
 mod relationships;
 pub use relationships::RelationshipKind;
+mod statuses;
+pub use statuses::{
+    ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatuses, StatusPlace,
+};
 mod search;
 pub use search::{
     ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
@@ -432,6 +436,9 @@ pub enum Error {
     /// A file is larger than the workspace upload limit, in bytes.
     #[error("attachment: {}", upload_limit_message(*.limit))]
     UploadLimit { limit: u64 },
+    /// A Project status that cannot be named, or a change to one that is refused.
+    #[error("{0}")]
+    ProjectStatus(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -896,6 +903,11 @@ pub struct Ticket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    /// The status of the ticket's Project that it shows, left out when the built-in
+    /// status of its kind applies.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<ProjectStatusRef>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Device-local identity of the latest status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -934,6 +946,7 @@ pub struct Ticket {
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(try_from = "PatchInput")]
 pub struct TicketPatch {
     pub title: Option<String>,
     pub body: Option<String>,
@@ -957,7 +970,17 @@ pub struct TicketPatch {
     /// transaction. Zero expects a ticket with no recorded status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_status_history_number: Option<i64>,
+    /// A status named only by its kind. A ticket of that kind already keeps its status.
     pub status: Option<Status>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    /// A status by name or id in the ticket's Project, or a kind as people type it.
+    /// JSON may also give a name in `status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    /// The id of the Project status a person acted on, checked like `expected_status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_project_status: Option<String>,
     pub editing_agent: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
@@ -973,6 +996,58 @@ pub struct TicketPatch {
         deserialize_with = "deserialize_project_patch"
     )]
     pub plan_id: Option<Option<String>>,
+}
+
+/// [`TicketPatch`] as it is read: `status` takes a kind or a name.
+#[derive(Deserialize)]
+struct PatchInput {
+    title: Option<String>,
+    body: Option<String>,
+    expected_title: Option<String>,
+    expected_body: Option<String>,
+    expected_status: Option<Status>,
+    expected_status_history_number: Option<i64>,
+    status: Option<String>,
+    project_status: Option<String>,
+    expected_project_status: Option<String>,
+    editing_agent: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    project_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    plan_id: Option<Option<String>>,
+}
+
+impl TryFrom<PatchInput> for TicketPatch {
+    type Error = &'static str;
+
+    fn try_from(input: PatchInput) -> Result<Self, Self::Error> {
+        let mut project_status = input.project_status;
+        let status = match input.status {
+            None => None,
+            Some(text) => match text.parse() {
+                Ok(kind) => Some(kind),
+                Err(_) if project_status.is_none() => {
+                    project_status = Some(text);
+                    None
+                }
+                Err(_) => return Err("name the status once, in status or in project_status"),
+            },
+        };
+        Ok(Self {
+            title: input.title,
+            body: input.body,
+            expected_title: input.expected_title,
+            expected_body: input.expected_body,
+            expected_status: input.expected_status,
+            expected_status_history_number: input.expected_status_history_number,
+            status,
+            project_status,
+            expected_project_status: input.expected_project_status,
+            editing_agent: input.editing_agent,
+            project_id: input.project_id,
+            plan_id: input.plan_id,
+        })
+    }
 }
 
 pub(crate) fn deserialize_project_patch<'de, D: serde::Deserializer<'de>>(
@@ -1883,6 +1958,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
                 Box::new(error),
             )
         })?,
+        project_status: None,
         status_history_number: None,
         body: row.get(4)?,
         updated_at: None,

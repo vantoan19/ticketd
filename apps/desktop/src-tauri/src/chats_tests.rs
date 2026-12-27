@@ -9078,6 +9078,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
         agent.linked_tickets,
         vec![
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t1.id.clone(),
                 reference: t1.reference.clone(),
                 title: t1.title.clone(),
@@ -9085,6 +9086,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
                 trashed: false,
             },
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t2.id.clone(),
                 reference: t2.reference.clone(),
                 title: t2.title.clone(),
@@ -9092,6 +9094,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
                 trashed: true,
             },
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t3.id.clone(),
                 reference: t3.reference.clone(),
                 title: t3.title.clone(),
