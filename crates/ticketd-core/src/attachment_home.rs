@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Row, types::Type};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Status, Workspace, documents::HEADING};
+use crate::{
+    Error, Status, Workspace,
+    documents::{HEADING, document_visibility},
+};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +103,7 @@ pub(crate) fn home_ctes() -> String {
              UNION ALL
              SELECT a.attachment_id, NULL, d.id, 3, a.reference_order, 0, a.source_id, a.uri
              FROM home_embeds a JOIN documents d ON d.id = a.source_id AND d.trashed = 0
-             WHERE COALESCE(d.originating_activity_id, d.originating_plan_update_id) IS NULL OR d.kept = 1
+             WHERE {ordinary}
          ), ranked_attachment_homes AS (
              SELECT *, row_number() OVER (
                  PARTITION BY attachment_id ORDER BY priority, reference_order, source_order
@@ -124,7 +127,8 @@ pub(crate) fn home_ctes() -> String {
                  ORDER BY archived, spec DESC, name, id LIMIT 1
              ))
              WHERE h.rank = 1
-         )"
+         )",
+        ordinary = document_visibility!(ordinary),
     )
 }
 
