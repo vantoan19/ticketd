@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+mod first_save;
+
 use std::{
     io::Read,
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -1025,6 +1027,24 @@ fn replace_extension_in_another_process() {
     );
 }
 
+fn replace_extension_process(folder: &Path, package: &Path) {
+    let command = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "source::extension::tests::replace_extension_in_another_process",
+        ])
+        .env("TICKETD_TEST_RETIRE_REGISTRY", folder)
+        .env("TICKETD_TEST_RETIRE_PACKAGE", package)
+        .output()
+        .unwrap();
+    assert!(
+        command.status.success(),
+        "{}",
+        String::from_utf8_lossy(&command.stdout)
+    );
+}
+
 #[test]
 fn replacement_in_another_process_retires_running_calls_without_displacing_the_new_program() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1056,21 +1076,7 @@ fn replacement_in_another_process_retires_running_calls_without_displacing_the_n
             .collect();
         let first = fixture_socket(&listener, Duration::from_secs(6));
         let second = fixture_socket(&listener, Duration::from_secs(6));
-        let command = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "source::extension::tests::replace_extension_in_another_process",
-            ])
-            .env("TICKETD_TEST_RETIRE_REGISTRY", &folder)
-            .env("TICKETD_TEST_RETIRE_PACKAGE", &new_package)
-            .output()
-            .unwrap();
-        assert!(
-            command.status.success(),
-            "{}",
-            String::from_utf8_lossy(&command.stdout)
-        );
+        replace_extension_process(&folder, &new_package);
 
         // Observe the old workers through their pipes before reloading the registry.
         let mut observed = Vec::new();
