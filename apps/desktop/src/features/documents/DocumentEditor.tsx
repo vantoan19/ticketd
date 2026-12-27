@@ -2728,6 +2728,9 @@ function RecoveredDocumentEditor({
         {capture &&
           (modalCapture?.readOnlyTitle ? (
             <h3 className="capture-fixed-title">{heading}</h3>
+          ) : seed ? (
+            // A title filled in from a note is marked as New ticket marks its own.
+            <div className="seeded-title">{titleInput}</div>
           ) : (
             titleInput
           ))}
