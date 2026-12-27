@@ -347,6 +347,18 @@ mod tests {
     }
 
     #[test]
+    fn source_extension_mutations_use_the_blocking_dispatcher() {
+        for command in ["source_extension_add", "source_extension_remove"] {
+            assert!(
+                COMMAND_FAMILIES
+                    .iter()
+                    .any(|(commands, _)| commands.contains(&(command, true))),
+                "{command} must allow the app to respond while waiting for an extension to stop"
+            );
+        }
+    }
+
+    #[test]
     fn scratch_list_names_real_commands() {
         let registered: Vec<&str> = COMMAND_FAMILIES
             .iter()
