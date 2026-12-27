@@ -324,12 +324,14 @@ export function createReads(
     gate<T>(call: () => Promise<T>, abort?: AbortSignal): Promise<T> {
       const invoke = () => {
         if (abort?.aborted) {
-          throw new CancelledError({ revert: true, silent: true });
+          return Promise.reject(
+            new CancelledError({ revert: true, silent: true }),
+          );
         }
         return call();
       };
       const wait = signal[sampling]?.wait();
-      if (!wait) return Promise.resolve().then(invoke);
+      if (!wait) return invoke();
       const generation = superseded;
       return wait.then(() => {
         if (generation !== superseded)
