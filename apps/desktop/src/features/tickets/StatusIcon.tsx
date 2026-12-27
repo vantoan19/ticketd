@@ -3,6 +3,14 @@ import { Circle } from "@/lib/icons";
 import { statusIcons } from "./status-icons";
 import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 
+// The colors a status kind already has keep their icon token; the rest are tags'.
+const iconColor: Partial<Record<TicketTagColor, string>> = {
+  neutral: "var(--muted-foreground)",
+  yellow: "var(--icon-progress)",
+  green: "var(--icon-positive)",
+  purple: "var(--icon-review)",
+};
+
 /**
  * The icon for a ticket status. `status` is the kind, which decides the shape;
  * `color` replaces the kind's own color. Named by the status unless it sits
@@ -41,12 +49,7 @@ export function StatusIcon({
   const tint = color && {
     "data-color": color,
     // Inline, so it wins over every place that colors a status by kind.
-    style: {
-      color:
-        color === "neutral"
-          ? "var(--muted-foreground)"
-          : `var(--tag-${color}-mark)`,
-    },
+    style: { color: iconColor[color] ?? `var(--tag-${color}-mark)` },
   };
   return decorative ? (
     <Icon

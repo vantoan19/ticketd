@@ -332,6 +332,27 @@ export function TicketBoard({
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
   const source = workspace.board.source ?? builtInBoardColumns;
+  const ownColumns = Boolean(source.defaultColumn);
+  // A kind without a status of the Project has a column only while it has tickets.
+  const shownColumns = workspace.board.columns.filter(
+    (column) =>
+      !column.hideWhenEmpty || column.total || column.tickets.length > 0,
+  );
+  // Some Project on this Board has statuses of its own, so its names need room.
+  const customized =
+    ownColumns ||
+    (workspace.navigation.project === "all" &&
+      workspace.projects.some((item) => item.statuses?.length));
+  // What a drop on a kind sets in the ticket's own Project: that kind's default.
+  const target = ownColumns ? null : drag?.target;
+  const targetStatuses =
+    target &&
+    workspace.projects.find((item) => item.id === drag?.ticket.project_id)
+      ?.statuses;
+  const becomes = targetStatuses
+    ? (targetStatuses.find((item) => item.kind === target && item.default)
+        ?.name ?? target)
+    : undefined;
   // What the person folded or opened; other columns follow their kind.
   const [foldChoices, setFoldChoices] = useState<ReadonlyMap<string, boolean>>(
     new Map(),
@@ -540,7 +561,7 @@ export function TicketBoard({
       })),
   }));
   // Choosing Board: the columns fade up left to right.
-  const columnEnter = columnArrivals(workspace.board.columns.length);
+  const columnEnter = columnArrivals(shownColumns.length);
   // Read the spring once for all cards and columns. Held keys and reduced
   // motion change the tokens for the next motion.
   const smooth = spring("smooth");
@@ -622,6 +643,7 @@ export function TicketBoard({
           activeHighlight?.kind === "prerequisite" ? "ticket" : undefined
         }
         data-dragging={drag ? "" : undefined}
+        data-own-statuses={customized ? "" : undefined}
         role="region"
         aria-label="Ticket status board"
         tabIndex={-1}
@@ -694,7 +716,7 @@ export function TicketBoard({
           target?.focus();
         }}
       >
-        {workspace.board.columns.map((column, position) => {
+        {shownColumns.map((column, position) => {
           const { tickets: items, total, loading, error } = column;
           // `status` is the column's ID, which on a built-in column is the
           // status's name; `kind` and `name` say what it is.
@@ -787,6 +809,7 @@ export function TicketBoard({
                   }
                   actions={cardActions}
                   menu={menu}
+                  showsOwnStatus={!ownColumns}
                 />
               ));
           for (const { reference, move, at } of slots
@@ -829,7 +852,7 @@ export function TicketBoard({
                       boardRef.current?.querySelector<HTMLButtonElement>(
                         `[data-board-status="${status}"] [data-project-add]`,
                       );
-                    if (add) onAdd(kind, add);
+                    if (add) onAdd(status, add);
                   },
                 })}
               onFold={() => {
@@ -942,7 +965,7 @@ export function TicketBoard({
                               label={`Add ${name} ticket`}
                               data-project-add=""
                               onClick={(event) =>
-                                onAdd(kind, event.currentTarget)
+                                onAdd(status, event.currentTarget)
                               }
                             >
                               <DesktopIcon name="Plus" />
@@ -1057,11 +1080,13 @@ export function TicketBoard({
               pending={false}
               failure={undefined}
               actions={previewActions}
+              showsOwnStatus={!ownColumns}
+              becomes={becomes}
             />
           </Card>
           <p className="sr-only" role="status">
             {drag.target
-              ? `Drop to change status to ${columnById(source, drag.target).name}.`
+              ? `Drop to change status to ${becomes ?? columnById(source, drag.target).name}.`
               : "Drag to an allowed status column. Escape cancels."}
           </p>
         </>
@@ -1094,6 +1119,7 @@ export function TicketBoard({
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
                   actions={previewActions}
+                  showsOwnStatus={!ownColumns}
                 />
               </Card>
             </FlightCard>
@@ -1278,7 +1304,13 @@ const BoardCard = memo(function BoardCard({
   highlightDescription,
   emphasis,
   prerequisite,
+  showsOwnStatus = false,
+  becomes,
 }: Parameters<typeof rowContextItem>[1] & {
+  /** Columns are kinds: the card says the Project's own word when it differs. */
+  showsOwnStatus?: boolean;
+  /** Held over another column: the status a drop sets in its Project. */
+  becomes?: string | undefined;
   ticket: BrowseTicket;
   agents: readonly TicketAgent[] | undefined;
   /** The smooth spring the board read for this render. */
@@ -1351,6 +1383,8 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  const own = showsOwnStatus ? ticket.project_status?.name : undefined;
+  const ownStatus = own && (becomes || own !== ticket.status) ? own : undefined;
   const unread = badge?.entries.some(
     (entry) =>
       entry.reference === ticket.reference &&
@@ -1498,8 +1532,24 @@ const BoardCard = memo(function BoardCard({
               data-tag-disclosure={!!describedPrimary || undefined}
             >
               <Reference>{ticket.reference}</Reference>{" "}
-              <span className="sr-only">{ticket.status}</span>{" "}
-              {primary?.icon || (!primary && primaryHasIcons) ? (
+              <span className="sr-only">
+                {/* A Project's own columns say the card's own word. */}
+                {showsOwnStatus
+                  ? ticket.status
+                  : (ticket.project_status?.name ?? ticket.status)}
+              </span>{" "}
+              {ownStatus && (
+                <span className="board-card-own">
+                  {ownStatus}
+                  {becomes && (
+                    <>
+                      {" → "}
+                      <b>{becomes}</b>
+                    </>
+                  )}
+                </span>
+              )}
+              {primary?.icon || (!primary && primaryHasIcons && !ownStatus) ? (
                 <span aria-hidden className="ticket-tag-icon-slot" />
               ) : (
                 primary && (

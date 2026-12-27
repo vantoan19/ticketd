@@ -11,7 +11,7 @@ export const ticketTagColors = [
   "purple",
 ] as const;
 export const ticketTagLooks = ["dot", "outline", "tint", "solid"] as const;
-const colorSchema = z.enum(ticketTagColors);
+export const colorSchema = z.enum(ticketTagColors);
 const lookSchema = z.enum(ticketTagLooks);
 
 /** A built-in glyph's stored name. Rust validates it; newer versions may add names this one cannot draw. */

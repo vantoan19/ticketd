@@ -53,6 +53,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::TicketRow,
         core::TicketPeekCounts,
         core::TicketFilter,
+        core::ProjectStatusColumn,
         core::TicketPatch,
         core::ContextGraph,
         core::ContextGraphPage,
