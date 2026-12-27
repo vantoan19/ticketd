@@ -1,3 +1,4 @@
+import { memo } from "react";
 import ReactMarkdown, {
   defaultUrlTransform,
   type Components,
@@ -119,18 +120,34 @@ const components: Components = {
   ),
 };
 
-/** The pictures at the top of a note that is being written. */
-export function NotePictures({ markdown }: { markdown: string }) {
-  if (!markdown) return null;
+/**
+ * A note's Markdown, parsed again only when its words or the marked ones
+ * change: dragging, selecting and typing elsewhere redraw every card.
+ */
+const NoteText = memo(function NoteText({
+  body,
+  mark,
+}: {
+  body: string;
+  mark?: string | undefined;
+}) {
   return (
     <ReactMarkdown
-      remarkPlugins={remarkPlugins}
+      remarkPlugins={
+        mark ? [...remarkPlugins, markedWords(mark)] : remarkPlugins
+      }
       components={components}
       urlTransform={urlTransform}
     >
-      {markdown}
+      {body}
     </ReactMarkdown>
   );
+});
+
+/** The pictures at the top of a note that is being written. */
+export function NotePictures({ markdown }: { markdown: string }) {
+  if (!markdown) return null;
+  return <NoteText body={markdown} />;
 }
 
 const AUTHORS: Record<string, string> = {
@@ -175,17 +192,7 @@ export function NoteCard({
       style={{ left: note.x, top: note.y, width: note.width }}
     >
       <div className="wb-md">
-        {writer ?? (
-          <ReactMarkdown
-            remarkPlugins={
-              mark ? [...remarkPlugins, markedWords(mark)] : remarkPlugins
-            }
-            components={components}
-            urlTransform={urlTransform}
-          >
-            {note.body}
-          </ReactMarkdown>
-        )}
+        {writer ?? <NoteText body={note.body} mark={mark} />}
       </div>
       {Boolean(note.tags?.length || links?.length || note.author) && (
         <footer className="wb-note-foot">
