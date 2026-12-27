@@ -265,7 +265,7 @@ async function dispatch({ id, method, params }, signal) {
         refreshing && label !== "Z"
           ? [
               {
-                code: "forbidden",
+                code: process.argv[5] ?? "forbidden",
                 class: "auth",
                 message: label + " warning",
                 partition: "o/hidden",

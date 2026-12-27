@@ -1362,7 +1362,22 @@ fn retired_publication_verification(
     std::fs::write(&hold, "").unwrap();
 
     thread::scope(|scope| {
-        let resolving = scope.spawn(|| workspace.resolve_publication(&engine, &ticket, &resolve));
+        let resolving = scope.spawn(|| {
+            // A concurrent fixture's fork can briefly retain the completed
+            // publisher's file descriptor until exec closes it.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let result = workspace.resolve_publication(&engine, &ticket, &resolve);
+                if !matches!(
+                    result,
+                    Err(Error::Publication(PublicationError::StillRunning { .. }))
+                ) || Instant::now() >= deadline
+                {
+                    break result;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
         let Some(reply) = fixture_socket_until(&listener, Duration::from_secs(15), || {
             resolving.is_finished()
         }) else {
@@ -1560,9 +1575,38 @@ fn removal_reports_unconfirmed_exit_if_the_shutdown_deadline_elapses() {
         }
     ));
     assert!(error.to_string().contains("could not confirm"), "{error}");
+    assert!(
+        error.to_string().contains("shutdown deadline elapsed"),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("Quit and restart ticketd"),
+        "{error}"
+    );
+    assert!(
+        std::error::Error::source(&error).is_some_and(|error| error.is::<process::ShutdownError>()),
+        "{error:?}"
+    );
     assert!(registry.list().unwrap().is_empty());
     assert!(engine.check_connection("scripted", &config).is_err());
     assert_eq!(child.read(&mut [0]).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_process_start_io_failure_preserves_its_cause_and_proves_no_send() {
+    let scratch = tempfile::tempdir().unwrap();
+    let command = tokio::process::Command::new(scratch.path().join("missing-extension"));
+    let Err(error) = process::Process::spawn(command, Default::default(), None) else {
+        panic!("the missing executable should fail before dispatch");
+    };
+    assert_eq!(error.code(), "unavailable");
+    assert!(error.ruled_out_creation());
+    let cause =
+        std::error::Error::source(&error).and_then(|error| error.downcast_ref::<std::io::Error>());
+    assert_eq!(
+        cause.map(std::io::Error::kind),
+        Some(std::io::ErrorKind::NotFound)
+    );
 }
 
 // Invoked explicitly with disposable paths by the replacement test.

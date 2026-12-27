@@ -802,7 +802,7 @@ pub fn run() -> Result<(), tauri::Error> {
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
-            start_periodic_refresh(coordinator, refresh_registry);
+            start_periodic_refresh(app.handle().clone(), coordinator, refresh_registry);
             pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
             let handle = app.handle().clone();

@@ -3,7 +3,8 @@ use crate::{BridgeFailure, open_workspace, wake};
 use ticketd_core::{
     Project, Ticket, TicketFilter, WriteRequest, WriteResult,
     source::{
-        ExtensionLifecycleFailure, ExtensionRegistry, RefreshControl, RefreshProgress, SourceError,
+        ExtensionLifecycleFailure, ExtensionRegistry, FailureScope, RefreshControl,
+        RefreshProgress, RefreshReport, SourceError,
     },
 };
 
@@ -142,27 +143,10 @@ impl From<ticketd_core::source::AddError> for SourceFailure {
 
 impl From<SourceError> for SourceFailure {
     fn from(error: SourceError) -> Self {
-        let report = Self {
-            code: error.code(),
+        Self {
+            code: error.desktop_code(),
             fields: error.issues().to_vec(),
             message: error.message_for(ticketd_core::source::Surface::Desktop),
-        };
-        match error {
-            SourceError::ExtensionLifecycle { failure, .. } => match failure {
-                ExtensionLifecycleFailure::ApprovalRetired => Self {
-                    code: "extension_approval_retired",
-                    ..report
-                },
-                ExtensionLifecycleFailure::ShutdownUnconfirmed => Self {
-                    code: "extension_shutdown_unconfirmed",
-                    ..report
-                },
-                ExtensionLifecycleFailure::RegistrationChanged => Self {
-                    code: "extension_registration_changed",
-                    ..report
-                },
-            },
-            _ => report,
         }
     }
 }
@@ -810,9 +794,13 @@ pub(super) fn publish_source_refresh_activity(
 /// Starts the periodic refresh while the desktop runs. It wakes every few seconds only
 /// to ask the coordinator whether a run is due; nothing outlives the app.
 pub(super) fn start_periodic_refresh(
+    app: tauri::AppHandle,
     coordinator: std::sync::Arc<ticketd_core::source::RefreshCoordinator>,
     sources: SourceRegistry,
 ) {
+    use tauri::Emitter;
+    use ticketd_core::source::{Run, Skip};
+
     let spawned = std::thread::Builder::new()
         .name("source-refresh".into())
         .spawn(move || {
@@ -820,8 +808,8 @@ pub(super) fn start_periodic_refresh(
             loop {
                 // A source that fails is recorded per source by the refresh itself,
                 // and the coordinator spaces the next attempt. What it cannot record
-                // (the workspace would not open, the hold could not be read) is said
-                // once on stderr, and again only if it changes or comes back.
+                // (the workspace would not open, the hold could not be read) is logged
+                // only when the failure changes or comes back.
                 let tick = sources
                     .engine()
                     .map_err(ticketd_core::Error::from)
@@ -829,13 +817,20 @@ pub(super) fn start_periodic_refresh(
                 // Until the next refresh is due (it opens nothing before), at most
                 // the idle fallback; a refresh that failed tries again after ten seconds.
                 let wait = match &tick {
-                    Ok(ticketd_core::source::Run::Skipped(
-                        ticketd_core::source::Skip::NotDue { in_secs },
-                    )) => std::time::Duration::from_secs(*in_secs).min(wake::IDLE),
+                    Ok(Run::Skipped(Skip::NotDue { in_secs })) => {
+                        std::time::Duration::from_secs(*in_secs).min(wake::IDLE)
+                    }
                     _ => std::time::Duration::from_secs(10),
                 };
                 match tick {
-                    Ok(_) => reported = None,
+                    Ok(run) => {
+                        reported = None;
+                        if let Run::Ran(report) = run
+                            && let Some(message) = scheduled_shutdown_warning(&report)
+                        {
+                            let _ = app.emit("source-extension-shutdown-unconfirmed", message);
+                        }
+                    }
                     Err(error) => {
                         let message = error.to_string();
                         if reported.as_deref() != Some(message.as_str()) {
@@ -853,6 +848,17 @@ pub(super) fn start_periodic_refresh(
     if let Err(error) = spawned {
         tracing::error!(%error, "could not start periodic source refresh");
     }
+}
+
+fn scheduled_shutdown_warning(report: &RefreshReport) -> Option<&str> {
+    report
+        .failures
+        .iter()
+        .find(|failure| {
+            failure.scope == FailureScope::Source
+                && failure.code == ExtensionLifecycleFailure::ShutdownUnconfirmed.desktop_code()
+        })
+        .map(|failure| failure.message.as_str())
 }
 
 command_family![
@@ -928,9 +934,46 @@ mod tests {
             let error = SourceError::ExtensionLifecycle {
                 failure,
                 message: "synthetic host outcome".into(),
+                source: None,
             };
             assert_eq!(error.code(), "unavailable");
             assert_eq!(SourceFailure::from(error).code, code);
         }
+    }
+
+    #[test]
+    fn scheduled_notice_only_uses_the_host_shutdown_failure() {
+        let failure = |scope, code: &str, message: &str| ticketd_core::source::RefreshFailure {
+            provider: "fixture".into(),
+            connection_id: Some("fixture".into()),
+            reference: None,
+            scope,
+            code: code.into(),
+            message: message.into(),
+            retry_after_secs: None,
+        };
+        let shutdown = ExtensionLifecycleFailure::ShutdownUnconfirmed.desktop_code();
+        let mut report = RefreshReport {
+            failures: vec![
+                failure(FailureScope::Source, "unavailable", "transport failure"),
+                failure(
+                    FailureScope::Source,
+                    ExtensionLifecycleFailure::ApprovalRetired.desktop_code(),
+                    "confirmed retirement",
+                ),
+                failure(FailureScope::Partition, shutdown, "extension warning"),
+            ],
+            ..RefreshReport::default()
+        };
+        assert_eq!(scheduled_shutdown_warning(&report), None);
+        report.failures.push(failure(
+            FailureScope::Source,
+            shutdown,
+            "host could not confirm shutdown",
+        ));
+        assert_eq!(
+            scheduled_shutdown_warning(&report),
+            Some("host could not confirm shutdown")
+        );
     }
 }
