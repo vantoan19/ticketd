@@ -1128,6 +1128,7 @@ function Page({
             actions={
               <BoardActions
                 compact={body.w < 620}
+                slim={slim}
                 onStartChat={tabs.startChat}
                 controls={tabs.controls}
                 find={
@@ -1526,6 +1527,7 @@ function CaptureHint() {
 
 function BoardActions({
   compact,
+  slim,
   onStartChat,
   controls,
   find,
@@ -1534,6 +1536,7 @@ function BoardActions({
 }: {
   find: React.ReactNode;
   compact: boolean;
+  slim: boolean;
   onStartChat: () => void;
   controls: React.ComponentProps<typeof MainObjectHeaderControls>;
   /** The tag filter. */
@@ -1541,7 +1544,8 @@ function BoardActions({
   /** The ⋯ menu's rows. */
   children: React.ReactNode;
 }) {
-  useStatusLineInset(60);
+  // The line sits 68px off the bottom, over the field; 64px at 480.
+  useStatusLineInset(slim ? 56 : 60);
   return (
     <>
       {compact ? (

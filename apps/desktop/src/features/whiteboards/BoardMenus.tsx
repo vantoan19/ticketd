@@ -159,7 +159,7 @@ export function NoteMenuRows({
               key={chat.id}
               onSelect={() => actions.openChat(chat.id, chat.title)}
             >
-              <DesktopIcon name="MessageCircle" size={14} />
+              <DesktopIcon name="MessageSquare" size={14} />
               Open “{chat.title}”
             </Item>
           ))}
