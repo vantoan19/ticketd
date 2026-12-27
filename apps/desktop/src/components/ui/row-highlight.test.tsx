@@ -67,9 +67,9 @@ test("the pointer highlights a menu item with a plain fill, not a Glide", async 
   expect(glide(two)).toBeNull();
 });
 
-function List() {
+function List({ palette = false }: { palette?: boolean }) {
   return (
-    <Command>
+    <Command variant={palette ? "palette" : "default"}>
       <CommandInput aria-label="Search" />
       <CommandList>
         <CommandItem value="one">One</CommandItem>
@@ -96,6 +96,30 @@ test("the pointer highlights a command row with a plain fill", async () => {
   await user.hover(two);
   expect(fill(two)).not.toBeNull();
   expect(glide(two)).toBeNull();
+});
+
+test("the palette moves selection without changing the contents of its options", async () => {
+  const user = userEvent.setup();
+  render(<List palette />);
+  const input = screen.getByLabelText("Search");
+  await user.click(input);
+  const changes: MutationRecord[] = [];
+  const observer = new MutationObserver((records) => changes.push(...records));
+  observer.observe(screen.getByRole("listbox"), {
+    childList: true,
+    subtree: true,
+  });
+
+  await user.keyboard("{ArrowDown}");
+  const two = screen.getByRole("option", { name: "Two", selected: true });
+  expect(input.getAttribute("aria-activedescendant")).toBe(two.id);
+  const one = screen.getByRole("option", { name: "One" });
+  await user.hover(one);
+  observer.disconnect();
+  expect(one.getAttribute("aria-selected")).toBe("true");
+  expect(input.getAttribute("aria-activedescendant")).toBe(one.id);
+  expect(document.activeElement).toBe(input);
+  expect(changes).toHaveLength(0);
 });
 
 test("a menu row with an icon keeps the icon as its first child, so the reason indents under the label", async () => {

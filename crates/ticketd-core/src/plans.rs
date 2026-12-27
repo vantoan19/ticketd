@@ -43,6 +43,14 @@ pub struct PlanCounts {
     #[serde(default)]
     pub duplicate: u64,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum PlanCountOutcome {
+    Counts(PlanCounts),
+    Failed { code: &'static str, message: String },
+}
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanDocument {
@@ -158,6 +166,32 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
 const PLAN_COUNTS: &str =
     "SELECT status, count(*) FROM tickets WHERE plan_id = ?1 AND trashed = 0 GROUP BY +status";
 
+// Stream statuses into one slot per requested ID instead of sorting all members by Plan and status.
+const ACTIVE_PLAN_COUNTS: &str = "SELECT requested.key, t.status FROM json_each(?1) requested
+     JOIN plans p ON p.id = requested.value AND p.archived = 0
+     LEFT JOIN tickets t ON t.plan_id = p.id AND t.trashed = 0";
+
+fn member_status(row: &rusqlite::Row<'_>) -> Result<Option<Status>, Error> {
+    let status = row
+        .get_ref(1)?
+        .as_str_or_null()
+        .map_err(rusqlite::Error::from)?;
+    Ok(status.map(str::parse).transpose()?)
+}
+
+impl PlanCounts {
+    fn add(&mut self, status: Status, count: u64) {
+        match status {
+            Status::Todo => self.todo += count,
+            Status::InProgress => self.in_progress += count,
+            Status::InReview => self.in_review += count,
+            Status::Done => self.done += count,
+            Status::Canceled => self.canceled += count,
+            Status::Duplicate => self.duplicate += count,
+        }
+    }
+}
+
 /// A Plan's live tickets by status, keyed like every other count in the interface.
 fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
     let mut counts = PlanCounts::default();
@@ -166,14 +200,7 @@ fn plan_counts(connection: &Connection, id: &str) -> Result<PlanCounts, Error> {
         Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
     })? {
         let (status, count) = row?;
-        match status.parse::<Status>()? {
-            Status::Todo => counts.todo = count,
-            Status::InProgress => counts.in_progress = count,
-            Status::InReview => counts.in_review = count,
-            Status::Done => counts.done = count,
-            Status::Canceled => counts.canceled = count,
-            Status::Duplicate => counts.duplicate = count,
-        }
+        counts.add(status.parse()?, count);
     }
     Ok(counts)
 }
@@ -428,6 +455,45 @@ impl Workspace {
                 },
             )?
             .collect::<Result<Vec<_>, _>>()?)
+    }
+    /// Live ticket counts for the requested active Plans, including empty Plans.
+    pub fn active_plan_counts(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, PlanCountOutcome>, Error> {
+        if ids.len() > 500 || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
+            return Err(Error::InvalidBatch(
+                "supply at most 500 nonempty Plan IDs of at most 128 bytes each".into(),
+            ));
+        }
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut progress = vec![None; ids.len()];
+        let mut statement = self.connection.prepare_cached(ACTIVE_PLAN_COUNTS)?;
+        let mut rows = statement.query([serde_json::to_string(&ids)?])?;
+        while let Some(row) = rows.next()? {
+            let index = row.get::<_, usize>(0)?;
+            let outcome = progress[index]
+                .get_or_insert_with(|| PlanCountOutcome::Counts(PlanCounts::default()));
+            if let PlanCountOutcome::Counts(counts) = outcome {
+                match member_status(row) {
+                    Ok(Some(status)) => counts.add(status, 1),
+                    Ok(None) => {}
+                    Err(error) => {
+                        *outcome = PlanCountOutcome::Failed {
+                            code: error.bridge_code(),
+                            message: error.to_string(),
+                        }
+                    }
+                }
+            }
+        }
+        Ok(ids
+            .into_iter()
+            .zip(progress)
+            .filter_map(|(id, counts)| Some((id, counts?)))
+            .collect())
     }
     /// Active Plans a Document is attached to, with whether it is that Plan's designated spec.
     pub fn document_plans(&self, document_id: &str) -> Result<Vec<(Plan, bool)>, Error> {
@@ -803,31 +869,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plan_is_counted_from_its_own_index() {
+    fn plan_progress_uses_the_plan_membership_index() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-        let steps = workspace
-            .connection
-            .prepare(&format!("EXPLAIN QUERY PLAN {PLAN_COUNTS}"))
-            .unwrap()
-            .query_map(["any Plan"], |row| row.get::<_, String>(3))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert!(
-            steps
-                .iter()
-                .any(|step| step.contains("tickets_plan_scope (plan_id=? AND trashed=?)")),
-            "expected PLAN_COUNTS to use tickets_plan_scope: {steps:#?}"
-        );
-        assert!(
-            !steps.iter().any(|step| {
-                step.contains("SCAN tickets")
-                    || step.contains("tickets_trashed_status")
-                    || step.contains("tickets_recent")
-            }),
-            "expected PLAN_COUNTS not to scan all tickets: {steps:#?}"
-        );
+        for query in [PLAN_COUNTS, ACTIVE_PLAN_COUNTS] {
+            let steps = workspace
+                .connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+                .unwrap()
+                .query_map([r#"["any Plan"]"#], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(
+                steps
+                    .iter()
+                    .any(|step| step.contains("tickets_plan_scope (plan_id=? AND trashed=?)")),
+                "expected {query} to use tickets_plan_scope: {steps:#?}"
+            );
+            assert!(
+                !steps.iter().any(|step| {
+                    step.contains("SCAN tickets")
+                        || step.contains("SCAN t ")
+                        || step.contains("tickets_trashed_status")
+                        || step.contains("tickets_recent")
+                }),
+                "expected {query} not to scan all tickets: {steps:#?}"
+            );
+            if query == ACTIVE_PLAN_COUNTS {
+                assert!(
+                    !steps.iter().any(|step| step.contains("USE TEMP B-TREE")),
+                    "{steps:#?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -864,13 +939,16 @@ mod tests {
             Status::Todo,
             false,
         );
-        add(
+        let child = add(
             &mut workspace,
             "A todo 2",
             Some(&plan_a.id),
             Status::Todo,
             false,
         );
+        workspace
+            .set_parent(&child.reference, Some(&canonical.reference), None)
+            .unwrap();
         add(
             &mut workspace,
             "A todo trashed",
@@ -1010,5 +1088,102 @@ mod tests {
             ),
             (0, 0, 0, 0, 0, 0)
         );
+
+        let archived = workspace.create_plan("Archived Plan").unwrap();
+        workspace
+            .change_plan(&archived.id, None, Some(true))
+            .unwrap();
+        let token = workspace.change_token().unwrap();
+        let progress = workspace
+            .active_plan_counts(&[
+                plan_a.id.clone(),
+                plan_b.id.clone(),
+                plan_a.id.clone(),
+                empty_plan.id.clone(),
+                archived.id,
+                "missing".into(),
+            ])
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(progress).unwrap(),
+            serde_json::json!({
+                plan_a.id: counts_a,
+                plan_b.id: counts_b,
+                empty_plan.id: counts_empty,
+            })
+        );
+        assert_eq!(workspace.change_token().unwrap(), token);
+    }
+
+    #[test]
+    fn a_bad_status_fails_only_its_plan_until_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let broken = workspace.create_plan("Broken").unwrap().id;
+        let healthy = workspace.create_plan("Healthy").unwrap().id;
+        let mut add_member = |plan: &str| {
+            let ticket = workspace.create_ticket("Member").unwrap();
+            workspace
+                .set_plan(&ticket.reference, Some(plan), None)
+                .unwrap()
+                .id
+        };
+        let ticket = add_member(&broken);
+        add_member(&broken);
+        add_member(&healthy);
+        let ids = [broken.clone(), healthy.clone()];
+        // Store even invalid UTF-8 as TEXT because the event triggers reject BLOBs.
+        let set_status = |status: &[u8]| {
+            workspace
+                .connection
+                .execute(
+                    "UPDATE tickets SET status = CAST(?1 AS TEXT) WHERE id = ?2",
+                    params![status, ticket],
+                )
+                .unwrap();
+        };
+        for status in [b"unknown".as_slice(), &[0xff]] {
+            set_status(status);
+            let result = serde_json::to_value(workspace.active_plan_counts(&ids).unwrap()).unwrap();
+            assert_eq!(result[&healthy]["todo"], 1);
+            assert_eq!(result[&broken]["code"], "failed");
+            assert!(
+                result[&broken]["message"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty())
+            );
+            assert!(result[&broken].get("todo").is_none());
+        }
+        set_status(b"In review");
+        let result = serde_json::to_value(
+            workspace
+                .active_plan_counts(std::slice::from_ref(&broken))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result[&broken]["in_review"], 1);
+        assert_eq!(result[&broken]["todo"], 1);
+    }
+
+    #[test]
+    fn active_plan_counts_are_bounded_by_the_requested_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let plan = workspace.create_plan("Requested").unwrap();
+        workspace.create_plan("Other").unwrap();
+        assert!(workspace.active_plan_counts(&[]).unwrap().is_empty());
+        let ids = vec![plan.id.clone(); 500];
+        let counts = workspace.active_plan_counts(&ids).unwrap();
+        assert_eq!(counts.keys().collect::<Vec<_>>(), [&plan.id]);
+        for invalid in [
+            vec![plan.id; 501],
+            vec![String::new()],
+            vec!["x".repeat(129)],
+        ] {
+            assert!(matches!(
+                workspace.active_plan_counts(&invalid),
+                Err(Error::InvalidBatch(_))
+            ));
+        }
     }
 }

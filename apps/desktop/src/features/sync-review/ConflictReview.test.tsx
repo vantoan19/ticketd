@@ -16,6 +16,7 @@ import {
   type ConflictSummary,
 } from "@/lib/sync-review-api";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { renderWithReads as render } from "@/test/render-with-reads";
 import { ConflictReview } from "./ConflictReview";
@@ -198,6 +199,41 @@ test("the words that differ between the two sides are marked", async () => {
     name: "Description from Studio desktop",
   });
   expect(remote.querySelector("ins")?.textContent).toBe("10");
+});
+
+test("refreshing one side updates both comparisons and keeps the edit", async () => {
+  const body = {
+    ...conflict.fields[1]!,
+    local: "Local\nsame\nsame\nsame",
+    remote: "Remote\nsame\nsame\nsame",
+  };
+  vi.mocked(syncReview.conflict)
+    .mockResolvedValueOnce({ ...conflict, fields: [body] })
+    .mockResolvedValueOnce({
+      ...conflict,
+      fields: [{ ...body, local: "Remote\nNew" }],
+    });
+  vi.mocked(syncReview.resolve).mockRejectedValueOnce(
+    new BridgeFailure("review_changed", "the values to review changed"),
+  );
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit instead" }));
+  const draft = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edited description",
+    });
+  fireEvent.change(draft(), { target: { value: "My edit" } });
+  expect(screen.getAllByText("3 lines are the same")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Show the full text" }));
+  const remote = () =>
+    screen.getByRole("radio", { name: "Description from Studio desktop" });
+  expect(remote().textContent).toContain(body.remote);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  expect(screen.getByText("New").tagName).toBe("INS");
+  expect(remote().querySelector("ins")?.textContent).toBe("same\nsame\nsame");
+  expect(screen.queryByText("Show only the differences")).toBeNull();
+  expect(draft().value).toBe("My edit");
 });
 
 test("a side whose value was cleared is labelled Empty, not a blank card", async () => {
@@ -537,6 +573,40 @@ test("a review that a newer change settles while open says so and stays open", a
   // Nothing is left to put off.
   expect(screen.queryByRole("button", { name: "Later" })).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+test("a late comparison leaves the settled review open without choices", async () => {
+  const signal = fakeChangeSignal();
+  const details = deferred<Conflict>();
+  vi.mocked(syncReview.conflict).mockReturnValueOnce(details.promise);
+  vi.mocked(syncReview.conflicts).mockResolvedValueOnce([
+    summary,
+    { ...summary, id: "guid-13" },
+  ]);
+  render(
+    <TestReads signal={signal}>
+      <ConflictReview conflict={summary} onClose={onClose} />
+    </TestReads>,
+  );
+  await screen.findByText("1 of 2");
+  vi.mocked(syncReview.conflicts).mockResolvedValue([]);
+  await act(async () => signal.change());
+  const settled = await screen.findByText(/A newer change settled this/);
+  await act(async () =>
+    details.resolve({
+      ...conflict,
+      fields: [
+        {
+          ...conflict.fields[1]!,
+          // This run used to exceed the argument limit during comparison.
+          local: "A" + "\n".repeat(140_000) + "L",
+          remote: "A\nR",
+        },
+      ],
+    }),
+  );
+  expect(screen.getByRole("status")).toBe(settled);
+  expect(screen.queryByRole("radio")).toBeNull();
 });
 
 test.each(["ticket", "document", "attachment_tags"] as const)(

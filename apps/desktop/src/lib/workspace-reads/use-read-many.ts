@@ -9,7 +9,8 @@ export type BatchedRead<V> = {
   readonly kind: "read";
   readonly key: string;
   readonly limit: number;
-  readonly call: (ids: string[]) => Promise<ReadonlyMap<string, V>>;
+  /** An omitted ID is absent. An Error rejects only that ID. */
+  readonly call: (ids: string[]) => Promise<ReadonlyMap<string, V | Error>>;
   readonly failure: string;
   /** Recheck this visible value on a poll even when the Workspace token is stable. */
   readonly pollWhile?: (value: unknown) => boolean;

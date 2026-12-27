@@ -169,12 +169,19 @@ fn transfer_metered(
     Ok((total, format!("{:x}", hash.finalize())))
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INVENTORY_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Capture paths without retaining file handles. The caller holds the upload lock.
 pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
     if root.exists() && root.symlink_metadata()?.file_type().is_symlink() {
         return Err(Error::Backup("managed attachment storage must not be a symbolic link; preserve its files and restore a complete backup".into()));
     }
     let mut files = Vec::new();
+    #[cfg(test)]
+    INVENTORY_WALKS.set(INVENTORY_WALKS.get() + 1);
     retained_files(root, root, &mut files)?;
     Ok(files)
 }
