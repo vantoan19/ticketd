@@ -333,6 +333,16 @@ fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
     assert_eq!(pictures.len(), 1);
     assert_eq!(pictures[0].media_type(), "image/png");
 
+    // Over the limit of a message's own attachments, it stays a link in the text.
+    let limit = workspace.attachment_upload_limit().unwrap();
+    workspace.set_attachment_upload_limit(8).unwrap();
+    let (text, pictures) = workspace
+        .chat_input_note_context(&chat_id, &message)
+        .unwrap()
+        .unwrap();
+    assert!(text.contains(&picture) && pictures.is_empty());
+    workspace.set_attachment_upload_limit(limit).unwrap();
+
     workspace.set_note_withdrawn(&second.id, true).unwrap();
     let shared = workspace.chat_shared_notes(&chat_id).unwrap();
     assert_eq!(shared[0].message_id, message);
@@ -356,6 +366,36 @@ fn a_message_keeps_its_notes_as_they_were_and_says_when_one_is_gone() {
             .protections
             .iter()
             .any(|protection| protection.kind == "chat_note")
+    );
+
+    // An edit keeps what the message shared, even from Trash, and takes a new
+    // note as it is now.
+    let third = workspace.create_note("Linen swatches").unwrap();
+    workspace
+        .prepare_edited_input_notes(
+            "edit-1",
+            &chat_id,
+            &[second.id.clone(), third.id.clone()],
+            &chat_id,
+            std::slice::from_ref(&message),
+        )
+        .unwrap();
+    let edited = workspace
+        .save_chat_input(Some("edit-1"), &chat_id, "And these?")
+        .unwrap()
+        .id;
+    let shared = workspace.chat_shared_notes(&chat_id).unwrap();
+    let notes = &shared
+        .iter()
+        .find(|s| s.message_id == edited)
+        .unwrap()
+        .notes;
+    assert_eq!(
+        notes
+            .iter()
+            .map(|note| (note.body.as_str(), note.gone))
+            .collect::<Vec<_>>(),
+        [(picture.as_str(), true), ("Linen swatches", false)]
     );
 }
 

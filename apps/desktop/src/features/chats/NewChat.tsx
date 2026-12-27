@@ -850,12 +850,13 @@ export function NewChat({
       clearQuotes(draftKey, quotes);
       // The Chat exists but holds no message. Open it with the captured draft.
       if (created.send_error) {
-        await draftOf(client, created.chat_id).recover({
+        const recovered = draftOf(client, created.chat_id);
+        await recovered.recover({
           text: request.message,
           attachments: request.attachments ?? [],
           excluded: request.home?.excluded,
-          notes: request.notes,
         });
+        recovered.addNotes(request.notes ?? []);
         if (!draft.belongsToWorkspace()) return;
         arrivals.set(
           created.chat_id,

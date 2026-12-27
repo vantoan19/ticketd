@@ -208,6 +208,7 @@ export function Composer({
     skipped,
     queueEdits,
     notes,
+    held,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
   const { questions } = draft;
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
@@ -375,7 +376,7 @@ export function Composer({
   };
   return (
     <>
-      <ComposerNotes ids={notes} onRemove={draft.removeNote} />
+      <ComposerNotes ids={notes} held={held} onRemove={draft.removeNote} />
       <form
         className="chat-composer"
         data-bare={framed ? undefined : ""}

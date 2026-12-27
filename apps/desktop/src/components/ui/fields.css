@@ -10,6 +10,7 @@
   line-height: var(--text-ticket-title-line);
   letter-spacing: var(--text-ticket-title-tracking);
 }
+.ui-dialog .seeded-title .ui-input:focus-visible,
 .ui-input[data-variant="ticket-title"]:focus-visible {
   outline: none;
   box-shadow: none;
@@ -62,6 +63,7 @@
 }
 
 @media (forced-colors: active) {
+  .ui-dialog .seeded-title .ui-input:focus-visible,
   .ui-input[data-variant="ticket-title"]:focus-visible {
     outline: 2px solid Highlight;
     box-shadow: none;

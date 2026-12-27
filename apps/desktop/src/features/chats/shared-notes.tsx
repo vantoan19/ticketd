@@ -1,8 +1,9 @@
-import { useContext, useEffect, useState, type SVGProps } from "react";
+import { useContext, useEffect, useState } from "react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { ChevronDown, ChevronRight, X } from "@/lib/icons";
-import type { ChatSharedNotes } from "@/features/chats/client";
+import type { ChatSharedNotes, SharedNote } from "@/features/chats/client";
 import { boardsRead, noteRead } from "@/features/whiteboards/api";
 import { useRead } from "@/lib/workspace-reads";
 import "./shared-notes.css";
@@ -22,65 +23,50 @@ const plain = (body: string) =>
 const firstLine = (body: string) =>
   body.split("\n").map(plain).find(Boolean) ?? "Image";
 
-function NoteIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      {...props}
-    >
-      <path d="M14.25 21H7.05A4.05 4.05 0 0 1 3 16.95V7.05A4.05 4.05 0 0 1 7.05 3H16.95A4.05 4.05 0 0 1 21 7.05V14.25Q21 15.45 20.15 16.3L16.3 20.15Q15.45 21 14.25 21Z" />
-      <path d="M14.4 20.8V17.4A3 3 0 0 1 17.4 14.4H20.8" />
-    </svg>
-  );
-}
-
 function TrayNote({
   id,
+  held,
   onRemove,
 }: {
   id: string;
+  /** How an edited message already shared it; that is what goes again. */
+  held?: SharedNote | undefined;
   onRemove: (id: string) => void;
 }) {
   const note = useRead(noteRead, id);
   const beside = useContext(BoardChatContext);
   const boards = useRead(boardsRead, null);
+  // Any other failure is passing: the note stays in the message.
   const gone = Boolean(
-    note.failure ||
-    (note.value &&
-      boards.value &&
-      !boards.value.some((board) => board.id === note.value!.board_id)),
+    !held &&
+    (note.failure?.code === "not_found" ||
+      (note.value &&
+        boards.value &&
+        !boards.value.some((board) => board.id === note.value!.board_id))),
   );
+  const shown = held ?? note.value;
   // A note moved to Trash leaves the list, so nothing unseen is sent.
   useEffect(() => {
     if (gone) onRemove(id);
   }, [gone, id, onRemove]);
-  if (!note.value) return null;
+  if (gone || (!shown && !note.failure)) return null;
   return (
     <div className="chat-notes-row">
-      <span
-        className="chat-note-pin"
-        data-color={note.value.color ?? undefined}
-      >
-        <NoteIcon />
+      <span className="chat-note-pin" data-color={shown?.color ?? undefined}>
+        <DesktopIcon name="Note" size={14} />
       </span>
-      {beside ? (
+      {!shown ? (
+        <span className="chat-notes-text">{note.failure?.title}</span>
+      ) : beside && !held?.gone ? (
         <button
           type="button"
           className="chat-notes-text"
           onClick={() => beside.show(id)}
         >
-          {firstLine(note.value.body)}
+          {firstLine(shown.body)}
         </button>
       ) : (
-        <span className="chat-notes-text">{firstLine(note.value.body)}</span>
+        <span className="chat-notes-text">{firstLine(shown.body)}</span>
       )}
       <IconButton
         type="button"
@@ -97,9 +83,11 @@ function TrayNote({
 /** What goes with the next message. */
 export function ComposerNotes({
   ids,
+  held,
   onRemove,
 }: {
   ids: string[];
+  held: SharedNote[];
   onRemove: (id: string) => void;
 }) {
   if (ids.length === 0) return null;
@@ -110,7 +98,12 @@ export function ComposerNotes({
       aria-label="Goes with your next message"
     >
       {ids.map((id) => (
-        <TrayNote key={id} id={id} onRemove={onRemove} />
+        <TrayNote
+          key={id}
+          id={id}
+          held={held.find((note) => note.note_id === id)}
+          onRemove={onRemove}
+        />
       ))}
     </div>
   );
@@ -128,7 +121,7 @@ export function SentNotes({ notes }: { notes: ChatSharedNotes["notes"] }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <NoteIcon />
+        <DesktopIcon name="Note" size={14} />
         {notes.length === 1 ? "1 note" : `${notes.length} notes`}
         {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
       </button>

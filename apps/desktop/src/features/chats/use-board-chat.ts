@@ -1,11 +1,10 @@
-import { useEffect, useMemo, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   KEEP_NOTE,
   SHOW_NOTE,
   type BoardChat,
 } from "@/features/chats/board-chat";
-import { useChatClient } from "@/features/chats/client";
 import { whiteboardApi } from "@/features/whiteboards/api";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
@@ -15,32 +14,33 @@ export function useBoardChat(
   chatId: string,
   stage: RefObject<HTMLElement | null>,
 ) {
-  const client = useChatClient();
+  const harness = useRef("");
   const statusLine = useStatusLine();
   const wrote = useWrote();
   const board = useMemo<BoardChat | null>(() => {
     if (!boardId) return null;
-    const show = (noteId: string) =>
+    const show = (noteId: string, kept = false) =>
       void window.dispatchEvent(
-        new CustomEvent(SHOW_NOTE, { detail: { boardId, noteId } }),
+        new CustomEvent(SHOW_NOTE, { detail: { boardId, noteId, kept } }),
       );
     const keep = async (text: string) => {
-      const chats = await client.listChats("active");
-      const chat = chats.find((each) => each.id === chatId);
       const note = await whiteboardApi.add(
         boardId,
         text.trim(),
         { kind: "free", after: null, view_width: null },
         undefined,
-        chat?.harness_id
-          ? { author: chat.harness_id, chat_id: chatId }
+        harness.current
+          ? { author: harness.current, chat_id: chatId }
           : undefined,
       );
       await wrote();
-      show(note.id);
+      show(note.id, true);
     };
     return {
-      show,
+      show: (noteId) => show(noteId),
+      opened: (id) => {
+        harness.current = id;
+      },
       keep: (text) =>
         void keep(text).catch((error: unknown) =>
           statusLine.show({
@@ -49,7 +49,7 @@ export function useBoardChat(
           }),
         ),
     };
-  }, [boardId, chatId, client, statusLine, wrote]);
+  }, [boardId, chatId, statusLine, wrote]);
   useEffect(() => {
     const node = stage.current;
     if (!node || !board) return;
