@@ -128,6 +128,10 @@ export type NoteChange = {
   color?: string;
   /** A group of its board to be in, or empty for none. */
   group?: string;
+  /** Who the text is by, as it was: Undo and Restore give its name back. */
+  mark?: { author: string | null; chat_id: string | null };
+  /** If an agent rewrote the note meanwhile, this text stays and theirs goes beside. */
+  keep_mine?: boolean;
 };
 /** Where a new note goes: where the person put it, or the next free place. */
 export type Place =

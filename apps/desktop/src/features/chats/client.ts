@@ -150,6 +150,29 @@ export const recordChangeSchema = z.discriminatedUnion("kind", [
     title: z.string(),
     gone: goneSchema.nullish(),
   }),
+  z.object({
+    kind: z.literal("notes_added"),
+    board_id: z.string(),
+    note_ids: z.array(z.string()),
+    beside: z.boolean(),
+    gone: goneSchema.nullish(),
+  }),
+  z.object({
+    kind: z.literal("notes_rewritten"),
+    board_id: z.string(),
+    notes: z.array(
+      z.object({
+        id: z.string(),
+        before: z.string(),
+        after: z.string(),
+        mark: z.object({
+          author: z.string().nullable(),
+          chat_id: z.string().nullable(),
+        }),
+      }),
+    ),
+    gone: goneSchema.nullish(),
+  }),
 ]);
 export type RecordChange = z.infer<typeof recordChangeSchema>;
 

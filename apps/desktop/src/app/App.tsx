@@ -724,16 +724,19 @@ function AppContent() {
     setShownBoard(nav.place.record);
   const openBoard = (board: string | null) =>
     nav.openRecord("whiteboards", { record: board });
-  const openBoardLink = (link: { board: string } | { note: string }) => {
+  const openBoardLink = (
+    link: { board: string } | { note: string | string[] },
+  ) => {
     if ("board" in link) return openBoard(link.board);
     const key = ++noteTargetKey.current;
-    void whiteboardApi.note(link.note).then(
+    const noteId = link.note;
+    void whiteboardApi.note([noteId].flat()[0]!).then(
       (note) => {
-        setNoteTarget({ noteId: note.id, key });
+        setNoteTarget({ noteId, key });
         openBoard(note.board_id);
       },
       (error) => {
-        setNoteTarget({ noteId: link.note, key, error: String(error) });
+        setNoteTarget({ noteId, key, error: String(error) });
         openBoard(null);
       },
     );

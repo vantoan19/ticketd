@@ -1,3 +1,4 @@
+import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { SentNotes } from "@/features/chats/shared-notes";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
@@ -1468,6 +1469,11 @@ function RecordStep({
   let icon: ReactNode;
   let words: ReactNode;
   switch (change.kind) {
+    case "notes_added":
+    case "notes_rewritten":
+      icon = <DesktopIcon name="Note" size={16} />;
+      words = <NoteSentence change={change} />;
+      break;
     case "status":
       icon = <StatusIcon status={change.to} decorative />;
       words = (

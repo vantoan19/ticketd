@@ -6,6 +6,8 @@ import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import type { RecordChange } from "@/features/chats/client";
 import { goneWords } from "@/features/chats/model";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { NoteSentence, RestoreNotes } from "./note-receipt";
 import { WorkspaceEntityCard } from "./WorkspaceEntityCard";
 import "./rich-blocks.css";
 
@@ -19,7 +21,8 @@ type TicketCardEntry = {
 function ticketCardsFromChanges(changes: RecordChange[]): TicketCardEntry[] {
   const byRef = new Map<string, TicketCardEntry>();
   for (const change of changes) {
-    if (change.kind === "document" || change.gone) continue;
+    if (change.kind !== "status" && change.kind !== "update") continue;
+    if (change.gone) continue;
     const existing = byRef.get(change.reference);
     if (change.kind === "status") {
       const transition = change.from
@@ -52,6 +55,8 @@ function ChangeIcon({ change }: { change: RecordChange }) {
     return <StatusIcon status={change.to} size={16} decorative />;
   if (change.kind === "update")
     return <MessageSquareText size={16} aria-hidden />;
+  if (change.kind === "notes_added" || change.kind === "notes_rewritten")
+    return <DesktopIcon name="Note" size={16} />;
   return <FileText size={16} aria-hidden />;
 }
 
@@ -59,6 +64,8 @@ function ChangeIcon({ change }: { change: RecordChange }) {
 function Sentence({ change }: { change: RecordChange }) {
   const openTicket = useContext(TicketNavigation);
   const openDocument = useContext(DocumentNavigation);
+  if (change.kind === "notes_added" || change.kind === "notes_rewritten")
+    return <NoteSentence change={change} />;
   if (change.kind === "document" && change.gone)
     return (
       <>
@@ -141,6 +148,14 @@ export function ReceiptRow({
             </Fragment>
           ))}
         </span>
+        {changes
+          .slice(0, SHOWN)
+          .map(
+            (change, index) =>
+              change.kind === "notes_rewritten" && (
+                <RestoreNotes key={index} change={change} />
+              ),
+          )}
         {rest > 0 && (
           // Inline text, not a Button: it reads as a link inside the sentence.
           <button

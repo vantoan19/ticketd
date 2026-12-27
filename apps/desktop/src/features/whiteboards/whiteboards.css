@@ -1188,10 +1188,16 @@ span.wb-shot {
   align-items: center;
   gap: 6px;
   height: 20px;
+  padding: 0;
+  border-radius: var(--tag-radius);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
   white-space: nowrap;
+}
+
+button.wb-by {
+  padding: 0;
 }
 
 button.wb-by:hover {
@@ -1200,6 +1206,7 @@ button.wb-by:hover {
   text-underline-offset: 3px;
 }
 
+.wb-by .harness-mark,
 .wb-by svg {
   width: 12px;
   height: 12px;

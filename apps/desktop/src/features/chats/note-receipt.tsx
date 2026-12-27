@@ -1,0 +1,137 @@
+import { useContext } from "react";
+import { Button } from "@/components/ui/button";
+import { RecordLink } from "@/components/ui/record-link";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { whiteboardApi, type NoteChange } from "@/features/whiteboards/api";
+import { WhiteboardNavigation } from "@/features/documents/navigation";
+import { toFailure } from "@/lib/api/bridge-failure";
+import { failureText } from "@/lib/api/describe-failure";
+import { useWrote } from "@/lib/workspace-reads";
+import {
+  BoardChatContext,
+  RESTORED_NOTES,
+  type RestoredNotes,
+} from "./board-chat";
+import type { RecordChange } from "./client";
+import { noteWords } from "./model";
+
+export type NotesChange = Extract<
+  RecordChange,
+  { kind: "notes_added" | "notes_rewritten" }
+>;
+
+/** "Added 3 notes": the count goes to those notes on their board. */
+export function NoteSentence({ change }: { change: NotesChange }) {
+  const beside = useContext(BoardChatContext);
+  const openBoard = useContext(WhiteboardNavigation);
+  const { verb, count, tail, ids } = noteWords(change);
+  const show = () =>
+    beside?.boardId === change.board_id
+      ? beside.show(ids)
+      : openBoard?.({ note: ids });
+  return (
+    <>
+      {verb}{" "}
+      <RecordLink className="chat-records-notes" onClick={show}>
+        {count}
+      </RecordLink>
+      {tail}
+    </>
+  );
+}
+
+const many = (count: number) => (count === 1 ? "the note" : `${count} notes`);
+
+/**
+ * Puts the earlier text of rewritten notes back, with who wrote it. A note
+ * written since the rewrite stays as it is.
+ */
+export function RestoreNotes({
+  change,
+}: {
+  change: Extract<NotesChange, { kind: "notes_rewritten" }>;
+}) {
+  const statusLine = useStatusLine();
+  const wrote = useWrote();
+  const restore = async () => {
+    const back: NoteChange[] = [];
+    const again: NoteChange[] = [];
+    let newer = 0;
+    let there = 0;
+    let gone = 0;
+    try {
+      for (const { id, before, after, mark } of change.notes) {
+        try {
+          const note = await whiteboardApi.note(id);
+          if (note.body === before) {
+            there += 1;
+            continue;
+          }
+          const restore = { id, body: before, was: after, mark };
+          await whiteboardApi.change([restore]);
+          back.push({
+            id,
+            body: after,
+            was: before,
+            mark: {
+              author: note.author ?? null,
+              chat_id: note.chat_id ?? null,
+            },
+          });
+          again.push(restore);
+        } catch (error) {
+          const { kind } = toFailure(error);
+          if (kind === "conflict") newer += 1;
+          else if (kind === "not_found") gone += 1;
+          else throw error;
+        }
+      }
+    } catch (error) {
+      statusLine.show({
+        message: failureText(error, "restore the note"),
+        tone: "error",
+      });
+    }
+    if (back.length) await wrote();
+    const left = [
+      newer &&
+        `${many(newer)} changed since the rewrite and ${newer === 1 ? "was" : "were"} left as it is`,
+      gone && `${many(gone)} ${gone === 1 ? "is" : "are"} no longer on a board`,
+    ].filter(Boolean);
+    const message = [
+      back.length && `Restored ${many(back.length)}`,
+      ...left,
+      !back.length && !left.length && there && "Already restored",
+    ]
+      .filter(Boolean)
+      .join(". ");
+    if (!message) return;
+    const said = message[0]!.toUpperCase() + message.slice(1);
+    // The board on screen makes it one of the person's steps, with its own Undo.
+    const event = new CustomEvent<RestoredNotes>(RESTORED_NOTES, {
+      cancelable: true,
+      detail: {
+        boardId: change.board_id,
+        step: back.length
+          ? { kind: "change", before: back, after: again }
+          : null,
+        message: said,
+      },
+    });
+    if (!window.dispatchEvent(event)) return;
+    statusLine.show({
+      message: said,
+      ...(back.length > 0 && {
+        action: {
+          label: "Undo",
+          run: () => void whiteboardApi.change(back).then(() => wrote()),
+        },
+      }),
+    });
+  };
+  return (
+    <Button variant="ghost" size="compact" onClick={() => void restore()}>
+      Restore
+    </Button>
+  );
+}

@@ -796,3 +796,28 @@ it("shows a command line's changes without moving the canvas or the note being w
   expect(writer.textContent).toContain("Half a thought");
   expect(document.body.contains(writer)).toBe(true);
 }, 120_000);
+
+it("undoes only the person's own steps: an agent's notes stay", async () => {
+  const user = userEvent.setup();
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <Page />
+    </TestReads>,
+  );
+  await card("Wrap the bowls");
+  await user.keyboard("a");
+  await user.keyboard("Mine{Enter}");
+  await card("Mine");
+  notes = [...notes, { ...note("a1", "From the agent", 876), author: "codex" }];
+  await act(async () => signal.change());
+  await card("From the agent");
+
+  await user.keyboard("{Meta>}z{/Meta}{Meta>}z{/Meta}");
+  await waitFor(() =>
+    expect(written("set_note_withdrawn")).toMatchObject([{ id: "n3" }]),
+  );
+  expect(written("set_note_withdrawn")).toHaveLength(1);
+  expect(written("set_notes_trashed")).toEqual([]);
+  expect(written("change_notes")).toEqual([]);
+});

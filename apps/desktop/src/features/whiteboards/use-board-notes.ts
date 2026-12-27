@@ -21,7 +21,12 @@ const patchOf = ({ body, x, y, width, color, group }: NoteChange): Patch => ({
 function before(change: NoteChange, note: Note): NoteChange {
   return {
     id: note.id,
-    ...(change.body !== undefined && { body: note.body, was: change.body }),
+    // The earlier text goes back with the name of who wrote it.
+    ...(change.body !== undefined && {
+      body: note.body,
+      was: change.body,
+      mark: { author: note.author ?? null, chat_id: note.chat_id ?? null },
+    }),
     ...(change.x !== undefined && { x: note.x }),
     ...(change.y !== undefined && { y: note.y }),
     ...(change.width !== undefined && { width: note.width }),

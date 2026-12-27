@@ -52,7 +52,11 @@ import {
 import { BoardField, Sheet, type Writing } from "./NoteEditors";
 import { BoardChrome, type Tool } from "./BoardChrome";
 import { useBoardTabs } from "./BoardTabs";
-import { SHOW_NOTE } from "@/features/chats/board-chat";
+import {
+  RESTORED_NOTES,
+  SHOW_NOTE,
+  type RestoredNotes,
+} from "@/features/chats/board-chat";
 import { useLinkedWork } from "./use-linked-work";
 import {
   estimatedHeight,
@@ -90,7 +94,11 @@ import { WhiteboardRoutes, type PageProps } from "./WhiteboardRoutes";
 import "./whiteboards.css";
 
 /** A note to bring into view; the key changes each time it is asked for. */
-export type NoteTarget = { noteId: string; key: number; error?: string };
+export type NoteTarget = {
+  noteId: string | string[];
+  key: number;
+  error?: string;
+};
 
 export type Props = {
   /** The open board, Trash, or the gallery. */
@@ -285,16 +293,41 @@ function Page({
       noteId,
       kept,
     } = (
-      event as CustomEvent<{ boardId: string; noteId: string; kept: boolean }>
+      event as CustomEvent<{
+        boardId: string;
+        noteId: string | string[];
+        kept: boolean;
+      }>
     ).detail;
     if (of !== board) return;
     // "Save as note" in a Chat beside the board is the person's own step.
-    if (kept) undo.did({ kind: "add", noteIds: [noteId] });
+    if (kept) undo.did({ kind: "add", noteIds: [noteId].flat() });
     setPending(noteId);
+  });
+  // So is a Chat's Restore.
+  const restored = useEffectEvent((event: Event) => {
+    const {
+      boardId: of,
+      step,
+      message,
+    } = (event as CustomEvent<RestoredNotes>).detail;
+    if (of !== board) return;
+    event.preventDefault();
+    if (step) undo.did(step, of);
+    statusLine.show({
+      message,
+      ...(step && {
+        action: { label: "Undo", run: () => undo.takeBack(step, of) },
+      }),
+    });
   });
   useEffect(() => {
     window.addEventListener(SHOW_NOTE, showNote);
-    return () => window.removeEventListener(SHOW_NOTE, showNote);
+    window.addEventListener(RESTORED_NOTES, restored);
+    return () => {
+      window.removeEventListener(SHOW_NOTE, showNote);
+      window.removeEventListener(RESTORED_NOTES, restored);
+    };
   }, []);
   const [asked, setAsked] = useState<number>();
   if (target && asked !== target.key) {
