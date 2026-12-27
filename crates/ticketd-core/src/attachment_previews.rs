@@ -103,7 +103,7 @@ pub struct AttachmentPreview {
     pub text: Option<TextScope>,
 }
 
-/// A picture's pixels as its header states them, before a photo is turned upright.
+/// The size a picture is shown at, from its header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct PictureSize {
     pub width: u32,
@@ -840,7 +840,7 @@ impl Workspace {
     }
 
     /// Which of these files' stored copies are gone or cut short on this computer. The
-    /// check reads the disk for each file, so a list asks it for the rows in view.
+    /// check reads the disk for each file, so a list asks it for rows that come into view.
     pub fn missing_attachments(&self, ids: &[String]) -> Result<Vec<String>, Error> {
         let files = self
             .connection
@@ -1364,6 +1364,7 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
         },
         "image/jpeg" => {
             let mut offset = 2;
+            let mut on_its_side = false;
             while offset + 4 <= header.len() {
                 if header[offset] != 0xff {
                     return None;
@@ -1379,12 +1380,21 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
                 if length < 2 {
                     return None;
                 }
+                if marker == 0xe1 {
+                    on_its_side |= header
+                        .get(offset + 4..offset + 2 + length)
+                        .and_then(exif_orientation)
+                        .is_some_and(|orientation| (5..=8).contains(&orientation));
+                }
                 if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
                     let size = header.get(offset + 5..offset + 9)?;
-                    return Some((
-                        u32::from(u16::from_be_bytes([size[2], size[3]])),
-                        u32::from(u16::from_be_bytes([size[0], size[1]])),
-                    ));
+                    let height = u32::from(u16::from_be_bytes([size[0], size[1]]));
+                    let width = u32::from(u16::from_be_bytes([size[2], size[3]]));
+                    return Some(if on_its_side {
+                        (height, width)
+                    } else {
+                        (width, height)
+                    });
                 }
                 offset = offset.checked_add(2 + length)?;
             }
@@ -1392,6 +1402,26 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
         }
         _ => None,
     }
+}
+
+/// How the camera was held, from a JPEG's Exif block: from 5 on, the photo lies on its side
+/// and is shown turned.
+fn exif_orientation(segment: &[u8]) -> Option<usize> {
+    let tiff = segment.strip_prefix(b"Exif\0\0")?;
+    let number = |at: usize, length: usize| {
+        let bytes = tiff.get(at..at.checked_add(length)?)?;
+        let add = |value, byte: &u8| (value << 8) | usize::from(*byte);
+        Some(if tiff.starts_with(b"II") {
+            bytes.iter().rev().fold(0, add)
+        } else {
+            bytes.iter().fold(0, add)
+        })
+    };
+    let entries = number(4, 4)?;
+    let orientation = (0..number(entries, 2)?)
+        .map(|entry| entries + 2 + 12 * entry)
+        .find(|&entry| number(entry, 2) == Some(0x0112))?;
+    number(orientation + 8, 2)
 }
 
 pub(crate) struct SnapshotFailure {

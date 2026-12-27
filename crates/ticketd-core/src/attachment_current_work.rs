@@ -828,7 +828,7 @@ pub(crate) fn usage() -> String {
 
 impl Workspace {
     /// A list row from its metadata alone. Whether the stored copy is still on disk is asked
-    /// apart, for the rows in view (`missing_attachments`).
+    /// apart, for rows that come into view (`missing_attachments`).
     pub(crate) fn browse_row(row: &Row<'_>) -> rusqlite::Result<AttachmentBrowseRow> {
         let has_home = row.get::<_, Option<String>>("ticket_id")?.is_some()
             || row.get::<_, Option<String>>("document_id")?.is_some();

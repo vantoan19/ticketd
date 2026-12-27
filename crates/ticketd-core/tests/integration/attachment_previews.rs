@@ -398,6 +398,58 @@ fn media_allowlist_rejects_active_content_and_bounds_preview_resources() {
 }
 
 #[test]
+fn a_photo_states_the_size_it_is_shown_at_when_its_camera_lay_on_its_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    // One Exif entry, the orientation, in either byte order.
+    let little = |turn| {
+        [
+            b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0",
+            &[turn, 0, 0, 0][..],
+        ]
+        .concat()
+    };
+    let big = |turn| {
+        [
+            b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01",
+            &[0, turn, 0, 0][..],
+        ]
+        .concat()
+    };
+    let mut elsewhere = little(6);
+    elsewhere[4..8].fill(0xff);
+    for (name, exif, turned) in [
+        ("upright", little(1), false),
+        ("upside down", little(3), false),
+        ("on its side", little(6), true),
+        ("on its side, big-endian", big(8), true),
+        ("entries past the end", elsewhere, false),
+        ("cut off", little(6)[..12].to_vec(), false),
+        ("empty", Vec::new(), false),
+    ] {
+        let mut photo = b"\xff\xd8\xff\xe1".to_vec();
+        photo.extend(u16::try_from(exif.len() + 8).unwrap().to_be_bytes());
+        photo.extend(b"Exif\0\0");
+        photo.extend(exif);
+        // A frame of 4000 x 3000: its height comes first.
+        photo.extend(b"\xff\xc0\0\x11\x08\x0b\xb8\x0f\xa0\x03");
+        let file = workspace
+            .import_attachment_bytes(name, "photo.jpg", &photo, |_, _| true)
+            .unwrap();
+        let (width, height) = if turned { (3000, 4000) } else { (4000, 3000) };
+        assert_eq!(
+            workspace
+                .attachment_preview(&identity, &file.id)
+                .unwrap()
+                .picture,
+            Some(PictureSize { width, height }),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn managed_directory_links_cannot_serve_or_export_bytes_outside_the_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();

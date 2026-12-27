@@ -23,7 +23,7 @@ const keepsCopy = (file: Attachment) =>
 
 /**
  * Whether a list row's stored copy is gone from this computer. The check reads the disk
- * for each file, so only rows in view ask, all in one call.
+ * for each file, so only rows that come into view ask, together in one call.
  */
 export function useRowMissing(file: Attachment, shouldRead: boolean): boolean {
   const ids = shouldRead && keepsCopy(file) ? [file.id] : [];

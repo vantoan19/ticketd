@@ -78,7 +78,8 @@ export function usePreview(
   const [file, setFile] = useState<Attachment | null>(initialFile);
   const [lastLinkedFile, setLastLinkedFile] = useState(linkedFile);
   const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
-  const [pictureSize, setPictureSize] = useState<Size | null>(null);
+  // The size of a loaded picture whose header did not say it. It holds for one stored copy.
+  const [measured, setMeasured] = useState<{ locator: string; size: Size }>();
   const [bundle, setBundle] = useState<{
     scope: symbol;
     locator: string;
@@ -131,7 +132,6 @@ export function usePreview(
     setFile(replaced ? null : initialFile);
     setLastLinkedFile(linkedFile);
     setInfo(replaced ? null : prefetched);
-    setPictureSize(null);
     setCopy(null);
     setFailed(false);
     setInspectError(null);
@@ -143,7 +143,6 @@ export function usePreview(
       setFile(linkedFile);
       if (linkedFile?.locator !== lastLinkedFile?.locator) {
         setInfo(null);
-        setPictureSize(null);
         setFailed(false);
       }
     }
@@ -351,7 +350,6 @@ export function usePreview(
   }
   function mediaFailed() {
     setFailed(true);
-    setPictureSize(null);
     if (!file || !workspace || !canReadBytes || !info) return;
     const current = generation.current;
     // A decode error alone cannot distinguish unsupported codecs from lost bytes.
@@ -370,7 +368,6 @@ export function usePreview(
     if (uri) void link.retry();
     if (owner.failure) void owner.retry();
     setInfo(null);
-    setPictureSize(null);
     setFailed(false);
     setInspectError(null);
     setError(null);
@@ -404,8 +401,14 @@ export function usePreview(
     // The file is addressed by its Workspace: facts known sooner wait for that id.
     info: workspace ? info : null,
     known,
-    pictureSize: failed ? null : (pictureSize ?? info?.picture ?? null),
-    setPictureSize,
+    pictureSize: failed
+      ? null
+      : ((measured && measured.locator === file?.locator
+          ? measured.size
+          : info?.picture) ?? null),
+    setPictureSize: (size: Size) => {
+      if (file) setMeasured({ locator: file.locator, size });
+    },
     recordBundle,
     bundlePages: (locator: string) =>
       bundle?.scope === scope && bundle.locator === locator

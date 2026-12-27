@@ -16,6 +16,7 @@ import { setPreference } from "@/lib/preferences";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { Visibility } from "@/lib/workspace-reads";
 import { AttachmentLibrary } from "./AttachmentLibrary";
 import { AttachmentPreview, AttachmentPreviewPane } from "./AttachmentPreview";
 import { readCardPreview } from "./card-preview";
@@ -70,6 +71,7 @@ function serveFile(
     family: "image" | "pdf";
     status: string;
     media_type: string | null;
+    picture?: { width: number; height: number };
     can_open: boolean;
   } = {
     family: "image",
@@ -655,6 +657,49 @@ test("picture Details give the image dimensions with its type", async () => {
   fireEvent.load(picture);
   const details = screen.getByRole("complementary", { name: "Details" });
   expect(within(details).getByText("PNG image · 1440 × 900 px")).toBeTruthy();
+});
+
+test("picture Details give the dimensions of the content that replaced a turned photo", async () => {
+  setPreference("attachmentDetails", true);
+  const picture = (width: number, height: number) => ({
+    family: "image" as const,
+    status: "available",
+    media_type: "image/png",
+    can_open: true,
+    picture: { width, height },
+  });
+  const load = async (width: number, height: number, source = "") => {
+    const image = await screen.findByRole("img", { name: file.display_name });
+    await waitFor(() => expect(image.getAttribute("src")).toContain(source));
+    Object.defineProperties(image, {
+      naturalWidth: { value: width, configurable: true },
+      naturalHeight: { value: height, configurable: true },
+    });
+    fireEvent.load(image);
+  };
+  const page = (hidden: boolean) => (
+    <Visibility hidden={hidden}>
+      <AttachmentLibrary />
+    </Visibility>
+  );
+  serveFile(ticket, file, picture(1440, 900));
+  const { rerender } = render(page(false), { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: file.display_name }),
+  );
+  await load(900, 1440);
+  const details = screen.getByRole("complementary", { name: "Details" });
+  expect(within(details).getByText("PNG image · 900 × 1440 px")).toBeTruthy();
+
+  rerender(page(true));
+  const payload = "00000000-0000-4000-8000-000000000001";
+  const replaced = { ...file, locator: `revision-${payload}/bytes/screen.png` };
+  serveFile(ticket, replaced, picture(1200, 800));
+  rerender(page(false));
+  await load(1200, 800, payload);
+  expect(
+    await within(details).findByText("PNG image · 1200 × 800 px"),
+  ).toBeTruthy();
 });
 
 test("Files offers the available Open and Copy link when a file is too large to preview", async () => {

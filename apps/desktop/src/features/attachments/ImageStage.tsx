@@ -64,9 +64,9 @@ export function ImageStage({
   const image = useRef<HTMLImageElement>(null);
   const [loaded, setLoaded] = useState<Size | null>(null);
   const [room, setRoom] = useState<Size | null>(null);
-  // A photo turned upright as it loads swaps the sides its header states. No size before
-  // the room is known: at its full size the picture would bring scrollbars, which take
-  // some of the room being measured.
+  // The loaded picture has the last word: only a JPEG's header is read for how it is turned.
+  // No size before the room is known: at its full size the picture would bring scrollbars,
+  // which take some of the room being measured.
   const natural = room && (loaded ?? size ?? null);
   // The width the stage shows, which the bar spans so it stays centered while it scrolls.
   const [shown, setShown] = useState(0);
