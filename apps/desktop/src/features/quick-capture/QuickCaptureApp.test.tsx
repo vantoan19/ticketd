@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,10 +8,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QuickCaptureApp } from "./QuickCaptureApp";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
 import type {
   QuickCaptureClient,
   QuickCaptureSubmitInput,
@@ -461,4 +467,42 @@ describe("QuickCaptureApp", () => {
     });
     expect(client.notifyCreated).not.toHaveBeenCalled();
   });
+
+  it.each(["is closed", "is saved"])(
+    "focuses the note when reopened after a Ticket that %s",
+    async (how) => {
+      mockIPC(() => null, { shouldMockEvents: true });
+      const user = userEvent.setup();
+      const client = makeClient();
+      render(<QuickCaptureApp client={client} />);
+      await act(() => new Promise((done) => setTimeout(done, 50)));
+      await user.click(screen.getByRole("radio", { name: "Ticket" }));
+      if (how === "is saved") {
+        await user.type(
+          screen.getByRole("textbox", { name: "Ticket title" }),
+          "Print samples{Meta>}{Enter}{/Meta}",
+        );
+        await waitFor(() => expect(client.submit).toHaveBeenCalled());
+      } else await user.keyboard("{Escape}");
+
+      // The desktop's open event: the timers run before the next render, as
+      // they can in the window.
+      vi.useFakeTimers();
+      await act(async () => {
+        await emit("ticketd://quick-capture-open", {
+          seq: 1,
+          mode: null,
+          startScreenshot: false,
+          activeProjectId: null,
+        });
+        vi.runOnlyPendingTimers();
+      });
+      act(() => void vi.runOnlyPendingTimers());
+      vi.useRealTimers();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Note" }),
+      );
+    },
+  );
 });
