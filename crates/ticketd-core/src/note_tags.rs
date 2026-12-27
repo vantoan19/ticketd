@@ -123,8 +123,8 @@ impl Workspace {
             .query_map([wanted], |row| {
                 Ok(TaggedNote {
                     note: note_from_row(row)?,
-                    board: row.get(9)?,
-                    changed_at: row.get(10)?,
+                    board: row.get(11)?,
+                    changed_at: row.get(12)?,
                 })
             })?
             .collect::<Result<_, _>>()?)

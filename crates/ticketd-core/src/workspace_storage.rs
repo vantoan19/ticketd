@@ -68,6 +68,7 @@ const RECORDS: &[Storage] = &[
     crate::documents::STORAGE,
     crate::whiteboards::STORAGE,
     crate::note_tags::STORAGE,
+    crate::whiteboard_chat::STORAGE,
     crate::drive::STORAGE,
     crate::drive::uploads::STORAGE,
     crate::duplicates::STORAGE,

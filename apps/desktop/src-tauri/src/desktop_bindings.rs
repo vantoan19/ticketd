@@ -49,8 +49,11 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
     export!(
         core::SidebarCounts,
         core::Board,
+        core::ChatSharedNotes,
+        core::SharedNote,
         core::Note,
         core::NewNote,
+        core::NoteSource,
         core::NoteChange,
         core::BoardPreview,
         core::StatusCounts,

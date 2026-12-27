@@ -20,6 +20,7 @@ fn tagged(workspace: &mut Workspace, board: &str, body: &str, tags: &[&str]) -> 
                 body: body.into(),
                 place: Place::At { x: 84, y: 64 },
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+                from: None,
             },
         )
         .unwrap()

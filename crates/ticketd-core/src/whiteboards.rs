@@ -81,6 +81,23 @@ pub(crate) const STORAGE: Storage = Storage {
             },
             tables: &[],
         },
+        // Who wrote a note that a person did not: its Harness, which syncs. The Chat
+        // it came from stays on this device, as Chats do.
+        Migration {
+            id: "whiteboards.author",
+            requires: &["whiteboards.create"],
+            apply: |transaction| {
+                Ok(transaction.execute_batch(
+                    "ALTER TABLE notes ADD COLUMN author TEXT;
+                 CREATE TABLE note_chat_origins (note_id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL);",
+                )?)
+            },
+            tables: &[Table::omitted(
+                "note_chat_origins",
+                "device-local Chat each note came from",
+                Moves,
+            )],
+        },
     ],
 };
 
@@ -110,6 +127,20 @@ pub struct Note {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub tags: Vec<String>,
+    /// The Harness that wrote it, for a note taken from a Chat.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// The Chat it came from, when that Chat is on this device.
+    #[serde(default)]
+    pub chat_id: Option<String>,
+}
+
+/// The Chat a note's words came from, and who wrote them there.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteSource {
+    pub author: String,
+    pub chat_id: String,
 }
 
 /// Where a new note goes.
@@ -138,6 +169,8 @@ pub struct NewNote {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub from: Option<NoteSource>,
 }
 
 /// What changes on one note; an absent field stays.
@@ -251,7 +284,8 @@ fn spot(
 
 pub(crate) fn note_columns() -> String {
     format!(
-        "id, board_id, body, x, y, width, color, created_at, {}",
+        "id, board_id, body, x, y, width, color, created_at, author,
+    (SELECT chat_id FROM note_chat_origins o WHERE o.note_id = notes.id), {}",
         note_tags::COLUMN
     )
 }
@@ -266,7 +300,9 @@ pub(crate) fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         width: row.get(5)?,
         color: row.get(6)?,
         created_at: row.get(7)?,
-        tags: note_tags::from_column(row.get(8)?),
+        author: row.get(8)?,
+        chat_id: row.get(9)?,
+        tags: note_tags::from_column(row.get(10)?),
     })
 }
 
@@ -514,6 +550,7 @@ impl Workspace {
                     view_width: None,
                 },
                 tags,
+                from: None,
             },
         )
     }
@@ -547,7 +584,19 @@ impl Workspace {
                     }
                 }
             };
-            insert(tx, board_id, body, (x, y, NOTE_WIDTH), None, &note.tags)
+            let added = insert(tx, board_id, body, (x, y, NOTE_WIDTH), None, &note.tags)?;
+            let Some(from) = &note.from else {
+                return Ok(added);
+            };
+            tx.execute(
+                "UPDATE notes SET author = ?2 WHERE id = ?1",
+                params![added.id, from.author],
+            )?;
+            tx.execute(
+                "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)",
+                params![added.id, from.chat_id],
+            )?;
+            read_note(tx, &added.id)
         })
     }
 

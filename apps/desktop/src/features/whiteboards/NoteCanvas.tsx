@@ -37,6 +37,8 @@ type NoteData = {
   dimmed: boolean;
   fresh: Fresh | null;
   writer: Writer | null;
+  going: boolean;
+  onOrigin: ((chatId: string) => void) | undefined;
   onResize: (note: Note, event: React.PointerEvent) => void;
 };
 type NoteNode = Node<NoteData, "note">;
@@ -65,6 +67,8 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
         selected={selected}
         dimmed={data.dimmed}
         writer={writer && <NoteWriter {...writer} />}
+        going={data.going}
+        onOrigin={data.onOrigin}
       />
       {grip && (
         <i
@@ -100,7 +104,12 @@ export function NoteCanvas({
   onPlace,
   onShow,
   onMoved,
+  going,
+  onOrigin,
 }: {
+  /** The notes that go with the next message of the Chat beside the board. */
+  going?: ReadonlySet<string> | undefined;
+  onOrigin?: ((chatId: string) => void) | undefined;
   notes: readonly Note[];
   view: View;
   onView: (view: View) => void;
@@ -175,6 +184,8 @@ export function NoteCanvas({
             dimmed: dimmed.has(note.id),
             fresh: fresh?.id === note.id ? fresh : null,
             writer: written,
+            going: Boolean(going?.has(note.id)),
+            onOrigin,
             onResize: resize,
           },
           selected,
@@ -203,6 +214,7 @@ export function NoteCanvas({
       dimmed,
       heights,
       zoom,
+      going,
     ],
   );
 

@@ -19,7 +19,8 @@ export function estimatedHeight(note: Note) {
   }
   // A line of tag chips and the space above it.
   const tags = note.tags?.length ? 28 : 0;
-  return (lines ? 24 + lines * 20 : 0) + pictures * 150 + tags;
+  const author = note.author ? 30 : 0;
+  return (lines ? 24 + lines * 20 : 0) + pictures * 150 + tags + author;
 }
 
 export function bounds(boxes: readonly Box[]): Box {

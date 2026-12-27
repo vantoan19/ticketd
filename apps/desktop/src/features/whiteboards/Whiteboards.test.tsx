@@ -109,7 +109,10 @@ beforeEach(() => {
           board: "Scratchpad",
           changed_at: item.created_at,
         }));
-    if (command === "tag_notes") return [];
+    if (command === "tag_notes")
+      return notes.filter((item) =>
+        (input["ids"] as string[]).includes(item.id),
+      );
     if (command === "add_note") {
       const { body } = input["note"] as { body: string };
       const added = note("n3", body, 612);
@@ -573,6 +576,14 @@ it("tags several notes at once, with a dash for a tag on only some", async () =>
     expect(written("tag_notes")).toMatchObject([
       { ids: ["n1", "n2"], tag: "paper", present: true },
     ]),
+  );
+  // Undo takes the tag back off the notes that got it.
+  await user.keyboard("{Escape}{Meta>}z{/Meta}");
+  await waitFor(() =>
+    expect(written("tag_notes")[1]).toMatchObject({
+      tag: "paper",
+      present: false,
+    }),
   );
 });
 

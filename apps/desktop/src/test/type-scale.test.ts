@@ -45,6 +45,8 @@ describe("type scale", () => {
           size === "13px" &&
           (/font-family:[^;]*mono/.test(body) ||
             /\b(code|pre)\b/.test(selector));
+        // The notes drawn small on a Whiteboard's card are a picture of the board.
+        if (selector.trim() === ".wb-pn" && size === "10px") continue;
         if (!isCode) {
           offenders.push(`${file}: ${selector.trim()} { font-size: ${size} }`);
         }
