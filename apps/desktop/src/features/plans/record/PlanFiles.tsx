@@ -1,27 +1,22 @@
+import { useSaveAsArtifact } from "@/features/artifacts/save-as-artifact";
 import {
   useContext,
+  useEffect,
   useId,
   useRef,
   useState,
   type CSSProperties,
+  type ReactElement,
   type ReactNode,
 } from "react";
-import {
-  FileText,
-  MoreHorizontal,
-  Paperclip,
-  Play,
-  Plus,
-  Star,
-  StarOff,
-  Unlink,
-} from "lucide-react";
+import { FileText, MoreHorizontal, Paperclip, Unlink } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
+import { Count } from "@/components/ui/count";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -33,6 +28,8 @@ import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { FileCard } from "@/features/attachments/FileCard";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { DocumentNavigation } from "@/features/documents/navigation";
+import { useMainObjectAttachmentOpener } from "@/features/tabs";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import { DocumentPage } from "@/features/tickets/DocumentPage";
 import { useAttachmentItems } from "@/features/tickets/use-attachment-items";
 import type { Attachment } from "@/lib/api/attachments";
@@ -41,13 +38,19 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { plansClient, type View } from "@/lib/api/plans";
-import { PlanDocumentPicker } from "../PlanDocuments";
+import {
+  PlanDocumentContextMenu,
+  PlanDocumentPicker,
+  PlanDocumentRows,
+} from "../PlanDocuments";
 import { PlanRing } from "../PlanProgress";
 import { Badge } from "@/components/ui/badge";
-import { usePlanAction, type PlanViewState } from "../usePlanView";
+import type { PlanViewState } from "../usePlanView";
 import "@/features/tickets/ticket-files.css";
 
-const cardWidth = 140;
+const cardWidth = 237;
+/** How many cards the section starts with. */
+const FIRST_CARDS = 6;
 type PlanDocument = View["documents"][number];
 
 /**
@@ -75,9 +78,9 @@ export function PlanFiles({
   const { id: planId, name: planName, archived } = view.plan;
   const specId = view.plan.spec_document_id;
   const statusLine = useStatusLine();
-  const act = usePlanAction(state);
   const openDocument = useContext(DocumentNavigation);
   const headingId = useId();
+  const inTab = useInRecordTab();
   const gridId = `${headingId}-grid`;
   const anchor = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState(false);
@@ -96,39 +99,21 @@ export function PlanFiles({
     ? [spec, ...view.documents.filter((doc) => doc.id !== spec.id)]
     : view.documents;
   const total = documents.length + files.length;
+  const openAttachmentInTabs = useMainObjectAttachmentOpener();
+  const saveAsArtifact = useSaveAsArtifact();
   const fileItems = useAttachmentItems(
     files,
     (file) => {
       setError(null);
+      if (openAttachmentInTabs) {
+        openAttachmentInTabs(file);
+        return;
+      }
       setSelected(file);
     },
     cardWidth,
+    (file) => ({ saveAsArtifact: saveAsArtifact(file) }),
   );
-  const limit = 4;
-  const setSpec = (doc: PlanDocument | null) =>
-    void act(
-      () => plansClient.setSpec(planId, doc?.id ?? null),
-      doc ? `use ${doc.heading} as the spec` : "stop using the spec",
-      {
-        message: doc
-          ? `Set ${doc.heading} as the spec`
-          : `Stopped using ${spec?.heading ?? "the Document"} as the spec`,
-        undo: () => state.apply(() => plansClient.setSpec(planId, specId)),
-      },
-    );
-  const unlink = (doc: PlanDocument) =>
-    void act(
-      () => plansClient.setDocument(planId, doc.id, false),
-      `remove ${doc.heading} from ${planName}`,
-      {
-        message: `Removed ${doc.heading} from ${planName}`,
-        undo: () =>
-          state.apply(async () => {
-            await plansClient.setDocument(planId, doc.id, true);
-            if (doc.id === specId) await plansClient.setSpec(planId, doc.id);
-          }),
-      },
-    );
   async function detach(file: Attachment) {
     setBusy(true);
     setError(null);
@@ -149,12 +134,14 @@ export function PlanFiles({
       setBusy(false);
     }
   }
-  const cards = [
+  const documentCards = [
     ...documents.map((doc) => (
       <PlanDocumentCard
         key={doc.id}
         doc={doc}
         isSpec={doc.id === specId}
+        view={view}
+        state={state}
         menu={
           !archived && (
             <DropdownMenu>
@@ -168,28 +155,7 @@ export function PlanFiles({
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {doc.id === specId ? (
-                  <DropdownMenuItem onSelect={() => setSpec(null)}>
-                    <StarOff aria-hidden="true" />
-                    Stop using as spec
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem
-                    disabled={doc.trashed}
-                    onSelect={() => setSpec(doc)}
-                  >
-                    <Star aria-hidden="true" className="text-icon-caution" />
-                    Set as spec
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => unlink(doc)}
-                >
-                  <Unlink aria-hidden="true" />
-                  Remove from Plan
-                </DropdownMenuItem>
+                <PlanDocumentRows doc={doc} view={view} state={state} />
               </DropdownMenuContent>
             </DropdownMenu>
           )
@@ -197,10 +163,15 @@ export function PlanFiles({
         onOpen={() => openDocument?.(doc.id, `Back to ${planName}`)}
       />
     )),
-    ...fileItems,
   ];
-  const hasMore = total > limit;
+  const hasMore = total > FIRST_CARDS;
   const showAll = all && hasMore;
+  // The Spec, two more Documents and the newest files. Either kind fills the six alone.
+  const firstDocuments = Math.min(
+    documents.length,
+    files.length > 0 ? FIRST_CARDS / 2 : FIRST_CARDS,
+  );
+  const grouped = showAll && documents.length > 0 && files.length > 0;
   return (
     <>
       {!folded && (
@@ -209,7 +180,7 @@ export function PlanFiles({
           aria-labelledby={headingId}
         >
           <SectionHeader
-            title="Files & Documents"
+            title={inTab ? "Files" : "Files & Documents"}
             titleId={headingId}
             level={2}
             count={total || undefined}
@@ -236,14 +207,22 @@ export function PlanFiles({
                       setSelected(files[0] ?? null);
                     }}
                   >
-                    <Play data-icon="inline-start" aria-hidden="true" />
+                    <DesktopIcon
+                      name="Play"
+                      size={14}
+                      data-icon="inline-start"
+                    />
                     Review {files.length}
                   </Button>
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button ref={anchor} variant="ghost" size="quiet">
-                      <Plus data-icon="inline-start" aria-hidden="true" />
+                      <DesktopIcon
+                        name="Plus"
+                        size={14}
+                        data-icon="inline-start"
+                      />
                       Add
                     </Button>
                   </DropdownMenuTrigger>
@@ -264,17 +243,19 @@ export function PlanFiles({
             }
           />
           {total > 0 && (
-            <ul
+            <PlanFileGrid
               id={gridId}
-              className="file-grid ticket-files-grid"
-              aria-label="Plan files and Documents"
-              data-show-all={showAll || undefined}
-              style={
-                { "--ticket-file-width": `${cardWidth}px` } as CSSProperties
+              showAll={showAll}
+              grouped={grouped}
+              documents={
+                showAll ? documentCards : documentCards.slice(0, firstDocuments)
               }
-            >
-              {showAll ? cards : cards.slice(0, limit)}
-            </ul>
+              files={
+                showAll
+                  ? fileItems
+                  : fileItems.slice(0, FIRST_CARDS - firstDocuments)
+              }
+            />
           )}
           {error && !selected && (
             <FailureAlert size="compact" failure={error} />
@@ -339,39 +320,151 @@ export function PlanFiles({
   );
 }
 
+/**
+ * One grid. With all of them open, Documents and files each have a group, led by
+ * one row of Documents and five rows of files, however many fit side by side.
+ */
+function PlanFileGrid({
+  id,
+  showAll,
+  grouped,
+  documents,
+  files,
+}: {
+  id: string;
+  showAll: boolean;
+  grouped: boolean;
+  documents: ReactElement[];
+  files: ReactElement[];
+}) {
+  const grid = useRef<HTMLUListElement>(null);
+  const [across, setAcross] = useState(5);
+  useEffect(() => {
+    const list = grid.current;
+    if (!list || !grouped) return;
+    const observer = new ResizeObserver(() => {
+      const columns = getComputedStyle(list).gridTemplateColumns;
+      if (columns) setAcross(columns.split(" ").length);
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [grouped]);
+  return (
+    <ul
+      ref={grid}
+      id={id}
+      className="file-grid ticket-files-grid"
+      aria-label="Plan files and Documents"
+      data-show-all={showAll || undefined}
+      style={{ "--ticket-file-width": `${cardWidth}px` } as CSSProperties}
+    >
+      {grouped ? (
+        <>
+          <PlanFileGroup name="Documents" rows={1} across={across}>
+            {documents}
+          </PlanFileGroup>
+          <PlanFileGroup name="Files" rows={5} across={across}>
+            {files}
+          </PlanFileGroup>
+        </>
+      ) : (
+        [...documents, ...files]
+      )}
+    </ul>
+  );
+}
+
+/** A heading, the rows that fit and one button for the rest, as items of the grid. */
+function PlanFileGroup({
+  name,
+  rows,
+  across,
+  children,
+}: {
+  name: string;
+  rows: number;
+  across: number;
+  children: ReactElement[];
+}) {
+  const [open, setOpen] = useState(false);
+  const shown = open ? children : children.slice(0, across * rows);
+  const more = children.length - across * rows;
+  return (
+    <>
+      <li className="plan-record-file-group">
+        <h3>{name}</h3>
+        <Count>{children.length}</Count>
+      </li>
+      {shown}
+      {more > 0 && (
+        <li className="plan-record-file-more">
+          {/* Stays once pressed, so the keyboard keeps its place. */}
+          <Button
+            variant="ghost"
+            size="quiet"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Show fewer" : `Show ${more.toLocaleString("en-US")} more`}
+          </Button>
+        </li>
+      )}
+    </>
+  );
+}
+
 /** A Plan Document as a card: its first page as paper, "Document · Spec" under it. */
 function PlanDocumentCard({
   doc,
   isSpec,
+  view,
+  state,
   menu,
   onOpen,
 }: {
   doc: PlanDocument;
   isSpec: boolean;
+  view: View;
+  state: Pick<PlanViewState, "apply" | "pending">;
   menu: ReactNode;
   onOpen: () => void;
 }) {
   const [ref, near] = useNearViewport<HTMLDivElement>();
-  const caption = [
-    "Document",
-    isSpec ? "Spec" : "Linked",
-    doc.trashed ? "In Trash" : null,
-  ]
+  // A Tab names the kind only: "Spec" or "Document".
+  const inTab = useInRecordTab();
+  const caption = (
+    inTab
+      ? [isSpec ? "Spec" : "Document", doc.trashed ? "In Trash" : null]
+      : [
+          "Document",
+          isSpec ? "Spec" : "Linked",
+          doc.trashed ? "In Trash" : null,
+        ]
+  )
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className="file-card-item">
-      <FileCard
-        ref={ref}
-        glyph={<FileText aria-hidden="true" />}
-        label="DOC"
-        name={doc.heading}
-        caption={caption}
-        still={<DocumentPage id={doc.id} title={doc.heading} wanted={near} />}
-        onOpen={onOpen}
-        action={menu}
-        width={cardWidth}
-      />
-    </li>
+    <PlanDocumentContextMenu doc={doc} view={view} state={state} ring="card">
+      <li className="file-card-item">
+        <FileCard
+          ref={ref}
+          glyph={<FileText aria-hidden="true" />}
+          label="DOC"
+          name={doc.heading}
+          caption={caption}
+          still={
+            <DocumentPage
+              id={doc.id}
+              title={doc.heading}
+              wanted={near}
+              paper={false}
+            />
+          }
+          onOpen={onOpen}
+          action={menu}
+          width={cardWidth}
+        />
+      </li>
+    </PlanDocumentContextMenu>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Power } from "lucide-react";
+import { Power } from "@/lib/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   useChatClient,
@@ -7,15 +7,19 @@ import {
   type OpenRequest,
   type Stopping,
 } from "@/features/chats/client";
-import { createChatFileTabs } from "./chat-file-tabs";
-import { stoppingText } from "@/features/chats/model";
+import { keepUnchanged, stoppingText } from "@/features/chats/model";
 import {
   ChatFeatureContext,
+  ChatOverviewContext,
+  ChatRequestsContext,
   NO_CHAT_OVERVIEW,
+  TicketAgentDigestContext,
 } from "@/features/chats/use-chats";
 import { discardChatDrafts } from "@/features/chats/drafts";
 import { SelectionAddToChat } from "@/features/chats/SelectionAddToChat";
+import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
+import { OwnerEndingProvider } from "@/features/tabs/owner-ending";
 import { usePreferences } from "@/lib/preferences";
 import "@/features/chats/chats.css";
 import "@/features/chats/ticket-chats.css";
@@ -32,7 +36,6 @@ function quitText({ chats, runs }: Stopping) {
  */
 export function ChatProvider({ children }: { children: ReactNode }) {
   const client = useChatClient();
-  const [fileTabs, setFileTabs] = useState(createChatFileTabs);
   const [overview, setOverview] = useState<ChatOverview>(NO_CHAT_OVERVIEW);
   const [revision, setRevision] = useState(0);
   const [workspaceGeneration, setWorkspaceGeneration] = useState(0);
@@ -64,10 +67,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       current && currentWorkspace.current === workspaceGeneration;
     const apply = (next: ChatOverview) => {
       if (!stillCurrent()) return;
+      // What did not change keeps its object, so only the labels that moved are drawn again.
       setOverview((previous) =>
-        next.ticket_agents == null && previous.ticket_agents
-          ? { ...next, ticket_agents: previous.ticket_agents }
-          : next,
+        keepUnchanged(
+          previous,
+          next.ticket_agents == null && previous.ticket_agents
+            ? { ...next, ticket_agents: previous.ticket_agents }
+            : next,
+        ),
       );
       setRevision((count) => count + 1);
     };
@@ -98,18 +105,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     void client.setNotify(notifyChats).catch(() => {});
   }, [client, notifyChats]);
 
-  const feature = useMemo(
+  const requests = useMemo(
     () => ({
-      overview,
-      revision,
       workspaceGeneration,
-      fileTabs,
       openRequest,
       chatRequest,
       replaceWorkspace: () => {
         currentWorkspace.current += 1;
         discardChatDrafts(client);
-        setFileTabs(createChatFileTabs());
         setOverview(NO_CHAT_OVERVIEW);
         setWorkspaceGeneration(currentWorkspace.current);
         setOpenRequest(null);
@@ -118,43 +121,55 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       requestChat: (request: ChatRequest) =>
         setChatRequest((last) => ({ request, n: (last?.n ?? 0) + 1 })),
     }),
-    [
-      client,
-      overview,
-      revision,
-      workspaceGeneration,
-      fileTabs,
-      openRequest,
-      chatRequest,
-    ],
+    [client, workspaceGeneration, openRequest, chatRequest],
+  );
+  const { needs_you, unread, app_icon, working } = overview;
+  const counts = useMemo(
+    () => ({ needs_you, unread, app_icon, working }),
+    [needs_you, unread, app_icon, working],
+  );
+  const feature = useMemo(
+    () => ({ overview, revision, ...requests }),
+    [overview, revision, requests],
   );
   const answerQuit = (quit: boolean) => {
     setQuitting(null);
     void client.answerQuit(quit).catch(() => {});
   };
   return (
-    <ChatFeatureContext value={feature}>
-      {children}
-      <SelectionAddToChat />
-      <DialogShell
-        open={quitting !== null}
-        onOpenChange={(open) => {
-          if (!open) answerQuit(false);
-        }}
-        size="sm"
-        title="Quit ticketd?"
-        primaryLabel="Quit"
-        primaryIcon={<Power />}
-        primaryVariant="destructive"
-        blockedReason={null}
-        onSubmit={() => answerQuit(true)}
-      >
-        {quitting && <p className="chat-dialog-text">{quitText(quitting)}</p>}
-        <p className="chat-fine">
-          History and queued messages are kept. Nothing restarts by itself next
-          time.
-        </p>
-      </DialogShell>
-    </ChatFeatureContext>
+    <OwnerEndingProvider>
+      <ChatOverviewContext value={counts}>
+        <ChatRequestsContext value={requests}>
+          <ChatFeatureContext value={feature}>
+            <TicketAgentDigestContext value={overview.ticket_agents ?? null}>
+              {children}
+            </TicketAgentDigestContext>
+            <SelectionAddToChat />
+            <SelectionContextMenu />
+            <DialogShell
+              open={quitting !== null}
+              onOpenChange={(open) => {
+                if (!open) answerQuit(false);
+              }}
+              size="sm"
+              title="Quit ticketd?"
+              primaryLabel="Quit"
+              primaryIcon={<Power />}
+              primaryVariant="destructive"
+              blockedReason={null}
+              onSubmit={() => answerQuit(true)}
+            >
+              {quitting && (
+                <p className="chat-dialog-text">{quitText(quitting)}</p>
+              )}
+              <p className="chat-fine">
+                History and queued messages are kept. Nothing restarts by itself
+                next time.
+              </p>
+            </DialogShell>
+          </ChatFeatureContext>
+        </ChatRequestsContext>
+      </ChatOverviewContext>
+    </OwnerEndingProvider>
   );
 }

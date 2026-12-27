@@ -131,6 +131,9 @@ fn update_and_history_keep_the_file_uri_and_export_the_current_bytes() {
         run(root, &["attachment", "cleanup-review", id])["usage"]["retained_revision_bytes"],
         5
     );
+    let search = run(root, &["attachment", "search", "review.txt"]);
+    assert_eq!(search[0]["attachment"]["id"], id);
+    assert_eq!(search[0]["usage"]["retained_revision_bytes"], 5);
     let dest = root.join("exported.txt");
     run(root, &["attachment", "export", id, dest.to_str().unwrap()]);
     assert_eq!(std::fs::read(dest).unwrap(), b"second");

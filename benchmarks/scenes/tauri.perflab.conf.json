@@ -1,0 +1,23 @@
+{
+  "identifier": "com.vantoan19.ticketd.perflab",
+  "app": {
+    "windows": [
+      {
+        "title": "ticketd-perflab",
+        "width": 1280,
+        "height": 772,
+        "minWidth": 480,
+        "minHeight": 600,
+        "backgroundColor": "#FAFAFA",
+        "decorations": false,
+        "x": -20000,
+        "y": 0,
+        "focus": false,
+        "focusable": false,
+        "skipTaskbar": true,
+        "visible": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --remote-debugging-port=9461"
+      }
+    ]
+  }
+}

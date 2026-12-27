@@ -305,3 +305,20 @@ test("cancelling the file dialog opens nothing and shows no error", async () => 
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("Show all folds points older than a week into months", async () => {
+  vi.mocked(workspaceClient.restorePoints).mockResolvedValue(
+    listOf([point(0), point(1), point(2), point(40), point(75)]),
+  );
+  renderPage();
+  await screen.findByText(/^Today, /);
+  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+  const [newer, older] = screen.getAllByRole("button", {
+    name: /1 restore point ·/,
+  });
+  expect(newer!.getAttribute("aria-expanded")).toBe("true");
+  expect(older!.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(older!);
+  expect(newer!.getAttribute("aria-expanded")).toBe("false");
+  expect(older!.getAttribute("aria-expanded")).toBe("true");
+});

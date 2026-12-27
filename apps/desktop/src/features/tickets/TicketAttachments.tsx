@@ -1,12 +1,16 @@
-import { useStatusLine } from "@/components/ui/use-status-line";
-import { useState } from "react";
-import { Unlink } from "lucide-react";
+import { useId } from "react";
+import { Unlink } from "@/lib/icons";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Tooltip } from "@/components/ui/tooltip";
-import { describeFailure } from "@/lib/api/describe-failure";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
+import {
+  AttachmentActionRows,
+  type AttachmentActions,
+} from "@/features/attachments/AttachmentActionRows";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { AttachmentPicker } from "@/features/attachments/AttachmentPicker";
+import { AttachmentThumbnail } from "@/features/attachments/AttachmentThumbnail";
 import { useMissing } from "@/features/attachments/attachment-missing";
 import {
   useDriveType,
@@ -15,20 +19,15 @@ import {
 import { fileType, stateWord } from "@/features/attachments/file-words";
 import { formatSize } from "@/features/attachments/format-size";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import type { Ticket } from "@/lib/api/client";
 import type { Availability } from "@/lib/sync-review-api";
 import type { TicketAttachmentsState } from "./use-ticket-attachments";
-
-function attachmentBadge(file: Attachment, drive: DriveType | null) {
-  if (drive && file.kind === "external_reference") return `${drive.label} ↗`;
-  const dot = file.original_filename.lastIndexOf(".");
-  const extension =
-    dot > 0 ? file.original_filename.slice(dot + 1).toUpperCase() : "";
-  const word = extension && extension.length <= 5 ? extension : "FILE";
-  return file.kind === "external_reference" ? `${word} ↗` : word;
-}
+import { useDetachFile } from "./use-detach-file";
 
 function attachmentSummary(
   file: Attachment,
@@ -58,36 +57,58 @@ function attachmentSummary(
 function AttachmentListRow({
   file,
   storage,
-  storageKnown,
+  thumbnailStorage,
   onOpen,
+  actionsOf,
 }: {
   file: Attachment;
   storage: Availability | undefined;
-  storageKnown: boolean;
+  thumbnailStorage: ThumbnailAvailability;
   onOpen: (file: Attachment) => void;
+  actionsOf?: ((file: Attachment) => AttachmentActions) | undefined;
 }) {
   const [ref, near] = useNearViewport<HTMLLIElement>();
-  const here =
-    storageKnown && (storage === undefined || storage.state === "downloaded");
-  const missing = useMissing(file, near && here);
+  const missing = useMissing(
+    file,
+    thumbnailStorage.available,
+    near && thumbnailStorage.current,
+  );
   const drive = useDriveType(file, near);
-  const badge = attachmentBadge(file, drive);
   const summary = attachmentSummary(file, storage, missing, drive);
-  return (
+  const summaryId = useId();
+  const row = (
     <li ref={ref} className="ticket-files-list-item">
       <button
         type="button"
         className="ticket-files-list-row"
         aria-label={file.display_name}
+        aria-describedby={summaryId}
         onClick={() => onOpen(file)}
       >
-        <span className="ticket-files-list-badge">{badge}</span>
+        <AttachmentThumbnail
+          file={file}
+          size="row"
+          storage={thumbnailStorage}
+        />
         <Tooltip content={file.display_name} overflowOnly>
           <span className="ticket-files-list-name">{file.display_name}</span>
         </Tooltip>
-        <span className="ticket-files-list-meta">{summary}</span>
+        <span id={summaryId} className="ticket-files-list-meta">
+          {summary}
+        </span>
       </button>
     </li>
+  );
+  return actionsOf ? (
+    <ContextMenuTarget
+      label={`Actions for ${file.display_name}`}
+      ring="row"
+      menu={() => <AttachmentActionRows actions={actionsOf(file)} />}
+    >
+      {row}
+    </ContextMenuTarget>
+  ) : (
+    row
   );
 }
 
@@ -95,9 +116,11 @@ function AttachmentListRow({
 export function AttachmentListRows({
   files,
   onOpen,
+  actionsOf,
 }: {
   files: Attachment[];
   onOpen: (file: Attachment) => void;
+  actionsOf?: ((file: Attachment) => AttachmentActions) | undefined;
 }) {
   const availability = useAvailability(
     files
@@ -111,8 +134,9 @@ export function AttachmentListRows({
           key={file.id}
           file={file}
           storage={availability.of(file.id)}
-          storageKnown={availability.known}
+          thumbnailStorage={availability.thumbnailFor(file.id)}
           onOpen={onOpen}
+          actionsOf={actionsOf}
         />
       ))}
     </>
@@ -127,6 +151,7 @@ export function AttachmentDialogs({
   onPickerChange,
   selected,
   onSelected,
+  start,
   fallbackFocus,
 }: {
   ticket: Ticket;
@@ -135,51 +160,18 @@ export function AttachmentDialogs({
   onPickerChange: (open: boolean) => void;
   selected: Attachment | null;
   onSelected: (file: Attachment | null) => void;
+  /** What the viewer opens into when a card's menu chose Rename… or Replace…. */
+  start?: "rename" | "replace" | undefined;
   /** Where focus goes when the file that was open is gone (the Files heading). */
   fallbackFocus?: () => HTMLElement | null;
 }) {
-  const [busy, setBusy] = useState(false);
-  const statusLine = useStatusLine();
   const { error, setError, changed } = state;
-  async function detach(file: Attachment) {
-    setBusy(true);
-    setError(null);
-    try {
-      await attachments.setTicket(
-        ticket.reference,
-        file.id,
-        false,
-        crypto.randomUUID(),
-      );
-      onSelected(null);
-      const refreshed = changed();
-      // The viewer returns focus to the card that opened it, which is still on
-      // screen until the files are read again. If that was the detached file the
-      // card goes then, and focus with it: land on the heading instead.
-      void refreshed.then(() => {
-        const active = document.activeElement;
-        if (!active || active === document.body)
-          fallbackFocus?.()?.focus({ preventScroll: true });
-      });
-      const restoreId = crypto.randomUUID();
-      statusLine.show({
-        message: `Detached ${file.display_name}`,
-        undo: async () => {
-          await attachments.setTicket(
-            ticket.reference,
-            file.id,
-            true,
-            restoreId,
-          );
-          changed();
-        },
-      });
-    } catch (reason) {
-      setError(describeFailure(reason, "detach the file"));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { busy, detach } = useDetachFile({
+    ticket,
+    state,
+    onDetached: () => onSelected(null),
+    fallbackFocus,
+  });
   return (
     <>
       <AttachmentPicker
@@ -209,6 +201,7 @@ export function AttachmentDialogs({
             },
           }}
           onClose={() => onSelected(null)}
+          {...(start && { start })}
           lockReplacementWhileWriting
           onReplace={
             ticket.trashed

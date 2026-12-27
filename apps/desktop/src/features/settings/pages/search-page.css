@@ -8,8 +8,8 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 60px;
-  padding: 12px 16px;
+  min-height: 52px;
+  padding: 14px 16px;
   color: var(--foreground);
   text-decoration: none;
 }
@@ -29,19 +29,20 @@
 }
 .settings-search-result > svg {
   flex: none;
-  color: var(--disabled-foreground);
+  color: var(--icon-foreground);
 }
 .settings-search-result-text {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 .settings-search mark {
   background: transparent;
   color: inherit;
-  /* Semibold with an underline in the text's own colour: no status colour. */
-  font-weight: 600;
+  /* An underline in the text's own colour: no status colour. */
+  font-weight: 400;
   text-decoration: underline;
   text-decoration-color: currentColor;
   text-underline-offset: 2px;

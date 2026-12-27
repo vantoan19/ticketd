@@ -89,8 +89,30 @@ test("cancelling the save dialog writes nothing and shows no error", async () =>
   expect(screen.queryByText(/Export saved to/)).toBeNull();
 });
 
-test("a failed export says why and keeps the button usable", async () => {
-  vi.mocked(client.exportWorkspace).mockRejectedValue("disk full");
+test("cancelling a new export leaves the previous saved result visible", async () => {
+  vi.mocked(workspaceClient.chooseSavePath).mockResolvedValueOnce(
+    "/tmp/out.json",
+  );
+  vi.mocked(workspaceClient.chooseSavePath).mockResolvedValueOnce(null);
+  renderPage();
+  const exportButton = screen.getByRole("button", { name: "Export…" });
+  fireEvent.click(exportButton);
+  await screen.findByText("Export saved");
+  fireEvent.click(exportButton);
+  await waitFor(() =>
+    expect(workspaceClient.chooseSavePath).toHaveBeenCalledTimes(2),
+  );
+  expect(screen.getByText("Export saved").textContent).toBe(
+    "Export saved to /tmp/out.json",
+  );
+  expect(client.exportWorkspace).toHaveBeenCalledTimes(1);
+});
+
+test("a failed export retries the selected destination without opening the save dialog again", async () => {
+  vi.mocked(client.exportWorkspace).mockRejectedValueOnce({
+    code: "disk_full",
+    message: "disk full",
+  });
   renderPage();
   fireEvent.click(screen.getByRole("button", { name: "Export…" }));
   await revealFailureDetails();
@@ -99,6 +121,13 @@ test("a failed export says why and keeps the button usable", async () => {
   expect(
     screen.getByRole("button", { name: "Export…" }).hasAttribute("disabled"),
   ).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect((await screen.findByText("Export saved")).textContent).toBe(
+    "Export saved to /tmp/out.json",
+  );
+  expect(client.exportWorkspace).toHaveBeenCalledTimes(2);
+  expect(client.exportWorkspace).toHaveBeenNthCalledWith(2, "/tmp/out.json");
+  expect(workspaceClient.chooseSavePath).toHaveBeenCalledTimes(1);
 });
 
 test("a save dialog that cannot open is reported", async () => {

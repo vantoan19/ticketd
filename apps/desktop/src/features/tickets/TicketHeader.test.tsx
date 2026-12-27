@@ -11,7 +11,6 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketHeader } from "./TicketHeader";
-import { TicketListSync } from "./open-ticket";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { reminderSummary } from "./reminder-summary";
 import {
@@ -94,31 +93,28 @@ function header(
     select: vi.fn(),
     ...overrides,
   };
-  const listed = vi.fn();
   render(
     <TestReads primed={props.ticket ? { ticket: props.ticket } : {}}>
-      <TicketListSync value={listed}>
-        <StatusLineRegion>
-          {requestChat ? (
-            <ChatFeatureContext
-              value={{
-                requestChat,
-                overview: NO_CHAT_OVERVIEW,
-                revision: 0,
-                openRequest: null,
-                chatRequest: null,
-              }}
-            >
-              <TicketHeader {...props} />
-            </ChatFeatureContext>
-          ) : (
+      <StatusLineRegion>
+        {requestChat ? (
+          <ChatFeatureContext
+            value={{
+              requestChat,
+              overview: NO_CHAT_OVERVIEW,
+              revision: 0,
+              openRequest: null,
+              chatRequest: null,
+            }}
+          >
             <TicketHeader {...props} />
-          )}
-        </StatusLineRegion>
-      </TicketListSync>
+          </ChatFeatureContext>
+        ) : (
+          <TicketHeader {...props} />
+        )}
+      </StatusLineRegion>
     </TestReads>,
   );
-  return { ...props, listed };
+  return props;
 }
 function openActions() {
   fireEvent.keyDown(screen.getByRole("button", { name: "Ticket actions" }), {
@@ -251,7 +247,7 @@ test("the actions menu captions the update and orders the available actions", as
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText(/^Updated /)).toBeTruthy();
   expect(
-    ["menuitem", "menuitemcheckbox", "separator"]
+    ["menuitem", "separator"]
       .flatMap((role) => within(menu).getAllByRole(role))
       .sort((a, b) =>
         a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
@@ -267,7 +263,7 @@ test("the actions menu captions the update and orders the available actions", as
     "Copy as Markdown",
     "Copy for an agent",
     "",
-    "Follow",
+    "Unfollow",
     "Remind me…",
     "Chat about this ticket",
     "",
@@ -278,10 +274,7 @@ test("the actions menu captions the update and orders the available actions", as
     "",
     "Move to Trash",
   ]);
-  for (const row of [
-    ...within(menu).getAllByRole("menuitem"),
-    ...within(menu).getAllByRole("menuitemcheckbox"),
-  ]) {
+  for (const row of [...within(menu).getAllByRole("menuitem")]) {
     expect(row.firstElementChild?.tagName.toLowerCase(), row.textContent).toBe(
       "svg",
     );
@@ -306,10 +299,8 @@ test("the actions menu captions the update and orders the available actions", as
   expect(
     within(menu).getByText("Updates and approvals reach your Inbox"),
   ).toBeTruthy();
-  await within(menu).findByRole("menuitemcheckbox", {
-    name: "Follow",
-    checked: true,
-  });
+  await within(menu).findByRole("menuitem", { name: "Unfollow" });
+  expect(within(menu).queryByRole("menuitemcheckbox")).toBeNull();
 });
 
 test("Follow offers its failed write again when the workspace unlocks", async () => {
@@ -322,9 +313,7 @@ test("Follow offers its failed write again when the workspace unlocks", async ()
   });
   header();
   openActions();
-  fireEvent.click(
-    await screen.findByRole("menuitemcheckbox", { name: "Follow" }),
-  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Follow" }));
   await screen.findByRole("button", { name: "Retry" });
 
   act(() => {
@@ -397,15 +386,17 @@ test("the actions menu opens the graph, the duplicate dialog, and trash", async 
     screen.getByRole("button", { name: "Ticket actions" }),
   );
   await chooseAction("Move to Trash");
-  await waitFor(() => expect(props.listed).toHaveBeenCalled());
-  expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
-    reference: "T-KQ1",
-    trashed: true,
-  });
+  // Moving to Trash first checks the ticket's running Terminals and Browser tabs.
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("set_trashed", {
+      reference: "T-KQ1",
+      trashed: true,
+    }),
+  );
 });
 
 test("Move to Trash says so in the status line with Undo, never in the header", async () => {
-  const props = header();
+  header();
   const heading = screen.getByRole("heading", { name: "T-KQ1" });
   const headerRow = heading.closest(".detail-header")!;
   const childrenBefore = headerRow.childElementCount;
@@ -423,7 +414,6 @@ test("Move to Trash says so in the status line with Undo, never in the header", 
       trashed: false,
     }),
   );
-  await waitFor(() => expect(props.listed).toHaveBeenCalledTimes(2));
 });
 
 test("a trashed ticket offers Restore without graph or duplicate actions", async () => {

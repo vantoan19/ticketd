@@ -1,7 +1,6 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
 .chat-report-row [data-outcome],
-.chat-plan [data-outcome],
 .chat-file [data-outcome] {
   color: var(--foreground);
   font-weight: 500;
@@ -15,6 +14,8 @@
   line-height: var(--text-ui-line);
 }
 .chat-plan-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 500;
 }
 .chat-plan-note {
@@ -24,14 +25,20 @@
 .chat-plan-steps {
   list-style: none;
 }
+.chat-plan-state {
+  color: var(--muted-foreground);
+}
+.chat-plan-steps li[data-done] {
+  color: var(--muted-foreground);
+}
 .chat-plan-steps li > svg {
   color: var(--muted-foreground);
 }
 .chat-plan-steps li[data-done] > svg {
   color: var(--icon-positive);
 }
-.chat-plan-steps li[data-now] {
-  font-weight: 500;
+[data-slot="popover-content"] > .chat-plan-steps li[data-now] {
+  background: var(--recessed);
 }
 .chat-plan-steps li[data-now] > svg {
   color: var(--foreground);
@@ -65,8 +72,8 @@
 }
 .chat-file-counts {
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-diff);
+  line-height: var(--text-diff-line);
   font-weight: 400;
   font-variant-ligatures: none;
   font-variant-numeric: tabular-nums;
@@ -92,6 +99,7 @@ button.chat-file-main:focus-visible {
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--text-code);
+  line-height: var(--text-code-line);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -120,8 +128,7 @@ div.chat-file-main .chat-file-path {
   background: var(--surface);
 }
 .chat-pane .chat-you {
-  border-radius: var(--radius-panel) var(--radius-panel) var(--radius-segment)
-    var(--radius-panel);
+  border-radius: var(--radius-panel);
 }
 .chat-pane .chat-you :not(pre) > code.inline-code,
 .chat-pane .chat-you code.inline-code {
@@ -130,7 +137,7 @@ div.chat-file-main .chat-file-path {
   font-size: var(--text-code);
   font-weight: 400;
   line-height: inherit;
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--group-hairline);
   -webkit-box-decoration-break: clone;
@@ -141,17 +148,13 @@ div.chat-file-main .chat-file-path {
   box-shadow: inset 0 0 0 1px var(--group-hairline);
 }
 .chat-pane .chat-brief-text {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-}
-.chat-pane[data-expanded] .chat-brief-text {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 .chat-pane .chat-steps,
 .chat-pane .chat-fold {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -166,15 +169,12 @@ button.chat-files-summary.chat-steps {
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-border-base);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
 }
 button.chat-files-summary.chat-steps:hover {
-  background: var(--hover);
+  background: var(--ghost-hover);
 }
 .chat-files-summary-label {
   color: var(--foreground);
-  font-weight: 500;
 }
 .step-detail-box {
   border-radius: var(--radius-card);
@@ -182,7 +182,7 @@ button.chat-files-summary.chat-steps:hover {
   box-shadow: var(--shadow-border-base);
 }
 .chat-step-inline-toggle {
-  border-radius: var(--radius-segment);
+  border-radius: calc(var(--radius-segment) - 1px);
   background: transparent;
   color: inherit;
 }
@@ -226,12 +226,24 @@ button.web-source-pill:hover {
 .step-error-box {
   border-radius: var(--radius-card);
   background: var(--error-surface);
-  color: var(--error-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-meta-line);
+  color: var(--destructive);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .chat-pane .chat-records {
   color: var(--muted-foreground);
   font-size: var(--text-meta);
   line-height: var(--text-meta-line);
+}
+/* Open, the summary and its files are one outlined block. */
+.chat-files:has(> .chat-files-summary[aria-expanded="true"]) {
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.chat-files > button.chat-files-summary.chat-steps[aria-expanded="true"] {
+  background: none;
+  box-shadow: none;
+}
+.chat-files > .chat-files-summary[aria-expanded="true"] + div {
+  border-top: 1px solid var(--hairline);
 }

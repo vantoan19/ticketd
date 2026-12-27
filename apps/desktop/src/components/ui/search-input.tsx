@@ -1,8 +1,8 @@
 import * as React from "react";
-import { Search, X } from "lucide-react";
 import { cn } from "cn";
 import { IconButton } from "@/components/ui/icon-button";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
 import "./patterns.css";
 
@@ -19,9 +19,11 @@ function SearchInput({
   value,
   onValueChange,
   size = "sm",
+  variant = "default",
   fill = false,
   count,
   clearable = true,
+  clearIconSize = variant === "filled" ? 16 : 14,
   className,
   onKeyDown,
   ...props
@@ -29,20 +31,24 @@ function SearchInput({
   value: string;
   onValueChange: (value: string) => void;
   size?: "sm" | "default";
+  /** `filled` is a 28px field with no outline, with a 14px icon, for a title row or a list pane. */
+  variant?: "default" | "filled";
   fill?: boolean;
   /** How many things match, shown inside the field before the clear button. */
   count?: number | string | undefined;
   /** Show the clear button. Escape clears either way. */
   clearable?: boolean;
+  clearIconSize?: 14 | 16;
 }) {
   const input = React.useRef<HTMLInputElement>(null);
   return (
     <span
       data-slot="search-input"
       data-fill={fill || undefined}
+      data-variant={variant === "default" ? undefined : variant}
       className={cn("ui-search-input", className)}
     >
-      <Search aria-hidden="true" />
+      <DesktopIcon name="Search" size={variant === "filled" ? 14 : 16} />
       <Input
         ref={input}
         type="search"
@@ -70,13 +76,13 @@ function SearchInput({
           type="button"
           data-slot="search-clear"
           label="Clear search"
-          size="icon-xs"
+          size={variant === "filled" ? "icon-control" : "icon-xs"}
           onClick={() => {
             onValueChange("");
             input.current?.focus();
           }}
         >
-          <X />
+          <DesktopIcon name="X" size={clearIconSize} />
         </IconButton>
       )}
     </span>

@@ -39,7 +39,12 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { syncStatus, syncSettings } from "@/features/sync/sync-fixtures";
 import {
   bridge,
@@ -52,7 +57,9 @@ import {
   paletteTickets,
   renderBulk,
   setupAppTestLifecycle,
+  openFiles,
 } from "./app-test-harness";
+import { watchPlanHeaderWidth } from "@/test/narrow-plan-header";
 
 setupAppTestLifecycle();
 
@@ -239,7 +246,7 @@ test("Agent skills keeps installed rows and local recovery through a failed refr
   await user.click(nav.getByRole("button", { name: /^Agent skills/ }));
   const skill = await screen.findByRole("region", { name: "Skill status" });
   const agents = screen.getByRole("region", {
-    name: "Agents on this computer",
+    name: "Chat apps on this computer",
   });
   await within(skill).findByText("Installed");
   const codex = within(agents).getByRole("listitem");
@@ -372,17 +379,17 @@ test("first run reads completed steps and opens the exact existing Settings sect
   const guide = await screen.findByRole("region", {
     name: "Your workspace is ready",
   });
-  expect(await within(guide).findByText(/Let your agents in/)).toBeTruthy();
+  expect(await within(guide).findByText(/Work with your agents/)).toBeTruthy();
   await act(async () => {});
   expect(
     within(guide)
-      .getByText(/Let your agents in/)
+      .getByText(/Work with your agents/)
       .closest('[data-slot="step"]')
       ?.getAttribute("data-state"),
   ).toBe("done");
   expect(
     within(guide)
-      .getByText(/Keep it on every computer/)
+      .getByText(/Sync across computers/)
       .closest('[data-slot="step"]')
       ?.getAttribute("data-state"),
   ).toBe("done");
@@ -396,7 +403,7 @@ test("first run reads completed steps and opens the exact existing Settings sect
   fireEvent.click(
     within(
       await screen.findByRole("region", { name: "Your workspace is ready" }),
-    ).getByRole("button", { name: "Set up" }),
+    ).getByRole("button", { name: "Workspace sync" }),
   );
   expect(
     await screen.findByRole("heading", { level: 1, name: "Workspace sync" }),
@@ -431,9 +438,7 @@ test.each(["ready", "trashed"] as const)(
       fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
     else fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     expect(
-      await screen.findByText(
-        kind === "ready" ? "No Ready tickets" : "Trash is empty",
-      ),
+      await screen.findByText(kind === "ready" ? "No Ready tickets" : "First"),
     ).toBeTruthy();
     expect(
       screen.queryByRole("region", { name: "Your workspace is ready" }),
@@ -480,12 +485,15 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   fireEvent.click(
     await screen.findByRole("button", { name: /Follow outcome/ }),
   );
-  async function openFollow(checked: boolean) {
+  // Follow is a toggle that swaps its label (Follow, Unfollow), not a check.
+  async function openFollow(following: boolean) {
     const actions = await screen.findByRole("button", {
       name: "Ticket actions",
     });
     fireEvent.keyDown(actions, { key: "Enter" });
-    return screen.findByRole("menuitemcheckbox", { name: "Follow", checked });
+    return screen.findByRole("menuitem", {
+      name: following ? "Unfollow" : "Follow",
+    });
   }
   fireEvent.click(await openFollow(false));
   const retry = await screen.findByRole("button", { name: "Retry" });
@@ -497,12 +505,11 @@ test("menu Follow keeps failures in the pane status line, retries and respects r
   ).toBeNull();
   failed = false;
   fireEvent.click(retry);
-  const followed = await openFollow(true);
-  expect(followed.getAttribute("aria-checked")).toBe("true");
+  expect(await openFollow(true)).toBeTruthy();
   following = false;
   const unfollowed = await screen.findByRole(
-    "menuitemcheckbox",
-    { name: "Follow", checked: false },
+    "menuitem",
+    { name: "Follow" },
     { timeout: 3000 },
   );
   act(() => reportWorkspaceFailure("workspace_read_only", "Read only"));
@@ -601,6 +608,7 @@ test("Capture saves a linked Document without changing the thought and keeps it 
       }
       if (command === "recent_documents" && documentBody !== null)
         return [{ id: "capture-1", heading: "Drag idea" }];
+      if (command === "document_version") return ["2026-11-16", false];
       return bridgeDefault(command);
     },
   );
@@ -675,6 +683,7 @@ test("read-only Capture keeps an exact text draft across restart and retries the
           updated_at: "2026-11-16",
           trashed: false,
         };
+      if (command === "document_version") return ["2026-11-16", false];
       return bridgeDefault(command);
     },
   );
@@ -832,8 +841,14 @@ test("New ticket blocker search retains its selection and query through failure 
   });
   expect(screen.getByRole("alert")).toHaveProperty(
     "textContent",
-    expect.stringContaining("Couldn't search blockers"),
+    expect.stringContaining("Couldn't search tickets"),
   );
+  expect(search).toHaveProperty("value", "missing");
+  expect(
+    screen
+      .getByRole("option", { name: /T-KQ1.*Selected blocker/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
   expect(screen.queryByText("No matches")).toBeNull();
   expect(
     screen.getByRole("button", { name: "Blocked by: T-KQ1" }),
@@ -1023,19 +1038,23 @@ test("Inbox palette actions share selected-entry read, reminder and Activity han
     find_tickets: () => [ticket],
     show_ticket: () => ticket,
     reminder: () => due,
-    inbox: () => [
-      {
-        id: 601,
-        reference: "T-KQ1",
-        title: "First",
-        kind: "reminder",
-        from_value: "",
-        to_value: due,
-        timestamp: "2026-11-16T00:00:00Z",
-        editing_agent: null,
-        read,
-      },
-    ],
+    inbox_attention: () => ({
+      entries: [
+        {
+          id: 601,
+          reference: "T-KQ1",
+          title: "First",
+          kind: "reminder",
+          from_value: "",
+          to_value: due,
+          timestamp: "2026-11-16T00:00:00Z",
+          editing_agent: null,
+          read,
+        },
+      ],
+      reviews: [],
+      reminders: [{ reference: "T-KQ1", due_at: due }],
+    }),
     set_inbox_read: ({ read: value }: { read: boolean }) => {
       read = value;
     },
@@ -1091,7 +1110,7 @@ test("Inbox loading announces its read without guessing urgency, then retains en
   let failRefresh = false;
   const due = "2020-01-01T00:00:00Z";
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "inbox") {
+    if (command === "inbox_attention") {
       if (failRefresh) throw new Error("temporary inbox read failure");
       return pending;
     }
@@ -1104,23 +1123,35 @@ test("Inbox loading announces its read without guessing urgency, then retains en
     await vi.advanceTimersByTimeAsync(0);
   });
   fireEvent.click(screen.getByRole("button", { name: /^Inbox/ }));
-  expect(screen.getByRole("status", { name: "Loading Inbox" })).toBeTruthy();
+  act(() => void vi.advanceTimersByTime(299));
+  expect(screen.queryByRole("status", { name: "Loading Inbox" })).toBeNull();
+  act(() => void vi.advanceTimersByTime(1));
+  const inboxLoading = screen.getByRole("status", { name: "Loading Inbox" });
+  expect(
+    [...inboxLoading.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+      el.hasAttribute("data-immediate"),
+    ),
+  ).toBe(true);
   expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
   expect(screen.queryByText("You're all caught up")).toBeNull();
   await act(async () =>
-    finish?.([
-      {
-        id: 1,
-        reference: "T-KQ1",
-        title: "Retained reminder",
-        kind: "reminder",
-        from_value: "",
-        to_value: due,
-        timestamp: due,
-        read: false,
-        editing_agent: null,
-      },
-    ]),
+    finish?.({
+      entries: [
+        {
+          id: 1,
+          reference: "T-KQ1",
+          title: "Retained reminder",
+          kind: "reminder",
+          from_value: "",
+          to_value: due,
+          timestamp: due,
+          read: false,
+          editing_agent: null,
+        },
+      ],
+      reviews: [],
+      reminders: [{ reference: "T-KQ1", due_at: due }],
+    }),
   );
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
@@ -1336,19 +1367,31 @@ test("Chat Retry repeats a failed steer and removes only the refused queued item
   expect(input).toHaveProperty("value", "Keep the uncertain draft");
 });
 
-test("Export Retry remembers the failed path and asks the save chooser again before writing", async () => {
+test("Export Retry saves to the failed path and cancelling a new export keeps that result", async ({
+  onTestFinished,
+}) => {
+  const path = "/synthetic/export.json";
   const { workspaceClient } = await import("@/lib/api/workspace");
   const choose = vi
     .spyOn(workspaceClient, "chooseSavePath")
-    .mockResolvedValueOnce("/synthetic/export.json")
+    .mockResolvedValueOnce(path)
     .mockResolvedValueOnce(null);
+  onTestFinished(() => choose.mockRestore());
+  let destinationFull = true;
   bridge.invoke.mockImplementation(
     async (command: string, args?: Record<string, unknown>) => {
-      if (command === "export_workspace")
-        throw new Error("Synthetic export failure");
+      if (command === "export_workspace") {
+        if (destinationFull) throw new Error("Synthetic export failure");
+        return;
+      }
       return bridgeDefault(command, args);
     },
   );
+  const exportWrites = () =>
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "export_workspace",
+    );
+  const write = ["export_workspace", { path }];
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
   fireEvent.click(
@@ -1357,15 +1400,27 @@ test("Export Retry remembers the failed path and asks the save chooser again bef
     ).getByRole("button", { name: "Backups & export" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Export…" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(2));
-  expect(choose.mock.calls[1]?.[0].defaultPath).toBe("/synthetic/export.json");
-  expect(
-    bridge.invoke.mock.calls.filter(
-      ([command]) => command === "export_workspace",
-    ),
-  ).toEqual([["export_workspace", { path: "/synthetic/export.json" }]]);
-  choose.mockRestore();
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(exportWrites()).toEqual([write]);
+  expect(screen.queryByText("Export saved")).toBeNull();
+  destinationFull = false;
+  fireEvent.click(retry);
+  expect((await screen.findByText("Export saved")).textContent).toBe(
+    `Export saved to ${path}`,
+  );
+  expect(choose).toHaveBeenCalledTimes(1);
+  expect(exportWrites()).toEqual([write, write]);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Export…" }));
+  });
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(choose.mock.calls[1]?.[0].defaultPath).toBe(path);
+  expect(exportWrites()).toEqual([write, write]);
+  expect(screen.getByText("Export saved").textContent).toBe(
+    `Export saved to ${path}`,
+  );
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("a delayed Linked read keeps loading feedback until relationships resolve", async () => {
@@ -1701,7 +1756,7 @@ test("an unknown Plan archive failure keeps raw diagnostics behind Details on th
 
 test.each([
   ["All tickets", "find_tickets"],
-  ["Documents", "recent_documents"],
+  ["Documents", "current_work_documents"],
   ["Files", "current_work_attachments"],
 ] as const)(
   "%s keeps its initial count unknown through failure and recovers to known empty",
@@ -1718,23 +1773,41 @@ test.each([
       return bridgeDefault(command, args);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name }));
+    if (name === "Files") {
+      await screen.findByRole("button", { name: "Artifacts" });
+      await openFiles();
+    } else fireEvent.click(await screen.findByRole("button", { name }));
     const heading = await screen.findByRole("heading", { name });
     const header = heading.closest("header")!;
+    const count = () =>
+      name === "All tickets"
+        ? heading.parentElement!.querySelector(':scope > [data-slot="count"]')
+        : header.parentElement!.querySelector('[data-slot="count"]');
     await vi.waitFor(() =>
       expect(
         bridge.invoke.mock.calls.some(([command]) => command === read),
       ).toBe(true),
     );
-    expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    if (name === "All tickets")
+      await within(header).findByRole("button", {
+        name: "Filter by Ready, 0 tickets",
+      });
+    expect(count()).toBeNull();
+    if (name === "All tickets")
+      expect(screen.queryByText("No tickets yet")).toBeNull();
     await act(async () => rejectRead?.(new Error("initial unavailable")));
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(header.querySelector('[data-slot="count"]')).toBeNull();
+    expect(count()).toBeNull();
+    if (name === "All tickets")
+      expect(screen.queryByText("No tickets yet")).toBeNull();
     recovered = true;
     fireEvent.click(retry);
-    await vi.waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull(),
-    );
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      if (name === "All tickets")
+        expect(screen.getByText("No tickets yet")).toBeTruthy();
+      else expect(count()?.textContent).toBe("0");
+    });
   },
 );
 
@@ -1762,6 +1835,7 @@ test("Plans initial read stays unknown, retries its own failure and recovers its
   );
   fireEvent.click(await screen.findByRole("option", { name: /^Plans/ }));
   expect(screen.queryByText("No Plans yet")).toBeNull();
+  expect(screen.queryByRole("status", { name: "Loading Plans" })).toBeNull();
   expect(
     await screen.findByRole("status", { name: "Loading Plans" }),
   ).toBeTruthy();
@@ -1900,7 +1974,9 @@ test("Workspace graph filters count matching records while retaining structural 
   expect(within(graph).getByText("2 tickets, 0 Documents")).toBeTruthy();
   await user.keyboard("{Escape}");
   await user.click(within(graph).getByRole("radio", { name: "List" }));
-  expect(within(graph).getByText(/Showing 2 of 2 items/)).toBeTruthy();
+  // A graph shown whole is counted once, by the header.
+  expect(within(graph).getByText("2 items · 1 connection")).toBeTruthy();
+  expect(within(graph).queryByText(/Showing 2 of 2 items/)).toBeNull();
   expect(
     graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
   ).toHaveLength(2);
@@ -1911,7 +1987,6 @@ test("Workspace graph filters count matching records while retaining structural 
   await vi.waitFor(() =>
     expect(within(graph).getByText("1 item · 0 connections")).toBeTruthy(),
   );
-  expect(within(graph).getByText(/Showing 1 of 1 item/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Search"), { target: { value: "" } });
   for (const [before, next] of [
     ["Tickets", "Documents"],
@@ -1925,7 +2000,6 @@ test("Workspace graph filters count matching records while retaining structural 
     await vi.waitFor(() =>
       expect(within(graph).getByText("1 item · 0 connections")).toBeTruthy(),
     );
-    expect(within(graph).getByText(/Showing 1 of 1 item/)).toBeTruthy();
     expect(
       graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
     ).toHaveLength(1);
@@ -1967,19 +2041,13 @@ test("supporting Document open failure survives an unrelated browse success and 
   bridge.invoke.mockImplementation((command: string, args) => {
     if (command === "find_tickets") return [current];
     if (command === "show_ticket") return current;
-    if (command === "activity_feed")
+    if (command === "search_documents")
       return [
         {
-          type: "authored",
-          activity: {
-            id: "support-update",
-            ticket_id: current.id,
-            brief: "Supporting result",
-            reported_at: doc.updated_at,
-            updated_at: doc.updated_at,
-            editing_agent: null,
-            supporting_document_id: doc.id,
-          },
+          id: doc.id,
+          heading: doc.title,
+          updated_at: doc.updated_at,
+          trashed: false,
         },
       ];
     if (command === "show_document") return doc;
@@ -1991,9 +2059,15 @@ test("supporting Document open failure survives an unrelated browse success and 
   });
   render(<App />);
   fireEvent.click(
-    await screen.findByRole("button", { name: /Supporting reader outcome/ }),
+    await screen.findByRole("button", { name: "Search or jump to…" }),
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open details" }));
+  const search = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(search, { target: { value: "Supporting context" } });
+  fireEvent.click(
+    await screen.findByRole("option", { name: /Supporting context/ }),
+  );
   await act(async () => rejectOpen?.(new Error("Open unavailable")));
   await act(async () =>
     finishBrowse?.([{ id: "known-browse", heading: "Known browse record" }]),
@@ -2094,17 +2168,20 @@ test.each(["All tickets", "Plans", "Documents", "Files"] as const)(
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    fireEvent.click(screen.getByRole("button", { name }));
+    if (name === "Files") await openFiles();
+    else fireEvent.click(screen.getByRole("button", { name }));
     await act(async () => {});
     const header = screen.getByRole("heading", { name }).closest("header")!;
-    expect(header.querySelector('[data-slot="count"]')?.textContent).toMatch(
+    const countHost =
+      name === "Documents" || name === "Files" ? header.parentElement! : header;
+    expect(countHost.querySelector('[data-slot="count"]')?.textContent).toMatch(
       /^1/,
     );
     fail = true;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(header.querySelector('[data-slot="count"]')?.textContent).toMatch(
+    expect(countHost.querySelector('[data-slot="count"]')?.textContent).toMatch(
       /^1/,
     );
     expect(
@@ -2131,10 +2208,8 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Focus Plan/ }));
-  const switcher = await screen.findByRole("radiogroup", { name: "Plan view" });
-  const add = within(switcher.closest("header")!).getByRole("button", {
-    name: "Add tickets",
-  });
+  // An empty Plan's Overview offers Add tickets in its empty state.
+  const add = await screen.findByRole("button", { name: "Add tickets" });
   await user.click(add);
   await screen.findByRole("dialog", { name: "Add tickets to Focus Plan" });
   await user.keyboard("{Escape}");
@@ -2142,7 +2217,9 @@ test("Plan Add tickets returns focus to its opener after keyboard dismissal", as
   await vi.waitFor(() => expect(document.activeElement).toBe(add));
 });
 
-test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async () => {
+test("a Plan's header sits over its list pane, folded, while a ticket is open beside it", async ({
+  onTestFinished,
+}) => {
   const user = userEvent.setup();
   const plan = { id: "P-beside", name: "Beside Plan", archived: false };
   const tickets = [1, 2].map((index) =>
@@ -2161,6 +2238,8 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
       };
     return bridgeDefault(command, args as undefined);
   });
+  const planHeader = watchPlanHeaderWidth();
+  onTestFinished(planHeader.restore);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Beside Plan/ }));
   await user.click(await screen.findByRole("radio", { name: "List" }));
@@ -2171,30 +2250,34 @@ test("a Plan's header sits over its list pane, folded, while a ticket is open be
   expect(full.closest(".ticket-list")).toBeNull();
 
   await user.click(await screen.findByRole("button", { name: /First/ }));
-  const list = await screen.findByRole("region", {
-    name: "Beside Plan",
-  });
-  const header = list.querySelector("header") as HTMLElement;
-  expect(screen.queryByRole("radiogroup", { name: "Plan view" })).toBeNull();
-  // The views fold into a menu; Start chat and Add tickets are icon buttons.
-  const views = within(header).getByRole("button", { name: "List" });
-  expect(views.getAttribute("aria-haspopup")).toBe("menu");
-  for (const name of ["Add tickets", "Start a chat with this plan"])
-    expect(within(header).getByRole("button", { name }).textContent).toBe("");
+  // Opening a ticket from Plan List opens it in the Plan's Tabs panel while
+  // keeping the Plan header full-width over the List.
+  expect(
+    await screen.findByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeTruthy();
+  // Beside the Tabs panel the Plan's view switch folds into a menu in the same row.
+  act(() => planHeader.narrow());
+  const header = screen
+    .getByRole("button", { name: "Plan actions" })
+    .closest("header") as HTMLElement;
   expect(
     within(header).getByRole("button", { name: "Plan actions" }),
   ).toBeTruthy();
   expect(
     within(header).getByRole("heading", { name: "Beside Plan" }),
   ).toBeTruthy();
-  views.focus();
-  await user.keyboard("{Enter}");
-  expect(
-    await screen.findByRole("menuitemradio", { name: "List" }),
-  ).toBeTruthy();
-  await user.click(screen.getByRole("menuitemradio", { name: "Board" }));
+  await user.click(
+    within(header).getByRole("button", {
+      name: /^(Overview|List|Board|Flow)$/,
+    }),
+  );
+  await user.click(await screen.findByRole("menuitemradio", { name: "Board" }));
   await vi.waitFor(() =>
-    expect(screen.getByRole("radiogroup", { name: "Plan view" })).toBeTruthy(),
+    expect(
+      within(header)
+        .getByRole("button", { name: "Board" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false"),
   );
 });
 
@@ -2245,7 +2328,7 @@ test("Activity Delete update transfers menu focus to safe confirmation and retri
     await user.click(
       await screen.findByRole(
         "menuitem",
-        { name: "Delete update" },
+        { name: "Delete update…" },
         { timeout: 1500 },
       ),
     );
@@ -2387,12 +2470,7 @@ test("Plan multi-add is one retryable atomic request and Undo resumes only unfin
   });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: /^Atomic Plan/ }));
-  const switcher = await screen.findByRole("radiogroup", { name: "Plan view" });
-  await user.click(
-    within(switcher.closest("header")!).getByRole("button", {
-      name: "Add tickets",
-    }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Add tickets" }));
   const dialog = await screen.findByRole("dialog", {
     name: "Add tickets to Atomic Plan",
   });
@@ -2468,7 +2546,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     locator: "kept",
     added_at: doc.created_at,
   };
-  bridge.invoke.mockImplementation((command: string, args) => {
+  mockFileViewReads((command: string, args) => {
     if (command === "recent_documents")
       return [{ id: doc.id, heading: doc.title }];
     if (command === "open_document" || command === "show_document") return doc;
@@ -2482,7 +2560,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
@@ -2495,7 +2573,7 @@ test("Document History and Attachment Cleanup return keyboard focus to their mou
   await screen.findByRole("dialog", { name: "History" });
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(screen.getByRole("radio", { name: "Recent" }));
   await screen.findByRole("button", { name: file.display_name });
   const more = screen.getByRole("button", { name: "More library actions" });
@@ -2639,9 +2717,11 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
     added_at: "2026-11-16T00:00:00Z",
   };
   let fail = true;
-  bridge.invoke.mockImplementation((command: string, args) => {
+  mockFileViewReads((command: string, args) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [file.id]);
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -2661,9 +2741,9 @@ test("Attachment Rename keeps the draft and identity through failure, keyboard r
       return file;
     }
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   await user.click(await screen.findByRole("radio", { name: "Recent" }));
   await user.click(
     await screen.findByRole("button", { name: file.display_name }),
@@ -2866,14 +2946,26 @@ test("bulk selection exposes actions and offers only active Project destinations
 
 test("workspace failure defers the band while editing, recovers through its header notice and retains a vacated slot until navigation", async () => {
   const tickets = paletteTickets();
+  let savedTicket = tickets[1]!;
+  const draftTitle = "Keep my draft";
+  const change = [
+    "change_ticket",
+    {
+      reference: savedTicket.reference,
+      patch: { title: draftTitle, expected_title: savedTicket.title },
+    },
+  ];
+  const titleWrites = () =>
+    bridge.invoke.mock.calls.filter(([command]) => command === "change_ticket");
   let locked = true;
   bridge.invoke.mockImplementation((command: string, args) => {
-    if (command === "find_tickets") return tickets;
-    if (command === "show_ticket") return tickets[1];
+    if (command === "find_tickets") return [tickets[0], savedTicket];
+    if (command === "show_ticket") return savedTicket;
     if (command === "change_ticket") {
       if (locked)
         throw { code: "workspace_locked", message: "private lock cause" };
-      return { ...tickets[1], ...args.patch };
+      savedTicket = { ...savedTicket, ...args.patch };
+      return savedTicket;
     }
     return bridgeDefault(command, args);
   });
@@ -2885,10 +2977,15 @@ test("workspace failure defers the band while editing, recovers through its head
   const main = screen.getByRole("main");
   fireEvent.pointerEnter(main);
   title.focus();
-  fireEvent.change(title, { target: { value: "Keep my draft" } });
+  fireEvent.change(title, { target: { value: draftTitle } });
   const message =
     "Another ticketd operation is using this workspace. Changes can't be saved right now.";
   const [notice] = await screen.findAllByRole("button", { name: message });
+  expect(titleWrites()).toEqual([change]);
+  expect(title).toHaveProperty("value", draftTitle);
+  expect(title).toHaveProperty("disabled", true);
+  expect(within(main).getByText("Pending save")).toBeTruthy();
+  expect(within(main).queryByRole("button", { name: "Retry" })).toBeNull();
   expect(document.querySelector(".workspace-band-slot")).toBeNull();
   // The disabled field's automatic loss of focus must not commit a reflow.
   fireEvent.focusIn(document.body);
@@ -2910,12 +3007,22 @@ test("workspace failure defers the band while editing, recovers through its head
   expect(details.textContent).toContain("private lock cause");
   fireEvent.keyDown(details, { key: "Escape" });
   locked = false;
+  const callsBeforeRetry = bridge.invoke.mock.calls.length;
   fireEvent.click(within(popup).getByRole("button", { name: "Retry" }));
   await vi.waitFor(() =>
     expect(screen.queryByRole("button", { name: message })).toBeNull(),
   );
-  expect(title).toHaveProperty("value", "Keep my draft");
-  expect(screen.getByText(/not saved/i)).toBeTruthy();
+  await within(main).findByText("Title saved");
+  expect(title).toHaveProperty("value", draftTitle);
+  expect(title).toHaveProperty("disabled", false);
+  expect(titleWrites()).toEqual([change, change]);
+  const recoveryCommands = bridge.invoke.mock.calls
+    .slice(callsBeforeRetry)
+    .map(([command]) => command);
+  expect(recoveryCommands).toContain("sidebar_counts");
+  expect(recoveryCommands.indexOf("sidebar_counts")).toBeLessThan(
+    recoveryCommands.indexOf("change_ticket"),
+  );
   expect(document.querySelector(".workspace-band-slot")).toBeNull();
   // A later failure settles at navigation, then successful Retry clears its wording immediately.
   act(() => reportWorkspaceFailure("workspace_locked", "later lock cause"));

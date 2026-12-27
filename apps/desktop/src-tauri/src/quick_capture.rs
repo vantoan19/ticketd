@@ -41,6 +41,7 @@ pub struct ShortcutStatus {
     pub error: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCaptureContext {
@@ -314,7 +315,7 @@ pub fn persist_capture(
                     },
                 ) {
                     tracing::warn!(
-                        error_kind = error.kind().code(),
+                        error_kind = error.diagnostic_name(),
                         "created document in quick capture but could not link it to the selected plan"
                     );
                     warning = Some(
@@ -556,8 +557,11 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: Option<&str>) -> ShortcutStatus
 pub fn start(app: &AppHandle) {
     app.manage(QuickCaptureState::default());
     crate::quick_capture_uploads::start(app);
-    let prefs = crate::quick_capture_prefs::current(app);
-    let _ = apply_shortcut(app, prefs.shortcut.as_deref());
+    #[cfg(not(feature = "perf-lab"))]
+    {
+        let prefs = crate::quick_capture_prefs::current(app);
+        let _ = apply_shortcut(app, prefs.shortcut.as_deref());
+    }
 }
 
 /// Handles blur-to-hide and close-to-hide events for the `"quick-capture"` window.
@@ -908,3 +912,14 @@ mod tests {
         assert!(workspace.attachments(50, 0).unwrap().is_empty());
     }
 }
+
+command_family![
+    set_active_project_context,
+    quick_capture_context: blocking,
+    quick_capture_take_pending_open,
+    quick_capture_shortcut_status,
+    quick_capture_hide,
+    quick_capture_set_blur_guard,
+    quick_capture_resize,
+    quick_capture_submit,
+];

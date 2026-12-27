@@ -2,6 +2,7 @@ import type {
   ChangedFile,
   ChatAttachment,
   LinkedRecord,
+  ItemOf,
   TranscriptItem,
 } from "@/features/chats/client";
 import {
@@ -10,7 +11,8 @@ import {
 } from "@/features/markdown/attachment-order";
 import type { Attachment } from "@/lib/api/attachments";
 import { createContext } from "react";
-import type { ChatFileTarget, OpenChatFile } from "./chat-file-tabs";
+import type { OpenChatFile } from "./chat-file-tabs";
+import type { TabTarget } from "@/features/tabs/owner-tabs";
 
 /**
  * What a transcript's file names need from their Chat: its folder's name, and how
@@ -22,6 +24,7 @@ export type ChatFiles = {
   chatId?: string;
   folderPath?: string;
   preview?: OpenChatFile;
+  linkedFiles?: (source: string) => ReadonlyMap<string, TabTarget>;
   /** Fails with a `gone` ChatError when the file is no longer there. */
   open?: (path: string) => Promise<void>;
   /** A step's whole output by its tool call, for a row that carries only its end. */
@@ -92,16 +95,58 @@ export const tailLength = (name: string) => {
   return dot > 0 ? Math.min(12, name.length - dot) : 6;
 };
 
-const fileDestinations = new WeakMap<
-  TranscriptItem,
-  ReturnType<typeof markdownFileDestinations>
->();
+type LinkedMessage = ItemOf<"response"> | ItemOf<"reasoning">;
+type LinkedFiles = ReadonlyMap<string, TabTarget>;
+const fileDestinations = new WeakMap<LinkedMessage, LinkedFiles>();
 
-export function conversationFiles(items: readonly TranscriptItem[]) {
+function isLinkedMessage(item: TranscriptItem): item is LinkedMessage {
+  return item.kind === "response" || item.kind === "reasoning";
+}
+
+/** The previewable links in one Markdown message, in their reading order. */
+export function linkedMessageFiles(
+  source: string,
+  items?: readonly TranscriptItem[],
+): LinkedFiles {
+  // A displayed response can join several raw items. Only reuse exact text.
+  const item = items?.find(
+    (item): item is LinkedMessage =>
+      isLinkedMessage(item) && item.text === source,
+  );
+  const cached = item && fileDestinations.get(item);
+  if (cached) return cached;
+  const links = new Map<string, TabTarget>();
+  for (const { url, label, image } of markdownFileDestinations(source)) {
+    if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
+      if (!links.has(url))
+        links.set(url, {
+          kind: "attachment",
+          title: label || "Attachment",
+          target: { uri: url },
+        });
+    } else if (image) {
+      const path = localChatImagePath(url);
+      if (path && !path.split(/[/\\]/).includes("..") && !links.has(path))
+        links.set(path, {
+          kind: "image",
+          path,
+          title: label || path.split(/[/\\]/).at(-1) || path,
+        });
+    }
+  }
+  if (item) fileDestinations.set(item, links);
+  return links;
+}
+
+export function conversationFiles(
+  items: readonly TranscriptItem[],
+  includeMarkdown = true,
+) {
   const files = new Map<string, { file: ChangedFile; reportId: string }>();
   const attachments = new Map<string, ChatAttachment>();
   const images = new Map<string, Attachment>();
-  const links = new Map<string, ChatFileTarget>();
+  const links = new Map<string, TabTarget>();
+  const sources = new Map<string, LinkedFiles>();
   for (const item of items) {
     if (item.kind === "files")
       for (const file of item.files)
@@ -110,33 +155,15 @@ export function conversationFiles(items: readonly TranscriptItem[]) {
       for (const file of item.attachments ?? []) attachments.set(file.id, file);
       for (const image of item.images ?? []) images.set(image.id, image);
     }
-    if ((item.kind === "response" || item.kind === "reasoning") && item.text) {
-      const destinations =
-        fileDestinations.get(item) ?? markdownFileDestinations(item.text);
-      fileDestinations.set(item, destinations);
-      for (const { url, label, image } of destinations) {
-        if (url.startsWith(ATTACHMENT_LINK_PREFIX)) {
-          if (!links.has(url))
-            links.set(url, {
-              kind: "attachment",
-              title: label || "Attachment",
-              target: { uri: url },
-            });
-        } else if (image) {
-          const path = localChatImagePath(url);
-          if (
-            path &&
-            !path.split(/[/\\]/).includes("..") &&
-            /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(path) &&
-            !links.has(path)
-          )
-            links.set(path, {
-              kind: "image",
-              path,
-              title: label || path.split(/[/\\]/).at(-1) || path,
-            });
-        }
-      }
+    if (includeMarkdown && isLinkedMessage(item) && item.text) {
+      const linked =
+        fileDestinations.get(item) ??
+        sources.get(item.text) ??
+        linkedMessageFiles(item.text);
+      fileDestinations.set(item, linked);
+      sources.set(item.text, linked);
+      for (const [key, target] of linked)
+        if (!links.has(key)) links.set(key, target);
     }
   }
   return {
@@ -149,13 +176,21 @@ export function conversationFiles(items: readonly TranscriptItem[]) {
 
 /** Filters markdown file links so inline workspace images already listed in the rail aren't duplicated. */
 export function filterLinkedFiles(
-  links: readonly [string, ChatFileTarget][],
+  links: readonly [string, TabTarget][],
   images: readonly Attachment[],
   workspace: string | undefined,
-): [string, ChatFileTarget][] {
+): [string, TabTarget][] {
   if (!workspace || images.length === 0) return [...links];
   const knownImages = new Set(
     images.map((file) => `${ATTACHMENT_LINK_PREFIX}${workspace}/${file.id}`),
   );
   return links.filter(([key]) => !knownImages.has(key));
+}
+
+/** A long file name is cut in its middle, so it keeps its ending. */
+export function cutName(name: string) {
+  if (name.length <= 25) return name;
+  // A run of dots can be the whole name; the start always keeps its share.
+  const tail = Math.min((name.match(/(\.\w+)+$/)?.[0].length ?? 0) + 5, 16);
+  return `${name.slice(0, 24 - tail)}…${name.slice(-tail)}`;
 }

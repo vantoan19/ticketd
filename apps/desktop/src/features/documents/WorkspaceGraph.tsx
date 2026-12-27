@@ -1,13 +1,18 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PlanRing } from "@/features/plans/PlanProgress";
-import type { PlanCounts } from "@/lib/api/plans";
 import { WORKSPACE_GRAPH_COMMAND } from "./navigation";
 import {
+  edgeKey,
+  hydrateWorkspaceGraph,
+  mergeWorkspaceGraphPage,
   workspacePlanIslands,
   planWorkspaceGraph,
+  type PlanIslandGraph,
 } from "@/features/plans/plan-workspace-graph";
 import { emptyCopy } from "@/lib/empty-copy";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
+  GraphNodeMenuRows,
   GraphPanel,
   GraphPanelActions,
   GraphPanelHead,
@@ -15,7 +20,7 @@ import {
 } from "@/components/ui/graph-kit";
 import { Reference } from "@/components/ui/reference";
 import { SearchInput } from "@/components/ui/search-input";
-import { Filter, Network, SearchX } from "lucide-react";
+import { Network, SearchX } from "@/lib/icons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Viewport } from "@xyflow/react";
 import { ContextGraphCanvas } from "./ContextGraphCanvas";
@@ -25,6 +30,7 @@ import {
   labelledConnections,
   cardParts,
   nodeAriaLabel,
+  nodeCopies,
   edgeLabels,
   flowEdges,
   kindNames,
@@ -46,6 +52,8 @@ import { Count } from "@/components/ui/count";
 import { Picker } from "@/components/ui/picker";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Tooltip } from "@/components/ui/tooltip";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   Popover,
   PopoverTrigger,
@@ -57,24 +65,11 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
-import {
-  client,
-  type WorkspaceGraph,
-  type WorkspaceGraphRequest,
-  type TicketMetadata,
-} from "@/lib/api/client";
+import { client, type WorkspaceGraphRequest } from "@/lib/api/client";
 import "@xyflow/react/dist/style.css";
 import "./context-graph.css";
 
-type Graph = WorkspaceGraph & {
-  structuralPlans?: WorkspaceGraph["nodes"];
-  planMembership?: Record<string, string[]>;
-  planCounts?: Record<string, PlanCounts>;
-  availability?: Record<string, string | null>;
-  partialTotal?: boolean;
-  windowCursor?: string | null;
-  ticketMetadata?: Record<string, TicketMetadata>;
-};
+type Graph = PlanIslandGraph;
 
 // Radix Select items cannot have an empty value.
 const ALL = "__all__";
@@ -97,6 +92,23 @@ function connectionSummary(graph: Graph): string {
   const only = graph.nodes.length === 1 ? graph.nodes[0] : undefined;
   if (only) return `${count(graph.connection_counts?.[only.id] ?? 0)} in total`;
   return `${count(graph.edges.length)} among these items`;
+}
+
+function hydrateWorkspaceOrPlanGraph(
+  planId: string | null,
+  target: PlanIslandGraph,
+  request: WorkspaceGraphRequest,
+  limit: number,
+): Promise<PlanIslandGraph> {
+  return planId
+    ? planWorkspaceGraph(planId, {
+        ...request,
+        cursor: target.windowCursor ?? null,
+        adjacency_limit: limit,
+        visible_ids: target.nodes.map((node) => node.id),
+        hydrate_only: true,
+      })
+    : hydrateWorkspaceGraph(target, request, limit);
 }
 
 export function WorkspaceGraph({
@@ -149,6 +161,10 @@ export function WorkspaceGraph({
   const [attempt, setAttempt] = useState(0);
   // Bumped by Retry after a layout failure: a new canvas lays the graph out again.
   const [layoutRun, setLayoutRun] = useState(0);
+  const waitingGraph = useWaitingDelay(
+    !graph && !error,
+    `${planId ?? "all"}:${attempt}`,
+  );
   const reload = () => {
     setError(null);
     setAttempt((value) => value + 1);
@@ -226,16 +242,12 @@ export function WorkspaceGraph({
       if (!previous) return;
       const version = graphVersion.current;
       try {
-        const refreshRequest = {
-          ...request,
-          cursor: previous.windowCursor ?? null,
-          adjacency_limit: adjacencyLimit,
-          visible_ids: previous.nodes.map((node) => node.id),
-          hydrate_only: true,
-        };
-        const value = await (planId
-          ? planWorkspaceGraph(planId, refreshRequest)
-          : workspacePlanIslands(refreshRequest));
+        const value = await hydrateWorkspaceOrPlanGraph(
+          planId,
+          previous,
+          request,
+          adjacencyLimit,
+        );
         if (!current || currentRequest.current !== request) return;
         if (graphVersion.current !== version) {
           // Pages were loaded meanwhile; refresh those instead of replacing them.
@@ -255,7 +267,7 @@ export function WorkspaceGraph({
         ) {
           const page = await workspacePlanIslands({
             ...request,
-            cursor: previous.windowCursor ?? null,
+            cursor: null,
             adjacency_limit: adjacencyLimit,
             visible_ids: previous.nodes.map((node) => node.id),
             hydrate_only: false,
@@ -265,7 +277,7 @@ export function WorkspaceGraph({
             if (attempts > 0) await hydrate(attempts - 1);
             return;
           }
-          setGraph(page);
+          setGraph(mergeWorkspaceGraphPage(value, page));
           return;
         }
         setGraph({
@@ -462,33 +474,64 @@ export function WorkspaceGraph({
     setPagesLoaded(1);
   }
   const more = async () => {
-    if (!graph?.next_cursor || loadingPage) return;
+    const start = currentGraph.current;
+    if (!start?.next_cursor || loadingPage) return;
     setLoadingPage(true);
-    const advance = pagesLoaded >= 4 || graph.nodes.length >= 100;
+    let accumulated = start;
     try {
-      const page = await (planId
-        ? planWorkspaceGraph(planId, {
-            ...request,
-            cursor: graph.next_cursor,
-            adjacency_limit: adjacencyLimit,
-            visible_ids: [],
-          })
-        : workspacePlanIslands({
-            ...request,
-            cursor: graph.next_cursor,
-            adjacency_limit: adjacencyLimit,
-            visible_ids: advance ? [] : graph.nodes.map((node) => node.id),
-          }));
-      if (currentRequest.current !== request) return;
-      if (advance) {
-        cursors.current = [graph.next_cursor];
-        setPagesLoaded(1);
-      } else {
-        cursors.current.push(graph.next_cursor);
-        setPagesLoaded((count) => count + 1);
+      if (planId) {
+        const advance = pagesLoaded >= 4 || start.nodes.length >= 100;
+        const page = await planWorkspaceGraph(planId, {
+          ...request,
+          cursor: start.next_cursor,
+          adjacency_limit: adjacencyLimit,
+          visible_ids: [],
+        });
+        if (currentRequest.current !== request) return;
+        if (advance) {
+          cursors.current = [start.next_cursor];
+          setPagesLoaded(1);
+        } else {
+          cursors.current.push(start.next_cursor);
+          setPagesLoaded((count) => count + 1);
+        }
+        setError(null);
+        setGraph(page);
+        return;
       }
-      setGraph(page);
+      const seenNodes = new Set(start.nodes.map((node) => node.id));
+      const seenEdges = new Set(start.edges.map((edge) => edgeKey(edge)));
+      const visitedCursors = new Set<string>();
+      let nextCursor: string | null = start.next_cursor;
+      let added = false;
+      while (nextCursor !== null && !added) {
+        if (visitedCursors.has(nextCursor)) break;
+        visitedCursors.add(nextCursor);
+        const page = await workspacePlanIslands({
+          ...request,
+          cursor: nextCursor,
+          adjacency_limit: adjacencyLimit,
+          visible_ids:
+            accumulated.nodes.length <= 50
+              ? accumulated.nodes.map((node) => node.id)
+              : [],
+        });
+        if (currentRequest.current !== request) return;
+        added =
+          page.nodes.some((node) => !seenNodes.has(node.id)) ||
+          page.edges.some((edge) => !seenEdges.has(edgeKey(edge)));
+        accumulated = mergeWorkspaceGraphPage(accumulated, page);
+        nextCursor = page.next_cursor;
+      }
+      cursors.current.push(start.next_cursor);
+      setPagesLoaded((count) => count + 1);
+      setError(null);
+      setGraph(accumulated);
     } catch (reason: unknown) {
+      if (currentRequest.current !== request) return;
+      if (!planId && accumulated.next_cursor !== start.next_cursor) {
+        setGraph(accumulated);
+      }
       setError({
         failure: describeFailure(reason, "show more of the graph"),
         retry: () => void more(),
@@ -498,25 +541,23 @@ export function WorkspaceGraph({
     }
   };
   const expandConnections = async () => {
-    if (loadingPage || !graph) return;
+    const start = currentGraph.current;
+    if (loadingPage || !start) return;
     const limit = Math.min(adjacencyLimit * 2, 12);
     setLoadingPage(true);
     try {
-      const expansion = {
-        ...request,
-        cursor: graph.windowCursor ?? null,
-        adjacency_limit: limit,
-        visible_ids: graph.nodes.map((node) => node.id),
-        hydrate_only: true,
-      };
-      const page = await (planId
-        ? planWorkspaceGraph(planId, expansion)
-        : workspacePlanIslands(expansion));
+      const page = await hydrateWorkspaceOrPlanGraph(
+        planId,
+        start,
+        request,
+        limit,
+      );
       if (currentRequest.current !== request) return;
+      setError(null);
       setGraph({
         ...page,
-        next_cursor: graph.next_cursor,
-        omitted: page.omitted || graph.next_cursor !== null,
+        next_cursor: start.next_cursor,
+        omitted: page.omitted || start.next_cursor !== null,
       });
       setAdjacencyLimit(limit);
     } catch (reason: unknown) {
@@ -533,6 +574,13 @@ export function WorkspaceGraph({
     connectionsOf(id) > 0 ||
     !!graph?.edges.some((edge) => edge.source === id || edge.target === id);
   const empty = !!graph && graph.nodes.length === 0 && !graph.next_cursor;
+  const shownWhole =
+    !!graph &&
+    !graph.partialTotal &&
+    !relationship &&
+    !graph.next_cursor &&
+    graph.omitted_groups.length === 0 &&
+    graph.nodes.length === graph.total;
   const statusText = graph && (
     <>
       {graph.partialTotal
@@ -855,11 +903,16 @@ export function WorkspaceGraph({
                   <Button
                     variant="ghost"
                     size="sm"
+                    data-graph-filter=""
                     aria-keyshortcuts={ariaKeyShortcuts(
                       "workspace-graph-filter",
                     )}
                   >
-                    <Filter aria-hidden="true" />
+                    <DesktopIcon
+                      name="Filter"
+                      size={14}
+                      data-icon="inline-start"
+                    />
                     Filter
                   </Button>
                 </PopoverTrigger>
@@ -934,23 +987,49 @@ export function WorkspaceGraph({
               }}
               notice={
                 !graph && !error ? (
-                  <p role="status" className="ui-graph-panel-caption">
-                    Loading workspace graph…
-                  </p>
+                  <WaitingGate when={waitingGraph}>
+                    <p role="status" className="ui-graph-panel-caption">
+                      Loading workspace graph…
+                    </p>
+                  </WaitingGate>
                 ) : (
                   emptyState
                 )
               }
-              footnote={!empty && statusText}
+              // The header already counts a graph that is shown whole.
+              footnote={!empty && !shownWhole && statusText}
+              nodeMenu={(id) => {
+                const node = mapNodes.find((each) => each.id === id);
+                if (!node) return null;
+                return (
+                  <GraphNodeMenuRows
+                    open={{ onSelect: () => onOpen(node) }}
+                    onCenter={() => {
+                      setMapChoice(true);
+                      setCenterOn(id);
+                      setFocusId(id);
+                    }}
+                    {...nodeCopies(node)}
+                  />
+                );
+              }}
             />
           )
         ) : (
           <div className="cgraph-scroll">
-            {graph && <p className="cgraph-caption">{statusText}</p>}
+            {graph && !shownWhole && (
+              <p className="cgraph-caption">{statusText}</p>
+            )}
             <h2 className="sr-only">Items</h2>
             <ul className="cgraph-rows">
               {graph?.nodes.map((node) => (
-                <li key={node.id}>
+                <li
+                  key={node.id}
+                  data-kind={node.kind}
+                  data-plan-member={
+                    planMembership?.[node.id]?.length ? "" : undefined
+                  }
+                >
                   <GraphItemRow
                     node={node}
                     current={selected === node.id}

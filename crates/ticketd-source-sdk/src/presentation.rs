@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ConnectorDescriptor, Surface};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The schema and presentation for a source registered with the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceDescription {
@@ -14,6 +15,7 @@ pub struct SourceDescription {
     pub presentation: SourcePresentation,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SourcePresentation {
@@ -29,6 +31,7 @@ pub struct SourcePresentation {
     pub hosts: Vec<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The last occurrence of the separator ends the place. The separator is
 /// included in the displayed number when it is part of the issue's name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -90,6 +93,7 @@ impl IssueName {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SignInGuidance {
@@ -108,6 +112,7 @@ impl SignInGuidance {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct FieldPresentation {
@@ -115,6 +120,7 @@ pub struct FieldPresentation {
     pub additional_placeholder: Option<String>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TargetPresentation {
     pub field: String,
@@ -124,6 +130,7 @@ pub struct TargetPresentation {
     pub add: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A connector's public website destination for a saved connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConnectionLink {
@@ -131,6 +138,7 @@ pub struct ConnectionLink {
     pub url: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How to recognize an evidence link with the path /owner/project/segment/number.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PullRequestLink {

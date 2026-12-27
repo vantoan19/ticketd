@@ -3,10 +3,12 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { attachQuietScroll } from "@/features/tickets/detail-scroll";
+import { useSteady } from "@/lib/steady";
 
 /** Within this many pixels of the end counts as being at the bottom. */
 const BOTTOM = 8;
@@ -320,7 +322,7 @@ export function useTranscriptScroll(
   };
 
   /** Search and the Turn Outline can move the reader away from the live edge. */
-  const jump = (element: HTMLElement, rect?: DOMRect) => {
+  const jump = useSteady((element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
     if (!box?.contains(element)) return;
     awaitingHistoryLayout.current = false;
@@ -332,14 +334,14 @@ export function useTranscriptScroll(
     setFollows(atLiveEdge);
     remember(chatId, atLiveEdge, box);
     read(box);
-  };
+  });
 
   /**
    * The reader opened or closed `element`: while they read further up it stays
    * where it is, so what they clicked does not move away from them. At the
    * bottom the transcript keeps following; only scrolling up stops that.
    */
-  const keep = (element: Element) => {
+  const keep = useSteady((element: Element) => {
     const box = root.current;
     if (!box || follows.current) return;
     const offset =
@@ -349,14 +351,19 @@ export function useTranscriptScroll(
       offset,
       key: element.getAttribute("data-anchor") ?? "",
     };
-  };
+  });
+  // Every row reads this: one value for good, so a change to the Chat redraws only its own rows.
+  const reading = useMemo<Reading>(
+    () => ({ follows: () => follows.current, keep, jump }),
+    [keep, jump],
+  );
 
   return {
     root,
     content: setColumn,
     marker,
     following,
-    reading: { follows: () => follows.current, keep, jump },
+    reading,
     follow,
     onScroll,
   };

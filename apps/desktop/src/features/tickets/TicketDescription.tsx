@@ -8,9 +8,11 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, X } from "lucide-react";
+import { X } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SectionHeader } from "@/components/ui/section-header";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { describeTicketMarkdown } from "./description-folds";
@@ -77,9 +79,9 @@ function Fold({
         onClick={onToggle}
       >
         {open ? (
-          <ChevronDown aria-hidden="true" />
+          <DesktopIcon name="ChevronDown" size="inherit" />
         ) : (
-          <ChevronRight aria-hidden="true" />
+          <DesktopIcon name="ChevronRight" size="inherit" />
         )}
         <span>{label}</span>
       </Button>
@@ -137,7 +139,7 @@ function TicketDescriptionReading({
   ...markdown
 }: Props) {
   const { source, mention } = markdown;
-  const { acceptance, folds } = useMemo(
+  const { acceptance, folds, hasHeading } = useMemo(
     () => describeTicketMarkdown(source, peek),
     [source, peek],
   );
@@ -191,6 +193,11 @@ function TicketDescriptionReading({
         event.target.closest("[role=dialog], [role=menu]")
       )
         return;
+      // A Tabs panel beside this ticket has its own Find.
+      const panel =
+        event.target instanceof Element &&
+        event.target.closest("[data-tabs-panel]");
+      if (panel && !panel.contains(node)) return;
       event.preventDefault();
       if (input.current) {
         input.current.select();
@@ -414,7 +421,7 @@ function TicketDescriptionReading({
             disabled={!search.matches.length}
             onClick={() => find(search.query, -1)}
           >
-            <ChevronUp aria-hidden="true" />
+            <DesktopIcon name="ChevronUp" size="inherit" />
           </Button>
           <Button
             type="button"
@@ -424,7 +431,7 @@ function TicketDescriptionReading({
             disabled={!search.matches.length}
             onClick={() => find(search.query, 1)}
           >
-            <ChevronDown aria-hidden="true" />
+            <DesktopIcon name="ChevronDown" size="inherit" />
           </Button>
           <Button
             type="button"
@@ -437,9 +444,20 @@ function TicketDescriptionReading({
           </Button>
         </div>
       )}
-      {editAction && (
-        <div className="ticket-description-edit">{editAction}</div>
-      )}
+      {editAction &&
+        (hasHeading ? (
+          <div className="ticket-description-edit">
+            <h2 className="ticket-description-label">Description</h2>
+            {editAction}
+          </div>
+        ) : (
+          <SectionHeader
+            title="Description"
+            level={2}
+            variant="compact"
+            actions={editAction}
+          />
+        ))}
       <MarkdownDocument
         {...markdown}
         ranges={ranges}
@@ -458,9 +476,9 @@ function TicketDescriptionReading({
                       onClick={() => setShowCompletedCriteria((open) => !open)}
                     >
                       {showCompletedCriteria ? (
-                        <ChevronUp aria-hidden="true" />
+                        <DesktopIcon name="ChevronUp" size="inherit" />
                       ) : (
-                        <ChevronDown aria-hidden="true" />
+                        <DesktopIcon name="ChevronDown" size="inherit" />
                       )}
                       <span>
                         {showCompletedCriteria ? "Hide" : "Show"}{" "}

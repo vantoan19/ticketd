@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -83,7 +83,7 @@ export function SourceUnavailableNotice({
                 disabled={retrying}
                 onClick={() => void retry(true)}
               >
-                <RefreshCw aria-hidden="true" />
+                <DesktopIcon name="RefreshCw" size={14} />
                 Retry now
               </Button>
             )}

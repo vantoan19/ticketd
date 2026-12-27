@@ -1,5 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
-import { CheckIcon, PlusIcon } from "lucide-react";
+import { Fragment, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Command,
   CommandEmpty,
@@ -9,7 +8,9 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Reference } from "@/components/ui/reference";
+import "./picker-density.css";
 
 /** One row of a ChoiceList. */
 export type Choice = {
@@ -28,6 +29,8 @@ export type Choice = {
   group?: string;
   /** Use when distinct groups can have the same heading. */
   groupId?: string;
+  /** How many rows the heading says it holds. */
+  groupCount?: number;
   /** Why a disabled row is unavailable; a 12/16 line under the label. */
   reason?: string;
 };
@@ -36,6 +39,7 @@ export type Choice = {
 export type ChoiceGroup = {
   id?: string;
   heading?: string;
+  count?: number;
   choices: Choice[];
   separator?: boolean;
 };
@@ -54,6 +58,7 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
       groups.push({
         ...(choice.group && { heading: choice.group, separator: true }),
         ...(choice.groupId && { id: choice.groupId }),
+        ...(choice.groupCount !== undefined && { count: choice.groupCount }),
         choices: [choice],
       });
     }
@@ -63,8 +68,8 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
 
 /**
  * The one choice-list anatomy (DESIGN.md section 11, P3) for every searchable
- * list in a popover or a dialog: an optional 36px search row, 32px rows (36px
- * with `size="tall"` for ticket and record pickers) of [icon] [reference]
+ * list in a popover or a dialog: an optional inset search row and 28px choices
+ * (36px with `size="tall"` for ticket and record pickers) of [icon] [reference]
  * label · meta · trailing 14px check, a quiet "No matches" row, and an optional
  * "Create “x”" last row.
  *
@@ -74,6 +79,9 @@ function groupChoices(choices: Choice[]): ChoiceGroup[] {
  * - `clear`: the clearing choice ("No project"), drawn last after a separator.
  * - `onQueryChange`: the caller searches (an async picker) and passes the
  *   results in `groups`; without it the list filters its own rows by label.
+ * - `unmatched`: a sentence for a search that found nothing while `clear` stays
+ *   offered. Nothing is highlighted then, so Return does nothing until the
+ *   person moves to the row.
  * - `rows`: a fixed list height in rows, so results never resize the overlay;
  *   otherwise the list grows up to 320px and then scrolls.
  *
@@ -96,7 +104,9 @@ export function ChoiceList({
   rows,
   autoFocus = true,
   wrapLabels = false,
+  unmatched,
 }: {
+  unmatched?: ReactNode;
   /** Names the list for assistive technology ("Project choices"). */
   label: string;
   groups: ChoiceGroup[] | Choice[];
@@ -133,6 +143,8 @@ export function ChoiceList({
       : (selected?.includes(value) ?? false);
   const marks = selected !== undefined;
   const multi = selected !== undefined && typeof selected !== "string";
+  // Whether the person has moved onto a row since the last search.
+  const [armed, setArmed] = useState(false);
   const typed = query.trim();
   const needle = typed.toLowerCase();
   const localQuery = onQueryChange ? "" : needle;
@@ -166,14 +178,12 @@ export function ChoiceList({
         </span>
       )}
       {marks && (
-        <CheckIcon
-          aria-hidden="true"
-          className={
-            chosen(choice.value)
-              ? "size-3.5 text-foreground"
-              : "invisible size-3.5"
-          }
-        />
+        <span
+          data-slot="choice-check"
+          className={chosen(choice.value) ? undefined : "invisible"}
+        >
+          <DesktopIcon name="Check" size={14} />
+        </span>
       )}
     </CommandItem>
   );
@@ -186,10 +196,24 @@ export function ChoiceList({
     .map((set) => ({ ...set, choices: set.choices.filter(matches) }))
     .filter((set) => set.choices.length > 0);
   const current = typeof selected === "string" ? selected : undefined;
+  const nothing = Boolean(unmatched) && visibleSets.length === 0;
+  const holdReturn = (event: KeyboardEvent) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") setArmed(true);
+    else if (event.key === "Enter" && !armed) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
   return (
     <Command
       label={label}
+      data-choice-size={size}
       shouldFilter={false}
+      {...(nothing && {
+        "data-unarmed": armed ? undefined : "",
+        onKeyDownCapture: holdReturn,
+        onPointerMove: () => setArmed(true),
+      })}
       {...(current !== undefined && {
         defaultValue: current || clear?.label || "",
       })}
@@ -202,6 +226,7 @@ export function ChoiceList({
           value={query}
           onValueChange={(next) => {
             setOwnQuery(next);
+            setArmed(false);
             onQueryChange?.(next);
           }}
         />
@@ -210,7 +235,7 @@ export function ChoiceList({
         aria-multiselectable={multi || undefined}
         {...(rows && {
           style: {
-            height: `calc(${rows} * var(--choice-row-height, ${size === "tall" ? 36 : 32}px) + 8px)`,
+            height: `calc(${rows} * var(--choice-row-height, ${size === "tall" ? "var(--choice-tall-height)" : "var(--control-height)"}) + 8px)`,
           },
         })}
       >
@@ -219,7 +244,12 @@ export function ChoiceList({
             {notice}
           </div>
         )}
-        {empty !== null && (
+        {nothing && (
+          <p className="pick-none" role="status">
+            {unmatched}
+          </p>
+        )}
+        {empty !== null && !nothing && (
           <CommandEmpty>
             {typeof empty === "function" ? empty(typed) : empty}
           </CommandEmpty>
@@ -230,7 +260,17 @@ export function ChoiceList({
               <CommandSeparator alwaysRender />
             )}
             <CommandGroup
-              {...(set.heading && { heading: set.heading })}
+              {...(set.heading && {
+                heading:
+                  set.count === undefined ? (
+                    set.heading
+                  ) : (
+                    <>
+                      {set.heading}{" "}
+                      <span className="pick-count">{set.count}</span>
+                    </>
+                  ),
+              })}
               {...(set.id && { value: set.id })}
             >
               {set.choices.map(row)}
@@ -245,7 +285,7 @@ export function ChoiceList({
               size={size}
               onSelect={() => create(typed)}
             >
-              <PlusIcon aria-hidden="true" />
+              <DesktopIcon name="Plus" size={14} />
               <span className="min-w-0 flex-1 truncate">Create “{typed}”</span>
             </CommandItem>
           </CommandGroup>

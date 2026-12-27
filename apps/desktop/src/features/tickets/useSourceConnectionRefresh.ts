@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSteady } from "@/lib/steady";
+import { keepUnchanged } from "@/lib/workspace-reads";
 import {
   onSourceRefreshActivity,
   sourcesClient,
@@ -28,6 +30,9 @@ const initial: SourceRefreshActivity = {
   connections: {},
 };
 
+const lastAttempt = (health: readonly SourceStatus[], id: string) =>
+  health.find((row) => row.connection_id === id)?.last_attempt_at ?? null;
+
 /** Shared between Settings and the popup, so navigating never loses Cancel. */
 export function useSourceConnectionRefresh(
   health: readonly SourceStatus[],
@@ -48,7 +53,7 @@ export function useSourceConnectionRefresh(
     const apply = (next: SourceRefreshActivity) => {
       if (!current || next.generation <= generation) return;
       generation = next.generation;
-      setActivity(next);
+      setActivity((last) => keepUnchanged(last, next));
       if (next.finished > finished) {
         finished = next.finished;
         readHealth();
@@ -71,10 +76,15 @@ export function useSourceConnectionRefresh(
     };
   }, [observe, readHealth]);
 
-  const attemptFor = (id: string) =>
-    health.find((row) => row.connection_id === id)?.last_attempt_at ?? null;
-  const outcomes = new Map(
-    [...latest].filter(([id, result]) => result.attempt === attemptFor(id)),
+  const attemptFor = (id: string) => lastAttempt(health, id);
+  const outcomes = useMemo(
+    () =>
+      new Map(
+        [...latest].filter(
+          ([id, result]) => result.attempt === lastAttempt(health, id),
+        ),
+      ),
+    [latest, health],
   );
 
   function update(id: string, request: Request | null) {
@@ -83,7 +93,7 @@ export function useSourceConnectionRefresh(
     setActive(new Map(requests.current));
   }
 
-  async function start(id: string, retry: boolean) {
+  const start = useSteady(async (id: string, retry: boolean) => {
     if (requests.current.has(id) || Object.hasOwn(activity.connections, id))
       return;
     const refreshId = crypto.randomUUID();
@@ -123,9 +133,9 @@ export function useSourceConnectionRefresh(
       update(id, null);
       readHealth();
     }
-  }
+  });
 
-  async function cancel(id: string) {
+  const cancel = useSteady(async (id: string) => {
     const request = requests.current.get(id);
     if (!request?.ready || request.stopping) return;
     update(id, { ...request, stopping: true });
@@ -139,7 +149,11 @@ export function useSourceConnectionRefresh(
     }
     const latest = requests.current.get(id);
     if (latest?.id === request.id) update(id, { ...latest, stopping: false });
-  }
+  });
 
-  return { active, running: activity.connections, outcomes, start, cancel };
+  const running = activity.connections;
+  return useMemo(
+    () => ({ active, running, outcomes, start, cancel }),
+    [active, running, outcomes, start, cancel],
+  );
 }

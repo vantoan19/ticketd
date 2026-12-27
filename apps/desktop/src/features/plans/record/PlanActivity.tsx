@@ -12,10 +12,11 @@ import {
   FileText,
   History,
   Link2,
+  MessageCircle,
   MessageSquare,
   Plus,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -63,10 +64,14 @@ import {
 import type { PlanFeedEntry, PlanUpdate } from "@/lib/api/plan-records";
 import { plansClient } from "@/lib/api/plans";
 import { formatDateTime } from "@/lib/format";
+import { recordActorName } from "@/features/tickets/record-origin";
+import { useInRecordTab } from "@/features/tabs/record-tab-context";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useContext } from "react";
 import { eventActor, eventSentence } from "./plan-event-sentence";
-import { usePlanFeed, useSlow } from "./use-plan-record";
+import { usePlanFeed } from "./use-plan-record";
 import "@/features/tickets/activity.css";
 
 type Draft = { brief: string; details: string | null; support: string };
@@ -194,7 +199,6 @@ export function PlanActivity({
   }, [support, supportAttempt]);
 
   function refresh() {
-    feed.reload();
     onChanged();
   }
   async function post(event: FormEvent<HTMLFormElement>) {
@@ -305,10 +309,17 @@ export function PlanActivity({
   const entries = (feed.entries ?? [])
     .slice()
     .sort((a, b) => stamp(b).localeCompare(stamp(a)));
-  const slow = useSlow(feed.loading);
+  const slow = useWaitingDelay(
+    feed.loading && entries.length === 0,
+    `${planId}:${view}`,
+  );
+  // A Tab reads as the design does: "Write an update…", "Codex · 12m".
+  const inTab = useInRecordTab();
   const prompt = archived
     ? "Write a follow-up Plan update…"
-    : "Write a Plan update…";
+    : inTab
+      ? "Write an update…"
+      : "Write a Plan update…";
   const hasText = hasVisibleText(draft);
   const updateActions = {
     disabled: pending,
@@ -412,16 +423,20 @@ export function PlanActivity({
       );
     }
     const { update } = entry;
-    const author = update.editing_agent ?? "You";
+    const author = inTab
+      ? (recordActorName(update.editing_agent) ?? "You")
+      : (update.editing_agent ?? "You");
     const harness = editingHarness(update.editing_agent);
     const edited = update.updated_at !== update.reported_at;
     return (
       <Fragment key={`update-${update.id}`}>
         {divider}
         <CommentRow
-          icon={update.editing_agent ? Bot : MessageSquare}
+          icon={
+            inTab ? MessageCircle : update.editing_agent ? Bot : MessageSquare
+          }
           mark={
-            harness ? (
+            harness && !inTab ? (
               <HarnessMark harness={harness} name={author} decorative />
             ) : undefined
           }
@@ -432,7 +447,10 @@ export function PlanActivity({
             <span className="activity-author">
               <strong>{author}</strong>
               <span aria-hidden="true">·</span>
-              <Time value={update.reported_at} format="ago" />
+              <Time
+                value={update.reported_at}
+                format={inTab ? "compact" : "ago"}
+              />
               {fresh && <NewUpdateDot />}
               {edited && (
                 <>
@@ -710,11 +728,9 @@ export function PlanActivity({
         </form>
       </Card>
       {feed.loading && entries.length === 0 ? (
-        slow ? (
-          <div role="status" aria-label="Loading activity">
-            <Skeleton className="h-12" />
-          </div>
-        ) : null
+        <WaitingGate when={slow} label="Loading activity">
+          <Skeleton className="h-12" />
+        </WaitingGate>
       ) : entries.length === 0 && !feed.failure ? (
         <EmptyState
           size="inline"
@@ -726,7 +742,13 @@ export function PlanActivity({
           <Timeline aria-label="Plan activity timeline">{rows}</Timeline>
         )
       )}
-      {feed.more && <Pager noun="activity" onMore={feed.showMore} />}
+      {feed.more && (
+        <Pager
+          noun="activity"
+          loading={feed.loadingMore}
+          onMore={feed.showMore}
+        />
+      )}
     </section>
   );
 }

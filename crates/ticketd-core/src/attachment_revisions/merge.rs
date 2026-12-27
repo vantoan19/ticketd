@@ -1,3 +1,15 @@
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported_with_omissions(
+    "attachment_merges",
+    "source_id, target_id, revision_id, previous_revision, frozen_revision, uploaded_at, tags, created_at, undone_at",
+    &[(
+        "request_id",
+        "an operation receipt used to make merge retries idempotent",
+    )],
+    Moves,
+).legacy_export_order(6)]);
+
 use std::fs;
 
 use super::{
@@ -10,6 +22,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergedAttachmentSource {
     pub id: String,
@@ -90,20 +103,19 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Merge> {
 
 pub(crate) fn active(tx: &Connection, id: &str) -> Result<Option<Merge>, Error> {
     Ok(tx
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM active_attachment_merges WHERE source_id=?1"),
-            [id],
-            read,
-        )
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM active_attachment_merges WHERE source_id=?1"
+        ))?
+        .query_row([id], read)
         .optional()?)
 }
 
 pub(crate) fn is_frozen(tx: &Connection, source: &str, revision: &str) -> Result<bool, Error> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachment_merges WHERE source_id=?1 AND frozen_revision=?2)",
-        params![source, revision],
-        |row| row.get(0),
-    )?)
+    Ok(tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM attachment_merges WHERE source_id=?1 AND frozen_revision=?2)",
+        )?
+        .query_row(params![source, revision], |row| row.get(0))?)
 }
 
 pub(crate) fn all(tx: &Connection) -> Result<Vec<Merge>, Error> {

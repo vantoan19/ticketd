@@ -1,6 +1,21 @@
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     stamp_commit();
-    tauri_build::build()
+    let attributes = tauri_build::Attributes::new();
+    let attributes = if std::env::var("TARGET")
+        .is_ok_and(|target| target.ends_with("-windows-msvc"))
+    {
+        // Tauri's resource manifest is linked only into binaries. Let MSVC embed
+        // the same dependency for both the desktop and the library test executable.
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTUAC:NO");
+        println!(
+            "cargo:rustc-link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        );
+        attributes.windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest())
+    } else {
+        attributes
+    };
+    Ok(tauri_build::try_build(attributes)?)
 }
 
 /// Puts the short commit hash in `TICKETD_COMMIT`, for the diagnostics summary. A build

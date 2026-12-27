@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Profiler, useEffect } from "react";
 import {
   act,
@@ -13,6 +15,7 @@ import type { Ticket } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { useReads } from "@/lib/workspace-reads/reads-context";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { applyTokens, reducedTokens, rootTokens } from "@/test/motion-tokens";
 import { OpenTicket, useKnownTicket, useOpenTicket, useTicket } from ".";
 import { TestOpenTicket } from "./testing";
 
@@ -59,9 +62,12 @@ function Page() {
 beforeEach(() => {
   bridge.invoke.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
-describe("the page that loads after its skeleton", () => {
+describe("the page that opens after its first read", () => {
   function Fresh() {
     const { record, fresh } = useOpenTicket();
     return <h3 data-fresh={fresh || undefined}>{record.title}</h3>;
@@ -74,13 +80,16 @@ describe("the page that loads after its skeleton", () => {
     </TestReads>
   );
 
-  it("is fresh once the skeleton gives way, so the document can fade up", async () => {
+  it("is fresh once the wait ends, so the document can fade up", async () => {
+    vi.useFakeTimers();
     const first = deferred<Ticket>();
     bridge.invoke.mockReturnValue(first.promise);
     render(gate({}));
+    expect(screen.queryByRole("status", { name: "Loading ticket" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(300));
     expect(screen.getByRole("status", { name: "Loading ticket" })).toBeTruthy();
     await act(async () => first.resolve(ticket("Fresh")));
-    const heading = await screen.findByRole("heading", { name: "Fresh" });
+    const heading = screen.getByRole("heading", { name: "Fresh" });
     expect(heading.hasAttribute("data-fresh")).toBe(true);
   });
 
@@ -107,22 +116,60 @@ describe("the page that loads after its skeleton", () => {
 });
 
 describe("the gate", () => {
-  it("shows the page skeleton until the first read answers, then the page", async () => {
-    const first = deferred<Ticket>();
-    bridge.invoke.mockReturnValue(first.promise);
-    render(
-      <TestReads>
-        <OpenTicket reference="T-1">
-          <Page />
-        </OpenTicket>
-      </TestReads>,
-    );
-    expect(screen.getByRole("status", { name: "Loading ticket" })).toBeTruthy();
-    expect(screen.queryByRole("heading")).toBeNull();
+  it("shows one loading status after 300 ms until the first read answers, including under reduced motion", async () => {
+    vi.useFakeTimers();
+    const restore = applyTokens({ ...rootTokens, ...reducedTokens });
+    try {
+      const first = deferred<Ticket>();
+      bridge.invoke.mockReturnValue(first.promise);
+      const { container } = render(
+        <TestReads>
+          <OpenTicket reference="T-1">
+            <Page />
+          </OpenTicket>
+        </TestReads>,
+      );
+      act(() => void vi.advanceTimersByTime(299));
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByText("Loading ticket…")).toBeNull();
+      expect(container.querySelector(".paper-wait")).toBeNull();
+      expect(screen.queryByRole("heading")).toBeNull();
 
-    await act(async () => first.resolve(ticket("Fresh")));
-    expect(await screen.findByRole("heading", { name: "Fresh" })).toBeTruthy();
-    expect(screen.queryByRole("status", { name: "Loading ticket" })).toBeNull();
+      act(() => void vi.advanceTimersByTime(1));
+      const status = screen.getByRole("status", { name: "Loading ticket" });
+      const label = screen.getByText("Loading ticket…");
+      expect(status.contains(label)).toBe(true);
+      expect(label.closest("[hidden], .sr-only")).toBeNull();
+      expect(
+        status.querySelector(".paper-wait")?.getAttribute("aria-hidden"),
+      ).toBe("true");
+      expect(screen.queryByRole("heading")).toBeNull();
+      expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
+      expect([
+        ...container.querySelectorAll(
+          '[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])',
+        ),
+      ]).toEqual([status]);
+
+      await act(async () => first.resolve(ticket("Fresh")));
+      expect(screen.getByRole("heading", { name: "Fresh" })).toBeTruthy();
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByText("Loading ticket…")).toBeNull();
+      expect(container.querySelector(".paper-wait")).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps the paper still under reduced motion", () => {
+    // jsdom cannot evaluate the reduced-motion media query.
+    const css = readFileSync(
+      join(__dirname, "../../../components/ui/paper-wait.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.paper-wait\s*\{\s*animation:\s*none;/,
+    );
   });
 
   it("shows a seed at once as opening, then the fresh record", async () => {

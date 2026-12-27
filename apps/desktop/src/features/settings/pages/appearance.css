@@ -1,60 +1,221 @@
 @import "../../../components/ui/surface-roles/settings-pages-appearance.css";
 
 /* Theme miniatures use the same scoped tokens as the full application. */
-.mini {
-  display: flex;
-  height: 96px;
+.mgmt-theme-preview {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1.92;
   overflow: hidden;
 }
-.mini-screen {
+.mgmt-theme-art {
+  position: relative;
+  width: 84%;
+  max-width: 178px;
+  aspect-ratio: 1.95;
+}
+.mgmt-mini-window {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* System splits light and dark diagonally across one miniature Board. */
+.mgmt-theme-art[data-system] .mgmt-mini-window:nth-child(2) {
+  clip-path: polygon(62% 0, 100% 0, 100% 100%, 40% 100%);
+}
+.mgmt-mini-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 16%;
+  padding-inline: 5px;
+}
+.mgmt-mini-toolbar i {
+  width: 3px;
+  height: 3px;
+}
+.mgmt-mini-toolbar b {
+  display: block;
+  width: 21%;
+  height: 2px;
+  margin-inline-start: 6px;
+}
+.mgmt-mini-content {
   display: flex;
   flex: 1;
-  min-width: 0;
-  gap: 5px;
-  padding: 8px;
+  min-height: 0;
 }
-.mini-side {
+.mgmt-mini-sidebar {
   display: flex;
-  flex: 0 0 22px;
   flex-direction: column;
   gap: 4px;
-  padding-top: 4px;
+  width: 23%;
+  padding: 5px 4px 1px;
 }
-.mini-side i,
-.mini-pane b {
+.mgmt-mini-sidebar :is(i, b),
+.mgmt-mini-lane b,
+.mgmt-mini-card i,
+:is(.mgmt-mini-ticket-body, .mgmt-mini-ticket-list) :is(b, i) {
   display: block;
-  height: 4px;
+  width: 100%;
+  max-width: 70%;
+  height: 2px;
+  min-height: 1px;
 }
-.mini-pane {
-  display: flex;
+.mgmt-mini-sidebar b,
+.mgmt-mini-lane b,
+:is(.mgmt-mini-ticket-body, .mgmt-mini-ticket-list) b {
+  max-width: 91%;
+  height: 3px;
+}
+.mgmt-mini-board {
+  display: grid;
   flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
   min-width: 0;
-  flex-direction: column;
-  gap: 5px;
-  padding: 8px;
+  padding: 4px;
 }
-.mini-pane b[data-head] {
-  width: 60%;
+.mgmt-mini-lane {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px;
 }
-.mini-pane b:last-child {
-  width: 80%;
+.mgmt-mini-lane b {
+  width: 54%;
 }
-.mini[data-system] .mini-screen:first-child {
-  padding-right: 0;
+.mgmt-mini-card {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
 }
-.mini[data-system] .mini-screen:last-child {
-  padding-left: 0;
-}
-.mini[data-system] .mini-screen:last-child .mini-side {
-  display: none;
+.mgmt-mini-card i:last-child {
+  width: 43%;
 }
 
-.mini[data-system] .mini-pane b:last-child {
-  display: none;
+/* Open tickets: two rows, each with a picture at its end. */
+.settings-page .mgmt-layout-tiles [data-slot="choice-tile"] {
+  position: relative;
+  justify-content: center;
+  min-height: 68px;
+  padding-inline: 16px 128px;
 }
-.mini[data-system] .mini-screen:first-child .mini-pane b[data-head] {
-  width: 70%;
+.mgmt-ticket-preview {
+  position: absolute;
+  inset-inline-end: 16px;
+  inset-block-start: 50%;
+  display: flex;
+  flex-direction: column;
+  width: 96px;
+  height: 46px;
+  overflow: hidden;
+  transform: translateY(-50%);
 }
-.mini[data-system] .mini-screen:last-child .mini-pane b[data-head] {
-  width: 50%;
+:is(.mgmt-mini-ticket-list, .mgmt-mini-ticket-body) {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 4px 5px;
+}
+.mgmt-mini-ticket-list {
+  width: 38%;
+}
+.mgmt-mini-ticket-body {
+  flex: 1;
+  padding: 5px 8px;
+}
+.mgmt-ticket-preview[data-layout="expanded"] .mgmt-mini-ticket-body {
+  margin-inline: 11px;
+}
+.mgmt-mini-ticket-body::after {
+  content: "";
+  display: block;
+  width: 84%;
+  height: 2px;
+  margin-top: 1px;
+}
+/* A drawn line of text in the preview, lighter than any text color. */
+.settings-page .mgmt-mini-ticket-body::after {
+  background: color-mix(
+    in srgb,
+    var(--disabled-foreground) 80.4%,
+    var(--background)
+  );
+}
+
+@container cfg-column (width < 600px) {
+  .settings-page .mgmt-theme-tiles > [data-slot="choice-tiles"] {
+    gap: 8px;
+  }
+  .settings-page
+    .mgmt-theme-tiles
+    [data-slot="choice-tiles"]
+    [data-slot="choice-tile"] {
+    gap: 8px;
+    padding: 4px 4px 8px;
+  }
+  .settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
+    gap: 8px;
+    padding-inline: 4px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-sidebar {
+    gap: 3px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-card {
+    gap: 1px;
+    padding: 2px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-lane {
+    gap: 2px;
+    padding: 2px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-board {
+    gap: 2px;
+    padding: 2px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-sidebar br {
+    display: none;
+  }
+}
+@container cfg-column (width < 485px) {
+  .mgmt-theme-tiles .mgmt-mini-card i {
+    height: 1px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-toolbar {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-toolbar i {
+    width: 2px;
+    height: 2px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-sidebar {
+    gap: 2px;
+    padding: 3px;
+  }
+  .mgmt-theme-tiles .mgmt-mini-sidebar :is(b, i) {
+    height: 1px;
+  }
+  .settings-page .mgmt-layout-tiles [data-slot="choice-tile"] {
+    padding-inline-end: 104px;
+  }
+  .mgmt-ticket-preview {
+    inset-inline-end: 12px;
+    width: 76px;
+  }
+}
+@container cfg-column (width < 386px) {
+  .mgmt-theme-tiles .mgmt-mini-lane .mgmt-mini-card:nth-of-type(3) {
+    display: none;
+  }
+}
+@container cfg-column (width < 485px) {
+  .mgmt-theme-tiles .mgmt-mini-window {
+    border-radius: calc(var(--tag-radius) - 1px);
+  }
 }

@@ -84,6 +84,7 @@ test("destructive ConfirmPopover announces alertdialog, focuses Cancel, and rest
 
   const cancel = within(dialog).getByRole("button", { name: "Cancel" });
   expect(cancel.querySelector("svg")).toBeNull();
+  expect(cancel.getAttribute("data-variant")).toBe("ghost");
 
   const confirm = within(dialog).getByRole("button", {
     name: "Remove duplicate link",

@@ -13,6 +13,98 @@ fn workspace() -> (tempfile::TempDir, Workspace) {
     (dir, workspace)
 }
 
+#[test]
+fn local_plan_update_and_read_marker_commit_with_the_replay_receipt() {
+    let (dir, mut workspace) = workspace();
+    let plan = workspace.create_plan("Story").unwrap();
+    workspace.act_as_local_person().unwrap();
+    let storage = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    storage
+        .execute_batch(
+            "CREATE TRIGGER refuse_read_marker BEFORE INSERT ON plan_update_reads
+             BEGIN SELECT RAISE(ABORT, 'cannot store read marker'); END;",
+        )
+        .unwrap();
+    let request = WriteRequest::AddPlanUpdate {
+        plan_id: plan.id.clone(),
+        brief: "Local update".into(),
+        agent: None,
+        details: Some("Details to save with the update".into()),
+        existing_document_id: None,
+    };
+    assert!(
+        workspace
+            .write(Some("plan-update"), request.clone())
+            .is_err()
+    );
+    assert_eq!(workspace.plan_record(&plan.id).unwrap().update_count, 0);
+
+    storage
+        .execute_batch("DROP TRIGGER refuse_read_marker")
+        .unwrap();
+    let WriteResult::PlanUpdate(saved) = workspace
+        .write(Some("plan-update"), request.clone())
+        .unwrap()
+    else {
+        panic!("expected a Plan update");
+    };
+    let record = workspace.plan_record(&plan.id).unwrap();
+    assert_eq!(record.update_count, 1);
+    assert!(!record.unread);
+    assert!(saved.details.is_some());
+
+    storage
+        .execute_batch(
+            "CREATE TRIGGER refuse_replayed_marker BEFORE INSERT ON plan_update_reads
+             BEGIN SELECT RAISE(ABORT, 'replay must not change read state'); END;",
+        )
+        .unwrap();
+    let WriteResult::PlanUpdate(replayed) = workspace.write(Some("plan-update"), request).unwrap()
+    else {
+        panic!("expected a replayed Plan update");
+    };
+    assert_eq!(replayed, saved);
+    assert_eq!(workspace.plan_record(&plan.id).unwrap().update_count, 1);
+}
+
+#[test]
+fn plan_updates_from_cli_and_automation_stay_unread() {
+    let (dir, mut cli) = workspace();
+    cli.act_from_command_line().unwrap();
+    let plan = cli.create_plan("From the CLI").unwrap();
+    let request = WriteRequest::AddPlanUpdate {
+        plan_id: plan.id.clone(),
+        brief: "CLI update".into(),
+        agent: None,
+        details: None,
+        existing_document_id: None,
+    };
+    let WriteResult::PlanUpdate(saved) = cli
+        .write_from_cli(Some("previous-cli-save"), request.clone())
+        .unwrap()
+    else {
+        panic!("expected a Plan update");
+    };
+    assert!(cli.plan_record(&plan.id).unwrap().unread);
+
+    let mut desktop = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    desktop.act_as_local_person().unwrap();
+    let WriteResult::PlanUpdate(replayed) =
+        desktop.write(Some("previous-cli-save"), request).unwrap()
+    else {
+        panic!("expected a replayed Plan update");
+    };
+    assert_eq!(replayed, saved);
+    assert!(desktop.plan_record(&plan.id).unwrap().unread);
+
+    let plan = desktop.create_plan("From Automation").unwrap();
+    desktop.act_for_automation().unwrap();
+    desktop
+        .add_plan_update(&plan.id, "Automation update", None, None, None)
+        .unwrap();
+    assert!(desktop.plan_record(&plan.id).unwrap().unread);
+}
+
 fn evidence(kind: EvidenceKind, name: &str, value: &str) -> EvidenceInput {
     EvidenceInput {
         kind,

@@ -169,14 +169,36 @@ fn transfer_metered(
     Ok((total, format!("{:x}", hash.finalize())))
 }
 
-/// Capture paths while the database writer barrier holds, without retaining file handles.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INVENTORY_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Capture paths without retaining file handles. The caller holds the upload lock.
 pub(crate) fn retained_file_inventory(root: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
     if root.exists() && root.symlink_metadata()?.file_type().is_symlink() {
         return Err(Error::Backup("managed attachment storage must not be a symbolic link; preserve its files and restore a complete backup".into()));
     }
     let mut files = Vec::new();
+    #[cfg(test)]
+    INVENTORY_WALKS.set(INVENTORY_WALKS.get() + 1);
     retained_files(root, root, &mut files)?;
     Ok(files)
+}
+
+/// Points each file an Undo has restored since the inventory was captured at its new place.
+/// The caller holds the upload lock and the database writer barrier.
+pub(crate) fn follow_undo(files: &mut [(String, PathBuf)]) -> Result<(), Error> {
+    for (relative, source) in files {
+        if relative.contains("/quarantine/") {
+            let retained = open_retained(source, relative)?;
+            if retained != *source {
+                *relative = relative.replacen("/quarantine/", "/bytes/", 1);
+                *source = retained;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The retained file to read for `source`. Cleanup holds the upload lock, but canonical Undo may
@@ -487,6 +509,19 @@ pub(crate) fn validate_metered(
         let mut query = connection.prepare(&format!(
             "SELECT display_name, locator, size_bytes FROM attachments WHERE kind='local_snapshot'{retained}{downloaded}"
         ))?;
+        // Files an Artifact version opens may no longer be the File's current contents.
+        for (locator, size) in crate::artifacts::retained_locators(connection)? {
+            checked_path(&locator)?;
+            let present = packaged && connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM ticketd_backup_files WHERE (path=?1 OR path=?3) AND size_bytes=?2{held})"),
+                params![locator, size, crate::attachment_cleanup::quarantine_locator(&locator)], |r| r.get::<_, bool>(0)
+            )?;
+            if !present {
+                return Err(Error::Backup(format!(
+                    "missing Artifact member bytes: {locator}; choose a complete backup. Nothing was restored"
+                )));
+            }
+        }
         let mut rows = query.query([])?;
         let mut missing = Vec::new();
         while let Some(row) = rows.next()? {

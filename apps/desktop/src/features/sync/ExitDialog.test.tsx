@@ -124,17 +124,16 @@ test("closing while uploads are pending says work is saved, lists them and quits
   expect(win.quit).toHaveBeenCalledTimes(1);
 });
 
-test("the exit dialog opens with focus on Quit", async () => {
+test("the exit dialog keeps keyboard focus on Keep open while uploads finish", async () => {
   api.status.mockResolvedValue(uploading([ticket]));
   const finish = flush();
   guard()();
   const dialog = await screen.findByRole("dialog");
-  const quit = within(dialog).getByRole("button", { name: "Quit now" });
-  await waitFor(() => expect(document.activeElement).toBe(quit));
+  const keepOpen = within(dialog).getByRole("button", { name: "Keep open" });
+  await waitFor(() => expect(document.activeElement).toBe(keepOpen));
   await finish([ticket]);
-  expect(document.activeElement).toBe(
-    within(dialog).getByRole("button", { name: "Quit" }),
-  );
+  expect(document.activeElement).toBe(keepOpen);
+  expect(win.quit).not.toHaveBeenCalled();
 });
 
 test("after the limit the dialog stays open with what did not upload, until one click", async () => {

@@ -48,7 +48,7 @@
   text-decoration: underline;
 }
 .ticket-documents-source:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 2px;
 }
 .ticket-documents-badge {
@@ -74,7 +74,7 @@
   color: var(--foreground);
 }
 .ticket-documents-unlink:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 2px;
 }
 .ticket-documents-unlink svg {
@@ -105,7 +105,7 @@
 }
 .ticket-documents-item:focus-visible,
 .document-picker-item:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -2px;
 }
 .ticket-documents-item svg,
@@ -140,7 +140,7 @@
   color: var(--foreground);
 }
 .ticket-documents-edit:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 2px;
 }
 

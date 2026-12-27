@@ -18,5 +18,6 @@
       "@/*": ["./src/*"]
     }
   },
+  "exclude": ["src/**/*.stories.tsx"],
   "include": ["src", "visual", "vite.config.ts"]
 }

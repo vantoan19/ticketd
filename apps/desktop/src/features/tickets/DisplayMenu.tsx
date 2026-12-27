@@ -1,4 +1,5 @@
-import { Columns3, List, SlidersHorizontal } from "lucide-react";
+import { Columns3, List } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeaderButton } from "@/components/ui/list-header";
 import {
   Popover,
@@ -23,10 +24,31 @@ export function DisplayMenu({
   rowsOnly?: boolean;
 }) {
   const { ticketLayout, ticketRows } = usePreferences();
+  // Where the menu also picks the layout, its button names the one in use.
+  const layout = ticketLayout === "board" ? "Board" : "List";
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <PaneHeaderButton icon={<SlidersHorizontal />} label="Display" />
+        {rowsOnly ? (
+          <PaneHeaderButton
+            data-display-options=""
+            icon={<DesktopIcon name="SlidersHorizontal" size={15} />}
+            label="Display"
+          />
+        ) : (
+          <PaneHeaderButton
+            data-view-picker=""
+            icon={
+              <DesktopIcon
+                name={ticketLayout === "board" ? "Columns3" : "List"}
+              />
+            }
+            label={layout}
+            aria-label={`Display: ${layout}`}
+          >
+            <DesktopIcon name="ChevronDown" size={13} />
+          </PaneHeaderButton>
+        )}
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="Display">
         <PopoverTitle>Display</PopoverTitle>

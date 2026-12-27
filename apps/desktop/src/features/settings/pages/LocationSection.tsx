@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { FileText } from "lucide-react";
+import { FileText } from "@/features/settings/icons";
 import { workspaceClient, type WorkspaceInfo } from "@/lib/api/workspace";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import {
@@ -83,7 +83,7 @@ function Loaded({ info }: { info: WorkspaceInfo }) {
         <SettingsRow
           leading={
             <SettingsRowTile>
-              <FileText size={20} />
+              <FileText size={18} />
             </SettingsRowTile>
           }
           title={<span className="location-mono">{name}</span>}

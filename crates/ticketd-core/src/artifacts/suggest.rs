@@ -1,0 +1,679 @@
+//! The read-only preview of which older Files make up one deliverable.
+//!
+//! Files are only ever compared within one owner (a ticket, Plan or Document):
+//! - The same File's revisions, and Files whose names differ only by a version marker,
+//!   are one member's history.
+//! - Members that share a name in different formats are one deliverable.
+//! - A shared tag, a single saved File and a missing or ambiguous owner are not enough:
+//!   those stay uncertain.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+
+use super::{
+    ArtifactType,
+    grouping::{
+        ArtifactGroupingMember, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
+        ArtifactProposalVersion, ArtifactSuggestionScope, ArtifactSuggestions, file_snapshot,
+    },
+    invalid,
+};
+use crate::{
+    Attachment, Error, Workspace,
+    attachment_revisions::{self, Revision as FileRevision},
+    attachments, backup_archive,
+};
+
+/// Tags that record a judgement. They neither group Files nor imply acceptance.
+const STATUS_TAGS: &[&str] = &[
+    "accepted", "approved", "done", "draft", "final", "rejected", "review", "reviewed", "wip",
+];
+
+/// Names that tools give unrelated files.
+const GENERIC_NAMES: &[&str] = &[
+    "clipboard",
+    "download",
+    "file",
+    "image",
+    "pasted image",
+    "screenshot",
+    "untitled",
+];
+
+struct Revision {
+    id: String,
+    saved_at: Option<String>,
+    current: bool,
+}
+
+struct FileCandidate {
+    id: String,
+    filename: String,
+    revisions: Vec<Revision>,
+    tags: BTreeSet<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct OwnerKey {
+    kind: &'static str,
+    id: String,
+}
+
+struct Owner {
+    label: String,
+    project_id: Option<String>,
+    plan_id: Option<String>,
+}
+
+fn split_name(filename: &str) -> (&str, &str) {
+    match filename.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, extension),
+        _ => (filename, ""),
+    }
+}
+
+/// The name without version markers such as `-v2`, ` (3)`, ` copy` or `_final`.
+fn base_name(filename: &str) -> String {
+    let filename = attachment_revisions::without_version(filename);
+    let mut stem = split_name(&filename).0.trim();
+    loop {
+        if let Some((rest, number)) = stem.strip_suffix(')').and_then(|s| s.rsplit_once('('))
+            && !number.is_empty()
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+            && !rest.trim().is_empty()
+        {
+            stem = rest.trim();
+            continue;
+        }
+        let Some(at) = stem.rfind(['-', '_', ' ']) else {
+            break;
+        };
+        let word = stem[at + 1..].to_ascii_lowercase();
+        // "name copy 2": drop the number, then "copy" on the next round.
+        if word.bytes().all(|byte| byte.is_ascii_digit())
+            && stem[..at].to_ascii_lowercase().ends_with(" copy")
+        {
+            stem = &stem[..at];
+            continue;
+        }
+        let marker = word.trim_end_matches(|c: char| c.is_ascii_digit());
+        let numbered = marker.len() < word.len();
+        let is_marker = (marker == "v" && numbered)
+            || matches!(
+                marker,
+                "copy" | "draft" | "final" | "new" | "old" | "revised"
+            );
+        let rest = stem[..at].trim_end_matches(['-', '_', ' ']);
+        if !is_marker || rest.is_empty() {
+            break;
+        }
+        stem = rest;
+    }
+    stem.to_owned()
+}
+
+fn is_generic(base: &str) -> bool {
+    let base = base.to_lowercase();
+    GENERIC_NAMES.contains(&base.as_str())
+        || [
+            "screenshot ",
+            "screen shot ",
+            "screen recording ",
+            "img_",
+            "pasted ",
+        ]
+        .iter()
+        .any(|prefix| base.starts_with(prefix))
+}
+
+fn title(base: &str) -> String {
+    let words = base
+        .replace(['-', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => "Untitled".into(),
+    }
+}
+
+/// The type a single File's name suggests.
+pub(super) fn type_of(filename: &str) -> ArtifactType {
+    preview_rank(filename).1
+}
+
+/// Lower ranks open first.
+fn preview_rank(filename: &str) -> (u8, ArtifactType) {
+    match split_name(filename).1.to_ascii_lowercase().as_str() {
+        "ppt" | "pptx" | "key" => (0, ArtifactType::Presentation),
+        "pdf" => (1, ArtifactType::File),
+        "html" | "htm" => (2, ArtifactType::File),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => (3, ArtifactType::Image),
+        "mp4" | "mov" | "webm" => (4, ArtifactType::Video),
+        "mp3" | "wav" | "m4a" => (5, ArtifactType::Audio),
+        "xls" | "xlsx" | "csv" | "numbers" => (6, ArtifactType::Spreadsheet),
+        "md" | "docx" => (7, ArtifactType::File),
+        _ => (8, ArtifactType::File),
+    }
+}
+
+/// One member's history: Files in the order they were saved.
+struct Slot<'a> {
+    files: Vec<&'a FileCandidate>,
+}
+
+struct Entry<'a> {
+    slot: usize,
+    file: &'a FileCandidate,
+    revision: &'a Revision,
+}
+
+fn proposal(
+    tx: &Connection,
+    owner: Option<(&OwnerKey, &Owner)>,
+    slots: &[Slot<'_>],
+    name: Option<String>,
+    reason: String,
+) -> Result<ArtifactProposal, Error> {
+    let mut entries: Vec<Entry<'_>> = slots
+        .iter()
+        .enumerate()
+        .flat_map(|(slot, s)| {
+            s.files.iter().flat_map(move |file| {
+                file.revisions.iter().map(move |revision| Entry {
+                    slot,
+                    file,
+                    revision,
+                })
+            })
+        })
+        .collect();
+    // Stable: ties keep the order Files were added, and a File's current revision last.
+    entries.sort_by(|a, b| {
+        (&a.revision.saved_at, a.revision.current).cmp(&(&b.revision.saved_at, b.revision.current))
+    });
+    // A member keeps one name through its history: the newest File's.
+    let mut names = Vec::with_capacity(slots.len());
+    let mut taken = BTreeSet::new();
+    for slot in 0..slots.len() {
+        let newest = entries
+            .iter()
+            .rev()
+            .find(|entry| entry.slot == slot)
+            .map_or("file", |entry| entry.file.filename.as_str());
+        let (stem, extension) = split_name(newest);
+        let mut name = newest.to_owned();
+        let mut number = 1;
+        while !taken.insert(name.to_lowercase()) {
+            number += 1;
+            name = if extension.is_empty() {
+                format!("{stem} ({number})")
+            } else {
+                format!("{stem} ({number}).{extension}")
+            };
+        }
+        names.push(name);
+    }
+    let primary = names
+        .iter()
+        .min_by_key(|name| (preview_rank(name).0, name.to_lowercase()))
+        .cloned()
+        .unwrap_or_default();
+    let mut latest: Vec<Option<ArtifactGroupingMember>> = vec![None; slots.len()];
+    let mut versions = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        latest[entry.slot] = Some(ArtifactGroupingMember {
+            name: names[entry.slot].clone(),
+            role: "file".into(),
+            file_id: entry.file.id.clone(),
+            revision_id: entry.revision.id.clone(),
+        });
+        versions.push(ArtifactProposalVersion {
+            saved_at: entry.revision.saved_at.clone(),
+            members: latest.iter().flatten().cloned().collect(),
+        });
+    }
+    let files: BTreeSet<&str> = entries.iter().map(|entry| entry.file.id.as_str()).collect();
+    let inputs = files
+        .iter()
+        .map(|id| {
+            Ok(ArtifactProposalInput {
+                file_id: (*id).to_owned(),
+                snapshot: file_snapshot(tx, id)?,
+            })
+        })
+        .collect::<Result<_, Error>>()?;
+    let key = serde_json::to_vec(&(owner.map(|(key, _)| (key.kind, &key.id)), &files))?;
+    let mut id = format!("{:x}", Sha256::digest(key));
+    id.truncate(16);
+    Ok(ArtifactProposal {
+        id,
+        title: name.unwrap_or_else(|| title(&base_name(&primary))),
+        artifact_type: preview_rank(&primary).1,
+        primary,
+        reason,
+        owner: owner.map(|(key, owner)| ArtifactProposalOwner {
+            kind: key.kind.into(),
+            id: key.id.clone(),
+            label: owner.label.clone(),
+        }),
+        inputs,
+        versions,
+    })
+}
+
+/// Managed Files that are intact and in no Artifact, oldest first.
+/// `read_contents` compares the bytes of look-alike revisions. Without it they are taken
+/// for copies, so that counting never reads a File.
+fn candidates(tx: &Connection, read_contents: bool) -> Result<Vec<FileCandidate>, Error> {
+    let mut statement = tx.prepare(&format!(
+        "SELECT {} FROM attachments a
+         WHERE a.kind='local_snapshot' AND a.quarantined=0 AND a.purge_state='retained'
+           AND NOT EXISTS(SELECT 1 FROM drive_upload_operations u WHERE u.attachment_id=a.id)
+           AND NOT EXISTS(SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
+           AND NOT EXISTS(SELECT 1 FROM artifact_members h WHERE h.attachment_id=a.id)
+           AND NOT EXISTS(SELECT 1 FROM artifact_attempt_files t WHERE t.attachment_id=a.id)
+         ORDER BY a.added_at, a.rowid",
+        attachments::ATTACHMENT_COLUMNS,
+    ))?;
+    let files = statement
+        .query_map([], attachments::attachment_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut tags = tx.prepare("SELECT tag_name FROM attachment_tags WHERE attachment_id=?1")?;
+    let mut found = Vec::with_capacity(files.len());
+    for file in files {
+        let mut history = attachment_revisions::history(tx, &file)?;
+        history.retain(|revision| revision.ensure_available().is_ok());
+        drop_copies(tx, &file, &mut history, read_contents);
+        history.sort_by(|a, b| {
+            (&a.entry.saved_at, a.entry.current).cmp(&(&b.entry.saved_at, b.entry.current))
+        });
+        if history.is_empty() {
+            continue;
+        }
+        found.push(FileCandidate {
+            tags: tags
+                .query_map([&file.id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?,
+            revisions: history
+                .into_iter()
+                .map(|revision| Revision {
+                    saved_at: revision.entry.saved_at.or_else(|| file.added_at.clone()),
+                    current: revision.entry.current,
+                    id: revision.entry.id,
+                })
+                .collect(),
+            filename: file.original_filename,
+            id: file.id,
+        });
+    }
+    Ok(found)
+}
+
+/// Keeping a version copies its bytes into a second revision. That is not another step of
+/// the File's history, so only the current or first of identical revisions stays.
+fn drop_copies(
+    tx: &Connection,
+    file: &Attachment,
+    history: &mut Vec<FileRevision>,
+    read_contents: bool,
+) {
+    history.sort_by_key(|revision| !revision.entry.current);
+    let alike = |a: &FileRevision, b: &FileRevision| {
+        a.entry.size_bytes == b.entry.size_bytes && a.entry.filename == b.entry.filename
+    };
+    let digest = |revision: &FileRevision| {
+        let (_, mut bytes) =
+            crate::attachment_previews::open_snapshot(tx, &revision.snapshot(file.clone())).ok()?;
+        backup_archive::digest(&mut bytes).ok()
+    };
+    let mut index = 1;
+    while index < history.len() {
+        let revision = &history[index];
+        let copy = history[..index]
+            .iter()
+            .filter(|earlier| alike(earlier, revision))
+            .any(|earlier| {
+                !read_contents
+                    || digest(earlier).is_some_and(|sha256| digest(revision) == Some(sha256))
+            });
+        if copy {
+            history.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+}
+
+/// Every owner of each File, and what is known about each owner.
+type Ownership = (HashMap<String, Vec<OwnerKey>>, BTreeMap<OwnerKey, Owner>);
+
+/// Each File's owners: its direct ticket and Plan links, or without one, its File home.
+fn owners(tx: &Connection, files: &[FileCandidate]) -> Result<Ownership, Error> {
+    let ids = serde_json::to_string(&files.iter().map(|f| &f.id).collect::<Vec<_>>())?;
+    let homes = crate::attachment_home::home_ctes();
+    let mut statement = tx.prepare(&format!(
+        "WITH attachment_ids(id) AS (SELECT value FROM json_each(?1)), {homes},
+         direct(attachment_id, kind, owner_id) AS (
+             SELECT a.attachment_id, 'ticket', t.id FROM ticket_attachments a
+             JOIN attachment_ids f ON f.id = a.attachment_id
+             JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+             UNION ALL
+             SELECT a.attachment_id, 'plan', a.plan_id FROM plan_attachments a
+             JOIN attachment_ids f ON f.id = a.attachment_id
+         ), owned AS (
+             SELECT * FROM direct
+             UNION ALL
+             SELECT attachment_id, iif(ticket_id IS NULL, 'document', 'ticket'),
+                    coalesce(ticket_id, document_id)
+             FROM attachment_homes WHERE attachment_id NOT IN (SELECT attachment_id FROM direct)
+         )
+         SELECT o.attachment_id, o.kind, o.owner_id,
+                CASE o.kind
+                    WHEN 'ticket' THEN (SELECT reference || ' ' || title FROM tickets WHERE id = o.owner_id)
+                    WHEN 'plan' THEN (SELECT name FROM plans WHERE id = o.owner_id)
+                    ELSE (SELECT title FROM attachment_homes h WHERE h.document_id = o.owner_id LIMIT 1)
+                END,
+                (SELECT project_id FROM tickets WHERE o.kind = 'ticket' AND id = o.owner_id),
+                CASE o.kind
+                    WHEN 'ticket' THEN (SELECT plan_id FROM tickets WHERE id = o.owner_id)
+                    WHEN 'plan' THEN o.owner_id
+                    ELSE (SELECT plan_id FROM attachment_homes h WHERE h.document_id = o.owner_id LIMIT 1)
+                END
+         FROM owned o"
+    ))?;
+    let mut by_file = HashMap::<String, Vec<OwnerKey>>::new();
+    let mut known = BTreeMap::new();
+    let mut rows = statement.query([ids])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(1)?;
+        let key = OwnerKey {
+            kind: match kind.as_str() {
+                "ticket" => "ticket",
+                "plan" => "plan",
+                _ => "document",
+            },
+            id: row.get(2)?,
+        };
+        by_file.entry(row.get(0)?).or_default().push(key.clone());
+        known.insert(
+            key,
+            Owner {
+                label: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                project_id: row.get(4)?,
+                plan_id: row.get(5)?,
+            },
+        );
+    }
+    Ok((by_file, known))
+}
+
+/// Keeps the owners the caller asked about. `None` keeps every File, owned or not.
+type Keep = dyn Fn(&OwnerKey, &Owner) -> bool;
+type Filter = Option<Box<Keep>>;
+
+impl Workspace {
+    fn owner_filter(&self, scope: &ArtifactSuggestionScope) -> Result<Filter, Error> {
+        Ok(match scope {
+            ArtifactSuggestionScope::Workspace => None,
+            ArtifactSuggestionScope::Ticket(reference) => {
+                let id = self.show_ticket(reference)?.id;
+                Some(Box::new(move |key, _| key.kind == "ticket" && key.id == id))
+            }
+            ArtifactSuggestionScope::Plan(plan) => {
+                let plan = plan.clone();
+                let exists: bool = self.connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM plans WHERE id=?1)",
+                    [&plan],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(invalid(format!("Plan '{plan}' was not found")));
+                }
+                Some(Box::new(move |_, owner| {
+                    owner.plan_id.as_deref() == Some(plan.as_str())
+                }))
+            }
+            ArtifactSuggestionScope::Project(project) => {
+                let project = project.clone();
+                let exists: bool = self.connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                    [&project],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(invalid(format!("Project '{project}' was not found")));
+                }
+                Some(Box::new(move |_, owner| {
+                    owner.project_id.as_deref() == Some(project.as_str())
+                }))
+            }
+        })
+    }
+
+    /// Propose deliverables from Files that are in no Artifact. Writes nothing.
+    pub fn suggest_artifact_groups(
+        &self,
+        scope: &ArtifactSuggestionScope,
+    ) -> Result<ArtifactSuggestions, Error> {
+        let filter = self.owner_filter(scope)?;
+        crate::read_scope::run(&self.connection, |tx| {
+            let mut suggestions = ArtifactSuggestions {
+                proposals: Vec::new(),
+                uncertain: Vec::new(),
+            };
+            walk(tx, filter.as_deref(), true, &mut |group| {
+                let found = proposal(
+                    tx,
+                    group.owner,
+                    group.slots,
+                    group.name,
+                    group.reason.into(),
+                )?;
+                if group.certain {
+                    suggestions.proposals.push(found);
+                } else {
+                    suggestions.uncertain.push(found);
+                }
+                Ok(())
+            })?;
+            Ok(suggestions)
+        })
+    }
+}
+
+/// How many Files the proposals of the whole Workspace would group. Reads no contents.
+pub(super) fn proposed_files(tx: &Connection) -> Result<usize, Error> {
+    let mut files = BTreeSet::new();
+    walk(tx, None, false, &mut |group| {
+        if group.certain {
+            files.extend(
+                group
+                    .slots
+                    .iter()
+                    .flat_map(|slot| &slot.files)
+                    .map(|file| file.id.clone()),
+            );
+        }
+        Ok(())
+    })?;
+    Ok(files.len())
+}
+
+/// Files that belong together, before they are written as a proposal.
+struct Group<'a, 'b> {
+    owner: Option<(&'b OwnerKey, &'b Owner)>,
+    slots: &'b [Slot<'a>],
+    name: Option<String>,
+    reason: &'b str,
+    /// Proposed for grouping; otherwise the Files stay out unless a person adds them.
+    certain: bool,
+}
+
+type Sink<'s> = dyn FnMut(Group<'_, '_>) -> Result<(), Error> + 's;
+
+fn uncertain(
+    sink: &mut Sink<'_>,
+    owner: Option<(&OwnerKey, &Owner)>,
+    slots: &[Slot<'_>],
+    name: Option<String>,
+    reason: &str,
+) -> Result<(), Error> {
+    sink(Group {
+        owner,
+        slots,
+        name,
+        reason,
+        certain: false,
+    })
+}
+
+/// Sort every File that is in no Artifact into groups.
+fn walk(
+    tx: &Connection,
+    filter: Option<&Keep>,
+    read_contents: bool,
+    sink: &mut Sink<'_>,
+) -> Result<(), Error> {
+    let files = candidates(tx, read_contents)?;
+    let (by_file, known) = owners(tx, &files)?;
+    let alone = |file| [Slot { files: vec![file] }];
+    let mut certain = Vec::new();
+    let mut owned = BTreeMap::<&OwnerKey, Vec<&FileCandidate>>::new();
+    for file in &files {
+        let owners = by_file.get(&file.id).map_or(&[][..], Vec::as_slice);
+        if filter.is_some_and(|keep| {
+            !owners
+                .iter()
+                .any(|key| known.get(key).is_some_and(|owner| keep(key, owner)))
+        }) {
+            continue;
+        }
+        match owners {
+            [owner] => owned.entry(owner).or_default().push(file),
+            [] => uncertain(
+                sink,
+                None,
+                &alone(file),
+                None,
+                "no ticket, Plan or Document gives it context",
+            )?,
+            _ => uncertain(
+                sink,
+                None,
+                &alone(file),
+                None,
+                "linked to more than one ticket or Plan",
+            )?,
+        }
+    }
+    for (key, files) in owned {
+        let Some(owner) = known.get(key) else {
+            continue;
+        };
+        let context = Some((key, owner));
+        // Deliverable name -> format -> that member's Files.
+        let mut named = BTreeMap::<String, BTreeMap<String, Vec<&FileCandidate>>>::new();
+        for file in files {
+            let base = base_name(&file.filename).to_lowercase();
+            let name = if is_generic(&base) {
+                format!("\u{0}{}", file.id)
+            } else {
+                base
+            };
+            named
+                .entry(name)
+                .or_default()
+                .entry(split_name(&file.filename).1.to_lowercase())
+                .or_default()
+                .push(file);
+        }
+        let mut lone = Vec::new();
+        for formats in named.into_values() {
+            let slots: Vec<_> = formats.into_values().map(|files| Slot { files }).collect();
+            let revisions: usize = slots
+                .iter()
+                .flat_map(|slot| &slot.files)
+                .map(|file| file.revisions.len())
+                .sum();
+            if let [slot] = slots.as_slice()
+                && revisions == 1
+            {
+                lone.extend(slot.files.iter().copied());
+                continue;
+            }
+            let reason = if slots.len() > 1 {
+                "Files with the same name in different formats"
+            } else if slots[0].files.len() > 1 {
+                "similar names on the same owner"
+            } else {
+                "saved revisions of one File"
+            };
+            certain.push((key, owner, slots, reason));
+        }
+        let shared: BTreeSet<&String> = lone
+            .iter()
+            .flat_map(|file| &file.tags)
+            .filter(|tag| !STATUS_TAGS.contains(&tag.to_lowercase().as_str()))
+            .collect();
+        for tag in shared {
+            if lone.iter().filter(|file| file.tags.contains(tag)).count() < 2 {
+                continue;
+            }
+            let (tagged, rest): (Vec<_>, Vec<_>) =
+                lone.into_iter().partition(|file| file.tags.contains(tag));
+            lone = rest;
+            let slots: Vec<_> = tagged
+                .into_iter()
+                .map(|file| Slot { files: vec![file] })
+                .collect();
+            uncertain(
+                sink,
+                context,
+                &slots,
+                Some(title(tag)),
+                &format!("only the tag '{tag}' connects these Files"),
+            )?;
+        }
+        for file in lone {
+            uncertain(sink, context, &alone(file), None, "a single saved File")?;
+        }
+    }
+    for (key, owner, slots, reason) in certain {
+        sink(Group {
+            owner: Some((key, owner)),
+            slots: &slots,
+            name: None,
+            reason,
+            certain: true,
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base_name;
+
+    #[test]
+    fn only_version_markers_are_dropped_from_a_name() {
+        for (filename, base) in [
+            ("checkout.png", "checkout"),
+            ("checkout-v2.png", "checkout"),
+            ("checkout (3).png", "checkout"),
+            ("checkout (v4).png", "checkout"),
+            ("checkout_final_v2.png", "checkout"),
+            ("checkout copy 2.png", "checkout"),
+            ("screen-1.png", "screen-1"),
+            ("api-v.md", "api-v"),
+            ("v2.png", "v2"),
+            ("final.pdf", "final"),
+        ] {
+            assert_eq!(base_name(filename), base, "{filename}");
+        }
+    }
+}

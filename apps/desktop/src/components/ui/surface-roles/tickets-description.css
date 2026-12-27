@@ -2,8 +2,8 @@
 
 .editor-save-state {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 .description-document {
@@ -13,16 +13,16 @@
 }
 :is(.editor-body, .ticket-description) :is(.markdown-document, .rich-document),
 .editor-body .ticket-no-description {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
 :is(.editor-body, .ticket-description)
   :is(.markdown-document, .rich-document)
   :is(h1, h2) {
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
-  letter-spacing: -0.015em;
-  font-weight: 600;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  letter-spacing: normal;
+  font-weight: 500;
 }
 /* The rich editor wraps each text leaf. A fully bold paragraph has no
    Slate text outside a strong element. */
@@ -32,10 +32,10 @@
 .editor-body
   .rich-document
   > p:has(strong):not(:has([data-slate-string]:not(strong *))) {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   letter-spacing: normal;
-  font-weight: 600;
+  font-weight: 500;
 }
 .editor-body:focus {
   outline: none;
@@ -87,20 +87,20 @@
   border-left: 2px solid var(--border);
 }
 .source-description > .ui-card-header.source-readonly-bar {
-  border-radius: var(--radius-sheet);
+  border-radius: calc(var(--radius) + 3px);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .source-description .source-readonly-bar .source-card-summary {
   color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .source-description .source-readonly-bar .source-card-actions .ui-button {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .source-readonly-note {
   color: var(--muted-foreground);
@@ -108,17 +108,18 @@
   line-height: var(--text-caption-line);
 }
 .source-conversation-card {
-  border-radius: var(--radius-sheet);
+  border-radius: calc(var(--radius) + 3px);
   background: var(--well-tray);
   box-shadow: var(--shadow-tray);
 }
 .source-conversation-toggle {
   border: 0;
-  border-radius: var(--radius-sheet);
+  border-radius: calc(var(--radius) + 3px);
   background: transparent;
-  color: var(--muted-foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
   text-align: start;
   cursor: pointer;
   transition:
@@ -133,15 +134,18 @@
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.source-conversation-title > span {
+  font-weight: 400;
+}
 .source-conversation-toggle strong {
   color: var(--foreground);
   font-weight: 500;
 }
 .source-conversation-freshness {
-  color: var(--disabled-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 .source-conversation-body {
@@ -153,8 +157,8 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--disabled-foreground);
-  font-size: var(--text-doc);
-  line-height: var(--text-doc-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
   text-align: start;
   cursor: text;
 }

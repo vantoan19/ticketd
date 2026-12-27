@@ -187,6 +187,92 @@ fn queue_hydration_sees_the_held_input_when_another_connection_replaces_it() {
 }
 
 #[test]
+fn a_chat_list_keeps_an_auto_link_while_the_shell_step_finishes() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    workspace
+        .connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .unwrap();
+    let ticket = workspace.create_ticket("Linked").unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    // The CLI write precedes the journal entry identifying its main-agent Step.
+    let mut peer = Workspace::open(&path).unwrap();
+    peer.act_for_chat_call(&chat.id, Some("call")).unwrap();
+    peer.add_activity(&ticket.reference, "Progress", None)
+        .unwrap();
+    let tool = |state| ChatObservation::Tool {
+        tool_id: "run:call".into(),
+        turn_id: None,
+        owner: ChatOwner::Main,
+        name: "Bash".into(),
+        input: String::new(),
+        state,
+        output: None,
+    };
+    peer.apply_chat_observation_batch(&ChatObservationBatch::new(
+        chat.id.clone(),
+        vec![
+            tool(ChatToolState::Running),
+            ChatObservation::ShellStep {
+                tool_id: "run:call".into(),
+                writes: Vec::new(),
+            },
+        ],
+    ))
+    .unwrap();
+    assert_eq!(workspace.chat_silent_link_change_seq(&chat.id).unwrap(), 0);
+    assert_eq!(workspace.chat(&chat.id).unwrap().links[0].id, ticket.id);
+
+    // Finish after reading stored links but before checking pending observations.
+    let finish = ChatObservationBatch::new(chat.id.clone(), vec![tool(ChatToolState::Completed)]);
+    let mut peer = Some(peer);
+    let (reply, finished) = std::sync::mpsc::channel();
+    workspace
+        .connection
+        .authorizer(Some(move |context: AuthContext<'_>| {
+            if let AuthAction::Read {
+                table_name: "chat_link_observations",
+                ..
+            } = context.action
+                && let Some(mut peer) = peer.take()
+            {
+                let result = peer
+                    .apply_chat_observation_batch(&finish)
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(result);
+            }
+            Authorization::Allow
+        }));
+
+    let chats = workspace.list_chats(ChatListFilter::Active).unwrap();
+    finished.try_recv().unwrap().unwrap();
+    assert!(workspace.chat_silent_link_change_seq(&chat.id).unwrap() > 0);
+    assert_eq!(
+        workspace.chat_linked_records(&chat.id).unwrap()[0].id,
+        ticket.id
+    );
+    let rows = workspace.chat_list_tickets(&chats).unwrap();
+    assert_eq!(rows[0].len(), 1);
+    assert_eq!(rows[0][0].id, ticket.id);
+}
+
+#[test]
 fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
     let directory = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
@@ -207,6 +293,7 @@ fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
                 Some(command_id),
                 new_chat.clone(),
                 prior_request,
+                None,
             )
         })
         .unwrap();
@@ -226,6 +313,63 @@ fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
             ChatStartPicks::default(),
             "First message",
             &[],
+        ),
+        Err(Error::RequestConflict(_))
+    ));
+}
+
+#[test]
+fn a_named_codex_chat_keeps_its_account_when_the_workspace_reopens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    crate::create_workspace_at_format_version(&path, 134).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO chats (id, harness, execution_folder) VALUES ('legacy', 'codex', '/work/app')",
+            [],
+        )
+        .unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_eq!(workspace.chat("legacy").unwrap().codex_account, None);
+    let account = CodexAccount {
+        recovery: Some("saved-proof".to_owned()),
+        id: Uuid::new_v4(),
+        name: "Work".to_owned(),
+    };
+    let chat = NewChat {
+        title: None,
+        harness: "codex".into(),
+        execution_folder: "/work/app".into(),
+        folder_managed: true,
+        links: Vec::new(),
+    };
+    let created = workspace
+        .create_chat_for_first_message(
+            "named-codex",
+            chat.clone(),
+            ChatStartPicks {
+                codex_account: Some(&account),
+                ..ChatStartPicks::default()
+            },
+            "Hello",
+            &[],
+        )
+        .unwrap();
+    drop(workspace);
+
+    let workspace = Workspace::open(&path).unwrap();
+    assert_eq!(
+        workspace.chat(&created.id).unwrap().codex_account,
+        Some(account)
+    );
+    assert!(matches!(
+        workspace.replay_chat_creation(
+            "named-codex",
+            &chat,
+            ChatStartPicks::default(),
+            "Hello",
+            &[]
         ),
         Err(Error::RequestConflict(_))
     ));

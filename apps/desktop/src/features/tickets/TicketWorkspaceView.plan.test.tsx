@@ -11,9 +11,13 @@ import {
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PlaceStore } from "@/app/navigation";
+import { writeDetailsPreference } from "@/features/tabs/record-tab-navigation";
+import { mainObjectKey } from "@/features/tabs/tabs-storage";
 import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planWorkFixture } from "@/test/plan-work-fixture";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { useReplaced } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketWorkspaceView } from "./TicketWorkspaceView";
 import { applyBoardScroll } from "./ticket-board-scroll";
@@ -24,7 +28,11 @@ import { useTicketWorkspace } from "./useTicketWorkspace";
 // (to the narrow layout) or is left and shown again.
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@tauri-apps/api/core", async () => ({
+  invoke: (await import("@/test/ticket-row-fixtures")).withTicketRowFixtures(
+    bridge.invoke,
+  ),
+}));
 
 const plan = { id: "P-1", name: "Launch", archived: false, purpose: "" };
 const ticket = {
@@ -64,6 +72,10 @@ const clientWidth = Object.getOwnPropertyDescriptor(
   "clientWidth",
 );
 beforeEach(() => {
+  // Design v4 opens a Plan's Details by default, which condenses the header's
+  // view switch; these tests are about the page, so they start with it closed.
+  for (const id of ["P-1", "P-2"])
+    writeDetailsPreference(mainObjectKey("plan", id), false);
   Element.prototype.scrollIntoView = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -140,18 +152,24 @@ function store(): PlaceStore {
 }
 
 type Workspace = ReturnType<typeof useTicketWorkspace>;
-const handle: { workspace?: Workspace; show?: (shown: boolean) => void } = {};
+const handle: {
+  workspace?: Workspace;
+  show?: (shown: boolean) => void;
+  replaced?: () => Promise<void>;
+} = {};
 function Harness({ places }: { places: PlaceStore }) {
   const [shown, setShown] = useState(true);
+  const replaced = useReplaced();
   const workspace = useTicketWorkspace(vi.fn(), vi.fn(), {
     places,
     active: shown,
   });
   useEffect(() => {
     handle.show = setShown;
+    handle.replaced = replaced;
     handle.workspace = workspace;
-  }, [workspace]);
-  const bulk = useBulkEdit(workspace.refresh);
+  }, [workspace, replaced]);
+  const bulk = useBulkEdit(() => workspace.refresh());
   return (
     <TicketWorkspaceView
       workspace={workspace}
@@ -521,8 +539,9 @@ test("a ticket scope keeps its loaded page count when left and restored", async 
     },
   );
   const places = store();
+  const signal = fakeChangeSignal();
   render(
-    <TestReads>
+    <TestReads signal={signal}>
       <Harness places={places} />
     </TestReads>,
   );
@@ -541,6 +560,11 @@ test("a ticket scope keeps its loaded page count when left and restored", async 
   });
   bridge.invoke.mockClear();
   act(() => handle.workspace!.scope("all"));
+  await waitFor(() => {
+    expect(handle.workspace?.pages).toBe(2);
+    expect(handle.workspace?.tickets.length).toBe(100);
+  });
+  await act(async () => signal.change());
   await waitFor(() => {
     expect(bridge.invoke).toHaveBeenCalledWith(
       "find_tickets_with_updates",
@@ -721,12 +745,12 @@ test("Plan Flow keeps its selected card and scroll across switching Plans withou
     handle.workspace!.scope("all", "all", plan.id);
     handle.workspace!.setPlanView("dependencies");
   });
-  const card = await screen.findByRole("button", { name: /Ready step/ });
+  const card = await screen.findByRole("button", { name: /^T-KQ1 Ready step/ });
   fireEvent.click(card);
   expect(card.getAttribute("aria-pressed")).toBe("true");
   expect(handle.workspace?.selected).toBeNull();
 
-  const scroller = document.querySelector<HTMLElement>(".plan-flow-scroll")!;
+  const scroller = document.querySelector<HTMLElement>(".plan-map-scroll")!;
   scroller.scrollTop = 185;
   fireEvent.scroll(scroller);
   expect(places.recall("tickets", `all:all:${plan.id}`)?.flow).toEqual({
@@ -740,12 +764,12 @@ test("Plan Flow keeps its selected card and scroll across switching Plans withou
   await waitFor(() => expect(handle.workspace?.navigation.plan).toBe(planB.id));
   act(() => handle.workspace!.scope("all", "all", plan.id));
   const restoredCard = await screen.findByRole("button", {
-    name: /Ready step/,
+    name: /^T-KQ1 Ready step/,
   });
   await waitFor(() => {
     expect(restoredCard.getAttribute("aria-pressed")).toBe("true");
     expect(
-      document.querySelector<HTMLElement>(".plan-flow-scroll")!.scrollTop,
+      document.querySelector<HTMLElement>(".plan-map-scroll")!.scrollTop,
     ).toBe(185);
   });
   expect(handle.workspace?.selected).toBeNull();
@@ -928,8 +952,8 @@ test("Board scope restores its loaded column extent before applying saved scroll
       limits: { Todo: 100 },
     });
 
-    // Switch to another Board scope (Ready), let it load, then return to All tickets
-    // while holding page two pending so we verify 640 is only written after 100 cards arrive.
+    // Switch to another Board scope (Ready), verify warm cache return, then reset
+    // cold cache while away so returning to All tickets restores both pages before 640.
     act(() => handle.workspace!.scope("ready"));
     await waitFor(() =>
       expect(
@@ -937,6 +961,9 @@ test("Board scope restores its loaded column extent before applying saved scroll
           ?.tickets.length,
       ).toBe(0),
     );
+    await act(async () => {
+      await handle.replaced!();
+    });
     const writes: number[] = [];
     let currentTop = 0;
     Object.defineProperty(todoBody, "scrollTop", {
@@ -1076,13 +1103,10 @@ test("Board keeps a folded column's saved scroll offset across scrolls and resto
       }
       if (command === "count_tickets") {
         const { filter } = args as { filter?: { status?: string | null } };
-        const count =
-          !filter?.status ||
-          filter.status === "Todo" ||
-          filter.status === "Canceled"
-            ? 1
-            : 0;
-        return { ...counts, total: count, todo: 1 };
+        const todo = !filter?.status || filter.status === "Todo" ? 1 : 0;
+        const canceled =
+          !filter?.status || filter.status === "Canceled" ? 1 : 0;
+        return { ...counts, total: todo + canceled, todo, canceled };
       }
       return base(command, args);
     },
@@ -1241,10 +1265,13 @@ test("Board keeps saved column extent and delays scroll restore when a column re
           ?.tickets.length,
       ).toBe(0),
     );
+    await act(async () => {
+      await handle.replaced!();
+    });
     todoBody.scrollTop = 0;
     failTodoPage2 = true;
     act(() => handle.workspace!.scope("all"));
-    await screen.findByText(/Couldn't load Todo tickets/i);
+    await screen.findByText(/Couldn’t load Todo\./i);
     // Saved limit stays 100 and scroll offset is not prematurely applied to the failed column.
     expect(places.recall("tickets", "all:all:")?.board?.limits).toEqual({
       Todo: 100,
@@ -1320,17 +1347,20 @@ test("Board jump re-checks status when jumping to the same ticket after it moved
       }
       if (command === "count_tickets") {
         const { filter } = args as { filter?: { status?: string | null } };
-        const count =
-          filter?.status === "Todo"
+        const todo =
+          !filter?.status || filter.status === "Todo" ? (moved ? 79 : 80) : 0;
+        const inProgressCount =
+          !filter?.status || filter.status === "In progress"
             ? moved
-              ? 79
+              ? 81
               : 80
-            : filter?.status === "In progress"
-              ? moved
-                ? 81
-                : 80
-              : 160;
-        return { ...counts, total: count, todo: 80 };
+            : 0;
+        return {
+          ...counts,
+          total: todo + inProgressCount,
+          todo,
+          in_progress: inProgressCount,
+        };
       }
       return base(command, args);
     },
@@ -1420,10 +1450,11 @@ test("switching to Plan Flow highlights the open ticket and Escape closes it fro
 
   // Visible again: Escape from the Flow pane (outside #detail) closes the ticket.
   act(() => handle.show!(true));
-  card.focus();
   fireEvent.keyDown(card, { key: "Escape" });
   await waitFor(() => expect(handle.workspace?.selected).toBeNull());
   expect(card.getAttribute("aria-pressed")).toBe("true");
+  // Closing gives the keyboard back to its card.
+  expect(document.activeElement).toBe(card);
 });
 
 test("narrow Plan view switch after returning from a ticket stays on the chosen view instead of reopening the ticket", async () => {
@@ -1701,18 +1732,19 @@ function withWork() {
   );
 }
 
-test("a Plan's Overview is a record column beside the tickets rail, and the rail alone beside an open ticket", async () => {
+test("a Plan's Overview is one column with a Plan | Tickets switch, and the rail alone beside an open ticket", async () => {
   withWork();
   await openPlan();
   act(() => handle.workspace!.setPlanView("overview"));
   const rail = await screen.findByRole("complementary", {
     name: "Plan tickets",
   });
-  const column = screen.getByTestId("plan-record-column");
+  // The record is not on show yet: it is built right after the tickets.
+  const column = await screen.findByTestId("plan-record-column");
   expect(rail.contains(column)).toBe(false);
   expect(
     document.querySelector(".plan-overview")?.getAttribute("data-layout"),
-  ).toBe("split");
+  ).toBe("single");
   // Plan updates and files belong to the column; the rail lists tickets only.
   expect(within(rail).queryByRole("heading", { name: "Files" })).toBeNull();
 

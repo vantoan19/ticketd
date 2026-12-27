@@ -2,11 +2,11 @@
 
 .ticket-notices {
   --ticket-notice-gap: 6px 10px;
-  --ticket-notice-padding: 5px 8px 5px 12px;
+  --ticket-notice-padding: 8px 8px 8px 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 18px;
+  margin-bottom: 32px;
 }
 .ticket-notices:empty {
   display: none;
@@ -42,9 +42,10 @@
   white-space: nowrap;
 }
 .ticket-notices .ui-footer-trailing .ui-button {
-  height: 24px;
-  min-height: 24px;
+  height: 28px;
+  min-height: 28px;
   padding-inline: 8px;
+  gap: 8px;
 }
 .ticket-notices .ui-notice > [data-slot="alert-actions"][data-layout="footer"] {
   flex: 0 1 auto;
@@ -77,7 +78,7 @@
 
 /* Publication notices with inline resolution panels stay stacked vertically. */
 .ticket-notices .ui-notice:has(.publication-candidate-panel) {
-  --ticket-notice-padding: 10px 12px;
+  --ticket-notice-padding: 8px 8px 8px 12px;
   --ticket-notice-gap: 8px;
   flex-direction: column;
   align-items: stretch;
@@ -87,6 +88,19 @@
   .ui-notice-description {
   flex: 0 0 auto;
   white-space: normal;
+}
+
+/* A ticket in Trash says it in one roomier row. */
+.detail-content[data-trashed]
+  .ticket-notices
+  .ui-notice:has(> [data-slot="alert-actions"]) {
+  --ticket-notice-gap: 8px;
+  --ticket-notice-padding: 8px 8px 8px 16px;
+  min-height: 44px;
+}
+.detail-content[data-trashed] .ticket-notices .ui-footer-trailing .ui-button {
+  gap: 8px;
+  padding-inline: 12px;
 }
 
 .ticket-notices-fold {
@@ -149,6 +163,21 @@
   }
 }
 
+/* One short sentence and Restore stay in one row at every width. */
+.ticket-notices .ui-notice[data-trash-notice] {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 8px 8px 16px;
+}
+.ticket-notices
+  .ui-notice[data-trash-notice]
+  > [data-slot="alert-actions"][data-layout="footer"] {
+  width: auto;
+  margin-inline-start: auto;
+}
+
 .ticket-notices .ui-notice:has(> [data-ticket-notice-message]) {
   align-items: center;
   flex-wrap: wrap;
@@ -200,4 +229,9 @@
   .ticket-notices .ui-footer-trailing .ui-button {
     min-height: 44px;
   }
+}
+
+/* The ticket's reference reads as words, not code. */
+[data-ticket-notice-message] code {
+  font: inherit;
 }

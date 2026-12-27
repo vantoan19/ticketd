@@ -18,8 +18,7 @@ const COPY = {
   },
   "workspace-first-run": {
     title: "Your workspace is ready",
-    sentence:
-      "Tickets you and your agents create appear here. Everything stays on this computer unless you choose to sync it.",
+    sentence: "Tickets stay on this computer until you turn on sync.",
     action: "New ticket",
   },
   "tickets-first-run": {
@@ -60,11 +59,11 @@ const COPY = {
   "tickets-search-filtered": {
     title: "No tickets match “{query}”",
     sentence:
-      "Searched titles, descriptions and updates in {name}, with {filters} on.",
+      "Searched titles, descriptions and updates in {name} with {filters} applied.",
   },
   "tickets-filters": {
     title: "No tickets match these filters",
-    sentence: "Nothing in {name} matches the {filters} on.",
+    sentence: "Remove a filter above to see more tickets.",
   },
   "tickets-failed": {
     title: "Couldn't load tickets",

@@ -35,7 +35,11 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+} from "@/test/bridge-defaults";
 import {
   bridge,
   bulkTicket,
@@ -49,6 +53,7 @@ import {
   sidebarNewTicket,
   viewportListeners,
   viewportState,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -164,6 +169,9 @@ test("page zoom palette actions share keyboard operations, current values and re
             ? "Ctrl+-"
             : "Ctrl+0",
       );
+      expect(
+        option.querySelector('[data-slot="command-shortcut"] kbd'),
+      ).toBeNull();
       expect(option.querySelector("kbd")).toBeNull();
       expect(option.getAttribute("aria-keyshortcuts")).toContain("Control+");
       fireEvent.click(option);
@@ -247,7 +255,7 @@ test("page zoom keeps the applied value on native failure, exposes raw Details a
     fail = true;
     fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "Couldn't change zoom. Your previous zoom is kept. Try again.",
+      "Couldn’t change zoom.",
     );
     expect(screen.queryByText("Zoom 125%")).toBeNull();
     expect(screen.queryByText(/native diagnostic/)).toBeNull();
@@ -508,7 +516,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     plans: 0,
   };
   try {
-    bridge.invoke.mockImplementation((command: string, args) => {
+    mockFileViewReads((command: string, args) => {
       if (command === "find_tickets") return [bulkTicket(1)];
       if (command === "recent_documents")
         return [{ id: doc.id, heading: doc.title }];
@@ -544,7 +552,7 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
           check: { status: "valid", format_version: 19, summary },
         };
       return bridgeDefault(command, args);
-    });
+    }, bridge.invoke);
     render(<App />);
     await screen.findByRole("button", { name: /First/ });
     expect(
@@ -582,8 +590,12 @@ test("conditional History, Cleanup and Restore dialogs keep their owner through 
     finishExit(overlay);
     await vi.waitFor(() => expect(history.isConnected).toBe(false));
     await vi.waitFor(() => expect(document.activeElement).toBe(actions));
-    await user.click(screen.getByRole("button", { name: "Files" }));
-    await user.click(screen.getByRole("radio", { name: "Recent" }));
+    await openFiles();
+    for (const closing of document.querySelectorAll(
+      '[data-slot="dialog-content"], [data-slot="dialog-overlay"]',
+    ))
+      finishExit(closing);
+    await user.click(await screen.findByRole("radio", { name: "Recent" }));
     await screen.findByRole("button", { name: file.display_name });
     const more = screen.getByRole("button", { name: "More library actions" });
     more.focus();
@@ -655,6 +667,8 @@ test("Capture saves before its exit, retains the closing editor and reopens empt
         return saved
           ? [{ id: saved.id, heading: saved.title ?? "Captured thought" }]
           : [];
+      if (command === "document_version" && saved)
+        return [saved.updated_at, saved.trashed];
       if (command === "save_document") {
         saved = {
           id: "capture-presence",
@@ -740,11 +754,11 @@ test("narrowing the window keeps Main Chat and the Artifact inspector usable alo
     await screen.findByRole("button", { name: /^Review the example/ }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "example.html" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "example.html", selected: true }),
   ).toBeTruthy();
 
   // The WebView can flush a render between media-query change callbacks.
@@ -755,7 +769,7 @@ test("narrowing the window keeps Main Chat and the Artifact inspector usable alo
     screen.getByRole("region", { name: "Review the example" }),
   ).toBeTruthy();
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
+    within(panel).getByRole("tab", { name: "example.html", selected: true }),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   const sheet = screen.getByRole("dialog", { name: "Navigation" });
@@ -763,12 +777,12 @@ test("narrowing the window keeps Main Chat and the Artifact inspector usable alo
     within(sheet).getByRole("button", { name: "Close navigation" }),
   );
   expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
-  const restoredInspector = screen.getByRole("complementary", {
-    name: "Artifact inspector",
+  const restoredPanel = screen.getByRole("complementary", {
+    name: "Tabs",
   });
   expect(
-    within(restoredInspector).getByRole("tab", {
-      name: "Preview",
+    within(restoredPanel).getByRole("tab", {
+      name: "example.html",
       selected: true,
     }),
   ).toBeTruthy();
@@ -932,7 +946,7 @@ test("a failed native Reset at confirmed 100% retries recovery instead of becomi
   try {
     fireEvent.keyDown(document.body, { key: "0", ctrlKey: true });
     const failure = await screen.findByRole("alert");
-    expect(failure.textContent).toContain("Couldn't change zoom");
+    expect(failure.textContent).toContain("Couldn’t change zoom");
     reject = false;
     fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Zoom 100%")).toBeTruthy();

@@ -13,6 +13,7 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{Chat, ChatTool, ChatToolState};
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanStepView {
     pub text: String,
@@ -20,6 +21,7 @@ pub struct PlanStepView {
     pub active_label: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileView {
     /// Relative to the Chat's folder, or with `~` for the home folder.
@@ -59,7 +61,7 @@ pub enum Report {
     },
 }
 
-fn absolute(path: &str, folder: &str) -> String {
+pub(crate) fn absolute(path: &str, folder: &str) -> String {
     if path.starts_with(['/', '\\']) || path.get(1..2) == Some(":") || folder.is_empty() {
         path.to_owned()
     } else if folder.starts_with(r"\\?\") {
@@ -200,12 +202,14 @@ pub fn plan_checklist(plan: &PlanRecord) -> String {
 // Live session: context window and settings
 // ---------------------------------------------------------------------------
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContextCategoryView {
     pub name: String,
     pub tokens: u64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContextView {
     pub used: u64,
@@ -237,18 +241,23 @@ pub fn context(live: &ChatLive) -> Option<ContextView> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingOptionView {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
     pub is_default: bool,
+    /// The provider's model ID for a model alias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
     /// For a permission option: `read_only`, `ask`, `accept_edits` or `full_access`.
     pub permission: Option<&'static str>,
     /// It can be chosen: the harness's own policy allows it.
     pub allowed: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingChangeView {
     pub value: String,
@@ -258,6 +267,7 @@ pub struct SettingChangeView {
     pub reason: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingView {
     pub current: Option<String>,
@@ -272,6 +282,7 @@ pub struct SettingView {
     pub change: Option<SettingChangeView>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingsView {
     pub model: Option<SettingView>,
@@ -316,11 +327,13 @@ fn option_view(option: &ticketd_chat_host::SettingOption) -> SettingOptionView {
         label: option.label.clone(),
         description: option.description.clone(),
         is_default: option.is_default,
+        resolved: option.resolved.clone(),
         permission: option.permission.map(permission_name),
         allowed: option.allowed,
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelChoiceView {
     #[serde(flatten)]
@@ -333,6 +346,7 @@ pub struct ModelChoiceView {
 
 /// What New Chat's picker offers for one harness before any session: what the
 /// installed harness itself reported.
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessOptionsView {
     pub harness_id: String,
@@ -391,7 +405,8 @@ impl HarnessOptionsView {
     ) -> Option<String> {
         let chosen = match model {
             Some(model) => match self.models.iter().find(|choice| choice.model.id == model) {
-                Some(choice) => Some(choice),
+                Some(choice) if choice.model.allowed => Some(choice),
+                Some(_) => return Some(format!("{model} is not a model it lets ticketd choose")),
                 None => return Some(format!("{model} is not a model it offers")),
             },
             None => self.models.iter().find(|choice| choice.model.is_default),
@@ -539,6 +554,31 @@ mod tests {
         );
         let already_absolute = r"C:\work\checkout\fixture.txt";
         assert_eq!(absolute(already_absolute, folder), already_absolute);
+    }
+
+    #[test]
+    fn refusal_rejects_a_disallowed_model() {
+        let model = |id: &str, allowed: bool| ModelChoiceView {
+            model: SettingOptionView {
+                resolved: None,
+                id: id.to_owned(),
+                label: id.to_owned(),
+                description: None,
+                is_default: false,
+                permission: None,
+                allowed,
+            },
+            efforts: Vec::new(),
+            runs_as: None,
+        };
+        let view = HarnessOptionsView {
+            harness_id: "codex".to_owned(),
+            models: vec![model("allowed-model", true), model("blocked-model", false)],
+            permission: None,
+            unavailable: None,
+        };
+        assert_eq!(view.refusal(Some("allowed-model"), None, None), None);
+        assert!(view.refusal(Some("blocked-model"), None, None).is_some());
     }
 
     #[test]

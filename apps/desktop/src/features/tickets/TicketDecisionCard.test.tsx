@@ -294,11 +294,8 @@ test("a truncated report stays readable while Retry loads its full text", async 
   expect(error.textContent).toContain("Couldn't load the full report");
   expect(card.getByText("Implemented the rail.")).toBeTruthy();
   fireEvent.click(within(error).getByRole("button", { name: "Retry" }));
-  expect(
-    await card.findByText(
-      "Implemented the rail. Verified keyboard navigation.",
-    ),
-  ).toBeTruthy();
+  expect(await card.findByText("Verified keyboard navigation.")).toBeTruthy();
+  expect(card.getByText("Implemented the rail.")).toBeTruthy();
   expect(card.queryByRole("alert")).toBeNull();
   expect(readFullReport.mock.calls).toEqual([
     [{ reference: ticket.reference, id: report.activity_id }],
@@ -521,8 +518,20 @@ test.each([false, true])(
   },
 );
 
-test.each(["Todo", "Done", "Canceled", "Duplicate", "Trash"])(
-  "the review and update cards stay out of %s",
+test("a duplicate leaves its latest update to Activity", async () => {
+  ticket = { ...review, status: "Duplicate" };
+  open();
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      "latest_update",
+      expect.anything(),
+    ),
+  );
+  expect(screen.queryByRole("region", { name: "Latest update" })).toBeNull();
+});
+
+test.each(["Todo", "Done", "Canceled", "Trash"])(
+  "the latest report in %s does not expose review decisions",
   async (status) => {
     ticket = {
       ...review,
@@ -531,9 +540,18 @@ test.each(["Todo", "Done", "Canceled", "Duplicate", "Trash"])(
     };
     open();
     await screen.findByText("How would you know it worked?");
+    if (status === "Trash") {
+      expect(
+        screen.queryByRole("region", { name: "Latest update" }),
+      ).toBeNull();
+    } else {
+      expect(
+        await screen.findByRole("region", { name: "Latest update" }),
+      ).toBeTruthy();
+    }
     expect(
       screen.queryByRole("region", {
-        name: /Ready for review|Latest update|Done/,
+        name: /Ready for review|Done/,
       }),
     ).toBeNull();
   },
@@ -906,6 +924,42 @@ test.each([
   },
 );
 
+test("the newest update stays in the card while an agent works", async () => {
+  ticket = { ...review, status: "In progress" };
+  latest = update("Started the Windows smoke check.");
+  render(
+    ticketView(vi.fn(), [ticket], undefined, {
+      kind: "working",
+      agents: [
+        {
+          id: "trace-worker",
+          chat_id: "trace-chat",
+          chat_title: "Trace comparison",
+          retention: "active",
+          harness_name: "Codex",
+          title: "Compare traces",
+          started_at: latest.reported_at,
+          work: {
+            id: "check-traces",
+            task: "Compare traces",
+            state: "working",
+            unidentified_sub_agent: false,
+          },
+        },
+      ],
+    }),
+  );
+  const card = within(
+    await screen.findByRole("region", { name: "Latest update" }),
+  );
+  expect(
+    await card.findByText("Started the Windows smoke check."),
+  ).toBeTruthy();
+  expect(card.getByRole("region", { name: "Working" }).textContent).toContain(
+    "Compare traces",
+  );
+});
+
 function evidenceRecord(
   kind: Evidence["kind"],
   name: string,
@@ -922,7 +976,7 @@ function evidenceRecord(
   };
 }
 
-test("update proof leads with the pull request, then verification, then more evidence", async () => {
+test("update proof is one line, a check before a pull request", async () => {
   ticket = { ...review, status: "In progress" };
   const pr = evidenceRecord(
     "pull_request",
@@ -949,31 +1003,25 @@ test("update proof leads with the pull request, then verification, then more evi
   const group = within(
     await screen.findByRole("group", { name: "Update evidence" }),
   );
+  expect(group.queryByRole("link", { name: "PR #23" })).toBeNull();
+  const verification = group.getByRole("button", { name: "Regression suite" });
   expect(
-    group
-      .getByRole("link", { name: "PR #23" })
-      .compareDocumentPosition(
-        group.getByRole("button", { name: "Regression suite" }),
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    within(verification).getByText("Regression suite · 23 tests passed."),
   ).toBeTruthy();
-  fireEvent.click(group.getByRole("button", { name: "Regression suite" }));
-  expect(
-    within(
-      await screen.findByRole("dialog", { name: "Regression suite" }),
-    ).getByText("23 tests passed."),
-  ).toBeTruthy();
-  fireEvent.keyDown(document.activeElement ?? document.body, {
-    key: "Escape",
-  });
-  fireEvent.click(group.getByRole("button", { name: "+2 evidence" }));
+  fireEvent.click(verification);
+  expect(screen.queryByRole("dialog", { name: "Regression suite" })).toBeNull();
+  expect(group.queryByRole("button", { name: /evidence$/ })).toBeNull();
+});
+
+test("an update without its own proof opens the evidence list", async () => {
+  ticket = { ...review, status: "In progress" };
+  const commit = evidenceRecord("commit", "Merge commit", "c0ffee");
+  evidence = { items: [commit], total: 1, proof: [] };
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "+1 evidence" }));
   expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "Evidence 4" }),
+    screen.getByRole("heading", { name: "Evidence 1" }),
   );
-  const evidenceSection = within(
-    screen.getByRole("region", { name: "Evidence" }),
-  );
-  expect(evidenceSection.getByText("Implementation branch")).toBeTruthy();
-  expect(evidenceSection.getByText("Merge commit")).toBeTruthy();
 });
 
 test("a successful decision suggests the next In review ticket, wrapping at the end", async () => {
@@ -1384,7 +1432,7 @@ test("the review names open blockers and opens the same list as the context line
   expect(select).toHaveBeenCalledWith("T-KQ2");
 });
 
-test("Move to Done promotes from paper to solid primary once all prerequisite blockers are resolved", async () => {
+test("Move to Done stays the main button while blockers are open, and says so", async () => {
   const signal = fakeChangeSignal();
   ticket = {
     ...review,
@@ -1407,7 +1455,7 @@ test("Move to Done promotes from paper to solid primary once all prerequisite bl
     card
       .getByRole("button", { name: "Move to Done" })
       .getAttribute("data-variant"),
-  ).toBe("paper");
+  ).toBe("default");
   expect(
     card.getByRole("button", { name: "1 blocker still open" }),
   ).toBeTruthy();
@@ -2038,6 +2086,11 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
   );
   const acceptanceBtn = card.getByRole("button", { name: "Acceptance 1 of 2" });
   expect(
+    acceptanceBtn
+      .closest('[data-slot="card-footer"]')
+      ?.getAttribute("data-size"),
+  ).toBe("tray");
+  expect(
     acceptanceBtn.querySelector(".ticket-acceptance-long")?.textContent,
   ).toBe("Acceptance 1 of 2");
   expect(
@@ -2051,4 +2104,11 @@ test("Decision card footer keeps both full and compact 1/2 acceptance labels and
   expect(
     sendBackAcceptance.querySelector(".ticket-acceptance-short")?.textContent,
   ).toBe("1/2");
+  const reason = card.getByRole("textbox", { name: "What needs to change?" });
+  expect(document.activeElement).toBe(reason);
+  fireEvent.change(reason, { target: { value: "Check the retry." } });
+  fireEvent.keyDown(reason, { key: "Escape" });
+  expect(document.activeElement).toBe(
+    card.getByRole("button", { name: "Send back" }),
+  );
 });

@@ -270,3 +270,55 @@ test("a selection past the end of a shortened result list falls back to the last
     results()[results().length - 1]?.id,
   );
 });
+
+test("search keeps a saved connection and a colliding unsaved provider on separate pages", () => {
+  const desk: SourceEntry = {
+    ...githubSource,
+    connector: {
+      ...githubSource.connector,
+      provider: "desk",
+      name: "Desk",
+      schema: {
+        fields: [
+          { key: "board", label: "Board", required: true, type: "text" },
+        ],
+      },
+    },
+    saved: {
+      id: "desk-2",
+      name: "Desk Studio",
+      provider: "desk",
+      config: { board: "Existing" },
+      account: "studio",
+      saved_at: "2026-01-01T00:00:00Z",
+    },
+  };
+  const deskNext: SourceEntry = {
+    ...desk,
+    connector: { ...desk.connector, provider: "desk-2", name: "Desk Next" },
+    saved: null,
+  };
+  sourceList = [desk, deskNext];
+  const openSetting = vi.fn();
+  render(<Harness openSetting={openSetting} query="desk" />);
+  const links = results().map((el) => ({
+    text: el.textContent ?? "",
+    href: el.getAttribute("href"),
+  }));
+  const studio = links.find((item) => item.text.includes("Desk Studio"));
+  const next = links.find((item) => item.text.includes("Desk Next"));
+  expect(studio).toBeTruthy();
+  expect(next).toBeTruthy();
+  const studioDiscovery = links.find(
+    (item) =>
+      item.text.includes("Discovery") &&
+      item.text.includes("Connections › Desk Studio"),
+  );
+  const nextDiscovery = links.find(
+    (item) =>
+      item.text.includes("Discovery") &&
+      item.text.includes("Connections › Desk Next"),
+  );
+  expect(studioDiscovery?.href).toBe("#settings-source-desk-2");
+  expect(nextDiscovery?.href).not.toBe("#settings-source-desk-2");
+});

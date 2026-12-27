@@ -45,6 +45,7 @@ fn host_at(workspace: &Path) -> ChatHost {
     let path = workspace.join("workspace.sqlite3");
     let adapter = (registration(HARNESS).unwrap().make_adapter)(&HostResources {
         executable_directory: None,
+        locator: None,
     })
     .unwrap();
     ChatHost::new(

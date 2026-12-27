@@ -12,6 +12,11 @@ export type Skip = typeof skip;
 export type Fill = {
   readonly key: readonly unknown[];
   /**
+   * `key` is a prefix: the fill applies to every cached entry whose key starts
+   * with it (for example every argument set of one paged read).
+   */
+  readonly prefix?: boolean;
+  /**
    * The entry's new value from its cached one (undefined when nothing is
    * cached); undefined leaves the entry as it is.
    */
@@ -86,13 +91,40 @@ export function read<A, V>(spec: {
 
 export function pagedRead<A, P, V>(spec: {
   key: string;
+  /**
+   * How a returned Ticket changes a loaded page, in every cached entry of this
+   * read whatever its arguments. Return the same page when it holds nothing to
+   * change; pages are never added or reordered.
+   */
+  seededBy?: { ticket: (ticket: Ticket, page: P) => P };
   call: (args: A, offset: number) => Promise<P>;
   next: (page: P, pages: readonly P[]) => number | null;
   join: (pages: readonly P[]) => V;
   failure: string | ((args: A) => string);
   more: string | ((args: A) => string);
 }): PagedReadSpec<A, V, P> {
-  return { kind: "paged", ...spec };
+  const { seededBy, ...declared } = spec;
+  const paged: PagedReadSpec<A, V, P> = { kind: "paged", ...declared };
+  const seed = seededBy?.ticket;
+  if (seed) {
+    seeders.push((ticket) => ({
+      key: [paged.kind, paged.key],
+      prefix: true,
+      apply: (cached) => pagesChanged(cached, (page: P) => seed(ticket, page)),
+    }));
+  }
+  return paged;
+}
+
+// A cached paged value with `update` applied to each page; undefined when no
+// page changed or nothing is cached.
+function pagesChanged<P>(cached: unknown, update: (page: P) => P): unknown {
+  if (cached === undefined) return undefined;
+  const data = cached as { pages: P[]; pageParams: unknown[] };
+  const pages = data.pages.map((page) => update(page));
+  return pages.every((page, index) => page === data.pages[index])
+    ? undefined
+    : { ...data, pages };
 }
 
 /**
@@ -165,14 +197,7 @@ export function updatePagedRead<A, V, P>(
 ): Fill {
   return {
     key: readKey(spec, args),
-    apply: (cached) => {
-      if (cached === undefined) return undefined;
-      const data = cached as { pages: P[]; pageParams: unknown[] };
-      const pages = data.pages.map((page) => update(page));
-      return pages.every((page, index) => page === data.pages[index])
-        ? undefined
-        : { ...data, pages };
-    },
+    apply: (cached) => pagesChanged(cached, update),
   };
 }
 

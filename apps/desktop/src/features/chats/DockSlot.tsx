@@ -31,30 +31,37 @@ export function DockSlot({
     const content = inner.current;
     if (!slot || !content || typeof ResizeObserver === "undefined") return;
     let height = content.offsetHeight;
-    slot.style.height = `${height}px`;
+    slot.style.setProperty("--chat-dock-height", `${height}px`);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       const next = content.offsetHeight;
       if (next === height) return;
       height = next;
+      slot.style.setProperty("--chat-dock-height", `${height}px`);
+      clearTimeout(timer);
+      const duration = spring("smooth").duration;
+      if (!duration) {
+        delete slot.dataset.gliding;
+        delete slot.dataset.following;
+        return;
+      }
       slot.dataset.gliding = "";
       // A box inside moves its own height (Space): the slot is its height
       // frame by frame. A glide begun anew every frame would never get going.
       if (spaceMoving(content)) slot.dataset.following = "";
       else delete slot.dataset.following;
-      slot.style.height = `${next}px`;
-      clearTimeout(timer);
-      // The glide is the smooth spring (`.chat-dock-slot`); reduced motion and a
-      // held key make it zero.
       timer = setTimeout(
         () => delete slot.dataset.gliding,
-        spring("smooth").duration * 1000 + 50,
+        duration * 1000 + 50,
       );
     });
     observer.observe(content);
     return () => {
       observer.disconnect();
       clearTimeout(timer);
+      slot.style.removeProperty("--chat-dock-height");
+      delete slot.dataset.following;
+      delete slot.dataset.gliding;
     };
   }, []);
   return (

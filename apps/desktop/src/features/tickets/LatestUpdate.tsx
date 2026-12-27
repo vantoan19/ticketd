@@ -1,6 +1,6 @@
 import type { MouseEventHandler, ReactNode } from "react";
 import { progressBrief } from "./progress-brief";
-import { ArrowUp, Bot, User } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Time } from "@/components/ui/time";
@@ -79,7 +79,7 @@ function Preview({
 }) {
   const now = useNow();
   const who = update?.editing_agent ?? "You";
-  const Icon = update?.editing_agent ? Bot : User;
+  const icon = update?.editing_agent ? "Bot" : "User";
   const when = update && (
     <span>
       {who} · {relativeDateTime(update.reported_at, now)}
@@ -109,7 +109,7 @@ function Preview({
         aria-description={exact}
         onClick={() => onOpen?.(update.activity_id)}
       >
-        <Icon aria-hidden="true" />
+        <DesktopIcon name={icon} size={14} />
         {when}
         <span>{text}</span>
       </button>
@@ -131,7 +131,7 @@ function Preview({
           onClick={() => onOpen?.(update.activity_id)}
         >
           <span className="latest-update-meta">
-            <Icon aria-hidden="true" />
+            <DesktopIcon name={icon} size={14} />
             {when}
           </span>
           <span className="latest-update-text">{text}</span>
@@ -164,7 +164,8 @@ export function LatestUpdateSpineNode({
 }) {
   return (
     <SpineRow
-      icon={ArrowUp}
+      icon="ArrowUp"
+      data-latest-update=""
       data-update-id={update.activity_id}
       data-open={confirming || undefined}
       trailing={
@@ -177,7 +178,11 @@ export function LatestUpdateSpineNode({
       }
       time={<Time value={update.reported_at} format="compact" />}
     >
-      <button type="button" className="ui-spine-action" onClick={onJump}>
+      <button
+        type="button"
+        className="ui-spine-action latest-update-pointer"
+        onClick={onJump}
+      >
         <span>
           {author ? (
             <>

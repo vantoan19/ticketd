@@ -244,7 +244,7 @@ export function ReviewBody({
                 <h4>{candidate.title}</h4>
                 <div className="publication-inline-actions">
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="paper"
                     disabled={busy || !attach?.available}
                     onClick={() =>
@@ -254,7 +254,7 @@ export function ReviewBody({
                     This is it — link it
                   </Button>
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="ghost"
                     disabled={busy}
                     onClick={() =>
@@ -292,7 +292,7 @@ export function ReviewBody({
         <div className="publication-inline-actions">
           <Button
             variant="ghost"
-            size="sm"
+            size="compact"
             disabled={busy}
             onClick={checkAgain}
           >
@@ -300,7 +300,7 @@ export function ReviewBody({
           </Button>
           <Button
             variant="link"
-            size="sm"
+            size="compact"
             disabled={busy || !attach?.available}
             onClick={() => setLinking(!linking)}
           >
@@ -308,7 +308,7 @@ export function ReviewBody({
           </Button>
           <Button
             variant="paper"
-            size="sm"
+            size="compact"
             disabled={busy || !notCreated?.available}
             title={notCreated?.detail}
             aria-describedby={`publication-retry-${attempt.id}`}

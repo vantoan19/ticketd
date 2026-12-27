@@ -1,11 +1,22 @@
 import { createContext } from "react";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 
 /** `backLabel` names where the reader's Back goes when the caller knows (a Plan). */
 export const DocumentNavigation = createContext<
   ((id: string, backLabel?: string) => void) | null
 >(null);
 
-export const PlanNavigation = createContext<((id: string) => void) | null>(
+export const PlanNavigation = createContext<
+  ((id: string, options?: RecordClickOptions) => void) | null
+>(null);
+
+/** Follows a `ticketd://artifact/` link. */
+export const ArtifactNavigation = createContext<((uri: string) => void) | null>(
+  null,
+);
+
+/** Opens an Artifact, by its id, at its current version. */
+export const ArtifactOpener = createContext<((id: string) => void) | null>(
   null,
 );
 

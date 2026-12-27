@@ -2,6 +2,27 @@
 //! Whether an Automation is on, and where it has read the Workspace event log to,
 //! belong to this device and live beside the record, not in it.
 
+use crate::format::{ChangeToken::Moves, Storage, Table};
+
+pub(crate) const STORAGE: Storage = Storage::baseline(&[
+    Table::omitted(
+        "automation_arrivals",
+        "device-local: whether Workspace sync brought an Automation here switched off",
+        Moves,
+    ),
+    Table::omitted(
+        "automation_device_state",
+        "device-local: whether an Automation is on here, and its place in the event log",
+        Moves,
+    ),
+    Table::exported(
+        "automations",
+        "id, name, definition, trashed, created_at",
+        Moves,
+    )
+    .legacy_export_order(69),
+]);
+
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -24,6 +45,7 @@ pub const MOST_SCHEDULE_HOURS: u32 = 168;
 /// The `step_id` of a problem with the trigger, which is a card but not a step.
 pub const AUTOMATION_TRIGGER_ID: &str = "trigger";
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Everything a person sets on an Automation. It is the synchronized part.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationDefinition {
@@ -38,6 +60,7 @@ pub struct AutomationDefinition {
     pub steps: Vec<Step>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
@@ -69,6 +92,7 @@ impl Trigger {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Schedule {
@@ -82,6 +106,7 @@ pub enum Schedule {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Weekday {
@@ -94,6 +119,7 @@ pub enum Weekday {
     Sun,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Condition {
@@ -105,6 +131,7 @@ pub enum Condition {
     Tag { tag: String, has: bool },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     /// Stable for the life of the step, so a run can say which step it is on.
@@ -113,6 +140,7 @@ pub struct Step {
     pub action: StepAction,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a step does. The three that can fail may carry a failure path, which runs
 /// to its end in place of the rest of the flow; an If has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +204,7 @@ impl StepAction {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a Change ticket step does to the ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -186,6 +215,7 @@ pub enum StepChange {
     PostUpdate { text: String },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotifyTarget {
@@ -193,6 +223,7 @@ pub enum NotifyTarget {
     Run,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Check {
@@ -208,6 +239,7 @@ pub enum Check {
     },
     /// Absent until a project is chosen; `Some(None)` is "No project".
     Project {
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -218,6 +250,7 @@ pub enum Check {
     },
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Why an Automation cannot be switched on yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationProblem {
@@ -228,6 +261,7 @@ pub struct AutomationProblem {
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Automation {
     pub id: String,
@@ -455,7 +489,7 @@ pub(crate) fn reason(definition: &AutomationDefinition, problem: &AutomationProb
     format!("{label}: {}{}", first.unwrap_or_default(), message.as_str())
 }
 
-fn uses_agent(steps: &[Step], agent: &str) -> bool {
+pub(crate) fn uses_agent(steps: &[Step], agent: &str) -> bool {
     steps.iter().any(|step| {
         matches!(&step.action, StepAction::RunAgent { agent_id: Some(id), .. } if id == agent)
             || step
@@ -503,7 +537,7 @@ fn tidy_steps(steps: &mut [Step], seen: &mut HashSet<String>) -> Result<(), Erro
 
 /// The definition as it is stored: the name trimmed, tags named the way tickets
 /// store them, and every step with an id of its own.
-fn tidied(mut definition: AutomationDefinition) -> Result<AutomationDefinition, Error> {
+pub(crate) fn tidied(mut definition: AutomationDefinition) -> Result<AutomationDefinition, Error> {
     definition.name = definition.name.trim().to_owned();
     if definition.name.chars().count() > AUTOMATION_NAME_LIMIT {
         return Err(Error::InvalidAutomation(format!(
@@ -541,7 +575,7 @@ fn encode(definition: &AutomationDefinition) -> Result<String, Error> {
     .map_err(|error| Error::InvalidAutomation(error.to_string()))
 }
 
-fn decode(name: String, stored: &str) -> Result<AutomationDefinition, Error> {
+pub(crate) fn decode(name: String, stored: &str) -> Result<AutomationDefinition, Error> {
     let stored: Stored = serde_json::from_str(stored)
         .map_err(|error| Error::InvalidAutomation(error.to_string()))?;
     if stored.schema_version > SCHEMA_VERSION {
@@ -565,7 +599,7 @@ fn agent_ids(connection: &Connection) -> Result<HashSet<String>, Error> {
 }
 
 /// The Automations that are not deleted, newest first, or only the one with `id`.
-fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Automation>, Error> {
+pub(crate) fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Automation>, Error> {
     let agents = agent_ids(connection)?;
     let mut statement = connection.prepare(
         "SELECT a.id, a.name, a.definition, d.automation_id IS NOT NULL, EXISTS(SELECT 1 FROM automation_arrivals WHERE automation_id = a.id) FROM automations a LEFT JOIN automation_device_state d ON d.automation_id = a.id WHERE a.trashed = 0 AND (?1 IS NULL OR a.id = ?1) ORDER BY a.rowid DESC",
@@ -819,10 +853,10 @@ impl Workspace {
         may_switch_off: bool,
     ) -> Result<Automation, Error> {
         let definition = tidied(definition)?;
-        // Keeps its own savepoint rather than the write scope: a draft that would switch
+        // Uses an explicit savepoint: a draft that would switch
         // the Automation off rolls its edit back and still succeeds, which a scope
         // (committed on `Ok`) cannot express. It logs no Workspace event to fold.
-        let transaction = self.connection.savepoint()?;
+        let transaction = crate::write_scope::begin_savepoint(&mut self.connection)?;
         crate::write_scope::lock(&transaction)?;
         // A schedule counts again from a change to what starts the Automation, so
         // an old count never fires the new schedule at once. One that could not be

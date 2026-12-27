@@ -1,11 +1,26 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler, useState } from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Ticket } from "@/lib/api/client";
+import type { Project, Ticket } from "@/lib/api/client";
+import type { Entry } from "@/lib/api/inbox";
+import type { PlanChoice } from "./ticket-actions-support";
 import { TicketList } from "./TicketList";
+import { InboxAttentionContext } from "./use-inbox-attention";
 import type { RowScope } from "./ticket-row";
+import type { ChangeSignal } from "@/lib/workspace-reads";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { createComponentDrawCounter } from "@/test/component-draws";
 import { ticketAgentFixtures } from "@/features/chats/ticket-agent-fixtures";
 import {
   ChatFeatureContext,
@@ -13,9 +28,23 @@ import {
 } from "@/features/chats/use-chats";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const rowDraws = vi.hoisted(() => [] as string[]);
 vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("./TicketContextTarget", async (original) => {
+  const actual = await original<typeof import("./TicketContextTarget")>();
+  return {
+    ...actual,
+    TicketContextTarget: (
+      props: Parameters<typeof actual.TicketContextTarget>[0],
+    ) => {
+      rowDraws.push(props.ticket.reference);
+      return actual.TicketContextTarget(props);
+    },
+  };
+});
 afterEach(() => {
   cleanup();
+  rowDraws.length = 0;
   bridge.invoke.mockReset();
 });
 
@@ -43,9 +72,9 @@ const scope: RowScope = {
   plans: [{ id: "e1", name: "Launch" }],
   projects: [{ id: "p1", name: "Website" }],
 };
-function renderList(tickets: Ticket[], props = {}) {
+function renderList(tickets: Ticket[], props = {}, signal?: ChangeSignal) {
   return render(
-    <TestReads>
+    <TestReads {...(signal && { signal })}>
       <TicketList
         tickets={tickets}
         selected={null}
@@ -66,6 +95,59 @@ const prerequisite = (reference: string, status: string) => ({
   trashed: false,
   // The core says which statuses still block; only Done does.
   unresolved: status !== "Done",
+});
+
+test("marks only tickets with unread, undeleted updates", () => {
+  const tickets = [
+    ticket(),
+    ticket({ id: "2", reference: "T-KQ2", title: "Read update" }),
+    ticket({ id: "3", reference: "T-KQ3", title: "Deleted update" }),
+  ];
+  const entries: Entry[] = tickets.map(({ reference, title }, index) => ({
+    id: index + 1,
+    reference,
+    title,
+    kind: "activity",
+    from_value: "",
+    to_value: "Review finished",
+    timestamp: "2026-11-28T12:00:00Z",
+    editing_agent: "reviewer",
+    read: index === 1,
+    deleted: index === 2,
+  }));
+  render(
+    <TestReads>
+      <InboxAttentionContext.Provider
+        value={{
+          entries,
+          statuses: new Map(),
+          reminders: new Map(),
+          latestStatusChanges: new Map(),
+          waitingChats: [],
+          chats: [],
+          needsCount: 1,
+          loading: false,
+          error: null,
+          reload: vi.fn(),
+        }}
+      >
+        <TicketList
+          tickets={tickets}
+          selected={null}
+          onOpen={vi.fn()}
+          onToggle={vi.fn()}
+          selectable
+          bulkSelection={[]}
+          scope={scope}
+        />
+      </InboxAttentionContext.Provider>
+    </TestReads>,
+  );
+
+  const first = screen.getByRole("button", { name: /First ticket/ });
+  expect(screen.getByRole("img", { name: "Unread update" })).toBe(
+    within(first).getByRole("img", { name: "Unread update" }),
+  );
 });
 
 test("opens a worker from the List state and keeps the ticket opening action", async () => {
@@ -234,6 +316,81 @@ test.each([null, "T-KQ1"])(
   },
 );
 
+test.each([
+  { restore: "visibility only", outcome: "revoked" },
+  { restore: "visibility before focus", outcome: "rejected" },
+  { restore: "focus before visibility", outcome: "authorized" },
+] as const)(
+  "revalidates List pull request flags on restore ($restore, $outcome)",
+  async ({ restore, outcome }) => {
+    const visible = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    const until = new Date(Date.now() + 60_000).toISOString();
+    const privateFlag = [
+      {
+        reference: "T-KQ1",
+        checks_failed_until: [until],
+        changes_requested_until: [],
+      },
+    ];
+    const staleRead = deferred<typeof privateFlag>();
+    const restoredRead = deferred<typeof privateFlag>();
+    let response: typeof privateFlag | Promise<typeof privateFlag> =
+      privateFlag;
+    const readAttention = vi.fn(() => response);
+    bridge.invoke.mockImplementation((command) =>
+      command === "ticket_pull_request_attention" ? readAttention() : [],
+    );
+    const flag = {
+      name: /First ticket/,
+      description: "Checks failed on 1 pull request.",
+    };
+    const focus = () =>
+      act(() => void window.dispatchEvent(new Event("focus")));
+    const show = (visibility: DocumentVisibilityState) => {
+      visible.mockReturnValue(visibility);
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    };
+    try {
+      const signal = fakeChangeSignal();
+      renderList([ticket()], {}, signal);
+      expect(await screen.findByRole("button", flag)).toBeTruthy();
+      // Leave a background read in flight while the last verified flag is shown.
+      response = staleRead.promise;
+      readAttention.mockClear();
+      act(() => signal.change());
+      expect(readAttention).toHaveBeenCalled();
+      expect(screen.getByRole("button", flag)).toBeTruthy();
+      show("hidden");
+      expect(screen.queryByRole("button", flag)).toBeNull();
+
+      if (restore === "focus before visibility") focus();
+      response = restoredRead.promise;
+      readAttention.mockClear();
+      show("visible");
+      expect(screen.queryByRole("button", flag)).toBeNull();
+      if (restore === "visibility before focus") focus();
+      expect(screen.queryByRole("button", flag)).toBeNull();
+      expect(readAttention).toHaveBeenCalled();
+
+      await act(async () => staleRead.resolve(privateFlag));
+      expect(screen.queryByRole("button", flag)).toBeNull();
+      await act(async () => {
+        if (outcome === "rejected") restoredRead.reject(new Error("Offline"));
+        else restoredRead.resolve(outcome === "authorized" ? privateFlag : []);
+      });
+      if (outcome === "authorized") {
+        expect(screen.getByRole("button", flag)).toBeTruthy();
+      } else {
+        expect(screen.queryByRole("button", flag)).toBeNull();
+      }
+    } finally {
+      visible.mockRestore();
+    }
+  },
+);
+
 test("names an unfinished prerequisite on a blocked Todo ticket", () => {
   renderList([
     ticket({
@@ -245,7 +402,7 @@ test("names an unfinished prerequisite on a blocked Todo ticket", () => {
       ],
     }),
   ]);
-  expect(screen.getByText("Blocked by T-KQ2 and 1 more")).toBeTruthy();
+  expect(screen.getByText("Blocked by 2 tickets")).toBeTruthy();
 });
 
 test("a ready ticket has no redundant state word", () => {
@@ -456,13 +613,10 @@ test("a Plan and a project carry different icons", () => {
     ticket({ id: "2", reference: "T-KQ2", project_id: "p1" }),
   ]);
   const icon = (name: string) =>
-    screen
-      .getByText(name)
-      .closest(".ticket-row-context")
-      ?.querySelector("svg")
-      ?.getAttribute("class");
-  expect(icon("Launch")).toContain("lucide-layers");
-  expect(icon("Website")).toContain("lucide-folder");
+    screen.getByText(name).closest(".ticket-row-context")?.querySelector("svg")
+      ?.innerHTML;
+  expect(icon("Launch")).toBeTruthy();
+  expect(icon("Website")).not.toBe(icon("Launch"));
   expect(container.querySelectorAll(".ticket-row-context svg")).toHaveLength(2);
 });
 
@@ -559,11 +713,14 @@ test("a one line row names blockers without repeating Ready", () => {
 
 test("the list is one Tab stop and arrows, J/K, Home and End move within it", () => {
   // list R-08: every row used to be its own Tab stop.
+  const onOpen = vi.fn();
+  const onToggle = vi.fn();
+  const onSelectMany = vi.fn();
   renderList(
     [1, 2, 3].map((n) =>
       ticket({ id: String(n), reference: `T-KQ${n}`, title: `Ticket ${n}` }),
     ),
-    { selected: "T-KQ2" },
+    { selected: "T-KQ2", onOpen, onToggle, onSelectMany },
   );
   const rows = () =>
     Array.from(document.querySelectorAll<HTMLButtonElement>(".ticket-row"));
@@ -574,6 +731,10 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   fireEvent.keyDown(rows()[1]!, { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows()[2]);
   expect(stops()).toEqual([rows()[2]]);
+  fireEvent.keyDown(rows()[2]!, { key: " " });
+  expect(onToggle).toHaveBeenCalledExactlyOnceWith("T-KQ3");
+  expect(rows()[2]?.getAttribute("aria-pressed")).toBe("false");
+  expect(rows()[1]?.getAttribute("aria-pressed")).toBe("true");
   fireEvent.keyDown(rows()[2]!, { key: "k" });
   expect(document.activeElement).toBe(rows()[1]);
   fireEvent.keyDown(rows()[1]!, { key: "Home" });
@@ -581,6 +742,85 @@ test("the list is one Tab stop and arrows, J/K, Home and End move within it", ()
   fireEvent.keyDown(rows()[0]!, { key: "End" });
   expect(document.activeElement).toBe(rows()[2]);
   expect(stops()).toHaveLength(1);
+  fireEvent.keyDown(rows()[2]!, { key: "ArrowUp", shiftKey: true });
+  expect(document.activeElement).toBe(rows()[1]);
+  expect(stops()).toEqual([rows()[1]]);
+  expect(onSelectMany).toHaveBeenCalledExactlyOnceWith(["T-KQ2", "T-KQ3"]);
+  // Beside an open ticket the arrows and J/K open the next one; Home and End do not.
+  expect(onOpen.mock.calls).toEqual([["T-KQ3"], ["T-KQ2"]]);
+  fireEvent.keyDown(rows()[1]!, { key: "Enter" });
+  expect(onOpen).toHaveBeenCalledTimes(3);
+  expect(onOpen).toHaveBeenLastCalledWith("T-KQ2");
+});
+
+test("focus-only arrows move the Tab stop without rebuilding the list", async () => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  const rowAction = vi.fn(() => null);
+  const { container } = renderList(
+    [1, 2, 3].map((n) =>
+      ticket({ id: String(n), reference: `T-KQ${n}`, title: `Ticket ${n}` }),
+    ),
+    { rowAction, onOpen },
+  );
+  const first = screen.getByRole("button", { name: /Ticket 1/ });
+  const second = screen.getByRole("button", { name: /Ticket 2/ });
+  const stops = () => [
+    ...container.querySelectorAll('.ticket-row[tabindex="0"]'),
+  ];
+
+  await user.tab();
+  expect(document.activeElement).toBe(first);
+  rowAction.mockClear();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(second);
+  expect(stops()).toEqual([second]);
+  await user.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(first);
+  expect(stops()).toEqual([first]);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(rowAction).not.toHaveBeenCalled();
+});
+
+test("closing Done and filtering restore the one row in the Tab order", async () => {
+  const user = userEvent.setup();
+  const active = inStatus(1, "In progress");
+  const open = inStatus(2, "Todo");
+  const done = inStatus(3, "Done");
+  const tickets = [active, open, done];
+  const view = (tickets: Ticket[], doneOpen: boolean, scopeKey = "all") => (
+    <TestReads>
+      <TicketList
+        tickets={tickets}
+        scopeKey={scopeKey}
+        grouping={{
+          counts: { ...counts, in_progress: 1, todo: 1, done: 1 },
+          done: { open: doneOpen, onOpenChange: () => {} },
+        }}
+        selected={open.reference}
+        onOpen={vi.fn()}
+        bulkSelection={[]}
+        onToggle={vi.fn()}
+        selectable
+        scope={scope}
+      />
+    </TestReads>
+  );
+  const { container, rerender } = render(view(tickets, true));
+  const stops = () =>
+    [
+      ...container.querySelectorAll<HTMLElement>('.ticket-row[tabindex="0"]'),
+    ].map((row) => row.dataset.ticketReference);
+
+  await user.tab();
+  await user.keyboard("{End}");
+  expect(stops()).toEqual([done.reference]);
+
+  rerender(view(tickets, false));
+  expect(stops()).toEqual([open.reference]);
+
+  rerender(view([active], false, "filtered"));
+  expect(stops()).toEqual([active.reference]);
 });
 
 test("a grouped Todo list says Ready once in its header and flags only Blocked rows", () => {
@@ -720,7 +960,9 @@ test("a compact tag icon discloses its name and description without opening its 
   });
   const onOpen = vi.fn();
   renderList([ticket({ tags: ["bug", "urgent"] })], { onOpen });
-  const primary = await screen.findByRole("button", { name: "Type: bug" });
+  const primary = await screen.findByRole("button", {
+    name: "Ticket type, bug",
+  });
   expect(primary.textContent).toBe("");
   expect(screen.getByRole("button", { name: "urgent" }).textContent).toBe("");
   fireEvent.click(primary);
@@ -784,4 +1026,94 @@ test("the navigator keeps all tag icons in order and discloses tag details on ke
   expect(screen.queryByRole("tooltip")).toBeNull();
   fireEvent.click(area);
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+test("widens the time column for a date, the same for every row", () => {
+  const list = () => document.querySelector<HTMLElement>(".ticket-rows")!;
+  const view = renderList([ticket({ updated_at: new Date().toISOString() })]);
+  expect(list().style.getPropertyValue("--time-chars")).toBe("3");
+  view.unmount();
+
+  const old = new Date(2001, 10, 25, 12).toISOString();
+  renderList([ticket({ updated_at: old })]);
+  const date = new Date(old).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  expect(list().style.getPropertyValue("--time-chars")).toBe(
+    String(date.length),
+  );
+});
+
+test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only the changed rows, and pointer entry redraws none", () => {
+  const fifty = Array.from({ length: 50 }, (_, index) =>
+    ticket({
+      id: String(index + 1),
+      reference: `T-KQ${index + 1}`,
+      title: `Ticket ${index + 1}`,
+    }),
+  );
+  const emptyProjects: Project[] = [];
+  const emptyPlans: PlanChoice[] = [];
+  const counter = createComponentDrawCounter();
+  function SplitList() {
+    const [selected, setSelected] = useState<string | null>("T-KQ1");
+    return (
+      <TestReads>
+        <Profiler id="list" onRender={counter.onRender}>
+          <TicketList
+            tickets={fifty}
+            selected={selected}
+            onOpen={(reference) => setSelected(reference)}
+            bulkSelection={[]}
+            onToggle={vi.fn()}
+            selectable={false}
+            menu={{ projects: emptyProjects, plans: emptyPlans }}
+            scope={{ ...scope }}
+          />
+        </Profiler>
+      </TestReads>
+    );
+  }
+  const { container } = render(<SplitList />);
+  counter.attach(container);
+  const firstRow = container.querySelector<HTMLButtonElement>(
+    '[data-ticket-reference="T-KQ1"]',
+  )!;
+  firstRow.focus();
+  rowDraws.length = 0;
+  counter.reset();
+
+  // Pointer entering and leaving rows draws nothing.
+  for (const reference of ["T-KQ5", "T-KQ12", "T-KQ40"]) {
+    const row = container
+      .querySelector(`[data-ticket-reference="${reference}"]`)!
+      .closest("li")!;
+    fireEvent.pointerEnter(row);
+    fireEvent.pointerLeave(row);
+  }
+  expect(rowDraws).toEqual([]);
+  expect(counter.total()).toBe(0);
+
+  // ArrowDown moves selection and focus from T-KQ1 to T-KQ2: only those two rows redraw.
+  fireEvent.keyDown(firstRow, { key: "ArrowDown" });
+  const secondRow = container.querySelector<HTMLButtonElement>(
+    '[data-ticket-reference="T-KQ2"]',
+  )!;
+  expect(secondRow.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(secondRow);
+  expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThanOrEqual(15_000);
+
+  // ArrowUp returns to T-KQ1: again only T-KQ2 and T-KQ1 redraw.
+  rowDraws.length = 0;
+  counter.reset();
+  fireEvent.keyDown(secondRow, { key: "ArrowUp" });
+  expect(firstRow.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(firstRow);
+  expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
+  expect(counter.total()).toBeGreaterThan(0);
+  expect(counter.total()).toBeLessThanOrEqual(15_000);
 });

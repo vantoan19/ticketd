@@ -1,12 +1,6 @@
+import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowDown,
-  Copy,
-  Ellipsis,
-  FolderOpen,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -274,6 +268,8 @@ export function WorktreeStorage() {
   return (
     <SettingsSection
       title="Worktrees"
+      className="worktree-section"
+      headingDetails={readings.length > 0 && <Count>{readings.length}</Count>}
       caption="Created by ticketd on this computer."
       actions={
         <IconButton
@@ -281,7 +277,7 @@ export function WorktreeStorage() {
           disabled={pending}
           onClick={refreshStorage}
         >
-          <RefreshCw aria-hidden="true" />
+          <DesktopIcon name="RefreshCw" />
         </IconButton>
       }
     >
@@ -290,11 +286,18 @@ export function WorktreeStorage() {
       </div>
       {readings.length > 0 && (
         <div className="worktree-storage-scroll">
-          <table className="worktree-storage-table" aria-label="Worktrees">
-            <thead>
-              <tr>
-                <th scope="col">Worktree</th>
+          <table
+            role="table"
+            className="worktree-storage-table"
+            aria-label="Worktrees"
+          >
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">
+                  Worktree
+                </th>
                 <th
+                  role="columnheader"
                   scope="col"
                   aria-sort={sort === "size" ? "descending" : undefined}
                 >
@@ -304,11 +307,12 @@ export function WorktreeStorage() {
                     size="sm"
                     onClick={() => setSort("size")}
                   >
-                    <ArrowDown aria-hidden="true" />
+                    <DesktopIcon name="ArrowDown" size={14} />
                     Size
                   </Button>
                 </th>
                 <th
+                  role="columnheader"
                   scope="col"
                   aria-sort={sort === "last_edit" ? "descending" : undefined}
                 >
@@ -319,14 +323,14 @@ export function WorktreeStorage() {
                       size="sm"
                       onClick={() => setSort("last_edit")}
                     >
-                      <ArrowDown aria-hidden="true" />
+                      <DesktopIcon name="ArrowDown" size={14} />
                       Last file edit
                     </Button>
                   </div>
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {ordered.map((reading) => {
                 const { worktree } = reading;
                 const { bytes, edit, partial } = values(reading);
@@ -346,8 +350,12 @@ export function WorktreeStorage() {
                   .filter(Boolean)
                   .join(" · ");
                 return (
-                  <tr key={worktree.id}>
-                    <th scope="row">
+                  <tr
+                    key={worktree.id}
+                    role="row"
+                    data-worktree={worktree.branch}
+                  >
+                    <th role="rowheader" scope="row">
                       <Tooltip
                         content={
                           <>
@@ -356,8 +364,9 @@ export function WorktreeStorage() {
                           </>
                         }
                       >
-                        <div className="worktree-storage-label" tabIndex={0}>
-                          {worktreeName(worktree.branch)}
+                        <div className="worktree-storage-branch" tabIndex={0}>
+                          <DesktopIcon name="GitBranch" size={14} />
+                          <span>{worktreeName(worktree.branch)}</span>
                         </div>
                       </Tooltip>
                       {status && (
@@ -368,7 +377,7 @@ export function WorktreeStorage() {
                         </Tooltip>
                       )}
                     </th>
-                    <td>
+                    <td role="cell">
                       {bytes === null ? (
                         <span className="worktree-storage-muted">—</span>
                       ) : (
@@ -386,7 +395,7 @@ export function WorktreeStorage() {
                         </Tooltip>
                       )}
                     </td>
-                    <td>
+                    <td role="cell">
                       <div className="worktree-storage-edit">
                         <DateValue edit={edit} />
                         <DropdownMenu>
@@ -406,7 +415,7 @@ export function WorktreeStorage() {
                               tooltipLabel="Worktree actions"
                               tooltipSide="top"
                             >
-                              <Ellipsis aria-hidden="true" />
+                              <DesktopIcon name="Ellipsis" />
                             </IconButton>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent
@@ -423,13 +432,13 @@ export function WorktreeStorage() {
                                 reason={folderUnavailable}
                                 onSelect={() => void openFolder(worktree.id)}
                               >
-                                <FolderOpen aria-hidden="true" />
+                                <DesktopIcon name="FolderOpen" />
                                 Open folder
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 onSelect={() => void copyPath(worktree.path)}
                               >
-                                <Copy aria-hidden="true" />
+                                <DesktopIcon name="Copy" />
                                 Copy path
                               </DropdownMenuItem>
                             </DropdownMenuGroup>
@@ -438,7 +447,7 @@ export function WorktreeStorage() {
                               variant="destructive"
                               onSelect={() => openRemoval(worktree)}
                             >
-                              <Trash2 aria-hidden="true" />
+                              <DesktopIcon name="Trash2" />
                               Review removal…
                             </DropdownMenuItem>
                           </DropdownMenuContent>

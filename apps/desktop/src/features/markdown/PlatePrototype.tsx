@@ -52,7 +52,7 @@ export function PlatePrototype() {
         className="flex flex-col gap-4"
         style={{ maxWidth: 960, padding: 24, margin: "auto" }}
       >
-        <h1 className="text-2xl font-semibold">Plate document prototype</h1>
+        <h1 className="text-2xl font-medium">Plate document prototype</h1>
         <p>
           Development surface · simulated saves · canonical Markdown. Existing
           workspace editors stay available at the normal app URL.
@@ -118,7 +118,7 @@ export function PlatePrototype() {
             Simulate dirty refresh
           </Button>
         </div>
-        <h2 className="text-sm font-semibold">
+        <h2 className="text-sm font-medium">
           Description · autosave after 500ms
         </h2>
         {conflict && (
@@ -167,7 +167,7 @@ export function PlatePrototype() {
             {draft}
           </pre>
         </details>
-        <h2 className="text-sm font-semibold">Note · explicit submission</h2>
+        <h2 className="text-sm font-medium">Note · explicit submission</h2>
         <MarkdownEditor
           value={note}
           onChange={setNote}

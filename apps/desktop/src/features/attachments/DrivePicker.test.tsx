@@ -132,11 +132,12 @@ test("shared picker selects Drive references without changing local upload desti
   render(<AttachmentPicker open onOpenChange={vi.fn()} onPick={picked} />);
   fireEvent.click(screen.getByRole("radio", { name: "Google Drive" }));
   expect(
-    await screen.findByText(/only the files you choose are shared/),
+    await screen.findByText(/Link only the files you choose/),
   ).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Choose in Google Drive" }),
-  );
+  const choose = screen.getByRole("button", { name: "Choose in Google Drive" });
+  // It waits for the Drive setup to load.
+  await waitFor(() => expect(choose).toHaveProperty("disabled", false));
+  fireEvent.click(choose);
   await screen.findByRole("checkbox", { name: "Current plan" });
   expect(picked).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Add selected" }));
@@ -235,7 +236,9 @@ test.each(["inline", "library"])(
         { wrapper: TestReads },
       );
     }
-    expect(await screen.findByText(/Current source content/)).toBeTruthy();
+    expect(
+      await screen.findByText(/Open the latest version in Google Drive/),
+    ).toBeTruthy();
     expect(await screen.findByText("Google Docs")).toBeTruthy();
     expect(screen.getByText("Size unknown")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Export file" })).toBeNull();
@@ -288,9 +291,11 @@ test("mixed insertion results retain failed identity and retry before the later 
   const close = vi.fn();
   render(<AttachmentPicker open onOpenChange={close} onPick={picked} />);
   fireEvent.click(screen.getByRole("radio", { name: "Google Drive" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Choose in Google Drive" }),
-  );
+  const choose = await screen.findByRole("button", {
+    name: "Choose in Google Drive",
+  });
+  await waitFor(() => expect(choose).toHaveProperty("disabled", false));
+  fireEvent.click(choose);
   await screen.findByRole("checkbox", { name: "Current sheet" });
   fireEvent.click(screen.getByRole("button", { name: "Add selected" }));
   await waitFor(() => expect(picked).toHaveBeenCalledTimes(2));

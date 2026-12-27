@@ -20,6 +20,8 @@ export interface TicketsPlace {
   /** The open ticket takes the full width rather than sitting beside the list. */
   expanded: boolean;
   scroll: number;
+  /** How many Tickets were loaded at the saved list offset. */
+  scrollTicketCount?: number;
   /** How many list pages were loaded so the saved scroll offset stays reachable. */
   pages?: number;
   /** A Plan scope: the view it is on. */
@@ -46,6 +48,8 @@ export interface BoardScroll {
 export interface FlowPlace {
   selected: string | null;
   scroll: number;
+  left?: number;
+  branch?: { origin: string };
 }
 
 /** A Plan's view: its Overview, its List or Board, or its Flow. */
@@ -54,6 +58,7 @@ export type PlanViewMode = "overview" | "tickets" | "dependencies";
 /** What the Inbox shows when you leave it: the entry selected, by its triage id. */
 export interface InboxPlace {
   selected: string | null;
+  neighbors?: string[];
 }
 
 export type TicketScope = {

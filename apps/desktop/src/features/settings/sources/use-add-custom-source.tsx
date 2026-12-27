@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Plug } from "lucide-react";
+import { Plug } from "@/features/settings/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { SettingsList } from "@/features/settings/layout/SettingsList";
 import { ProgramFacts } from "@/features/settings/sources/custom-source";
@@ -108,7 +108,7 @@ export function useAddCustomSource({
       description="It runs on this computer as you, with access to your files and the network."
       size="sm"
       primaryLabel={adding ? "Adding…" : "Add source"}
-      primaryIcon={<Plug />}
+      primaryIcon={<Plug size={14} />}
       blockedReason={adding ? "Adding…" : null}
       footerNote="Add only programs you trust."
       busy={adding}

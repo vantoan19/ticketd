@@ -4,36 +4,33 @@
 //! interpret messages through a synchronous handler. Writes and deferred answers run
 //! independently of the reader.
 
-use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+#[cfg(test)]
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, BufReader};
-use tokio::sync::{Mutex as AsyncMutex, Semaphore, mpsc, oneshot};
-use tokio::time::{Instant, timeout};
+#[cfg(test)]
+use tokio::io::AsyncBufRead;
+use tokio::sync::{Semaphore, mpsc, oneshot};
 
-use crate::stdio::{
-    ChildProcess, Io, Line, Reader, StderrTail, Writer, close_outcome, read_line, runtime_lost,
-    write_bounded,
+use crate::connection::{
+    Abandon, Connection as HarnessConnection, EventDelivery, NextFrame, PendingCall, PendingCalls,
+    Protocol, ReplyFailure, WriteFailure, read_protocol, wait_for_reply,
 };
+#[cfg(test)]
+use crate::connection::{EVENT_BUFFER_GRACE, MAX_TOMBSTONES};
+#[cfg(test)]
+use crate::stdio::read_line;
+use crate::stdio::{Io, Line};
 use crate::{
     AutomationPromptAdmission, CloseOutcome, EVENT_BUFFER, EventKind, EventStream, Harness,
-    Refusal, RuntimeEvent, RuntimeGeneration, WRITE_TIMEOUT,
+    Refusal, RuntimeEvent, RuntimeGeneration,
 };
 
-/// Largest protocol frame kept. A completed item can carry a whole command output.
-pub(crate) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
-/// Timed-out requests remembered so a late reply reconciles instead of looking unknown.
-const MAX_TOMBSTONES: usize = 64;
-/// Includes deferred work and replies waiting for the input pipe.
 const MAX_PENDING_RESPONSES: usize = 16;
-/// A busy supervisor can catch up without growing the queue. Bound the wait because
-/// this same reader is also responsible for RPC replies.
-const EVENT_BUFFER_GRACE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RpcError {
@@ -75,16 +72,19 @@ pub(crate) enum Incoming {
     },
 }
 
-/// Reads the next frame, or `None` at end of stream. Memory use is bounded by
-/// `max_bytes`.
+#[cfg(test)]
 async fn read_frame<R>(reader: &mut R, max_bytes: usize) -> io::Result<Option<Frame>>
 where
     R: AsyncBufRead + Unpin,
 {
-    Ok(read_line(reader, max_bytes).await?.map(|line| match line {
+    Ok(read_line(reader, max_bytes).await?.map(frame_from_line))
+}
+
+fn frame_from_line(line: Line) -> Frame {
+    match line {
         Line::Complete(line) => parse_frame(&line),
         Line::Oversized { bytes } => Frame::Incoming(Incoming::Oversized { bytes }),
-    }))
+    }
 }
 
 fn parse_frame(line: &[u8]) -> Frame {
@@ -134,71 +134,6 @@ fn encode(mut frame: Value, include_version: bool) -> Vec<u8> {
     line
 }
 
-/// Outgoing requests awaiting a reply, plus tombstones for those that timed out.
-#[derive(Debug)]
-struct Pending<C> {
-    waiting: HashMap<u64, (C, oneshot::Sender<Reply>)>,
-    tombstones: VecDeque<(u64, C)>,
-}
-
-enum Resolved<C> {
-    Waiting(C, oneshot::Sender<Reply>),
-    /// The caller stopped waiting; the reply is late evidence.
-    Late(C),
-    Unknown,
-}
-
-impl<C> Pending<C> {
-    pub fn new() -> Self {
-        Self {
-            waiting: HashMap::new(),
-            tombstones: VecDeque::new(),
-        }
-    }
-
-    pub fn register(&mut self, id: u64, context: C) -> oneshot::Receiver<Reply> {
-        let (sender, receiver) = oneshot::channel();
-        self.waiting.insert(id, (context, sender));
-        receiver
-    }
-
-    /// Takes the request a reply belongs to. Each request resolves once.
-    pub fn resolve(&mut self, id: &Value) -> Resolved<C> {
-        let Some(id) = id.as_u64() else {
-            return Resolved::Unknown;
-        };
-        if let Some((context, sender)) = self.waiting.remove(&id) {
-            return Resolved::Waiting(context, sender);
-        }
-        match self.tombstones.iter().position(|(dead, _)| *dead == id) {
-            Some(index) => match self.tombstones.remove(index) {
-                Some((_, context)) => Resolved::Late(context),
-                None => Resolved::Unknown,
-            },
-            None => Resolved::Unknown,
-        }
-    }
-
-    /// Stops waiting for a reply but remembers the request. Returns false when the
-    /// reply already arrived, in which case the caller's receiver holds it.
-    pub fn abandon(&mut self, id: u64) -> bool {
-        let Some((context, _sender)) = self.waiting.remove(&id) else {
-            return false;
-        };
-        if self.tombstones.len() == MAX_TOMBSTONES {
-            self.tombstones.pop_front();
-        }
-        self.tombstones.push_back((id, context));
-        true
-    }
-
-    /// The runtime is gone: every waiter observes a dropped sender.
-    pub fn fail_all(&mut self) {
-        self.waiting.clear();
-        self.tombstones.clear();
-    }
-}
-
 /// The harness's synchronous interpretation of incoming messages. Handlers run in
 /// arrival order, under the same lock as command preparation.
 pub(crate) trait Peer: Send + 'static {
@@ -231,13 +166,6 @@ pub(crate) struct Options {
     pub reply_timeout: Duration,
 }
 
-pub(crate) enum WriteFailure {
-    /// A check failed; nothing was written.
-    Refused(Refusal),
-    /// The write failed part-way or the pipe is broken; delivery is unknown.
-    Lost,
-}
-
 pub(crate) enum CallOutcome {
     Refused(Refusal),
     Reply(Value),
@@ -253,7 +181,7 @@ pub(crate) struct State<P: Peer> {
     closed: bool,
     pub peer: P,
     next_id: u64,
-    pending: Pending<P::Call>,
+    pending: PendingCalls<u64, P::Call, Reply>,
 }
 
 impl<P: Peer> State<P> {
@@ -267,7 +195,7 @@ impl<P: Peer> State<P> {
         // Retire any peer work before releasing callers waiting on the connection.
         self.peer.disconnected();
         self.closed = true;
-        self.pending.fail_all();
+        self.pending.clear();
         was_open
     }
 
@@ -289,18 +217,19 @@ impl<P: Peer> State<P> {
             Frame::Reply { id, reply } => (id, reply),
             Frame::Incoming(incoming) => return self.peer.received(incoming),
         };
-        let events = match self.pending.resolve(&id) {
+        let events = match id.as_u64().and_then(|id| self.pending.resolve(&id)) {
             // Apply evidence before the caller can act on the reply. A dropped
             // receiver means the caller stopped waiting before its own timeout.
-            Resolved::Waiting(call, sender) if !sender.is_closed() => {
-                let events = self.peer.replied(call, &reply, false);
+            Some(PendingCall {
+                kind,
+                waiter: Some(sender),
+            }) if !sender.is_closed() => {
+                let events = self.peer.replied(kind, &reply, false);
                 let _ = sender.send(reply);
                 events
             }
-            Resolved::Waiting(call, _) | Resolved::Late(call) => {
-                self.peer.replied(call, &reply, true)
-            }
-            Resolved::Unknown => return self.peer.received(Incoming::UnknownReply { id }),
+            Some(PendingCall { kind, .. }) => self.peer.replied(kind, &reply, true),
+            None => return self.peer.received(Incoming::UnknownReply { id }),
         };
         (events, None)
     }
@@ -308,11 +237,9 @@ impl<P: Peer> State<P> {
 
 pub(crate) struct Connection<P: Peer> {
     state: Mutex<State<P>>,
-    stdin: AsyncMutex<Option<Writer>>,
-    child: AsyncMutex<Box<dyn ChildProcess>>,
-    stderr: StderrTail,
+    wire: HarnessConnection,
     options: Options,
-    generation: RuntimeGeneration,
+    response_slots: Arc<Semaphore>,
 }
 
 impl<P: Peer> Connection<P> {
@@ -322,30 +249,29 @@ impl<P: Peer> Connection<P> {
         generation: RuntimeGeneration,
         options: Options,
     ) -> (Arc<Self>, EventStream, mpsc::Sender<RuntimeEvent>) {
-        let stderr = StderrTail::default();
-        if let Some(pipe) = io.stderr {
-            stderr.clone().spawn_drain(pipe, options.harness);
-        }
+        let (wire, stdout) = HarnessConnection::new(io, generation, options.harness);
         let connection = Arc::new(Self {
             state: Mutex::new(State {
                 closed: false,
                 peer,
                 next_id: 1,
-                pending: Pending::new(),
+                pending: PendingCalls::new(),
             }),
-            stdin: AsyncMutex::new(Some(io.stdin)),
-            child: AsyncMutex::new(io.child),
-            stderr,
+            wire,
             options,
-            generation,
+            response_slots: Arc::new(Semaphore::new(MAX_PENDING_RESPONSES)),
         });
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
-        tokio::spawn(Arc::clone(&connection).read(io.stdout, sender.clone()));
+        tokio::spawn(read_protocol(
+            Arc::clone(&connection),
+            stdout,
+            sender.clone(),
+        ));
         (connection, events, sender)
     }
 
     pub(crate) fn generation(&self) -> RuntimeGeneration {
-        self.generation
+        self.wire.generation()
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State<P>> {
@@ -353,7 +279,7 @@ impl<P: Peer> Connection<P> {
     }
 
     pub(crate) fn stderr(&self) -> String {
-        self.stderr.snapshot()
+        self.wire.stderr()
     }
 
     /// Runs the final state checks after obtaining the input pipe, so nothing can
@@ -363,26 +289,25 @@ impl<P: Peer> Connection<P> {
         prepare: impl FnOnce(&mut State<P>) -> Result<(Frames, T), Refusal>,
         admission: Option<AutomationPromptAdmission>,
     ) -> Result<T, WriteFailure> {
-        let mut stdin = self.stdin.lock().await;
-        let _prompt = AutomationPromptAdmission::for_write(admission)
+        let include_version = self.options.include_version;
+        self.wire
+            .write_checked(
+                || {
+                    let mut state = self.state();
+                    if state.closed {
+                        return Err(Refusal::RuntimeClosed);
+                    }
+                    let (frames, prepared) = prepare(&mut state)?;
+                    Ok((
+                        frames
+                            .into_iter()
+                            .map(move |frame| encode(frame, include_version)),
+                        prepared,
+                    ))
+                },
+                admission,
+            )
             .await
-            .map_err(WriteFailure::Refused)?;
-        let (frames, prepared) = {
-            let mut state = self.state();
-            if state.closed {
-                return Err(WriteFailure::Refused(Refusal::RuntimeClosed));
-            }
-            prepare(&mut state).map_err(WriteFailure::Refused)?
-        };
-        let deadline = Instant::now() + WRITE_TIMEOUT;
-        for frame in frames {
-            let bytes = encode(frame, self.options.include_version);
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            write_bounded(&mut stdin, &self.child, &bytes, remaining)
-                .await
-                .map_err(|_| WriteFailure::Lost)?;
-        }
-        Ok(prepared)
     }
 
     pub(crate) async fn write(
@@ -420,21 +345,20 @@ impl<P: Peer> Connection<P> {
         let written = self
             .send_request_with_admission(method, prepare, admission)
             .await;
-        let (id, mut receiver) = match written {
+        let (id, receiver) = match written {
             Ok(registered) => registered,
             Err(WriteFailure::Refused(refusal)) => return CallOutcome::Refused(refusal),
             Err(WriteFailure::Lost) => return CallOutcome::Lost,
         };
-        let reply = match timeout(self.options.reply_timeout, &mut receiver).await {
-            Ok(reply) => reply.ok(),
-            // The reply may have raced the timeout; then the receiver holds it.
-            Err(_) if self.state().pending.abandon(id) => return CallOutcome::TimedOut,
-            Err(_) => receiver.try_recv().ok(),
-        };
-        match reply {
-            Some(Ok(result)) => CallOutcome::Reply(result),
-            Some(Err(error)) => CallOutcome::Error(error),
-            None => CallOutcome::Lost,
+        match wait_for_reply(self.options.reply_timeout, receiver, || {
+            self.state().pending.abandon(&id, |_| Abandon::Tombstone)
+        })
+        .await
+        {
+            Ok(Ok(result)) => CallOutcome::Reply(result),
+            Ok(Err(error)) => CallOutcome::Error(error),
+            Err(ReplyFailure::TimedOut) => CallOutcome::TimedOut,
+            Err(ReplyFailure::Lost) => CallOutcome::Lost,
         }
     }
 
@@ -445,7 +369,7 @@ impl<P: Peer> Connection<P> {
                 // Nobody waits: keep it as a bounded tombstone so a late reply still
                 // reaches the peer, and an unanswered one cannot pile up.
                 drop(receiver);
-                self.state().pending.abandon(id);
+                self.state().pending.abandon(&id, |_| Abandon::Tombstone);
             }
         }
     }
@@ -488,140 +412,61 @@ impl<P: Peer> Connection<P> {
 
     pub(crate) async fn close(&self, bound: Duration, who: &str, may_run: &str) -> CloseOutcome {
         self.state().disconnect();
-        close_outcome(&self.stdin, &self.child, bound, who, may_run).await
+        self.wire.close(bound, who, may_run).await
     }
 
     /// Releases the input pipe if a runtime is dropped without an explicit close.
     pub(crate) fn close_on_drop(&self) {
         self.state().disconnect();
-        if let Ok(mut stdin) = self.stdin.try_lock() {
-            *stdin = None;
-        }
+        self.wire.close_on_drop();
+    }
+}
+
+type FollowUps<C> = Vec<(String, Value, C)>;
+
+impl<P: Peer> Protocol for Connection<P> {
+    type FollowUp = (FollowUps<P::Call>, Option<Response>);
+
+    fn connection(&self) -> &HarnessConnection {
+        &self.wire
     }
 
-    async fn read(self: Arc<Self>, stdout: Reader, events: mpsc::Sender<RuntimeEvent>) {
-        let generation = self.generation;
-        let mut stdout = BufReader::new(stdout);
-        let response_slots = Arc::new(Semaphore::new(MAX_PENDING_RESPONSES));
-        let (was_open, tail, saturation) = loop {
-            let frame = read_frame(&mut stdout, MAX_FRAME_BYTES).await;
-            let follow_ups;
-            let (blocked_batch, response) = {
-                let mut state = self.state();
-                let Ok(Some(frame)) = frame else {
-                    let mut tail = Vec::new();
-                    break (state.lose_connection(&mut tail), tail, None);
-                };
-                let (kinds, response) = state.apply(frame);
-                follow_ups = state.peer.follow_ups();
-                let blocked_batch = match events.try_reserve_many(kinds.len()) {
-                    Ok(permits) => {
-                        for (permit, kind) in permits.zip(kinds) {
-                            permit.send(RuntimeEvent { generation, kind });
-                        }
-                        None
-                    }
-                    Err(mpsc::error::TrySendError::Full(())) => Some(kinds),
-                    // Some callers intentionally discard events while using RPC.
-                    Err(mpsc::error::TrySendError::Closed(())) => None,
-                };
-                (blocked_batch, response)
-            };
-            if let Some(kinds) = blocked_batch {
-                // Backpressure holds at most one parsed frame here. Release the
-                // state lock so writes and explicit closure can still proceed.
-                // Deliver in capacity-sized chunks so an oversized batch (for example a
-                // large final drain plus TurnEnded) can drain cleanly while the consumer
-                // keeps up instead of failing reserve_many against total channel capacity.
-                let deadline = Instant::now() + EVENT_BUFFER_GRACE;
-                let max_chunk = (EVENT_BUFFER / 4).max(1);
-                let mut pending = VecDeque::from(kinds);
-                let mut closed = false;
-                let mut timed_out = false;
-                while !pending.is_empty() {
-                    let want = pending.len().min(max_chunk);
-                    let remaining_time = deadline.saturating_duration_since(Instant::now());
-                    match timeout(remaining_time, events.reserve_many(want)).await {
-                        Ok(Ok(permits)) => {
-                            for permit in permits {
-                                if let Some(kind) = pending.pop_front() {
-                                    permit.send(RuntimeEvent { generation, kind });
-                                }
-                            }
-                        }
-                        Ok(Err(_)) if events.is_closed() => {
-                            closed = true;
-                            break;
-                        }
-                        _ => {
-                            timed_out = true;
-                            break;
-                        }
-                    }
-                }
-                if timed_out && !closed {
-                    // A stalled consumer filled the channel. Keep the unsent suffix intact
-                    // for the loss report.
-                    let mut remaining: Vec<EventKind> = pending.into_iter().collect();
-                    break (
-                        self.state().lose_connection(&mut remaining),
-                        remaining,
-                        Some("the harness event buffer filled"),
-                    );
-                }
-            }
-            if !follow_ups.is_empty() {
-                let connection = Arc::clone(&self);
-                tokio::spawn(async move { connection.write_follow_ups(follow_ups).await });
-            }
-            if let Some(response) = response {
-                // A full input pipe or a slow answer must leave the reader free.
-                let Ok(slot) = Arc::clone(&response_slots).try_acquire_owned() else {
-                    let mut tail = Vec::new();
-                    break (
-                        self.state().lose_connection(&mut tail),
-                        tail,
-                        Some("the harness response queue filled"),
-                    );
-                };
-                let connection = Arc::clone(&self);
-                tokio::spawn(async move {
-                    let _slot = slot;
-                    let frame = match response {
-                        Response::Immediate(frame) => frame,
-                        Response::Deferred(answer) => answer.await,
-                    };
-                    let _ = connection.write(|_| Ok(frame)).await;
-                });
-            }
-        };
-        drop(stdout);
-        let loss = if was_open {
-            let mut loss = runtime_lost(&self.stdin, &self.child, &self.stderr).await;
-            if let (Some(reason), EventKind::RuntimeLost { diagnostics, .. }) =
-                (saturation, &mut loss)
-            {
-                if !diagnostics.is_empty() {
-                    diagnostics.insert(0, '\n');
-                }
-                diagnostics.insert_str(0, reason);
-            }
-            Some(loss)
-        } else {
-            None
-        };
-        drop(self);
-        // No further RPC can succeed. Deliver remaining observations before the
-        // terminal event, after the observations already in the channel.
-        for kind in tail.into_iter().chain(loss) {
-            if events
-                .send(RuntimeEvent { generation, kind })
-                .await
-                .is_err()
-            {
-                break;
-            }
+    fn apply_line(
+        self: &Arc<Self>,
+        line: Line,
+        delivery: &EventDelivery<'_>,
+    ) -> (Option<Vec<EventKind>>, Self::FollowUp) {
+        let mut state = self.state();
+        let (kinds, response) = state.apply(frame_from_line(line));
+        let follow_ups = state.peer.follow_ups();
+        (delivery.offer(kinds), (follow_ups, response))
+    }
+
+    fn after_delivery(self: &Arc<Self>, (follow_ups, response): Self::FollowUp) -> NextFrame {
+        if !follow_ups.is_empty() {
+            let connection = Arc::clone(self);
+            tokio::spawn(async move { connection.write_follow_ups(follow_ups).await });
         }
+        if let Some(response) = response {
+            // The reader cannot wait on a full input pipe or an expensive answer.
+            let Ok(slot) = Arc::clone(&self.response_slots).try_acquire_owned() else {
+                return NextFrame::Lost("the harness response queue filled");
+            };
+            let connection = Arc::clone(self);
+            tokio::spawn(async move {
+                let _slot = slot;
+                let frame = match response {
+                    Response::Immediate(frame) => frame,
+                    Response::Deferred(answer) => answer.await,
+                };
+                let _ = connection.write(|_| Ok(frame)).await;
+            });
+        }
+        NextFrame::Continue
+    }
+
+    fn disconnect(&self, tail: &mut Vec<EventKind>) -> bool {
+        self.state().lose_connection(tail)
     }
 }
 
@@ -717,14 +562,17 @@ mod tests {
             peer.written().await;
         }
         {
-            let state = connection.state();
-            assert!(state.pending.waiting.is_empty());
-            assert_eq!(state.pending.tombstones.len(), MAX_TOMBSTONES);
+            let mut state = connection.state();
+            assert!(state.pending.is_empty());
+            assert!(state.pending.resolve(&1).is_none());
         }
         // The newest is still remembered: its reply is late evidence, not unknown.
         assert!(matches!(
-            connection.state().pending.resolve(&json!(many as u64)),
-            Resolved::Late(())
+            connection.state().pending.resolve(&(many as u64)),
+            Some(PendingCall {
+                kind: (),
+                waiter: None
+            })
         ));
     }
 
@@ -905,26 +753,5 @@ mod tests {
                 }),
             ]
         );
-    }
-
-    #[test]
-    fn a_timed_out_request_resolves_late_once_and_tombstones_are_bounded() {
-        let mut pending = Pending::new();
-        let _receiver = pending.register(1, "first");
-        assert!(pending.abandon(1));
-        assert!(!pending.abandon(1));
-
-        assert!(matches!(
-            pending.resolve(&json!(1)),
-            Resolved::Late("first")
-        ));
-        assert!(matches!(pending.resolve(&json!(1)), Resolved::Unknown));
-
-        for id in 10..(10 + MAX_TOMBSTONES as u64 + 1) {
-            let _receiver = pending.register(id, "later");
-            pending.abandon(id);
-        }
-        assert!(matches!(pending.resolve(&json!(10)), Resolved::Unknown));
-        assert!(matches!(pending.resolve(&json!(11)), Resolved::Late(_)));
     }
 }

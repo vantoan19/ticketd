@@ -11,6 +11,7 @@ use serde::{
 /// register a connector that declares a different one.
 pub const CONTRACT_VERSION: u32 = 2;
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// What a connector can do beyond describing and validating its configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +26,7 @@ pub enum Capability {
     Comments,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConnectorDescriptor {
     /// Stable provider id, such as `github`. It is part of every external identity.
@@ -125,6 +127,7 @@ pub struct DestinationValidation {
     pub message: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// An issue's immutable record key on its provider. It must be stable across
 /// every account and site. Never match issues by display text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
@@ -144,6 +147,7 @@ pub struct ExternalRef {
     pub partition: String,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// How a source state affects ticketd's workflow. Connectors derive the
 /// category from typed provider data and use Unknown for an unrecognized value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -188,6 +192,7 @@ impl StateCategory {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ExternalState {
     pub category: StateCategory,

@@ -66,12 +66,13 @@ button.ticket-tag-icon-only {
   cursor: pointer;
 }
 button.ticket-tag-icon-only:hover,
+button.ticket-tag-icon-only:focus-visible,
 button.ticket-tag-icon-only[data-state$="open"] {
-  background: var(--accent);
+  background: var(--hover);
 }
 button.ticket-tag-icon-only:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 1px;
 }
 /* The visible icon is a sibling of the row or card button so it can be
    focused and tapped independently. This reference sizes its overlay. */
@@ -106,19 +107,21 @@ button.ticket-tag-icon-only:focus-visible {
   gap: 4px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border: 0;
-  background: transparent;
+  border-radius: var(--tag-radius);
+  background: var(--chip-well);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   font-weight: 400;
   line-height: var(--text-caption-line);
-  box-shadow: inset 0 0 0 1px var(--input);
+  box-shadow: none;
 }
 .ui-badge-ticket-tag.ui-badge[data-tag-size="navigator"] {
   padding: 0 8px;
 }
 .ui-badge-ticket-tag[data-tag-look="outline"] {
+  background: transparent;
   color: var(--foreground);
   box-shadow: inset 0 0 0 1px var(--ticket-tag-mark);
 }
@@ -138,11 +141,13 @@ button.ticket-tag-icon-only:focus-visible {
 .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
   min-height: 22px;
   padding: 2px 7px;
-  border-radius: var(--radius);
-  background: var(--sheet);
-  color: var(--foreground);
+  border-radius: var(--tag-radius);
   font-weight: 500;
-  box-shadow: var(--shadow-border-base);
+}
+.ui-badge-ticket-tag.ui-badge[data-tag-size="property"][data-tag-look="quiet"] {
+  background: var(--chip-well);
+  color: var(--foreground);
+  box-shadow: none;
 }
 .ui-badge-ticket-tag[data-tag-size="property"]
   .ticket-tag-marker[data-tag-color="neutral"]
@@ -151,7 +156,7 @@ button.ticket-tag-icon-only:focus-visible {
   border: 0;
 }
 .ui-badge-ticket-tag:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 1px;
 }
 @media (forced-colors: active) {
@@ -236,7 +241,7 @@ button.ticket-more-tags:is([data-state="open"], :hover)::before {
   background: var(--accent);
 }
 button.ticket-more-tags:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: -2px;
 }
 .ui-popover[data-variant="tag-overflow"] {
@@ -268,14 +273,14 @@ button.ticket-more-tags:focus-visible {
   min-width: 24px;
   padding: 0 7px;
   border: 0;
-  border-radius: var(--radius);
-  background: var(--well-tray);
+  border-radius: var(--tag-radius);
+  background: var(--chip-well);
   color: var(--muted-foreground);
   font-size: var(--text-caption);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: var(--text-caption-line);
-  box-shadow: inset 0 0 0 1px var(--well-ring);
+  box-shadow: none;
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease-out),
@@ -288,7 +293,7 @@ button.ticket-more-tags:focus-visible {
   box-shadow: var(--shadow-tray);
 }
 .ticket-tags-overflow-btn:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: var(--focus-outline-width) solid var(--ring);
   outline-offset: 1px;
 }
 .ticket-context-line .ui-badge-ticket-tag.ui-badge[data-tag-size="property"] {
@@ -299,6 +304,8 @@ button.ticket-more-tags:focus-visible {
 .ticket-context-line .ticket-tags-overflow-btn {
   height: 26px;
   padding: 0 8px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-tray);
 }
 .ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] {
   width: 320px;
@@ -311,7 +318,7 @@ button.ticket-more-tags:focus-visible {
   padding: 4px 8px 6px;
   color: var(--disabled-foreground);
   font-size: var(--text-caption);
-  font-weight: 600;
+  font-weight: 500;
   line-height: var(--text-caption-line);
 }
 .ui-popover[data-variant="tag-overflow"][data-tag-columns="2"] ul {
@@ -349,4 +356,33 @@ button.ticket-more-tags:focus-visible {
 }
 .ticket-tag-measure [data-tag-sample]::before {
   content: attr(data-tag-sample);
+}
+
+/* List rows and Board cards name a tag without its dot. */
+:is(.board-card-tags, .ticket-rows) .ticket-row-tags .ui-badge-ticket-tag {
+  height: 20px;
+  padding: 2px 8px;
+}
+:is(.board-card-tags, .ticket-rows) .ticket-tag-marker:has(.ticket-tag-dot) {
+  display: none;
+}
+
+/* A ticket's own type icon is a softer tone than the marks in tag pickers. */
+.ticket-tag-icon-only [data-tag-color="teal"] {
+  color: var(--tag-teal-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="red"] {
+  color: var(--tag-red-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="purple"] {
+  color: var(--tag-purple-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="orange"] {
+  color: var(--tag-orange-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="green"] {
+  color: var(--tag-green-glyph);
+}
+.ticket-tag-icon-only [data-tag-color="yellow"] {
+  color: var(--tag-yellow-glyph);
 }

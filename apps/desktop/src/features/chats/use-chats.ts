@@ -1,15 +1,20 @@
 import {
   createContext,
+  use,
   useCallback,
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
+  useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   unavailableChatClient,
   useChatClient,
+  type AttentionChats,
   type ChatOverview,
   type ChatSnapshot,
   type ChatSummary,
@@ -17,12 +22,12 @@ import {
   type OpenRequest,
   type Retention,
 } from "@/features/chats/client";
-import { applyChange } from "@/features/chats/model";
+import { applyChange, keepUnchanged, reopened } from "@/features/chats/model";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import type { createChatFileTabs } from "./chat-file-tabs";
+import { useVisible } from "@/lib/workspace-reads";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 
 export type ChatFeature = {
@@ -31,7 +36,6 @@ export type ChatFeature = {
   revision: number;
   /** Changes when the Workspace is replaced, invalidating saved Chat reads. */
   workspaceGeneration?: number;
-  fileTabs?: ReturnType<typeof createChatFileTabs>;
   /** The last clicked Chat notification; `n` rises with each click. */
   openRequest: { request: OpenRequest; n: number } | null;
   /** The last Chat asked for from another view; `n` rises with each request. */
@@ -57,10 +61,46 @@ export const ChatFeatureContext = createContext<ChatFeature>({
 });
 export const useChatFeature = () => useContext(ChatFeatureContext);
 
-/** The Chats of one scope, refetched when the host says a summary changed. */
-export function useChatList(scope: Retention) {
+/** What another view, or a notification, asked the Chats screen for. Apart from the overview, so the app is not drawn again whenever a Chat changes. */
+export type ChatRequests = Pick<
+  ChatFeature,
+  | "openRequest"
+  | "chatRequest"
+  | "requestChat"
+  | "replaceWorkspace"
+  | "workspaceGeneration"
+>;
+export const ChatRequestsContext = createContext<ChatRequests | null>(null);
+/** Reads the whole Chat context only where nothing gives the requests alone. */
+export const useChatRequests = (): ChatRequests =>
+  use(ChatRequestsContext) ?? use(ChatFeatureContext);
+
+/** The counts alone: they change far less often than the Chats do. */
+export const ChatOverviewContext = createContext<ChatOverview | null>(null);
+/** Reads the whole Chat context only where nothing gives the counts alone. */
+export const useChatOverview = (): ChatOverview =>
+  use(ChatOverviewContext) ?? use(ChatFeatureContext).overview;
+
+/** The agents at work on each ticket, for lists of tickets. */
+export const TicketAgentDigestContext = createContext<
+  ChatOverview["ticket_agents"] | undefined
+>(undefined);
+
+/** The current Workspace's Active and Archived summaries, also read by Inbox. */
+export const ChatSummaryListContext = createContext<{
+  summaries: AttentionChats | null;
+  error: FailureDescription | null;
+  retry: () => void;
+} | null>(null);
+
+export function useChatList(scope: Retention, active: boolean) {
   const client = useChatClient();
-  const { revision } = useChatFeature();
+  const shared = useContext(ChatSummaryListContext);
+  const visible = useVisible();
+  // Trash and standalone Chat views have their own scope read.
+  const readScope =
+    (scope === "trashed" || shared === null) && active && visible;
+  const revision = readScope ? use(ChatFeatureContext).revision : 0;
   const [state, setState] = useState<{
     scope: Retention;
     chats: ChatSummary[];
@@ -69,10 +109,14 @@ export function useChatList(scope: Retention) {
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (!readScope) return;
     let current = true;
     client.listChats(scope).then(
       (chats) =>
-        current && setState({ scope, chats, known: true, error: null }),
+        current &&
+        setState((previous) =>
+          keepUnchanged(previous, { scope, chats, known: true, error: null }),
+        ),
       (reason: unknown) =>
         current &&
         setState((previous) => ({
@@ -85,7 +129,16 @@ export function useChatList(scope: Retention) {
     return () => {
       current = false;
     };
-  }, [client, scope, revision, attempt]);
+  }, [client, scope, revision, attempt, readScope]);
+  if (scope !== "trashed" && shared) {
+    if (!shared.summaries && !shared.error) return null;
+    return {
+      chats: shared.summaries?.[scope] ?? [],
+      known: shared.summaries !== null,
+      error: shared.error,
+      retry: shared.retry,
+    };
+  }
   // Another scope's rows are never shown under this scope's title.
   const list = state?.scope === scope ? state : null;
   return list && { ...list, retry: () => setAttempt((count) => count + 1) };
@@ -118,7 +171,9 @@ export function useLinkedChats(link: LinkRef | null) {
     if (!asked) return;
     let current = true;
     asked.then(
-      (chats) => current && setState({ key, chats, error: null }),
+      (chats) =>
+        current &&
+        setState((last) => keepUnchanged(last, { key, chats, error: null })),
       (reason: unknown) =>
         current &&
         setState({
@@ -142,14 +197,35 @@ export type ChatHistoryRead = {
   error?: FailureDescription;
 };
 
+/** A Chat's latest snapshot, for `useChat` to read as it draws. */
+function latestSnapshot() {
+  let snapshot: ChatSnapshot | null = null;
+  return {
+    read: () => snapshot,
+    write: (next: ChatSnapshot) => {
+      snapshot = next;
+    },
+    /** `useChat` asks for its own renders. */
+    quiet: () => () => {},
+  };
+}
+
 /**
  * One open Chat: a snapshot, then the ordered changes after it. A gap or a
  * resync marker reopens the Chat for a fresh snapshot rather than patching
  * over what was missed; the host stays the owner of the work throughout.
  */
-export function useChat(id: string) {
+export function useChat(id: string, shown = true) {
   const client = useChatClient();
-  const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
+  // A hidden Chat follows its work without being drawn, and shows the latest of
+  // it in its first frame.
+  const [feed] = useState(latestSnapshot);
+  const [, draw] = useReducer((count: number) => count + 1, 0);
+  const snapshot = useSyncExternalStore(feed.quiet, feed.read);
+  const drawn = useRef(shown);
+  useLayoutEffect(() => {
+    drawn.current = shown;
+  }, [shown]);
   const [error, setError] = useState<FailureDescription | null>(null);
   const [history, setHistory] = useState<
     (ChatHistoryRead & { id: string }) | null
@@ -161,35 +237,41 @@ export function useChat(id: string) {
   useEffect(() => {
     let pending: AbortController | undefined;
     let stopFeed: (() => void) | undefined;
+    let feedSignal: AbortSignal | undefined;
     let latest: ChatSnapshot | undefined;
+    let page: AbortController | undefined;
+    let waitingForPage = false;
 
-    function open(loadEarlier = false) {
+    function open() {
       const request = new AbortController();
       const { signal } = request;
       pending = request;
-      // An empty snapshot still starts at the beginning of the Chat.
-      const history = latest
-        ? { start: latest.history_start ?? 0, loadEarlier }
-        : undefined;
+      // Reopen the whole visible window after a gap or failed attach.
+      const history = latest ? { start: latest.history_start ?? 0 } : undefined;
       client.openChat(id, signal, history).then(
         (opened) => {
           if (signal.aborted) return;
           pending = undefined;
-          // The previous feed stays readable until the wider snapshot is ready.
           stopFeed?.();
-          latest = opened;
-          setSnapshot(opened);
+          latest = latest ? reopened(latest, opened) : opened;
+          feed.write(latest);
+          if (drawn.current) draw();
           setError(null);
-          // A reconnect may finish after a failed page. Keep its Retry visible.
-          // A fresh idle state lets the observer check again after any reconnect.
-          setHistory((current) =>
-            !loadEarlier &&
-            opened.earlier &&
-            current?.id === id &&
-            current.error
-              ? current
-              : { id, loading: false },
-          );
+          waitingForPage = false;
+          // A reconnect may finish after a failed page. Keep its Retry visible,
+          // and keep the same object when unchanged so a hidden Chat does not redraw.
+          setHistory((current) => {
+            if (opened.earlier && current?.id === id && current.error)
+              return current;
+            const loading = page !== undefined;
+            if (
+              current?.id === id &&
+              current.loading === loading &&
+              current.error === undefined
+            )
+              return current;
+            return { id, loading };
+          });
 
           let unsubscribe: (() => void) | undefined;
           const stop = () => {
@@ -198,6 +280,7 @@ export function useChat(id: string) {
             unsubscribe = undefined;
           };
           stopFeed = stop;
+          feedSignal = signal;
           unsubscribe = client.subscribe(
             id,
             opened.cursor,
@@ -206,12 +289,25 @@ export function useChat(id: string) {
               const next = applyChange(latest, change);
               if (next === "resync") {
                 stopFeed = undefined;
+                feedSignal = undefined;
                 stop();
                 if (!pending) open();
                 return;
               }
+              if (change.kind === "history" && next !== latest) {
+                waitingForPage = false;
+                if (!page)
+                  setHistory((current) =>
+                    current?.id === id &&
+                    !current.loading &&
+                    current.error === undefined
+                      ? current
+                      : { id, loading: false },
+                  );
+              }
               latest = next;
-              setSnapshot(next);
+              feed.write(next);
+              if (drawn.current) draw();
             },
             signal,
           );
@@ -222,17 +318,7 @@ export function useChat(id: string) {
           if (signal.aborted) return;
           pending = undefined;
           request.abort();
-          if (loadEarlier) {
-            setHistory({
-              id,
-              loading: false,
-              error: describeFailure(reason, "load earlier messages"),
-            });
-            // A resync during the failed read left no feed to keep the Chat current.
-            if (!stopFeed) open();
-          } else {
-            setError(describeFailure(reason, "open this Chat"));
-          }
+          setError(describeFailure(reason, "open this Chat"));
         },
       );
     }
@@ -240,20 +326,52 @@ export function useChat(id: string) {
     open();
     commands.current = {
       loadEarlier() {
-        if (pending || !latest?.earlier) return;
+        if (
+          pending ||
+          page ||
+          waitingForPage ||
+          !latest?.earlier ||
+          latest.history_start == null ||
+          !feedSignal
+        )
+          return;
+        const request = new AbortController();
+        page = request;
+        waitingForPage = true;
         setHistory({ id, loading: true });
-        open(true);
+        function settled() {
+          page = undefined;
+          if (!stopFeed && !pending) open();
+        }
+        client.loadEarlier(id, latest.history_start, feedSignal).then(
+          () => {
+            if (request.signal.aborted) return;
+            settled();
+            if (stopFeed && !waitingForPage) setHistory({ id, loading: false });
+          },
+          (reason: unknown) => {
+            if (request.signal.aborted) return;
+            waitingForPage = false;
+            setHistory({
+              id,
+              loading: false,
+              error: describeFailure(reason, "load earlier messages"),
+            });
+            settled();
+          },
+        );
       },
       retry() {
-        if (!pending) open();
+        if (!pending && !page) open();
       },
     };
     return () => {
       commands.current = null;
+      page?.abort();
       pending?.abort();
       stopFeed?.();
     };
-  }, [client, id]);
+  }, [client, id, feed]);
   const loadEarlier = useCallback(() => commands.current?.loadEarlier(), []);
   return {
     snapshot: snapshot?.chat.id === id ? snapshot : null,

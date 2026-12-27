@@ -24,10 +24,15 @@ vi.mock(
 );
 
 import { updateClient } from "@/features/updates/client";
+import {
+  clearWorkspaceFailure,
+  reportWorkspaceFailure,
+} from "@/lib/workspace-state";
 import type { StorageWorktree } from "@/lib/api/worktree-storage";
 import { chooseFilter } from "@/test/filters";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   waitFor,
@@ -37,7 +42,12 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  mockFileViewReads,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
 import {
   altBack,
@@ -56,6 +66,7 @@ import {
   sidebarNewTicket,
   viewportState,
   withHealthyCli,
+  openFiles,
 } from "./app-test-harness";
 
 setupAppTestLifecycle();
@@ -138,11 +149,11 @@ test("with nothing to fix, Settings opens on the page last used", async () => {
   ).toBeTruthy();
 });
 
-test("Files opens from the existing Context navigation without replacing ticket views", async () => {
+test("Files opens from the command palette without replacing ticket views", async () => {
   bridge.invoke.mockImplementation(bridgeDefault);
   render(<App />);
-  const context = await screen.findByRole("navigation", { name: "Context" });
-  fireEvent.click(within(context).getByRole("button", { name: "Files" }));
+  await screen.findByRole("navigation", { name: "Context" });
+  await openFiles();
   const files = await screen.findByRole("region", { name: "Files" });
   expect(within(files).getByRole("heading", { name: "Files" })).toBeTruthy();
   // An empty library says so, with no search over nothing (P9).
@@ -160,7 +171,7 @@ test("Storage settings opens worktrees and the upload settings", async () => {
       : bridgeDefault(command, args),
   );
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   fireEvent.keyDown(
     await screen.findByRole("button", { name: "More library actions" }),
     { key: "Enter" },
@@ -397,7 +408,9 @@ test("opens a related ticket outside the filtered list and preserves drafts when
   fireEvent.change(screen.getByRole("textbox", { name: "New update source" }), {
     target: { value: "Unfinished note" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Second" }));
+  fireEvent.click(screen.getByRole("button", { name: "Second" }), {
+    metaKey: true,
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -753,9 +766,11 @@ test("Settings' way back names the view it returns to", async () => {
     locator: "fixture/login",
     added_at: "2026-11-14T10:46:00Z",
   };
-  bridge.invoke.mockImplementation((command: string, args?: object) => {
+  mockFileViewReads((command: string, args?: object) => {
     if (command === "browse_attachments")
       return [attachmentBrowseFixture(file, "text")];
+    if (command === "attachment_availability")
+      return registeredFileAvailability(args, [file.id]);
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -767,9 +782,9 @@ test("Settings' way back names the view it returns to", async () => {
         usage: { total: 0, legacy_drafts_pending: false, entries: [] },
       };
     return bridgeDefault(command, args);
-  });
+  }, bridge.invoke);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Files" }));
+  await openFiles();
   // Shell SH-21: it said "Back to tickets" whatever the origin.
   await user.click(screen.getByRole("button", { name: "Settings" }));
   await user.click(
@@ -885,7 +900,7 @@ test("Back to a Documents step shows the Document opened there from the list", a
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: doc.title }));
   await screen.findByRole("heading", { name: doc.title });
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await screen.findByRole("heading", { name: "Files" });
   await user.click(screen.getByRole("button", { name: "Documents" }));
   await user.click(screen.getByRole("button", { name: "Back to Documents" }));
@@ -931,7 +946,7 @@ test("C opens New ticket from anywhere, but not while typing", async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   const search = document.createElement("input");
   document.body.append(search);
   fireEvent.keyDown(search, { key: "c" });
@@ -970,7 +985,7 @@ test("New ticket opens over the current view instead of switching to Tickets", a
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  await openFiles();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -1121,11 +1136,7 @@ test("clears additional filters while preserving the selected Plan", async () =>
   expect(
     screen.getByRole("button", { name: "Remove Status filter" }),
   ).toBeTruthy();
-  fireEvent.click(
-    within(screen.getByLabelText("Active filters")).getByRole("button", {
-      name: "Clear filters",
-    }),
-  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
   expect(screen.getByRole("heading", { name: "Launch" })).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Remove Status filter" }),
@@ -1151,9 +1162,11 @@ test("multiple tag filters count as one active dimension and clear together", as
   expect(screen.getByLabelText("Active filters").textContent).toContain(
     "Tagsbug and ui",
   );
-  fireEvent.click(
-    screen.getAllByRole("button", { name: "Clear filters" }).at(-1)!,
-  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(screen.getByText("No tickets match these filters")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
   expect(screen.queryByLabelText("Active filters")).toBeNull();
 });
 
@@ -1404,6 +1417,281 @@ test.each(["split", "expanded", "beside", "narrow"])(
   },
 );
 
+async function openBesideFromChip(width: number | null) {
+  viewportState.workspaceWidth = width;
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const chip = screen.getByRole("button", { name: /^T-KQ2/ });
+  fireEvent.contextMenu(chip);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  const panes = [...document.querySelectorAll<HTMLElement>(".ticket-detail")];
+  return { panes, chip };
+}
+
+test("Open beside opens the ticket in a new pane to the right, with the full header", async () => {
+  const { panes } = await openBesideFromChip(null);
+  expect(panes).toHaveLength(2);
+  const [read, beside] = panes as [HTMLElement, HTMLElement];
+  // The ticket being read stays first; the new pane follows it.
+  expect(within(read).getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(within(beside).getByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(document.querySelectorAll("#detail-heading")).toHaveLength(1);
+  const readLabel = read.getAttribute("aria-labelledby");
+  const besideLabel = beside.getAttribute("aria-labelledby");
+  expect(readLabel).toBe("detail-heading");
+  expect(besideLabel).toBeTruthy();
+  expect(besideLabel).not.toBe(readLabel);
+  expect(within(beside).getByRole("heading", { name: "T-KQ2" }).id).toBe(
+    besideLabel,
+  );
+  expect(read.compareDocumentPosition(beside)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(beside.closest("#beside")).toBeTruthy();
+  expect(read.closest("#detail")).toBeTruthy();
+  // The list is still there on the left.
+  expect(screen.getByRole("button", { name: /First/ })).toBeTruthy();
+  const header = within(beside);
+  expect(header.getByRole("button", { name: /^Back to T-KQ1/ })).toBeTruthy();
+  expect(header.getByRole("button", { name: "Copy reference" })).toBeTruthy();
+  expect(header.getByText("2 of 2 todo")).toBeTruthy();
+  expect(header.getByRole("button", { name: "Ticket actions" })).toBeTruthy();
+  expect(header.getByRole("button", { name: "Expand ticket" })).toBeTruthy();
+  expect(
+    header.getByRole("button", { name: "Close ticket details" }),
+  ).toBeTruthy();
+  // It is not a second walk through the list.
+  expect(header.queryByRole("button", { name: "Next ticket" })).toBeNull();
+});
+
+test("Back and Close on the new pane close it and leave the ticket being read", async () => {
+  for (const name of [/^Back to T-KQ1/, "Close ticket details"]) {
+    const { panes } = await openBesideFromChip(null);
+    fireEvent.click(
+      within(panes[1] as HTMLElement).getByRole("button", { name }),
+    );
+    await act(async () => {});
+    expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+    cleanup();
+    bridge.invoke.mockReset();
+  }
+});
+
+test("Open beside in a window that fits two tickets steps the list aside", async () => {
+  const { panes } = await openBesideFromChip(1000);
+  expect(panes).toHaveLength(2);
+  expect(
+    document
+      .querySelector(".ticket-workspace")
+      ?.getAttribute("data-ticket-beside"),
+  ).toBe("two");
+});
+
+test("Open beside works from an expanded ticket and Escape closes only the beside pane", async () => {
+  viewportState.workspaceWidth = 1400;
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const workspace = document.querySelector(".ticket-workspace");
+  expect(workspace?.classList.contains("expanded")).toBe(true);
+  const chip = screen.getByRole("button", { name: /^T-KQ2/ });
+  fireEvent.contextMenu(chip);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  expect(workspace?.getAttribute("data-ticket-beside")).toBe("two");
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ1" })).toBeTruthy();
+  expect(workspace?.classList.contains("expanded")).toBe(true);
+});
+
+test("closing or switching away from the primary ticket clears besideTicket", async () => {
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+    bulkTicket(3, { title: "Third" }),
+  ];
+  await renderBulk({
+    find_tickets: () => tickets,
+    count_tickets: counted({ todo: 3 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^T-KQ2/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+
+  // Selecting the ticket already open beside closes #beside rather than duplicating it.
+  fireEvent.click(screen.getByRole("button", { name: /Second/ }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+
+  // Re-open beside from T-KQ1, then close the primary ticket: T-KQ3 later opens alone.
+  fireEvent.click(screen.getByRole("button", { name: /First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^T-KQ2/ }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  fireEvent.click(
+    within(document.querySelector("#detail") as HTMLElement).getByRole(
+      "button",
+      { name: "Close ticket details" },
+    ),
+  );
+  await act(async () => {});
+  expect(document.querySelector("#beside")).toBeNull();
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Third/ }));
+  await act(async () => {});
+  expect(document.querySelector("#beside")).toBeNull();
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "T-KQ3" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "T-KQ2" })).toBeNull();
+});
+
+test("keyboard opens the Board preview and returns to the same card after reading", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ theme: "system", ticketLayout: "board" }),
+  );
+  const ticket = bulkTicket(2, { body: "Check the receipt." });
+  await renderBulk({
+    find_tickets: ({ filter }: { filter?: { status?: string } } = {}) =>
+      !filter?.status || filter.status === "Todo" ? [ticket] : [],
+    count_tickets: counted({ todo: 1 }),
+    show_ticket: () => ticket,
+  });
+  const board = screen.getByRole("region", { name: "Ticket status board" });
+  const card = within(board).getByRole("button", { name: /T-KQ2.*Second/ });
+  card.focus();
+  fireEvent.click(card, { detail: 0 });
+  await act(async () => {});
+  const preview = screen.getByRole("heading", { name: "T-KQ2" });
+  expect(document.activeElement).toBe(preview);
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+  const activity = screen.getByRole("button", { name: "Show activity" });
+  expect(activity.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(activity);
+  expect(activity.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.keyDown(activity, { key: "Escape" });
+  expect(activity.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(activity);
+  fireEvent.keyDown(preview, { key: "Escape" });
+  expect(document.activeElement).toBe(card);
+
+  fireEvent.click(card, { detail: 0 });
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Open ticket" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to All tickets" }));
+  expect(document.activeElement).toBe(card);
+  expect(card.getAttribute("aria-pressed")).toBe("true");
+});
+
+test("Open beside from a Board peek clears data-peek and closing restores it", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ theme: "system", ticketLayout: "board" }),
+  );
+  const tickets = [
+    bulkTicket(1, { body: "See [T-KQ2](ticketd://ticket/T-KQ2)" }),
+    bulkTicket(2),
+  ];
+  await renderBulk({
+    find_tickets: ({ filter }: { filter?: { status?: string } } = {}) =>
+      filter?.status
+        ? tickets.filter((ticket) => ticket.status === filter.status)
+        : tickets,
+    count_tickets: counted({ todo: 2 }),
+    show_ticket: ({ reference }: { reference: string }) =>
+      tickets.find((ticket) => ticket.reference === reference),
+  });
+  const board = screen.getByRole("region", { name: "Ticket status board" });
+  fireEvent.click(within(board).getByRole("button", { name: /T-KQ1.*First/ }));
+  await act(async () => {});
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const workspace = document.querySelector(".ticket-workspace")!;
+  expect(workspace.hasAttribute("data-peek")).toBe(true);
+  fireEvent.contextMenu(
+    within(document.querySelector("#detail") as HTMLElement).getByRole(
+      "button",
+      { name: /^T-KQ2/ },
+    ),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open beside" }));
+  await act(async () => {});
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(2);
+  expect(workspace.hasAttribute("data-peek")).toBe(false);
+  expect(workspace.getAttribute("data-ticket-beside")).toBe("two");
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await act(async () => {});
+  expect(document.querySelector("#beside")).toBeNull();
+  expect(document.querySelectorAll(".ticket-detail")).toHaveLength(1);
+  expect(workspace.hasAttribute("data-peek")).toBe(true);
+});
+
 test("closing after Next restores focus to the current ticket rather than the original row", async () => {
   const tickets = [bulkTicket(1), bulkTicket(2)];
   await renderBulk({
@@ -1586,34 +1874,46 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   )) as HTMLTextAreaElement;
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
   fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
-  const inspector = await screen.findByRole("complementary", {
-    name: "Artifact inspector",
+  const panel = await screen.findByRole("complementary", {
+    name: "Tabs",
   });
-  expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: true }),
-  ).toBeTruthy();
-  expect(
-    within(inspector).getByRole("region", { name: "notes.txt" }),
-  ).toBeTruthy();
+  const notesTab = within(panel).getByRole("tab", {
+    name: "notes.txt",
+    selected: true,
+  });
+  expect(notesTab).toBeTruthy();
+  // Double-click keeps notes.txt so T-KQ1 opens in its own preview tab alongside it.
+  fireEvent.doubleClick(notesTab);
+  expect(within(panel).getByRole("region", { name: "notes.txt" })).toBeTruthy();
   const trigger = await openLinkedTicketFromHeader("T-KQ1", "First");
 
-  // The ticket opens inside the 440px Artifact inspector alongside the live Chat and Preview tab.
-  const heading = await within(inspector).findByRole("heading", {
-    name: "T-KQ1",
-  });
-  expect(document.activeElement).toBe(heading);
+  // The ticket opens as a narrow Record tab inside the Tabs panel alongside notes.txt.
+  expect(
+    await within(panel).findByRole("button", {
+      name: "Open T-KQ1 as main view",
+    }),
+  ).toBeTruthy();
   const workspace = container.querySelector(".chats-workspace");
-  expect(workspace?.getAttribute("data-single")).toBeNull();
+  expect(workspace?.getAttribute("data-single")).toBe("detail");
+  expect(screen.getByRole("button", { name: "Expand Chat list" })).toBeTruthy();
   expect(chats.getAttribute("aria-current")).toBe("page");
   expect(
-    within(inspector).getByRole("tab", { name: "T-KQ1", selected: true }),
+    within(panel).getByRole("tab", { name: "T-KQ1", selected: true }),
   ).toBeTruthy();
   expect(
-    within(inspector).getByRole("tab", { name: "Preview", selected: false }),
+    within(panel).getByRole("tab", { name: "notes.txt", selected: false }),
   ).toBeTruthy();
-  // Embedded ticket omits list-position / Next ticket controls while center Chat controls remain intact.
-  expect(screen.getByRole("button", { name: "Expand Chat" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  // Narrow ticket tab omits list-position / Next ticket controls while center Chat controls stay in ⋯.
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  expect(
+    await screen.findByRole("menuitem", { name: "Expand Chat" }),
+  ).toBeTruthy();
+  expect(
+    await screen.findByRole("menuitem", { name: "Close Chat" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   expect(
     screen.queryByRole("group", { name: "Position in the list" }),
   ).toBeNull();
@@ -1628,21 +1928,19 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
   ).toBe("true");
   fireEvent.keyDown(contextWhileOpen, { key: "Escape" });
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Chat context" })).toBeNull(),
+    expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
   );
 
-  fireEvent.keyDown(heading, { key: "Escape" });
-  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: "Close T-KQ1" }));
   expect(
-    screen.queryByRole("complementary", { name: "Artifact inspector" }),
+    within(panel).queryByRole("button", { name: "Open T-KQ1 as main view" }),
   ).toBeNull();
-  expect(workspace?.getAttribute("data-single")).toBeNull();
+  expect(workspace?.getAttribute("data-single")).toBe("detail");
   expect(chats.getAttribute("aria-current")).toBe("page");
-  expect(document.activeElement).toBe(trigger);
-  // The same Chat pane stays mounted: its draft was never lost, and notes.txt preview stays preserved on re-open.
+  // The same Chat pane stays mounted: its draft was never lost, and notes.txt tab stays preserved.
   expect(draft.isConnected).toBe(true);
   expect(draft.value).toBe("Keep this draft");
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  expect(within(panel).getByRole("region", { name: "notes.txt" })).toBeTruthy();
   const contextAfterClose = await openChatContext();
   expect(
     within(contextAfterClose)
@@ -1650,10 +1948,12 @@ test("a ticket opened from a Chat's chip opens beside it, and Escape brings the 
       .getAttribute("aria-current"),
   ).toBeNull();
   fireEvent.keyDown(contextAfterClose, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: /^Tabs/ }));
+  expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "notes.txt" }));
   expect(
     await within(
-      await screen.findByRole("complementary", { name: "Artifact inspector" }),
+      await screen.findByRole("complementary", { name: "Tabs" }),
     ).findByRole("region", { name: "notes.txt" }),
   ).toBeTruthy();
 });
@@ -1697,16 +1997,18 @@ test("a notification for the Chat already open beside a ticket closes the ticket
     await screen.findByRole("button", { name: /^Discuss the first ticket/ }),
   );
   await openLinkedTicketFromHeader("T-KQ1", "First");
-  await screen.findByRole("heading", { name: "T-KQ1" });
+  await screen.findByRole("button", { name: "Open T-KQ1 as main view" });
 
   act(() =>
     client.requestOpen({ chat_id: "notified-beside", retention: "active" }),
   );
-  // The Chat it names is already open, but the ticket must not keep it hidden.
-  await waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull(),
-  );
-  expect(screen.getByRole("button", { name: "Close Chat" })).toBeTruthy();
+  // The Chat it names stays active and reachable with its controls intact.
+  fireEvent.keyDown(screen.getByRole("button", { name: "Chat actions" }), {
+    key: "Enter",
+  });
+  expect(
+    await screen.findByRole("menuitem", { name: "Close Chat" }),
+  ).toBeTruthy();
 });
 
 test("narrow windows: a ticket opened from a list replaces it and its header names the list to go back to", async () => {
@@ -1774,18 +2076,25 @@ test("narrow windows: a ticket opened from a Plan's Flow replaces it and names t
   fireEvent.click(await screen.findByRole("radio", { name: "Flow" }));
   const card = await screen.findByRole("button", { name: "T-KQ2 Second" });
   fireEvent.keyDown(card, { key: "Enter" });
-  await screen.findByRole("heading", { name: "T-KQ2" });
-  const back = screen.getByRole("button", { name: "Back to Flow" });
-  expect(back.textContent).toBe("Flow");
-  expect(container.querySelector(".narrow-detail")).not.toBeNull();
-  fireEvent.click(back);
-  // The Flow is the pane again, with the card still selected.
-  expect(container.querySelector(".narrow-detail")).toBeNull();
+  await screen.findByRole("button", { name: "Open T-KQ2 as main view" });
+  // Closing the tab returns to the Flow with the card still highlighted.
+  fireEvent.click(screen.getByRole("button", { name: "Close T-KQ2" }));
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Open T-KQ2 as main view" }),
+    ).toBeNull(),
+  );
   expect(
     screen
       .getByRole("button", { name: "T-KQ2 Second" })
       .getAttribute("aria-pressed"),
   ).toBe("true");
+  // ⌘-click promotes the ticket to full view in narrow mode.
+  fireEvent.click(screen.getByRole("button", { name: "T-KQ2 Second" }), {
+    metaKey: true,
+  });
+  expect(await screen.findByRole("heading", { name: "T-KQ2" })).toBeTruthy();
+  expect(container.querySelector(".narrow-detail")).not.toBeNull();
 });
 
 test("narrow windows: a linked ticket opens in the Chat inspector and closing it restores the draft and opener", async () => {
@@ -1845,28 +2154,29 @@ test("narrow windows: a linked ticket opens in the Chat inspector and closing it
   fireEvent.click(opener);
 
   const tabs = await screen.findByRole("tablist", {
-    name: "Artifact inspector",
+    name: "Tabs",
   });
   expect(
     within(tabs).getByRole("tab", { name: "T-KQ1", selected: true }),
   ).toBeTruthy();
   const panel = await screen.findByRole("tabpanel");
   expect(
-    await within(panel).findByRole("heading", { name: "T-KQ1" }),
+    await within(panel).findByRole("button", {
+      name: "Open T-KQ1 as main view",
+    }),
   ).toBeTruthy();
   const close = screen.getByRole("button", {
-    name: "Close Artifact inspector",
+    name: "Close T-KQ1",
   });
   act(() => close.focus());
   fireEvent.click(close);
 
   await waitFor(() => {
-    expect(
-      screen.queryByRole("tablist", { name: "Artifact inspector" }),
-    ).toBeNull();
-    expect(document.activeElement).toBe(opener);
+    expect(screen.queryByRole("tab", { name: "T-KQ1" })).toBeNull();
   });
-  expect(screen.queryByRole("heading", { name: "T-KQ1" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Open T-KQ1 as main view" }),
+  ).toBeNull();
   expect(screen.getByRole("button", { name: "Back to Chats" })).toBe(toChats);
   expect(screen.getByRole("textbox", { name: /^Message/ })).toBe(composer);
   expect(composer).toHaveProperty("value", "Keep this draft");
@@ -2130,6 +2440,12 @@ test("the update prompt card stays hidden while About shows the update itself, a
     expect(screen.getAllByText("ticketd 0.3.0 is ready")).toHaveLength(1);
     expect(prompt()).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    await waitFor(() => expect(prompt()).toBeTruthy());
+
+    // While nothing can be saved, the card waits.
+    act(() => reportWorkspaceFailure("disk_full", "No space left on device"));
+    await waitFor(() => expect(prompt()).toBeNull());
+    act(() => clearWorkspaceFailure());
     await waitFor(() => expect(prompt()).toBeTruthy());
   } finally {
     listen.mockRestore();

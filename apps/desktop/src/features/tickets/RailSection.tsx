@@ -1,8 +1,35 @@
 import { use, useId, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SectionHeader } from "@/components/ui/section-header";
 import { RailPlacement } from "./rail-placement";
+
+export function TicketRailToggle({
+  children,
+  controls,
+  expanded,
+  onToggle,
+}: {
+  children: ReactNode;
+  controls: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Button
+      variant="ghost-foreground"
+      size="heading-disclosure"
+      aria-controls={controls}
+      aria-expanded={expanded}
+      onClick={onToggle}
+    >
+      <DesktopIcon name={expanded ? "ChevronDown" : "ChevronRight"} size={12} />
+      {children}
+    </Button>
+  );
+}
 
 /**
  * One labelled section of the property rail (P13): a 12px muted label with

@@ -21,7 +21,7 @@
         "titleBarStyle": "Transparent",
         "zoomHotkeysEnabled": false,
         "hiddenTitle": true,
-        "backgroundColor": "#FAFAFA",
+        "backgroundColor": "#FFFFFF",
         "visible": false
       }
     ],

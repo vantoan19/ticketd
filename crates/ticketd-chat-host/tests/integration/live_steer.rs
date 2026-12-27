@@ -73,6 +73,7 @@ fn setup(harness: &str, temp: &Path) -> (ChatHost, Chat) {
         .unwrap();
     let resources = HostResources {
         executable_directory: bridge_dir(temp),
+        locator: None,
     };
     let adapter = (registration(harness).unwrap().make_adapter)(&resources).unwrap();
     let host = ChatHost::new(
