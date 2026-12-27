@@ -7,8 +7,8 @@ Project guide choices and scoped topic Documents.
 
 A workflow guide and each topic's instructions are Documents with a role. They
 keep the ordinary Document identity, Markdown, editor, version history, Trash
-and backup behavior. The six topic roles are tickets, updates, documents, files,
-evidence and plans. A Document without a role is an ordinary Document.
+and backup behavior. The topic roles are tickets, updates, documents, files,
+evidence, plans and whiteboards. A Document without a role is an ordinary Document.
 
 Each Workspace has one setting for the guide in use. Only a live workflow guide
 can be chosen. Trashing that guide clears the choice and records its ID for the

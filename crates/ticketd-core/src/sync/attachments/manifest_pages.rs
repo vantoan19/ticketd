@@ -61,7 +61,7 @@ pub(in crate::sync) fn prepare_root(
     if format != FORMAT {
         let mut json: serde_json::Value = serde_json::from_str(&content)?;
         json["format"] = FORMAT.into();
-        content = serde_json::to_string_pretty(&json)?;
+        content = serde_json::to_string(&json)?;
     }
     // Publish immutable pages before the root points to them. A failed root
     // write leaves the old version readable, and a retry reuses identical pages.

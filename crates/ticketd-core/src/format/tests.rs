@@ -166,6 +166,10 @@ fn a_workspace_can_be_backed_up_after_every_named_migration() {
         crate::artifacts::release::ensure_retained(&connection, "version")
             .unwrap_or_else(|error| panic!("links after {id}: {error}"));
     }
+    // An upgraded Workspace reads File history without searching the schema.
+    connection
+        .prepare(crate::artifacts::PROTECTED_PAYLOADS)
+        .unwrap();
 }
 
 #[test]
