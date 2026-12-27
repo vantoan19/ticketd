@@ -153,12 +153,14 @@ export function ProgramSection({
  */
 export function CustomSourceEmpty({
   entry,
+  catalogMissing = false,
   hidden,
   onBack,
   onRemoved,
   onConnected,
 }: {
   entry: SourceEntry;
+  catalogMissing?: boolean;
   hidden: boolean;
   onBack: () => void;
   onRemoved: () => void;
@@ -166,20 +168,35 @@ export function CustomSourceEmpty({
   onConnected: (source: SavedSource) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const { readCatalog } = useSourceActivity();
   const { connector } = entry;
   if (adding && entry.next_id)
     return (
       <SourceCard
         entry={entry}
         hidden={hidden}
+        {...(catalogMissing && {
+          onCheckMissingProgram: () => readCatalog?.(),
+        })}
         adding={{
           id: entry.next_id,
-          onCancel: () => setAdding(false),
+          onCancel: catalogMissing ? onBack : () => setAdding(false),
           onAdded: (source) => {
             setAdding(false);
             onConnected(source);
           },
         }}
+      />
+    );
+  if (catalogMissing)
+    return (
+      <SettingsDrillIn
+        parent="ticket-sources"
+        onBack={onBack}
+        hidden={hidden}
+        label={connector.name}
+        icon={CircleDot}
+        lede="This source was removed. Go back to Ticket sources to add it again."
       />
     );
   const target = connector.presentation?.target;

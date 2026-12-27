@@ -133,6 +133,38 @@ export function SettingsView({
   const chosen = resolveSettingsPage(chosenName, { browserSupported });
   // Choosing another page fades the open one out, then the next arrives.
   const { shown: selected, leaving } = useFadeThrough(chosen);
+  const [activeCustomSource, setActiveCustomSource] = useState<{
+    entry: SourceEntry;
+    restores: number;
+  } | null>(null);
+  const listedSource = sources.find(
+    (entry) => sourcePageId(entry) === selected,
+  );
+  // A removed unsaved provider can disappear while its open form is waiting for
+  // a save reply. Retain only the active detail, until the person leaves it.
+  if (
+    listedSource?.extension &&
+    !listedSource.saved &&
+    !listedSource.development
+  ) {
+    if (
+      activeCustomSource?.entry !== listedSource ||
+      activeCustomSource.restores !== restores
+    )
+      setActiveCustomSource({ entry: listedSource, restores });
+  } else if (
+    activeCustomSource &&
+    (sourcePageId(activeCustomSource.entry) !== selected ||
+      activeCustomSource.restores !== restores)
+  ) {
+    setActiveCustomSource(null);
+  }
+  const removedSource =
+    !listedSource &&
+    activeCustomSource?.restores === restores &&
+    sourcePageId(activeCustomSource.entry) === selected
+      ? activeCustomSource.entry
+      : null;
   // Every page shares one scroll container, so a page would otherwise open at
   // the scroll offset the previous one was left at. Before paint: no jump.
   const scroller = useRef<HTMLDivElement>(null);
@@ -310,7 +342,7 @@ export function SettingsView({
           void refreshGithubReadiness?.(false);
         }}
       />
-      {sources
+      {(removedSource ? [...sources, removedSource] : sources)
         .filter(({ connector }) => connector.provider !== "github")
         .map((entry) => {
           const pageId = sourcePageId(entry);
@@ -318,6 +350,7 @@ export function SettingsView({
             <SourcePage
               key={`${restores}:${pageId}`}
               entry={entry}
+              catalogMissing={entry === removedSource}
               active={selected === pageId}
               onBack={() => onSelect?.("ticket-sources")}
               {...(onSourcesChanged && {

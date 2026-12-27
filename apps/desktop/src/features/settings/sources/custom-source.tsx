@@ -58,8 +58,10 @@ export function ProgramFacts({
 
 /** The row on Ticket sources that starts adding a custom source. */
 export function AddCustomSourceRow({
+  disabled = false,
   onAdded,
 }: {
+  disabled?: boolean;
   onAdded: (id: string) => void;
 }) {
   const { choose, busy, refusal, dialog } = useAddCustomSource({ onAdded });
@@ -76,8 +78,10 @@ export function AddCustomSourceRow({
             <button
               type="button"
               className="custom-source-add"
-              disabled={busy}
-              onClick={choose}
+              disabled={disabled || busy}
+              onClick={() => {
+                if (!disabled && !busy) void choose();
+              }}
             >
               Add a custom source
             </button>

@@ -286,17 +286,17 @@ export function useTicketWorkspace(
   const catalogVisible = useVisible();
   const [catalogCheck, setCatalogCheck] = useState<{
     page: string;
-    ready: boolean;
+    settled: boolean;
   } | null>(null);
   const checkSourceCatalogForPage = useCallback((page: string) => {
     setCatalogCheck((check) =>
-      check?.page === page && !check.ready ? check : { page, ready: false },
+      check?.page === page && !check.settled ? check : { page, settled: false },
     );
     return () => {
       setCatalogCheck((check) => (check?.page === page ? null : check));
     };
   }, []);
-  const checkingPage = catalogCheck?.ready ? null : catalogCheck?.page;
+  const checkingPage = catalogCheck?.settled ? null : catalogCheck?.page;
   useEffect(() => {
     // A pending startup reply may predate entry to Settings. Wait for it so
     // Retry starts a new read after entry instead of joining the old query.
@@ -307,7 +307,7 @@ export function useTicketWorkspace(
       // the new answer and the end of the check in the same render.
       if (active)
         setCatalogCheck((check) =>
-          check?.page === checkingPage ? { ...check, ready: true } : check,
+          check?.page === checkingPage ? { ...check, settled: true } : check,
         );
     });
     return () => {
@@ -1621,7 +1621,7 @@ export function useTicketWorkspace(
     githubReadinessFailure,
     sourceCatalogLoading,
     checkSourceCatalogForPage,
-    checkedSourceCatalogPage: catalogCheck?.ready ? catalogCheck.page : null,
+    checkedSourceCatalogPage: catalogCheck?.settled ? catalogCheck.page : null,
     readSourceEntries,
     refreshGithubReadiness,
     checkGithubReadiness,

@@ -21,6 +21,7 @@ import "@/features/settings/sources/sources.css";
  */
 export function SourcePage({
   entry,
+  catalogMissing = false,
   active,
   onBack,
   onChanged,
@@ -28,6 +29,7 @@ export function SourcePage({
   onProjectLinked,
 }: {
   entry: SourceEntry;
+  catalogMissing?: boolean;
   active: boolean;
   /** Returns to the Ticket sources list. */
   onBack: () => void;
@@ -114,6 +116,7 @@ export function SourcePage({
     return (
       <CustomSourceEmpty
         entry={entry}
+        catalogMissing={catalogMissing}
         hidden={!active}
         onBack={onBack}
         onRemoved={() => {

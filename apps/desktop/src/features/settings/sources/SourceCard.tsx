@@ -225,6 +225,7 @@ export function SourceCard({
   initialRepository,
   onBack,
   onCreated,
+  onCheckMissingProgram,
   onProjectLinked,
   manage,
   tag,
@@ -238,6 +239,8 @@ export function SourceCard({
   onBack?: () => void;
   /** Called after an unsaved entry creates its first connection via explicit add. */
   onCreated?: (source: SavedSource) => void;
+  /** Rechecks the local catalog while the program behind this draft is missing. */
+  onCheckMissingProgram?: () => void;
   adding?: {
     id: string;
     onAdded: (source: SavedSource) => void;
@@ -252,6 +255,8 @@ export function SourceCard({
   const now = useNow();
   const { connector } = entry;
   const { presentation, provider } = connector;
+  const programMissing = onCheckMissingProgram !== undefined;
+  const programPath = entry.extension?.path;
   const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
   const [name, setName] = useState(connector.name);
   const firstConnectionId = !saved ? entry.next_id : undefined;
@@ -295,6 +300,7 @@ export function SourceCard({
   const checks = useRef(0);
   const [previewed, setPreviewed] = useState<{
     key: string;
+    programPath: string | undefined;
     preview: DiscoveryPreview;
   } | null>(null);
   const [notice, setNotice] = useState("");
@@ -331,7 +337,7 @@ export function SourceCard({
     parts: SummaryPart[];
   } | null>(null);
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || programMissing) return;
     let current = true;
     void sourcesClient.configurationSummary(provider, publicConfig).then(
       (parts) => {
@@ -344,13 +350,18 @@ export function SourceCard({
     return () => {
       current = false;
     };
-  }, [publicConfig, hidden, publicKey, provider]);
+  }, [publicConfig, hidden, programMissing, publicKey, provider]);
   const dirty =
     saved === null
       ? Object.keys(config).length > 0
       : key !== configKey(saved.config);
-  const preview = previewed?.key === key ? previewed.preview : null;
-  const stale = previewed !== null && previewed.key !== key;
+  const preview =
+    !programMissing &&
+    previewed?.key === key &&
+    previewed.programPath === programPath
+      ? previewed.preview
+      : null;
+  const stale = previewed !== null && preview === null;
   const working = busy !== null;
   const targetField = presentation?.target;
   const target = targetField ? config[targetField.field] : undefined;
@@ -359,7 +370,7 @@ export function SourceCard({
     !visible.some((field) => field.key === targetField?.field) ||
     ((Array.isArray(target) || typeof target === "string") &&
       target.length > 0);
-  const canPreview = !working && hasTarget;
+  const canPreview = !programMissing && !working && hasTarget;
   const canSave =
     preview !== null &&
     !working &&
@@ -385,13 +396,15 @@ export function SourceCard({
   }
 
   const loadOptions: LoadOptions = (field, query) =>
-    sourcesClient.options(
-      connector.provider,
-      field,
-      query,
-      config,
-      connectionId,
-    );
+    programMissing
+      ? Promise.resolve([])
+      : sourcesClient.options(
+          connector.provider,
+          field,
+          query,
+          config,
+          connectionId,
+        );
 
   function edit(fieldKey: string, value: string | string[]) {
     setDraft((current) => ({ ...current, [fieldKey]: value }));
@@ -422,6 +435,7 @@ export function SourceCard({
   }
 
   async function checkAccount() {
+    if (programMissing) return;
     const request = ++checks.current;
     setAccount({ status: "checking" });
     let next: Account;
@@ -452,10 +466,10 @@ export function SourceCard({
   const firstCheck = useEffectEvent(() => void checkAccount());
   const checked = useRef(false);
   useEffect(() => {
-    if (hidden || checked.current) return;
+    if (hidden || programMissing || checked.current) return;
     checked.current = true;
     firstCheck();
-  }, [hidden]);
+  }, [hidden, programMissing]);
   const standaloneRefresh = useSourceConnectionRefresh(
     schedule.sources,
     schedule.readHealth ?? (() => {}),
@@ -514,19 +528,22 @@ export function SourceCard({
     health?.health === "delayed"
       ? pauseDeadline(health.retry_after, now)
       : null;
-  const previewMatches = () =>
-    run(
+  const previewMatches = () => {
+    if (!canPreview) return;
+    void run(
       "previewing",
       () => sourcesClient.preview(connector.provider, config, connectionId),
       (result) => {
-        setPreviewed({ key, preview: result });
+        setPreviewed({ key, programPath, preview: result });
         // The preview ran as this account: that answers the check too.
         checks.current += 1;
         setAccount({ status: "signed_in", account: result.account });
       },
     );
-  const save = () =>
-    run(
+  };
+  const save = () => {
+    if (!canSave) return;
+    void run(
       "saving",
       () =>
         adding
@@ -546,6 +563,7 @@ export function SourceCard({
         setDraft(draftFromConfig(fields, outcome.source.config));
         setPreviewed({
           key: configKey(outcome.source.config),
+          programPath,
           preview: outcome.preview,
         });
         setNotice(
@@ -553,6 +571,7 @@ export function SourceCard({
         );
       },
     );
+  };
 
   const status =
     saved === null ? (dirty ? "unsaved" : "none") : dirty ? "unsaved" : "saved";
@@ -570,22 +589,26 @@ export function SourceCard({
         : { tone: "neutral" as const, text: "Not configured" };
   // The save bar already says to preview first; the form only explains the rest.
   const hint =
-    preview || working
+    preview || working || programMissing
       ? null
       : saved && !dirty
         ? "These rules are the saved configuration."
         : stale
-          ? "The rules changed. Preview matches again before saving."
+          ? previewed.programPath === programPath
+            ? "The rules changed. Preview matches again before saving."
+            : "The program changed. Preview matches again before saving."
           : null;
-  const barText = notice
-    ? notice
-    : ready
-      ? "Preview is current. Saving turns discovery on; matching issues are imported on the next sync."
-      : status === "unsaved"
-        ? "Unsaved changes. Preview the matching issues before saving."
-        : status === "saved"
-          ? "These rules are saved. Matching issues are kept up to date automatically."
-          : `Not configured. ${targetField?.add ?? "Enter discovery rules"}, then preview the matching issues.`;
+  const barText = programMissing
+    ? "The program is missing. Add it again and check for it to use this draft."
+    : notice
+      ? notice
+      : ready
+        ? "Preview is current. Saving turns discovery on; matching issues are imported on the next sync."
+        : status === "unsaved"
+          ? "Unsaved changes. Preview the matching issues before saving."
+          : status === "saved"
+            ? "These rules are saved. Matching issues are kept up to date automatically."
+            : `Not configured. ${targetField?.add ?? "Enter discovery rules"}, then preview the matching issues.`;
   // A failure that is not about one field is said where the next step is: the
   // save bar. Field problems stay under their fields (set SR-05).
   const barFailure =
@@ -757,10 +780,14 @@ export function SourceCard({
           <Button
             variant="outline"
             size="sm"
-            disabled={account?.status === "checking"}
-            onClick={() => void checkAccount()}
+            disabled={!programMissing && account?.status === "checking"}
+            onClick={onCheckMissingProgram ?? (() => void checkAccount())}
           >
-            {account?.status === "checking" ? "Checking…" : "Check connection"}
+            {programMissing
+              ? "Check for source"
+              : account?.status === "checking"
+                ? "Checking…"
+                : "Check connection"}
           </Button>
         }
       >
@@ -775,7 +802,7 @@ export function SourceCard({
                   id="source-connection-name"
                   maxLength={100}
                   value={name}
-                  disabled={working}
+                  disabled={working || programMissing}
                   onChange={(event) => setName(event.target.value)}
                 />
               </Field>
@@ -891,7 +918,7 @@ export function SourceCard({
               storedSecrets={storedSecrets}
               errors={Object.fromEntries(fieldErrors)}
               formErrors={formErrors}
-              disabled={working}
+              disabled={working || programMissing}
               loadOptions={loadOptions}
               onChange={edit}
             />

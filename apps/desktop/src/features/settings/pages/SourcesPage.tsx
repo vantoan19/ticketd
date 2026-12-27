@@ -117,6 +117,8 @@ export function SourcesPage({
   }
 
   const rows = sourceRows(entries, health, github, now);
+  const actionsBlocked = loading || checking || blocked;
+  const firstRead = rows.length === 0 && (loading || checking);
   const failure = catalogFailure ?? githubFailure;
   const retry =
     catalogFailure && checkCatalog
@@ -138,11 +140,11 @@ export function SourcesPage({
           {...(checkGithubReadiness && { onRetry: checkGithubReadiness })}
         />
       )}
-      {loading || checking ? (
+      {firstRead ? (
         <WaitingGate when={waiting}>
           <p role="status">Loading sources…</p>
         </WaitingGate>
-      ) : blocked ? null : (
+      ) : blocked && rows.length === 0 ? null : (
         <>
           {projectSetup && (
             <p>
@@ -157,7 +159,10 @@ export function SourcesPage({
             </p>
           )}
           <section className="settings-section">
-            <table className="sources-table">
+            <table
+              className="sources-table"
+              aria-busy={loading || checking || undefined}
+            >
               <caption className="sr-only">Ticket sources</caption>
               <thead>
                 <tr>
@@ -174,7 +179,12 @@ export function SourcesPage({
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <SourceTableRow key={row.id} row={row} onOpen={onOpen} />
+                  <SourceTableRow
+                    key={row.id}
+                    row={row}
+                    onOpen={onOpen}
+                    disabled={actionsBlocked}
+                  />
                 ))}
               </tbody>
               <tfoot>
@@ -188,6 +198,7 @@ export function SourcesPage({
             </table>
           </section>
           <AddCustomSourceRow
+            disabled={actionsBlocked}
             onAdded={(id) => {
               if (checkCatalog) checkCatalog(page);
               else readCatalog?.();
@@ -203,19 +214,22 @@ export function SourcesPage({
 function SourceTableRow({
   row,
   onOpen,
+  disabled,
 }: {
   row: SourceRow;
   onOpen: (id: SettingsPageId) => void;
+  disabled: boolean;
 }) {
   return (
-    <tr onClick={() => onOpen(row.id)}>
+    <tr onClick={disabled ? undefined : () => onOpen(row.id)}>
       <th scope="row">
         <button
           type="button"
           className="sources-table-open"
+          disabled={disabled}
           onClick={(event) => {
             event.stopPropagation();
-            onOpen(row.id);
+            if (!disabled) onOpen(row.id);
           }}
         >
           <IconTile>
