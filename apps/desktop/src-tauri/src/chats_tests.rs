@@ -5203,7 +5203,10 @@ async fn antigravity_sign_in_problem_supplies_the_command_and_only_additional_de
             .await
             .unwrap()
             .chat_id;
-        settle().await;
+        wait_until("the failed sign-in saves the paused queue", || {
+            f.core().chat(&id).unwrap().queue_paused
+        })
+        .await;
         let (opened, _) = f.open(&id).await;
         let chat = opened.snapshot.chat;
         let problem = chat.problem.unwrap();
