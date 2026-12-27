@@ -4,7 +4,8 @@
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use ticketd_core::{
-    BoardOperation, BoardOperationResult, Error, Group, Note, Workspace, WriteRequest, WriteResult,
+    BoardMatch, BoardOperation, BoardOperationResult, Error, Group, Note, NoteMatch,
+    WhiteboardMatches, Workspace, WriteRequest, WriteResult,
 };
 
 type Failure = Box<dyn std::error::Error>;
@@ -23,6 +24,7 @@ const BATCH_HELP: &str = "A JSON array of up to 100 operations, saved all or non
 {\"operation\":\"group\",\"name\":\"g\",\"notes\":[ID],\"title\":\"...\"}\n  \
 {\"operation\":\"rename_group\",\"board\":ID,\"group\":ID,\"title\":\"...\"}\n  \
 {\"operation\":\"connect\",\"from\":ID,\"to\":ID}   also \"disconnect\"\n  \
+{\"operation\":\"move\",\"notes\":[ID],\"board\":ID}   to another board, into free space\n  \
 {\"operation\":\"trash\",\"notes\":[ID]}   also \"restore\"";
 
 #[derive(Args)]
@@ -79,6 +81,26 @@ pub enum BoardCommand {
     },
     /// Show one note with its whole text
     Note { id: String },
+    /// Find boards by name and notes by their words or tags, across every board
+    Search {
+        /// Text to search for; omit to search by tag alone
+        query: Option<String>,
+        /// Only notes with this tag (repeatable)
+        #[arg(long, required_unless_present = "query")]
+        tag: Vec<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Move notes of one board to another; each takes free space there
+    Move {
+        #[arg(required = true)]
+        notes: Vec<String>,
+        /// The board ID to move them to
+        #[arg(long)]
+        to: String,
+        #[command(flatten)]
+        write: Write,
+    },
     /// Create a named board
     Create {
         title: String,
@@ -215,6 +237,7 @@ impl BoardCommand {
             | Self::Add { write, .. }
             | Self::Change { write, .. }
             | Self::Tag { write, .. }
+            | Self::Move { write, .. }
             | Self::Group { write, .. }
             | Self::Ungroup { write, .. }
             | Self::RenameGroup { write, .. }
@@ -222,9 +245,11 @@ impl BoardCommand {
             | Self::Trash { write, .. }
             | Self::Restore { write, .. }
             | Self::Batch { write, .. } => write.request_id.as_deref(),
-            Self::List { .. } | Self::Read { .. } | Self::Note { .. } | Self::TrashList { .. } => {
-                None
-            }
+            Self::List { .. }
+            | Self::Read { .. }
+            | Self::Note { .. }
+            | Self::Search { .. }
+            | Self::TrashList { .. } => None,
         }
     }
 }
@@ -324,6 +349,97 @@ fn list(workspace: &Workspace, shown: &Page) -> Result<String, Error> {
     Ok(serde_json::to_string(&page(rows, shown))?)
 }
 
+/// Matches the way a page of a board does: what it holds, and what it left out.
+#[derive(Serialize)]
+struct SearchPage {
+    boards: Vec<BoardMatch>,
+    notes: Vec<NoteMatch>,
+    total_boards: usize,
+    total_notes: usize,
+    offset: usize,
+    next_offset: Option<usize>,
+    truncated: bool,
+    fetch: Vec<String>,
+}
+
+fn normalized(tags: &[String]) -> Vec<String> {
+    tags.iter().map(|tag| tag.trim().to_lowercase()).collect()
+}
+
+fn filters(tags: &[String]) -> String {
+    tags.iter().map(|tag| format!(" --tag {tag:?}")).collect()
+}
+
+fn search(
+    workspace: &Workspace,
+    query: Option<&str>,
+    tags: &[String],
+    shown: &Page,
+) -> Result<String, Failure> {
+    let tags = normalized(tags);
+    let found = match query {
+        Some(query) => {
+            let mut found = workspace.search_whiteboards(query)?;
+            found
+                .notes
+                .retain(|note| tags.iter().all(|tag| note.tags.contains(tag)));
+            // A tag filter is about notes.
+            if !tags.is_empty() {
+                found.boards.clear();
+            }
+            found
+        }
+        None => WhiteboardMatches {
+            boards: Vec::new(),
+            notes: workspace
+                .tagged_notes(&tags)?
+                .into_iter()
+                .map(|found| NoteMatch {
+                    line: found
+                        .note
+                        .body
+                        .lines()
+                        .find(|line| !line.trim().is_empty())
+                        .unwrap_or_default()
+                        .chars()
+                        .take(300)
+                        .collect(),
+                    id: found.note.id,
+                    board_id: found.note.board_id,
+                    board: found.board,
+                    changed_at: found.changed_at,
+                    tags: found.note.tags,
+                })
+                .collect(),
+        },
+    };
+    let (total_boards, total_notes) = (found.boards.len(), found.notes.len());
+    let offset = shown.offset as usize;
+    let end = offset + shown.limit as usize;
+    let next_offset = (end < total_boards.max(total_notes)).then_some(end);
+    let fetch = next_offset
+        .map(|next| {
+            let words = query.map_or_else(String::new, |query| format!(" {query:?}"));
+            format!(
+                "ticketd board search{words}{} --offset {next} --limit {}",
+                filters(&tags),
+                shown.limit
+            )
+        })
+        .into_iter()
+        .collect();
+    Ok(serde_json::to_string(&SearchPage {
+        boards: page(found.boards, shown),
+        notes: page(found.notes, shown),
+        total_boards,
+        total_notes,
+        offset,
+        next_offset,
+        truncated: next_offset.is_some(),
+        fetch,
+    })?)
+}
+
 fn read(
     workspace: &Workspace,
     board_id: &str,
@@ -342,7 +458,7 @@ fn read(
             workspace.board_groups(board_id)?,
         ))
     })?;
-    let tags: Vec<String> = tags.iter().map(|tag| tag.trim().to_lowercase()).collect();
+    let tags = normalized(tags);
     notes.retain(|note| tags.iter().all(|tag| note.tags.contains(tag)));
     let total = notes.len();
     let offset = shown.offset as usize;
@@ -364,9 +480,9 @@ fn read(
     let next = offset + rows.len();
     let next_offset = (next < total).then_some(next);
     if let Some(next) = next_offset {
-        let filter: String = tags.iter().map(|tag| format!(" --tag {tag}")).collect();
         fetch.push(format!(
-            "ticketd board read {board_id}{filter} --offset {next} --limit {}",
+            "ticketd board read {board_id}{} --offset {next} --limit {}",
+            filters(&tags),
             shown.limit
         ));
     }
@@ -478,6 +594,14 @@ pub fn run(workspace: &mut Workspace, command: BoardCommand) -> Result<String, F
         BoardCommand::Read { board, tag, page } => read(workspace, &board, &tag, &page),
         BoardCommand::Note { id } => Ok(serde_json::to_string(&workspace.show_note(&id)?)?),
         BoardCommand::TrashList { page } => trash_list(workspace, &page),
+        BoardCommand::Search { query, tag, page } => {
+            search(workspace, query.as_deref(), &tag, &page)
+        }
+        BoardCommand::Move { notes, to, write } => single(
+            workspace,
+            write,
+            vec![BoardOperation::Move { notes, board: to }],
+        ),
         BoardCommand::Create { title, write } => single(
             workspace,
             write,

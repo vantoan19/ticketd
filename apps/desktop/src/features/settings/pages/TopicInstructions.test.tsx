@@ -164,6 +164,7 @@ test("shows six topics with their first line, reading timing, or Restore", async
     "FilesWhen agents attach files to tickets or DocumentsAdd",
     "EvidenceWhen agents record branches, pull requests and checksAdd",
     "PlansWhen agents break work into a PlanAdd",
+    "WhiteboardsWhen agents read or change WhiteboardsAdd",
   ]);
   expect(
     section.getByRole("button", { name: "Open instructions for tickets" }),

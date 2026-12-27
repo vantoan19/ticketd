@@ -256,7 +256,7 @@ fn trash_remembers_the_chosen_guide_and_restore_leaves_it_unchosen() {
 }
 
 #[test]
-fn all_six_topics_have_fixed_titles_and_starters_and_outlive_guide_choices() {
+fn all_seven_topics_have_fixed_titles_and_starters_and_outlive_guide_choices() {
     use ticketd_core::{DocumentPatch, Error, InstructionTopic};
 
     let dir = tempfile::tempdir().unwrap();
@@ -535,7 +535,7 @@ fn project_workflow_guide_choices_inherit_override_clear_and_replay() {
         initial.effective_guide.as_ref().map(|g| g.id.as_str()),
         Some(first.id.as_str())
     );
-    assert_eq!(initial.topics.len(), 6);
+    assert_eq!(initial.topics.len(), 7);
 
     // Choosing a specific live guide overrides Workspace default, with request-id replay.
     let choose_second = || WriteRequest::ChooseProjectWorkflowGuide {
