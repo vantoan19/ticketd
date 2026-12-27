@@ -383,7 +383,11 @@ function FloatingLine({
         {shown.message}
       </span>
       {shown.details && (
-        <FailureDetails details={shown.details} variant="popover" />
+        <FailureDetails
+          details={shown.details}
+          variant="popover"
+          {...(shown.wrap && { popoverAnchor: lineRef })}
+        />
       )}
       {action && (
         <Button
