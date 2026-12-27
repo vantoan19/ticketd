@@ -1258,6 +1258,7 @@ fn settle_note_text(base: &Fields, local: &Fields, remote: &Fields, merged: &mut
     };
     let taken_back = |fields: &Fields| fields.get("withdrawn") == Some(&SyncValue::Flag(true));
     if !taken_back(base)
+        && local.get("body") != remote.get("body")
         && ((taken_back(local) && rewritten(remote)) || (taken_back(remote) && rewritten(local)))
     {
         merged.fields.remove("withdrawn");
@@ -3364,7 +3365,9 @@ impl Workspace {
         if kind == SyncKind::Note
             && let Some(resolution) = resolutions.iter().find(|r| r.field == "body")
         {
-            self.name_chosen_text(&mut record, resolution)?;
+            let ours = conflict.fields.iter().find(|field| field.field == "body");
+            let ours = ours.and_then(|field| field.local.as_ref());
+            self.name_chosen_text(&mut record, resolution, ours)?;
         }
         if kind == SyncKind::Document {
             reconcile_document_scope(&mut record.fields);
@@ -3418,6 +3421,8 @@ impl Workspace {
         &self,
         record: &mut SyncRecord,
         body: &SyncResolution,
+        // The conflict's own local text: the note itself may be in Trash or withdrawn.
+        ours: Option<&SyncValue>,
     ) -> Result<(), Error> {
         let (other, name): (Option<String>, Option<String>) = self.connection.query_row(
             &format!(
@@ -3432,9 +3437,10 @@ impl Workspace {
             SyncChoice::Local => return Ok(()),
             SyncChoice::Remote => from_json(name)?,
             SyncChoice::Edited(text) => {
-                if from_json(other)? == Some(SyncValue::Text(text.clone())) {
+                let text = Some(SyncValue::Text(text.clone()));
+                if from_json(other)? == text {
                     from_json(name)?
-                } else if self.show_note(&record.id)?.body == *text {
+                } else if ours == text.as_ref() {
                     // Unchanged from the local words, they keep their name.
                     return Ok(());
                 } else {
