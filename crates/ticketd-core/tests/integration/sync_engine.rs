@@ -1270,6 +1270,25 @@ fn a_replaced_change_is_merged_by_the_next_run_when_the_storage_could_not_be_ask
 }
 
 #[test]
+fn only_the_record_waits_whose_replaced_change_the_storage_refuses_to_show() {
+    let mut devices = devices();
+    let reference = retitled_while_a_tag_slips_in(&mut devices);
+    devices
+        .remote
+        .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
+    devices.try_sync(0);
+    devices.workspaces[0].create_ticket("Unrelated").unwrap();
+
+    devices
+        .remote
+        .fail(RemoteOp::Revisions, 1, RemoteError::Other("refused".into()));
+    let report = devices.sync(0);
+    assert_eq!((report.uploaded, report.pending), (1, 1));
+
+    assert_both_changes_are_everywhere(&mut devices, &reference);
+}
+
+#[test]
 fn the_trace_of_a_replaced_file_stays_when_the_check_after_its_update_fails() {
     let mut devices = devices();
     let reference = devices.shared_ticket("Login");

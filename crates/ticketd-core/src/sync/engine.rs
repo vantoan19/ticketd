@@ -1765,11 +1765,11 @@ enum UploadStage {
     TagAppearance,
     /// Several at once: none of these has to be in the storage before another.
     Records,
-    /// One at a time, each after the Files it names. Last of the records, so that a
-    /// File that cannot be stored holds none of them back.
-    Artifacts,
     /// After the changed Documents, which this setting can name.
     Instructions,
+    /// One at a time, each after the Files it names. Last, so that a File which
+    /// cannot be stored holds no other record back.
+    Artifacts,
 }
 
 impl UploadStage {
@@ -1787,8 +1787,8 @@ impl UploadStage {
             | SyncKind::AgentMemory
             | SyncKind::RecordOrigin
             | SyncKind::Discussion => Self::Records,
-            SyncKind::Artifact => Self::Artifacts,
             SyncKind::WorkspaceInstructions => Self::Instructions,
+            SyncKind::Artifact => Self::Artifacts,
         }
     }
 }
@@ -2008,19 +2008,12 @@ impl Workspace {
             let key = &published.key;
             let root = match (root, stored(&self.connection, kind, &key.id)?.version) {
                 (None, Some(expected)) => {
-                    match replaced_revision(remote, folder, key, &expected, &published.version) {
-                        // Refused for this file alone: only this record waits.
-                        Err(Error::Remote(RemoteError::Other(_))) => {
-                            held.insert(published.key);
-                            continue;
-                        }
-                        root => root?,
-                    }
+                    replaced_revision(remote, folder, key, &expected, &published.version)
                 }
-                (root, _) => root,
+                (root, _) => Ok(root),
             };
-            let merged = match &root {
-                Some(root) => record_pages::read(remote, folder, kind, root)
+            let merged = root.and_then(|root| match root {
+                Some(root) => record_pages::read(remote, folder, kind, &root)
                     .and_then(|record| {
                         self.merge_incoming(
                             kind,
@@ -2037,10 +2030,12 @@ impl Workspace {
                     })
                     .map(|_| true),
                 None => Ok(false),
-            };
+            });
             match merged {
                 Ok(true) => {}
-                Err(Error::Remote(RemoteError::NotFound)) => {
+                // A page has not arrived, or the storage refuses this file alone:
+                // only this record waits.
+                Err(Error::Remote(RemoteError::NotFound | RemoteError::Other(_))) => {
                     held.insert(published.key);
                 }
                 Err(error) if !is_file_fault(&error) => return Err(error),
