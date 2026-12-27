@@ -2,6 +2,10 @@ import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import { client as ticketClient, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import {
+  noteTagsRead,
+  type NoteTagChoice,
+} from "@/features/whiteboards/note-tags";
 
 export type CaptureKind = "note" | "ticket" | "document";
 
@@ -94,6 +98,8 @@ export type QuickCaptureClient = {
   projects: () => Promise<Project[]>;
   plans: () => Promise<Plan[]>;
   tags: () => Promise<string[]>;
+  /** The Workspace's tags as a note sees them. */
+  noteTags: () => Promise<NoteTagChoice[]>;
   submit: (input: QuickCaptureSubmitInput) => Promise<QuickCaptureSubmitResult>;
   hide: () => Promise<void>;
   setBlurGuard: (suppressed: boolean) => Promise<void>;
@@ -129,6 +135,7 @@ export const defaultQuickCaptureClient: QuickCaptureClient = {
   projects: () => ticketClient.listProjects(),
   plans: () => ticketClient.listPlans(),
   tags: () => ticketClient.searchTags(""),
+  noteTags: () => noteTagsRead.call(undefined),
   async submit(input) {
     const raw = await invoke<unknown>("quick_capture_submit", { input });
     return QuickCaptureSubmitResultSchema.parse(raw);

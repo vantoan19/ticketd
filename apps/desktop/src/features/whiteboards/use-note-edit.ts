@@ -13,6 +13,8 @@ const schema = z.object({
   /** The note's pictures, which stay above what is being written. */
   pictures: z.string(),
   text: z.string(),
+  /** Tags chosen before the note is first saved. */
+  tags: z.array(z.string()).default([]),
   /** The body the writing started from. */
   was: z.string(),
   /** Names the save, so that trying it again cannot add it twice. */
@@ -112,6 +114,8 @@ export function useNoteEdit(
 
   /** Whether `body` is now on the board. */
   const save = async (id: string, edit: NoteEdit, body: string) => {
+    // A rewrite that lands beside its note keeps that note's tags.
+    const tags = board.list.find((item) => item.id === edit.id)?.tags;
     const beside = async (by: number) =>
       Boolean(
         await board.add(
@@ -119,6 +123,8 @@ export function useNoteEdit(
           body,
           { kind: "at", x: edit.x + by, y: edit.y + by },
           edit.request,
+          tags ?? edit.tags,
+          edit.id ?? undefined,
         ),
       );
     if (!edit.id) return beside(0);
@@ -171,6 +177,7 @@ export function useNoteEdit(
         x: note.x,
         y: note.y,
         ...splitPictures(note.body),
+        tags: note.tags ?? [],
         was: note.body,
         request: crypto.randomUUID(),
       });
@@ -183,6 +190,7 @@ export function useNoteEdit(
         y: Math.round(y),
         pictures: "",
         text: "",
+        tags: [],
         was: "",
         request: crypto.randomUUID(),
       });
@@ -194,6 +202,17 @@ export function useNoteEdit(
       open(current.board, {
         ...current.edit,
         text,
+        request: crypto.randomUUID(),
+      });
+    },
+    /** A tag chosen for a note that is not saved yet. */
+    tag(name: string) {
+      const current = latest.current;
+      if (!current || current.edit.tags.includes(name)) return;
+      // Other tags are another request.
+      open(current.board, {
+        ...current.edit,
+        tags: [...current.edit.tags, name],
         request: crypto.randomUUID(),
       });
     },

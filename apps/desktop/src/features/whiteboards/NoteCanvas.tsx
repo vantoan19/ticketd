@@ -32,6 +32,9 @@ export type Writer = {
   text: string;
   onChange: (text: string) => void;
   onDone: () => void;
+  /** The note's tags, and one more chosen under `#`. */
+  tags: readonly string[];
+  onTag: (tag: string) => void;
 };
 
 type NoteData = {
@@ -44,6 +47,7 @@ type NoteData = {
   /** Selected with its whole group, whose ring says so. */
   ringed: boolean;
   grip: boolean;
+  dimmed: boolean;
   fresh: Fresh | null;
   writer: Writer | null;
   links: readonly NoteLink[] | undefined;
@@ -78,6 +82,7 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
       <NoteCard
         note={{ ...note, x: 0, y: 0 }}
         selected={selected && !data.ringed}
+        dimmed={data.dimmed}
         writer={writer && <NoteWriter {...writer} />}
         links={data.links}
         onOpenLink={data.onOpenLink}
@@ -135,6 +140,7 @@ export function NoteCanvas({
   aimed,
   fresh,
   writer,
+  dimmed,
   links,
   onOpenLink,
   heights,
@@ -172,6 +178,8 @@ export function NoteCanvas({
   aimed: ReadonlySet<string>;
   fresh: Fresh | null;
   writer: Writer | null;
+  /** The notes a tag filter fades. */
+  dimmed: ReadonlySet<string>;
   /** What was made from each note, and opening it (not on the card). */
   links: ReadonlyMap<string, readonly NoteLink[]>;
   onOpenLink: ((link: NoteLink) => void) | undefined;
@@ -258,6 +266,7 @@ export function NoteCanvas({
             linked: drawing?.to === note.id,
             ringed: ringed !== null && note.group === ringed,
             grip: selected && single && !written && mode === "select",
+            dimmed: dimmed.has(note.id),
             fresh: fresh?.id === note.id ? fresh : null,
             writer: written,
             links: links.get(note.id),
@@ -290,6 +299,7 @@ export function NoteCanvas({
       fresh,
       mode,
       writer,
+      dimmed,
       links,
       heights,
       zoom,
@@ -519,6 +529,7 @@ export function NoteCanvas({
         )}
         groups={groups}
         lifted={lifted}
+        faded={dimmed}
         selection={selection}
         ringed={ringed}
         aimed={aimedGroup}

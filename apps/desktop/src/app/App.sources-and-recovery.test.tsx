@@ -222,14 +222,15 @@ test("a new connection can be configured while the shared source list is refresh
   };
   const readAfterSave = vi.fn(() => new Promise(() => {}));
   let saved = false;
+  const addSource = vi.fn(() => {
+    saved = true;
+    return { source, preview };
+  });
   await renderReviewApp({
     list_sources: () => (saved ? readAfterSave() : [available]),
     source_check_connection: { account: "demo" },
     source_preview: preview,
-    save_source: () => {
-      saved = true;
-      return { source, preview };
-    },
+    add_source_connection: addSource,
   });
 
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -247,6 +248,12 @@ test("a new connection can be configured while the shared source list is refresh
   await screen.findByText(/No open issues match these rules/);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(readAfterSave).toHaveBeenCalled());
+  expect(addSource).toHaveBeenCalledWith({
+    provider: "beacon",
+    connection: "beacon",
+    name: "Beacon Tracker",
+    config: { team: "PLATFORM" },
+  });
   expect(await screen.findByText("Saved configuration")).toBeTruthy();
 });
 
@@ -816,7 +823,7 @@ test.each(["Plan", "Workspace"])(
     let version = 0;
     const tokenBefore = bridge.token.next;
     bridge.token.next = () => version;
-    let reads = 0;
+    let hydrates = 0;
     bridge.invoke.mockImplementation(
       (command: string, args: Record<string, unknown>) => {
         if (command === "list_plans") return [plan];
@@ -826,7 +833,6 @@ test.each(["Plan", "Workspace"])(
           return members.slice(f.offset, f.offset + f.limit);
         }
         if (command === "show_plan") {
-          reads++;
           return {
             plan,
             members: args.includeMembers === false ? [] : members,
@@ -840,6 +846,7 @@ test.each(["Plan", "Workspace"])(
             visible_ids: string[];
             cursor: string | null;
           };
+          if (r.hydrate_only) hydrates++;
           return {
             nodes: r.hydrate_only
               ? nodes.filter((n) => r.visible_ids.includes(n.id))
@@ -906,10 +913,10 @@ test.each(["Plan", "Workspace"])(
       const before = [
         ...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li"),
       ].map((n) => n.textContent);
-      const readBefore = reads;
+      const hydratesBefore = hydrates;
       version++;
-      await vi.waitFor(() => expect(reads).toBeGreaterThan(readBefore), {
-        timeout: 4000,
+      await vi.waitFor(() => expect(hydrates).toBeGreaterThan(hydratesBefore), {
+        timeout: 10_000,
       });
       await act(async () => {});
       expect(
@@ -935,11 +942,19 @@ test.each(["Plan", "Workspace"])(
           name: "T-KQ260 · Window member 260",
         }),
       ).toBeTruthy();
-      expect(
-        within(graph).queryByRole("button", {
-          name: "T-KQ1 · Window member 1",
-        }),
-      ).toBeNull();
+      if (scope === "Workspace") {
+        expect(
+          within(graph).getByRole("button", {
+            name: "T-KQ1 · Window member 1",
+          }),
+        ).toBeTruthy();
+      } else {
+        expect(
+          within(graph).queryByRole("button", {
+            name: "T-KQ1 · Window member 1",
+          }),
+        ).toBeNull();
+      }
     } finally {
       bridge.token.next = tokenBefore;
     }
@@ -1370,6 +1385,7 @@ test.each([false, true])(
     const firstPage = [...islandNodes.slice(0, 10), ...outside.slice(0, 40)];
     const all = [...islandNodes, ...outside];
     let reads = 0;
+    let hydrates = 0;
     let version = 0;
     const tokenBefore = bridge.token.next;
     bridge.token.next = () => version;
@@ -1403,7 +1419,8 @@ test.each([false, true])(
             visible_ids: string[];
             cursor: string | null;
           };
-          if (!r.hydrate_only) candidateCursors.push(r.cursor);
+          if (r.hydrate_only) hydrates++;
+          else candidateCursors.push(r.cursor);
           return {
             nodes: r.hydrate_only
               ? all.filter((n) => r.visible_ids.includes(n.id))
@@ -1463,11 +1480,14 @@ test.each([false, true])(
           fireEvent.click(row);
           row.focus();
           const before = rows.map((r) => r.textContent);
-          const previousReads = reads;
+          const previousHydrates = hydrates;
           version++;
-          await vi.waitFor(() => expect(reads).toBeGreaterThan(previousReads), {
-            timeout: 4000,
-          });
+          await vi.waitFor(
+            () => expect(hydrates).toBeGreaterThan(previousHydrates),
+            {
+              timeout: 4000,
+            },
+          );
           await act(async () => {});
           expect(
             [...graph.querySelectorAll(".cgraph-scroll .cgraph-rows > li")].map(

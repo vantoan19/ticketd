@@ -22,7 +22,9 @@ fn add(workspace: &mut Workspace, board: &str, body: &str) -> Note {
             NewNote {
                 body: body.into(),
                 place,
+                tags: Vec::new(),
                 from: None,
+                copy_of: None,
             },
         )
         .unwrap()
@@ -116,6 +118,8 @@ fn a_board_takes_its_notes_to_trash_and_restoring_moves_nothing() {
     };
     assert!(workspace.change_notes(vec![change]).is_err());
     assert!(workspace.duplicate_notes(&[before[0].id.clone()]).is_err());
+    let ids = std::slice::from_ref(&before[0].id);
+    assert!(workspace.tag_notes(ids, "paper", true).is_err());
 
     workspace.set_board_trashed(&board.id, false).unwrap();
     assert_eq!(workspace.boards().unwrap()[1], board);
@@ -360,4 +364,27 @@ fn both_desktops_trashing_the_same_thing_needs_no_review() {
         devices.workspaces[0].whiteboard_trash().unwrap(),
         devices.workspaces[1].whiteboard_trash().unwrap()
     );
+}
+
+#[test]
+fn tags_of_a_note_in_trash_are_not_listed_or_counted() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let note = workspace.create_note("Kraft").unwrap();
+    let ids = std::slice::from_ref(&note.id);
+    workspace.tag_notes(ids, "paper", true).unwrap();
+    // Listed by the filter, used in its menu, counted in Settings.
+    let shown = |workspace: &Workspace| {
+        (
+            workspace.tagged_notes(&["paper".into()]).unwrap().len(),
+            workspace.note_tag_choices().unwrap()[0].used,
+            workspace.ticket_tag_vocabulary().unwrap().tags[0].note_usage_count,
+        )
+    };
+    assert_eq!(shown(&workspace), (1, true, 1));
+    workspace.set_notes_trashed(ids, true).unwrap();
+    assert_eq!(shown(&workspace), (0, false, 0));
+    assert!(workspace.tag_notes(ids, "paper", false).is_err());
+    workspace.set_notes_trashed(ids, false).unwrap();
+    assert_eq!(shown(&workspace), (1, true, 1));
 }

@@ -11,4 +11,4 @@ board: string,
 /**
  * The first written line with the words, without Markdown marks.
  */
-line: string, changed_at: string, };
+line: string, changed_at: string, tags: Array<string>, };

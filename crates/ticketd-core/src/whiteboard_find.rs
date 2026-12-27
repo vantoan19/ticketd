@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::whiteboard_arrangement::set_connector;
 use crate::whiteboard_trash::writable;
 use crate::whiteboards::{Note, free_spots, insert_board};
-use crate::{Error, Workspace, write_scope};
+use crate::{Error, Workspace, note_tags, write_scope};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A board whose name has the words.
@@ -31,6 +31,7 @@ pub struct NoteMatch {
     /// The first written line with the words, without Markdown marks.
     pub line: String,
     pub changed_at: String,
+    pub tags: Vec<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -181,9 +182,10 @@ impl Workspace {
             });
         }
         let mut statement = self.connection.prepare(&format!(
-            "SELECT id, board_id, body, {CHANGED} AS changed FROM notes
+            "SELECT id, board_id, body, {CHANGED} AS changed, {} FROM notes
              WHERE NOT withdrawn AND trashed_at IS NULL
-             ORDER BY changed DESC, created_at DESC, rowid DESC"
+             ORDER BY changed DESC, created_at DESC, rowid DESC",
+            note_tags::COLUMN
         ))?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
@@ -204,6 +206,7 @@ impl Workspace {
                 board: board.name.clone(),
                 line: around(&line, &words),
                 changed_at: row.get(3)?,
+                tags: note_tags::from_column(row.get(4)?),
             });
         }
         Ok(found)

@@ -55,7 +55,8 @@ export function usePagedRead<A, V, P>(
   const query = useInfiniteQuery(
     {
       queryKey,
-      queryFn: ({ pageParam }) => spec.call(args as A, pageParam),
+      queryFn: ({ pageParam }) =>
+        reads.gate(() => spec.call(args as A, pageParam)),
       initialPageParam: 0,
       getNextPageParam: (last, all) => spec.next(last, all) ?? undefined,
       enabled: (entry) => enabled && reads.mayRead(entry),

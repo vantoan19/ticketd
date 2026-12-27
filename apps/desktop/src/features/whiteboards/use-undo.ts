@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { whiteboardApi, type NoteChange, type NoteMove } from "./api";
+import { tagNotes } from "./note-tags";
 import { setNoteLink } from "./note-links";
 
 /**
@@ -13,6 +14,8 @@ export type Step =
   | { kind: "remove"; noteIds: string[] }
   | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
+  /** A tag put on notes (`present`) or taken off them. */
+  | { kind: "tag"; noteIds: string[]; tag: string; present: boolean }
   | { kind: "trash"; noteIds: string[]; trashed: boolean }
   | { kind: "trash-board"; boardId: string; trashed: boolean }
   | { kind: "connect"; from: string; to: string; connected: boolean }
@@ -28,6 +31,13 @@ export type Step =
 async function apply(step: Step, undo: boolean) {
   if (step.kind === "move")
     return void (await whiteboardApi.setMove(step.moved, undo));
+  if (step.kind === "tag")
+    return void (await tagNotes(
+      step.noteIds,
+      step.tag,
+      step.present !== undo,
+      true,
+    ));
   if (step.kind === "change")
     return void (await whiteboardApi.change(undo ? step.before : step.after));
   if (step.kind === "trash")

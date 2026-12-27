@@ -18,6 +18,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { TagChips } from "./NoteTags";
 import { compactAgo } from "@/lib/format";
 import { plainText } from "@/lib/plain-text";
 import { skip, useRead } from "@/lib/workspace-reads";
@@ -94,6 +95,7 @@ const late = (text: string, words: string) => {
 export function SearchResults({
   query,
   slim,
+  tags,
   scrollRef,
   onBoard,
   onNote,
@@ -101,6 +103,8 @@ export function SearchResults({
 }: {
   query: string;
   slim: boolean;
+  /** The gallery's tag filter: a note has all of them. */
+  tags: readonly string[];
   /** Where the rows were left, for the way back. */
   scrollRef: RefObject<number>;
   onBoard: (boardId: string) => void;
@@ -108,7 +112,12 @@ export function SearchResults({
   onClear: () => void;
 }) {
   const found = useMatches(query);
-  const value = found.value;
+  const value = found.value && {
+    boards: found.value.boards,
+    notes: found.value.notes.filter((note) =>
+      tags.every((tag) => note.tags.includes(tag)),
+    ),
+  };
   if (value === undefined)
     return found.failure ? (
       <div className="wb-rows wb-results">
@@ -186,6 +195,9 @@ export function SearchResults({
               words={query}
             />
           </span>
+          {/* An untagged row keeps the chips' gap, as the design does. */}
+          {!slim &&
+            (note.tags.length ? <TagChips tags={note.tags} /> : <span />)}
           <span className="wb-row-board">{note.board}</span>
           {ago(note.changed_at)}
         </button>

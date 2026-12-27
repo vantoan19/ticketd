@@ -17,6 +17,8 @@ fn add(workspace: &mut Workspace, board: &str, body: &str, x: i64, y: i64) -> No
         body: body.into(),
         place: Place::At { x, y },
         from: None,
+        copy_of: None,
+        tags: Vec::new(),
     };
     workspace.add_note(board, note).unwrap()
 }
@@ -292,6 +294,8 @@ fn a_new_note_keeps_clear_of_a_group() {
                 view_width: Some(400),
             },
             from: None,
+            copy_of: None,
+            tags: Vec::new(),
         };
         workspace.add_note(&board, note).unwrap()
     };
@@ -305,6 +309,8 @@ fn a_new_note_keeps_clear_of_a_group() {
             view_width: Some(400),
         },
         from: None,
+        copy_of: None,
+        tags: Vec::new(),
     };
     assert!(workspace.add_note(&board, note).unwrap().y > 172);
 }
@@ -523,6 +529,11 @@ fn search_and_moves_leave_trash_alone() {
         .unwrap();
     let found = workspace.search_whiteboards("paper").unwrap();
     assert_eq!(found.notes.len(), 1);
+    workspace
+        .tag_notes(std::slice::from_ref(&kept), "ideas", true)
+        .unwrap();
+    let found = workspace.search_whiteboards("paper").unwrap();
+    assert_eq!(found.notes[0].tags, ["ideas"]);
     let to_gift = || MoveTarget::Board { id: gift.clone() };
     assert!(workspace.move_notes(&[binned], to_gift()).is_err());
 
@@ -540,7 +551,10 @@ fn search_and_moves_leave_trash_alone() {
             .is_err()
     );
     workspace.set_board_trashed(&gift, false).unwrap();
-    let moved = workspace.move_notes(&[kept], to_gift()).unwrap();
+    let moved = workspace
+        .move_notes(std::slice::from_ref(&kept), to_gift())
+        .unwrap();
+    assert_eq!(workspace.board_notes(&gift).unwrap()[0].tags, ["ideas"]);
     workspace.set_board_trashed(&spring, true).unwrap();
     assert!(workspace.set_note_move(&moved, true).is_err());
 }

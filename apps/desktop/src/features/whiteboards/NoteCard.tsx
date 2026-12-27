@@ -9,6 +9,7 @@ import { useInlineImage } from "@/features/markdown/use-inline-image";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { Note } from "./api";
+import { TagChips } from "./NoteTags";
 import type { NoteLink } from "./note-links";
 import { pieces } from "./pieces";
 import { NoteRefs } from "./NoteRefs";
@@ -142,6 +143,7 @@ export function NoteCard({
   note,
   selected,
   writer,
+  dimmed,
   links,
   onOpenLink,
   going = false,
@@ -153,6 +155,8 @@ export function NoteCard({
   note: Note;
   selected: boolean;
   writer?: React.ReactNode;
+  /** Faded: a tag filter does not match it. */
+  dimmed?: boolean | undefined;
   links?: readonly NoteLink[] | undefined;
   onOpenLink?: ((link: NoteLink) => void) | undefined;
   /** Goes with the next message of the Chat beside the board. */
@@ -166,6 +170,7 @@ export function NoteCard({
       data-color={note.color ?? undefined}
       data-selected={selected || undefined}
       data-editing={writer ? "" : undefined}
+      data-dimmed={dimmed || undefined}
       aria-current={selected || undefined}
       style={{ left: note.x, top: note.y, width: note.width }}
     >
@@ -182,8 +187,9 @@ export function NoteCard({
           </ReactMarkdown>
         )}
       </div>
-      {Boolean(links?.length || note.author) && (
+      {Boolean(note.tags?.length || links?.length || note.author) && (
         <footer className="wb-note-foot">
+          <TagChips tags={note.tags} />
           {links && <NoteRefs links={links} onOpen={onOpenLink} />}
           {note.author &&
             (note.chat_id && onOrigin ? (

@@ -53,7 +53,9 @@ export function usePreview(
   target: PreviewTarget,
   warm?: Map<string, PreviewInfo>,
   active = true,
+  options?: { currentRequired?: boolean },
 ) {
+  const currentRequired = options?.currentRequired ?? true;
   const scope = useWorkspaceScope();
   const visible = useVisible() && active;
   const id = "id" in target ? target.id : undefined;
@@ -147,7 +149,8 @@ export function usePreview(
       }
     }
   }
-  const resolvedId = id ?? linkedFile?.id;
+  const resolvedId =
+    pinned && !currentRequired ? undefined : (id ?? linkedFile?.id);
   const [confirmedStorageTarget, setConfirmedStorageTarget] =
     useState<string>();
   const availability = useAvailability(

@@ -385,6 +385,7 @@ A board file has no Markdown body. Every desktop creates its own Scratchpad, so 
 | `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
 | `created_at` | Time                                                                         |
 | `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
+| `tags`       | The note's ungrouped tags. Changes from two desktops merge                   |
 | `group`      | The GUID of the note's group; omitted for none                               |
 | `connects`   | A set of the GUIDs of the notes its connectors reach; omitted when empty     |
 | `tickets`    | GUIDs of the tickets made from the note                                      |

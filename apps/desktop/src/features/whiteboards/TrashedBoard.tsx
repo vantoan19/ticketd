@@ -3,7 +3,6 @@ import { overlays } from "@/app/use-command-keys";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { IconButton } from "@/components/ui/icon-button";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { useRead } from "@/lib/workspace-reads";
 import { linksByNote, noteLinksRead } from "./note-links";
@@ -11,6 +10,8 @@ import { boardGroupsRead, boardNotesRead, type Board } from "./api";
 import { ZoomBar } from "./BoardChrome";
 import { NoteCanvas } from "./NoteCanvas";
 import { FindOnBoard } from "./Find";
+import { leftOut } from "./note-tags";
+import { TagFilterButton, TagFilterLine } from "./TagFilter";
 import {
   fitView,
   estimatedHeight,
@@ -43,12 +44,23 @@ export function TrashedBoard({
   onRestore: (view: View) => void;
 }) {
   const notes = useRead(boardNotesRead, board.id);
-  const list = notes.value ?? [];
+  const list = useMemo(() => notes.value ?? [], [notes.value]);
   const links = useRead(noteLinksRead, board.id).value;
   const groups = useRead(boardGroupsRead, board.id).value;
   const byNote = useMemo(() => linksByNote(links), [links]);
   const [ref, size] = useElementSize<HTMLDivElement>();
   const [view, setView] = useState(UNDER);
+  const [tags, setTags] = useState<string[]>([]);
+  const [selection, setSelection] = useState(NONE);
+  const faded = useMemo(() => leftOut(list, tags), [list, tags]);
+  const matches = list.filter((note) => !faded.has(note.id));
+  // The line of filters takes its height off the canvas; notes stay put.
+  const filter = (next: string[]) => {
+    const line = Number(next.length > 0) - Number(tags.length > 0);
+    if (line) setView({ ...view, y: view.y - line * 44 });
+    setTags(next);
+    setSelection(NONE);
+  };
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
@@ -86,7 +98,13 @@ export function TrashedBoard({
     <div className="wb-trashed">
       <PaneHeader
         title={board.name}
-        count={count > 0 && <Count>{count}</Count>}
+        count={
+          count > 0 && (
+            <Count>
+              {tags.length ? `${matches.length} of ${count}` : count}
+            </Count>
+          )
+        }
         leading={
           <ReturnCrumb
             origin="Trash"
@@ -111,12 +129,17 @@ export function TrashedBoard({
                 setView(revealView(boxes([note]), view, size, false));
               }}
             />
-            {/* Filters arrive with their ticket. */}
-            <IconButton label="Filter by tag">
-              <DesktopIcon name="ListFilter" />
-            </IconButton>
+            <TagFilterButton notes={list} on={tags} onChange={filter} />
           </>
         }
+      />
+      <TagFilterLine
+        on={tags}
+        onChange={filter}
+        select={{
+          count: matches.length,
+          run: () => setSelection(new Set(matches.map((note) => note.id))),
+        }}
       />
       <div ref={ref} className="wb-body" data-size={narrow} data-plain>
         <div className="wb-gallery">
@@ -130,10 +153,11 @@ export function TrashedBoard({
                 view={view}
                 onView={setView}
                 mode="hand"
-                selection={NONE}
+                selection={selection}
                 onSelection={nothing}
                 focused={null}
                 aimed={NONE}
+                dimmed={faded}
                 fresh={null}
                 writer={null}
                 heights={heights}

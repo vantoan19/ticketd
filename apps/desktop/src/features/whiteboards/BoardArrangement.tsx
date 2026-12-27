@@ -17,6 +17,7 @@ export function BoardArrangement({
   connectors,
   groups,
   lifted,
+  faded,
   selection,
   ringed,
   aimed,
@@ -29,6 +30,8 @@ export function BoardArrangement({
   connectors: readonly [string, string][];
   groups: readonly Group[];
   lifted: ReadonlySet<string>;
+  /** The notes a tag filter leaves out. */
+  faded: ReadonlySet<string>;
   selection: ReadonlySet<string>;
   /** The wholly selected group, and the one a right-click menu acts on. */
   ringed: string | null;
@@ -73,6 +76,13 @@ export function BoardArrangement({
                 data-group={group.id}
                 data-ring={ringed === group.id || undefined}
                 data-aimed={aimed === group.id || undefined}
+                data-dimmed={
+                  (faded.size > 0 &&
+                    !notes.some(
+                      (note) => note.group === group.id && !faded.has(note.id),
+                    )) ||
+                  undefined
+                }
                 style={{
                   left: box.x,
                   top: box.y,

@@ -82,6 +82,9 @@ import {
   SearchResults,
   type MoveAnchor,
 } from "./Find";
+import { NoteTagPicker } from "./NoteTags";
+import { TagFilterButton, TagFilterLine, TaggedRows } from "./TagFilter";
+import { leftOut } from "./note-tags";
 import { GalleryMore } from "./GalleryMore";
 import { WhiteboardRoutes, type PageProps } from "./WhiteboardRoutes";
 import "./whiteboards.css";
@@ -202,6 +205,10 @@ function Page({
     anchor: MoveAnchor;
   } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  // The gallery's filter is kept; a board's ends when it is left.
+  const [galleryTags, setGalleryTags] = useState<string[]>([]);
+  const [boardTags, setBoardTags] = useState<string[]>([]);
   const [renaming, setRenaming] = useState<{
     board: string;
     name: string;
@@ -319,6 +326,8 @@ function Page({
     setWas(board);
     setSelection(NONE);
     setFocused(null);
+    setBoardTags([]);
+    setPicking(false);
     setView(null);
     setTool("select");
     setFinding(null);
@@ -392,7 +401,8 @@ function Page({
     if (!text || adding.current) return;
     adding.current = true;
     // A retry of the same note is the same request.
-    const key = JSON.stringify([boardId, text]);
+    const { tags } = writing.draft;
+    const key = JSON.stringify([boardId, text, tags]);
     if (request.current?.key !== key)
       request.current = { key, id: crypto.randomUUID() };
     try {
@@ -405,12 +415,13 @@ function Page({
           view_width: open && body.w ? Math.round(body.w / shown.z) : null,
         },
         request.current.id,
+        tags,
       );
       request.current = undefined;
       last.current.set(boardId, note.id);
       // Anything typed since then is the next note.
       if (draftBody(writing.current()) === text)
-        writing.change({ text: "", picture: null });
+        writing.change({ text: "", picture: null, tags: [] });
       undo.did({ kind: "add", noteIds: [note.id] });
       setSelection(NONE);
       arrive(note);
@@ -668,6 +679,20 @@ function Page({
     const copies = await changes.duplicate([...ids]);
     if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
   };
+  // What a board's filter leaves out.
+  const faded = useMemo(
+    () => (open ? leftOut(list, boardTags) : NONE),
+    [open, boardTags, list],
+  );
+  const matches = list.filter((note) => !faded.has(note.id));
+  // The line of filters takes its height off the canvas; notes stay put.
+  const filterBoard = (next: string[]) => {
+    const line = Number(next.length > 0) - Number(boardTags.length > 0);
+    if (line) setView({ ...shown, y: shown.y - line * 44 });
+    setBoardTags(next);
+  };
+  const tagSelected = (name: string, present: boolean) =>
+    void changes.tag(boardId, [...selection], name, present);
   const trashNotes = (ids: readonly string[]) => {
     setSelection(NONE);
     setFocused(null);
@@ -685,6 +710,10 @@ function Page({
       color: () => {
         setSelected(new Set(ids));
         setColoring(true);
+      },
+      tags: () => {
+        setSelection(new Set(ids));
+        setPicking(true);
       },
       duplicate: () => void duplicate(ids),
       copyLink: () =>
@@ -854,6 +883,9 @@ function Page({
       if (ids.length) editOf(ids, (item) => ({ x: item.x + x, y: item.y + y }));
       // With nothing selected the canvas moves, six times as far.
       else setView({ x: shown.x - x * 6, y: shown.y - y * 6, z: shown.z });
+    } else if (key === "t" && ids.length) {
+      done();
+      setPicking(true);
     } else if (
       (key === "backspace" || key === "delete") &&
       onCanvas &&
@@ -927,6 +959,7 @@ function Page({
             id: UNSAVED,
             board_id: boardId,
             body: editing.pictures,
+            tags: editing.tags,
             x: editing.x,
             y: editing.y,
             width: 240,
@@ -940,6 +973,13 @@ function Page({
     pictures: editing.pictures,
     text: editing.text,
     onChange: edit.type,
+    tags: editing.id
+      ? (list.find((note) => note.id === editing.id)?.tags ?? [])
+      : editing.tags,
+    onTag: (tag: string) =>
+      editing.id
+        ? void changes.tag(boardId, [editing.id], tag, true)
+        : edit.tag(tag),
     onDone: () => {
       const id = editing.id;
       finishWriting();
@@ -1036,7 +1076,14 @@ function Page({
                 </h1>
               ),
             })}
-            count={notes.value && count > 0 && <Count>{count}</Count>}
+            count={
+              notes.value &&
+              count > 0 && (
+                <Count>
+                  {boardTags.length ? `${matches.length} of ${count}` : count}
+                </Count>
+              )
+            }
             leading={
               <ReturnCrumb
                 origin="Whiteboards"
@@ -1067,6 +1114,13 @@ function Page({
                       setFocused(note.id);
                       reveal([note]);
                     }}
+                  />
+                }
+                filter={
+                  <TagFilterButton
+                    notes={list}
+                    on={boardTags}
+                    onChange={filterBoard}
                   />
                 }
               >
@@ -1102,11 +1156,11 @@ function Page({
             })}
             count={
               search === null &&
-              boards.value && <Count>{boards.value.length}</Count>
+              boards.value &&
+              !galleryTags.length && <Count>{boards.value.length}</Count>
             }
             actions={
               <>
-                {/* Filters and the menu arrive with their tickets. */}
                 {search === null && (
                   <IconButton
                     label="Search boards and notes"
@@ -1116,9 +1170,7 @@ function Page({
                     <DesktopIcon name="Search" />
                   </IconButton>
                 )}
-                <IconButton label="Filter notes">
-                  <DesktopIcon name="ListFilter" />
-                </IconButton>
+                <TagFilterButton on={galleryTags} onChange={setGalleryTags} />
                 <GalleryMore onTrash={() => onBoard(TRASH)} />
                 <span className="wb-new">
                   <Button
@@ -1133,6 +1185,18 @@ function Page({
               </>
             }
           />
+        )}
+        {open ? (
+          <TagFilterLine
+            on={boardTags}
+            onChange={filterBoard}
+            select={{
+              count: matches.length,
+              run: () => setSelection(new Set(matches.map((note) => note.id))),
+            }}
+          />
+        ) : (
+          <TagFilterLine on={galleryTags} onChange={setGalleryTags} />
         )}
         <div
           className="wb-body"
@@ -1174,6 +1238,7 @@ function Page({
             <SearchResults
               query={search}
               slim={slim}
+              tags={galleryTags}
               scrollRef={searchScroll}
               onBoard={openResult}
               onNote={openResult}
@@ -1192,6 +1257,15 @@ function Page({
               <FailureState
                 failure={failed.failure}
                 onRetry={() => void failed.retry()}
+              />
+            ) : !open && galleryTags.length > 0 ? (
+              <TaggedRows
+                tags={galleryTags}
+                onClear={() => setGalleryTags([])}
+                onOpen={(note) => {
+                  setPending(note.id);
+                  onBoard(note.board_id);
+                }}
               />
             ) : (
               <>
@@ -1239,6 +1313,7 @@ function Page({
                             : NONE
                         }
                         writer={writer}
+                        dimmed={faded}
                         links={work.byNote}
                         onOpenLink={tabs.openRecord}
                         onPlace={(event) => {
@@ -1360,6 +1435,16 @@ function Page({
               ringed={ringed}
               group={groupRows([...selection])}
               quiet={Boolean(editing) || Boolean(work.editor)}
+              tagging={(button) => (
+                <NoteTagPicker
+                  notes={selected}
+                  open={picking}
+                  onOpenChange={setPicking}
+                  onToggle={tagSelected}
+                >
+                  {button}
+                </NoteTagPicker>
+              )}
               boxes={boxes}
               view={shown}
               size={body}
@@ -1410,19 +1495,21 @@ function BoardActions({
   onStartChat,
   controls,
   find,
+  filter,
   children,
 }: {
   find: React.ReactNode;
   compact: boolean;
   onStartChat: () => void;
   controls: React.ComponentProps<typeof MainObjectHeaderControls>;
+  /** The tag filter. */
+  filter: React.ReactNode;
   /** The ⋯ menu's rows. */
   children: React.ReactNode;
 }) {
   useStatusLineInset(60);
   return (
     <>
-      {/* Filters arrive with their ticket. */}
       {compact ? (
         <IconButton
           label="Start chat with this board"
@@ -1440,9 +1527,7 @@ function BoardActions({
         </span>
       )}
       {find}
-      <IconButton label="Filter by tag">
-        <DesktopIcon name="ListFilter" />
-      </IconButton>
+      {filter}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton label="Board actions" tooltipLabel="More">
