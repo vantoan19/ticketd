@@ -1,0 +1,366 @@
+//! Finding notes across boards, and moving them between boards (ADR 0065).
+
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+
+use crate::whiteboard_arrangement::set_connector;
+use crate::whiteboards::{Note, free_spots, insert_board};
+use crate::{Error, Workspace, write_scope};
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A board whose name has the words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardMatch {
+    pub id: String,
+    pub name: String,
+    /// Every note on the board.
+    pub count: i64,
+    pub changed_at: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A note with the words: the line that has them, never its whole text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NoteMatch {
+    pub id: String,
+    pub board_id: String,
+    /// Its board's name.
+    pub board: String,
+    /// The first written line with the words, without Markdown marks.
+    pub line: String,
+    pub changed_at: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct WhiteboardMatches {
+    pub boards: Vec<BoardMatch>,
+    /// The note written last comes first.
+    pub notes: Vec<NoteMatch>,
+}
+
+/// Where notes move to.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MoveTarget {
+    Board {
+        id: String,
+    },
+    /// A board made by the move.
+    New {
+        name: String,
+    },
+}
+
+/// Where one note lay.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotePlace {
+    pub id: String,
+    pub board_id: String,
+    pub x: i64,
+    pub y: i64,
+    pub group: Option<String>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connector {
+    pub from: String,
+    pub to: String,
+}
+
+/// A move, with what it takes to take it back.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteMove {
+    pub board_id: String,
+    pub board_name: String,
+    /// The move made the board.
+    pub created: bool,
+    pub before: Vec<NotePlace>,
+    pub after: Vec<NotePlace>,
+    /// The connectors to notes left behind, which the move removed.
+    pub cut: Vec<Connector>,
+}
+
+/// The written lines of a note's Markdown, as words. A picture's description
+/// counts only when nothing else is written.
+fn plain_lines(markdown: &str) -> Vec<String> {
+    let (mut lines, mut described) = (Vec::new(), Vec::new());
+    let (mut line, mut picture) = (String::new(), 0);
+    let flush = |line: &mut String, into: &mut Vec<String>| {
+        let text = std::mem::take(line);
+        let text = text.trim();
+        if !text.is_empty() {
+            into.push(text.to_owned());
+        }
+    };
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(markdown, options) {
+        match event {
+            Event::Start(Tag::Image { .. }) => {
+                flush(&mut line, &mut lines);
+                picture += 1;
+            }
+            Event::End(TagEnd::Image) => {
+                flush(&mut line, &mut described);
+                picture -= 1;
+            }
+            // Marks inside a line.
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. })
+            | Event::End(
+                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
+            ) => {}
+            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                // A code block's text holds several lines.
+                for (index, part) in text.split('\n').enumerate() {
+                    if index > 0 {
+                        flush(&mut line, &mut lines);
+                    }
+                    line.push_str(part);
+                }
+            }
+            _ if picture > 0 => {}
+            _ => flush(&mut line, &mut lines),
+        }
+    }
+    flush(&mut line, &mut lines);
+    if lines.is_empty() { described } else { lines }
+}
+
+/// A long line starts shortly before the words, so a row can show them.
+fn around(line: &str, words: &str) -> String {
+    let lower = line.to_lowercase();
+    let before = lower
+        .find(words)
+        .map_or(0, |at| lower[..at].chars().count());
+    let skip = before.saturating_sub(100);
+    let shown: String = line.chars().skip(skip).take(300).collect();
+    if skip == 0 {
+        return shown;
+    }
+    let from = shown.find(' ').map_or(0, |at| at + 1);
+    format!("…{}", &shown[from..])
+}
+
+/// When a note was last written or arranged here.
+const CHANGED: &str = "COALESCE(changed_at, created_at)";
+
+impl Workspace {
+    /// Board names and every note's text across boards that are in use. Empty
+    /// words find nothing.
+    // ponytail: every note's Markdown is read and matched on each search; an FTS
+    // table over the plain lines when a Workspace holds enough notes to notice.
+    pub fn search_whiteboards(&self, query: &str) -> Result<WhiteboardMatches, Error> {
+        let words = query.trim().to_lowercase();
+        let mut found = WhiteboardMatches::default();
+        if words.is_empty() {
+            return Ok(found);
+        }
+        let boards = self.boards()?;
+        let mut totals = self.connection.prepare(&format!(
+            "SELECT COUNT(*), MAX({CHANGED}) FROM notes WHERE board_id = ?1 AND NOT withdrawn"
+        ))?;
+        for board in &boards {
+            if !board.name.to_lowercase().contains(&words) {
+                continue;
+            }
+            let (count, changed): (i64, Option<String>) =
+                totals.query_row([&board.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            found.boards.push(BoardMatch {
+                id: board.id.clone(),
+                name: board.name.clone(),
+                count,
+                changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
+            });
+        }
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT id, board_id, body, {CHANGED} AS changed FROM notes WHERE NOT withdrawn
+             ORDER BY changed DESC, created_at DESC, rowid DESC"
+        ))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let board_id: String = row.get(1)?;
+            let Some(board) = boards.iter().find(|board| board.id == board_id) else {
+                continue;
+            };
+            let body: String = row.get(2)?;
+            let Some(line) = plain_lines(&body)
+                .into_iter()
+                .find(|line| line.to_lowercase().contains(&words))
+            else {
+                continue;
+            };
+            found.notes.push(NoteMatch {
+                id: row.get(0)?,
+                board_id,
+                board: board.name.clone(),
+                line: around(&line, &words),
+                changed_at: row.get(3)?,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Move notes of one board to another, or to a new one, all or none. Each
+    /// takes the next free place there in reading order, in the order given,
+    /// and leaves its group; connectors to notes left behind are removed. Nothing
+    /// else about a note changes, and no note already there moves.
+    pub fn move_notes(&mut self, ids: &[String], target: MoveTarget) -> Result<NoteMove, Error> {
+        write_scope::run(&self.connection, |tx| {
+            let mut ids = ids.to_vec();
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
+            let notes: Vec<Note> = crate::whiteboard_arrangement::same_board(tx, &ids)?;
+            let created = matches!(target, MoveTarget::New { .. });
+            let (board_id, board_name) = match target {
+                MoveTarget::New { name } => {
+                    let board = insert_board(tx, &name)?;
+                    (board.id, board.name)
+                }
+                MoveTarget::Board { id } => {
+                    let name = board_name_of(tx, &id)?;
+                    if id == notes[0].board_id {
+                        return Err(Error::BoardNotFound(id));
+                    }
+                    (id, name)
+                }
+            };
+            let spots = free_spots(tx, &board_id, &notes)?;
+            let mut before = Vec::new();
+            let mut after = Vec::new();
+            for (note, (x, y)) in notes.iter().zip(spots) {
+                // The stored group, which the board may not be showing.
+                let group = tx.query_row(
+                    "SELECT group_id FROM notes WHERE id = ?1",
+                    [&note.id],
+                    |row| row.get(0),
+                )?;
+                before.push(NotePlace {
+                    id: note.id.clone(),
+                    board_id: note.board_id.clone(),
+                    x: note.x,
+                    y: note.y,
+                    group,
+                });
+                after.push(NotePlace {
+                    id: note.id.clone(),
+                    board_id: board_id.clone(),
+                    x,
+                    y,
+                    group: None,
+                });
+            }
+            let cut = crossing(tx, &ids)?;
+            for place in &after {
+                put_note(tx, place)?;
+            }
+            for connector in &cut {
+                set_connector(tx, &connector.from, &connector.to, false)?;
+            }
+            Ok(NoteMove {
+                board_id,
+                board_name,
+                created,
+                before,
+                after,
+                cut,
+            })
+        })
+    }
+
+    /// Take a move back (`undone`) or do it again: places, groups, connectors
+    /// and the board it made, all or none.
+    pub fn set_note_move(&mut self, moved: &NoteMove, undone: bool) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            // A board the move made goes with it, and comes back with it.
+            if moved.created {
+                tx.execute(
+                    "UPDATE boards SET withdrawn = ?2 WHERE id = ?1",
+                    params![moved.board_id, undone],
+                )?;
+            }
+            for place in if undone { &moved.before } else { &moved.after } {
+                crate::whiteboards::read_note(tx, &place.id)?;
+                put_note(tx, place)?;
+            }
+            for connector in &moved.cut {
+                set_connector(tx, &connector.from, &connector.to, undone)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+fn board_name_of(tx: &Connection, id: &str) -> Result<String, Error> {
+    use rusqlite::OptionalExtension;
+    tx.query_row(
+        "SELECT name FROM boards WHERE id = ?1 AND NOT trashed",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| Error::BoardNotFound(id.to_owned()))
+}
+
+/// The stored connectors with one end among `ids` and the other not.
+fn crossing(tx: &Connection, ids: &[String]) -> Result<Vec<Connector>, Error> {
+    let ids = serde_json::to_string(ids)?;
+    let mut statement = tx.prepare(
+        "SELECT n.id, c.value FROM notes n, json_each(n.connects) c
+         WHERE (n.id IN (SELECT value FROM json_each(?1)))
+            != (c.value IN (SELECT value FROM json_each(?1)))
+         ORDER BY n.id, c.value",
+    )?;
+    Ok(statement
+        .query_map([ids], |row| {
+            Ok(Connector {
+                from: row.get(0)?,
+                to: row.get(1)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+fn put_note(tx: &Connection, place: &NotePlace) -> Result<(), Error> {
+    tx.execute(
+        "UPDATE notes SET board_id = ?2, x = ?3, y = ?4, group_id = ?5,
+                changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1",
+        params![place.id, place.board_id, place.x, place.y, place.group],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_words_without_markdown_marks() {
+        assert_eq!(
+            plain_lines("## Sample **pack**\n- [Kozo Mill](https://x.test) `80 g`\nwarm *paper*"),
+            ["Sample pack", "Kozo Mill 80 g", "warm paper"]
+        );
+        assert_eq!(
+            plain_lines("![High tide](ticketd://a/b)\nWhich one?"),
+            ["Which one?"]
+        );
+        assert_eq!(plain_lines("![High tide](ticketd://a/b)"), ["High tide"]);
+    }
+
+    #[test]
+    fn a_long_line_starts_near_the_words() {
+        let line = format!("{}paper costs", "word ".repeat(40));
+        let shown = around(&line, "paper");
+        assert!(shown.starts_with('…') && shown.ends_with("word paper costs"));
+        assert_eq!(
+            around("Kraft paper scuffs.", "paper"),
+            "Kraft paper scuffs."
+        );
+    }
+}

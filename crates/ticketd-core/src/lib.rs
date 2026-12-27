@@ -114,6 +114,7 @@ mod documents;
 mod note_links;
 mod whiteboard_arrangement;
 mod whiteboard_chat;
+mod whiteboard_find;
 mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
@@ -122,6 +123,9 @@ pub use documents::{
 pub use note_links::{NoteLink, NoteLinkKind};
 pub use whiteboard_arrangement::Group;
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
+pub use whiteboard_find::{
+    BoardMatch, Connector, MoveTarget, NoteMatch, NoteMove, NotePlace, WhiteboardMatches,
+};
 pub use whiteboards::{
     Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,
     SCRATCHPAD_BOARD_ID,

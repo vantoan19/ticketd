@@ -190,6 +190,17 @@ write_requests! {
         workspace.connect_notes(&from, &to, connected)?;
         WriteResult::NotesConnected(connected)
     },
+    MoveNotes {
+        ids: Vec<String>,
+        target: crate::MoveTarget,
+    } => WriteResult::NotesMoved(workspace.move_notes(&ids, target)?),
+    SetNoteMove {
+        moved: crate::NoteMove,
+        undone: bool,
+    } => {
+        workspace.set_note_move(&moved, undone)?;
+        WriteResult::NoteMoveSet(undone)
+    },
     CreateDocument {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -883,6 +894,8 @@ pub enum WriteResult {
     Group(crate::Group),
     GroupRenamed,
     NotesConnected(bool),
+    NotesMoved(crate::NoteMove),
+    NoteMoveSet(bool),
     WorkflowGuideChosen(Option<String>),
     ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,

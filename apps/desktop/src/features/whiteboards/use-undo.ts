@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { toFailure } from "@/lib/api/bridge-failure";
-import { whiteboardApi, type NoteChange } from "./api";
+import { whiteboardApi, type NoteChange, type NoteMove } from "./api";
 import { setNoteLink } from "./note-links";
 
 /**
@@ -9,6 +9,7 @@ import { setNoteLink } from "./note-links";
  */
 export type Step =
   | { kind: "add"; noteIds: string[] }
+  | { kind: "move"; moved: NoteMove }
   | { kind: "remove"; noteIds: string[] }
   | { kind: "link"; noteId: string; recordId: string }
   | { kind: "change"; before: NoteChange[]; after: NoteChange[] }
@@ -23,6 +24,8 @@ export type Step =
 
 /** Takes a step back (`undo`) or does it again. */
 async function apply(step: Step, undo: boolean) {
+  if (step.kind === "move")
+    return void (await whiteboardApi.setMove(step.moved, undo));
   if (step.kind === "change")
     return void (await whiteboardApi.change(undo ? step.before : step.after));
   if (step.kind === "connect")
@@ -70,16 +73,17 @@ export function useUndo(
     }));
   };
   const busy = useRef(false);
-  const move = async (from: "undo" | "redo") => {
-    const stacks = of(boardId);
-    const step = stacks[from].at(-1);
-    if (!step || busy.current) return;
+  const move = async (from: "undo" | "redo", id = boardId, only?: Step) => {
+    const stacks = of(id);
+    const step = only ?? stacks[from].at(-1);
+    if (!step || busy.current || !stacks[from].includes(step)) return;
+    const drop = () => stacks[from].splice(stacks[from].indexOf(step), 1);
     busy.current = true;
     try {
       await apply(step, from === "undo");
-      stacks[from].pop();
+      drop();
       stacks[from === "undo" ? "redo" : "undo"].push(step);
-      changed(boardId);
+      changed(id);
       done();
     } catch (error) {
       failed(error);
@@ -87,8 +91,8 @@ export function useUndo(
       // front of the steps under it.
       const { kind } = toFailure(error);
       if (kind === "conflict" || kind === "not_found") {
-        stacks[from].pop();
-        changed(boardId);
+        drop();
+        changed(id);
         done();
       }
     } finally {
@@ -105,6 +109,8 @@ export function useUndo(
       changed(id);
     },
     undo: () => move("undo"),
+    /** Undoes one step of a board, whatever was done since. */
+    take: (step: Step, id: string) => move("undo", id, step),
     redo: () => move("redo"),
   };
 }

@@ -367,6 +367,7 @@ guide available to choose again.
 | `name`       | Text                                                                                                           |
 | `created_at` | Time                                                                                                           |
 | `trashed`    | `true` or `false`                                                                                              |
+| `withdrawn`  | `true` once Undo has taken back a board that a move made                                                       |
 | `groups`     | A set of `<group GUID> <name>`, one or more for each group; readers take the greatest name. Omitted when empty |
 
 A board file has no Markdown body. Every desktop creates its own Scratchpad, so it has a file only once it has groups, under the GUID `6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11`.

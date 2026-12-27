@@ -10,9 +10,15 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import type { Note } from "./api";
 import type { NoteLink } from "./note-links";
+import { pieces } from "./pieces";
 import { NoteRefs } from "./NoteRefs";
 
-type MdNode = { type: string; value?: string; children?: MdNode[] | undefined };
+type MdNode = {
+  type: string;
+  value?: string;
+  data?: object;
+  children?: MdNode[] | undefined;
+};
 
 /** A note's pictures lie on top of its card, wherever they were written. */
 function picturesOnTop() {
@@ -57,6 +63,27 @@ function writtenLines() {
   return (tree: MdNode) => {
     tree.children = tree.children?.flatMap(split);
   };
+}
+
+/** Marks the words that were looked for. */
+function markedWords(words: string) {
+  const needle = words.toLowerCase();
+  const split = (node: MdNode): MdNode[] => {
+    if (node.type !== "text" || !node.value) {
+      if (node.children) node.children = node.children.flatMap(split);
+      return [node];
+    }
+    return pieces(node.value, needle).map(([value, found]) =>
+      found
+        ? {
+            type: "emphasis",
+            data: { hName: "mark", hProperties: { className: "wb-mk" } },
+            children: [{ type: "text", value }],
+          }
+        : { type: "text", value },
+    );
+  };
+  return () => (tree: MdNode) => void split(tree);
 }
 
 const remarkPlugins = [
@@ -119,7 +146,10 @@ export function NoteCard({
   onOpenLink,
   going = false,
   onOrigin,
+  mark,
 }: {
+  /** Words to mark in the note: where a search or Find led. */
+  mark?: string | undefined;
   note: Note;
   selected: boolean;
   writer?: React.ReactNode;
@@ -142,7 +172,9 @@ export function NoteCard({
       <div className="wb-md">
         {writer ?? (
           <ReactMarkdown
-            remarkPlugins={remarkPlugins}
+            remarkPlugins={
+              mark ? [...remarkPlugins, markedWords(mark)] : remarkPlugins
+            }
             components={components}
             urlTransform={urlTransform}
           >

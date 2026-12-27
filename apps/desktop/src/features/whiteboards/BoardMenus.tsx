@@ -83,6 +83,7 @@ export type NoteActions = {
   openChat: (chatId: string, title: string) => void;
   createTicket: () => void;
   createDocument: () => void;
+  move: () => void;
 };
 
 export type GroupActions = { rename: () => void; ungroup: () => void };
@@ -171,6 +172,10 @@ export function NoteMenuRows({
           </Item>
         </>
       )}
+      <Item onSelect={actions.move}>
+        <DesktopIcon name="ArrowRight" size={14} />
+        Move to board…
+      </Item>
       <Item onSelect={actions.duplicate}>
         <DesktopIcon name="CopyPlus" size={14} />
         Duplicate

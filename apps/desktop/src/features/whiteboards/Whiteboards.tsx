@@ -1,4 +1,3 @@
-import { chordKeys } from "./chord";
 import { failureText } from "@/lib/api/describe-failure";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { overlays, typing } from "@/app/use-command-keys";
@@ -44,6 +43,7 @@ import {
   boardsRead,
   SCRATCHPAD_BOARD_ID,
   whiteboardApi,
+  type MoveTarget,
   type Note,
   type NoteChange,
   type Place,
@@ -64,6 +64,7 @@ import {
   type View,
 } from "./board-view";
 import { boardLink, noteLink } from "./links";
+import { chordKeys } from "./chord";
 import { NoteCanvas, type Fresh } from "./NoteCanvas";
 import { padOpenSeat, padSeat, padSize } from "./pad-seat";
 import { useElementSize } from "./use-element-size";
@@ -72,7 +73,14 @@ import { useBoardNotes } from "./use-board-notes";
 import { useArrangement } from "./use-arrangement";
 import { wells, wholeGroup } from "./arrange";
 import { UNSAVED, useNoteEdit } from "./use-note-edit";
-import { useUndo } from "./use-undo";
+import { useUndo, type Step } from "./use-undo";
+import {
+  FindOnBoard,
+  MoveList,
+  SearchField,
+  SearchResults,
+  type MoveAnchor,
+} from "./Find";
 import "./whiteboards.css";
 
 /** A note to bring into view; the key changes each time it is asked for. */
@@ -169,7 +177,23 @@ function Page({ board, onBoard, active, target }: Props) {
   const [aimed, setAimed] = useState<{
     ids: readonly string[];
     point: { x: number; y: number };
-  }>({ ids: [], point: { x: 0, y: 0 } });
+    client: { x: number; y: number };
+  }>({ ids: [], point: { x: 0, y: 0 }, client: { x: 0, y: 0 } });
+  // The gallery's search (null while off), kept for the way back from a result.
+  const [search, setSearch] = useState<string | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchScroll = useRef(0);
+  const [finding, setFinding] = useState<string | null>(null);
+  // The words a search or Find led to, on one note.
+  const [marked, setMarked] = useState<{
+    board: string;
+    id: string;
+    words: string;
+  } | null>(null);
+  const [moving, setMoving] = useState<{
+    ids: string[];
+    anchor: MoveAnchor;
+  } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState<{
     board: string;
@@ -240,7 +264,7 @@ function Page({ board, onBoard, active, target }: Props) {
   if (open && !view && notes.value && body.w) setView(seat);
 
   /* A note asked for, by the card, Quick Capture or a link. */
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | string[] | null>(null);
   const showNote = useEffectEvent((event: Event) => {
     const {
       boardId: of,
@@ -290,7 +314,10 @@ function Page({ board, onBoard, active, target }: Props) {
     setFocused(null);
     setView(null);
     setTool("select");
+    setFinding(null);
+    setMoving(null);
     if (!open) {
+      setMarked(null);
       setPending(null);
       if (was === SCRATCHPAD_BOARD_ID && exitDuration()) {
         const left = view ?? seat;
@@ -304,15 +331,19 @@ function Page({ board, onBoard, active, target }: Props) {
     }
   }
 
-  const wanted = list.find((item) => item.id === pending);
-  if (wanted && !open) {
-    if (selection.size !== 1 || !selection.has(wanted.id))
-      setSelection(new Set([wanted.id]));
-  } else if (wanted && view && body.w && lift !== "on") {
+  const asking = [pending ?? []].flat();
+  const wanted = list.filter((item) => asking.includes(item.id));
+  if (wanted.length && !open) {
+    if (
+      selection.size !== wanted.length ||
+      !wanted.every((note) => selection.has(note.id))
+    )
+      setSelection(new Set(wanted.map((note) => note.id)));
+  } else if (wanted.length && view && body.w && lift !== "on") {
     setPending(null);
-    setSelection(new Set([wanted.id]));
-    setFocused(wanted.id);
-    reveal([wanted]);
+    setSelection(new Set(wanted.map((note) => note.id)));
+    setFocused(wanted[0]!.id);
+    reveal(wanted);
   }
 
   const showError = useEffectEvent(() => {
@@ -536,7 +567,60 @@ function Page({ board, onBoard, active, target }: Props) {
   /* Boards. */
   const openNamed = (id: string) => {
     setPending(null);
+    setSearch(null);
     onBoard(id);
+  };
+  const searchFor = (query: string | null) => {
+    searchScroll.current = 0;
+    setSearch(query);
+  };
+  /* A result keeps the search, for Back. */
+  const openResult = (id: string, noteId?: string) => {
+    setPending(noteId ?? null);
+    setMarked(noteId ? { board: id, id: noteId, words: search!.trim() } : null);
+    onBoard(id);
+  };
+  const moveNotes = async (ids: string[], target: MoveTarget) => {
+    setMoving(null);
+    const source = boardId;
+    try {
+      const moved = await whiteboardApi.move(ids, target);
+      const step: Step = { kind: "move", moved };
+      undo.did(step, source);
+      setSelection(NONE);
+      await wrote();
+      const what =
+        moved.after.length === 1 ? "the note" : `${moved.after.length} notes`;
+      statusLine.show({
+        message: `Moved ${what} to ${moved.board_name}`,
+        action: {
+          label: "Open",
+          run: () => {
+            setPending(moved.after.map((place) => place.id));
+            onBoard(moved.board_id);
+          },
+        },
+        secondaryAction: {
+          label: "Undo",
+          run: () => undo.take(step, source),
+        },
+      });
+    } catch (error) {
+      fail(failureText(error, "move the note"));
+    }
+  };
+  /* Under the bar's ⋯, or where the right-click was. */
+  const askWhere = (ids: readonly string[], at?: { x: number; y: number }) => {
+    const rect = at
+      ? new DOMRect(at.x, at.y, 0, 0)
+      : pane.current
+          ?.querySelector('.wb-selection [aria-label="More actions"]')
+          ?.getBoundingClientRect();
+    if (rect)
+      setMoving({
+        ids: [...ids],
+        anchor: { rect, align: at ? "start" : "end" },
+      });
   };
   const renameBoard = (id: string) => {
     const title = previews.value?.find((item) => item.board.id === id)?.board
@@ -577,7 +661,10 @@ function Page({ board, onBoard, active, target }: Props) {
     const copies = await changes.duplicate([...ids]);
     if (copies.length) setSelection(new Set(copies.map((note) => note.id)));
   };
-  const noteActions = (ids: readonly string[]) => {
+  const noteActions = (
+    ids: readonly string[],
+    at?: { x: number; y: number },
+  ) => {
     const one = list.find((note) => note.id === ids[0]);
     return {
       edit: () => one && beginEdit(one.id),
@@ -591,6 +678,7 @@ function Page({ board, onBoard, active, target }: Props) {
       copyMarkdown: () =>
         one && copy(one.body, "Copied Markdown", "the Markdown"),
       share: () => tabs.share(ids),
+      move: () => askWhere(ids, at),
       openChat: tabs.openChat,
       createTicket: () => {
         if (!one) return;
@@ -656,6 +744,19 @@ function Page({ board, onBoard, active, target }: Props) {
       return;
     }
     if (event.defaultPrevented) return;
+    if (mod && key === "f" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      if (open) {
+        setFinding("");
+        setMarked(null);
+      } else if (search === null) searchFor("");
+      else searchInput.current?.focus();
+      return;
+    }
+    if (!open && event.key === "Escape" && search !== null) {
+      event.preventDefault();
+      return searchFor(null);
+    }
     const inField = Boolean(from.closest?.(typing));
     if (mod && key === "z" && !event.altKey) {
       // An empty sheet or field has no typing of its own to take back.
@@ -758,7 +859,8 @@ function Page({ board, onBoard, active, target }: Props) {
       done();
       fit();
     } else if (event.key === "Escape") {
-      if (tool !== "select") setTool("select");
+      if (marked) setMarked(null);
+      else if (tool !== "select") setTool("select");
       else if (selection.size) setSelection(NONE);
       else return;
       done();
@@ -831,7 +933,7 @@ function Page({ board, onBoard, active, target }: Props) {
       <NoteMenuRows
         ids={aimed.ids}
         full
-        actions={noteActions(aimed.ids)}
+        actions={noteActions(aimed.ids, aimed.client)}
         group={groupRows(aimed.ids)}
       />
     ) : (
@@ -865,6 +967,7 @@ function Page({ board, onBoard, active, target }: Props) {
             ? [...selection]
             : [id],
       point: point(event),
+      client: { x: event.clientX, y: event.clientY },
     });
   };
   const renamed = renaming?.board === boardId ? renaming : null;
@@ -926,6 +1029,25 @@ function Page({ board, onBoard, active, target }: Props) {
                 compact={body.w < 620}
                 onStartChat={tabs.startChat}
                 controls={tabs.controls}
+                find={
+                  <FindOnBoard
+                    query={finding}
+                    onQuery={(query) => {
+                      setFinding(query);
+                      if (query === "") setMarked(null);
+                    }}
+                    notes={list}
+                    slim={slim}
+                    onChoose={(note, words) => {
+                      setFinding(null);
+                      setSelection(new Set([note.id]));
+                      setMarked({ board: boardId, id: note.id, words });
+                      wantFocus.current = true;
+                      setFocused(note.id);
+                      reveal([note]);
+                    }}
+                  />
+                }
               >
                 <BoardMenuRows
                   onRename={
@@ -942,13 +1064,32 @@ function Page({ board, onBoard, active, target }: Props) {
         ) : (
           <PaneHeader
             title="Whiteboards"
-            count={boards.value && <Count>{boards.value.length}</Count>}
+            {...(search !== null && {
+              titleEditor: (
+                <SearchField
+                  query={search}
+                  onQuery={searchFor}
+                  onClose={() => searchFor(null)}
+                  input={searchInput}
+                />
+              ),
+            })}
+            count={
+              search === null &&
+              boards.value && <Count>{boards.value.length}</Count>
+            }
             actions={
               <>
-                {/* Search, filters, the menu and new boards arrive with their tickets. */}
-                <IconButton label="Search whiteboards">
-                  <DesktopIcon name="Search" />
-                </IconButton>
+                {/* Filters and the menu arrive with their tickets. */}
+                {search === null && (
+                  <IconButton
+                    label="Search boards and notes"
+                    shortcut={chordKeys("F")}
+                    onClick={() => searchFor("")}
+                  >
+                    <DesktopIcon name="Search" />
+                  </IconButton>
+                )}
                 <IconButton label="Filter notes">
                   <DesktopIcon name="ListFilter" />
                 </IconButton>
@@ -1005,7 +1146,24 @@ function Page({ board, onBoard, active, target }: Props) {
             void putPictures([...event.dataTransfer.files], point(event));
           }}
         >
-          <div className="wb-gallery" ref={gallery}>
+          {!open && search?.trim() ? (
+            <SearchResults
+              query={search}
+              slim={slim}
+              scrollRef={searchScroll}
+              onBoard={openResult}
+              onNote={openResult}
+              onClear={() => {
+                searchFor("");
+                searchInput.current?.focus();
+              }}
+            />
+          ) : null}
+          <div
+            className="wb-gallery"
+            ref={gallery}
+            inert={!open && Boolean(search?.trim())}
+          >
             {failed?.failure ? (
               <FailureState
                 failure={failed.failure}
@@ -1042,6 +1200,7 @@ function Page({ board, onBoard, active, target }: Props) {
                       className="wb-desk"
                       style={dots}
                       onContextMenuCapture={open ? aim : undefined}
+                      onPointerDownCapture={() => setMarked(null)}
                     >
                       <NoteCanvas
                         notes={drawn}
@@ -1074,6 +1233,9 @@ function Page({ board, onBoard, active, target }: Props) {
                         focused={focused}
                         fresh={fresh}
                         heights={heights}
+                        marked={
+                          open && marked?.board === boardId ? marked : null
+                        }
                         onHeights={(measured) =>
                           setHeights((now) => new Map([...now, ...measured]))
                         }
@@ -1181,6 +1343,14 @@ function Page({ board, onBoard, active, target }: Props) {
           )}
         </div>
       </div>
+      {moving && (
+        <MoveList
+          anchor={moving.anchor}
+          current={boardId}
+          onPick={(target) => void moveNotes(moving.ids, target)}
+          onClose={() => setMoving(null)}
+        />
+      )}
       {tabs.panel}
       {work.editor}
     </div>
@@ -1214,8 +1384,10 @@ function BoardActions({
   compact,
   onStartChat,
   controls,
+  find,
   children,
 }: {
+  find: React.ReactNode;
   compact: boolean;
   onStartChat: () => void;
   controls: React.ComponentProps<typeof MainObjectHeaderControls>;
@@ -1225,7 +1397,7 @@ function BoardActions({
   useStatusLineInset(60);
   return (
     <>
-      {/* Find and filters arrive with their tickets. */}
+      {/* Filters arrive with their ticket. */}
       {compact ? (
         <IconButton
           label="Start chat with this board"
@@ -1242,9 +1414,7 @@ function BoardActions({
           </Button>
         </span>
       )}
-      <IconButton label="Find on this board" shortcut={chordKeys("F")}>
-        <DesktopIcon name="Search" />
-      </IconButton>
+      {find}
       <IconButton label="Filter by tag">
         <DesktopIcon name="ListFilter" />
       </IconButton>

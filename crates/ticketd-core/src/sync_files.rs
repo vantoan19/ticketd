@@ -573,6 +573,8 @@ const BOARD: &[Field] = &[
     ("trashed", Type::Flag, false),
     // Each `<id> <name>`.
     ("groups", Type::Texts, false),
+    // A board a move made and Undo took back.
+    ("withdrawn", Type::Flag, false),
 ];
 /// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
 const NOTE: &[Field] = &[
@@ -2600,8 +2602,8 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
         SyncKind::Board => &[(
-            "SELECT name, created_at, trashed, groups FROM boards WHERE id = ?1",
-            &["name", "created_at", "trashed", "groups"],
+            "SELECT name, created_at, trashed, groups, withdrawn FROM boards WHERE id = ?1",
+            &["name", "created_at", "trashed", "groups", "withdrawn"],
         )],
         SyncKind::Note => &[(
             "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects FROM notes WHERE id = ?1",

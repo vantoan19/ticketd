@@ -1,8 +1,32 @@
 use crate::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    Board, BoardPreview, ChatSharedNotes, Group, NewNote, Note, NoteChange, NoteLink, WriteRequest,
-    WriteResult,
+    Board, BoardPreview, ChatSharedNotes, Group, MoveTarget, NewNote, Note, NoteChange, NoteLink,
+    NoteMove, WhiteboardMatches, WriteRequest, WriteResult,
 };
+
+#[tauri::command]
+fn search_whiteboards(query: String) -> Result<WhiteboardMatches, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.search_whiteboards(&query))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn move_notes(
+    ids: Vec<String>,
+    target: MoveTarget,
+    request_id: String,
+) -> Result<NoteMove, BridgeFailure> {
+    match write(&request_id, WriteRequest::MoveNotes { ids, target })? {
+        WriteResult::NotesMoved(moved) => Ok(moved),
+        _ => Err("Unexpected note move result".into()),
+    }
+}
+
+#[tauri::command]
+fn set_note_move(moved: NoteMove, undone: bool, request_id: String) -> Result<(), BridgeFailure> {
+    write(&request_id, WriteRequest::SetNoteMove { moved, undone }).map(drop)
+}
 
 #[tauri::command]
 fn list_boards() -> Result<Vec<Board>, BridgeFailure> {
@@ -195,4 +219,7 @@ command_family![
     group_notes: blocking,
     rename_group: blocking,
     connect_notes: blocking,
+    search_whiteboards: blocking,
+    move_notes: blocking,
+    set_note_move: blocking,
 ];
