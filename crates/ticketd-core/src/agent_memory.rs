@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::chats::addressing::ParticipantKey;
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
-use crate::{Error, SyncRecord, SyncValue, Workspace};
+use crate::{Error, SyncKind, SyncRecord, SyncValue, Workspace};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -544,14 +544,33 @@ fn forget(connection: &Connection, id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Also clears the last-synced copy, which holds the text too.
+fn is_forgotten(connection: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT forgotten FROM agent_memories WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// Whether sync may keep this copy of a record. It may not once the memory is
+/// forgotten here, even if a file with its text was on its way meanwhile.
+pub(crate) fn may_keep(connection: &Connection, record: &SyncRecord) -> Result<bool, Error> {
+    Ok(record.kind != SyncKind::AgentMemory
+        || forgotten(record)
+        || !is_forgotten(connection, &record.id)?)
+}
+
+/// Also clears the copies that sync keeps, which hold the text too.
 fn forget_everywhere(connection: &Connection, id: &str) -> Result<(), Error> {
     forget(connection, id)?;
     connection.execute(
         "UPDATE sync_files SET content = NULL, wanted = NULL, applied = NULL WHERE kind = 'agent_memory' AND id = ?1",
         [id],
     )?;
-    Ok(())
+    crate::sync::engine::clear_displaced_record(connection, SyncKind::AgentMemory, id)
 }
 
 /// Forget what every deleted Agent remembered or offered to. An Agent can be deleted on
@@ -655,15 +674,7 @@ pub(crate) fn merge(
 /// Make the Workspace hold a memory that arrived, unless it was forgotten here: no
 /// older copy brings a forgotten memory back.
 pub(crate) fn apply(connection: &Connection, record: &SyncRecord) -> Result<(), Error> {
-    let was_forgotten: bool = connection
-        .query_row(
-            "SELECT forgotten FROM agent_memories WHERE id = ?1",
-            [&record.id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(false);
-    if was_forgotten {
+    if is_forgotten(connection, &record.id)? {
         return Ok(());
     }
     let text = |name| crate::sync_files::text(&record.fields, name);
