@@ -170,6 +170,7 @@ function PaletteFailure({
     failures.findIndex(({ key }) => key === source),
   );
   const { key, failure, retry } = failures[index]!;
+  if (source !== key) setSource(key);
   return (
     <div className="ui-palette-failure">
       <Alert
