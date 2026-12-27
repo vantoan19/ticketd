@@ -88,6 +88,10 @@ The [accepted design for optional participation](adr/0056-optional-agent-partici
 - **Memory** belongs to one Agent, within a Project or across Projects. Save explicit requests immediately and ask before saving suggestions. With [Workspace sync](adr/0057-sync-agent-memory.md) enabled, saved memories, corrections, scope changes and forget actions follow that Agent across the person's desktops. Only the owning Agent can recall a memory within its scope. The person can inspect, correct and forget it. Forgetting stops future recall on each desktop once applied there. Deleting an Agent forgets everything it remembers, and the confirmation says so. Earlier transcripts stay intact.
 - **Continuity** keeps the same identity and Home entry across compatible Harness changes. A change affecting Automations is reviewable before it applies to future runs. Unattended permissions remain independent.
 
+### Assigned Agents
+
+A ticket can name one saved Agent. A person assigns it from the ticket (the **A** key) or the command line; the choice is part of history, can be undone, and travels with sync, backup and export. Assigning starts nothing on any desktop ([ADR 0072](adr/0072-assigning-an-agent-starts-nothing.md)). A removed Agent stays named and shows as unavailable until the person picks another.
+
 ### Native Chats
 
 - **Launch-ready harness supervision ([ADR 0030](adr/0030-chats-are-available-at-launch.md)):** Chats supervise the person's installed harnesses (Claude Code, Codex, Antigravity) under the harness's own authentication, billing, and native session. A Chat is standalone and optionally links to Projects, tickets, Documents, and Plans.

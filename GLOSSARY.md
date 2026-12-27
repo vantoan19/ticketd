@@ -194,6 +194,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Agent** (also **saved Agent**) means a reusable personal identity with a stable ID, instructions and preferences. An Agent uses a Harness and can participate in different Chats. An ordinary Chat requires no saved Agent.
 
+**Assigned Agent** is the saved **Agent** a Ticket names. Assigning starts no work, and the choice stays, shown as unavailable, when that Agent is removed.
+
 **Agent memory** is a fact or preference a person saves for one **Agent** in a single **Project** or across Projects. It belongs to that Agent across the person's synced desktops.
 
 **Proposal** (shown as a **suggestion**) is a change to an Agent or an Automation that waits for the person. It changes nothing until accepted, and earlier settings can be restored on the desktop that changed them.

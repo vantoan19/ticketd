@@ -121,6 +121,11 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { WorkspaceReads, useReplaced } from "@/lib/workspace-reads";
 import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
+import {
+  openAgentPicker,
+  ticketProperties,
+} from "@/features/tickets/agent-picking";
+import { AgentPickerHost } from "@/features/tickets/AgentPicker";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   SourceActivityContext,
@@ -1001,6 +1006,19 @@ function AppContent() {
         openPalette(action.scope);
         return true;
       }
+      if (
+        matchesShortcut(event, "ticket-assign") &&
+        editingBlockedReason(workspaceProblem) === null
+      ) {
+        // On a card or a row the picker opens there; on a ticket, in Properties.
+        const row = document.activeElement?.closest<HTMLElement>(
+          "[data-ticket-reference], [data-board-reference], [data-overview-reference]",
+        );
+        const anchor = row ?? ticketProperties(reference);
+        if (!anchor) return false;
+        openAgentPicker(reference, anchor);
+        return true;
+      }
       if (matchesShortcut(event, "ticket-copy-reference")) {
         void navigator.clipboard.writeText(reference);
         return true;
@@ -1782,6 +1800,10 @@ function AppContent() {
                                     }}
                                   />
                                 )}
+                                <AgentPickerHost
+                                  newAgent={() => openAgents({ page: "new" })}
+                                  refresh={reportChange}
+                                />
                               </StatusLineRegion>
                               <div
                                 ref={workspaceRoot}

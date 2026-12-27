@@ -138,6 +138,13 @@ pub struct HistoryEntry {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_project_status: Option<crate::ProjectStatusRef>,
+    /// The Agents' names, on an `assigned_agent` change. The values are their ids.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_agent: Option<String>,
 }
 
 impl Status {
@@ -336,7 +343,9 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
     );
     let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
+            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
+            (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.to_value)
            FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
     let entries = statement
         .query_map([ticket_id], |row| {
@@ -349,6 +358,8 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 origin: crate::provenance::projected(row, 5)?,
                 from_project_status: row.get(6)?,
                 to_project_status: row.get(7)?,
+                from_agent: row.get(8)?,
+                to_agent: row.get(9)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

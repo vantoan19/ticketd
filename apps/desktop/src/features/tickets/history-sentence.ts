@@ -16,7 +16,15 @@ const noLookups: Lookups = {
 
 /** Plain-language sentence for one recorded change, never an event key. */
 export function historySentence(entry: Entry, lookups: Lookups): string {
-  return describeChange(entry.kind, entry.from_value, entry.to_value, lookups);
+  // The values are Agent IDs; the entry names the Agents it knows.
+  const named = (id: string, name: string | undefined) =>
+    entry.kind === "assigned_agent" && id ? (name ?? "an unknown Agent") : id;
+  return describeChange(
+    entry.kind,
+    named(entry.from_value, entry.from_agent),
+    named(entry.to_value, entry.to_agent),
+    lookups,
+  );
 }
 
 /**
@@ -42,6 +50,12 @@ export function describeChange(
           ? `Project set to ${name(to)}`
           : `Removed from project ${name(from)}`;
     }
+    case "assigned_agent":
+      return from && to
+        ? `Agent changed from ${from} to ${to}`
+        : to
+          ? `Assigned to ${to}`
+          : `Unassigned from ${from}`;
     case "plan": {
       const name = (id: string) => lookups.plan(id) ?? id;
       return from && to
@@ -166,6 +180,7 @@ export function changeSummary(changes: Entry[]): string {
     if (kind === "status")
       return `status to ${changes.find((entry) => entry.kind === "status")?.to_value}`;
     if (kind === "plan") return "Plan";
+    if (kind === "assigned_agent") return "Agent";
     if (kind === "project") return "project";
     if (kind === "tag") return `${count} ${count === 1 ? "tag" : "tags"}`;
     if (kind === "trash")

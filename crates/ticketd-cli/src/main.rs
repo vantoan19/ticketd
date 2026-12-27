@@ -1038,6 +1038,11 @@ enum Command {
         project: Option<String>,
         #[arg(long)]
         clear_project: bool,
+        /// A saved Agent by name, handle or ID. Assigning starts no work
+        #[arg(long, conflicts_with = "clear_assigned_agent")]
+        assigned_agent: Option<String>,
+        #[arg(long)]
+        clear_assigned_agent: bool,
     },
     /// List trashed tickets
     TrashList,
@@ -2448,6 +2453,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
         "body" => "The Markdown description",
         "body_file" => "Read the description from a file (- reads stdin)",
         "clear_project" => "Unlink the ticket from its project",
+        "clear_assigned_agent" => "Leave the ticket with no assigned Agent",
         "value" => "The URL, reference, path or verification result",
         "source" => "The source ticket, for example T-KQ12",
         "bodies" => "Include the Documents' text, not only their titles",
@@ -3524,6 +3530,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             agent,
             project,
             clear_project,
+            assigned_agent,
+            clear_assigned_agent,
         } => {
             let body = match body_file {
                 Some(path) if path == "-" => {
@@ -3546,6 +3554,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         Some(None)
                     } else {
                         project.map(Some)
+                    },
+                    assigned_agent: if clear_assigned_agent {
+                        Some(None)
+                    } else {
+                        assigned_agent.map(Some)
                     },
                     // The CLI never guards on a base revision: its change always applies.
                     ..TicketPatch::default()

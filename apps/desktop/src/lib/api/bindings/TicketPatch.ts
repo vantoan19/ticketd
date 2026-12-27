@@ -34,4 +34,13 @@ project_status?: string,
 /**
  * The id of the Project status a person acted on, checked like `expected_status`.
  */
-expected_project_status?: string, editing_agent: string | null, project_id?: string | null, plan_id?: string | null, };
+expected_project_status?: string,
+/**
+ * A saved Agent by name, handle or id to assign; null clears it.
+ */
+assigned_agent?: string | null,
+/**
+ * The id of the Agent a person saw assigned, or null for none, checked like
+ * `expected_status`.
+ */
+expected_assigned_agent?: string | null, editing_agent: string | null, project_id?: string | null, plan_id?: string | null, };
