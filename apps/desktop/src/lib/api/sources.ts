@@ -154,6 +154,7 @@ const extensionStateSchema = lazySchema(() =>
   registeredExtensionSchema.extend({
     /** Its files changed since they were approved, so it is stopped until added again. */
     stopped: z.boolean(),
+    approval_revision: z.string().min(1),
     bundled: z.boolean(),
   }),
 );
@@ -745,7 +746,9 @@ export const sourcesClient = {
     await structured(invoke("source_extension_cancel", { token }));
   },
   /** Removes the program of a source that was added. Its connections stay saved. */
-  async removeExtension(id: string) {
-    await structured(invoke("source_extension_remove", { id }));
+  async removeExtension(id: string, approvalRevision: string) {
+    await structured(
+      invoke("source_extension_remove", { id, approvalRevision }),
+    );
   },
 };
