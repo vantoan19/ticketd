@@ -43,6 +43,7 @@ import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
 import type { RefreshReport, SourceEntry } from "@/lib/api/sources";
+import { workspaceClient } from "@/lib/api/workspace";
 import { showAnswersByFrame } from "@/lib/workspace-reads";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -310,10 +311,11 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
   expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
 });
 
-test.for(["installed", "development"])(
+test.for(["installed", "development", "project setup"])(
   "a %s first-save draft survives catalog removal and a competing connection",
   async (kind, { onTestFinished }) => {
     const development = kind === "development";
+    const fromProject = kind === "project setup";
     const saveLabel = development ? "Save" : "Add connection";
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let token = 0;
@@ -321,6 +323,7 @@ test.for(["installed", "development"])(
       .spyOn(bridge.token, "next")
       .mockImplementation(() => token);
     onTestFinished(() => changes.mockRestore());
+    const project = { ...projectForRemote, remote: "github.com/acme/api" };
     const source = {
       ...beaconSource.saved!,
       id: "beacon",
@@ -352,7 +355,26 @@ test.for(["installed", "development"])(
       extension,
     };
     let catalog: SourceEntry[] = [githubSource, unsaved];
-    const list = vi.fn(() => catalog);
+    let catalogRead: Promise<SourceEntry[]> | null = null;
+    const list = vi.fn(() => catalogRead ?? catalog);
+    const pick = vi
+      .spyOn(workspaceClient, "chooseFolder")
+      .mockResolvedValue("/fixture/b");
+    onTestFinished(() => pick.mockRestore());
+    const replacement = {
+      ...unsaved,
+      extension: {
+        ...extension,
+        version: "0.2.0",
+        path: "/fixture/b",
+        approval_revision: "b".repeat(64),
+      },
+    };
+    const competing = { ...source, name: "Existing Beacon connection" };
+    const replacementCatalog = [
+      githubSource,
+      { ...replacement, saved: competing, next_id: "beacon-2" },
+    ];
     const firstSave = deferred<unknown>();
     const save = vi
       .fn<(args: unknown) => unknown>(() => ({
@@ -365,27 +387,69 @@ test.for(["installed", "development"])(
       source_check_connection: { account: "demo" },
       source_preview: preview,
       add_source_connection: save,
+      source_extension_prepare: {
+        token: "approved-b",
+        extension: replacement.extension,
+        executable: "/fixture/b/beacon",
+        args: [],
+      },
+      source_extension_add: () => {
+        catalog = replacementCatalog;
+        return replacement.extension;
+      },
+      ...(fromProject && {
+        list_projects: [project],
+        project_source_candidates: [
+          {
+            source: "beacon",
+            provider: "beacon",
+            connection_id: null,
+            name: "Beacon Tracker",
+          },
+        ],
+        preview_connect_source: {
+          project_id: project.id,
+          project_remote: project.remote,
+          provider: "beacon",
+          connection_id: null,
+          repository: "acme/api",
+          source: "not_connected",
+          tickets: [],
+          fingerprint: "setup",
+        },
+      }),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Ticket sources" }),
-    );
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByRole("button", {
-            name: /^Beacon Tracker/,
-          }) as HTMLButtonElement
-        ).disabled,
-      ).toBe(false),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /^Beacon Tracker/ }));
-    if (!development)
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Add a connection" }),
+    if (fromProject) {
+      const sidebar = within(
+        screen.getByRole("navigation", { name: "Project scopes" }),
       );
-    fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
+      fireEvent.click(await sidebar.findByRole("button", { name: "API repo" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Set up Beacon Tracker" }),
+      );
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Ticket sources" }),
+      );
+      await waitFor(() =>
+        expect(
+          (
+            screen.getByRole("button", {
+              name: /^Beacon Tracker/,
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Beacon Tracker/ }));
+      if (!development)
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Add a connection" }),
+        );
+    }
+    fireEvent.change(await screen.findByPlaceholderText("e.g. PLATFORM"), {
       target: { value: "PLATFORM" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
@@ -421,21 +485,34 @@ test.for(["installed", "development"])(
       ).disabled,
     ).toBe(true);
 
-    const replacement = {
-      ...unsaved,
-      extension: {
-        ...extension,
-        version: "0.2.0",
-        path: "/fixture/b",
-        approval_revision: "b".repeat(64),
-      },
-    };
-    const competing = { ...source, name: "Existing Beacon connection" };
-    catalog = [
-      githubSource,
-      { ...replacement, saved: competing, next_id: "beacon-2" },
-    ];
-    fireEvent.click(screen.getByRole("button", { name: "Check for source" }));
+    if (kind === "installed") {
+      fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
+      const consent = await screen.findByRole("dialog", {
+        name: "Add Beacon as a ticket source?",
+      });
+      expect(consent.textContent).toContain("beacon 0.2.0");
+      fireEvent.click(
+        within(consent).getByRole("button", { name: "Add source" }),
+      );
+    } else {
+      if (development) {
+        const unavailable = deferred<SourceEntry[]>();
+        catalogRead = unavailable.promise;
+        fireEvent.click(
+          screen.getByRole("button", { name: "Check for source" }),
+        );
+        await screen.findByRole("button", { name: "Checking for source…" });
+        unavailable.reject(new Error("registry not readable"));
+        await screen.findByText("Couldn't load ticket sources.");
+      }
+      catalogRead = null;
+      catalog = replacementCatalog;
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: development ? "Retry" : "Check for source",
+        }),
+      );
+    }
     await waitFor(() => expect(list).toHaveLastReturnedWith(catalog));
     expect(screen.getByPlaceholderText("e.g. PLATFORM")).toHaveProperty(
       "value",
@@ -464,11 +541,29 @@ test.for(["installed", "development"])(
       },
     ];
     fireEvent.click(screen.getByRole("button", { name: saveLabel }));
-    await screen.findByText("Saved configuration");
+    if (!fromProject) await screen.findByText("Saved configuration");
     expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith(
-      expect.objectContaining({ connection: "beacon-2" }),
+    expect(save).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        connection: "beacon",
+        approvalRevision: extension.approval_revision,
+      }),
     );
+    expect(save).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        connection: "beacon-2",
+        approvalRevision: replacement.extension.approval_revision,
+      }),
+    );
+    const previews = bridge.invoke.mock.calls.filter(
+      ([name]) => name === "source_preview",
+    );
+    expect(previews.map(([, args]) => args.approvalRevision)).toEqual([
+      extension.approval_revision,
+      replacement.extension.approval_revision,
+    ]);
   },
 );
 
