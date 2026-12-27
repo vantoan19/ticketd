@@ -77,11 +77,17 @@ beforeEach(() => {
     }
     if (command === "change_notes") {
       const { changes } = sent as {
-        changes: { id: string; group?: string }[];
+        changes: { id: string; x?: number; y?: number; group?: string }[];
       };
       notes = notes.map((item) => {
         const change = changes.find((one) => one.id === item.id);
-        return change ? { ...item, group: change.group || null } : item;
+        if (!change) return item;
+        const { group, ...moved } = change;
+        return {
+          ...item,
+          ...moved,
+          ...(group !== undefined && { group: group || null }),
+        };
       });
       return notes;
     }
@@ -175,4 +181,53 @@ it("draws around notes with the Group tool", async () => {
   await waitFor(() =>
     expect(sent("group_notes")[0]).toMatchObject({ ids: ["n1", "n2"] }),
   );
+});
+
+const grouped = () => {
+  groups = [{ id: "g1", name: "Launch" }];
+  notes = notes.map((item) => ({ ...item, group: "g1" }));
+};
+
+it.each([
+  ["a double-click", (name: Element) => fireEvent.doubleClick(name)],
+  [
+    "the menu",
+    (name: Element) => {
+      fireEvent.contextMenu(name);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename group" }));
+    },
+  ],
+])("renames a group from %s and undoes", async (_, start) => {
+  grouped();
+  await open();
+  start(await screen.findByText("Launch"));
+  const name = await screen.findByRole("textbox", { name: "Group name" });
+  fireEvent.change(name, { target: { value: "After launch" } });
+  fireEvent.keyDown(name, { key: "Enter" });
+  fireEvent.blur(name);
+  await screen.findByText("After launch");
+  expect(sent("rename_group")).toHaveLength(1);
+  press("z", { ctrlKey: true });
+  await screen.findByText("Launch");
+});
+
+it("drags a group as one: its notes move together and one undo puts them back", async () => {
+  grouped();
+  await open();
+  await screen.findByText("Launch");
+  const places = () => notes.map(({ x, y, group }) => ({ x, y, group }));
+  const before = places();
+  const box = document.querySelector(".wb-group")!;
+  fireEvent.pointerDown(box, { button: 0, clientX: 90, clientY: 80 });
+  fireEvent.pointerMove(window, { clientX: 190, clientY: 180 });
+  fireEvent.pointerUp(window, { clientX: 190, clientY: 180 });
+  await waitFor(() => expect(sent("change_notes")).toHaveLength(1));
+  const [a, b] = places();
+  expect(a!.x).toBeGreaterThan(before[0]!.x);
+  expect(a!.y).toBeGreaterThan(before[0]!.y);
+  expect([b!.x - a!.x, b!.y - a!.y]).toEqual([300, 0]);
+  expect([a!.group, b!.group]).toEqual(["g1", "g1"]);
+  press("z", { ctrlKey: true });
+  await waitFor(() => expect(places()).toEqual(before));
+  expect(sent("change_notes")).toHaveLength(2);
 });
