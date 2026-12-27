@@ -57,7 +57,93 @@ fn scheduled_refresh_discards_unreadable_approval_results_and_keeps_other_result
 }
 
 #[test]
+fn extension_partition_warnings_cannot_claim_a_desktop_lifecycle_outcome() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let registry = ExtensionRegistry::new(root.join("extensions"));
+    let database = root.join("workspace.sqlite3");
+    let open = || Workspace::open(&database);
+    let mut workspace = open().unwrap();
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200)));
+    let coordinator = RefreshCoordinator::new(clock, RefreshPolicy::default());
+    let cases = [
+        ("reserved", "extension_shutdown_unconfirmed", "unavailable"),
+        (
+            "arbitrary",
+            "fixture_partition_warning",
+            "fixture_partition_warning",
+        ),
+    ];
+    for (provider, wire_code, _) in cases {
+        let package = root.join(provider);
+        package_for(&package, provider);
+        fixture_arguments(
+            &package,
+            json!([
+                "driver.mjs",
+                "refresh-approval",
+                root.join("refresh"),
+                provider,
+                wire_code
+            ]),
+        );
+        install_fixture(&registry, &package);
+        let engine = registry.engine().unwrap();
+        workspace
+            .add_source_connection(&engine, provider, None, None, &configuration("normal"))
+            .unwrap();
+    }
+    let engine = registry.engine().unwrap();
+    fs::write(root.join("refresh"), "").unwrap();
+    for (provider, wire_code, desktop_code) in cases {
+        let report = workspace
+            .refresh_connection(&engine, provider, &RefreshOptions::default())
+            .unwrap();
+        let [failure] = report.failures.as_slice() else {
+            panic!(
+                "expected the extension partition warning, got {:?}",
+                report.failures
+            );
+        };
+        assert_eq!(failure.code, wire_code);
+        let report = coordinator
+            .refresh_connection_now(&engine, &open, Some(provider), None)
+            .unwrap();
+        let [failure] = report.failures.as_slice() else {
+            panic!(
+                "expected the desktop partition warning, got {:?}",
+                report.failures
+            );
+        };
+        assert_eq!(failure.scope, crate::source::FailureScope::Partition);
+        assert_eq!(failure.code, desktop_code);
+        assert_eq!(failure.message, format!("{provider} warning"));
+    }
+}
+
+#[test]
 fn manual_refresh_preserves_the_owning_hosts_shutdown_guidance() {
+    refresh_with_unconfirmed_shutdown(RefreshCaller::Workspace, "unavailable");
+}
+
+#[test]
+fn coordinator_manual_refresh_reports_unconfirmed_shutdown() {
+    refresh_with_unconfirmed_shutdown(RefreshCaller::Coordinator, "extension_shutdown_unconfirmed");
+}
+
+#[test]
+fn scheduled_refresh_reports_unconfirmed_shutdown_without_delaying_replacement() {
+    refresh_with_unconfirmed_shutdown(RefreshCaller::Scheduled, "extension_shutdown_unconfirmed");
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshCaller {
+    Workspace,
+    Coordinator,
+    Scheduled,
+}
+
+fn refresh_with_unconfirmed_shutdown(caller: RefreshCaller, code: &str) {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let folder = root.join("extensions");
@@ -72,6 +158,14 @@ fn manual_refresh_preserves_the_owning_hosts_shutdown_guidance() {
         &original,
         json!(["driver.mjs", "hold-discovery", pause_discovery]),
     );
+    fixture_arguments(
+        &replacement,
+        json!([
+            "driver.mjs",
+            "hold-discovery",
+            root.join("resume-replacement")
+        ]),
+    );
     install_fixture(&registry, &original);
     let listener = fixture_listener();
     let mut config = configuration("retire_cooperative");
@@ -85,12 +179,50 @@ fn manual_refresh_preserves_the_owning_hosts_shutdown_guidance() {
     workspace
         .add_source_connection(&engine, "scripted", None, None, &config)
         .unwrap();
-    let before = workspace.source_statuses().unwrap();
+    let clock = Arc::new(RefreshClock(AtomicU64::new(1_772_323_200))); // 2026-03-01 UTC
+    let coordinator = RefreshCoordinator::new(clock.clone(), RefreshPolicy::default());
+    let open = || Workspace::open(&database);
+    let statuses = || open().unwrap().source_statuses().unwrap();
+    let neighbor = if caller == RefreshCaller::Scheduled {
+        let package = refresh_package(root, "other", "Z");
+        install_fixture(&registry, &package);
+        let socket = fixture_listener();
+        let mut config = configuration("normal");
+        config.insert(
+            "port".into(),
+            socket.local_addr().unwrap().port().to_string().into(),
+        );
+        let engine = registry.engine().unwrap();
+        workspace
+            .add_source_connection(&engine, "other", None, None, &config)
+            .unwrap();
+        let seed = coordinator.refresh_now(&engine, &open, None).unwrap();
+        assert!(seed.failures.is_empty(), "{:?}", seed.failures);
+        assert_eq!(seed.imported.len(), 3);
+        fs::write(root.join("refresh"), "").unwrap();
+        clock.0.store(1_772_496_000, Ordering::Relaxed); // 2026-03-03 UTC
+        Some(socket)
+    } else {
+        None
+    };
+    let before = statuses();
+    let engine = registry.engine().unwrap();
     fs::write(pause_discovery, "").unwrap();
 
     let report = thread::scope(|scope| {
-        let refresh = scope.spawn(|| {
-            workspace.refresh_connection(&engine, "scripted", &RefreshOptions::default())
+        let refresh = scope.spawn(|| match caller {
+            RefreshCaller::Workspace => workspace
+                .refresh_connection(&engine, "scripted", &RefreshOptions::default())
+                .unwrap(),
+            RefreshCaller::Coordinator => coordinator
+                .refresh_connection_now(&engine, &open, Some("scripted"), None)
+                .unwrap(),
+            RefreshCaller::Scheduled => {
+                let Run::Ran(report) = coordinator.tick(&engine, &open).unwrap() else {
+                    panic!("the seeded refresh should be due");
+                };
+                report
+            }
         });
         let _page = fixture_socket(&listener, Duration::from_secs(10));
         registry.set_host_limits(Limits {
@@ -98,12 +230,17 @@ fn manual_refresh_preserves_the_owning_hosts_shutdown_guidance() {
             ..Limits::default()
         });
         replace_extension_process(&folder, &replacement);
-        refresh.join().unwrap().unwrap()
+        if let Some(neighbor) = &neighbor {
+            let connection = fixture_socket(neighbor, Duration::from_secs(5));
+            connection.shutdown(Shutdown::Write).unwrap();
+        }
+        refresh.join().unwrap()
     });
 
     let [failure] = report.failures.as_slice() else {
         panic!("expected one transient failure, got {:?}", report.failures);
     };
+    assert_eq!(failure.code, code);
     assert!(
         failure.message.contains("was removed or replaced"),
         "{failure:?}"
@@ -113,13 +250,31 @@ fn manual_refresh_preserves_the_owning_hosts_shutdown_guidance() {
         "{failure:?}"
     );
     assert!(report.imported.is_empty());
-    assert_eq!(
-        Workspace::open(&database)
+    if caller == RefreshCaller::Scheduled {
+        let workspace = open().unwrap();
+        let [updated] = report.updated.as_slice() else {
+            panic!(
+                "expected the unrelated provider to update, got {:?}",
+                report.updated
+            );
+        };
+        assert_eq!(workspace.show_ticket(updated).unwrap().title, "Z updated");
+        let scripted = |statuses: Vec<crate::source::SourceStatus>| {
+            statuses
+                .into_iter()
+                .find(|status| status.provider == "scripted")
+        };
+        assert_eq!(scripted(statuses()), scripted(before));
+        let Run::Ran(next) = coordinator
+            .tick(&registry.engine().unwrap(), &open)
             .unwrap()
-            .source_statuses()
-            .unwrap(),
-        before
-    );
+        else {
+            panic!("the replacement should be eligible immediately");
+        };
+        assert!(next.failures.is_empty(), "{:?}", next.failures);
+    } else {
+        assert_eq!(statuses(), before);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -312,6 +467,7 @@ fn refresh_with_changed_approval(case: RefreshCase) {
         assert_eq!(failure.provider, "fixture");
         assert_eq!(failure.connection_id.as_deref(), Some("fixture"));
         assert!(failure.message.contains("removed or replaced"));
+        assert_eq!(failure.code, "extension_approval_retired");
     }
     assert_eq!(reopened.list_tickets().unwrap().len(), 2);
     let current = reopened.show_ticket(&first_ticket.reference).unwrap();

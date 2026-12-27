@@ -131,8 +131,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ConnectionCheck, Conversation, Engine, ExternalIdentity, ExternalIssue, ExternalRef,
-    ExternalState, SourceError, StateCategory,
+    ConnectionCheck, Conversation, Engine, ExtensionLifecycleFailure, ExternalIdentity,
+    ExternalIssue, ExternalRef, ExternalState, SourceError, StateCategory,
     contract::FailureCode,
     conversation,
     extension::ApprovalRejection,
@@ -1122,6 +1122,13 @@ pub(super) struct RefreshRun {
     pub(super) connections: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum RefreshReporting {
+    Workspace,
+    DesktopManual,
+    Scheduled,
+}
+
 #[derive(Default)]
 struct Applied {
     imported: Vec<String>,
@@ -1194,7 +1201,7 @@ impl Workspace {
             selected,
             &|| options.now.clone(),
             None,
-            true,
+            RefreshReporting::Workspace,
         )
         .map(|run| run.report.for_client())
     }
@@ -1206,7 +1213,7 @@ impl Workspace {
         selected: Option<&[String]>,
         received_at: &(dyn Fn() -> Option<String> + Sync),
         activity: Option<&super::refresh_activity::RefreshActivity>,
-        report_retirement: bool,
+        reporting: RefreshReporting,
     ) -> Result<RefreshRun, Error> {
         engine.check_refresh_canceled()?;
         let (seq, started, explicit_clock) =
@@ -1394,13 +1401,29 @@ impl Workspace {
                     // Retry registry failures without recording a source attempt in the Workspace.
                     connections.extend(connection_id.map(str::to_owned));
                 }
-                if report_retirement || !retired {
+                let silent_retirement = matches!(
+                    (reporting, error),
+                    (
+                        RefreshReporting::Scheduled,
+                        SourceError::ExtensionLifecycle {
+                            failure: ExtensionLifecycleFailure::ApprovalRetired,
+                            ..
+                        }
+                    )
+                );
+                if !silent_retirement {
                     approval_failures.push(RefreshFailure {
                         provider: provider.clone(),
                         connection_id: connection_id.map(str::to_owned),
                         reference: None,
                         scope: FailureScope::Source,
-                        code: error.code().to_owned(),
+                        code: match reporting {
+                            RefreshReporting::Workspace => error.code(),
+                            RefreshReporting::DesktopManual | RefreshReporting::Scheduled => {
+                                error.desktop_code()
+                            }
+                        }
+                        .to_owned(),
                         message: if retired {
                             error.to_string()
                         } else {
@@ -1448,6 +1471,16 @@ impl Workspace {
                 record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
+            if !matches!(reporting, RefreshReporting::Workspace) {
+                // Partition codes belong to the provider. Reserve lifecycle guidance for the host.
+                for failure in &mut report.failures {
+                    if failure.scope == FailureScope::Partition
+                        && ExtensionLifecycleFailure::is_desktop_code(&failure.code)
+                    {
+                        failure.code = FailureCode::Unavailable.as_str().to_owned();
+                    }
+                }
+            }
             Ok(RefreshRun {
                 report,
                 connections,

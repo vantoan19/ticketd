@@ -8,6 +8,8 @@
 //! Changes to existing operations and types require a version bump. Adding an
 //! optional field or capability keeps the version.
 
+use std::{error::Error, io, ops::Deref, sync::Arc};
+
 use super::schema::{ChoiceOption, ConfigValues, FieldIssue};
 use super::{SignInGuidance, SourcePresentation, SummaryPart};
 pub use ticketd_source_sdk::{
@@ -37,10 +39,12 @@ pub enum SourceError {
     Unavailable(String),
     /// A host-side approval or shutdown outcome, outside the provider contract.
     #[doc(hidden)]
-    #[error("{message}")]
+    #[error("{message}{}", shutdown_recovery(.source.as_deref()))]
     ExtensionLifecycle {
         failure: ExtensionLifecycleFailure,
         message: String,
+        #[source]
+        source: Option<ShutdownCause>,
     },
     /// A process extension failed after dispatch without evidence about creation.
     #[doc(hidden)]
@@ -57,6 +61,14 @@ pub enum SourceError {
     /// everywhere else, but a failed `publish` with it proves nothing was created.
     #[error("{0}")]
     NotSent(String),
+    /// Preparing the extension process failed before a request could be sent.
+    #[doc(hidden)]
+    #[error("{context}: {source}")]
+    ExtensionStart {
+        context: &'static str,
+        #[source]
+        source: io::Error,
+    },
     /// The provider answered and refused the request itself (for GitHub, a
     /// validation failure or a repository with issues disabled). Unlike
     /// [`Self::Unavailable`] and [`Self::Protocol`], nothing was created.
@@ -81,6 +93,46 @@ pub enum ExtensionLifecycleFailure {
     ApprovalRetired,
     ShutdownUnconfirmed,
     RegistrationChanged,
+}
+
+impl ExtensionLifecycleFailure {
+    pub fn desktop_code(self) -> &'static str {
+        match self {
+            Self::ApprovalRetired => "extension_approval_retired",
+            Self::ShutdownUnconfirmed => "extension_shutdown_unconfirmed",
+            Self::RegistrationChanged => "extension_registration_changed",
+        }
+    }
+
+    pub(crate) fn is_desktop_code(code: &str) -> bool {
+        [
+            Self::ApprovalRetired,
+            Self::ShutdownUnconfirmed,
+            Self::RegistrationChanged,
+        ]
+        .into_iter()
+        .any(|failure| failure.desktop_code() == code)
+    }
+}
+
+/// Share the host's recorded failure while exposing the underlying error
+/// through `Error::source` via dereferencing.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ShutdownCause(Arc<dyn Error + Send + Sync>);
+
+impl Deref for ShutdownCause {
+    type Target = dyn Error + Send + Sync;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
+    }
+}
+
+fn shutdown_recovery(cause: Option<&(dyn Error + Send + Sync)>) -> String {
+    cause.map_or_else(String::new, |cause| {
+        format!(" ({cause}). Quit and restart ticketd before retrying")
+    })
 }
 
 /// The kinds of failure ticketd records for a source or a ticket, with the one
@@ -223,8 +275,10 @@ impl SourceError {
             Self::Forbidden(_) => FailureCode::Forbidden,
             Self::NotFound(_) => FailureCode::NotFound,
             Self::RateLimited { .. } => FailureCode::RateLimited,
-            Self::Unavailable(_) | Self::NotSent(_) => FailureCode::Unavailable,
-            Self::ExtensionLifecycle { .. } => FailureCode::Unavailable,
+            Self::Unavailable(_)
+            | Self::NotSent(_)
+            | Self::ExtensionStart { .. }
+            | Self::ExtensionLifecycle { .. } => FailureCode::Unavailable,
             Self::ExtensionCrashLimit => FailureCode::ExtensionCrashLimit,
             Self::ExtensionTimeoutLimit => FailureCode::ExtensionTimeoutLimit,
             Self::RefreshCanceled => FailureCode::RefreshCanceled,
@@ -259,14 +313,23 @@ impl SourceError {
         self.failure_code().as_str()
     }
 
+    /// Desktop presentation distinguishes host lifecycle outcomes from transport failures.
+    pub fn desktop_code(&self) -> &'static str {
+        match self {
+            Self::ExtensionLifecycle { failure, .. } => failure.desktop_code(),
+            _ => self.code(),
+        }
+    }
+
     pub(crate) fn shutdown_unconfirmed(
         failure: ExtensionLifecycleFailure,
         context: impl std::fmt::Display,
-        detail: impl std::fmt::Display,
+        source: Arc<impl Error + Send + Sync + 'static>,
     ) -> Self {
         Self::ExtensionLifecycle {
             failure,
-            message: format!("{context} ({detail}). Quit and restart ticketd before retrying"),
+            message: context.to_string(),
+            source: Some(ShutdownCause(source)),
         }
     }
 
@@ -285,6 +348,7 @@ impl SourceError {
             | Self::RateLimited { .. }
             | Self::Rejected(_)
             | Self::NotSent(_)
+            | Self::ExtensionStart { .. }
             | Self::ExtensionCrashLimit
             | Self::ExtensionTimeoutLimit
             | Self::Unsupported(_)

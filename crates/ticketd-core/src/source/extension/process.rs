@@ -183,15 +183,19 @@ impl Process {
         command.stdin(Stdio::piped());
         #[cfg(windows)]
         let stdin = {
-            let (reader, writer) = ExtensionStdin::pipe().map_err(|error| {
-                SourceError::NotSent(format!("could not open the extension stdin pipe: {error}"))
-            })?;
+            let (reader, writer) =
+                ExtensionStdin::pipe().map_err(|source| SourceError::ExtensionStart {
+                    context: "could not open the extension stdin pipe",
+                    source,
+                })?;
             command.stdin(Stdio::from(reader));
             writer
         };
-        let mut child = OwnedChild::spawn(command).map_err(|error| {
-            SourceError::NotSent(format!("could not start the source extension: {error}"))
-        })?;
+        let mut child =
+            OwnedChild::spawn(command).map_err(|source| SourceError::ExtensionStart {
+                context: "could not start the source extension",
+                source,
+            })?;
         let missing_pipe = || SourceError::NotSent("could not open the extension pipes".into());
         #[cfg(unix)]
         let stdin = child.stdin().ok_or_else(missing_pipe)?;

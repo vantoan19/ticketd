@@ -61,7 +61,7 @@ impl Approval {
         Ok((self.status()? == ApprovalStatus::Current).then_some(lock))
     }
 
-    pub(super) fn shutdown_error(&self, error: &ShutdownError) -> SourceError {
+    pub(super) fn shutdown_error(&self, error: Arc<ShutdownError>) -> SourceError {
         SourceError::shutdown_unconfirmed(
             ExtensionLifecycleFailure::ShutdownUnconfirmed,
             format_args!(
@@ -79,6 +79,7 @@ impl Approval {
                 "source extension '{}' was removed or replaced. Add it again or retry with the current extension",
                 self.launch.manifest.id
             ),
+            source: None,
         }
     }
 }

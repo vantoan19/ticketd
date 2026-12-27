@@ -566,7 +566,7 @@ impl Host {
             self.retire_limit(),
         ) {
             Ok(()) => approval.retired_error(),
-            Err(error) => approval.shutdown_error(&error),
+            Err(error) => approval.shutdown_error(error),
         }
     }
 
@@ -583,7 +583,7 @@ impl Host {
         if let ExitConfirmation::Unconfirmed(error) =
             &*state.connections.get(&key)?.endpoint.stopped.borrow()
         {
-            return Some(approval.shutdown_error(error));
+            return Some(approval.shutdown_error(error.clone()));
         }
         None
     }
@@ -686,17 +686,19 @@ impl SessionProcess {
             .await
             .unwrap_or(Err(ShutdownError::Deadline))
         {
+            let error = Arc::new(error);
             let explanation = self.approval.as_ref().and_then(|approval| {
-                (*self.close.borrow() == Close::Retired).then(|| approval.shutdown_error(&error))
+                (*self.close.borrow() == Close::Retired)
+                    .then(|| approval.shutdown_error(error.clone()))
             });
-            tracing::warn!(
+            tracing::error!(
                 source_id = self.id.as_deref().unwrap_or_default(),
                 error_kind = error.kind(),
                 error = %error,
                 recovery = explanation.as_ref().map(tracing::field::display),
                 "could not confirm source extension shutdown"
             );
-            self.shutdown_failure.get_or_insert_with(|| Arc::new(error));
+            self.shutdown_failure.get_or_insert(error);
         } else {
             self.running.store(false, Ordering::Relaxed);
         }
@@ -723,7 +725,7 @@ impl SessionProcess {
         let approval = self.approval.as_ref()?;
         Some(self.shutdown_failure.as_ref().map_or_else(
             || approval.retired_error(),
-            |error| approval.shutdown_error(error),
+            |error| approval.shutdown_error(error.clone()),
         ))
     }
 }
@@ -794,7 +796,7 @@ async fn session(
                         let _ = reply.send(Err(SourceError::shutdown_unconfirmed(
                             ExtensionLifecycleFailure::ShutdownUnconfirmed,
                             "ticketd could not confirm that the previous source extension process stopped",
-                            error,
+                            error.clone(),
                         )));
                         continue;
                     }

@@ -25,7 +25,9 @@ use std::{
 
 use super::{
     Engine, RefreshControl, RefreshOptions, RefreshReport, SourceError, SourceRefreshActivity,
-    freshness::ScheduledConnection, refresh_activity::RefreshActivity, tracking::RefreshRun,
+    freshness::ScheduledConnection,
+    refresh_activity::RefreshActivity,
+    tracking::{RefreshReporting, RefreshRun},
 };
 use crate::{Error, Workspace};
 
@@ -413,7 +415,7 @@ impl RefreshCoordinator {
             Some(&due),
             &|| self.clock.refresh_timestamp(),
             Some(&self.activity),
-            false,
+            RefreshReporting::Scheduled,
         );
         self.feed_connections(&due, now, result).map(Run::Ran)
     }
@@ -461,7 +463,7 @@ impl RefreshCoordinator {
                 connection.map(|_| due.as_slice()),
                 &|| self.clock.refresh_timestamp(),
                 ticket.is_none().then_some(&self.activity),
-                true,
+                RefreshReporting::DesktopManual,
             );
             if ticket.is_none() {
                 self.feed_connections(&due, started_at, result)
