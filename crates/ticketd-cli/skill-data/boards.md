@@ -11,6 +11,9 @@ ticketd Chat the mark is added without it.
 ## Read
 
 - `ticketd board list` gives board IDs, names and note counts.
+- `ticketd board search "words"` finds boards by name and notes by their text on
+  every board; `--tag TAG` filters, or searches by tag alone. Each note shows
+  the matching line, not its whole text.
 - `ticketd board read BOARD_ID` gives a page of notes, oldest first: `id`, `x`,
   `y`, `width`, `color`, `tags`, `group`, `connects` (note IDs it points to),
   `author` (absent for the person) and `body`, plus the board's `groups`. Empty
@@ -31,6 +34,7 @@ ticketd board change NOTE_ID --body-file new.md --was-file old.md --agent AGENT
 ticketd board tag TAG NOTE_ID... [--remove]
 ticketd board group NOTE_ID... --title "Theme"
 ticketd board connect FROM_ID TO_ID [--remove]
+ticketd board move NOTE_ID... --to BOARD_ID
 ticketd board trash NOTE_ID...
 ticketd board restore NOTE_ID...
 ```

@@ -116,6 +116,7 @@ mod note_tags;
 mod whiteboard_arrangement;
 mod whiteboard_batch;
 mod whiteboard_chat;
+mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
 pub use documents::{
@@ -127,6 +128,9 @@ pub use note_tags::{NoteTagChoice, TaggedNote};
 pub use whiteboard_arrangement::Group;
 pub use whiteboard_batch::{BoardOperation, BoardOperationResult, WrittenNote};
 pub use whiteboard_chat::{ChatSharedNotes, SharedNote};
+pub use whiteboard_find::{
+    BoardMatch, Connector, MoveTarget, NoteMatch, NoteMove, NotePlace, WhiteboardMatches,
+};
 pub use whiteboard_trash::Trashed;
 pub use whiteboards::{
     Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteSource, Place, PreviewNote,

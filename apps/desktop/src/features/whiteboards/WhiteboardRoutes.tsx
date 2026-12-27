@@ -68,6 +68,7 @@ export function WhiteboardRoutes({
         <TrashedBoard
           key={gone.board.id}
           board={gone.board}
+          active={props.active}
           onBack={() => onBoard(TRASH)}
           onRestore={(view) => {
             setRestored({ board: gone.board.id, view });

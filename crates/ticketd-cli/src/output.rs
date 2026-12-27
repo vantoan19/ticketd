@@ -29,6 +29,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Board(value) => serde_json::to_string(&value)?,
         WriteResult::Group(value) => serde_json::to_string(&value)?,
         WriteResult::BoardBatch(value) => serde_json::to_string(&value)?,
+        WriteResult::NotesMoved(value) => serde_json::to_string(&value)?,
         WriteResult::BoardRenamed | WriteResult::GroupRenamed => serde_json::to_string(&())?,
         WriteResult::Ticket(value) => serde_json::to_string(&value)?,
         WriteResult::Tickets(value) => serde_json::to_string(&value)?,
@@ -51,6 +52,7 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         | WriteResult::NotesTrashed(value)
         | WriteResult::BoardTrashed(value)
         | WriteResult::NotesConnected(value)
+        | WriteResult::NoteMoveSet(value)
         | WriteResult::NoteLinked(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::ProjectWorkflowGuideChosen(value) => serde_json::to_string(&value)?,

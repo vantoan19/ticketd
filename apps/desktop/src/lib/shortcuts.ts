@@ -144,6 +144,12 @@ export const SHORTCUTS = [
     label: "Fit the board to the window",
   },
   {
+    id: "whiteboard-find",
+    keys: [["Mod", "F"]],
+    scope: "Whiteboards",
+    label: "Search boards and notes, or find a note on a board",
+  },
+  {
     id: "whiteboard-duplicate",
     keys: [["Mod", "D"]],
     scope: "Whiteboards",

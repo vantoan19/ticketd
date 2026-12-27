@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::whiteboard_trash::writable;
 use crate::whiteboards::{attribute, read_note};
-use crate::{Error, NewNote, Note, NoteChange, Place, Workspace};
+use crate::{Error, MoveTarget, NewNote, Note, NoteChange, Place, Workspace};
 
 /// One change. Where an operation takes a board, note or group ID, `$name`
 /// stands for what an earlier operation of the same batch made.
@@ -87,6 +87,11 @@ pub enum BoardOperation {
     Disconnect {
         from: String,
         to: String,
+    },
+    /// To another board; each takes free space there.
+    Move {
+        notes: Vec<String>,
+        board: String,
     },
     Trash {
         notes: Vec<String>,
@@ -378,6 +383,19 @@ impl Workspace {
             BoardOperation::Disconnect { from, to } => {
                 let ids = [names.get(&from)?, names.get(&to)?];
                 self.connect_notes(&ids[0], &ids[1], false)?;
+                self.written(&ids)?
+            }
+            BoardOperation::Move { notes, board } => {
+                let ids = names.all(&notes)?;
+                let board = names.get(&board)?;
+                for id in &ids {
+                    if read_note(&self.connection, id)?.board_id == board {
+                        return Err(Error::InvalidBatch(format!(
+                            "note {id} is already on that board; use change to place it"
+                        )));
+                    }
+                }
+                self.move_notes(&ids, MoveTarget::Board { id: board })?;
                 self.written(&ids)?
             }
             BoardOperation::Trash { notes } => self.trash(&names.all(&notes)?, true)?,

@@ -37,10 +37,15 @@ moved, resized and recolored often, on more than one desktop.
   different things keep all of them. Two group choices for one note settle to
   the greater value, as position does. Two names for one group are both kept and
   every desktop reads the greater.
-- Trash, Undo and a move remove nothing. A connector is read only when both notes
-  are on the board and neither is taken back, and a group only while it has such
-  a note. So Undo and Restore bring both back, and no write has to clean up after
-  another.
+- Trash and Undo of an added note remove nothing. A connector is read only when
+  both notes are on the board and neither is taken back, and a group only while
+  it has such a note. So Undo and Restore bring both back, and no write has to
+  clean up after another.
+- Moving notes to another board is one write. It takes them out of their group
+  and removes their connectors to notes left behind, so neither reappears when a
+  note moves back on another day. The move records what it removed, and its Undo
+  puts it back. A board the move made is marked `withdrawn` by Undo rather than
+  deleted; it shows again if a note arrives on it from another desktop.
 - The fields need no new file format. No released ticketd reads board or note
   files, so there is no older version to protect them from.
 

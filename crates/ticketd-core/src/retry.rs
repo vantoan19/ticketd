@@ -224,6 +224,17 @@ write_requests! {
         workspace.connect_notes(&from, &to, connected)?;
         WriteResult::NotesConnected(connected)
     },
+    MoveNotes {
+        ids: Vec<String>,
+        target: crate::MoveTarget,
+    } => WriteResult::NotesMoved(workspace.move_notes(&ids, target)?),
+    SetNoteMove {
+        moved: crate::NoteMove,
+        undone: bool,
+    } => {
+        workspace.set_note_move(&moved, undone)?;
+        WriteResult::NoteMoveSet(undone)
+    },
     CreateDocument {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -920,6 +931,8 @@ pub enum WriteResult {
     BoardBatch(Vec<crate::BoardOperationResult>),
     GroupRenamed,
     NotesConnected(bool),
+    NotesMoved(crate::NoteMove),
+    NoteMoveSet(bool),
     WorkflowGuideChosen(Option<String>),
     ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,
@@ -1080,7 +1093,10 @@ impl Workspace {
             return Err(Error::InstructionsRequireDesktop);
         }
         // Undo takes a note back without Trash, so no one could restore it.
-        if matches!(request, WriteRequest::SetNoteWithdrawn { .. }) {
+        if matches!(
+            request,
+            WriteRequest::SetNoteWithdrawn { .. } | WriteRequest::SetNoteMove { .. }
+        ) {
             return Err(Error::UndoRequiresDesktop);
         }
         self.write_with_access(request_id, request, false)

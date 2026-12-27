@@ -146,6 +146,28 @@ fn trash_restore_and_the_rules_of_a_board_hold() {
     );
 }
 
+#[test]
+fn a_batch_moves_notes_to_a_board_it_makes() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    let note = workspace.create_note("Going").unwrap();
+    let batch = serde_json::json!([
+        {"operation": "create_board", "name": "b", "title": "Later"},
+        {"operation": "move", "notes": [note.id], "board": "$b"},
+    ]);
+    let WriteResult::BoardBatch(results) = workspace
+        .write_from_cli(None, request(batch, Some("codex")))
+        .unwrap()
+    else {
+        panic!("not a board batch")
+    };
+    let board = results[0].board.clone().unwrap();
+    let moved = workspace.note(&note.id).unwrap();
+    assert_eq!(moved.board_id, board);
+    // Moving a note is not writing it.
+    assert_eq!(moved.author, None);
+}
+
 /// Whiteboards is an instructions topic of the Workspace and of a Project, and
 /// its file says a format an earlier ticketd leaves alone.
 #[test]

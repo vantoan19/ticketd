@@ -367,6 +367,7 @@ guide available to choose again.
 | `name`       | Text                                                                                                           |
 | `created_at` | Time                                                                                                           |
 | `trashed`    | `true` or `false`                                                                                              |
+| `withdrawn`  | `true` once Undo has taken back a board that a move made                                                       |
 | `groups`     | A set of `<group GUID> <name>`, one or more for each group; readers take the greatest name. Omitted when empty |
 | `trashed_at` | Time, while in Trash                                                                                           |
 
