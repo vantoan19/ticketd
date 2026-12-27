@@ -92,6 +92,10 @@ pub(crate) const STORAGE: Storage = Storage {
                 CREATE TABLE IF NOT EXISTS source_refresh_observations (
                     ticket_id TEXT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
                     last_attempt_seq INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS source_connection_refresh_observations (
+                    connection_id TEXT PRIMARY KEY,
+                    last_attempt_seq INTEGER NOT NULL
                 );",
             )?;
             Ok(())
@@ -105,6 +109,11 @@ pub(crate) const STORAGE: Storage = Storage {
             Table::omitted(
                 "source_refresh_observations",
                 "device-local sequence of the newest source refresh attempt recorded per ticket",
+                Unchanged,
+            ),
+            Table::omitted(
+                "source_connection_refresh_observations",
+                "device-local sequence of the newest source refresh attempt recorded per connection",
                 Unchanged,
             ),
         ],
@@ -2027,7 +2036,7 @@ impl Workspace {
                             .find(|run| &run.provider == provider)
                         {
                             run.failure = Some(failure.clone());
-                            freshness::record_run(transaction, run, &HashSet::new(), now)?;
+                            freshness::record_run(transaction, run, &HashSet::new(), attempt)?;
                         }
                         return Ok((
                             RefreshReport {
@@ -2248,24 +2257,8 @@ impl Workspace {
                     {
                         continue;
                     }
-                    let stored_seq = stored_attempt_seq(transaction, &id)?;
-                    if stored_seq.is_some_and(|recorded| recorded > attempt.seq) {
+                    if !attempt_permitted(transaction, &id, attempt)? {
                         continue;
-                    }
-                    if attempt.explicit_clock || stored_seq.is_none() {
-                        let last_attempt: Option<String> = transaction
-                            .prepare_cached(
-                                "SELECT last_attempt_at FROM source_sync WHERE ticket_id = ?1",
-                            )?
-                            .query_row([&id], |row| row.get(0))
-                            .optional()?
-                            .flatten();
-                        if last_attempt
-                            .as_deref()
-                            .is_some_and(|recorded| older_observation(now, recorded))
-                        {
-                            continue;
-                        }
                     }
                     transaction.execute(
                         "UPDATE source_sync SET discovery_matches = ?2 WHERE ticket_id = ?1",
@@ -2384,7 +2377,7 @@ impl Workspace {
                 }
                 let none = HashSet::new();
                 let read = read_before.get(run.provider.as_str()).unwrap_or(&none);
-                freshness::record_run(transaction, run, read, now)?;
+                freshness::record_run(transaction, run, read, attempt)?;
             }
             if let (Some(id), Some(hold)) = (source_id, gathered.retry_limit.as_ref())
                 && replaced.is_empty()
@@ -2406,10 +2399,10 @@ impl Workspace {
 }
 
 #[derive(Clone, Copy)]
-struct RefreshAttempt<'a> {
-    seq: i64,
-    started_at: &'a str,
-    explicit_clock: bool,
+pub(super) struct RefreshAttempt<'a> {
+    pub(super) seq: i64,
+    pub(super) started_at: &'a str,
+    pub(super) explicit_clock: bool,
 }
 
 fn reserve_refresh_attempt(
@@ -2479,7 +2472,7 @@ fn record_attempt_seq(connection: &Connection, ticket_id: &str, seq: i64) -> Res
     Ok(())
 }
 
-fn older_observation(incoming: &str, saved: &str) -> bool {
+pub(super) fn older_observation(incoming: &str, saved: &str) -> bool {
     match (
         chrono::DateTime::parse_from_rfc3339(incoming),
         chrono::DateTime::parse_from_rfc3339(saved),

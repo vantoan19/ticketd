@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
+import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import type { ComponentProps } from "react";
@@ -373,4 +374,13 @@ test("Loading sources waits 300 ms before appearing", () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("sourceSettingsPageId keeps connection ids starting with source- distinct from unsaved provider pages", () => {
+  expect(sourceSettingsPageId("github")).toBe("source-github");
+  expect(sourceSettingsPageId("source-99")).toBe("source-source-99");
+  expect(sourceSettingsPageId("source-github")).toBe("source-source-github");
+  expect(sourceSettingsPageId("source-provider:desk-2")).toBe(
+    "source-provider:desk-2",
+  );
 });

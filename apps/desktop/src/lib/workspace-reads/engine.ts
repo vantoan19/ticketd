@@ -56,9 +56,11 @@ export type Reads = {
   /** Keeps a failure visible while an initially unanswered read is retried. */
   failure(queryKey: QueryKey): unknown;
   /** Runs `call` only after any active token sample settles (and wasn't superseded). */
-  gate<T>(call: () => Promise<T>): Promise<T>;
+  gate<T>(call: () => Promise<T>, abort?: AbortSignal): Promise<T>;
   /** The Workspace changed behind our back: make every visible read stale. */
   changed(): void;
+  /** A delayed baseline token arrived: reconcile active reads without retrying failed ones. */
+  reconcile(): void;
   /** A stable Workspace token can still advance a visible download. */
   unchanged(): void;
   /** The desktop's own write succeeded; see `useWrote`. */
@@ -258,20 +260,32 @@ export function createReads(
     !query.observers.some(
       ({ options }) => options.meta?.visible && !options.meta.defer,
     );
-  const makeStale = async (deferInteractions = false) => {
-    epoch += 1;
+  const invalidate = async (
+    deferInteractions: boolean,
+    eligible?: (query: Query) => boolean,
+  ) => {
     if (deferInteractions)
       void client.invalidateQueries({
-        predicate: deferred,
+        predicate: (query) => (!eligible || eligible(query)) && deferred(query),
         refetchType: "none",
       });
+    const activePredicate =
+      deferInteractions || eligible
+        ? (query: Query) =>
+            (!eligible || eligible(query)) &&
+            (!deferInteractions || !deferred(query))
+        : undefined;
     await client.invalidateQueries(
       {
         refetchType: "active",
-        ...(deferInteractions && { predicate: (query) => !deferred(query) }),
+        ...(activePredicate && { predicate: activePredicate }),
       },
       { cancelRefetch: false },
     );
+  };
+  const makeStale = async (deferInteractions = false) => {
+    epoch += 1;
+    await invalidate(deferInteractions);
   };
 
   // Whether a view shows the entry now: mounted, visible and not skipped. The
@@ -299,17 +313,7 @@ export function createReads(
     // A missing baseline is not evidence that a failed read should retry.
     const eligible = (query: Query) =>
       query.state.status !== "error" || retrying.has(query.queryHash);
-    void client.invalidateQueries({
-      predicate: (query) => eligible(query) && deferred(query),
-      refetchType: "none",
-    });
-    void client.invalidateQueries(
-      {
-        predicate: (query) => eligible(query) && !deferred(query),
-        refetchType: "active",
-      },
-      { cancelRefetch: false },
-    );
+    void invalidate(true, eligible).catch(() => {});
     moved();
   };
 
@@ -317,14 +321,20 @@ export function createReads(
     client,
     batch: createBatchReads(),
     failure: (queryKey) => failures.get(hashKey(queryKey))?.error,
-    gate<T>(call: () => Promise<T>): Promise<T> {
+    gate<T>(call: () => Promise<T>, abort?: AbortSignal): Promise<T> {
+      const invoke = () => {
+        if (abort?.aborted) {
+          throw new CancelledError({ revert: true, silent: true });
+        }
+        return call();
+      };
       const wait = signal[sampling]?.wait();
-      if (!wait) return call();
+      if (!wait) return Promise.resolve().then(invoke);
       const generation = superseded;
       return wait.then(() => {
         if (generation !== superseded)
           throw new CancelledError({ revert: true, silent: true });
-        return call();
+        return invoke();
       });
     },
     prime(returned) {
@@ -340,11 +350,11 @@ export function createReads(
       );
     },
     changed() {
-      if (signal[sampling]?.incomplete) return reconcile();
       supersede();
       void makeStale(true).catch(() => {});
       moved();
     },
+    reconcile,
     unchanged() {
       void client.refetchQueries(
         {

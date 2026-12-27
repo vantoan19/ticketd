@@ -94,6 +94,23 @@ function connectionSummary(graph: Graph): string {
   return `${count(graph.edges.length)} among these items`;
 }
 
+function hydrateWorkspaceOrPlanGraph(
+  planId: string | null,
+  target: PlanIslandGraph,
+  request: WorkspaceGraphRequest,
+  limit: number,
+): Promise<PlanIslandGraph> {
+  return planId
+    ? planWorkspaceGraph(planId, {
+        ...request,
+        cursor: target.windowCursor ?? null,
+        adjacency_limit: limit,
+        visible_ids: target.nodes.map((node) => node.id),
+        hydrate_only: true,
+      })
+    : hydrateWorkspaceGraph(target, request, limit);
+}
+
 export function WorkspaceGraph({
   planId = null,
   projects = [],
@@ -225,15 +242,12 @@ export function WorkspaceGraph({
       if (!previous) return;
       const version = graphVersion.current;
       try {
-        const value = await (planId
-          ? planWorkspaceGraph(planId, {
-              ...request,
-              cursor: previous.windowCursor ?? null,
-              adjacency_limit: adjacencyLimit,
-              visible_ids: previous.nodes.map((node) => node.id),
-              hydrate_only: true,
-            })
-          : hydrateWorkspaceGraph(previous, request, adjacencyLimit));
+        const value = await hydrateWorkspaceOrPlanGraph(
+          planId,
+          previous,
+          request,
+          adjacencyLimit,
+        );
         if (!current || currentRequest.current !== request) return;
         if (graphVersion.current !== version) {
           // Pages were loaded meanwhile; refresh those instead of replacing them.
@@ -541,15 +555,12 @@ export function WorkspaceGraph({
     const limit = Math.min(adjacencyLimit * 2, 12);
     setLoadingPage(true);
     try {
-      const page = await (planId
-        ? planWorkspaceGraph(planId, {
-            ...request,
-            cursor: start.windowCursor ?? null,
-            adjacency_limit: limit,
-            visible_ids: start.nodes.map((node) => node.id),
-            hydrate_only: true,
-          })
-        : hydrateWorkspaceGraph(start, request, limit));
+      const page = await hydrateWorkspaceOrPlanGraph(
+        planId,
+        start,
+        request,
+        limit,
+      );
       if (currentRequest.current !== request) return;
       setError(null);
       setGraph({

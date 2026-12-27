@@ -43,7 +43,7 @@ import {
   freshFilesPlace,
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
-import { sourceConnectionPageId } from "@/features/settings/sources/source-rows";
+import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
   navSectionOf,
@@ -1095,11 +1095,7 @@ function AppContent() {
     openView("settings");
     setSettingsSection(
       connection
-        ? resolveSettingsPage(
-            connection.startsWith("source-")
-              ? connection
-              : sourceConnectionPageId(connection),
-          )
+        ? resolveSettingsPage(sourceSettingsPageId(connection))
         : "ticket-sources",
     );
   });

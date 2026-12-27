@@ -137,29 +137,26 @@ fn parse_marker<'a>(marker: Option<&'a str>, content_hash: &str) -> Marker<'a> {
     Marker::Matched(lines.next().filter(|version| !version.is_empty()))
 }
 
-fn should_refresh_marker(directory: &Path, skill: &str, version: &str) -> bool {
-    let content_hash = hash(skill.as_bytes());
-    let marker = std::fs::read_to_string(directory.join(MARKER_FILE)).ok();
-    !matches!(
-        parse_marker(marker.as_deref(), &content_hash),
-        Marker::Matched(Some(written_by)) if written_by == version || is_newer(written_by, version)
-    )
-}
-
 /// Reads the state of the skill copy in `directory`.
 pub fn skill_state(directory: &Path) -> std::io::Result<SkillState> {
     skill_state_for(directory, DISCOVERY_SKILL, VERSION)
 }
 
-fn skill_state_for(directory: &Path, skill: &str, version: &str) -> std::io::Result<SkillState> {
+fn inspect_skill(
+    directory: &Path,
+    skill: &str,
+    version: &str,
+) -> std::io::Result<(SkillState, bool)> {
     let path = directory.join(SKILL_FILE);
     let metadata = match std::fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(SkillState::NotInstalled),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok((SkillState::NotInstalled, false));
+        }
         Err(error) => return Err(error),
     };
     if !metadata.is_file() {
-        return Ok(SkillState::NotAFile);
+        return Ok((SkillState::NotAFile, false));
     }
     let content = std::fs::read(&path)?;
     let content_hash = hash(&content);
@@ -168,13 +165,27 @@ fn skill_state_for(directory: &Path, skill: &str, version: &str) -> std::io::Res
     // copy happens to have identical text still reports Newer and leaves the
     // newer version's marker intact. A marker that is missing, unreadable, or
     // not text proves nothing about who wrote a different copy.
-    match parse_marker(marker.as_deref(), &content_hash) {
-        Marker::Matched(Some(written_by)) if is_newer(written_by, version) => Ok(SkillState::Newer),
-        _ if content == skill.as_bytes() => Ok(SkillState::Installed),
-        Marker::MissingOrUnreadable => Ok(SkillState::Other),
-        Marker::HashMismatch => Ok(SkillState::Edited),
-        Marker::Matched(_) => Ok(SkillState::UpdateAvailable),
+    let parsed = parse_marker(marker.as_deref(), &content_hash);
+    match parsed {
+        Marker::Matched(Some(written_by)) if is_newer(written_by, version) => {
+            Ok((SkillState::Newer, false))
+        }
+        _ if content == skill.as_bytes() => {
+            let needs_marker_refresh = !matches!(
+                parsed,
+                Marker::Matched(Some(written_by))
+                    if written_by == version || is_newer(written_by, version)
+            );
+            Ok((SkillState::Installed, needs_marker_refresh))
+        }
+        Marker::MissingOrUnreadable => Ok((SkillState::Other, false)),
+        Marker::HashMismatch => Ok((SkillState::Edited, false)),
+        Marker::Matched(_) => Ok((SkillState::UpdateAvailable, false)),
     }
+}
+
+fn skill_state_for(directory: &Path, skill: &str, version: &str) -> std::io::Result<SkillState> {
+    inspect_skill(directory, skill, version).map(|(state, _)| state)
 }
 
 struct SemVer<'a> {
@@ -366,11 +377,11 @@ fn install_skill_inner(
 ) -> Result<InstallOutcome, InstallError> {
     std::fs::create_dir_all(directory)?;
     let _lock = lock_directory(directory)?;
-    let state = skill_state_for(directory, skill, version)?;
+    let (state, needs_marker_refresh) = inspect_skill(directory, skill, version)?;
     let path = directory.join(SKILL_FILE);
     let backup = match state {
         SkillState::Installed => {
-            if should_refresh_marker(directory, skill, version) {
+            if needs_marker_refresh {
                 write_marker(directory, skill, version);
             }
             return Ok(InstallOutcome::Unchanged);

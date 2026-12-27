@@ -36,7 +36,11 @@ export function WorkspaceReads({
   const [ready, setReady] = useState(!source[sampling]);
   useEffect(() => {
     let attached = true;
-    const stop = source.subscribe(reads.changed, reads.unchanged);
+    const stop = source.subscribe(
+      reads.changed,
+      reads.unchanged,
+      reads.reconcile,
+    );
     const gate = source[sampling];
     if (gate) {
       void (gate.wait() ?? Promise.resolve()).then(() => {

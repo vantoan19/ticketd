@@ -130,7 +130,9 @@ function AttachmentTabStage({
   tab: Extract<OwnerTab, { kind: "attachment" }>;
   active: boolean;
 }) {
-  const current = usePreview(tab.target, undefined, active, false);
+  const current = usePreview(tab.target, undefined, active, {
+    currentRequired: false,
+  });
   const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
   const stage = useRef<HTMLDivElement>(null);

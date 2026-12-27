@@ -53,8 +53,9 @@ export function usePreview(
   target: PreviewTarget,
   warm?: Map<string, PreviewInfo>,
   active = true,
-  currentRequired = true,
+  options?: { currentRequired?: boolean },
 ) {
+  const currentRequired = options?.currentRequired ?? true;
   const scope = useWorkspaceScope();
   const visible = useVisible() && active;
   const id = "id" in target ? target.id : undefined;

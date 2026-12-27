@@ -127,6 +127,26 @@ export function sourceProviderPageId(provider: string): SettingsPageId {
 }
 
 /**
+ * The `SourceActivity.openSettings` target for an unsaved provider: `"github"`
+ * for GitHub and `source-provider:<provider>` for all other providers.
+ */
+export function unsavedSourceSettingsTarget(provider: string): string {
+  return provider === "github" ? "github" : sourceProviderPageId(provider);
+}
+
+/**
+ * Resolves a `SourceActivity.openSettings` target into its Settings page id.
+ * Unsaved non-GitHub providers use the `source-provider:` prefix (which can
+ * never collide with a connection id); everything else is a saved connection id
+ * (including ids that happen to start with `source-`).
+ */
+export function sourceSettingsPageId(target: string): SettingsPageId {
+  return target.startsWith("source-provider:")
+    ? (target as SettingsPageId)
+    : sourceConnectionPageId(target);
+}
+
+/**
  * The Settings page id for a catalog entry. Saved connections use their
  * connection id; unsaved non-GitHub providers use a `provider:` prefix so a
  * provider ID can never collide with another provider's saved connection id.

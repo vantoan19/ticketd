@@ -30,7 +30,6 @@ function samplingWindows(boundMs = 100) {
     return current;
   }
   return {
-    incomplete: false,
     open,
     wait: () =>
       outstanding.size
@@ -43,14 +42,22 @@ function samplingWindows(boundMs = 100) {
  * How the reads module learns that the Workspace changed. `subscribe` calls
  * `onChange` each time the core's change token moved since the last time it was
  * seen. `onUnchanged` runs on ordinary polls with an unchanged token for
- * visible reads that track intermediate state. `catchUp` reads the token now
- * and counts it as seen, so the next poll does not repeat a local write’s refresh.
+ * visible reads that track intermediate state. `onReconcile` runs when a first
+ * baseline token arrives only after startup reads were already allowed through.
+ * `catchUp` reads the token now and counts it as seen, so the next poll does
+ * not repeat a local write’s refresh.
  */
 export type ChangeSignal = {
   [sampling]?: ReturnType<typeof samplingWindows>;
-  subscribe(onChange: () => void, onUnchanged?: () => void): () => void;
+  subscribe(
+    onChange: () => void,
+    onUnchanged?: () => void,
+    onReconcile?: () => void,
+  ): () => void;
   catchUp(): Promise<void>;
 };
+
+type PollOutcome = "changed" | "unchanged" | "reconcile" | "initial";
 
 const POLL_MS = 2000;
 const BASELINE_BOUND_MS = 100;
@@ -66,7 +73,13 @@ export function pollWorkspaceChanges(
   everyMs = POLL_MS,
   baselineBoundMs = BASELINE_BOUND_MS,
 ): ChangeSignal {
-  const listeners = new Map<() => void, (() => void) | undefined>();
+  const listeners = new Map<
+    () => void,
+    {
+      onUnchanged: (() => void) | undefined;
+      onReconcile: (() => void) | undefined;
+    }
+  >();
   let last: number | null = null;
   let timer: number | undefined;
   // Answers can arrive out of order; only a newer read may replace `last`.
@@ -76,36 +89,36 @@ export function pollWorkspaceChanges(
   let first = windows.open();
 
   /** Reads the token and compares it with the last one applied, if any. */
-  const read = async (): Promise<boolean | undefined | "missing"> => {
+  const read = async (): Promise<PollOutcome> => {
     const order = ++sent;
     const token = await changesClient.token();
-    if (order < applied) return undefined;
+    if (order < applied) return "initial";
     applied = order;
     // A baseline established after reads were already allowed through cannot
     // prove those reads include it, so callers reconcile without treating it
     // as a real token move.
-    const moved =
+    const outcome: PollOutcome =
       last === null
         ? first.bypassed()
-          ? "missing"
-          : undefined
-        : token !== last;
+          ? "reconcile"
+          : "initial"
+        : token !== last
+          ? "changed"
+          : "unchanged";
     first.done();
     last = token;
-    return moved;
+    return outcome;
   };
 
   const poll = () => {
     const baseline = first;
     void read()
-      .then((moved) => {
-        if (moved === undefined) return;
-        windows.incomplete = moved === "missing";
-        try {
-          for (const [onChange, onUnchanged] of [...listeners])
-            (moved ? onChange : onUnchanged)?.();
-        } finally {
-          windows.incomplete = false;
+      .then((outcome) => {
+        if (outcome === "initial") return;
+        for (const [onChange, { onUnchanged, onReconcile }] of [...listeners]) {
+          if (outcome === "reconcile") (onReconcile ?? onChange)();
+          else if (outcome === "changed") onChange();
+          else onUnchanged?.();
         }
       })
       .catch(() => {
@@ -115,8 +128,8 @@ export function pollWorkspaceChanges(
 
   return {
     [sampling]: windows,
-    subscribe(onChange, onUnchanged) {
-      listeners.set(onChange, onUnchanged);
+    subscribe(onChange, onUnchanged, onReconcile) {
+      listeners.set(onChange, { onUnchanged, onReconcile });
       if (listeners.size === 1) {
         poll();
         timer = window.setInterval(poll, everyMs);

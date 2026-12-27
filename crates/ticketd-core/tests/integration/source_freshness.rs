@@ -1782,3 +1782,68 @@ fn late_conversation_failure_does_not_overwrite_newer_refresh() {
     assert_eq!(ticket.title, "Issue 1 refreshed by B");
     assert!(ticket.source.unwrap().conversation_error.is_none());
 }
+
+#[test]
+fn older_whole_source_success_in_same_millisecond_does_not_clear_newer_source_warning() {
+    use std::{sync::mpsc, time::Duration};
+    let mut f = Fixture::new();
+    f.publish(issue(1, T0));
+    f.refresh_at(T0);
+    let path = f.dir.path().join("workspace.sqlite3");
+
+    // Older run A starts at exact timestamp T1 and pauses before committing its success.
+    let fake_a = FakeSource::default();
+    let (a_entered_tx, a_entered_rx) = mpsc::channel();
+    let (a_release_tx, a_release_rx) = mpsc::channel();
+    {
+        let mut remote = fake_a.0.lock().unwrap();
+        remote.matching = vec![1];
+        remote.issues.insert(1, issue(1, T1));
+        remote.after_discovery = Some(wait_for_release(a_entered_tx, a_release_rx));
+    }
+
+    let path_a = path.clone();
+    let thread_a = thread::spawn(move || {
+        let engine_a = engine_for(&fake_a);
+        let mut ws_a = Workspace::open(path_a).unwrap();
+        ws_a.refresh_sources(
+            &engine_a,
+            &RefreshOptions {
+                ticket: None,
+                now: Some(T1.into()),
+            },
+        )
+        .unwrap()
+    });
+    a_entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Newer run B starts in the exact same millisecond T1 and records a whole-source outage.
+    let fake_b = FakeSource::default();
+    fake_b.0.lock().unwrap().outage = Some(Failure::Unavailable);
+    let engine_b = engine_for(&fake_b);
+    let mut ws_b = Workspace::open(&path).unwrap();
+    let report_b = ws_b
+        .refresh_sources(
+            &engine_b,
+            &RefreshOptions {
+                ticket: None,
+                now: Some(T1.into()),
+            },
+        )
+        .unwrap();
+    assert!(!report_b.failures.is_empty());
+    let before = ws_b.source_statuses().unwrap().remove(0);
+    assert_eq!(before.health, SourceHealth::Unavailable);
+    assert_eq!(before.error.as_ref().unwrap().code, "unavailable");
+    drop(ws_b);
+
+    // Older run A now commits late; it must not clear the connection-level warning.
+    a_release_tx.send(()).unwrap();
+    thread_a.join().unwrap();
+
+    let reopened = Workspace::open(&path).unwrap();
+    let after = reopened.source_statuses().unwrap().remove(0);
+    assert_eq!(after.health, SourceHealth::Unavailable);
+    assert_eq!(after.error.as_ref().unwrap().code, "unavailable");
+    assert_eq!(after.last_attempt_at.as_deref(), Some(T1));
+}

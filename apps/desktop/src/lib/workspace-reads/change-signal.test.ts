@@ -84,22 +84,20 @@ describe("pollWorkspaceChanges", () => {
     first.resolve(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(released).toBe(true);
-    expect(signal[sampling]?.incomplete).toBe(false);
     expect(signal[sampling]?.wait()).toBeUndefined();
 
     await vi.advanceTimersByTimeAsync(2000);
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("bounds a slow first check to 100ms and marks the delayed baseline incomplete", async () => {
+  it("bounds a slow first check to 100ms and calls onReconcile when the delayed baseline arrives", async () => {
     const first = deferred<number>();
     token.mockReturnValueOnce(first.promise).mockResolvedValue(1);
     const signal = pollWorkspaceChanges();
-    const seenIncomplete: boolean[] = [];
-    const onChange = vi.fn(() => {
-      seenIncomplete.push(Boolean(signal[sampling]?.incomplete));
-    });
-    signal.subscribe(onChange);
+    const events: string[] = [];
+    const onChange = vi.fn(() => events.push("changed"));
+    const onReconcile = vi.fn(() => events.push("reconcile"));
+    signal.subscribe(onChange, undefined, onReconcile);
 
     let released = false;
     void signal[sampling]?.wait()?.then(() => {
@@ -113,17 +111,17 @@ describe("pollWorkspaceChanges", () => {
 
     first.resolve(1);
     await vi.advanceTimersByTimeAsync(0);
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(seenIncomplete).toEqual([true]);
-    expect(signal[sampling]?.incomplete).toBe(false);
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(events).toEqual(["reconcile"]);
 
-    // Subsequent identical poll is quiet; a real move is not marked incomplete.
+    // Subsequent identical poll is quiet; a real move calls onChange.
     await vi.advanceTimersByTimeAsync(2000);
-    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
     token.mockResolvedValue(2);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(seenIncomplete).toEqual([true, false]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(["reconcile", "changed"]);
   });
 
   it("releases immediately when the first check fails and reconciles on the next success", async () => {
@@ -133,11 +131,10 @@ describe("pollWorkspaceChanges", () => {
       .mockResolvedValueOnce(1)
       .mockResolvedValueOnce(2);
     const signal = pollWorkspaceChanges();
-    const seenIncomplete: boolean[] = [];
-    const onChange = vi.fn(() => {
-      seenIncomplete.push(Boolean(signal[sampling]?.incomplete));
-    });
-    signal.subscribe(onChange);
+    const events: string[] = [];
+    const onChange = vi.fn(() => events.push("changed"));
+    const onReconcile = vi.fn(() => events.push("reconcile"));
+    signal.subscribe(onChange, undefined, onReconcile);
 
     let released = false;
     void signal[sampling]?.wait()?.then(() => {
@@ -146,18 +143,20 @@ describe("pollWorkspaceChanges", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(released).toBe(true);
     expect(onChange).not.toHaveBeenCalled();
+    expect(onReconcile).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(events).toEqual(["reconcile"]);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(2000);
     expect(onChange).toHaveBeenCalledTimes(1);
-    expect(seenIncomplete).toEqual([true]);
-    expect(signal[sampling]?.incomplete).toBe(false);
-
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(onChange).toHaveBeenCalledTimes(1);
-
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(onChange).toHaveBeenCalledTimes(2);
-    expect(seenIncomplete).toEqual([true, false]);
+    expect(events).toEqual(["reconcile", "changed"]);
   });
 
   it("drops stale baseline answers and rejections across unsubscribe and resubscribe", async () => {

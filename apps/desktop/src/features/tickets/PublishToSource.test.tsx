@@ -1322,7 +1322,7 @@ test("LocalPublication routes Connect links explicitly to provider page ids", as
     {
       provider: "github",
       provider_name: "GitHub",
-      expectedPage: "source-github",
+      expectedPage: "github",
       entry: { ...githubEntry, saved: null, integration_revision: "rev-1" },
       projectId: "proj-1",
     },
