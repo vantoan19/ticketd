@@ -1352,7 +1352,33 @@ impl Workspace {
             }
         }
         engine.check_refresh_canceled()?;
-        let report = self.in_write_scope(|workspace| {
+        // Each batch belongs to a single provider. Drop the whole batch if its
+        // approval changed, including failures, coverage and retry deadlines.
+        // Acquire the approval gate after all connector work and before SQLite.
+        let approvals = engine.lock_extension_approvals_for(
+            gathered
+                .iter()
+                .flat_map(|(_, batch)| batch.configurations.keys().map(String::as_str)),
+        );
+        gathered.retain(|(_, batch)| {
+            batch.configurations.keys().all(|provider| {
+                let checked = match &approvals {
+                    Ok(guard) => guard.check(provider).map_err(|error| error.code()),
+                    Err(error) if engine.requires_extension_approval(provider) => Err(error.code()),
+                    Err(_) => Ok(()),
+                };
+                if let Err(error_kind) = checked {
+                    tracing::debug!(
+                        provider,
+                        error_kind,
+                        "discarded source refresh results without a current extension approval"
+                    );
+                }
+                checked.is_ok()
+            })
+        });
+        engine.check_refresh_canceled()?;
+        self.in_write_scope(|workspace| {
             let mut report = RefreshReport {
                 imported: Vec::new(),
                 updated: Vec::new(),
@@ -1361,6 +1387,7 @@ impl Workspace {
                 refreshed_at: started.clone(),
             };
             let mut recorded = HashSet::new();
+            let mut connections = Vec::new();
             for (source, batch) in gathered {
                 engine.check_refresh_canceled()?;
                 let (batch, batch_recorded) = workspace.apply_refresh(
@@ -1376,16 +1403,18 @@ impl Workspace {
                 report.unchanged = report.unchanged.saturating_add(batch.unchanged);
                 report.failures.extend(batch.failures);
                 recorded.extend(batch_recorded);
+                if let Some(source) = source {
+                    connections.push(source.saved.id.clone());
+                }
             }
             for ticket_id in recorded {
                 record_attempt_seq(&workspace.connection, &ticket_id, attempt.seq)?;
             }
             engine.check_refresh_canceled()?;
-            Ok(report)
-        })?;
-        Ok(RefreshRun {
-            report,
-            connections: jobs.iter().map(|source| source.saved.id.clone()).collect(),
+            Ok(RefreshRun {
+                report,
+                connections,
+            })
         })
     }
 }

@@ -213,6 +213,32 @@ async function dispatch({ id, method, params }, signal) {
     });
     process.exit(42);
   }
+
+  if (process.argv[2] === "refresh-approval") {
+    const refreshing = existsSync(process.argv[3]);
+    const label = process.argv[4];
+    if (method === "discover") {
+      const first = issue(
+        "1",
+        `${label} ${refreshing ? "updated" : "fixture"}`,
+      );
+      if (refreshing) first.updated_at = "2026-02-02T00:00:00Z";
+      const issues =
+        refreshing && label === "A" ? [first, issue("2", "A import")] : [first];
+      return { result: { issues, next_cursor: null, skipped: [] } };
+    }
+    if (method === "conversation") {
+      if (refreshing && label === "Z") {
+        const socket = createConnection(Number(port), "127.0.0.1");
+        await new Promise((resolve, reject) => {
+          socket.once("end", resolve);
+          socket.once("error", reject);
+          socket.once("connect", () => socket.write("ready"));
+        });
+      }
+      return { result: { comments: [], events: [] } };
+    }
+  }
   switch (method) {
     case "check_connection":
       if (mode === "lifetime") {
