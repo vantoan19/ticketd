@@ -1180,6 +1180,18 @@ impl Workspace {
                     .provider
             }
         };
+        let prepared = self.prepare_source_write(engine, provider, id, previous, raw)?;
+        self.persist_source(add.map(|(_, name)| name), expected_provider, prepared)
+    }
+
+    fn prepare_source_write<'a>(
+        &self,
+        engine: &'a Engine,
+        provider: &'a str,
+        id: &'a str,
+        previous: Option<&'a ConfiguredSource>,
+        raw: &ConfigValues,
+    ) -> Result<PreparedSource<'a>, Error> {
         let scoped = self.source_draft_engine(engine, provider, Some(id), raw)?;
         if let Some(previous) = previous {
             previous.verify_effective_site(&scoped)?;
@@ -1193,10 +1205,51 @@ impl Workspace {
             self.preview_source_with_config(&scoped, provider, &check_config)?;
         let (config, staged) = stage_credentials(&scoped.descriptor(provider)?.schema, id, config)?;
         let description = serde_json::to_string(&engine.description(provider)?)?;
+        Ok(PreparedSource {
+            engine,
+            provider,
+            id,
+            previous,
+            config,
+            staged,
+            description,
+            preview,
+            derived,
+            verified,
+        })
+    }
+
+    fn persist_source(
+        &self,
+        new_name: Option<&str>,
+        expected_provider: Option<&str>,
+        prepared: PreparedSource<'_>,
+    ) -> Result<SaveOutcome, Error> {
+        let PreparedSource {
+            engine,
+            provider,
+            id,
+            previous,
+            config,
+            staged,
+            description,
+            preview,
+            derived,
+            verified,
+        } = prepared;
         let account_key = verified.account_key();
+        // Retirement and the first commit share a cutoff, even after the last
+        // discovery reply has returned. Acquire approval before the Workspace lock.
+        let approvals = if new_name.is_some() {
+            let approvals = engine.lock_extension_approvals()?;
+            approvals.check(provider)?;
+            Some(approvals)
+        } else {
+            None
+        };
         let outcome = crate::write_scope::run(&self.connection, |transaction| {
             let names = check_credential_environment(transaction, engine, provider, id)?;
-            if let Some((_, name)) = add {
+            if let Some(name) = new_name {
                 if next_connection_id(transaction, provider)? != id {
                     return Err(connection_id_changed());
                 }
@@ -1244,11 +1297,26 @@ impl Workspace {
                 .ok_or_else(|| unknown_connection(id))?
                 .saved;
             Ok(SaveOutcome { source, preview })
-        })?;
+        });
+        drop(approvals);
+        let outcome = outcome?;
         let empty = credentials::References::new();
         staged.committed(previous.map_or(&empty, |old| &old.credentials));
         Ok(outcome)
     }
+}
+
+struct PreparedSource<'a> {
+    engine: &'a Engine,
+    provider: &'a str,
+    id: &'a str,
+    previous: Option<&'a ConfiguredSource>,
+    config: ConfigValues,
+    staged: credentials::Staged,
+    description: String,
+    preview: DiscoveryPreview,
+    derived: DerivedConfiguration,
+    verified: ConnectionInfo,
 }
 
 fn update_saved_configuration(
