@@ -179,8 +179,8 @@ pub struct DriveRemote<'a> {
     lists_all: AtomicBool,
     /// Reserved file IDs the run has not used yet.
     reserved: Mutex<Vec<String>>,
-    subfolder_create: Mutex<()>,
-    subfolder_epoch: AtomicU64,
+    folder_create: Mutex<()>,
+    folder_epoch: AtomicU64,
 }
 
 /// What Drive last said about a file. A version never changes, so its size holds
@@ -283,8 +283,8 @@ impl<'a> DriveRemote<'a> {
             raw_lookups: AtomicUsize::new(0),
             lists_all: AtomicBool::new(false),
             reserved: Mutex::new(Vec::new()),
-            subfolder_create: Mutex::new(()),
-            subfolder_epoch: AtomicU64::new(0),
+            folder_create: Mutex::new(()),
+            folder_epoch: AtomicU64::new(0),
         }
     }
 
@@ -442,7 +442,7 @@ impl<'a> DriveRemote<'a> {
         if cached && let Some(folders) = lock(&self.folders).get(folder) {
             return Ok(folders.clone());
         }
-        let start_epoch = self.subfolder_epoch.load(Ordering::Acquire);
+        let start_epoch = self.folder_epoch.load(Ordering::Acquire);
         let entries = self.query(&format!("{} and trashed=false", property(SYNC, folder)))?;
         let mut found: Vec<&Entry> = entries
             .iter()
@@ -474,7 +474,7 @@ impl<'a> DriveRemote<'a> {
             all: found.iter().map(|entry| entry.id.clone()).collect(),
         };
         let mut cache = lock(&self.folders);
-        if self.subfolder_epoch.load(Ordering::Acquire) != start_epoch
+        if self.folder_epoch.load(Ordering::Acquire) != start_epoch
             && let Some(existing) = cache.get(folder)
             && existing.root == folders.root
         {
@@ -548,7 +548,7 @@ impl<'a> DriveRemote<'a> {
         }
         // Parallel uploads may start with clones from before the subfolder existed;
         // serialize creation and re-read the shared cache so only the first creates it.
-        let _creating = lock(&self.subfolder_create);
+        let _creating = lock(&self.folder_create);
         let root = {
             let cache = lock(&self.folders);
             if let Some(id) = cache
@@ -562,10 +562,13 @@ impl<'a> DriveRemote<'a> {
                 .map_or_else(|| folders.root.clone(), |cached| cached.root.clone())
         };
         let id = self.create_folder(folder, name, name, Some(&root))?;
-        self.subfolder_epoch.fetch_add(1, Ordering::Release);
-        if let Some(cached) = lock(&self.folders).get_mut(folder) {
-            cached.subfolders.insert(name.into(), id.clone());
-            cached.all.push(id.clone());
+        {
+            let mut cache = lock(&self.folders);
+            if let Some(cached) = cache.get_mut(folder) {
+                cached.subfolders.insert(name.into(), id.clone());
+                cached.all.push(id.clone());
+            }
+            self.folder_epoch.fetch_add(1, Ordering::Release);
         }
         Ok(id)
     }
@@ -853,7 +856,7 @@ impl RemoteStorage for DriveRemote<'_> {
         let folders = match self.resolve(folder, false) {
             Ok(folders) => folders,
             Err(RemoteError::FolderMissing) => {
-                let _creating = lock(&self.subfolder_create);
+                let _creating = lock(&self.folder_create);
                 match self.resolve(folder, false) {
                     Ok(folders) => folders,
                     Err(RemoteError::FolderMissing) => {
@@ -863,8 +866,11 @@ impl RemoteStorage for DriveRemote<'_> {
                             subfolders: HashMap::new(),
                             all: vec![root],
                         };
-                        self.subfolder_epoch.fetch_add(1, Ordering::Release);
-                        lock(&self.folders).insert(folder.into(), folders.clone());
+                        {
+                            let mut cache = lock(&self.folders);
+                            cache.insert(folder.into(), folders.clone());
+                            self.folder_epoch.fetch_add(1, Ordering::Release);
+                        }
                         folders
                     }
                     Err(error) => return Err(error),

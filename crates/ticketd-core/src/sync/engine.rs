@@ -116,8 +116,36 @@ fn run_batch<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> V
 
 enum DownloadOutcome {
     Missing,
+    InvalidUtf8,
     RemoteError(Error),
-    Text(Result<String, Error>),
+    Text(String),
+}
+
+fn is_layout_file(kind: SyncKind, id: &str) -> bool {
+    kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID
+}
+
+/// Upload ordering phase and sequentiality for each record kind.
+/// Exhaustive match so any new `SyncKind` variant declares its ordering explicitly.
+fn upload_schedule(kind: SyncKind) -> (u8, bool) {
+    match kind {
+        SyncKind::TicketTagLayout => (0, true),
+        SyncKind::TicketTagAppearance => (1, true),
+        // Publish Artifacts (with payloads) before records that can link to them.
+        SyncKind::Artifact => (2, true),
+        SyncKind::AttachmentTags
+        | SyncKind::Project
+        | SyncKind::Document
+        | SyncKind::Plan
+        | SyncKind::Ticket
+        | SyncKind::AutomationAgent
+        | SyncKind::Automation
+        | SyncKind::AgentMemory
+        | SyncKind::RecordOrigin
+        | SyncKind::Discussion => (3, false),
+        // Publish changed Documents before any WorkspaceInstructions setting that can name them.
+        SyncKind::WorkspaceInstructions => (4, true),
+    }
 }
 
 enum PreparedUpload {
@@ -2017,8 +2045,7 @@ impl Workspace {
             if held.contains(&file.key) {
                 continue;
             }
-            let is_layout =
-                kind == SyncKind::TicketTagLayout && file.key.id == ticket_tags::LAYOUT_ID;
+            let is_layout = is_layout_file(kind, &file.key.id);
             if !needs_download(&self.connection, kind, &file)? {
                 if is_layout {
                     layout_confirmed = ticket_tags::layout_status(&self.connection, &file.version)?
@@ -2069,10 +2096,10 @@ impl Workspace {
         let fetched = run_batch(batch, |(kind, file)| {
             let mut bytes = Vec::new();
             let outcome = match remote.download(folder, &file.key, &file.version, &mut bytes) {
-                Ok(()) => DownloadOutcome::Text(
-                    String::from_utf8(bytes)
-                        .map_err(|_| Error::SyncFile("the file is not UTF-8 text".into())),
-                ),
+                Ok(()) => match String::from_utf8(bytes) {
+                    Ok(text) => DownloadOutcome::Text(text),
+                    Err(_) => DownloadOutcome::InvalidUtf8,
+                },
                 // Replaced since the listing; the next run sees the newer version.
                 Err(RemoteError::NotFound) => DownloadOutcome::Missing,
                 Err(error) => DownloadOutcome::RemoteError(error.into()),
@@ -2080,65 +2107,60 @@ impl Workspace {
             (kind, file, outcome)
         });
         for (kind, file, outcome) in fetched {
-            match outcome {
+            let text = match outcome {
                 DownloadOutcome::Missing => continue,
                 DownloadOutcome::RemoteError(error) => return Err(error),
-                DownloadOutcome::Text(text) => {
-                    let is_layout =
-                        kind == SyncKind::TicketTagLayout && file.key.id == ticket_tags::LAYOUT_ID;
-                    let mut collision = None;
-                    let merged = match &text {
-                        Ok(raw) => {
-                            record_pages::read(remote, folder, kind, raw).and_then(|record| {
-                                self.merge_incoming(
-                                    kind,
-                                    &file,
-                                    &record,
-                                    arrived,
-                                    &mut collision,
-                                    IncomingRevision::Listed {
-                                        layout_confirmed: *layout_confirmed,
-                                    },
-                                )
-                            })
-                        }
-                        Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
-                    };
-                    match merged {
-                        Ok(conflicts) => {
-                            if is_layout {
-                                *layout_confirmed =
-                                    ticket_tags::layout_status(&self.connection, &file.version)?
-                                        == LayoutStatus::Applied;
-                            }
-                            if conflicts > 0 {
-                                self.time_conflicts(remote, folder, kind, &file)?;
-                            }
-                        }
-                        Err(Error::Remote(RemoteError::NotFound)) => {
-                            self.skip(
-                                kind,
-                                &file,
-                                &Error::SyncFile(
-                                    "Waiting for the record's evidence history pages.".into(),
-                                ),
-                                UnreadableRecord::WaitingForPages,
-                                None,
-                            )?;
-                        }
-                        Err(error) if is_file_fault(&error) => {
-                            let state = if matches!(error, Error::SyncFile(_))
-                                && text.as_deref().is_ok_and(from_newer_version)
-                            {
-                                UnreadableRecord::Newer
-                            } else {
-                                UnreadableRecord::Invalid
-                            };
-                            self.skip(kind, &file, &error, state, collision.as_ref())?;
-                        }
-                        Err(error) => return Err(error),
+                DownloadOutcome::InvalidUtf8 => None,
+                DownloadOutcome::Text(raw) => Some(raw),
+            };
+            let is_layout = is_layout_file(kind, &file.key.id);
+            let mut collision = None;
+            let merged = match &text {
+                Some(raw) => record_pages::read(remote, folder, kind, raw).and_then(|record| {
+                    self.merge_incoming(
+                        kind,
+                        &file,
+                        &record,
+                        arrived,
+                        &mut collision,
+                        IncomingRevision::Listed {
+                            layout_confirmed: *layout_confirmed,
+                        },
+                    )
+                }),
+                None => Err(Error::SyncFile("the file is not UTF-8 text".into())),
+            };
+            match merged {
+                Ok(conflicts) => {
+                    if is_layout {
+                        *layout_confirmed =
+                            ticket_tags::layout_status(&self.connection, &file.version)?
+                                == LayoutStatus::Applied;
+                    }
+                    if conflicts > 0 {
+                        self.time_conflicts(remote, folder, kind, &file)?;
                     }
                 }
+                Err(Error::Remote(RemoteError::NotFound)) => {
+                    self.skip(
+                        kind,
+                        &file,
+                        &Error::SyncFile("Waiting for the record's evidence history pages.".into()),
+                        UnreadableRecord::WaitingForPages,
+                        None,
+                    )?;
+                }
+                Err(error) if is_file_fault(&error) => {
+                    let state = if matches!(error, Error::SyncFile(_))
+                        && text.as_deref().is_some_and(from_newer_version)
+                    {
+                        UnreadableRecord::Newer
+                    } else {
+                        UnreadableRecord::Invalid
+                    };
+                    self.skip(kind, &file, &error, state, collision.as_ref())?;
+                }
+                Err(error) => return Err(error),
             }
         }
         Ok(())
@@ -2914,17 +2936,7 @@ impl Workspace {
         if total == 0 {
             return Ok(0);
         }
-        // Publish tag layout and appearance before tag collections, and changed
-        // Documents before any WorkspaceInstructions setting that can name them.
-        // Artifacts go one at a time, so they wait for the parallel batches instead of
-        // splitting them.
-        cohort.sort_by_key(|(kind, _)| match kind {
-            SyncKind::TicketTagLayout => 0,
-            SyncKind::TicketTagAppearance => 1,
-            SyncKind::Artifact => 3,
-            SyncKind::WorkspaceInstructions => 4,
-            _ => 2,
-        });
+        cohort.sort_by_key(|(kind, _)| upload_schedule(*kind).0);
         let mut held_membership = MembershipHold::Changed(BTreeSet::new());
         if cohort
             .iter()
@@ -2956,13 +2968,7 @@ impl Workspace {
             };
             let mut parallel_batch = Vec::new();
             for (kind, dirty) in cohort {
-                let sequential = matches!(
-                    kind,
-                    SyncKind::TicketTagLayout
-                        | SyncKind::TicketTagAppearance
-                        | SyncKind::Artifact
-                        | SyncKind::WorkspaceInstructions
-                );
+                let (_, sequential) = upload_schedule(kind);
                 if sequential {
                     if !parallel_batch.is_empty() {
                         uploaded += self.upload_parallel_batch(

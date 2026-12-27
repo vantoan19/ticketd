@@ -4441,7 +4441,9 @@ fn mid_batch_upload_error_commits_sibling_successes() {
     let mut devices = devices();
     let initial_remote = devices.remote.list(&devices.folder).unwrap().len();
     let mut ids = Vec::new();
-    for i in 0..6 {
+    // Create 18 tickets (batch 1 = 16, batch 2 = 2) so a batch-1 error verifies
+    // both sibling commits in batch 1 and that batch 2 stays pending.
+    for i in 0..18 {
         ids.push(
             devices.workspaces[0]
                 .create_ticket(&format!("Sibling {i}"))
@@ -4449,25 +4451,26 @@ fn mid_batch_upload_error_commits_sibling_successes() {
                 .id,
         );
     }
-    ids.sort();
+    // `dirty_records` uploads in creation-mark order, so `ids[2]` is deterministically
+    // in batch 1 (0..16), leaving batch 2 (16..18) unstarted on error.
     let failing = InterceptedRemote::fail_write(&devices.remote, ids[2].clone());
 
     let status = devices.workspaces[0].sync_now(&failing).unwrap();
     assert_eq!(status.recovery, Some(SyncRecovery::Offline));
 
-    // Five sibling tickets written in the same batch kept their sync state,
-    // so only the single failed ticket remains pending.
+    // 15 sibling tickets in batch 1 committed their sync state; the single failed
+    // ticket plus the 2 unstarted batch-2 tickets remain pending.
     let status = devices.workspaces[0].sync_status().unwrap();
-    assert_eq!(status.pending_total, 1);
+    assert_eq!(status.pending_total, 3);
     assert_eq!(
         devices.remote.list(&devices.folder).unwrap().len(),
-        initial_remote + 5
+        initial_remote + 15
     );
 
     devices.sync(0);
     assert_eq!(
         devices.remote.list(&devices.folder).unwrap().len(),
-        initial_remote + 6
+        initial_remote + 18
     );
     assert_eq!(
         devices.workspaces[0].sync_status().unwrap().pending_total,

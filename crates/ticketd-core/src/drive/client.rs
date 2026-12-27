@@ -418,41 +418,44 @@ impl<'a> DriveClient<'a> {
                 self.forget_access_token(&token);
                 continue;
             }
-            if retry == Retry::Never {
-                self.clear_seen_rate_limit(last_seen_until);
-                return Ok(response);
-            }
-            let (is_rate_limit, retry_after) = match Failure::of(&response) {
-                Failure::RateLimited { retry_after } => (true, retry_after),
-                Failure::Unavailable => (false, None),
+            match Failure::of(&response) {
+                Failure::RateLimited { retry_after } => {
+                    // A server may ask for any wait; a long one is the caller's to schedule.
+                    // Never clear an active shared cooldown when returning early.
+                    if retry_after.is_some_and(|wait| wait > MAX_RETRY_AFTER) {
+                        return Ok(response);
+                    }
+                    // Record the shared cooldown even on unretried or final attempts so
+                    // sibling threads slow down and never clear an active wait.
+                    let wait = backoff(attempt, retry_after);
+                    let now = Instant::now();
+                    let target = now + wait;
+                    let mut guard = self
+                        .rate_limit_until
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    let effective = guard.map_or(target, |existing| existing.max(target));
+                    *guard = Some(effective);
+                    drop(guard);
+                    last_seen_until = Some(effective);
+                    if retry == Retry::Never || attempt == MAX_RETRIES {
+                        return Ok(response);
+                    }
+                    (self.pause)(effective.saturating_duration_since(now));
+                    attempt += 1;
+                }
+                Failure::Unavailable => {
+                    if retry == Retry::Never || attempt == MAX_RETRIES {
+                        return Ok(response);
+                    }
+                    (self.pause)(backoff(attempt, None));
+                    attempt += 1;
+                }
                 _ => {
                     self.clear_seen_rate_limit(last_seen_until);
                     return Ok(response);
                 }
-            };
-            // A server may ask for any wait; a long one is the caller's to schedule.
-            if attempt == MAX_RETRIES || retry_after.is_some_and(|wait| wait > MAX_RETRY_AFTER) {
-                self.clear_seen_rate_limit(last_seen_until);
-                return Ok(response);
             }
-            let wait = backoff(attempt, retry_after);
-            let pause = if is_rate_limit {
-                let now = Instant::now();
-                let target = now + wait;
-                let mut guard = self
-                    .rate_limit_until
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let effective = guard.map_or(target, |existing| existing.max(target));
-                *guard = Some(effective);
-                drop(guard);
-                last_seen_until = Some(effective);
-                effective.saturating_duration_since(now)
-            } else {
-                wait
-            };
-            (self.pause)(pause);
-            attempt += 1;
         }
     }
 

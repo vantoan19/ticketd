@@ -1044,6 +1044,39 @@ fn shorter_concurrent_rate_limit_waits_for_active_cooldown() {
 }
 
 #[test]
+fn exhausted_rate_limit_retries_preserve_shared_cooldown_for_next_call() {
+    let sim = DriveSim::default();
+    let setup = connected(&sim);
+    drop(setup);
+
+    let pauses = Mutex::new(Vec::new());
+    let remote = DriveRemote::new(CONNECTION, &Vault, &sim).with_pause(|pause| {
+        pauses.lock().unwrap().push(pause);
+    });
+
+    // Exhaust retries (initial attempt + 4 retries = 5 responses); the final 429
+    // returns early without sleeping, yet must still record a shared cooldown.
+    for _ in 0..5 {
+        sim.fault(Fault {
+            headers: vec![("Retry-After".into(), "5".into())],
+            ..Fault::new("GET", "/drive/v3/files?", 429)
+        });
+    }
+
+    assert!(matches!(
+        remote.list(FOLDER),
+        Err(RemoteError::RateLimited { .. })
+    ));
+    assert_eq!(pauses.lock().unwrap().len(), 4);
+
+    // Next call on the shared client observes the cooldown recorded by the final 429.
+    remote.list(FOLDER).unwrap();
+    let recorded = pauses.lock().unwrap();
+    assert_eq!(recorded.len(), 5, "{recorded:?}");
+    assert!(!recorded[4].is_zero(), "{recorded:?}");
+}
+
+#[test]
 fn concurrent_unauthorized_responses_refresh_token_once() {
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
