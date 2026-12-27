@@ -5,6 +5,10 @@
  */
 export type ExtensionState = {
 /**
+ * The exact approval this state describes, for actions confirmed against it.
+ */
+approval_revision: string,
+/**
  * Its files changed or are missing, so it stays stopped until it is added again.
  */
 stopped: boolean,
