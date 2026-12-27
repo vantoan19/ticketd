@@ -25,17 +25,27 @@ function newChatUsed(client: ChatClient, chatId: string) {
   );
 }
 
-/** A new Chat takes the place of one nobody has used. Returns its tab's key. */
+/** The New Chats each owner's Tabs started. A closed one keeps its draft. */
+const started = new WeakMap<OwnerTabs, string[]>();
+
+/**
+ * A new Chat takes the place of one nobody has used, and one closed with words
+ * in it comes back. Returns its tab's key.
+ */
 export function startChatTab(client: ChatClient, store: OwnerTabs) {
-  const unused = store
+  const open = store
     .snapshot()
-    .open.filter(
-      (tab) =>
-        tab.kind === "chat" &&
-        isNewChat(tab.chatId) &&
-        !newChatUsed(client, tab.chatId),
+    .open.flatMap((tab) =>
+      tab.kind === "chat" && isNewChat(tab.chatId) ? [tab] : [],
     );
-  const key = openChatTab(store, `new:${crypto.randomUUID()}`, "New Chat");
+  const ids = started.get(store) ?? [];
+  const parked = ids.findLast(
+    (id) => !open.some((tab) => tab.chatId === id) && newChatUsed(client, id),
+  );
+  const chatId = parked ?? `new:${crypto.randomUUID()}`;
+  if (!parked) started.set(store, [...ids, chatId]);
+  const unused = open.filter((tab) => !newChatUsed(client, tab.chatId));
+  const key = openChatTab(store, chatId, "New Chat");
   for (const tab of unused) store.close(tab.key);
   return key;
 }
