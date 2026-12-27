@@ -1577,7 +1577,7 @@ test.each([
       await user.click(
         await screen.findByRole("button", { name: "Open navigation" }),
       );
-    await user.click(screen.getByRole("button", { name: /^Inbox/ }));
+    await user.click(await screen.findByRole("button", { name: /^Inbox/ }));
     const entryAction = { name: /T-KQ1.*Review the integration/ };
     await user.click(await screen.findByRole("button", entryAction));
     expect(screen.getByRole("region", { name: "Inbox triage" })).toBeTruthy();

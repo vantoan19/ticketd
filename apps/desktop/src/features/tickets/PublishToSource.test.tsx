@@ -1298,3 +1298,78 @@ test("PublicationNotice with primary={false} renders no primary button variant",
     panel.querySelectorAll('[data-slot="button"][data-variant="default"]'),
   ).toHaveLength(0);
 });
+
+test("LocalPublication routes Connect links explicitly to provider page ids", async () => {
+  const cases = [
+    {
+      provider: "desk-2",
+      provider_name: "Desk 2",
+      expectedPage: "source-provider:desk-2",
+      entry: {
+        connector: {
+          ...githubSource.connector,
+          provider: "desk-2",
+          name: "Desk 2",
+          contract_version: 1,
+          capabilities: ["discover", "fetch", "comments", "publish"],
+          schema: { fields: [] },
+        },
+        saved: null,
+        integration_revision: "rev-1",
+      },
+      projectId: null,
+    },
+    {
+      provider: "github",
+      provider_name: "GitHub",
+      expectedPage: "github",
+      entry: { ...githubEntry, saved: null, integration_revision: "rev-1" },
+      projectId: "proj-1",
+    },
+  ];
+  for (const item of cases) {
+    const openSettings = vi.fn();
+    bridge.invoke.mockImplementation(async (command: string) => {
+      if (command === "preview_publication")
+        return {
+          ...eligible,
+          provider: item.provider,
+          provider_name: item.provider_name,
+          eligibility: {
+            kind: "ineligible",
+            reason: "source_not_connected",
+            message: `connect ${item.provider_name} in Settings › Ticket sources before publishing`,
+          },
+        };
+      return [];
+    });
+    render(
+      <SourceActivityContext.Provider
+        value={{
+          refreshing: false,
+          sources: [],
+          entries: [item.entry] as never,
+          intervalSecs: null,
+          openSettings,
+          refreshAll: async () => {},
+        }}
+      >
+        <TicketProperties
+          ticket={ticket({ project_id: item.projectId })}
+          projects={[]}
+          plans={[]}
+          onSaved={() => {}}
+          refresh={async () => {}}
+        />
+      </SourceActivityContext.Provider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: `Connect ${item.provider_name}`,
+      }),
+    );
+    expect(openSettings).toHaveBeenCalledWith(item.expectedPage);
+    cleanup();
+    bridge.invoke.mockReset();
+  }
+});

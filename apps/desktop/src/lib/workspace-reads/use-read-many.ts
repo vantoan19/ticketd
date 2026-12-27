@@ -30,7 +30,11 @@ export function useReadMany<V>(
       queries: unique.map((id) => ({
         queryKey: readKey(spec, id),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
-          "limit" in spec ? reads.batch(spec, id, signal) : spec.call(id),
+          reads.gate(
+            () =>
+              "limit" in spec ? reads.batch(spec, id, signal) : spec.call(id),
+            signal,
+          ),
         enabled: (query: Parameters<typeof reads.mayRead>[0]) =>
           shown && reads.mayRead(query),
         meta: {
