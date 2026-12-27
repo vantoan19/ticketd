@@ -1,5 +1,6 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { afterEach, expect, test, vi } from "vitest";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { onSourceExtensionShutdownUnconfirmed } from "./sources";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -14,13 +15,13 @@ test("requests retained shutdown notices after its event listener is active", as
   const message = "the first source program may still be running";
   const handler = vi.fn();
   const unlisten = vi.fn();
-  const registered = Promise.withResolvers<() => void>();
+  const registered = deferred<() => void>();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   vi.mocked(listen).mockReturnValueOnce(registered.promise);
   vi.mocked(emitTo).mockImplementationOnce(async () => {
-    const [registeredEvent, receive] = vi.mocked(listen).mock.calls[0];
-    expect(registeredEvent).toBe(event);
-    receive({ event, id: 1, payload: message });
+    const registration = vi.mocked(listen).mock.calls[0];
+    expect(registration?.[0]).toBe(event);
+    registration?.[1]({ event, id: 1, payload: message });
   });
 
   const subscribed = onSourceExtensionShutdownUnconfirmed(handler);
