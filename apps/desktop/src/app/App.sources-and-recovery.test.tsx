@@ -42,7 +42,8 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import type { RefreshReport } from "@/lib/api/sources";
+import type { RefreshReport, SourceEntry } from "@/lib/api/sources";
+import { showAnswersByFrame } from "@/lib/workspace-reads";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { planFlowFixture } from "@/test/plan-work-fixture";
@@ -205,6 +206,89 @@ test("Settings renders the registered providers' display data as text and an iso
     `data:image/svg+xml,${encodeURIComponent(beaconIcon)}`,
   );
   expect(icon?.querySelector("script")).toBeNull();
+});
+
+test("entering Ticket sources checks the registry after an older startup read finishes", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const startup = deferred<SourceEntry[]>();
+  const afterEntry = deferred<SourceEntry[]>();
+  const list = vi
+    .fn(() => afterEntry.promise)
+    .mockImplementationOnce(() => startup.promise);
+  await renderReviewApp({ list_sources: list });
+  await waitFor(() => expect(list).toHaveBeenCalledOnce());
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  await screen.findByRole("heading", { name: "Ticket sources" });
+  expect(list).toHaveBeenCalledOnce();
+
+  // The old read saw Beacon before a separate process removed the program.
+  await act(async () => {
+    startup.resolve([githubSource, { ...beaconSource, saved: null }]);
+  });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2), { timeout: 1000 });
+  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+  await act(async () => afterEntry.resolve([githubSource]));
+  await screen.findByRole("row", { name: /^GitHub/ });
+  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+test("a failed catalog check keeps old source rows unavailable until retry confirms the current programs", async ({
+  onTestFinished,
+}) => {
+  const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
+  onTestFinished(() => token.mockRestore());
+  const afterEntry = deferred<SourceEntry[]>();
+  const initial = [githubSource, { ...beaconSource, saved: null }];
+  let listed = initial;
+  let unreadable = false;
+  await renderReviewApp({
+    list_sources: () => (unreadable ? afterEntry.promise : listed),
+    source_check_connection: { account: "demo" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ticket sources" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+  );
+  unreadable = true;
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Back to Ticket sources" }),
+  );
+  await screen.findByRole("heading", { name: "Ticket sources" });
+  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
+
+  // A native frame may not have delivered the observer notification yet.
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  const stopFraming = showAnswersByFrame();
+  try {
+    await act(async () => afterEntry.reject(new Error("unreadable registry")));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load ticket sources",
+    );
+    expect(
+      screen.queryByRole("button", { name: /^Beacon Tracker/ }),
+    ).toBeNull();
+  } finally {
+    stopFraming();
+    frame.mockRestore();
+  }
+  const failure = screen.getByRole("alert");
+  unreadable = false;
+  listed = [githubSource];
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await screen.findByRole("row", { name: /^GitHub/ });
+  expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
 });
 
 test("returning to Ticket sources shows a saved connection as unavailable after its program is removed", async ({

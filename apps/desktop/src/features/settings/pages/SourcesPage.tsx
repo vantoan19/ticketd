@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ChevronRight } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
@@ -43,10 +43,12 @@ const TONES: Record<SourceRowStatus, StatusDotTone> = {
  * removing happen there.
  */
 export function SourcesPage({
+  active = true,
   onOpen,
   onChanged,
   projectSetup,
 }: {
+  active?: boolean;
   onOpen: (id: SettingsPageId) => void;
   onChanged?: ((added?: SourceEntry) => Promise<void>) | undefined;
   projectSetup?: {
@@ -65,20 +67,30 @@ export function SourcesPage({
     readCatalog,
     checkGithubReadiness,
   } = useSources();
+  const {
+    sources: health,
+    checkCatalogForPage,
+    checkedCatalogPage,
+  } = useSourceActivity();
+  const page = useId();
+  const checkCatalog =
+    active && !projectSetup ? checkCatalogForPage : undefined;
+  const checking = checkCatalog !== undefined && checkedCatalogPage !== page;
+  const blocked = checkCatalog !== undefined && catalogFailure !== null;
+  useEffect(() => checkCatalog?.(page), [checkCatalog, page]);
   // A source just added opens once the catalog lists it.
   const [opening, setOpening] = useState<string | null>(null);
   useEffect(() => {
-    if (!opening) return;
+    if (!active || !opening || checking || blocked) return;
     const entry = entries.find(
       ({ connector }) => connector.provider === opening,
     );
     if (!entry) return;
     // The page leaves with the navigation, so there is nothing to reset.
     onOpen(sourcePageId(entry));
-  }, [opening, entries, onOpen]);
-  const { sources: health } = useSourceActivity();
+  }, [active, opening, checking, blocked, entries, onOpen]);
   const now = useNow();
-  const waiting = useWaitingDelay(loading);
+  const waiting = useWaitingDelay(loading || checking);
   const projectEntry = projectSetup
     ? entries.find(
         ({ connector, next_id }) =>
@@ -106,13 +118,17 @@ export function SourcesPage({
 
   const rows = sourceRows(entries, health, github, now);
   const failure = catalogFailure ?? githubFailure;
+  const retry =
+    catalogFailure && checkCatalog
+      ? () => void checkCatalog(page)
+      : readCatalog;
   return (
     <SettingsPage {...sectionMeta("ticket-sources")}>
       {failure && (
         <FailureAlert
           size="compact"
           failure={failure}
-          {...(readCatalog && { onRetry: readCatalog })}
+          {...(retry && { onRetry: retry })}
         />
       )}
       {githubReadinessFailure && (
@@ -122,11 +138,11 @@ export function SourcesPage({
           {...(checkGithubReadiness && { onRetry: checkGithubReadiness })}
         />
       )}
-      {loading ? (
+      {loading || checking ? (
         <WaitingGate when={waiting}>
           <p role="status">Loading sources…</p>
         </WaitingGate>
-      ) : (
+      ) : blocked ? null : (
         <>
           {projectSetup && (
             <p>
@@ -173,7 +189,8 @@ export function SourcesPage({
           </section>
           <AddCustomSourceRow
             onAdded={(id) => {
-              readCatalog?.();
+              if (checkCatalog) checkCatalog(page);
+              else readCatalog?.();
               setOpening(id);
             }}
           />

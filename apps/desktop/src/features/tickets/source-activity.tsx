@@ -27,6 +27,9 @@ export type SourceActivity = {
   githubReadinessFailure?: FailureDescription | null;
   /** Requests a new read of the source catalog. */
   readCatalog?: () => void;
+  /** Checks the device registry for the active list; the return value releases the request. */
+  checkCatalogForPage?: (page: string) => () => void;
+  checkedCatalogPage?: string | null;
   refreshGithubReadiness?: (force?: boolean) => Promise<boolean>;
   checkGithubReadiness?: () => void;
   /** How often sources refresh by themselves, in seconds; `null` when unknown. */
