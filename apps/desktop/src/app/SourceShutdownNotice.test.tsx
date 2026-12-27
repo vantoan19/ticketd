@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { SourceShutdownNotice } from "./SourceShutdownNotice";
 
 afterEach(() => {
@@ -18,7 +19,45 @@ afterEach(() => {
   clearMocks();
 });
 
-test("a scheduled shutdown warning advises restarting and keeps the diagnostic behind Details", async () => {
+function UndoExample() {
+  const line = useStatusLine();
+  return (
+    <button
+      onClick={() => line.show({ message: "Archived task", undo: () => {} })}
+    >
+      Archive
+    </button>
+  );
+}
+
+test("a background warning waits for Undo and leaves open Details in place", async () => {
+  mockIPC(() => {}, { shouldMockEvents: true });
+  await act(async () => {
+    render(
+      <StatusLineRegion>
+        <UndoExample />
+        <SourceShutdownNotice />
+      </StatusLineRegion>,
+    );
+  });
+  const event = "source-extension-shutdown-unconfirmed";
+  fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+  const undo = screen.getByRole("button", { name: "Undo" });
+  act(() => undo.focus());
+  await act(() => emit(event, "host could not confirm exit"));
+  expect(document.activeElement).toBe(undo);
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.keyDown(undo, { key: "Escape" });
+  const warning = await screen.findByRole("alert");
+  fireEvent.click(within(warning).getByRole("button", { name: "Details" }));
+  const copy = await screen.findByRole("button", { name: "Copy details" });
+  act(() => copy.focus());
+  await act(() => emit(event, "second unresolved exit"));
+  expect(document.activeElement).toBe(copy);
+  expect(screen.getByText("host could not confirm exit")).toBeTruthy();
+});
+
+test("a shutdown warning advises restarting and keeps the diagnostic behind Details", async () => {
   mockIPC(() => {}, { shouldMockEvents: true });
   await act(async () => {
     render(
@@ -35,11 +74,9 @@ test("a scheduled shutdown warning advises restarting and keeps the diagnostic b
   const raw = "RAW-SCHEDULED-SHUTDOWN";
   await act(() => emit(event, raw));
   const warning = screen.getByRole("alert");
+  expect(warning.textContent).not.toContain("update");
   expect(warning.textContent).toContain(
-    "An update from the old source program was skipped.",
-  );
-  expect(warning.textContent).toContain(
-    "The old program may still be running.",
+    "The source program may still be running.",
   );
   expect(warning.textContent).toContain("Quit and restart ticketd.");
   expect(warning.textContent).not.toContain(raw);

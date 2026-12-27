@@ -28,6 +28,7 @@ import {
 import "./patterns.css";
 
 type Shown = StatusLineMessage & { id: number; failedAction?: string };
+type Lines = { foreground: Shown | null; background: Shown | null };
 
 /** Shares the prompt's position with the panes in this window. */
 export function StatusLineBoundary({ children }: { children: ReactNode }) {
@@ -58,19 +59,29 @@ export function StatusLineRegion({
   /** Keep actions within a modal pane's focus trap. Its parent positions the line. */
   inside?: boolean;
 }) {
-  const [shown, setShown] = useState<Shown | null>(null);
+  const [lines, setLines] = useState<Lines>({
+    foreground: null,
+    background: null,
+  });
+  const shown = lines.foreground ?? lines.background;
   const [inset, setInset] = useState(0);
   const [clear, setClear] = useState<HTMLElement | null>(null);
   const counter = useRef(0);
   const anchor = useRef<HTMLSpanElement>(null);
-  const dismiss = useCallback(() => setShown(null), []);
   // A line closes only itself: an action that posts its own outcome (Retry
   // that succeeds with "… · Undo") must not be closed by the line it replaced.
-  const dismissLine = useCallback(
-    (id: number) =>
-      setShown((current) => (current?.id === id ? null : current)),
-    [],
-  );
+  const dismissLine = useCallback((id?: number) => {
+    setLines((current) => {
+      const target = id ?? (current.foreground ?? current.background)?.id;
+      if (target === undefined) return current;
+      if (current.foreground?.id === target)
+        return { ...current, foreground: null };
+      if (current.background?.id === target)
+        return { ...current, background: null };
+      return current;
+    });
+  }, []);
+  const dismiss = useCallback(() => dismissLine(), [dismissLine]);
   const show = useCallback(
     (message: StatusLineMessage, retry?: { id: number; action: string }) => {
       const id = ++counter.current;
@@ -79,9 +90,19 @@ export function StatusLineRegion({
         id,
         ...(retry && { failedAction: retry.action }),
       };
-      setShown((current) =>
-        retry && current?.id !== retry.id ? current : next,
-      );
+      setLines((current) => {
+        if (
+          retry &&
+          (current.foreground ?? current.background)?.id !== retry.id
+        )
+          return current;
+        // A repeated background failure must not remount a focused Details popover.
+        if (message.whenIdle)
+          return current.background
+            ? current
+            : { ...current, background: next };
+        return { ...current, foreground: next };
+      });
       return () => dismissLine(id);
     },
     [dismissLine],

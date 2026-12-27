@@ -17,6 +17,8 @@ export type StatusLineAction = {
  */
 export type StatusLineMessage = {
   message: string;
+  /** One background warning waits behind the person's current action until dismissed. */
+  whenIdle?: boolean;
   /** Keep longer recovery instructions readable in narrow panes. */
   wrap?: boolean;
   /** Raw diagnostics shown only in the anchored Details popover. */
