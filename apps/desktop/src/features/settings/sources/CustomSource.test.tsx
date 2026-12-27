@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import { SourcePage } from "@/features/settings/pages/SourcePage";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
@@ -258,15 +259,17 @@ function showSource(entry: SourceEntry) {
   const onOpen = vi.fn();
   const readCatalog = vi.fn(() => 1);
   render(
-    <SourceActivityContext.Provider value={context([entry], readCatalog)}>
-      <SourcePage
-        entry={entry}
-        active
-        onBack={onBack}
-        onChanged={onChanged}
-        onOpen={onOpen}
-      />
-    </SourceActivityContext.Provider>,
+    <StatusLineRegion inside>
+      <SourceActivityContext.Provider value={context([entry], readCatalog)}>
+        <SourcePage
+          entry={entry}
+          active
+          onBack={onBack}
+          onChanged={onChanged}
+          onOpen={onOpen}
+        />
+      </SourceActivityContext.Provider>
+    </StatusLineRegion>,
   );
   return { onBack, onChanged, onOpen, readCatalog };
 }
@@ -317,6 +320,56 @@ test("Add a connection opens the program's own form, and a saved connection open
   expect(onOpen).not.toHaveBeenCalled();
 });
 
+test("a retired first save explains how to retry and preserves the connection draft", async () => {
+  const preview = {
+    provider: "jira",
+    account: "Sam",
+    matched: 0,
+    complete: true,
+    issues: [],
+  };
+  vi.mocked(sourcesClient.checkConnection).mockResolvedValue({
+    account: "Sam",
+  });
+  vi.mocked(sourcesClient.configurationSummary).mockResolvedValue([]);
+  vi.mocked(sourcesClient.preview).mockResolvedValue(preview);
+  vi.mocked(sourcesClient.add)
+    .mockRejectedValueOnce({
+      code: "extension_approval_retired",
+      message: "the retired approval did not save",
+    })
+    .mockResolvedValueOnce({
+      source: {
+        id: "jira",
+        provider: "jira",
+        account: "Sam",
+        name: "Jira",
+        config: {},
+        saved_at: "2026-01-01T00:00:00Z",
+      },
+      preview,
+    });
+  const { onOpen } = showSource(jira);
+  fireEvent.click(screen.getByRole("button", { name: "Add a connection" }));
+  fireEvent.change(screen.getByLabelText(/^API token/), {
+    target: { value: "fixture-token" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+  await screen.findByRole("region", { name: "Preview" });
+  const bar = within(screen.getByRole("region", { name: "Save changes" }));
+  fireEvent.click(bar.getByRole("button", { name: "Add connection" }));
+
+  const warning = await bar.findByRole("alert");
+  expect(warning.textContent).toContain("This source was removed or replaced");
+  expect(warning.textContent).toContain("Try again with the current program");
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.click(bar.getByRole("button", { name: "Add connection" }));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith("source-jira"));
+  expect(sourcesClient.add).toHaveBeenNthCalledWith(2, "jira", "jira", "Jira", {
+    token: "fixture-token",
+  });
+});
+
 test("a source whose files changed shows it stopped and adds again with the consent", async () => {
   vi.mocked(sourcesClient.prepareExtension).mockResolvedValue({
     ...consent,
@@ -339,6 +392,27 @@ test("a source whose files changed shows it stopped and adds again with the cons
     expect(sourcesClient.addExtension).toHaveBeenCalledWith("token-2"),
   );
   expect(readCatalog).toHaveBeenCalled();
+});
+
+test("an unconfirmed shutdown after replacement refreshes the catalog without offering to submit the consumed approval again", async () => {
+  vi.mocked(sourcesClient.prepareExtension).mockResolvedValue(consent);
+  vi.mocked(sourcesClient.addExtension).mockRejectedValue({
+    code: "extension_registration_changed",
+    message: "shutdown deadline elapsed",
+  });
+  const { readCatalog } = showSource(stopped);
+  fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Add source",
+    }),
+  );
+
+  const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toContain("Quit and restart ticketd");
+  expect(readCatalog).toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(sourcesClient.addExtension).toHaveBeenCalledOnce();
 });
 
 test("adding again refuses the folder of another source", async () => {
@@ -370,6 +444,47 @@ test("removing a source asks first and returns to the table", async () => {
   await waitFor(() => expect(onBack).toHaveBeenCalled());
   expect(sourcesClient.removeExtension).toHaveBeenCalledWith("jira");
   expect(onChanged).toHaveBeenCalled();
+});
+
+test("an unconfirmed shutdown after removal refreshes the catalog and directs the person to restart", async () => {
+  vi.mocked(sourcesClient.removeExtension).mockRejectedValue({
+    code: "extension_registration_changed",
+    message: "shutdown deadline elapsed",
+  });
+  const { onBack, readCatalog } = showSource(jira);
+  fireEvent.click(screen.getByRole("button", { name: "Remove source…" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Remove source",
+    }),
+  );
+
+  const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toContain("Quit and restart ticketd");
+  expect(readCatalog).toHaveBeenCalled();
+  await waitFor(() => expect(onBack).toHaveBeenCalled());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(sourcesClient.removeExtension).toHaveBeenCalledOnce();
+  expect(warning.textContent).not.toContain("shutdown deadline elapsed");
+});
+
+test("a transport failure during removal keeps the confirmation open with generic guidance", async () => {
+  vi.mocked(sourcesClient.removeExtension).mockRejectedValue({
+    code: "unavailable",
+    message: "opaque transport diagnostic",
+  });
+  const { onBack, readCatalog } = showSource(jira);
+  fireEvent.click(screen.getByRole("button", { name: "Remove source…" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Remove source" }),
+  );
+
+  const warning = await within(dialog).findByRole("alert");
+  expect(warning.textContent).toContain("Check the connection.");
+  expect(warning.textContent).not.toContain("opaque transport diagnostic");
+  expect(readCatalog).not.toHaveBeenCalled();
+  expect(onBack).not.toHaveBeenCalled();
 });
 
 test("adding a custom source whose provider ID collides with a saved connection opens the unsaved provider page", async () => {

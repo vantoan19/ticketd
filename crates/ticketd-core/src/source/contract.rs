@@ -35,6 +35,13 @@ pub enum SourceError {
     RateLimited { retry_after_secs: Option<u64> },
     #[error("{0}")]
     Unavailable(String),
+    /// A host-side approval or shutdown outcome, outside the provider contract.
+    #[doc(hidden)]
+    #[error("{message}")]
+    ExtensionLifecycle {
+        failure: ExtensionLifecycleFailure,
+        message: String,
+    },
     /// A process extension failed after dispatch without evidence about creation.
     #[doc(hidden)]
     #[error(transparent)]
@@ -67,6 +74,13 @@ pub enum SourceError {
         "source '{provider}' speaks connector contract {found}, but ticketd supports {CONTRACT_VERSION}"
     )]
     IncompatibleContract { provider: String, found: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtensionLifecycleFailure {
+    ApprovalRetired,
+    ShutdownUnconfirmed,
+    RegistrationChanged,
 }
 
 /// The kinds of failure ticketd records for a source or a ticket, with the one
@@ -210,6 +224,7 @@ impl SourceError {
             Self::NotFound(_) => FailureCode::NotFound,
             Self::RateLimited { .. } => FailureCode::RateLimited,
             Self::Unavailable(_) | Self::NotSent(_) => FailureCode::Unavailable,
+            Self::ExtensionLifecycle { .. } => FailureCode::Unavailable,
             Self::ExtensionCrashLimit => FailureCode::ExtensionCrashLimit,
             Self::ExtensionTimeoutLimit => FailureCode::ExtensionTimeoutLimit,
             Self::RefreshCanceled => FailureCode::RefreshCanceled,
@@ -244,6 +259,17 @@ impl SourceError {
         self.failure_code().as_str()
     }
 
+    pub(crate) fn shutdown_unconfirmed(
+        failure: ExtensionLifecycleFailure,
+        context: impl std::fmt::Display,
+        detail: impl std::fmt::Display,
+    ) -> Self {
+        Self::ExtensionLifecycle {
+            failure,
+            message: format!("{context} ({detail}). Quit and restart ticketd before retrying"),
+        }
+    }
+
     /// Whether a failed `publish` proves the provider created nothing.
     ///
     /// True only when the provider answered and refused, or the request was
@@ -265,6 +291,11 @@ impl SourceError {
             | Self::InvalidConfiguration(_)
             | Self::UnknownProvider(_)
             | Self::IncompatibleContract { .. } => true,
+            Self::ExtensionLifecycle { failure, .. } => match failure {
+                ExtensionLifecycleFailure::ApprovalRetired
+                | ExtensionLifecycleFailure::ShutdownUnconfirmed => true,
+                ExtensionLifecycleFailure::RegistrationChanged => false,
+            },
             Self::PublicationUnconfirmed(_)
             | Self::Unavailable(_)
             | Self::Protocol(_)

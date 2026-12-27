@@ -1,6 +1,9 @@
 use crate::{Error, Workspace};
 
-use super::{ExtensionRegistry, SourceError, configuration, install_fixture, package_for};
+use super::{
+    ExtensionLifecycleFailure, ExtensionRegistry, SourceError, configuration, install_fixture,
+    package_for,
+};
 
 const PROVIDER: &str = "scripted";
 const FIXTURE_NAME: &str = "Scripted source";
@@ -159,8 +162,13 @@ fn retirement_during_first_save(hold_page: &str, local_removal: bool) {
 
 fn assert_retired(outcome: Result<crate::source::SaveOutcome, Error>) {
     assert!(
-        matches!(&outcome, Err(Error::Source(SourceError::NotSent(message)))
-            if message.contains("removed or replaced") && message.contains("retry")),
+        matches!(
+            outcome,
+            Err(Error::Source(SourceError::ExtensionLifecycle {
+                failure: ExtensionLifecycleFailure::ApprovalRetired,
+                ..
+            }))
+        ),
         "{outcome:?}"
     );
 }

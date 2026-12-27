@@ -92,8 +92,8 @@ fn take_ownership(reference: String, request_id: String) -> Result<Ticket, Bridg
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "DesktopSourceFailure"))]
-/// A source operation that failed. `code` is the core's stable kind, and
-/// `fields` carries per-field validation problems when the settings were invalid.
+/// A source operation that failed. The desktop distinguishes host lifecycle
+/// outcomes from other source errors and passes through per-field validation.
 #[derive(Debug, serde::Serialize)]
 pub(super) struct SourceFailure {
     code: &'static str,
@@ -104,11 +104,7 @@ pub(super) struct SourceFailure {
 impl From<ticketd_core::Error> for SourceFailure {
     fn from(error: ticketd_core::Error) -> Self {
         match error {
-            ticketd_core::Error::Source(source) => Self {
-                code: source.code(),
-                fields: source.issues().to_vec(),
-                message: source.message_for(ticketd_core::source::Surface::Desktop),
-            },
+            ticketd_core::Error::Source(source) => source.into(),
             ticketd_core::Error::Publication(publication) => Self {
                 code: publication.code(),
                 fields: Vec::new(),
@@ -144,7 +140,21 @@ impl From<ticketd_core::source::AddError> for SourceFailure {
 
 impl From<ticketd_core::source::SourceError> for SourceFailure {
     fn from(error: ticketd_core::source::SourceError) -> Self {
-        ticketd_core::Error::from(error).into()
+        use ticketd_core::source::{ExtensionLifecycleFailure, SourceError, Surface};
+
+        let code = match &error {
+            SourceError::ExtensionLifecycle { failure, .. } => match failure {
+                ExtensionLifecycleFailure::ApprovalRetired => "extension_approval_retired",
+                ExtensionLifecycleFailure::ShutdownUnconfirmed => "extension_shutdown_unconfirmed",
+                ExtensionLifecycleFailure::RegistrationChanged => "extension_registration_changed",
+            },
+            _ => error.code(),
+        };
+        Self {
+            code,
+            fields: error.issues().to_vec(),
+            message: error.message_for(Surface::Desktop),
+        }
     }
 }
 
@@ -890,5 +900,32 @@ mod tests {
                 "fields": [],
             })
         );
+    }
+
+    #[test]
+    fn desktop_source_failures_distinguish_approval_and_shutdown_from_transport() {
+        use ticketd_core::source::{ExtensionLifecycleFailure, SourceError};
+
+        for (failure, code) in [
+            (
+                ExtensionLifecycleFailure::ApprovalRetired,
+                "extension_approval_retired",
+            ),
+            (
+                ExtensionLifecycleFailure::ShutdownUnconfirmed,
+                "extension_shutdown_unconfirmed",
+            ),
+            (
+                ExtensionLifecycleFailure::RegistrationChanged,
+                "extension_registration_changed",
+            ),
+        ] {
+            let error = SourceError::ExtensionLifecycle {
+                failure,
+                message: "synthetic host outcome".into(),
+            };
+            assert_eq!(error.code(), "unavailable");
+            assert_eq!(SourceFailure::from(error).code, code);
+        }
     }
 }

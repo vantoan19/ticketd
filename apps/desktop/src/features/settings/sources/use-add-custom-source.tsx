@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Plug } from "@/features/settings/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { SettingsList } from "@/features/settings/layout/SettingsList";
 import { ProgramFacts } from "@/features/settings/sources/custom-source";
 import { nameOfId } from "@/features/settings/sources/source-rows";
@@ -9,7 +10,6 @@ import {
   sourcesClient,
   toSourceFailure,
   type ExtensionConsent,
-  type RegisteredExtension,
 } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 
@@ -32,7 +32,7 @@ export function useAddCustomSource({
 }: {
   /** Adding again: only this source's folder is accepted. */
   expectId?: string;
-  onAdded: (extension: RegisteredExtension) => void;
+  onAdded: (id: string) => void;
 }): {
   choose: () => void;
   busy: boolean;
@@ -44,6 +44,7 @@ export function useAddCustomSource({
   const [reading, setReading] = useState(false);
   const [adding, setAdding] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const statusLine = useStatusLine();
 
   async function choose() {
     setRefusal(null);
@@ -87,15 +88,22 @@ export function useAddCustomSource({
   async function add(current: ExtensionConsent) {
     setAdding(true);
     setFailure(null);
+    let id: string;
     try {
-      const added = await sourcesClient.addExtension(current.token);
-      setConsent(null);
-      onAdded(added);
+      id = (await sourcesClient.addExtension(current.token)).id;
     } catch (reason) {
-      setFailure(describeFailure(reason, "add this source").sentence);
+      const failure = describeFailure(reason, "add this source");
+      if (failure.code !== "extension_registration_changed") {
+        setFailure(failure.sentence);
+        return;
+      }
+      statusLine.show({ tone: "error", message: failure.sentence });
+      id = current.extension.id;
     } finally {
       setAdding(false);
     }
+    setConsent(null);
+    onAdded(id);
   }
 
   const dialog = consent && (
