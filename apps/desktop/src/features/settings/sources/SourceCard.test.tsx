@@ -1924,6 +1924,7 @@ function collidingSources(kind: "linked" | "installed") {
       command: "node index.js",
       stopped: false,
       bundled: false,
+      approval_revision: "desk-approval",
     },
   };
   return { desk, deskNext };

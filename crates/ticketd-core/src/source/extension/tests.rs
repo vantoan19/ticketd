@@ -1467,6 +1467,102 @@ fn install_fixture(registry: &ExtensionRegistry, package: &Path) {
 }
 
 #[test]
+fn conditional_removal_preserves_a_same_version_replacement_from_another_process() {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    install_fixture(&registry, &fixture_folder());
+    let original = registry.states().unwrap().pop().unwrap();
+    replace_extension_process(&folder, &fixture_folder());
+    let replacement = registry.states().unwrap().pop().unwrap();
+    assert_eq!(original.extension.version, replacement.extension.version);
+    assert_ne!(original.extension.path, replacement.extension.path);
+
+    let engine = registry.engine().unwrap();
+    let config = configuration("session");
+    let scoped = engine.for_connection("scripted", "scripted", &config);
+    let process = scoped
+        .check_connection("scripted", &config)
+        .unwrap()
+        .account;
+    let error = registry
+        .remove_if_current("scripted", &original.approval_revision)
+        .expect_err("the displayed approval was replaced");
+    assert_eq!(error.desktop_code(), "extension_approval_retired");
+    assert_eq!(
+        scoped
+            .check_connection("scripted", &config)
+            .unwrap()
+            .account,
+        process,
+        "the replacement should keep its running session"
+    );
+    assert!(replacement.extension.path.is_dir());
+    let current = registry.states().unwrap().pop().unwrap();
+    assert_eq!(current.approval_revision, replacement.approval_revision);
+    assert_ne!(current.approval_revision, original.approval_revision);
+    let cli_registration = serde_json::to_value(registry.list().unwrap()).unwrap();
+    assert!(cli_registration[0].get("approval_revision").is_none());
+
+    registry
+        .remove_if_current("scripted", &current.approval_revision)
+        .unwrap();
+    assert!(registry.states().unwrap().is_empty());
+    let error = registry
+        .remove_if_current("scripted", &current.approval_revision)
+        .expect_err("the displayed approval was already removed");
+    assert_eq!(error.desktop_code(), "extension_approval_retired");
+}
+
+#[test]
+fn conditional_removal_preserves_a_same_folder_development_relink() {
+    conditional_removal_after_relink(false);
+}
+
+#[test]
+fn conditional_removal_recognizes_a_legacy_approval_without_a_generation() {
+    conditional_removal_after_relink(true);
+}
+
+fn conditional_removal_after_relink(legacy: bool) {
+    let scratch = tempfile::tempdir().unwrap();
+    let folder = scratch.path().join("extensions");
+    let registry = ExtensionRegistry::new(folder.clone());
+    let package = scratch.path().join("development");
+    package_for(&package, "scripted");
+    registry.link(&package).unwrap();
+    if legacy {
+        let record = folder.join("scripted.json");
+        let mut written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        written["launch"]
+            .as_object_mut()
+            .unwrap()
+            .remove("development_generation")
+            .unwrap();
+        std::fs::write(record, serde_json::to_vec(&written).unwrap()).unwrap();
+    }
+    let before = registry.states().unwrap().pop().unwrap();
+    let other_registry = ExtensionRegistry::new(folder);
+    let same = other_registry.states().unwrap().pop().unwrap();
+    assert_eq!(before.approval_revision, same.approval_revision);
+
+    other_registry.link(&package).unwrap();
+    let error = registry
+        .remove_if_current("scripted", &before.approval_revision)
+        .expect_err("the development approval was replaced");
+    assert_eq!(error.desktop_code(), "extension_approval_retired");
+    let after = registry.states().unwrap().pop().unwrap();
+    assert_eq!(before.extension.path, after.extension.path);
+    assert_ne!(before.approval_revision, after.approval_revision);
+    registry
+        .remove_if_current("scripted", &after.approval_revision)
+        .unwrap();
+    assert!(registry.states().unwrap().is_empty());
+    assert!(package.is_dir());
+}
+
+#[test]
 fn removing_an_extension_closes_both_saved_connections_and_keeps_the_other_provider_warm() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));

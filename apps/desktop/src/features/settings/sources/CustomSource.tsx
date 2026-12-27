@@ -57,12 +57,18 @@ export function ProgramSection({
     expectId: id,
     onAdded: () => void readCatalog?.(),
   });
-  const [removing, setRemoving] = useState(false);
+  // A catalog update can replace the program while its confirmation is open.
+  const [removing, setRemoving] = useState<{
+    id: string;
+    name: string;
+    revision: string;
+  } | null>(null);
   const [removed, setRemoved] = useState<"busy" | string | null>(null);
   async function remove() {
+    if (!removing) return;
     setRemoved("busy");
     try {
-      await sourcesClient.removeExtension(id);
+      await sourcesClient.removeExtension(removing.id, removing.revision);
     } catch (reason) {
       const error = recoverRegistrationChange(reason, "remove", statusLine);
       if (error) {
@@ -71,7 +77,7 @@ export function ProgramSection({
       }
     }
     readCatalog?.();
-    setRemoving(false);
+    setRemoving(null);
     setRemoved(null);
     onRemoved();
   }
@@ -97,9 +103,15 @@ export function ProgramSection({
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={!extension}
                 onClick={() => {
+                  if (!extension) return;
                   setRemoved(null);
-                  setRemoving(true);
+                  setRemoving({
+                    id,
+                    name,
+                    revision: extension.approval_revision,
+                  });
                 }}
               >
                 Remove source…
@@ -125,9 +137,9 @@ export function ProgramSection({
           open
           size="sm"
           onOpenChange={(open) => {
-            if (!open && removed !== "busy") setRemoving(false);
+            if (!open && removed !== "busy") setRemoving(null);
           }}
-          title={`Remove ${name}?`}
+          title={`Remove ${removing.name}?`}
           description="ticketd stops running it. Its connections stay saved and can’t sync until you add it again."
           primaryLabel={removed === "busy" ? "Removing…" : "Remove source"}
           primaryIcon={<Trash2 />}
@@ -138,8 +150,8 @@ export function ProgramSection({
           onSubmit={() => void remove()}
         >
           <p className="text-sm text-muted-foreground">
-            The copy ticketd keeps of {name} is deleted. Tickets it brought in
-            stay.
+            The copy ticketd keeps of {removing.name} is deleted. Tickets it
+            brought in stay.
           </p>
         </DialogShell>
       )}

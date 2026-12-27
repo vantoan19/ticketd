@@ -302,9 +302,12 @@ fn source_extension_cancel(
 #[tauri::command]
 fn source_extension_remove(
     id: String,
+    approval_revision: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
-    sources.remove(&id).map_err(SourceFailure::from)
+    sources
+        .remove_if_current(&id, &approval_revision)
+        .map_err(SourceFailure::from)
 }
 
 #[tauri::command]

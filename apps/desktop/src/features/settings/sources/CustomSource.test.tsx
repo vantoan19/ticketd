@@ -55,6 +55,7 @@ const extension = {
   origin: "/Users/sam/Downloads/ticketd-jira",
   stopped: false,
   bundled: false,
+  approval_revision: "jira-approval-a",
 };
 const consent: ExtensionConsent = {
   token: "token-1",
@@ -253,12 +254,12 @@ test("closing the folder chooser changes nothing", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-function showSource(entry: SourceEntry) {
+function showSource(initial: SourceEntry) {
   const onBack = vi.fn();
   const onChanged = vi.fn(async () => {});
   const onOpen = vi.fn();
   const readCatalog = vi.fn(() => 1);
-  render(
+  const page = (entry: SourceEntry) => (
     <StatusLineRegion inside>
       <SourceActivityContext.Provider value={context([entry], readCatalog)}>
         <SourcePage
@@ -269,9 +270,16 @@ function showSource(entry: SourceEntry) {
           onOpen={onOpen}
         />
       </SourceActivityContext.Provider>
-    </StatusLineRegion>,
+    </StatusLineRegion>
   );
-  return { onBack, onChanged, onOpen, readCatalog };
+  const view = render(page(initial));
+  return {
+    onBack,
+    onChanged,
+    onOpen,
+    readCatalog,
+    update: (entry: SourceEntry) => view.rerender(page(entry)),
+  };
 }
 
 test("an added source opens as Custom, not connected yet, with its program", async () => {
@@ -450,8 +458,40 @@ test("removing a source asks first and returns to the table", async () => {
     }),
   );
   await waitFor(() => expect(onBack).toHaveBeenCalled());
-  expect(sourcesClient.removeExtension).toHaveBeenCalledWith("jira");
+  expect(sourcesClient.removeExtension).toHaveBeenCalledWith(
+    "jira",
+    extension.approval_revision,
+  );
   expect(onChanged).toHaveBeenCalled();
+});
+
+test("confirmation stays bound to the reviewed program after another process replaces it", async () => {
+  vi.mocked(sourcesClient.removeExtension).mockRejectedValueOnce({
+    code: "extension_approval_retired",
+    message: "the original approval retired",
+  });
+  const { onBack, readCatalog, update } = showSource(jira);
+  fireEvent.click(screen.getByRole("button", { name: "Remove source…" }));
+  update({
+    ...jira,
+    extension: { ...extension, approval_revision: "jira-approval-b" },
+  });
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Remove source",
+    }),
+  );
+  expect(sourcesClient.removeExtension).toHaveBeenCalledExactlyOnceWith(
+    "jira",
+    "jira-approval-a",
+  );
+  await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+  expect(readCatalog).toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Nothing was removed.",
+  );
+  expect(screen.queryByText("the original approval retired")).toBeNull();
 });
 
 test("an unconfirmed shutdown after removal refreshes the catalog and directs the person to restart", async () => {
