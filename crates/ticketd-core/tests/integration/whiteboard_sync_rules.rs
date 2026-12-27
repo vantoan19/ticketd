@@ -2,8 +2,9 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    BoardOperation, NewNote, Note, NoteChange, NoteSource, Place, SCRATCHPAD_BOARD_ID, SyncChoice,
-    SyncKind, SyncResolution, Workspace, WriteRequest,
+    BoardOperation, NewNote, Note, NoteChange, NoteSource, Place, SCRATCHPAD_BOARD_ID, SyncKind,
+    Workspace, WriteRequest,
+    sync::{SyncChoice, SyncResolution},
 };
 
 use crate::support::sync_desks::Devices;

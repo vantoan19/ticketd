@@ -204,6 +204,7 @@ impl Fixture {
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
+            board: None,
             home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
@@ -9860,6 +9861,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
 
     let created = chats
         .create(NewChatInput {
+            board: None,
             home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
