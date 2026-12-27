@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::{
     runtime::{Builder, Handle},
     sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc, oneshot, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
     time::{Instant, interval, sleep_until, timeout},
 };
 
@@ -904,31 +904,55 @@ fn wait_for_exit_confirmation(
     {
         return Ok(());
     }
-    let (done, result) = blocking::sync_channel(1);
-    runtime.spawn(async move {
+    let deadline = std::time::Instant::now() + limit;
+    let count = sessions.len();
+    let (done, result) = blocking::channel();
+    let waiting = runtime.spawn(async move {
+        let mut children = JoinSet::new();
         for mut stopped in sessions {
-            let confirmation = stopped
-                .wait_for(|state| !matches!(state, ExitConfirmation::Pending))
-                .await;
-            match confirmation.as_deref() {
-                Ok(ExitConfirmation::Exited) => (),
-                Ok(ExitConfirmation::Unconfirmed(error)) => {
-                    let _ = done.send(Err(error.clone()));
-                    return;
+            children.spawn(async move {
+                let confirmation = stopped
+                    .wait_for(|state| !matches!(state, ExitConfirmation::Pending))
+                    .await;
+                match confirmation.as_deref() {
+                    Ok(ExitConfirmation::Exited) => Ok(()),
+                    Ok(ExitConfirmation::Unconfirmed(error)) => Err(error.clone()),
+                    Ok(ExitConfirmation::Pending) | Err(_) => {
+                        Err(Arc::new(ShutdownError::HostStopped))
+                    }
                 }
-                Ok(ExitConfirmation::Pending) | Err(_) => {
-                    let _ = done.send(Err(Arc::new(ShutdownError::HostStopped)));
-                    return;
-                }
+            });
+        }
+        while let Some(report) = children.join_next().await {
+            if done
+                .send(report.unwrap_or_else(|_| Err(Arc::new(ShutdownError::HostStopped))))
+                .is_err()
+            {
+                break;
             }
         }
-        let _ = done.send(Ok(()));
     });
-    match result.recv_timeout(limit) {
-        Ok(confirmation) => confirmation,
-        Err(blocking::RecvTimeoutError::Timeout) => Err(Arc::new(ShutdownError::Deadline)),
-        Err(blocking::RecvTimeoutError::Disconnected) => Err(Arc::new(ShutdownError::HostStopped)),
+    let mut failure = None;
+    for _ in 0..count {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match result.recv_timeout(remaining) {
+            Ok(Ok(())) => (),
+            Ok(Err(error)) => {
+                failure.get_or_insert(error);
+            }
+            Err(error) => {
+                failure.get_or_insert_with(|| {
+                    Arc::new(match error {
+                        blocking::RecvTimeoutError::Timeout => ShutdownError::Deadline,
+                        blocking::RecvTimeoutError::Disconnected => ShutdownError::HostStopped,
+                    })
+                });
+                break;
+            }
+        }
     }
+    waiting.abort();
+    failure.map_or(Ok(()), Err)
 }
 
 async fn wait_for_close(closing: &mut watch::Receiver<Close>) {
@@ -1218,6 +1242,56 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn exit_confirmation_waits_for_other_children_after_a_shutdown_failure() {
+        let runtime = Runtime::start().unwrap();
+        let handle = &runtime.handle;
+        let cause = Arc::new(ShutdownError::ReapDeadline);
+        let (_failed, failed) = watch::channel(ExitConfirmation::Unconfirmed(cause.clone()));
+        let (exit, pending) = watch::channel(ExitConfirmation::Pending);
+        thread::scope(|scope| {
+            let (done, result) = blocking::sync_channel(1);
+            scope.spawn(move || {
+                done.send(wait_for_exit_confirmation(
+                    handle,
+                    vec![failed, pending],
+                    Duration::from_secs(3),
+                ))
+                .unwrap();
+            });
+
+            let premature = result.recv_timeout(Duration::from_millis(500));
+            exit.send_replace(ExitConfirmation::Exited);
+            assert!(
+                matches!(premature, Err(blocking::RecvTimeoutError::Timeout)),
+                "{premature:?}"
+            );
+            let error = result
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap_err();
+            assert!(Arc::ptr_eq(&error, &cause), "{error}");
+        });
+        runtime.sessions.send(Vec::new()).unwrap();
+        runtime.thread.join().unwrap();
+    }
+
+    #[test]
+    fn exit_confirmation_keeps_a_shutdown_failure_if_another_child_remains_pending() {
+        let runtime = Runtime::start().unwrap();
+        let cause = Arc::new(ShutdownError::ReapDeadline);
+        let (_running, pending) = watch::channel(ExitConfirmation::Pending);
+        let (_failed, failed) = watch::channel(ExitConfirmation::Unconfirmed(cause.clone()));
+        let limit = Duration::from_millis(500);
+        let started = std::time::Instant::now();
+        let error =
+            wait_for_exit_confirmation(&runtime.handle, vec![pending, failed], limit).unwrap_err();
+        assert!(started.elapsed() >= limit);
+        assert!(Arc::ptr_eq(&error, &cause), "{error}");
+        runtime.sessions.send(Vec::new()).unwrap();
+        runtime.thread.join().unwrap();
+    }
 
     #[test]
     fn host_runtime_exits_while_a_blocking_worker_is_stalled() {
