@@ -1361,6 +1361,8 @@ function Conversation({
     attemptId: string;
     picks: { model?: string; effort?: string; permission?: string };
     error: FailureDescription | null;
+    /** Settles once the draft holds the notes the message shared. */
+    holdNotes: () => Promise<void>;
   } | null>(null);
   const startBranchEdit = (item: ItemOf<"user">) => {
     const branchDraft = new ComposerDraft(
@@ -1368,6 +1370,19 @@ function Conversation({
       item.text,
       [],
     );
+    let loading: Promise<void> | undefined;
+    const holdNotes = () =>
+      (loading ??= Promise.resolve(client.sharedNotes?.(id)).then(
+        (all) => {
+          const shared = all?.find((each) => each.message_id === item.id);
+          if (shared) branchDraft.hold(shared.notes);
+        },
+        (reason: unknown) => {
+          loading = undefined;
+          throw reason;
+        },
+      ));
+    holdNotes().catch(() => {});
     setEditingBranch({
       messageId: item.id,
       draft: branchDraft,
@@ -1375,10 +1390,7 @@ function Conversation({
       attemptId: crypto.randomUUID(),
       picks: {},
       error: null,
-    });
-    void client.sharedNotes?.(id).then((all) => {
-      const shared = all.find((each) => each.message_id === item.id);
-      if (shared) branchDraft.hold(shared.notes);
+      holdNotes,
     });
     requestAnimationFrame(() => {
       const box = messageBox.current;
@@ -2002,12 +2014,24 @@ function Conversation({
   ): Promise<SaveResult> => {
     if (!editingBranch || !client.branchFromMessage) return "keep_draft";
     const activeBranch = editingBranch;
+    const fail = (error: FailureDescription | null) =>
+      setEditingBranch((current) =>
+        current && current.attemptId === activeBranch.attemptId
+          ? { ...current, error }
+          : current,
+      );
+    fail(null);
+    try {
+      await activeBranch.holdNotes();
+    } catch (reason) {
+      fail({
+        ...describeFailure(reason, "load the message’s notes"),
+        sentence:
+          "The notes this message shared couldn’t be loaded. Try again.",
+      });
+      return "keep_draft";
+    }
     const { notes } = activeBranch.draft.snapshot();
-    setEditingBranch((current) =>
-      current && current.attemptId === activeBranch.attemptId
-        ? { ...current, error: null }
-        : current,
-    );
     try {
       const created = await client.branchFromMessage({
         command_id: activeBranch.attemptId,
@@ -2070,14 +2094,7 @@ function Conversation({
       });
       const sentenceText =
         failure.sentence || "The message wasn’t sent. Try again.";
-      setEditingBranch((current) =>
-        current && current.attemptId === activeBranch.attemptId
-          ? {
-              ...current,
-              error: { ...failure, sentence: sentenceText },
-            }
-          : current,
-      );
+      fail({ ...failure, sentence: sentenceText });
       return "keep_draft";
     }
   };

@@ -45,6 +45,8 @@ export function RestoreNotes({
 }) {
   const statusLine = useStatusLine();
   const wrote = useWrote();
+  const failed = (error: unknown, action: string) =>
+    statusLine.show({ message: failureText(error, action), tone: "error" });
   const restore = async () => {
     const back: NoteChange[] = [];
     const again: NoteChange[] = [];
@@ -79,10 +81,7 @@ export function RestoreNotes({
         }
       }
     } catch (error) {
-      statusLine.show({
-        message: failureText(error, "restore the note"),
-        tone: "error",
-      });
+      failed(error, "restore the note");
     }
     if (back.length) await wrote();
     const left = [
@@ -116,7 +115,11 @@ export function RestoreNotes({
       ...(back.length > 0 && {
         action: {
           label: "Undo",
-          run: () => void whiteboardApi.change(back).then(() => wrote()),
+          run: () =>
+            void whiteboardApi.change(back).then(
+              () => wrote(),
+              (error: unknown) => failed(error, "undo that"),
+            ),
         },
       }),
     });

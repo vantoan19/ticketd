@@ -707,6 +707,9 @@ test("editing an earlier message branches into a new Chat, restores drafts on ca
   };
   const client = createMockChatClient({ chats: [sourceChat] });
   const branchSpy = vi.spyOn(client, "branchFromMessage");
+  let unreadable = false;
+  client.sharedNotes = () =>
+    unreadable ? Promise.reject(new Error("busy")) : Promise.resolve([]);
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -760,11 +763,24 @@ test("editing an earlier message branches into a new Chat, restores drafts on ca
   ).toBe("My unsent draft");
 
   // Re-open Edit, simulate failure -> keeps edited text & kept attachments and shows reason in WaitingCard with Details toggle.
+  // Its notes can't be read at first: nothing is sent without them.
+  unreadable = true;
   fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
   const editedBox = screen.getByRole<HTMLTextAreaElement>("textbox", {
     name: /Codex$/,
   });
   fireEvent.change(editedBox, { target: { value: "Second prompt edited" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send in new Chat" }));
+  expect(await screen.findByText(/couldn’t be loaded/)).toBeTruthy();
+  expect(branchSpy).not.toHaveBeenCalled();
+  unreadable = false;
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Send in new Chat",
+      }).disabled,
+    ).toBe(false),
+  );
   branchSpy.mockRejectedValueOnce(
     new Error("workspace database error: Fork point unavailable"),
   );
