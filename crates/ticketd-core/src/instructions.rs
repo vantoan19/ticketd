@@ -324,7 +324,7 @@ pub struct ProjectTopicSlot {
     pub workspace_first_line: Option<String>,
 }
 
-/// One Project's instruction configuration and all 6 topic slots, from one snapshot.
+/// One Project's instruction configuration and all topic slots, from one snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectInstructions {
     pub project_id: String,
@@ -338,7 +338,7 @@ pub struct ProjectInstructions {
     /// The effective Workflow guide for this Project (Project choice, else Workspace default
     /// when `guide_mode == Inherit`, else `None`).
     pub effective_guide: Option<DocumentSummary>,
-    /// All 6 topics in display order.
+    /// All topics in display order.
     pub topics: Vec<ProjectTopicSlot>,
 }
 
@@ -816,7 +816,7 @@ impl Workspace {
         })
     }
 
-    /// One Project's Workflow guide choice, effective guide, and all 6 topic slots, from one snapshot.
+    /// One Project's Workflow guide choice, effective guide, and all topic slots, from one snapshot.
     pub fn project_instructions(&self, project_id: &str) -> Result<ProjectInstructions, Error> {
         self.read(|workspace| {
             let settings = project_guide_settings(&workspace.connection, project_id)?;

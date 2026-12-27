@@ -2,7 +2,7 @@
 //! history with its exact contents, payloads before references, and interrupted transfers.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Setup that fails must fail the test.
 
-use std::{fs, path::Path};
+use std::{fs, io::Cursor, path::Path};
 
 use ticketd_core::drive::DriveRemote;
 use ticketd_core::s3::S3Remote;
@@ -290,6 +290,60 @@ fn a_member_that_fails_to_download_is_named_and_can_be_retried() {
         .download_artifact(&desks.remote, &saved.id, None)
         .unwrap();
     assert!(reader.export_artifact(&saved.id, None, &out).is_err());
+}
+
+/// The shared manifest need not name every stored payload: a newer ticketd can write a File
+/// history this one cannot read. A desktop without the contents then asks the storage.
+#[test]
+fn a_stored_payload_the_manifest_does_not_name_holds_no_edit_back() {
+    let desks = desks();
+    let mut origin = desks.desk("A");
+    origin.sync_upload_workspace(&desks.remote, "Test").unwrap();
+    let notes = origin
+        .import_attachment_bytes("notes-1", "notes.txt", b"draft", |_, _| true)
+        .unwrap();
+    let reviewed = desks.directory.path().join("notes.txt");
+    fs::write(&reviewed, "reviewed notes").unwrap();
+    origin
+        .update_attachment_content(&notes.id, &reviewed, None)
+        .unwrap();
+    let member = NewArtifactMember {
+        name: Some("notes.txt".into()),
+        role: "notes".into(),
+        source: ArtifactSource::File {
+            id: notes.id.clone(),
+            revision: None,
+        },
+    };
+    let saved = origin
+        .save_artifact("save-1", design(vec![member], "notes.txt"))
+        .unwrap();
+    origin.sync_now(&desks.remote).unwrap();
+    let mut reader = desks.joined("B", AttachmentDownload::OnOpen);
+    reader.sync_now(&desks.remote).unwrap();
+
+    let files = RemoteKey::new(RemoteKind::Devices, "attachments");
+    let (version, manifest) = desks.file(&files);
+    let mut manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    assert!(manifest["histories"][&notes.id].is_object());
+    manifest["histories"][&notes.id] = serde_json::json!({ "written by": "a newer ticketd" });
+    desks
+        .remote
+        .write(
+            &desks.folder(),
+            &files,
+            "attachments.json",
+            Some(&version),
+            &mut Cursor::new(manifest.to_string().into_bytes()),
+        )
+        .unwrap();
+    reader.set_artifact_favorite(&saved.id, true).unwrap();
+    reader.sync_now(&desks.remote).unwrap();
+
+    assert_eq!(reader.sync_notices().unwrap(), []);
+    assert_eq!(reader.dirty_records().unwrap(), []);
+    origin.sync_now(&desks.remote).unwrap();
+    assert!(origin.artifact(&saved.id, None).unwrap().favorite);
 }
 
 #[test]
