@@ -360,7 +360,7 @@ blockquote.chat-quote {
   line-height: var(--text-ui-line);
 }
 /* "3 notes": words, not a reference, so they keep the row's own type. */
-.chat-records .chat-records-notes {
+.chat-records .chat-records-notes > * {
   padding: 0;
   margin: 0;
   border-radius: var(--tag-radius);
@@ -370,7 +370,7 @@ blockquote.chat-quote {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
-.chat-records .chat-records-notes:hover {
+.chat-records .chat-records-notes > *:hover {
   color: var(--link-foreground);
 }
 .chat-records-more {

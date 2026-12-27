@@ -32,9 +32,9 @@ export function NoteSentence({ change }: { change: NotesChange }) {
   return (
     <>
       {verb}{" "}
-      <RecordLink className="chat-records-notes" onClick={show}>
-        {count}
-      </RecordLink>
+      <span className="chat-records-notes">
+        <RecordLink onClick={show}>{count}</RecordLink>
+      </span>
       {tail}
     </>
   );
