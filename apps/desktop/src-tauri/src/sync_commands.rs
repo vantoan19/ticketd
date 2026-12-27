@@ -247,6 +247,7 @@ fn display(workspace: &Workspace, value: Option<&SyncValue>) -> String {
         None => String::new(),
         Some(SyncValue::Text(text)) => named(workspace, text),
         Some(SyncValue::Flag(flag)) => if *flag { "Yes" } else { "No" }.into(),
+        Some(SyncValue::Number(number)) => number.clone(),
         Some(SyncValue::Set(members)) => members
             .iter()
             .map(|member| named(workspace, member))

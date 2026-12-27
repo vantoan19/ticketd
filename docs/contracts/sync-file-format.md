@@ -61,7 +61,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, and returns to its earlier format once it has none of them; format 19 is reserved. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -84,13 +84,13 @@ A file is rejected as a whole, with the reason, when:
 - it does not start with a header, or the header is not valid YAML;
 - `kind` or `id` is missing, or an id is not a lowercase GUID;
 - a required field is missing, a field is unknown, or a value has the wrong form;
-- `format` is higher than this version reads;
+- `format` is a number this version does not read;
 - a ticket names itself in a relationship;
 - it is larger than 8 MiB, in which case it is not downloaded at all, or a header line is indented or nested more than 64 columns deep.
 
 A desktop does not write a file larger than 8 MiB either: the record stays on that desktop with a Needs attention notice naming it, and uploads once it is short enough. The device list and the Attachment list are not read when they are larger than that; the run stops and names the file.
 
-A rejected file changes nothing in the Workspace, and the desktop records a Needs attention notice that names the file and the reason. The next change made to that record in ticketd replaces the file. The notice goes once the file reads again; on the desktop that replaced it, the notice instead stays in the Inbox as already read and no longer counts towards Needs attention. It says the file could not be read, why, and that the earlier file is in Drive's version history, since nothing else records what the replaced file held. There is one exception: a file with a higher `format` was written by a newer ticketd and is never replaced by a desktop that cannot read it. Changes made to that record on such a desktop wait, and its sync status stays Needs attention, until it runs a ticketd that reads the file or the file is corrected; the file is read again each time the app starts. The format number is the only mark of a newer ticketd: an unknown field or section marker in a format this version reads is rejected like any other mistake and replaced by the next change. A ticketd version that adds a field or a section marker therefore raises `format`; a test in `sync_files.rs` pins the fields and markers of the current number. A new kind of record in a folder of its own does not raise it: a ticketd from before that kind does not look in the folder, so it never reads such a file. Automations and Automation agents joined format 1 this way. A field added to a kind of file that no released ticketd has written does not raise it either, since no ticketd that cannot read the field has ever written that file; `any_command` joined the Automation agent file this way. A new form of value in an existing field (such as the `<GUID> <n>` item of `parent_removed`) is rejected by older versions in the same way and also requires raising `format`; the test does not pin value forms, so nothing fails to remind of it.
+A rejected file changes nothing in the Workspace, and the desktop records a Needs attention notice that names the file and the reason. The next change made to that record in ticketd replaces the file. The notice goes once the file reads again; on the desktop that replaced it, the notice instead stays in the Inbox as already read and no longer counts towards Needs attention. It says the file could not be read, why, and that the earlier file is in Drive's version history, since nothing else records what the replaced file held. There is one exception: a file with a `format` this version does not read was written by a newer ticketd and is never replaced by a desktop that cannot read it. Changes made to that record on such a desktop wait, and its sync status stays Needs attention, until it runs a ticketd that reads the file or the file is corrected; the file is read again each time the app starts. The format number is the only mark of a newer ticketd: an unknown field or section marker in a format this version reads is rejected like any other mistake and replaced by the next change. A ticketd version that adds a field or a section marker therefore raises `format`; a test in `sync_files.rs` pins the fields and markers of the current number. A new kind of record in a folder of its own does not raise it: a ticketd from before that kind does not look in the folder, so it never reads such a file. Automations and Automation agents joined format 1 this way. A field added to a kind of file that no released ticketd has written does not raise it either, since no ticketd that cannot read the field has ever written that file; `any_command` joined the Automation agent file this way. A new form of value in an existing field (such as the `<GUID> <n>` item of `parent_removed`) is rejected by older versions in the same way and also requires raising `format`; the test does not pin value forms, so nothing fails to remind of it.
 
 When a file uses a legacy GitHub issue ID already held by an issue at a different site, ticketd leaves the file and the Workspace record in place. Local changes to that record wait until the file is corrected or removed.
 
@@ -153,6 +153,9 @@ Older desktops ignore the `attachment_tags/` folder. The managed manifest and by
 | `ref`                | Required. The Ticket reference; it never changes.                             |
 | `title`              | Required, not blank.                                                          |
 | `status`             | Required: Todo, In progress, In review, Done, Canceled or Duplicate.          |
+| `project_status`     | Format 20. GUID of the Project's own status. See below.                       |
+| `assigned_agent`     | Format 20. GUID of the saved Agent the ticket is assigned to.                 |
+| `fields`             | Format 20. Field values by field GUID. See below.                             |
 | `project`, `plan`    | GUID of the project and of the Plan.                                          |
 | `parent`             | GUID of the parent ticket.                                                    |
 | `blocked_by`         | GUIDs of the tickets that block this one.                                     |
@@ -163,6 +166,8 @@ Older desktops ignore the `attachment_tags/` folder. The managed manifest and by
 | `discovered`         | GUIDs of tickets discovered while working on this one.                        |
 | `duplicate_of`       | GUID of the canonical ticket.                                                 |
 | `duplicate_restore`  | The status the ticket returns to when it stops being a duplicate.             |
+| `duplicate_restore_project_status` | Format 20. The Project status that goes with `duplicate_restore`. |
+| `scoped_tags`        | Format 20 only. `true` where an earlier format would have been 8 or later.    |
 | `group_values`       | Formats 7 and 8. At most one `<group GUID> <stored tag name>` item per group. |
 | `tags`               | Lowercase tag names.                                                          |
 | `documents`          | GUIDs of linked Documents.                                                    |
@@ -173,6 +178,29 @@ Older desktops ignore the `attachment_tags/` folder. The managed manifest and by
 | `source_*`           | External-source provenance; see below.                                        |
 
 The text after the header is the description. Activities and Implementation evidence follow as sections, oldest first.
+
+`project_status`, `assigned_agent` and `fields` name records by GUID. A desktop keeps an entry whose record it does not have, and writes it back with every later change to the ticket. A file of any format may add them by hand; ticketd writes it back as format 20.
+
+```yaml
+fields:
+  "5b1e0000-0000-4000-8000-000000000001": "2026-12-04"
+  "a09b0000-0000-4000-8000-000000000002": 12.5
+```
+
+A value under `fields` takes one of these forms. The type is checked only by a desktop that knows the field.
+
+| Field type      | Value                                                           |
+| --------------- | --------------------------------------------------------------- |
+| Text, link      | Text in quotes                                                  |
+| Number          | A bare number of at most 15 significant digits; `12.50` is `12.5` |
+| Date            | Text in quotes such as `"2026-12-04"`                           |
+| Checkbox        | `true`; an unticked box has no line                             |
+| Single choice   | The option's GUID, in quotes                                    |
+| Multiple choice | A list of option GUIDs                                          |
+
+Each field merges on its own. Lists combine both desktops' changes. Any other value changed on two desktops goes to Needs review. `status` and `project_status` are one value: both come from the same desktop, or they go to Needs review together.
+
+A format-20 file writes `group_values` only when the ticket carries grouped tags, and `scoped_tags: true` when it uses a change to Tickets scope. So a ticket that drops its format-20 entries is written byte for byte as it was before them.
 
 An externally sourced ticket carries `source_provider`, `source_external_id`, `source_locator`, `source_display`, `source_url`, `source_origin` (imported or published), `source_linked_at`, `source_authority` (external or local), `source_authority_changed_at` and `source_state_category` (open, completed, not_planned, duplicate or unknown). The observed state can also carry `source_state_name` (the tracker’s display label), `source_updated_at` and `source_partition` (the provider-defined part, such as a GitHub repository). The identity and observation travel between devices. Connection settings, IDs and removal state stay on each device.
 
@@ -234,7 +262,9 @@ over that limit. Its format-13 root has the record kind in the header and a JSON
 array of page digests and versions in the body. A reader verifies the pages,
 then applies the assembled record with the usual merge rules. An unavailable
 page delays that record until a later sync. Clients that see the format-13
-root and cannot read it leave it alone.
+root and cannot read it leave it alone. The root of a Ticket with format-20
+entries says format 20 instead: a ticketd that reads pages but not those
+entries would otherwise take the root apart and replace it.
 
 Current Ticket and Plan writers add an evidence-history comment to their
 file header. If a pending older writer replaces a paged root with an
