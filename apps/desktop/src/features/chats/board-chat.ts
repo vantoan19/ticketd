@@ -5,7 +5,6 @@ import type { NoteChange } from "@/features/whiteboards/api";
 export type BoardChat = {
   /** Writes an answer's words on the board, under the Agent's name. */
   keep: (text: string) => void;
-  show: (noteId: string | string[]) => void;
   boardId: string;
   /** The open Chat says which Agent its answers come from. */
   opened: (harnessId: string) => void;

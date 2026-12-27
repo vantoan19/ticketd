@@ -5,7 +5,7 @@ import {
   SHOW_NOTE,
   type BoardChat,
 } from "@/features/chats/board-chat";
-import { whiteboardApi, type Note } from "@/features/whiteboards/api";
+import { whiteboardApi } from "@/features/whiteboards/api";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
 
@@ -19,10 +19,6 @@ export function useBoardChat(
   const wrote = useWrote();
   const board = useMemo<BoardChat | null>(() => {
     if (!boardId) return null;
-    const show = (noteId: string | string[], kept?: Note) =>
-      void window.dispatchEvent(
-        new CustomEvent(SHOW_NOTE, { detail: { boardId, noteId, kept } }),
-      );
     const keep = async (text: string) => {
       const note = await whiteboardApi.add(
         boardId,
@@ -35,11 +31,14 @@ export function useBoardChat(
           : undefined,
       );
       await wrote();
-      show(note.id, note);
+      window.dispatchEvent(
+        new CustomEvent(SHOW_NOTE, {
+          detail: { boardId, noteId: note.id, kept: note },
+        }),
+      );
     };
     return {
       boardId,
-      show: (noteId) => show(noteId),
       opened: (id) => {
         harness.current = id;
       },

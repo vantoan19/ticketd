@@ -46,6 +46,8 @@ import {
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import type { NoteTarget } from "@/features/whiteboards/Whiteboards";
 import { SCRATCHPAD_BOARD_ID, whiteboardApi } from "@/features/whiteboards/api";
+import { toFailure } from "@/lib/api/bridge-failure";
+import { failureText } from "@/lib/api/describe-failure";
 import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
@@ -730,13 +732,23 @@ function AppContent() {
     if ("board" in link) return openBoard(link.board);
     const key = ++noteTargetKey.current;
     const noteId = link.note;
-    void whiteboardApi.note([noteId].flat()[0]!).then(
-      (note) => {
-        setNoteTarget({ noteId, key });
-        openBoard(note.board_id);
-      },
-      (error) => {
-        setNoteTarget({ noteId, key, error: String(error) });
+    // Wherever the notes are now; of several, the first still on a board.
+    void Promise.allSettled([noteId].flat().map(whiteboardApi.note)).then(
+      (read) => {
+        const found = read.find((each) => each.status === "fulfilled");
+        if (found) {
+          setNoteTarget({ noteId, key });
+          return openBoard(found.value.board_id);
+        }
+        const { reason } = read[0] as PromiseRejectedResult;
+        setNoteTarget({
+          noteId,
+          key,
+          error:
+            toFailure(reason).kind === "not_found"
+              ? "It is in Trash or no longer exists."
+              : failureText(reason, "open the note"),
+        });
         openBoard(null);
       },
     );

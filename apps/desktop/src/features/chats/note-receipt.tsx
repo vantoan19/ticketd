@@ -7,11 +7,7 @@ import { WhiteboardNavigation } from "@/features/documents/navigation";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { failureText } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
-import {
-  BoardChatContext,
-  RESTORED_NOTES,
-  type RestoredNotes,
-} from "./board-chat";
+import { RESTORED_NOTES, type RestoredNotes } from "./board-chat";
 import type { RecordChange } from "./client";
 import { noteWords } from "./model";
 
@@ -22,13 +18,9 @@ export type NotesChange = Extract<
 
 /** "Added 3 notes": the count goes to those notes on their board. */
 export function NoteSentence({ change }: { change: NotesChange }) {
-  const beside = useContext(BoardChatContext);
   const openBoard = useContext(WhiteboardNavigation);
   const { verb, count, tail, ids } = noteWords(change);
-  const show = () =>
-    beside?.boardId === change.board_id
-      ? beside.show(ids)
-      : openBoard?.({ note: ids });
+  const show = () => openBoard?.({ note: ids });
   return (
     <>
       {verb}{" "}
