@@ -8,12 +8,17 @@ import type { ProjectStatusRef } from "./ProjectStatusRef";
 import type { RelatedTicket } from "./RelatedTicket";
 import type { SourcePill } from "./SourcePill";
 import type { Status } from "./Status";
+import type { TicketFieldValue } from "./TicketFieldValue";
 
 /**
  * A ticket as a list or board row shows it: its own values without the body, and
  * what the row says about its relationships. The detail pane reads the whole Ticket.
  */
-export type TicketRow = { id: string, local_number: number, reference: string, title: string, status: Status, project_status?: ProjectStatusRef, assigned_agent?: AssignedAgent, trashed: boolean, project_id: string | null, plan_id: string | null, availability: string | null, updated_at: string | null, tags: Array<string>,
+export type TicketRow = { id: string, local_number: number, reference: string, title: string, status: Status, project_status?: ProjectStatusRef, assigned_agent?: AssignedAgent,
+/**
+ * The values of its fields, left out when it has none.
+ */
+fields?: Array<TicketFieldValue>, trashed: boolean, project_id: string | null, plan_id: string | null, availability: string | null, updated_at: string | null, tags: Array<string>,
 /**
  * The latest progress Activity, with a bounded brief.
  */

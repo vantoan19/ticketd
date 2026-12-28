@@ -648,7 +648,10 @@ fn an_exported_tickets_markdown_names_its_project_status() {
         "{text}"
     );
     let copied = workspace.ticket_export_markdown(&ticket).unwrap();
-    assert!(copied.starts_with("# "), "{copied}");
+    assert!(
+        copied.starts_with("---\nproject_status: \"Drafting\"\n---\n\n# "),
+        "{copied}"
+    );
 }
 
 #[test]

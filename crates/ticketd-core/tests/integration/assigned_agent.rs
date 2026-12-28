@@ -3,7 +3,7 @@
 
 use ticketd_core::{
     AgentChanges, Automation, AutomationDefinition, Error, MarkdownExportSource, Step, StepAction,
-    SyncKind, TicketFilter, TicketPatch, Trigger, Workspace, WorkspaceEventType,
+    SyncKind, TicketFilter, TicketPatch, Trigger, Workspace, WorkspaceActor, WorkspaceEventType,
 };
 
 use crate::support::sync_desks::Devices;
@@ -238,19 +238,19 @@ fn assigning_starts_nothing_on_this_desktop_or_the_next() {
     for (device, (started, before, cursor)) in watching.into_iter().enumerate() {
         let workspace = &mut devices.workspaces[device];
         assert_eq!(runs(workspace, &started), before, "desktop {device}");
-        // Only the desktop that assigned logs it, and only as an assignment.
+        // An assignment only, and the other desktop knows it came through Workspace sync.
         let events: Vec<_> = workspace
             .workspace_events_after(cursor, 100)
             .unwrap()
             .into_iter()
-            .map(|event| event.kind)
+            .map(|event| (event.kind, event.actor))
             .collect();
-        let expected: &[_] = if device == 0 {
-            &[WorkspaceEventType::TicketAssigned]
-        } else {
-            &[]
-        };
-        assert_eq!(events, expected, "desktop {device}");
+        let actor = [WorkspaceActor::Person, WorkspaceActor::WorkspaceSync][device];
+        assert_eq!(
+            events,
+            [(WorkspaceEventType::TicketAssigned, actor)],
+            "desktop {device}"
+        );
     }
 }
 

@@ -1,0 +1,333 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { client, type Project, type Ticket } from "@/lib/api/client";
+import { TestOpenTicket } from "./open-ticket/testing";
+import { CardFields } from "./CardFields";
+import { OnCards } from "./OnCards";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { TicketContextLine } from "./TicketContextLine";
+import { TicketFieldValue } from "./TicketFieldValue";
+import { historySentence } from "./history-sentence";
+import type { LinkedWorkState } from "./useLinkedWork";
+
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const def = (id: string, name: string, more: object = {}) => ({
+  id,
+  name,
+  type: "text" as const,
+  on_cards: false,
+  types: [],
+  options: [],
+  ...more,
+});
+const fields = [
+  def("h", "Headline", { on_cards: true }),
+  def("w", "Words", { type: "number" }),
+  def("c", "Cleared", { type: "checkbox", on_cards: true }),
+  def("p", "Publish date", { type: "date", on_cards: true }),
+  def("s", "Severity", { types: ["bug"] }),
+];
+const projects = [
+  { id: "p1", name: "Marketing", path: "", paths: [], fields },
+  { id: "p2", name: "Mori", path: "", paths: [] },
+] as Project[];
+
+const headline = (value: string) => ({
+  id: "h",
+  name: "Headline",
+  type: "text" as const,
+  value,
+});
+
+function ticketWith(overrides: Partial<Ticket> = {}): Ticket {
+  return {
+    id: "t1",
+    reference: "T-KQ1",
+    title: "Unify menus",
+    body: "",
+    status: "Todo",
+    trashed: false,
+    tags: [],
+    project_id: "p1",
+    plan_id: null,
+    availability: null,
+    parent: null,
+    children: [],
+    prerequisites: [],
+    fields: [headline("Old words")],
+    ...overrides,
+  };
+}
+
+const line = (ticket: Ticket) => (
+  <TestOpenTicket ticket={ticket}>
+    <StatusLineRegion>
+      <TicketContextLine
+        rail
+        projects={projects}
+        plans={[]}
+        work={
+          {
+            ticket,
+            current: null,
+            remove: vi.fn(),
+            openLink: vi.fn(),
+          } as unknown as LinkedWorkState
+        }
+        select={vi.fn()}
+        onOpenSubtickets={vi.fn()}
+      />
+    </StatusLineRegion>
+  </TestOpenTicket>
+);
+
+const saves = () =>
+  vi.spyOn(client, "changeTicket").mockImplementation(async () => ticketWith());
+
+const row = (name: string | RegExp) => screen.getByRole("button", { name });
+
+test("filled, on-card and this type's fields show, and the rest wait", () => {
+  render(line(ticketWith()));
+  expect(row("Headline: Old words")).toBeTruthy();
+  expect(row("Publish date: Empty")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Words/ })).toBeNull();
+  fireEvent.click(row("1 empty field"));
+  expect(row("Words: Empty")).toBeTruthy();
+  // A field for another ticket type isn't offered.
+  expect(screen.queryByRole("button", { name: /^Severity/ })).toBeNull();
+  cleanup();
+  render(line(ticketWith({ tags: ["bug"] })));
+  expect(row("Severity: Empty")).toBeTruthy();
+});
+
+test("a Project without fields adds no rows, and folds kept values", () => {
+  const { container } = render(
+    line(ticketWith({ project_id: "p2", fields: [] })),
+  );
+  expect(container.querySelector("[data-field]")).toBeNull();
+  cleanup();
+  render(line(ticketWith({ project_id: "p2" })));
+  fireEvent.click(row("Kept from Marketing · 1"));
+  expect(screen.getByText("Old words")).toBeTruthy();
+});
+
+test("Enter saves against the value edited, and a failed save keeps the text", async () => {
+  const change = saves().mockRejectedValueOnce({
+    code: "disk_full",
+    message: "disk full",
+  });
+  const value = (ticket: Ticket) => (
+    <StatusLineRegion>
+      <TicketFieldValue
+        rail
+        ticket={ticket}
+        field={fields[0]!}
+        refresh={async () => {}}
+      />
+    </StatusLineRegion>
+  );
+  const { rerender } = render(value(ticketWith()));
+  fireEvent.click(row("Headline: Old words"));
+  const input = screen.getByRole("textbox", { name: "Headline" });
+  fireEvent.change(input, { target: { value: "New words" } });
+  // A change arriving while the person types doesn't replace their text.
+  rerender(value(ticketWith({ fields: [headline("From another desktop")] })));
+  expect((input as HTMLInputElement).value).toBe("New words");
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { h: "New words" },
+    expected_fields: { h: "Old words" },
+  });
+  expect((input as HTMLInputElement).value).toBe("New words");
+  expect(screen.getByRole("alert").textContent).toContain("Not saved");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Retry/ }));
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { h: "New words" },
+    expected_fields: { h: "From another desktop" },
+  });
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("Escape leaves the value and gives the row the focus back", () => {
+  const change = saves();
+  render(line(ticketWith()));
+  fireEvent.click(row("Headline: Old words"));
+  const input = screen.getByRole("textbox", { name: "Headline" });
+  fireEvent.change(input, { target: { value: "No" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(document.activeElement).toBe(row("Headline: Old words"));
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("leaving the box saves it, and an emptied box clears", async () => {
+  const change = saves();
+  render(line(ticketWith()));
+  fireEvent.click(row("Headline: Old words"));
+  const input = screen.getByRole("textbox", { name: "Headline" });
+  fireEvent.change(input, { target: { value: "" } });
+  await act(async () => {
+    fireEvent.blur(input);
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { h: null },
+    expected_fields: { h: "Old words" },
+  });
+});
+
+test("a checkbox ticks and can be undone", async () => {
+  const change = saves();
+  render(line(ticketWith()));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("checkbox", { name: "Cleared" }));
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { c: true },
+    expected_fields: { c: null },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { c: null },
+    expected_fields: { c: true },
+  });
+});
+
+test("a date is typed into the month's box", async () => {
+  const change = saves();
+  render(line(ticketWith()));
+  fireEvent.click(row("Publish date: Empty"));
+  const box = screen.getByRole("textbox", { name: "Date" });
+  fireEvent.change(box, { target: { value: "2026-12-31" } });
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { p: "2026-12-31" },
+    expected_fields: { p: null },
+  });
+});
+
+test("a card shows two values and says how many wait", () => {
+  render(
+    <CardFields
+      fields={fields.map((field) => ({ ...field, on_cards: true }))}
+      ticket={{
+        fields: [
+          headline("One"),
+          { id: "w", name: "Words", type: "number", value: 450 },
+          { id: "c", name: "Cleared", type: "checkbox", value: true },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText("Words")).toBeTruthy();
+  expect(screen.getByText("+1")).toBeTruthy();
+  expect(screen.queryByText("Cleared")).toBeNull();
+});
+
+test("Activity words a field's change by its type", () => {
+  const entry = (from: string, to: string) => ({
+    kind: "field:p",
+    from_value: from,
+    to_value: to,
+    timestamp: "",
+    editing_agent: null,
+    field: { id: "p", name: "Publish date" },
+  });
+  const lookups = {
+    project: () => undefined,
+    plan: () => undefined,
+    fieldType: () => "date" as const,
+  };
+  const year = new Date().getFullYear();
+  expect(
+    historySentence(entry(`${year}-12-04`, `${year}-12-11`), lookups),
+  ).toMatch(/^Publish date: .*4.* → .*11/);
+  expect(historySentence(entry(`${year}-12-04`, ""), lookups)).toBe(
+    "Publish date cleared",
+  );
+});
+
+test("On cards shows or hides a field on the Project's cards", async () => {
+  const set = vi.spyOn(client, "setProjectFieldOnCards").mockResolvedValue();
+  render(
+    <TestReads>
+      <OnCards project="p1" fields={fields} onError={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.click(row("On cards: Headline, Cleared, Publish date"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: /Words/ }));
+  });
+  expect(set).toHaveBeenLastCalledWith("p1", "w", true);
+});
+
+test("a day picked in the month is what Retry sends", async () => {
+  const change = saves().mockRejectedValueOnce({
+    code: "conflict",
+    message: "changed",
+  });
+  const value = (ticket: Ticket) => (
+    <StatusLineRegion>
+      <TicketFieldValue
+        rail
+        ticket={ticket}
+        field={fields[3]!}
+        refresh={async () => {}}
+      />
+    </StatusLineRegion>
+  );
+  const publish = (day: string) =>
+    ticketWith({
+      id: "t2",
+      fields: [{ id: "p", name: "Publish date", type: "date", value: day }],
+    });
+  const { rerender } = render(value(publish("2026-12-04")));
+  fireEvent.click(row(/^Publish date/));
+  await act(async () => {
+    fireEvent.click(row(/Dec 11/));
+  });
+  rerender(value(publish("2026-12-07")));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Retry/ }));
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { p: "2026-12-11" },
+    expected_fields: { p: "2026-12-07" },
+  });
+});
+
+test("a second click waits for the first save", async () => {
+  const change = vi
+    .spyOn(client, "changeTicket")
+    .mockReturnValue(new Promise(() => {}));
+  render(line(ticketWith({ id: "t3" })));
+  const box = screen.getByRole("checkbox", { name: "Cleared" });
+  fireEvent.click(box);
+  fireEvent.click(box);
+  expect(change).toHaveBeenCalledTimes(1);
+});

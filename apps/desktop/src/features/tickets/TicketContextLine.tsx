@@ -67,6 +67,8 @@ import {
 } from "./agent-picking";
 import { AgentPicker, AssignedFace } from "./AgentPicker";
 import { AgentStart } from "./AgentStart";
+import { fieldRows, fieldWords, keptFields } from "./fields";
+import { TicketFieldValue } from "./TicketFieldValue";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import {
   isPromoteClick,
@@ -243,17 +245,24 @@ function PropertyRow({
   label,
   rail,
   tone,
+  field = false,
   children,
 }: {
   label: string;
   rail: boolean;
   tone?: "muted" | undefined;
+  /** A row the ticket's Project adds, or one that stands among them. */
+  field?: boolean;
   children: ReactNode;
 }) {
   return rail ? (
-    <div className="ticket-rail-property" data-tone={tone}>
+    <div
+      className="ticket-rail-property"
+      data-tone={tone}
+      data-field={field ? "" : undefined}
+    >
       <span className="ticket-rail-label" aria-hidden="true">
-        {label}
+        {field ? <span>{label}</span> : label}
       </span>
       {children}
     </div>
@@ -357,6 +366,8 @@ export function TicketContextLine({
   const readOnly = ticket.trashed;
   const picker = { ticket, projects, plans, refresh: changed };
   const picking = useAgentPicking();
+  const [allFields, setAllFields] = useState(false);
+  const [keptOpen, setKeptOpen] = useState(false);
   const project = projects.find(({ id }) => id === ticket.project_id);
   const plan = plans.find(({ id }) => id === ticket.plan_id);
   const projectName = project
@@ -552,8 +563,8 @@ export function TicketContextLine({
       ),
     );
   }
-  // The Agent stands where a Project's own fields do, under Project and Plan.
-  // Unassigned, it shows only while one is being picked.
+  // The Project's fields follow Plan, and the Agent stands where its field does.
+  // Without one, the Agent shows once assigned or while one is being picked.
   const assigned = ticket.assigned_agent;
   const openProperties = () => {
     if (rootRef.current) openAgentPicker(ticket.reference, rootRef.current);
@@ -563,7 +574,14 @@ export function TicketContextLine({
     !!picking &&
     picking.reference === ticket.reference &&
     picking.anchor.dataset.agentRoot === propertiesId;
-  if (assigned || pickingAgent) {
+  const fields = project?.fields ?? [];
+  const rows = fieldRows(fields, ticket, {
+    rail,
+    all: allFields,
+    picking: pickingAgent,
+  });
+  const hasAgentField = fields.some(({ type }) => type === "agent");
+  const agentRow = (label: string) => {
     const gone = assigned && !assigned.available;
     const agentPicker = (
       <AgentPicker
@@ -596,18 +614,100 @@ export function TicketContextLine({
         }
       />
     );
-    addRow(
-      "Agent",
-      assigned && !gone && !readOnly ? (
-        <span className="field-agent">
-          {agentPicker}
-          <AgentStart ticket={ticket} agent={assigned} rail={rail} />
-        </span>
-      ) : (
-        agentPicker
+    chips.push(
+      <PropertyRow
+        key="Agent"
+        label={label}
+        rail={rail}
+        field={fields.length > 0}
+      >
+        {assigned && !gone && !readOnly ? (
+          <span className="field-agent">
+            {agentPicker}
+            <AgentStart ticket={ticket} agent={assigned} rail={rail} />
+          </span>
+        ) : (
+          agentPicker
+        )}
+      </PropertyRow>,
+    );
+  };
+  for (const field of rows.shown) {
+    if (field.type === "agent") agentRow(field.name);
+    else
+      chips.push(
+        <PropertyRow
+          key={`field:${field.id}`}
+          label={field.name}
+          rail={rail}
+          field
+        >
+          <TicketFieldValue
+            // A box left open on one ticket is not another's.
+            key={`${ticket.id}:${field.id}`}
+            ticket={ticket}
+            field={field}
+            rail={rail}
+            refresh={changed}
+          />
+        </PropertyRow>,
+      );
+  }
+  const agentShown = rows.shown.some(({ type }) => type === "agent");
+  if (!agentShown && (pickingAgent || (assigned && !hasAgentField)))
+    agentRow("Agent");
+  // The lines that fold and unfold stand in rows of their own, like the fields.
+  const foldRow =
+    (key: string, open: boolean, toggle: () => void) =>
+    (words: ReactNode, below?: ReactNode) => (
+      <div key={key} className="ticket-rail-property" data-field="">
+        <button
+          type="button"
+          className="field-more"
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          <DesktopIcon name={open ? "ChevronDown" : "ChevronRight"} size={12} />
+          {words}
+        </button>
+        {below}
+      </div>
+    );
+  if (rail && (rows.hidden > 0 || allFields))
+    chips.push(
+      foldRow("empty-fields", allFields, () => setAllFields(!allFields))(
+        allFields
+          ? "Hide empty fields"
+          : `${rows.hidden} empty ${rows.hidden === 1 ? "field" : "fields"}`,
       ),
     );
-  }
+  if (!rail && rows.hidden > 0)
+    addRow(
+      "More fields",
+      <RailRow
+        muted
+        aria-expanded={allFields}
+        onClick={() => setAllFields(!allFields)}
+      >
+        {allFields
+          ? "Fewer fields"
+          : `+${rows.hidden} ${rows.hidden === 1 ? "field" : "fields"}`}
+      </RailRow>,
+    );
+  const kept = keptFields(projects, ticket);
+  if (rail && kept.values.length > 0)
+    chips.push(
+      foldRow("kept", keptOpen, () => setKeptOpen(!keptOpen))(
+        `Kept from ${kept.from ?? "another Project"} · ${kept.values.length}`,
+        keptOpen &&
+          kept.values.map((value) => (
+            <span key={value.id} className="field-kept">
+              <span>{value.name}</span>
+              <span>{fieldWords(value)}</span>
+            </span>
+          )),
+      ),
+    );
   const chatsRow = (
     <ChatsRow key="Chats" ticket={ticket} folder={projectFolder} rail={rail} />
   );
@@ -815,7 +915,7 @@ export function TicketContextLine({
           </DropdownMenuItem>
         );
       })}
-      {!assigned && (
+      {!assigned && !agentShown && (
         // After the menu has closed, so that the picker keeps the focus.
         <DropdownMenuItem onSelect={() => setTimeout(openProperties)}>
           <DesktopIcon name="Bot" size={14} />
@@ -825,7 +925,9 @@ export function TicketContextLine({
           </DropdownMenuShortcut>
         </DropdownMenuItem>
       )}
-      {(missing.length > 0 || !assigned) && <DropdownMenuSeparator />}
+      {(missing.length > 0 || (!assigned && !agentShown)) && (
+        <DropdownMenuSeparator />
+      )}
       {linkActions.map(({ kind, label }) => {
         const icon =
           kind === "blocked_by"

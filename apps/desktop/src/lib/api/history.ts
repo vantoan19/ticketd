@@ -19,6 +19,8 @@ const baseHistoryEntrySchema = lazySchema(() =>
     /** The Agents' names on an `assigned_agent` change; the values are IDs. */
     from_agent: z.string().optional(),
     to_agent: z.string().optional(),
+    /** The field of a `field:<id>` change. */
+    field: z.object({ id: z.string(), name: z.string() }).optional(),
   }),
 );
 

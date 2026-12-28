@@ -716,6 +716,9 @@ function TicketListBody({
                 <DisplayMenu
                   onError={workspace.setError}
                   project={scopedProject?.id}
+                  fields={
+                    scopedProject?.archived ? undefined : scopedProject?.fields
+                  }
                   rowsOnly={trash || Boolean(navigation.plan)}
                 />
               )}

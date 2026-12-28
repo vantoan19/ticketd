@@ -1,0 +1,295 @@
+// What the app shows of a Project's fields: which rows and card values, and how a value
+// reads and is typed. The core checks and stores every value.
+import type { FieldValue, ProjectField } from "@/lib/api/client";
+
+/** A calendar day is read and written at UTC midnight, so no time zone moves it. */
+const atUtc = (day: string) => new Date(`${day}T00:00:00Z`);
+const isoDay = (date: Date) => date.toISOString().slice(0, 10);
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The person's calendar day. */
+export function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** "Dec 4", with the year when it is not this one. */
+export function formatDay(
+  day: string,
+  { locale, weekday }: { locale?: string; weekday?: boolean } = {},
+): string {
+  const date = atUtc(day);
+  if (Number.isNaN(date.getTime())) return day;
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+    ...(weekday && { weekday: "short" }),
+    ...(!day.startsWith(localToday().slice(0, 4)) && { year: "numeric" }),
+  }).format(date);
+}
+
+/** The first day of the week where the person is: 0 is Sunday. */
+export function weekStart(locale: string = navigator.language): number {
+  type Week = { firstDay: number };
+  const found = new Intl.Locale(locale) as Intl.Locale & {
+    getWeekInfo?: () => Week;
+    weekInfo?: Week;
+  };
+  return ((found.getWeekInfo?.() ?? found.weekInfo)?.firstDay ?? 7) % 7;
+}
+
+/** The whole weeks that hold the month "YYYY-MM". */
+export function monthDays(month: string, firstDay: number): string[] {
+  const first = atUtc(`${month}-01`);
+  const lead = (first.getUTCDay() - firstDay + 7) % 7;
+  const last = new Date(
+    Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0),
+  );
+  const count = Math.ceil((lead + last.getUTCDate()) / 7) * 7;
+  return Array.from({ length: count }, (_, index) =>
+    isoDay(new Date(first.getTime() + (index - lead) * 86_400_000)),
+  );
+}
+
+// Dots go: they end short names ("janv.") and part the numbers of a date.
+const plain = (text: string) =>
+  text.toLowerCase().replaceAll(".", " ").replace(/\s+/g, " ").trim();
+
+/** A language's own words around a day: month names, weekday names and the rest. */
+function dayWords(locale: string | undefined) {
+  const months = new Map<string, number>();
+  const weekdays = new Set<string>();
+  const fillers = new Set<string>();
+  const tokens = (text: string) => plain(text).match(/\p{L}+/gu) ?? [];
+  for (const where of ["en-US", locale])
+    for (const style of ["short", "long"] as const)
+      // Twelve month starts name every month; January's first twelve every weekday.
+      for (const date of Array.from({ length: 12 }, (_, index) => [
+        new Date(Date.UTC(2026, index, 1)),
+        new Date(Date.UTC(2026, 0, 1 + index)),
+      ]).flat()) {
+        const parts = new Intl.DateTimeFormat(where, {
+          timeZone: "UTC",
+          year: "numeric",
+          month: style,
+          day: "numeric",
+          weekday: style,
+        }).formatToParts(date);
+        for (const { type, value } of parts)
+          if (type === "weekday") weekdays.add(plain(value));
+          // A month written with a number ("thg 12", "5月") is read as that number.
+          else if (type === "month" && !/\d/.test(value))
+            for (const word of tokens(value))
+              months.set(word, date.getUTCMonth() + 1);
+          else if (type === "month")
+            for (const word of tokens(value)) fillers.add(word);
+          else if (type === "literal")
+            for (const word of tokens(value)) fillers.add(word);
+      }
+  // "4th" is read, too.
+  for (const ordinal of ["st", "nd", "rd", "th"]) fillers.add(ordinal);
+  return { months, weekdays, fillers };
+}
+
+const DIGITS = /^\d+$/;
+
+/**
+ * The day typed into the box: null when it is empty. What can't be read goes on as
+ * typed, so that the core says what it accepts.
+ */
+export function parseDay(text: string, locale?: string): string | null {
+  const typed = text.trim();
+  if (!typed) return null;
+  const { months, weekdays, fillers } = dayWords(locale);
+  let rest = plain(typed);
+  // A weekday's name can hold a number, so it goes first.
+  for (const name of [...weekdays].sort((a, b) => b.length - a.length)) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const found = new RegExp(`(?<![\\p{L}\\d])${escaped}(?![\\p{L}\\d])`, "u");
+    if (!found.test(rest)) continue;
+    rest = rest.replace(found, " ");
+    break;
+  }
+  let month: number | undefined;
+  const numbers: string[] = [];
+  for (const word of rest.match(/\p{L}+|\d+/gu) ?? []) {
+    if (DIGITS.test(word)) numbers.push(word);
+    else if (fillers.has(word)) continue;
+    else if (month === undefined && months.has(word)) month = months.get(word);
+    else return text;
+  }
+  let year: string | undefined;
+  let day: number;
+  const fourFirst = numbers[0]?.length === 4;
+  if (month !== undefined) {
+    if (numbers.length < 1 || numbers.length > 2) return text;
+    if (fourFirst) year = numbers.shift();
+    day = Number(numbers[0]);
+    year ??= numbers[1];
+  } else if (fourFirst) {
+    if (numbers.length !== 3) return text;
+    year = numbers[0];
+    month = Number(numbers[1]);
+    day = Number(numbers[2]);
+  } else {
+    if (numbers.length < 2 || numbers.length > 3) return text;
+    // The order of day and month is the person's.
+    const order = new Intl.DateTimeFormat(locale)
+      .formatToParts(new Date(2026, 0, 2))
+      .find(({ type }) => type === "day" || type === "month")?.type;
+    const [first, second] = [Number(numbers[0]), Number(numbers[1])];
+    [month, day] = order === "month" ? [first, second] : [second, first];
+    year = numbers[2];
+  }
+  if (year?.length === 2) year = `20${year}`;
+  year ??= localToday().slice(0, 4);
+  if (year.length !== 4 || !(month >= 1 && month <= 12)) return text;
+  if (!(day >= 1 && day <= 31)) return text;
+  // Not through Date, which would roll Feb 30 into March.
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+/** The heads of a month's columns: two letters, unless two of them would read alike. */
+export function weekdayHeads(
+  days: readonly string[],
+  locale?: string,
+): string[] {
+  const names = (weekday: "short" | "narrow") =>
+    days
+      .slice(0, 7)
+      .map((day) =>
+        new Intl.DateTimeFormat(locale, { weekday, timeZone: "UTC" }).format(
+          atUtc(day),
+        ),
+      );
+  const two = names("short").map((name) => name.slice(0, 2));
+  return new Set(two).size === 7 ? two : names("narrow");
+}
+
+export function formatNumber(
+  value: number,
+  locale?: string,
+  { grouping = true }: { grouping?: boolean } = {},
+): string {
+  return new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 20,
+    useGrouping: grouping,
+  }).format(value);
+}
+
+/** The number typed in the person's format, in the form the core reads. */
+export function parseNumber(text: string, locale?: string): string | null {
+  const typed = text.trim();
+  if (!typed) return null;
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+  const part = (type: string) =>
+    parts.find((found) => found.type === type)?.value ?? "";
+  const group = `[${part("group").replace(/\s/g, "\\s")}]`;
+  const point = `[${part("decimal")}]`;
+  const grouped = new RegExp(
+    `^[+-]?(?:\\d{1,3}(?:(?:${group}\\d{2,3})*${group}\\d{3})?|\\d+)(?:${point}\\d*)?$`,
+  );
+  if (!grouped.test(typed)) return typed;
+  return typed
+    .replace(new RegExp(group, "g"), "")
+    .replace(new RegExp(point), ".");
+}
+
+/** A link without the scheme every web address has. */
+export const shortLink = (link: string) => link.replace(/^https?:\/\//, "");
+
+/** A value the way a row, a card and a tooltip write it. */
+export function fieldWords({ type, value }: FieldValue): string {
+  if (Array.isArray(value)) return value.map(({ name }) => name).join(", ");
+  if (typeof value === "object") return value.name;
+  if (typeof value === "number") return formatNumber(value);
+  if (typeof value === "boolean") return "Yes";
+  if (type === "date") return formatDay(value);
+  return type === "link" ? shortLink(value) : value;
+}
+
+type Held = {
+  tags: readonly string[];
+  fields?: readonly FieldValue[] | undefined;
+  assigned_agent?: unknown;
+};
+
+/**
+ * Which of a Project's fields a ticket shows, and how many wait. A field limited to
+ * other types isn't offered, and a value never hides. In the rail, a value, a field on
+ * cards and a field for this type show; the strip shows the filled fields on cards.
+ */
+export function fieldRows(
+  fields: readonly ProjectField[],
+  ticket: Held,
+  {
+    rail,
+    all,
+    picking = false,
+  }: { rail: boolean; all: boolean; picking?: boolean },
+) {
+  const has = (field: ProjectField) =>
+    field.type === "agent"
+      ? !!ticket.assigned_agent
+      : !!ticket.fields?.some(({ id }) => id === field.id);
+  const offered = fields.filter(
+    (field) =>
+      !field.types.length ||
+      field.types.some((type) => ticket.tags.includes(type)) ||
+      has(field),
+  );
+  const counted = rail ? offered : offered.filter(has);
+  const rests = counted.filter((field) =>
+    rail
+      ? !(has(field) || field.on_cards || field.types.length > 0)
+      : !field.on_cards,
+  );
+  const shown = counted.filter(
+    (field) =>
+      all || !rests.includes(field) || (picking && field.type === "agent"),
+  );
+  return { shown, hidden: rests.length };
+}
+
+/** The values a ticket holds that its Project has no field for, and whose they are. */
+export function keptFields(
+  projects: readonly {
+    id: string;
+    name: string;
+    fields?: readonly ProjectField[] | undefined;
+  }[],
+  ticket: {
+    project_id: string | null;
+    fields?: readonly FieldValue[] | undefined;
+  },
+) {
+  const own = projects.find(({ id }) => id === ticket.project_id)?.fields;
+  const values = (ticket.fields ?? []).filter(
+    ({ id }) => !own?.some((field) => field.id === id),
+  );
+  // ponytail: the Project that has most of them; the history would say which it
+  // left, if two Projects ever share the same fields.
+  const count = (project: (typeof projects)[number]) =>
+    values.filter(({ id }) => project.fields?.some((field) => field.id === id))
+      .length;
+  const source = [...projects].sort((a, b) => count(b) - count(a))[0];
+  return {
+    from: source && count(source) > 0 ? source.name : null,
+    values,
+  };
+}
+
+/** The values a card shows, in the Project's order. The Agent has its face. */
+export function cardFields(
+  fields: readonly ProjectField[],
+  ticket: { fields?: readonly FieldValue[] | undefined },
+): FieldValue[] {
+  return fields.flatMap((field) => {
+    const held =
+      field.on_cards && field.type !== "agent"
+        ? ticket.fields?.find(({ id }) => id === field.id)
+        : undefined;
+    return held ? [held] : [];
+  });
+}
