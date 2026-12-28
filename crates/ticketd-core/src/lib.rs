@@ -934,7 +934,7 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<ProjectStatusRef>,
-    /// The Agent assigned to it. Assigning starts no work.
+    /// The Agent assigned to it. Assigning starts no work by itself.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_agent: Option<AssignedAgent>,

@@ -21,7 +21,7 @@ local_number: number | null, trashed: boolean, reference: string, title: string,
  */
 project_status?: ProjectStatusRef,
 /**
- * The Agent assigned to it. Assigning starts no work.
+ * The Agent assigned to it. Assigning starts no work by itself.
  */
 assigned_agent?: AssignedAgent,
 /**
