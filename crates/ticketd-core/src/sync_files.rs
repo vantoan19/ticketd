@@ -29,6 +29,9 @@ use crate::{
     },
 };
 
+mod by_hand;
+pub(crate) use by_hand::resolve_ticket_names;
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The record kinds that each have their own sync file, in an order that applies a
 /// relationship's target before its owner where the kinds allow it.
@@ -49,9 +52,10 @@ pub enum SyncKind {
     Document,
     WorkspaceInstructions,
     Plan,
-    Ticket,
-    /// Before Automations, whose steps name agents.
+    /// Before the tickets assigned to one, which may name it, and before
+    /// Automations, whose steps name agents.
     AutomationAgent,
+    Ticket,
     Automation,
     AgentMemory,
     RecordOrigin,
@@ -72,8 +76,8 @@ impl SyncKind {
         Self::Document,
         Self::WorkspaceInstructions,
         Self::Plan,
-        Self::Ticket,
         Self::AutomationAgent,
+        Self::Ticket,
         Self::Automation,
         Self::AgentMemory,
         Self::RecordOrigin,
@@ -1200,7 +1204,7 @@ fn expected(kind: Type) -> String {
         Type::Reference => "a Ticket reference such as T-KQ43".into(),
         Type::Choice(options) => format!("one of {}", options.join(", ")),
         Type::FieldValues => {
-            "field ids with values: text in quotes, a number of at most 15 significant digits, true, or a list of option ids".into()
+            "fields by id or name with values: text in quotes, a number of at most 15 significant digits, true, or a list of options".into()
         }
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
         Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
@@ -1294,7 +1298,17 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
             ticket_tags::validate_choice(name, value)?;
             continue;
         }
-        if matches!(block, "ticket") && field_id(name).is_some() {
+        // A ticket's file may name these; `resolve_ticket_names` turns names into ids.
+        if block == "ticket"
+            && matches!(
+                name.as_str(),
+                "status" | PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT
+            )
+            && matches!(value, SyncValue::Text(text) if !text.trim().is_empty())
+        {
+            continue;
+        }
+        if block == "ticket" && name.starts_with(FIELD_PREFIX) {
             let valid = match value {
                 SyncValue::Text(_) | SyncValue::Flag(true) => true,
                 SyncValue::Number(number) => number
@@ -1302,7 +1316,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
                     .ok()
                     .and_then(canonical_number)
                     .is_some_and(|canonical| canonical == *number),
-                SyncValue::Set(options) => options.iter().all(|id| is_guid(id)),
+                SyncValue::Set(options) => options.iter().all(|option| !option.trim().is_empty()),
                 SyncValue::Flag(false) => false,
             };
             if !valid {
@@ -1682,8 +1696,13 @@ fn typed(
             (_, Raw::Null) => continue,
             (Type::FieldValues, Raw::Map(values)) => {
                 for (field, value) in values {
-                    let value = field_value(value).ok_or_else(invalid)?;
-                    if !is_guid(&field) {
+                    let value = field_value(value).ok_or_else(|| {
+                        bad(format!(
+                            "line 'fields: {field}' must be {}",
+                            expected(Type::FieldValues)
+                        ))
+                    })?;
+                    if field.trim().is_empty() {
                         return Err(invalid());
                     }
                     if let Some(value) = value {
@@ -4351,6 +4370,11 @@ impl Workspace {
     ) -> Result<Vec<MissingTarget>, Error> {
         record.validate()?;
         record.validate_agent_command_policy()?;
+        if record.holds_names() {
+            return Err(bad(
+                "a ticket's record names something in place of its id; sync looks names up",
+            ));
+        }
         crate::write_scope::run(&self.connection, |transaction| {
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;

@@ -3,15 +3,13 @@
 ## Portable Markdown with files
 
 `ticketd export-markdown --ticket T-KQ1 --output FOLDER` exports a ticket's title,
-description and direct attachments. A ticket with a Project status starts with a
-YAML header that names it (`project_status: "Drafting"`), without IDs; copying a
-ticket's text leaves the header out. Use `--document ID` for a saved Document, or
+description and direct attachments. A ticket with a Project status, an assigned
+Agent or field values starts with a YAML header that names them, without IDs, in
+this order: `project_status`, `assigned_agent`, `fields`. **Copy Markdown** starts
+with the same header. Other tickets have none. Use `--document ID` for a saved Document, or
 `--markdown-file PATH` for selected/current Markdown (`-` reads stdin). Use
 `--instructions` for [saved instructions and frozen Chat guides](#portable-instructions).
 Exactly one source is required. The standalone CLI needs no desktop process.
-
-A ticket with an assigned Agent starts `content.md` with a YAML header,
-`assigned_agent: "<name>"`.
 
 `FOLDER` must already exist. Each invocation creates a fresh `ticketd-export-*`
 subfolder containing `content.md`, `files/` and `manifest.json`; it never

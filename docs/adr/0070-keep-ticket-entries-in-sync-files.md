@@ -17,3 +17,11 @@ A ticket without entries keeps its earlier format, byte for byte. Format 20 ther
 Each feature can be released on its own. Older desktops leave format-20 files alone until updated, and hold their own changes to those tickets.
 
 Until a Workspace stores an entry, it lives only in the sync state and the synced files, so it does not reach a new storage folder or a Markdown export.
+
+## Names written by hand
+
+The file takes names where ticketd writes GUIDs. Sync looks them up after the records they can name, so saved Agents are applied before tickets. Only GUIDs reach the Workspace, and one wrong entry refuses the whole file.
+
+A file with names is written again with GUIDs although the ticket did not change. The last-synced copy is marked for that, as for paged evidence, so no migration is needed.
+
+A status line counts as edited by hand when the file's status origin is one the desktop knows. Without this, a status whose kind changed elsewhere would be undone by a ticket's file that arrives before the status's file.

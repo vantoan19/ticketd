@@ -185,7 +185,7 @@ Older desktops ignore the `attachment_tags/` folder. The managed manifest and by
 
 The text after the header is the description. Activities and Implementation evidence follow as sections, oldest first.
 
-`project_status`, `assigned_agent` and `fields` name records by GUID. A desktop keeps an entry whose record it does not have, and writes it back with every later change to the ticket. A file of any format may add them by hand; ticketd writes it back as format 20.
+ticketd writes `project_status`, `assigned_agent` and `fields` with GUIDs; [names work by hand](#names-written-by-hand). A desktop keeps an entry whose record it does not have, and writes it back with every later change to the ticket. A file of any format may add them by hand; ticketd writes it back as format 20.
 
 ```yaml
 fields:
@@ -211,6 +211,40 @@ Each field merges on its own. Lists combine both desktops' changes. Any other va
 A ticket can name a status it cannot show: one that has not arrived, is deleted, or belongs to another Project or kind. Its kind applies, and it shows the status it would take on a move to its Project: the one with the same name and kind, else the kind's default. The desktop keeps the named status and writes it back until the ticket's status changes, so the ticket shows it if it fits again. Nothing is uploaded for this: every desktop reads the same files the same way.
 
 A format-20 file writes `group_values` only when the ticket carries grouped tags, and `scoped_tags: true` when it uses a change to Tickets scope. So a ticket that drops its format-20 entries is written byte for byte as it was before them.
+
+#### Names written by hand
+
+A person can write names where ticketd writes GUIDs, in a ticket's file only. Capital letters do not matter.
+
+```yaml
+status: Drafting
+assigned_agent: folio
+fields:
+  Publish date: 2026-12-04
+  Channel: Newsletter
+  Topics: [paper, studio]
+```
+
+- `project_status` and `duplicate_restore_project_status` take a status of the ticket's Project. `status` takes such a status or a kind; an exact status name wins.
+- `assigned_agent` takes an Agent's name or handle.
+- A key under `fields` takes the name of a field of the ticket's Project, or of one the ticket holds a value for. A choice takes option names. Quote a name that YAML would read as a number or `true`.
+- The Project is the one the file names. Names are looked up after the run's Projects, statuses, Agents, fields and options are applied.
+- Changing one of `status` and `project_status` since the last sync is enough, and the other follows. Where the file has the old `# status origin:` comment, or none, the change counts as made by hand. A new origin means ticketd wrote both lines, so neither is changed.
+
+A value with only one meaning is accepted and written back in ticketd's form:
+
+| Written                              | Read as                 |
+| ------------------------------------ | ----------------------- |
+| A date without quotes                | The date                |
+| A number in quotes                   | The number              |
+| `yes`, `no`, `"true"` for a checkbox | Ticked or not ticked    |
+| One choice given as a list           | That choice             |
+| One text for a multiple choice       | A list with that option |
+| `false`, `[]` or nothing             | No value, for any type  |
+
+A number or `true` for a text or link field is refused: put it in quotes.
+
+An unknown name, a name that fits two records, a field given twice, a wrong value, or two changed status lines that disagree refuse the whole file. The ticket stays as it was, the file is kept, and the notice names the line and the valid choices. The next run after the file is corrected takes it. When a file is accepted, the desktop writes it again with GUIDs, once. A refused name that arrives later is not tried again on that desktop until the file changes; a desktop that knows the name writes the GUIDs.
 
 An externally sourced ticket carries `source_provider`, `source_external_id`, `source_locator`, `source_display`, `source_url`, `source_origin` (imported or published), `source_linked_at`, `source_authority` (external or local), `source_authority_changed_at` and `source_state_category` (open, completed, not_planned, duplicate or unknown). The observed state can also carry `source_state_name` (the tracker’s display label), `source_updated_at` and `source_partition` (the provider-defined part, such as a GitHub repository). The identity and observation travel between devices. Connection settings, IDs and removal state stay on each device.
 

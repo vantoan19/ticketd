@@ -1111,6 +1111,9 @@ fn stored_content(
     if record.kind != sync_kind(kind) || record.id != id {
         return missing();
     }
+    if record.holds_names() {
+        return rejected("This version was edited by hand with names and cannot be shown");
+    }
     Ok(Content::of(kind, &record))
 }
 

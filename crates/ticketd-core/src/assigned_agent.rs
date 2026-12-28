@@ -130,7 +130,11 @@ pub(crate) fn change(
 
 /// The ID of the saved Agent with this ID, name or handle. An ID the ticket has held
 /// is also taken, so that Undo can write back an Agent that is gone.
-fn resolve(connection: &Connection, ticket_id: &str, text: &str) -> Result<String, Error> {
+pub(crate) fn resolve(
+    connection: &Connection,
+    ticket_id: &str,
+    text: &str,
+) -> Result<String, Error> {
     let saved = agents::read_agents(connection)?;
     if saved.iter().any(|agent| agent.id == text) {
         return Ok(text.to_owned());

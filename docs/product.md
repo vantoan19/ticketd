@@ -70,7 +70,7 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 ### Workspace sync
 
 - **User-owned file sync:** Keeps one person's desktops aligned via one chosen storage at a time — either a Google Drive folder or a versioned S3 bucket accessed through the user's AWS CLI profile (ticketd stores no AWS secrets). Sync never publishes to external trackers.
-- **Readable Markdown & three-way merge:** Each ticket, Document, Plan, and Project syncs as one unencrypted Markdown file. Disjoint field changes and ordinary tag sets merge automatically against the device's last-synced copy; same-field conflicts (including conflicting choices in a scoped tag group) keep the local value and mark the record **Needs review**.
+- **Readable Markdown & three-way merge:** Each ticket, Document, Plan, and Project syncs as one unencrypted Markdown file. By hand, a ticket's file takes the names of statuses, fields, options and Agents; one wrong entry leaves the whole ticket as it was. Disjoint field changes and ordinary tag sets merge automatically against the device's last-synced copy; same-field conflicts (including conflicting choices in a scoped tag group) keep the local value and mark the record **Needs review**.
 - **Version history:** Local edits and incoming sync replacements save prior ticket/Document states locally for 30 days; restoring a version is an ordinary edit.
 
 ### Backup, restore, and export
