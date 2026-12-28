@@ -461,9 +461,7 @@ test("the last Canceled status is deleted at once, and its tickets show Canceled
   fireEvent.click(await card("Rejected"));
   fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
   expect(
-    await screen.findByText(
-      "Deleted Rejected. 1 Automation paused.",
-    ),
+    await screen.findByText("Deleted Rejected. 1 Automation paused."),
   ).toBeTruthy();
   expect(writes()).toContainEqual([
     "delete_project_status",
