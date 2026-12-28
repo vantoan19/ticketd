@@ -5,7 +5,11 @@ import type { Status } from "./Status";
 import type { TicketOrder } from "./TicketOrder";
 import type { TicketTagGroupFilter } from "./TicketTagGroupFilter";
 
-export type TicketFilter = { query: string, project: string | null, unlinked: boolean, plan: string | null, status: Status | null, tags: Array<string>,
+export type TicketFilter = { query: string, project: string | null, unlinked: boolean, plan: string | null, status: Status | null,
+/**
+ * Project statuses by ID; a ticket passes with the kind above or one of these.
+ */
+project_statuses: Array<string>, tags: Array<string>,
 /**
  * Individual tag identities remain valid across membership and appearance changes.
  */
