@@ -119,8 +119,8 @@ fn ticket_markdown(ticket: &crate::Ticket) -> String {
     )
 }
 
-/// The entries an exported ticket's Markdown file starts with, by name and without
-/// IDs, when the ticket has any. Copying a ticket's text leaves them out.
+/// The entries an exported or copied ticket's Markdown starts with, by name and
+/// without IDs, when the ticket has any.
 fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
     let mut entries = String::new();
     if let Some(status) = &ticket.project_status {
@@ -159,8 +159,8 @@ fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
 impl Workspace {
     /// The saved ticket's export Markdown, with its original file references.
     pub fn ticket_export_markdown(&self, reference: &str) -> Result<String, Error> {
-        self.show_ticket(reference)
-            .map(|ticket| ticket_markdown(&ticket))
+        let ticket = self.show_ticket(reference)?;
+        Ok(export_header(&ticket)? + &ticket_markdown(&ticket))
     }
 
     /// Create a fresh bundle in an existing output folder. No existing file is

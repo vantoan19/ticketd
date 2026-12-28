@@ -3,15 +3,13 @@
 ## Portable Markdown with files
 
 `ticketd export-markdown --ticket T-KQ1 --output FOLDER` exports a ticket's title,
-description and direct attachments. A ticket with a Project status starts with a
-YAML header that names it (`project_status: "Drafting"`), without IDs; copying a
-ticket's text leaves the header out. Use `--document ID` for a saved Document, or
+description and direct attachments. A ticket with a Project status, an assigned
+Agent or field values starts with a YAML header that names them, without IDs, in
+this order: `project_status`, `assigned_agent`, `fields`. **Copy Markdown** starts
+with the same header. Other tickets have none. Use `--document ID` for a saved Document, or
 `--markdown-file PATH` for selected/current Markdown (`-` reads stdin). Use
 `--instructions` for [saved instructions and frozen Chat guides](#portable-instructions).
 Exactly one source is required. The standalone CLI needs no desktop process.
-
-A ticket with an assigned Agent starts `content.md` with a YAML header,
-`assigned_agent: "<name>"`.
 
 `FOLDER` must already exist. Each invocation creates a fresh `ticketd-export-*`
 subfolder containing `content.md`, `files/` and `manifest.json`; it never
@@ -150,11 +148,9 @@ empty for all) and `trashed`. `ticket_field_values` holds `ticket_id`,
 `{"number":"12.5"}`. A `ticket_history` row of kind `field:<field id>` records
 one change of a value, empty for none.
 
-**Export Markdown with files** of a ticket with field values starts the file
-with a YAML header that lists them by field name under `fields`, a choice by its
-option names, after
-`assigned_agent` when there is one. Copying a ticket's text leaves the header
-out.
+**Export Markdown with files** and **Copy Markdown** of a ticket with field values
+start with a YAML header that lists them by field name under `fields`, a choice by
+its option names, after `assigned_agent` when there is one.
 
 IDs are strings; `ticket_id`, `project_id`,
 `plan_id`, `child_id`, `parent_id`, `blocker_id`, and `dependent_id` refer to
