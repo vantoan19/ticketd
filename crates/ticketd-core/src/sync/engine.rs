@@ -320,6 +320,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::AutomationAgent => RemoteKind::AutomationAgent,
         SyncKind::Automation => RemoteKind::Automation,
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
+        SyncKind::ProjectStatus => RemoteKind::ProjectStatus,
         SyncKind::TicketField => RemoteKind::TicketField,
         SyncKind::TicketFieldOption => RemoteKind::TicketFieldOption,
         SyncKind::ProjectField => RemoteKind::ProjectField,
@@ -342,6 +343,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::AutomationAgent => RecordKind::AutomationAgent,
         SyncKind::Automation => RecordKind::Automation,
         SyncKind::AgentMemory => RecordKind::AgentMemory,
+        SyncKind::ProjectStatus => RecordKind::ProjectStatus,
         SyncKind::TicketField => RecordKind::TicketField,
         SyncKind::TicketFieldOption => RecordKind::TicketFieldOption,
         SyncKind::ProjectField => RecordKind::ProjectField,
@@ -1516,6 +1518,27 @@ fn unapplied_record(
     Ok((Some(record.clone()), applied))
 }
 
+/// A status that arrived can leave a ticket here naming one it can no longer show. The
+/// ticket takes the one it would take on a move, and the status it named waits, as one
+/// that has not arrived does. Nothing is uploaded: every desktop does the same.
+fn settle_statuses(connection: &Connection, status_id: &str) -> Result<(), Error> {
+    for id in crate::statuses::stranded(connection, status_id)? {
+        let kind = SyncKind::Ticket;
+        let mut stored = stored(connection, kind, &id)?;
+        let Some(intended) = local_view(connection, kind, &id, &stored)? else {
+            continue;
+        };
+        crate::statuses::reshow(connection, &id)?;
+        (stored.wanted, stored.applied) = unapplied_record(connection, &intended, false)?;
+        // A ticket that never synced is found by its mark, not by its missing state.
+        if stored.version.is_none() {
+            mark_dirty(connection, RecordKind::Ticket, &id)?;
+        }
+        store(connection, kind, &id, &stored)?;
+    }
+    Ok(())
+}
+
 /// The record this device means to hold: what the Workspace holds, plus any
 /// relationship still waiting for its target.
 fn local_view(
@@ -2369,7 +2392,16 @@ impl Workspace {
                         *collision = CollisionHolder::from_record(&local);
                         return Err(Error::SyncFileIdentityCollision);
                     }
-                    merge_records(compatible_base.as_ref().or(base), &local, incoming)?
+                    // Two first changes to one Project made the same four statuses:
+                    // what each desktop did to them is a change to how they started.
+                    let first = (kind == SyncKind::ProjectStatus && base.is_none())
+                        .then(|| crate::statuses::first_record(&local))
+                        .flatten();
+                    merge_records(
+                        compatible_base.as_ref().or(base).or(first.as_ref()),
+                        &local,
+                        incoming,
+                    )?
                 }
                 None => {
                     arrived.insert(id.to_owned());
@@ -2421,6 +2453,9 @@ impl Workspace {
             });
             let missing =
                 workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;
+            if kind == SyncKind::ProjectStatus {
+                settle_statuses(&workspace.connection, id)?;
+            }
             if let Some(other) = demoted {
                 workspace.apply_sync_record(&other)?;
                 mark_dirty(&workspace.connection, RecordKind::Ticket, &other.id)?;
@@ -3427,6 +3462,9 @@ impl Workspace {
             ));
         }
         let missing = self.apply_sync_record(&record)?;
+        if kind == SyncKind::ProjectStatus {
+            settle_statuses(&self.connection, id)?;
+        }
         if !missing.is_empty() || stored.wanted.is_some() {
             // A chosen value that names a record which has not arrived is kept
             // and applied when the record does, and uploads as chosen meanwhile.

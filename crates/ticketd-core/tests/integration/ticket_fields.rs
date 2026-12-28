@@ -742,6 +742,14 @@ fn a_deleted_option_keeps_its_values_and_a_renamed_one_changes_no_ticket() {
         chosen(workspace, &reference),
         are(&[("Topics", &["paper"])])
     );
+    // A ticket whose every chosen option is deleted isn't counted as using the field.
+    let counts: Vec<u64> = workspace
+        .project_fields(&project)
+        .unwrap()
+        .iter()
+        .map(|field| field.tickets)
+        .collect();
+    assert_eq!(counts, [0, 1]);
     assert!(
         workspace
             .change_ticket(&reference, set(&[("Topics", json!(["Studio"]))]))
@@ -1054,5 +1062,29 @@ fn a_project_shows_the_agent_as_one_field_without_values() {
     assert_eq!(
         add(workspace, &project, "Agent", FieldType::Agent),
         shown_as
+    );
+}
+
+#[test]
+fn a_text_value_holding_a_hash_is_read_back_from_its_file_as_written() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    let note = add(workspace, &project, "Note", FieldType::Text);
+    let ticket = workspace
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[("Note", json!("Call # 5 now"))]),
+        )
+        .unwrap();
+    let record = workspace
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    let file = workspace.sync_file_text(&record).unwrap();
+    assert!(file.contains("\"Call # 5 now\" # Note\n"), "{file}");
+    assert_eq!(
+        SyncRecord::parse(&file).unwrap().fields[&format!("field_{note}")],
+        SyncValue::Text("Call # 5 now".into())
     );
 }

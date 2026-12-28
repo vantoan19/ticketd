@@ -849,7 +849,10 @@ fn list(
                             AND t.assigned_agent_id IS NOT NULL)
                     ELSE
                         (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-                          WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0)
+                          WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0
+                            AND (f.type NOT IN ('single', 'multiple') OR EXISTS (
+                                SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
+                                    ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0)))
                     END,
                     {}
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id

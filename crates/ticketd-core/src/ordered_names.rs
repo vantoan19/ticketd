@@ -4,7 +4,7 @@
 use crate::Error;
 
 /// The longest name one of them may have.
-const MAX_NAME: usize = 80;
+pub(crate) const MAX_NAME: usize = 80;
 /// The space left between two positions, so that moving one changes one row.
 pub(crate) const GAP: i64 = 1000;
 
