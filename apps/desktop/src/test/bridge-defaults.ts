@@ -215,6 +215,7 @@ export function bridgeDefault(
     case "search_attachments":
     case "finished_attachments":
     case "unused_attachments":
+    case "missing_attachments":
     case "attachment_home_set":
     case "attachment_tags":
     case "attachment_contact_sheet":

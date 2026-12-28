@@ -110,6 +110,29 @@ describe("a page the person asked for", () => {
     expect(result.current.current).toBe(true);
   });
 
+  it("is read when a change drops it, although its view holds back refreshes", async () => {
+    const signal = fakeChangeSignal();
+    const list = slowList("held-back");
+    const { result } = renderHook(
+      () => usePagedRead(list.spec, "T-1", { defer: true }),
+      { wrapper: wrap(signal) },
+    );
+    await list.flush();
+    act(() => result.current.showMore()); // page 1 is in flight
+    await settle();
+    list.generation.n = 2;
+    act(() => signal.change());
+    await list.flush();
+    expect(result.current.value).toEqual(["g2-0", "g2-1", "g2-2", "g2-3"]);
+
+    // With no page asked for, the next change waits.
+    list.generation.n = 3;
+    act(() => signal.change());
+    await list.flush();
+    expect(result.current.value).toEqual(["g2-0", "g2-1", "g2-2", "g2-3"]);
+    expect(list.offsets()).toEqual([0, 2, 0, 2]);
+  });
+
   it("is read when its view was hidden while it was loading and a change dropped it", async () => {
     const signal = fakeChangeSignal();
     const list = slowList("hidden-while-loading");

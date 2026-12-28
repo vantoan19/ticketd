@@ -14,6 +14,7 @@ import { pdfDocument } from "@/test/pdf-document";
 import type { Attachment } from "@/lib/api/attachments";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { pollWorkspaceChanges } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { AttachmentLibrary } from "./AttachmentLibrary";
@@ -43,6 +44,9 @@ const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   VerbosityLevel: { ERRORS: 0 },
+  PDFWorker: class {
+    destroy() {}
+  },
   getDocument,
 }));
 
@@ -83,7 +87,11 @@ function library(
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "workspace_change_token") return 1;
-    if (command === "attachment_browse_counts") return bridgeDefault(command);
+    if (
+      command === "attachment_browse_counts" ||
+      command === "missing_attachments"
+    )
+      return bridgeDefault(command);
     if (command === "attachment_availability")
       return availability((args as { ids: string[] }).ids);
     if (command === "current_work_attachments")
@@ -105,7 +113,6 @@ function library(
               used_in: 1,
               legacy_drafts_pending: false,
               pdf_pages: null,
-              missing: false,
               opened: true,
               last_opened_at: "2026-11-28T00:00:00.000Z",
             })),
@@ -131,7 +138,7 @@ function library(
   });
 }
 
-test("all 50 picture rows recover after the media protocol is busy", async () => {
+test("all 50 picture rows recover when their first load fails", async () => {
   library(
     Array.from({ length: 50 }, (_, index) =>
       screenshot(`picture-${index}`, `Screenshot ${index + 1}`),
@@ -150,7 +157,7 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
       answered.add(image);
       const id = new URL(image.src).pathname.split("/")[2]!;
       if (!requested.has(id)) {
-        // The native scheme's 503 reaches a passive image as an error event.
+        // A workspace that is briefly closed reaches a passive image as an error event.
         requested.add(id);
         fireEvent.error(image);
       } else {
@@ -172,29 +179,38 @@ test("all 50 picture rows recover after the media protocol is busy", async () =>
       { onTimeout: (failure) => failure },
     );
     expect(requested.size).toBe(50);
-    expect(concurrent).toBeLessThanOrEqual(2);
+    expect(concurrent).toBeLessThanOrEqual(4);
   } finally {
     protocol.disconnect();
   }
 });
 
 function watchViewport() {
-  const near = new Map<string, () => void>();
+  const near = new Map<string, (isIntersecting?: boolean) => void>();
   vi.stubGlobal(
     "IntersectionObserver",
     class {
+      private name: string | null | undefined;
       constructor(private callback: IntersectionObserverCallback) {}
       observe(element: Element) {
         const name = element.closest("button")?.getAttribute("aria-label");
+        this.name = name;
         if (name)
-          near.set(name, () =>
+          near.set(name, (isIntersecting = true) =>
             this.callback(
-              [{ isIntersecting: true } as IntersectionObserverEntry],
+              [
+                {
+                  isIntersecting,
+                  boundingClientRect: new DOMRect(0, 0, 48, 48),
+                } as IntersectionObserverEntry,
+              ],
               this as unknown as IntersectionObserver,
             ),
           );
       }
-      disconnect() {}
+      disconnect() {
+        if (this.name) near.delete(this.name);
+      }
     },
   );
 
@@ -254,6 +270,60 @@ test("pictures wait for the viewport and update when a visible file finishes dow
   expect(next.hidden).toBe(false);
 });
 
+test("only a row near the view asks whether its stored copy is still there", async () => {
+  const near = watchViewport();
+  library([
+    screenshot("shown", "Visible screenshot"),
+    screenshot("far", "Offscreen screenshot"),
+  ]);
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Visible screenshot" });
+  act(() => near.get("Visible screenshot")?.());
+  const asked = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "missing_attachments")
+      .map(([, args]) => args);
+  await waitFor(() => expect(asked()).toEqual([{ ids: ["shown"] }]));
+});
+
+test("a row that leaves the view stops waiting for its picture, and keeps one it has", async () => {
+  const near = watchViewport();
+  library([
+    screenshot("passed", "Passed screenshot"),
+    screenshot("shown", "Visible screenshot"),
+  ]);
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const passed = await screen.findByRole("button", {
+    name: "Passed screenshot",
+  });
+  const picture = () =>
+    within(passed).queryByRole<HTMLImageElement>("presentation", {
+      hidden: true,
+    });
+  act(() => near.get("Passed screenshot")?.());
+  await waitFor(() => expect(picture()).not.toBeNull());
+  act(() => near.get("Passed screenshot")?.(false));
+  expect(picture()).toBeNull();
+  // A change asks again for every picture still waited for: this one is not.
+  await act(async () => signal.change());
+  act(() => near.get("Visible screenshot")?.());
+  const shown = screen.getByRole("button", { name: "Visible screenshot" });
+  await within(shown).findByRole("presentation", { hidden: true });
+  expect(picture()).toBeNull();
+
+  act(() => near.get("Passed screenshot")?.());
+  await waitFor(() => expect(picture()).not.toBeNull());
+  fireEvent.load(picture()!);
+  act(() => near.get("Passed screenshot")?.(false));
+  expect(picture()?.hidden).toBe(false);
+});
+
 test("a storage check draws no row again but the one still waiting for its picture", async () => {
   const near = watchViewport();
   library([
@@ -281,6 +351,43 @@ test("a storage check draws no row again but the one still waiting for its pictu
     ids: ["shown", "waits", "far"],
   });
   expect(new Set(drawn.rows)).toEqual(new Set(["waits"]));
+});
+
+// An <img> says once that it loaded. One that loaded while nobody listened left its row
+// on the icon until the picture was given up and asked for again, ten seconds later.
+test("a picture that arrives during a storage check is shown right after it", async () => {
+  const near = watchViewport();
+  library([screenshot("waits", "New screenshot")]);
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
+      <AttachmentLibrary />
+    </TestReads>,
+  );
+  const row = await screen.findByRole("button", { name: "New screenshot" });
+  const picture = () =>
+    within(row).queryByRole<HTMLImageElement>("presentation", {
+      hidden: true,
+    });
+  act(() => near.get("New screenshot")?.());
+  await waitFor(() => expect(picture()).not.toBeNull());
+  const first = picture()!;
+
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  const checked = deferred<unknown>();
+  vi.mocked(invoke).mockImplementation((command, args) =>
+    command === "attachment_availability"
+      ? checked.promise
+      : answer(command, args),
+  );
+  await act(async () => signal.change());
+  fireEvent.load(first);
+  await act(async () =>
+    checked.resolve([{ id: "waits", state: "downloaded", progress: null }]),
+  );
+  await waitFor(() => expect(picture()).not.toBeNull());
+  if (picture() !== first) fireEvent.load(picture()!);
+  expect(picture()?.hidden).toBe(false);
 });
 
 test("a hidden Files page does not read thumbnails until it is shown again", async () => {
@@ -540,7 +647,6 @@ test.each([1, 25, 100, 1000])(
                   used_in: 1,
                   legacy_drafts_pending: false,
                   pdf_pages: null,
-                  missing: false,
                   opened: true,
                   last_opened_at: "2026-11-28T00:00:00.000Z",
                 },

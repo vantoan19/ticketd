@@ -244,8 +244,7 @@ jobs:
             if ($desktopConfig.app.windows.Count -ne 1 -or ($mainWindow.label -and $mainWindow.label -ne 'main')) {
               throw 'The smoke configuration expects one main window'
             }
-            # Keep the pinned Wry defaults when setting additionalBrowserArgs explicitly.
-            $mainWindow['additionalBrowserArgs'] = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=$debugPort"
+            $mainWindow['additionalBrowserArgs'] += " --remote-debugging-port=$debugPort"
             $desktopConfig['identifier'] = $smokeIdentifier
             $smokeConfig = Join-Path $smokeData 'tauri-smoke.json'
             $desktopConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $smokeConfig -Encoding utf8
