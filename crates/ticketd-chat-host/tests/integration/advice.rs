@@ -1048,21 +1048,32 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
 
 #[tokio::test(start_paused = true)]
 async fn stop_prevents_a_question_from_reaching_an_adviser_at_the_write_boundary() {
-    let f = Fixture::new();
-    f.ask_lead().await;
-    let (reached, release) = f.adviser.hold_next_submit_write();
-    f.request("a1").unwrap();
-    f.tick().await;
-    tokio::time::timeout(Duration::from_secs(10), reached)
-        .await
-        .unwrap()
-        .unwrap();
+    for trash in [false, true] {
+        let f = Fixture::new();
+        f.ask_lead().await;
+        let (reached, release) = f.adviser.hold_next_submit_write();
+        f.request("a1").unwrap();
+        f.tick().await;
+        tokio::time::timeout(Duration::from_secs(10), reached)
+            .await
+            .unwrap()
+            .unwrap();
 
-    f.advice.stop(&f.chat).await.unwrap();
-    let _ = release.send(());
-    settle().await;
-    assert_eq!(submits(&f.adviser).len(), 0, "a question left after Stop");
-    assert_eq!(f.state("a1"), AdviceState::Cancelled);
+        if trash {
+            assert_eq!(f.host.trash(&f.chat).await.unwrap(), None);
+            assert!(f.core().chat(&f.chat).unwrap().trashed);
+        } else {
+            f.advice.stop(&f.chat).await.unwrap();
+        }
+        release.send(()).unwrap();
+        settle().await;
+        assert_eq!(
+            submits(&f.adviser).len(),
+            0,
+            "a question left after Stop, trash: {trash}"
+        );
+        assert_eq!(f.state("a1"), AdviceState::Cancelled);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -1105,7 +1116,7 @@ async fn stop_keeps_finished_advice_and_allows_new_advice_only_on_the_next_messa
     f.advise("turn-1", "Already saved.").await;
 
     f.advice.stop(&f.chat).await.unwrap();
-    // The harness has not acknowledged the interrupt yet. A late command
+    // The harness has not reported the Turn ending yet. A late command
     // still sees an active Turn in the Workspace.
     f.request("late").unwrap();
     f.tick().await;
@@ -1124,7 +1135,11 @@ async fn stop_keeps_finished_advice_and_allows_new_advice_only_on_the_next_messa
     f.wait_for_lead_submissions(2).await;
     begin(&f.lead, "turn-2").await;
     f.request("new").unwrap();
-    f.dispatch("turn-2").await;
+    f.tick().await;
+    tokio::time::timeout(Duration::from_secs(10), f.adviser.wait_for_submissions(2))
+        .await
+        .unwrap();
+    begin(&f.adviser, "turn-2").await;
     f.advise("turn-2", "New answer.").await;
     assert_eq!(f.state("new"), AdviceState::Answered);
     assert_eq!(submits(&f.adviser).len(), 2);

@@ -2,12 +2,12 @@
 //! adviser's own Chat, records what came of it, and stops what the lead no longer waits
 //! for. The rules live in the core; this only connects them to the host.
 
-use crate::host::HostLifecycle;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, Workspace};
 
+use crate::host::HostLifecycle;
 use crate::{AddressSource, ChatHost, HostError, SendMode, WorkspaceOpener};
 
 /// The time now, in milliseconds. The desktop passes the system clock.
@@ -102,7 +102,10 @@ impl ChatPromptAdmission {
             lifecycle: lifecycle.clone(),
             chat: chat.to_owned(),
             epoch: stops.epoch(chat),
-            lead: lead.map(|lead| (lead.clone(), stops.epoch(&lead))),
+            lead: lead.map(|lead| {
+                let epoch = stops.epoch(&lead);
+                (lead, epoch)
+            }),
             starts_turn,
         });
         if let Some((lead, _)) = &input.lead {

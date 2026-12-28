@@ -390,7 +390,7 @@ impl<P: Peer> Connection<P> {
             .await
     }
 
-    async fn send_request_with_admission(
+    pub(crate) async fn send_request_with_admission(
         &self,
         method: &str,
         prepare: impl FnOnce(&mut P) -> Result<(Value, P::Call), Refusal>,
