@@ -952,38 +952,6 @@ fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldC
     Ok(projects)
 }
 
-/// The fields of every Project that has any, without their counts of tickets.
-fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
-           FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE p.trashed = 0 AND f.trashed = 0 AND p.project_id IS NOT NULL
-          ORDER BY p.project_id, p.position, f.id",
-        options_sql("f.id")
-    ))?;
-    let mut rows = statement.query([])?;
-    let mut projects: BTreeMap<String, Vec<_>> = BTreeMap::new();
-    while let Some(row) = rows.next()? {
-        let Some(def) = def_at(row, 1)? else {
-            continue;
-        };
-        let options = def.live().map(Choice::shown).collect();
-        let types: String = row.get(6)?;
-        projects
-            .entry(row.get(0)?)
-            .or_default()
-            .push(ProjectFieldColumn {
-                options,
-                id: def.id,
-                name: def.name,
-                kind: def.kind,
-                on_cards: row.get(5)?,
-                types: serde_json::from_str(&types)?,
-            });
-    }
-    Ok(projects)
-}
-
 /// The Project's fields in order, or the removed ones.
 fn list(
     connection: &Connection,
