@@ -255,6 +255,8 @@ function InlineValue(props: Props) {
       disabled={ticket.trashed}
       readOnly={ticket.trashed}
       onClick={() => {
+        // Escape came too late for a save that still runs: its value comes first.
+        if (busy.current) return;
         const draft =
           typeof value === "number"
             ? formatNumber(value, undefined, { grouping: false })
