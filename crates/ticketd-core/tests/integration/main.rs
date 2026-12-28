@@ -28,6 +28,7 @@ mod artifact_revisions;
 mod artifact_sync;
 mod artifact_view;
 mod artifacts;
+mod assigned_agent;
 mod attachment_backups;
 mod attachment_browse;
 mod attachment_cleanup;

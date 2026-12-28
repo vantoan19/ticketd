@@ -53,6 +53,9 @@ export function compactFixture(
     },
     first_unresolved: unresolved[0] ?? null,
     publication_pending: Boolean(ticket.publication),
+    ...(ticket.assigned_agent && {
+      assigned_agent: ticket.assigned_agent,
+    }),
   };
 }
 

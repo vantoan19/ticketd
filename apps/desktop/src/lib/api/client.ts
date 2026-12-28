@@ -93,8 +93,19 @@ const ticketSourceSchema = lazySchema(() =>
   }),
 );
 export type TicketSource = z.infer<typeof ticketSourceSchema>;
+const assignedAgentSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    handle: z.string(),
+    avatar: z.string(),
+    available: z.boolean(),
+  }),
+);
+export type AssignedAgent = z.infer<typeof assignedAgentSchema>;
 export const ticketSchema = lazySchema(() =>
   z.object({
+    assigned_agent: assignedAgentSchema.optional(),
     id: z.string(),
     /** Core's device-local insertion order; absent in older saved outcomes. */
     local_number: z.number().int().positive().nullish(),
@@ -512,6 +523,7 @@ const ticketMetadataSchema = lazySchema(() =>
 /** A ticket as a list or board row shows it; the detail pane reads the whole Ticket. */
 const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
+    assigned_agent: ticketSchema.shape.assigned_agent,
     updated_at: ticketSchema.shape.updated_at,
     tags: ticketSchema.shape.tags,
     local_number: z.number().int().positive(),
@@ -1123,6 +1135,12 @@ export const client = {
   async showTicket(reference: string) {
     return ticketSchema.parse(await invoke("show_ticket", { reference }));
   },
+  /** The IDs of the Agents this Project's tickets or Automations already use. */
+  async projectAgents(projectId: string | null) {
+    return z
+      .array(z.string())
+      .parse(await invoke("project_agents", { projectId }));
+  },
   async findTickets(filter: FindFilter) {
     const page = z
       .array(
@@ -1332,6 +1350,9 @@ export const client = {
       /** A status of the ticket's Project, by ID. */
       project_status?: string;
       expected_project_status?: string;
+      /** A saved Agent's ID; null clears it. */
+      assigned_agent?: string | null;
+      expected_assigned_agent?: string | null;
     },
     requestId?: string,
   ) {

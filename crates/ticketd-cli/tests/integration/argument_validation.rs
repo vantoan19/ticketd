@@ -294,3 +294,41 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
         stderr(&output)
     );
 }
+
+#[test]
+fn an_agent_is_assigned_and_cleared_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    // Only the person makes Agents, so the desktop's write makes this one.
+    ticketd_core::Workspace::open(&workspace)
+        .unwrap()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let reference = json(&["create", "Film the reel"])["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let assigned = json(&["change", &reference, "--assigned-agent", "folio"]);
+    assert_eq!(assigned["assigned_agent"]["name"], "Folio");
+    assert_eq!(assigned["assigned_agent"]["available"], true);
+    let unknown = run(
+        &workspace,
+        &["change", &reference, "--assigned-agent", "Nobody"],
+        "",
+    );
+    assert!(!unknown.status.success());
+    assert!(stderr(&unknown).contains("Folio"), "{}", stderr(&unknown));
+    let cleared = json(&["change", &reference, "--clear-assigned-agent"]);
+    assert_eq!(cleared.get("assigned_agent"), None);
+    let history = json(&["history", &reference]);
+    assert_eq!(history[0]["from_agent"], serde_json::Value::Null);
+    assert_eq!(history[0]["to_agent"], "Folio");
+}

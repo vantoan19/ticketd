@@ -156,6 +156,9 @@ pub struct TicketRow {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<crate::ProjectStatusRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<crate::AssignedAgent>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -614,6 +617,7 @@ impl Workspace {
                         availability: row.get(8)?,
                         local_number: row.get(9)?,
                         project_status: row.get(10)?,
+                        assigned_agent: None,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
