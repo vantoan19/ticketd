@@ -10,8 +10,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
-import { projectName } from "@/features/automations/automation-text";
-import type { AutomationCheck } from "@/features/automations/client";
+import {
+  projectName,
+  projectStatuses,
+  statusText,
+} from "@/features/automations/automation-text";
+import type {
+  AutomationCheck,
+  AutomationCondition,
+} from "@/features/automations/client";
 import { checkWords } from "@/features/automations/flow-cards";
 import { Pick } from "@/features/automations/TriggerPanel";
 import type { Project } from "@/lib/api/client";
@@ -77,14 +84,17 @@ function Whether({
 export function IfFields({
   checks,
   projects,
+  conditions = [],
   onChange,
 }: {
   checks: AutomationCheck[];
   projects: Project[];
+  conditions?: AutomationCondition[];
   onChange: (checks: AutomationCheck[]) => void;
 }) {
   const set = (index: number, check: AutomationCheck) =>
     onChange(checks.map((item, at) => (at === index ? check : item)));
+  const statuses = projectStatuses(projects, conditions);
   return (
     <div className="flow-panel-section">
       <h4>Check the ticket</h4>
@@ -98,6 +108,10 @@ export function IfFields({
             : check.project_id === null
               ? NO_PROJECT
               : projectName(check.project_id, projects));
+        const status =
+          check.kind === "status" && check.status
+            ? statusText(check.status, check.project_status, projects)
+            : "Choose a status";
         return (
           // Rows have no identity of their own, and none is reordered.
           <div key={index} className="flow-condition flow-check">
@@ -140,17 +154,39 @@ export function IfFields({
                   />
                   {check.kind === "status" ? (
                     <Pick
-                      name={`Status is: ${check.status ?? "Choose a status"}`}
-                      text={check.status ?? "Choose a status"}
+                      name={`Status is: ${status}`}
+                      text={status}
                       menu="Status is"
                     >
                       {ticketStatuses.map((status) => (
                         <DropdownMenuItem
                           key={status}
-                          onSelect={() => set(index, { ...check, status })}
+                          onSelect={() =>
+                            set(index, {
+                              kind: "status",
+                              status,
+                              is: check.is,
+                            })
+                          }
                         >
                           <StatusIcon status={status} decorative />
                           {status}
+                        </DropdownMenuItem>
+                      ))}
+                      {statuses.length > 0 && <DropdownMenuSeparator />}
+                      {statuses.map(({ id, kind, color, label }) => (
+                        <DropdownMenuItem
+                          key={id}
+                          onSelect={() =>
+                            set(index, {
+                              ...check,
+                              status: kind,
+                              project_status: id,
+                            })
+                          }
+                        >
+                          <StatusIcon status={kind} color={color} decorative />
+                          {label}
                         </DropdownMenuItem>
                       ))}
                     </Pick>

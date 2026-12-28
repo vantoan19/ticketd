@@ -23,12 +23,16 @@ import {
   TEXT_FIELDS,
   textInWords,
   textParts,
+  projectStatuses,
+  statusText,
   type TextField,
 } from "@/features/automations/automation-text";
 import {
   automationsClient,
+  type AutomationCondition,
   type StepChange,
 } from "@/features/automations/client";
+import type { Project } from "@/lib/api/client";
 import { directStatuses } from "@/lib/statuses";
 
 function chipFor(field: TextField): HTMLElement {
@@ -197,13 +201,51 @@ const STATUSES = directStatuses.map((status) => ({
 export function ChangeTicketFields({
   change,
   automationName,
+  projects = [],
+  conditions = [],
   onChange,
 }: {
   change: StepChange;
   automationName: string;
+  projects?: Project[];
+  conditions?: AutomationCondition[];
   onChange: (change: StepChange) => void;
 }) {
   const id = useId();
+  const own = projectStatuses(projects, conditions);
+  const chosen =
+    change.action === "set_status" ? change.project_status : undefined;
+  const statusOptions = [
+    ...STATUSES,
+    ...own.map(({ id, kind, color, label }) => ({
+      value: id,
+      label,
+      icon: <StatusIcon status={kind} color={color} decorative />,
+    })),
+    // One no longer offered stays named until another is picked.
+    ...(change.action === "set_status" &&
+    chosen &&
+    !own.some((status) => status.id === chosen)
+      ? [
+          {
+            value: chosen,
+            label: statusText(change.status, chosen, projects),
+            icon: <StatusIcon status={change.status} decorative />,
+          },
+        ]
+      : []),
+  ];
+  const setStatus = (value: string) => {
+    const status = own.find((item) => item.id === value);
+    const kind = directStatuses.find((item) => item === value);
+    if (status)
+      onChange({
+        action: "set_status",
+        status: status.kind,
+        project_status: status.id,
+      });
+    else if (kind) onChange({ action: "set_status", status: kind });
+  };
   const choose = (action: StepChange["action"]) => {
     if (action === change.action) return;
     if (action === "set_status") onChange({ action, status: "Done" });
@@ -243,9 +285,9 @@ export function ChangeTicketFields({
             stacked
             label="Status"
             icon={<StatusIcon status={change.status} decorative />}
-            value={change.status}
-            onValueChange={(status) => onChange({ ...change, status })}
-            options={STATUSES}
+            value={change.project_status ?? change.status}
+            onValueChange={setStatus}
+            options={statusOptions}
           />
         </div>
       )}
