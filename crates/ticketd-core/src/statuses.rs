@@ -181,6 +181,7 @@ impl FromSql for ProjectStatusRef {
 }
 
 /// One status a Project uses.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectStatus {
     /// Empty for a built-in status, which the Project does not own.
@@ -195,6 +196,7 @@ pub struct ProjectStatus {
 
 /// A Project's statuses in order, then the built-in ones that apply for the kinds it
 /// has none of.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectStatuses {
     /// Whether the Project has statuses of its own.
@@ -203,6 +205,7 @@ pub struct ProjectStatuses {
 }
 
 /// What is known before a status is deleted.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectStatusRemovalPreview {
     /// The tickets that would move, those in Trash included.
@@ -211,6 +214,7 @@ pub struct ProjectStatusRemovalPreview {
 }
 
 /// A deleted status and the tickets it moved: what Undo needs.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedProjectStatus {
     pub project_id: String,
@@ -223,6 +227,7 @@ pub struct RemovedProjectStatus {
 }
 
 /// A ticket a removal moved.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedStatusTicket {
     pub reference: String,
