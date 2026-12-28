@@ -367,7 +367,12 @@ function DateValue(props: Props) {
           text={edit.draft}
           onText={(draft) => setEdit({ ...edit, draft })}
           onSubmit={() => submit()}
-          onPick={(picked) => void commit(picked)}
+          onPick={(picked) => {
+            // The box says what is being saved, so that Retry sends it.
+            const draft = picked ? formatDay(picked, { weekday: true }) : "";
+            setEdit((current) => ({ ...current, draft }));
+            void commit(picked);
+          }}
         />
         {edit.failure && (
           <PopoverBody>
@@ -494,6 +499,15 @@ function CheckboxValue(props: Props) {
   const { ticket, field, rail } = props;
   const ticked = !!ticket.fields?.some(({ id }) => id === field.id);
   const { save, report } = useSave(props);
+  // A second click before the save returns would be refused as stale.
+  const busy = useRef(false);
+  function toggle() {
+    if (busy.current) return;
+    busy.current = true;
+    save(ticked ? null : true, ticked ? true : null)
+      .catch(report)
+      .finally(() => (busy.current = false));
+  }
   return (
     <RailRow
       role="checkbox"
@@ -507,9 +521,7 @@ function CheckboxValue(props: Props) {
           {ticked && <DesktopIcon name="Check" size={12} />}
         </span>
       }
-      onClick={() =>
-        save(ticked ? null : true, ticked ? true : null).catch(report)
-      }
+      onClick={toggle}
     >
       {rail ? (ticked ? "Yes" : "No") : field.name}
     </RailRow>

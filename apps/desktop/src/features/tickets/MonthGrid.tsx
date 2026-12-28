@@ -4,7 +4,13 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { PopoverFooter } from "@/components/ui/popover-footer";
-import { formatDay, localToday, monthDays, weekStart } from "./fields";
+import {
+  formatDay,
+  localToday,
+  monthDays,
+  weekdayHeads,
+  weekStart,
+} from "./fields";
 
 const STEPS: Record<string, number> = {
   ArrowLeft: -1,
@@ -93,14 +99,9 @@ export function MonthGrid({
           aria-label="Days"
           onKeyDown={walk}
         >
-          {days.slice(0, 7).map((day) => (
-            <span key={day} className="month-name" aria-hidden="true">
-              {new Intl.DateTimeFormat(undefined, {
-                weekday: "short",
-                timeZone: "UTC",
-              })
-                .format(new Date(`${day}T00:00:00Z`))
-                .slice(0, 2)}
+          {weekdayHeads(days).map((name, index) => (
+            <span key={days[index]} className="month-name" aria-hidden="true">
+              {name}
             </span>
           ))}
           {days.map((day) => (

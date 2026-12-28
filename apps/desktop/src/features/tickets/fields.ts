@@ -52,25 +52,47 @@ export function monthDays(month: string, firstDay: number): string[] {
   );
 }
 
-function monthNames(locale: string | undefined) {
-  const names = new Map<string, number>();
+// Dots go: they end short names ("janv.") and part the numbers of a date.
+const plain = (text: string) =>
+  text.toLowerCase().replaceAll(".", " ").replace(/\s+/g, " ").trim();
+
+/** A language's own words around a day: month names, weekday names and the rest. */
+function dayWords(locale: string | undefined) {
+  const months = new Map<string, number>();
+  const weekdays = new Set<string>();
+  const fillers = new Set<string>();
+  const tokens = (text: string) => plain(text).match(/\p{L}+/gu) ?? [];
   for (const where of ["en-US", locale])
-    for (const month of ["short", "long"] as const) {
-      const format = new Intl.DateTimeFormat(where, {
-        month,
-        timeZone: "UTC",
-      });
-      for (let index = 0; index < 12; index++)
-        names.set(
-          format
-            .format(new Date(Date.UTC(2026, index, 1)))
-            .toLowerCase()
-            .replace(".", ""),
-          index + 1,
-        );
-    }
-  return names;
+    for (const style of ["short", "long"] as const)
+      // Twelve month starts name every month; January's first twelve every weekday.
+      for (const date of Array.from({ length: 12 }, (_, index) => [
+        new Date(Date.UTC(2026, index, 1)),
+        new Date(Date.UTC(2026, 0, 1 + index)),
+      ]).flat()) {
+        const parts = new Intl.DateTimeFormat(where, {
+          timeZone: "UTC",
+          year: "numeric",
+          month: style,
+          day: "numeric",
+          weekday: style,
+        }).formatToParts(date);
+        for (const { type, value } of parts)
+          if (type === "weekday") weekdays.add(plain(value));
+          // A month written with a number ("thg 12", "5月") is read as that number.
+          else if (type === "month" && !/\d/.test(value))
+            for (const word of tokens(value))
+              months.set(word, date.getUTCMonth() + 1);
+          else if (type === "month")
+            for (const word of tokens(value)) fillers.add(word);
+          else if (type === "literal")
+            for (const word of tokens(value)) fillers.add(word);
+      }
+  // "4th" is read, too.
+  for (const ordinal of ["st", "nd", "rd", "th"]) fillers.add(ordinal);
+  return { months, weekdays, fillers };
 }
+
+const DIGITS = /^\d+$/;
 
 /**
  * The day typed into the box: null when it is empty. What can't be read goes on as
@@ -79,31 +101,70 @@ function monthNames(locale: string | undefined) {
 export function parseDay(text: string, locale?: string): string | null {
   const typed = text.trim();
   if (!typed) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(typed)) return typed;
-  const words = typed.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
-  const names = monthNames(locale);
-  const month = words.map((word) => names.get(word)).find(Boolean);
-  const numbers = words.filter((word) => /^\d+$/.test(word)).map(Number);
-  let year: number | undefined;
-  let monthNumber: number | undefined;
-  let day: number | undefined;
-  if (month) {
-    monthNumber = month;
-    [day, year] = numbers;
-  } else if (numbers.length >= 2 && words.length === numbers.length) {
+  const { months, weekdays, fillers } = dayWords(locale);
+  let rest = plain(typed);
+  // A weekday's name can hold a number, so it goes first.
+  for (const name of [...weekdays].sort((a, b) => b.length - a.length)) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const found = new RegExp(`(?<![\\p{L}\\d])${escaped}(?![\\p{L}\\d])`, "u");
+    if (!found.test(rest)) continue;
+    rest = rest.replace(found, " ");
+    break;
+  }
+  let month: number | undefined;
+  const numbers: string[] = [];
+  for (const word of rest.match(/\p{L}+|\d+/gu) ?? []) {
+    if (DIGITS.test(word)) numbers.push(word);
+    else if (fillers.has(word)) continue;
+    else if (month === undefined && months.has(word)) month = months.get(word);
+    else return text;
+  }
+  let year: string | undefined;
+  let day: number;
+  const fourFirst = numbers[0]?.length === 4;
+  if (month !== undefined) {
+    if (numbers.length < 1 || numbers.length > 2) return text;
+    if (fourFirst) year = numbers.shift();
+    day = Number(numbers[0]);
+    year ??= numbers[1];
+  } else if (fourFirst) {
+    if (numbers.length !== 3) return text;
+    year = numbers[0];
+    month = Number(numbers[1]);
+    day = Number(numbers[2]);
+  } else {
+    if (numbers.length < 2 || numbers.length > 3) return text;
     // The order of day and month is the person's.
     const order = new Intl.DateTimeFormat(locale)
       .formatToParts(new Date(2026, 0, 2))
-      .filter(({ type }) => type === "day" || type === "month")
-      .map(({ type }) => type);
-    const [a, b] = numbers;
-    [monthNumber, day] = order[0] === "month" ? [a, b] : [b, a];
+      .find(({ type }) => type === "day" || type === "month")?.type;
+    const [first, second] = [Number(numbers[0]), Number(numbers[1])];
+    [month, day] = order === "month" ? [first, second] : [second, first];
     year = numbers[2];
   }
-  if (!monthNumber || !day) return typed;
-  year ??= Number(localToday().slice(0, 4));
+  if (year?.length === 2) year = `20${year}`;
+  year ??= localToday().slice(0, 4);
+  if (year.length !== 4 || !(month >= 1 && month <= 12)) return text;
+  if (!(day >= 1 && day <= 31)) return text;
   // Not through Date, which would roll Feb 30 into March.
-  return `${year}-${pad(monthNumber)}-${pad(day)}`;
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+/** The heads of a month's columns: two letters, unless two of them would read alike. */
+export function weekdayHeads(
+  days: readonly string[],
+  locale?: string,
+): string[] {
+  const names = (weekday: "short" | "narrow") =>
+    days
+      .slice(0, 7)
+      .map((day) =>
+        new Intl.DateTimeFormat(locale, { weekday, timeZone: "UTC" }).format(
+          atUtc(day),
+        ),
+      );
+  const two = names("short").map((name) => name.slice(0, 2));
+  return new Set(two).size === 7 ? two : names("narrow");
 }
 
 export function formatNumber(
@@ -127,7 +188,7 @@ export function parseNumber(text: string, locale?: string): string | null {
   const group = `[${part("group").replace(/\s/g, "\\s")}]`;
   const point = `[${part("decimal")}]`;
   const grouped = new RegExp(
-    `^[+-]?\\d{1,3}(?:(?:${group}\\d{2,3})*${group}\\d{3})?(?:${point}\\d*)?$`,
+    `^[+-]?(?:\\d{1,3}(?:(?:${group}\\d{2,3})*${group}\\d{3})?|\\d+)(?:${point}\\d*)?$`,
   );
   if (!grouped.test(typed)) return typed;
   return typed
