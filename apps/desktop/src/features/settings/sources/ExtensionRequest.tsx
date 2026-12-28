@@ -107,7 +107,7 @@ export function ExtensionApproval({
       error={failure}
       onSubmit={() => void approve()}
     >
-      <SettingsList>
+      <SettingsList className="shrink-0">
         <ProgramFacts
           extension={
             extension.development
