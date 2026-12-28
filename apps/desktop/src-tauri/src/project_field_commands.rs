@@ -121,9 +121,7 @@ fn edit_field_option(
     color: Option<TicketTagColor>,
 ) -> Result<Vec<ProjectField>, BridgeFailure> {
     open_workspace()
-        .and_then(|mut w| {
-            w.edit_field_option(&project_id, &field, &option, name.as_deref(), color)
-        })
+        .and_then(|mut w| w.edit_field_option(&project_id, &field, &option, name.as_deref(), color))
         .map_err(BridgeFailure::from)
 }
 

@@ -58,6 +58,7 @@ const def = (
 
 let fields: ProjectFieldDetail[];
 let typeTags: string[];
+let groups: { id: string; name: string; scope?: string[] }[];
 const sample = compactFixture({
   id: "t1",
   reference: "T-KQ1",
@@ -86,6 +87,7 @@ beforeEach(() => {
     def("w", "Word count", { type: "number", tickets: 5 }),
   ];
   typeTags = ["bug", "task"];
+  groups = [{ id: "g", name: "Type" }];
   bridge.calls = [];
   bridge.answer = (command) => {
     if (command === "find_ticket_rows")
@@ -93,7 +95,7 @@ beforeEach(() => {
     if (command === "agent_list" || command === "list_plans") return [];
     if (command === "ticket_tag_vocabulary")
       return {
-        groups: [{ id: "g", name: "Type" }],
+        groups,
         tags: typeTags.map((name) => ({ id: name, name, group_id: "g" })),
         read_only: false,
       };
@@ -296,6 +298,18 @@ test("Used in names the Projects that share a field's options", async () => {
   await press(/^Channel, Single choice/);
   within(screen.getByRole("complementary", { name: "Channel" })).getByText(
     "Shared with Mori. Changes to its options apply there too.",
+  );
+});
+
+test("the foot names the tag groups the Workspace has for tickets", async () => {
+  groups = [
+    { id: "g", name: "Area" },
+    { id: "h", name: "Size" },
+    { id: "i", name: "Channel", scope: ["files"] },
+  ];
+  await open();
+  screen.getByText(
+    "Drag a field to move it. Area and Size are in every Project.",
   );
 });
 

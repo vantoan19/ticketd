@@ -443,6 +443,13 @@ export function FieldsStudio({
           own.name.toLowerCase() === item.name.toLowerCase(),
       ),
   );
+  // The tag groups every Project's tickets share.
+  const groups = (vocabulary?.groups ?? [])
+    .filter((group) => group.scope.includes("tickets"))
+    .map((group) => group.name);
+  const everywhere = groups.length
+    ? ` ${new Intl.ListFormat("en").format(groups)} ${groups.length === 1 ? "is" : "are"} in every Project.`
+    : "";
   const status = (sample?.status ?? "In progress") as TicketStatus;
   const slot =
     drag &&
@@ -717,7 +724,7 @@ export function FieldsStudio({
         <p className="wf-foot">
           {readOnly
             ? `${project.name} is archived. Reactivate it to change its fields.`
-            : "Drag a field to move it. Type and Area are in every Project."}
+            : `Drag a field to move it.${everywhere}`}
         </p>
         <p className="sr-only" role="status">
           {said}

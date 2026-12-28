@@ -97,14 +97,14 @@ export function FieldSettings({
 
   return (
     <>
-      <div className="flow-panel-section">
+      <label className="flow-panel-section">
+        <span>Name</span>
         <NameBox
           ref={name}
-          label="Name"
           value={field.name}
           onSave={(next) => onEdit({ name: next })}
         />
-      </div>
+      </label>
       {isChoice(field.type) && (
         <Options
           field={field}
@@ -175,12 +175,7 @@ export function FieldSettings({
             </DropdownMenuContent>
           </DropdownMenu>
           {who && (
-            <small>
-              {who}{" "}
-              {field.kept === 1
-                ? "has a value and keeps it."
-                : "have a value and keep it."}
-            </small>
+            <small>{`${who} ${field.kept === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
           )}
         </div>
       )}
@@ -253,7 +248,6 @@ export function FieldSettings({
 function NameBox({
   ref,
   label,
-  inline = false,
   value,
   placeholder,
   onSave,
@@ -261,9 +255,8 @@ function NameBox({
   onEmpty,
 }: {
   ref?: RefObject<HTMLInputElement | null>;
-  label: string;
-  /** An option's box, named for screen readers only. */
-  inline?: boolean;
+  /** Names an option's box, which has no visible label. */
+  label?: string;
   value: string;
   placeholder?: string;
   onSave: (name: string) => Saved;
@@ -292,8 +285,7 @@ function NameBox({
   const input = (
     <Input
       ref={ref}
-      {...(inline && { variant: "inline" as const, "aria-label": label })}
-      {...(!inline && { id })}
+      {...(label && { variant: "inline" as const, "aria-label": label })}
       placeholder={placeholder}
       maxLength={80}
       value={typed ?? value}
@@ -319,23 +311,14 @@ function NameBox({
       }}
     />
   );
-  const why = refused && (
-    <span id={`${id}-why`} className="wf-refused" role="alert">
-      {refused}
-    </span>
-  );
-  if (inline)
-    return (
-      <>
-        {input}
-        {why}
-      </>
-    );
   return (
     <>
-      <label htmlFor={id}>{label}</label>
       {input}
-      {why}
+      {refused && (
+        <span id={`${id}-why`} className="wf-refused" role="alert">
+          {refused}
+        </span>
+      )}
     </>
   );
 }
@@ -385,7 +368,6 @@ function Options({
               onColor={(color) => void onEdit(option.id, { color })}
             />
             <NameBox
-              inline
               label={`Option ${index + 1}`}
               value={option.name}
               onSave={(name) => onEdit(option.id, { name })}
@@ -409,7 +391,6 @@ function Options({
             />
             <NameBox
               ref={last}
-              inline
               label={`Option ${field.options.length + 1}`}
               placeholder="Name this option"
               value=""

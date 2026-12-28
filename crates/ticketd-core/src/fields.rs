@@ -228,8 +228,8 @@ pub struct ProjectField {
     /// Tickets of the Project holding a value, those in Trash excluded.
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub tickets: u64,
-    #[serde(default)]
     /// Those of them whose type the field is not shown on: they keep their value.
+    #[serde(default)]
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub kept: u64,
     /// A choice field's options in order.
