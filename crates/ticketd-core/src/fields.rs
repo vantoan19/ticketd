@@ -294,7 +294,7 @@ impl Choice {
 }
 
 /// The options of the field `field`, an SQL expression, as JSON for [`def_at`].
-fn options_sql(field: &str) -> String {
+pub(crate) fn options_sql(field: &str) -> String {
     format!(
         "(SELECT json_group_array(json_object('id', o.id, 'name', o.name, 'color', o.color,
             'position', o.position, 'trashed', o.trashed))
@@ -622,7 +622,7 @@ fn in_order(options: &mut [Choice]) {
     options.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
 }
 
-fn defs(
+pub(crate) fn defs(
     connection: &Connection,
     sql: &str,
     params: impl rusqlite::Params,

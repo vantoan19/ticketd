@@ -125,11 +125,12 @@ pub(crate) fn ref_sql(row: &str) -> String {
 }
 
 /// The `ORDER BY` of a ticket list in workflow order, over the ticket row `t`: the kinds in
-/// their order, newest first. A list of one Project that has its own statuses also keeps
+/// their order, then `inside_kind`. A list of one Project that has its own statuses also keeps
 /// their order inside each kind.
 pub(crate) fn workflow_order_sql(
     connection: &Connection,
     project: Option<&str>,
+    inside_kind: &str,
 ) -> Result<String, Error> {
     let own = match project {
         Some(project) => connection.query_row(
@@ -148,7 +149,7 @@ pub(crate) fn workflow_order_sql(
         String::new()
     };
     Ok(format!(
-        " ORDER BY {}{inside}, t.number DESC",
+        " ORDER BY {}{inside}, {inside_kind}",
         Status::workflow_order_sql("t.status")
     ))
 }

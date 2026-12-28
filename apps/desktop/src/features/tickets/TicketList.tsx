@@ -2,6 +2,7 @@ import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNow, useNowSelector } from "@/lib/use-now";
 import {
+  createContext,
   memo,
   use,
   useCallback,
@@ -75,7 +76,13 @@ import {
   type RowScope,
 } from "./ticket-row";
 import { compactAgo, formatDateTime } from "@/lib/format";
-import type { BrowseTicket, Project, StatusCounts } from "@/lib/api/client";
+import type {
+  BrowseTicket,
+  Project,
+  ProjectField,
+  StatusCounts,
+} from "@/lib/api/client";
+import { sortedValue } from "./field-views";
 import { TicketContextTarget } from "./TicketContextTarget";
 import type { PlanChoice } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
@@ -640,6 +647,7 @@ export function TicketList({
   singleStatus = false,
   trashView = false,
   simple = true,
+  sortedBy,
   empty,
   scopeKey = "",
   cascade: cascadeRequested = false,
@@ -717,6 +725,8 @@ export function TicketList({
   trashView?: boolean;
   /** Simple rows: one line, ending with the Ready or Blocked dot and the time. */
   simple?: boolean;
+  /** The field the list is sorted by: its value ends each row, in place of the age. */
+  sortedBy?: ProjectField | undefined;
 }) {
   const reminders = useTicketReminders();
   const badge = useInboxBadge();
@@ -793,7 +803,7 @@ export function TicketList({
     for (const ticket of sticky.tickets)
       longest = Math.max(
         longest,
-        timeWidth(visibleAge(ticket, now, navigator, trashView)),
+        timeWidth(visibleAge(ticket, now, navigator, trashView, sortedBy)),
       );
     return longest;
   });
@@ -1026,7 +1036,7 @@ export function TicketList({
   // The motion tokens, once for every row of this render.
   const tokens = rowTokens();
   return (
-    <>
+    <SortedBy.Provider value={sortedBy}>
       {/* Once the last rows are leaving, the list's own padding closes with them. */}
       <ul
         className="ticket-rows"
@@ -1037,7 +1047,8 @@ export function TicketList({
         style={
           {
             "--reference-chars": referenceChars,
-            "--time-chars": timeChars,
+            // A long field value is cut short rather than taking the title's room.
+            "--time-chars": Math.min(timeChars, 16),
           } as CSSProperties
         }
       >
@@ -1226,7 +1237,7 @@ export function TicketList({
           </Appear>
         )}
       </Presence>
-    </>
+    </SortedBy.Provider>
   );
 }
 
@@ -1430,6 +1441,7 @@ function RowDetails({
     ? ""
     : (context?.label ?? (ticket.project_id ? "" : "No project"));
   const update = progressSummary(ticket);
+  const sortedBy = useContext(SortedBy);
   const editingHarness = useEditingHarness();
   const harness = editingHarness(update?.editing_agent);
   const due = reminder && Date.parse(reminder) <= now;
@@ -1517,7 +1529,7 @@ function RowDetails({
             )}
           </span>
           <span className="ticket-row-time" aria-hidden>
-            {visibleAge(ticket, now, true, trashView)}
+            {visibleAge(ticket, now, true, trashView, sortedBy)}
           </span>
         </span>
       ) : (
@@ -1619,17 +1631,23 @@ function RowDetails({
   );
 }
 
+/** The field the list is sorted by, whose value ends each row. */
+const SortedBy = createContext<ProjectField | undefined>(undefined);
+
 /** A time's length in Latin characters; a CJK glyph takes two. */
 function timeWidth(label: string) {
   return label.length + (label.match(/[\u2e80-\uffff]/g)?.length ?? 0);
 }
 
+/** A row's end: its age, or the value of the field the list is sorted by. */
 function visibleAge(
   ticket: BrowseTicket,
   now: number,
   navigator: boolean,
   trashView: boolean,
+  sortedBy: ProjectField | undefined,
 ) {
+  if (sortedBy) return sortedValue(sortedBy, ticket);
   if (!ticket.updated_at) return "—";
   // The Trash ledger has a fixed time column and its title already says Trashed.
   const prefix = ticket.trashed && (navigator || !trashView) ? "Trashed " : "";
@@ -1646,6 +1664,7 @@ function RowTime({
   trashView: boolean;
 }) {
   const now = useNow();
+  const sortedBy = useContext(SortedBy);
   return (
     <span className="ticket-row-time">
       {ticket.updated_at ? (
@@ -1658,12 +1677,14 @@ function RowTime({
               {ago(ticket.updated_at, now)}
             </span>
             <span aria-hidden>
-              {visibleAge(ticket, now, navigator, trashView)}
+              {visibleAge(ticket, now, navigator, trashView, sortedBy)}
             </span>
           </time>
         </Tooltip>
       ) : (
-        <span aria-label="Update time unknown">—</span>
+        <span aria-label={sortedBy ? undefined : "Update time unknown"}>
+          {sortedBy ? sortedValue(sortedBy, ticket) : "—"}
+        </span>
       )}
     </span>
   );

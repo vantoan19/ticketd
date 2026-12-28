@@ -1182,7 +1182,7 @@ enum Command {
     /// List tickets with combined filters
     List {
         #[command(flatten)]
-        filters: FindArgs,
+        filters: Box<FindArgs>,
         #[arg(long)]
         latest_update: bool,
     },
@@ -1230,7 +1230,7 @@ enum Command {
     Search {
         query: String,
         #[command(flatten)]
-        filters: FindArgs,
+        filters: Box<FindArgs>,
         #[arg(long)]
         latest_update: bool,
     },
@@ -1674,6 +1674,28 @@ struct FindArgs {
     /// Only tickets owned by a given provider, or only local ones (local)
     #[arg(long)]
     source: Option<String>,
+    /// Match a field by name, as "Channel=Newsletter"; repeat for more choices or fields.
+    /// A date also takes "this week", "next week", "this month", "before YYYY-MM-DD" and
+    /// "after YYYY-MM-DD"; a number "at least N" and "at most N"; text "contains TEXT";
+    /// a checkbox "yes" or "no"
+    #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
+    fields: Vec<String>,
+    /// Include tickets with no value for the named field; repeat for more fields
+    #[arg(long, value_name = "NAME")]
+    no_field_value: Vec<String>,
+    /// Only tickets assigned to this Agent; repeat for more Agents
+    #[arg(long, value_name = "AGENT")]
+    assigned_agent: Vec<String>,
+    /// Include tickets with no assigned Agent
+    #[arg(long)]
+    no_assigned_agent: bool,
+    /// Order by updated, created or a field. Times start with the latest, fields with the
+    /// first value, and tickets without one come last
+    #[arg(long, value_name = "NAME")]
+    sort: Option<String>,
+    /// Turn the order of --sort round
+    #[arg(long, requires = "sort")]
+    reverse: bool,
     /// Return at most this many results (1-100)
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=100))]
     limit: u32,
@@ -1731,6 +1753,24 @@ impl FindArgs {
         };
         if let Some(status) = status {
             workspace.filter_status(&mut filter, &status)?;
+        }
+        for given in &self.fields {
+            let (name, value) = given
+                .split_once('=')
+                .ok_or_else(|| format!("--field takes NAME=VALUE, not '{given}'"))?;
+            workspace.filter_field(&mut filter, name, value)?;
+        }
+        for name in &self.no_field_value {
+            workspace.filter_empty_field(&mut filter, name)?;
+        }
+        for agent in &self.assigned_agent {
+            workspace.filter_assigned_agent(&mut filter, Some(agent))?;
+        }
+        if self.no_assigned_agent {
+            workspace.filter_assigned_agent(&mut filter, None)?;
+        }
+        if let Some(sort) = &self.sort {
+            workspace.sort_tickets(&mut filter, sort, self.reverse)?;
         }
         Ok(filter)
     }

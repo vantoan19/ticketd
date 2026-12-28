@@ -187,6 +187,9 @@
 .ticket-row-time {
   grid-column: 7;
   margin-left: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ticket-row-update {
   grid-column: 3 / -1;

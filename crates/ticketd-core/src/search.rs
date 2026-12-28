@@ -87,6 +87,10 @@ pub struct TicketFilter {
     pub family: Option<String>,
     /// Only externally owned tickets of one provider, or only local ones.
     pub source: Option<crate::source::SourceFilter>,
+    /// What fields and the assigned Agent must hold; a ticket passes each entry.
+    pub fields: Vec<crate::TicketFieldFilter>,
+    /// The order within `order`: within each status for Workflow. None is newest first.
+    pub sort: Option<crate::TicketSort>,
     pub order: TicketOrder,
     pub limit: u32,
     pub offset: u32,
@@ -106,6 +110,8 @@ impl Default for TicketFilter {
             availability: None,
             family: None,
             source: None,
+            fields: vec![],
+            sort: None,
             order: TicketOrder::Newest,
             limit: 50,
             offset: 0,
@@ -183,6 +189,11 @@ pub struct TicketRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub cover_image: Option<BoardCardImage>,
+    /// What the list is sorted by, where the row ends with it in place of the age.
+    /// Choices and the Agent are named; a day is `YYYY-MM-DD`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub sort_value: Option<String>,
 }
 
 /// A ticket offered to pick up or link: who it is and when it last changed.
@@ -374,6 +385,22 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
     }
 }
 
+/// The `ORDER BY` of a page.
+fn order_by(
+    connection: &Connection,
+    filter: &TicketFilter,
+    sorted: &crate::field_views::Sorted,
+) -> Result<String, Error> {
+    Ok(match filter.order {
+        TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
+        TicketOrder::Workflow => crate::statuses::workflow_order_sql(
+            connection,
+            filter.project.as_deref(),
+            &sorted.order,
+        )?,
+    })
+}
+
 /// What a search for some text reads. A trigram index can only narrow a search for three
 /// or more characters; a shorter one matches only what every row shows, the title (and
 /// for `search_tickets` the reference), instead of reading every body.
@@ -521,6 +548,9 @@ impl Workspace {
                 values.push(provider.clone().into());
             }
         }
+        let (by_field, more) = crate::field_views::conditions(&self.connection, filter)?;
+        sql.push_str(&by_field);
+        values.extend(more);
         Ok((sql, values))
     }
 
@@ -534,13 +564,9 @@ impl Workspace {
                 "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t")
             );
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&crate::statuses::workflow_order_sql(
-                    connection,
-                    filter.project.as_deref(),
-                )?),
-            }
+            let sorted = crate::field_views::sorted(connection, filter)?;
+            sql.push_str(&order_by(connection, filter, &sorted)?);
+            values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
             values.push(i64::from(filter.offset).into());
@@ -585,20 +611,19 @@ impl Workspace {
         read_scope::run(&self.connection, |connection| {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
+            let sorted = crate::field_views::sorted(connection, filter)?;
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {}, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t"),
                 crate::statuses::ref_sql("t"),
                 crate::assigned_agent::ref_sql("t"),
-                crate::fields::row_sql("t")
+                crate::fields::row_sql("t"),
+                sorted.value
             );
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&crate::statuses::workflow_order_sql(
-                    connection,
-                    filter.project.as_deref(),
-                )?),
-            }
+            sql.push_str(&order_by(connection, filter, &sorted)?);
+            // The row's own column comes before the conditions.
+            values.splice(0..0, sorted.value_values);
+            values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push((i64::from(limit) + i64::from(look_ahead)).into());
             values.push(i64::from(filter.offset).into());
@@ -634,6 +659,7 @@ impl Workspace {
                         first_unresolved: None,
                         publication_pending: false,
                         cover_image: None,
+                        sort_value: row.get(13)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -680,13 +706,9 @@ impl Workspace {
                 ));
                 values.extend(named.iter().cloned().map(Value::from));
             }
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&crate::statuses::workflow_order_sql(
-                    tx,
-                    filter.project.as_deref(),
-                )?),
-            }
+            let sorted = crate::field_views::sorted(tx, filter)?;
+            sql.push_str(&order_by(tx, filter, &sorted)?);
+            values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
             values.push(i64::from(filter.offset).into());

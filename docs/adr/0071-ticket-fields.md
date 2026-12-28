@@ -42,3 +42,17 @@ different fields never conflict. Values travel in the ticket's file (ADR 0070)
 and merge field by field.
 
 A ticket without values has the same output, file and file format as before.
+
+## Filters and orders
+
+The core filters and sorts by a field, because it pages a list: the app never
+sorts the rows it has. A list sorted by a field ends each row with the value the
+core sorted it by.
+
+Empty values come last in both directions, and tickets with equal values keep
+one order, so pages neither skip nor repeat a ticket. A filter or order on a
+deleted field, or on one a Project in view lacks, is left out; it never hides
+every ticket. A week starts on the reader's first day, which the filter carries.
+The command line starts it on Sunday.
+
+The chosen order is kept on the device, per Project, and does not sync.
