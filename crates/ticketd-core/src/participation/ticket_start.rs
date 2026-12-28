@@ -6,7 +6,9 @@ use rusqlite::{OptionalExtension, params};
 
 use super::chat::Recipient;
 use crate::chats::{QUEUED_CHAT_INPUT, journal::workspace_generation};
+use crate::events::{self, Acting};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::write_scope::request_outcome;
 use crate::{Error, Ticket, TicketPatch, Workspace};
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -21,24 +23,15 @@ pub(crate) const STORAGE: Storage = Storage {
                    agent_id TEXT NOT NULL, agent_name TEXT NOT NULL,
                    request_id TEXT NOT NULL, generation TEXT NOT NULL);
                  CREATE INDEX IF NOT EXISTS chat_ticket_starts_ticket
-                   ON chat_ticket_starts(ticket_id, agent_id);
-                 CREATE TABLE IF NOT EXISTS ticket_start_assignments (
-                   history_number INTEGER NOT NULL PRIMARY KEY);",
+                   ON chat_ticket_starts(ticket_id, agent_id);",
             )?;
             Ok(())
         },
-        tables: &[
-            Table::omitted(
-                "chat_ticket_starts",
-                "which of this device's Chats was started for an Agent on a ticket",
-                Moves,
-            ),
-            Table::omitted(
-                "ticket_start_assignments",
-                "assignments made on this device together with a start",
-                Moves,
-            ),
-        ],
+        tables: &[Table::omitted(
+            "chat_ticket_starts",
+            "which of this device's Chats was started for an Agent on a ticket",
+            Moves,
+        )],
     }],
 };
 
@@ -46,14 +39,26 @@ pub(crate) const STORAGE: Storage = Storage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketStart {
     pub chat_id: String,
-    /// Its first message never went out.
-    pub unsent: bool,
+    /// The ID its first message is saved and addressed under.
+    pub request_id: String,
+    pub first_message: FirstMessage,
+}
+
+/// How far a start's first message got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstMessage {
+    /// The Agent's app never opened, so it was not saved.
+    Unsaved,
+    /// Saved, and never handed to the Agent's app.
+    Queued,
+    /// Handed over, or removed by the person.
+    Sent,
 }
 
 impl Workspace {
-    /// Records that `chat_id` was started for this Agent on this ticket, and addresses
-    /// its first input, saved under `request_id`. Repeating it changes nothing. It
-    /// starts nothing.
+    /// Records that `chat_id` was started for this Agent on this ticket, makes its next
+    /// session the Agent's, and addresses its first input, saved under `request_id`.
+    /// Repeating it changes nothing. It starts nothing.
     pub fn begin_ticket_start(
         &mut self,
         request_id: &str,
@@ -92,6 +97,9 @@ impl Workspace {
                     workspace_generation(&workspace.connection)?
                 ],
             )?;
+            // The first session opens before the first message, so it must be theirs.
+            let (participant, _) = workspace.guest_scope(chat_id, &agent, &[])?;
+            workspace.set_chat_participant(chat_id, Some(&participant))?;
             Ok(())
         })?;
         self.prepare_chat_input(request_id, chat_id, Some(agent_id), &[])
@@ -106,12 +114,13 @@ impl Workspace {
     ) -> Result<Option<TicketStart>, Error> {
         self.read(|workspace| {
             let harness = workspace.agent(agent_id)?.runs_with.harness;
-            Ok(workspace
+            let found: Option<(String, String, bool, bool)> = workspace
                 .connection
                 .query_row(
                     &format!(
-                        "SELECT s.chat_id, EXISTS (
-                           SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
+                        "SELECT s.chat_id, s.request_id,
+                           EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id),
+                           EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
                              AND m.position = (SELECT MIN(position) FROM chat_messages
                                                WHERE chat_id = s.chat_id)
                              AND {QUEUED_CHAT_INPUT})
@@ -126,26 +135,25 @@ impl Workspace {
                         workspace_generation(&workspace.connection)?,
                         harness.as_str()
                     ],
-                    |row| {
-                        Ok(TicketStart {
-                            chat_id: row.get(0)?,
-                            unsent: row.get(1)?,
-                        })
-                    },
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
-                .optional()?)
+                .optional()?;
+            let Some((chat_id, request_id, any, queued)) = found else {
+                return Ok(None);
+            };
+            let first_message = if queued {
+                FirstMessage::Queued
+            } else if any || request_outcome(&workspace.connection, &request_id)?.is_some() {
+                FirstMessage::Sent
+            } else {
+                FirstMessage::Unsaved
+            };
+            Ok(Some(TicketStart {
+                chat_id,
+                request_id,
+                first_message,
+            }))
         })
-    }
-
-    /// Whether the start made under `request_id` has a Chat that must not be written to
-    /// again, so that a repeat of the request needs a new ID.
-    pub fn ticket_start_retired(&self, request_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM chat_ticket_starts s JOIN chats c ON c.id = s.chat_id
-               WHERE s.request_id = ?1 AND (c.trashed = 1 OR s.generation <> ?2))",
-            params![request_id, workspace_generation(&self.connection)?],
-            |row| row.get(0),
-        )?)
     }
 
     /// The Agent this Chat was started for on this ticket.
@@ -184,8 +192,7 @@ impl Workspace {
             .optional()?)
     }
 
-    /// Assigns the Agent for a start that follows at once, and marks that history entry:
-    /// such an assignment must not also start an Automation.
+    /// Assigns the Agent for a start that follows at once.
     pub fn assign_agent_to_start(
         &mut self,
         reference: &str,
@@ -193,7 +200,10 @@ impl Workspace {
         expected: Option<String>,
     ) -> Result<Ticket, Error> {
         self.in_write_scope(|workspace| {
-            let before = workspace.show_ticket(reference)?.assigned_agent;
+            let own = events::actor(&workspace.connection)?;
+            // It comes with its own start, so it logs no event that could start an
+            // Automation too. An error undoes the actor with the savepoint.
+            events::set_actor(&workspace.connection, Some(Acting::Silent))?;
             let ticket = workspace.change_ticket(
                 reference,
                 TicketPatch {
@@ -202,25 +212,8 @@ impl Workspace {
                     ..TicketPatch::default()
                 },
             )?;
-            if before.map(|agent| agent.id) != ticket.assigned_agent.as_ref().map(|a| a.id.clone())
-            {
-                workspace.connection.execute(
-                    "INSERT INTO ticket_start_assignments (history_number)
-                     SELECT MAX(number) FROM ticket_history
-                     WHERE ticket_id = ?1 AND kind = 'assigned_agent'",
-                    [&ticket.id],
-                )?;
-            }
+            events::set_actor(&workspace.connection, own)?;
             Ok(ticket)
         })
-    }
-
-    /// Whether the assignment of this history entry came with its own start.
-    pub fn assignment_started_work(&self, history_number: i64) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM ticket_start_assignments WHERE history_number = ?1)",
-            [history_number],
-            |row| row.get(0),
-        )?)
     }
 }

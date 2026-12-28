@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // Setup and assertions that fail fail the test.
 
 //! A Chat started for the Agent assigned to a ticket: it stays that Agent's, and the
-//! assignment that started it can be told from a plain one.
+//! assignment made with a start logs no event an Automation could start from.
 
 use ticketd_core::{
-    Addressing, AgentChanges, AgentHarness, ChatLink, ChatLinkKind, NewChat, RunsWith,
-    TicketPatch, Workspace, WriteRequest,
+    Addressing, AgentChanges, AgentHarness, ChatLink, ChatLinkKind, FirstMessage, NewChat,
+    RunsWith, TicketPatch, Workspace, WorkspaceActor, WriteRequest,
 };
 
 struct Fixture {
@@ -66,6 +66,12 @@ impl Fixture {
                 .begin_ticket_start("first", &chat, &self.ticket, &self.folio)
                 .unwrap();
         }
+        // Nothing is saved until the Agent's app has opened.
+        assert_eq!(
+            self.last().unwrap().first_message,
+            FirstMessage::Unsaved
+        );
+        assert!(self.workspace.chat_participant(&chat).unwrap().is_some());
         self.workspace
             .save_chat_input(Some("first"), &chat, "Work on it")
             .unwrap();
@@ -75,17 +81,6 @@ impl Fixture {
     fn last(&self) -> Option<ticketd_core::TicketStart> {
         self.workspace
             .last_ticket_start(&self.ticket, &self.folio)
-            .unwrap()
-    }
-
-    fn history_number(&self) -> i64 {
-        rusqlite::Connection::open(self.dir.path().join("workspace.sqlite3"))
-            .unwrap()
-            .query_row(
-                "SELECT MAX(number) FROM ticket_history WHERE kind = 'assigned_agent'",
-                [],
-                |row| row.get(0),
-            )
             .unwrap()
     }
 }
@@ -112,12 +107,13 @@ fn a_started_chat_stays_the_agents_until_it_is_in_trash() {
         Some(f.folio.clone())
     );
     let found = f.last().unwrap();
-    assert_eq!((found.chat_id, found.unsent), (chat.clone(), true));
-    assert!(!f.workspace.ticket_start_retired("first").unwrap());
+    assert_eq!(
+        (found.chat_id, found.first_message),
+        (chat.clone(), FirstMessage::Queued)
+    );
 
     f.workspace.set_chat_trashed(&chat, true).unwrap();
     assert_eq!(f.last(), None);
-    assert!(f.workspace.ticket_start_retired("first").unwrap());
 }
 
 #[test]
@@ -135,12 +131,12 @@ fn a_restored_backup_starts_a_new_chat() {
     f.workspace = Workspace::open(&live).unwrap();
 
     assert_eq!(f.last(), None);
-    assert!(f.workspace.ticket_start_retired("first").unwrap());
 }
 
 #[test]
-fn only_the_assignment_that_starts_work_is_marked() {
+fn the_assignment_that_starts_work_logs_no_event() {
     let mut f = fixture();
+    let head = f.workspace.workspace_event_head().unwrap();
     let assigned = f
         .workspace
         .assign_agent_to_start(&f.reference, &f.folio, None)
@@ -148,25 +144,24 @@ fn only_the_assignment_that_starts_work_is_marked() {
     assert_eq!(assigned.assigned_agent.unwrap().name, "Folio");
     assert!(
         f.workspace
-            .assignment_started_work(f.history_number())
+            .workspace_events_after(head, 10)
             .unwrap()
+            .is_empty()
     );
 
+    // Silence ends with the assignment.
     f.workspace
         .write(
             None,
             WriteRequest::ChangeTicket {
                 reference: f.reference.clone(),
                 patch: TicketPatch {
-                    assigned_agent: Some(None),
+                    title: Some("Interview notes".into()),
                     ..TicketPatch::default()
                 },
             },
         )
         .unwrap();
-    assert!(
-        !f.workspace
-            .assignment_started_work(f.history_number())
-            .unwrap()
-    );
+    let logged = f.workspace.workspace_events_after(head, 10).unwrap();
+    assert_eq!(logged[0].actor, WorkspaceActor::Person);
 }

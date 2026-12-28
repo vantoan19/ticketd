@@ -24,7 +24,7 @@ pub(crate) mod ticket_start;
 mod work;
 pub use chat::{ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips};
 pub use follow_up::ChatFollowUp;
-pub use ticket_start::TicketStart;
+pub use ticket_start::{FirstMessage, TicketStart};
 pub use work::{AgentWork, MessageReference, MessageReferences};
 
 use crate::format::{

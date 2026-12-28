@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use ticketd_chat_host::{Activity, SendMode, StartSettings};
+use ticketd_chat_host::{Activity, ChatHost, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
-    FileLocator, NewAgentRequest, NewChat, NewSelection,
+    FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection, TicketStart,
 };
 
 use super::{
@@ -96,8 +96,6 @@ pub(super) enum Follows {
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartTicketInput {
-    /// A UUID made once per start and repeated on a retry.
-    pub command_id: String,
     pub reference: String,
     pub agent_id: String,
 }
@@ -157,7 +155,7 @@ impl Chats {
 
     /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
     /// start is one Chat: while that Chat works, or while its first message has not
-    /// gone out, starting again answers with it.
+    /// gone out, starting again answers with it and sends what is missing.
     pub async fn start_on_ticket(
         self: &Arc<Self>,
         input: StartTicketInput,
@@ -185,13 +183,9 @@ impl Chats {
                     .filter(|path| !path.is_empty()),
                 None => None,
             };
-            let mut command_id = input.command_id;
-            if workspace.ticket_start_retired(&format!("{command_id}:first"))? {
-                command_id = uuid::Uuid::new_v4().to_string();
-            }
             let new = NewChatInput {
                 home: None,
-                command_id,
+                command_id: uuid::Uuid::new_v4().to_string(),
                 harness_id: harness,
                 codex_account_id: None,
                 folder,
@@ -216,16 +210,14 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         if let Some(last) = last {
-            let working = self.live(&last.chat_id).activity != Activity::Idle;
-            if !working && last.unsent {
-                host.prepare_first_send(&last.chat_id, StartSettings::default())
-                    .await
-                    .map_err(ChatFailure::from)?;
-                host.resume_queue(&last.chat_id)
-                    .await
-                    .map_err(ChatFailure::from)?;
+            if self.live(&last.chat_id).activity != Activity::Idle {
+                return Ok(Created {
+                    chat_id: last.chat_id,
+                    send_error: None,
+                });
             }
-            if working || last.unsent {
+            if last.first_message != FirstMessage::Sent {
+                self.finish_start(&host, &last, new).await?;
                 return Ok(Created {
                     chat_id: last.chat_id,
                     send_error: None,
@@ -233,6 +225,39 @@ impl Chats {
             }
         }
         self.create_following(new, Some(follows)).await
+    }
+
+    /// Sends what an earlier start of this Chat could not, with the Agent's model and
+    /// the message as the ticket reads now.
+    async fn finish_start(
+        self: &Arc<Self>,
+        host: &ChatHost,
+        last: &TicketStart,
+        now: NewChatInput,
+    ) -> Outcome<()> {
+        let chat = self.workspace()?.chat(&last.chat_id)?;
+        if chat.folder_managed {
+            std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
+                failed(format!("could not create the Chat's folder: {error}"))
+            })?;
+        }
+        let settings = StartSettings {
+            model: now.model,
+            ..StartSettings::default()
+        };
+        host.prepare_first_send(&chat.id, settings)
+            .await
+            .map_err(ChatFailure::from)?;
+        if last.first_message == FirstMessage::Queued {
+            host.resume_queue(&chat.id)
+                .await
+                .map_err(ChatFailure::from)?;
+        } else {
+            host.send(&chat.id, Some(&last.request_id), &now.message, SendMode::Auto)
+                .await
+                .map_err(ChatFailure::from)?;
+        }
+        Ok(())
     }
 
     /// The person's explicit send to a saved Agent. Records the request with the

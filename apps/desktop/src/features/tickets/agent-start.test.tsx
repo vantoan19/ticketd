@@ -62,7 +62,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         advisers: [],
       }));
     if (command === "project_agents") return ["folio"];
-    if (command === "chat_assign_to_start")
+    if (command === "chat_assign_to_start" || command === "change_ticket")
       return {
         ...ticket(assigned),
         title: "Film the reel",
@@ -163,14 +163,13 @@ test("Ctrl ↵ on the picked Agent assigns it and then starts it", async () => {
     expected: null,
   });
   expect(start).toHaveBeenCalledExactlyOnceWith({
-    command_id: expect.any(String),
     reference: "T-KQ1",
     agent_id: "folio",
   });
   expect(await screen.findByText("Folio started on T-KQ1")).toBeTruthy();
 });
 
-test("a start that fails says why, and Start tries again under the same ID", async () => {
+test("a start that fails says why, and Start offers another try", async () => {
   start.mockRejectedValueOnce({
     code: "failed",
     message: "Codex was not found",
@@ -190,7 +189,6 @@ test("a start that fails says why, and Start tries again under the same ID", asy
   });
 
   expect(start.mock.calls).toHaveLength(2);
-  expect(start.mock.calls[1]![0]).toEqual(start.mock.calls[0]![0]);
 });
 
 test("while the Agent works, Working opens its Chat and the picker says it stays", async () => {
@@ -218,5 +216,13 @@ test("while the Agent works, Working opens its Chat and the picker says it stays
   );
   expect(
     within(dialog).getByText("Folio keeps working in its Chat."),
+  ).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole("option", { name: "No Agent" }));
+  });
+  expect(
+    await screen.findByText(
+      "T-KQ1 has no Agent now. Folio keeps working in its Chat.",
+    ),
   ).toBeTruthy();
 });

@@ -4,7 +4,4 @@
  * Starts the Agent assigned to a ticket.
  */
 export type StartTicketInput = { 
-/**
- * A UUID made once per start and repeated on a retry.
- */
-command_id: string, reference: string, agent_id: string, };
+reference: string, agent_id: string, };

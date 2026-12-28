@@ -579,7 +579,7 @@ impl Workspace {
     /// The session a guest answers in, and the Project whose facts belong there. A
     /// session is only resumed for the Project it was opened under. A discussion's
     /// Chat keeps one session per Agent, shared with requests from the discussion.
-    fn guest_scope(
+    pub(super) fn guest_scope(
         &self,
         chat_id: &str,
         agent: &Agent,

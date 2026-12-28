@@ -174,7 +174,13 @@ function Choices({ ticket, refresh, close }: Props) {
           groups={choices}
           onSelect={(id) => {
             if (id) setPicked(id);
-            else assign(null, `${reference} has no Agent now`);
+            else
+              assign(
+                null,
+                working
+                  ? `${reference} has no Agent now. ${current?.name} keeps working in its Chat.`
+                  : `${reference} has no Agent now`,
+              );
           }}
           {...(current && {
             clear: {

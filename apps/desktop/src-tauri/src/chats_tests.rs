@@ -17,6 +17,7 @@ use ticketd_test_support::workspace::temp_workspace;
 
 use crate::chat_view::BranchView;
 
+use super::participation::StartTicketInput;
 use super::*;
 use ticketd_chat_host::conditions::ChatProblemKind;
 
@@ -11332,13 +11333,10 @@ fn assigned_ticket(f: &Fixture) -> (ticketd_core::Ticket, String) {
 
 fn start_input(ticket: &ticketd_core::Ticket, agent_id: &str) -> StartTicketInput {
     StartTicketInput {
-        command_id: uuid::Uuid::new_v4().to_string(),
         reference: ticket.reference.clone(),
         agent_id: agent_id.to_owned(),
     }
 }
-
-use super::participation::StartTicketInput;
 
 #[tokio::test(start_paused = true)]
 async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
@@ -11346,7 +11344,7 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
     let (ticket, agent) = assigned_ticket(&f);
     let input = start_input(&ticket, &agent);
 
-    // A double click, then a new ID as after a restart of the app.
+    // A double click, then another start while it works.
     let (first, again) = tokio::join!(
         f.chats.start_on_ticket(input.clone()),
         f.chats.start_on_ticket(input.clone())
@@ -11367,6 +11365,7 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
     );
     let sent = f.submitted();
     assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(f.fake.opens().len(), 1, "the first session is the Agent's");
     assert!(
         sent[0].contains(&format!("Work on {}: Interview the artist", ticket.reference)),
         "{sent:?}"
@@ -11399,23 +11398,45 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
 async fn a_start_that_failed_is_tried_again_in_the_same_chat() {
     let f = Fixture::new().await;
     let (ticket, agent) = assigned_ticket(&f);
+    f.fake.set_options(codex_options());
+    f.core()
+        .update_agent(
+            &agent,
+            ticketd_core::AgentChanges {
+                runs_with: Some(ticketd_core::RunsWith {
+                    harness: ticketd_core::AgentHarness::Codex,
+                    model: Some("gpt-b".into()),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
-    let input = start_input(&ticket, &agent);
 
-    let refused = f.chats.start_on_ticket(input.clone()).await.unwrap_err();
+    let refused = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &agent))
+        .await
+        .unwrap_err();
     assert!(
         refused.message.contains("said by the harness"),
         "{refused:?}"
     );
     assert_eq!(f.submitted(), Vec::<String>::new());
 
-    let retried = f.chats.start_on_ticket(input).await.unwrap();
+    let retried = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &agent))
+        .await
+        .unwrap();
     settle().await;
 
     let chats = f.core().list_chats(ChatListFilter::Active).unwrap();
     assert_eq!(chats.len(), 1);
     assert_eq!(retried.chat_id, chats[0].id);
     assert_eq!(f.submitted().len(), 1);
+    let opened = f.fake.opens().pop().unwrap();
+    assert_eq!(opened.settings.model.as_deref(), Some("gpt-b"));
 
     // A Chat in Trash is never written to again.
     f.end_turn().await;

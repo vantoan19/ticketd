@@ -9,8 +9,6 @@ export type StartedAgent = { id: string; name: string };
 
 /** Starts on their way, so that the row says so wherever the start was asked. */
 const starting = new Set<string>();
-/** The request ID of a start that got no answer, repeated by its retry. */
-const unanswered = new Map<string, string>();
 const listeners = new Set<() => void>();
 function announce() {
   for (const listener of listeners) listener();
@@ -33,14 +31,10 @@ export function useStartAgent() {
       line.show({ message: `Nothing started. ${why}`, tone: "error" });
     try {
       if (!client.startTicketAgent) throw new Error("Chats are not available.");
-      const command_id = unanswered.get(key) ?? crypto.randomUUID();
-      unanswered.set(key, command_id);
       const { send_error } = await client.startTicketAgent({
-        command_id,
         reference,
         agent_id: agent.id,
       });
-      unanswered.delete(key);
       if (send_error) refused(send_error);
       else line.show({ message: `${agent.name} started on ${reference}` });
     } catch (reason) {
