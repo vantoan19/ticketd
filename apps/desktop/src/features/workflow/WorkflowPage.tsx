@@ -13,7 +13,10 @@ export function WorkflowPage({
   known,
   projectId,
   onTickets,
+  opened,
 }: {
+  /** The status to show open. */
+  opened?: string | undefined;
   projects: Project[];
   /** Whether the Projects have been read, so a missing one is gone. */
   known: boolean;
@@ -52,7 +55,7 @@ export function WorkflowPage({
           />
         </div>
       </div>
-      <StatusFlow key={project.id} project={project} />
+      <StatusFlow key={project.id} project={project} opened={opened} />
     </section>
   );
 }

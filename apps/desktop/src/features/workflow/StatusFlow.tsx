@@ -39,6 +39,9 @@ import { aside, dragFrom, landing, moved } from "./drag";
 import "./workflow.css";
 import { NameInput } from "./NameInput";
 import { statusesRead, useSteps, type Step } from "./steps";
+import { PanelStarts, StatusStarts } from "./Starts";
+import { useStartActions, useStarts, type Does } from "./use-starts";
+import { startsAt } from "./starts-at";
 import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
 
 /** Colors a new status takes, calm ones first. */
@@ -67,7 +70,14 @@ type Drag = {
   settling?: boolean;
 };
 
-export function StatusFlow({ project }: { project: Project }) {
+export function StatusFlow({
+  project,
+  opened,
+}: {
+  project: Project;
+  /** The status to show open, asked for from its Board column. */
+  opened?: string | undefined;
+}) {
   const line = useStatusLine();
   const wrote = useWrote();
   const statuses = useRead(statusesRead, project.id);
@@ -76,7 +86,9 @@ export function StatusFlow({ project }: { project: Project }) {
   /** A move or deletion on show before the core has answered. */
   const [override, setOverride] = useState<Step[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(opened ?? null);
+  const { automations, agents } = useStarts();
+  const { add, setOn } = useStartActions({ projectId: project.id });
   const [naming, setNaming] = useState<string | null>(null);
   /** The name being typed, on the card or in the panel. A refresh leaves it alone. */
   const [typing, setTyping] = useState<{ key: string; text: string } | null>(
@@ -89,6 +101,8 @@ export function StatusFlow({ project }: { project: Project }) {
     key: string;
     to: string;
     count: number;
+    /** How many Automations the deletion switches off. */
+    automations: number;
   } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** Bumped when steps come or go, so only then do the others glide; a drop is already in place. */
@@ -147,6 +161,14 @@ export function StatusFlow({ project }: { project: Project }) {
     same(item.kind).length > 1 && item.default && item.key !== draft?.key;
   const nameOf = (item: Step) =>
     typing?.key === item.key ? typing.text : item.name;
+  const placeOf = (item: Step) => ({
+    projectId: project.id,
+    id: item.id,
+    kind: item.kind,
+  });
+  /** Nothing starts at a status that is not saved. */
+  const startsOf = (item: Step) =>
+    item.key === draft?.key ? [] : startsAt(automations, placeOf(item));
   /** A status as the core knows it: by ID, or by name while it is built in. */
   const refOf = (item: Step) =>
     ids.current.get(item.key) ?? item.id ?? item.name;
@@ -181,6 +203,17 @@ export function StatusFlow({ project }: { project: Project }) {
       tone: "error",
       message: toFailure(reason).message,
       details: failure.details,
+    });
+  }
+
+  /** ⚡. A status still being named or saved gets its ID first. */
+  function start(item: Step, does: Does) {
+    select(item.key);
+    void queue.current.then(() => {
+      const id = ids.current.get(item.key) ?? item.id;
+      // A name the core refused leaves nothing to start at.
+      if (id || item.key !== draft?.key)
+        return add({ ...placeOf(item), id }, does);
     });
   }
 
@@ -364,6 +397,7 @@ export function StatusFlow({ project }: { project: Project }) {
         key: item.key,
         to: (to ?? saved.find((one) => one.key !== item.key))!.key,
         count: preview.tickets,
+        automations: preview.automations,
       });
     });
   }
@@ -386,11 +420,15 @@ export function StatusFlow({ project }: { project: Project }) {
     const count = removal.tickets.length;
     ids.current.set(item.key, removal.status.id);
     setClaims((old) => ({ ...old, [removal.status.id]: item.key }));
+    // With no tickets there was no panel to say what pauses.
+    const paused = removal.switched_off?.length;
     line.show({
       message:
         count && removal.target
           ? `Deleted ${item.name}. ${plural(count, "ticket")} moved to ${removal.target.name}.`
-          : `Deleted ${item.name}`,
+          : paused
+            ? `Deleted ${item.name}. ${plural(paused, "Automation")} paused.`
+            : `Deleted ${item.name}`,
       undo: async () => {
         const left = await client.undoRemoval(removal);
         setGlide((n) => n + 1);
@@ -649,10 +687,14 @@ export function StatusFlow({ project }: { project: Project }) {
                           </Tooltip>
                         </button>
                       )}
-                      <div className="wf-here">
-                        {/* What starts at a status goes here (T-AX644). */}
-                        <span className="wf-drop" />
-                      </div>
+                      <StatusStarts
+                        name={name}
+                        automations={startsOf(item)}
+                        agents={agents}
+                        {...(!readOnly && {
+                          onAdd: (does) => start(item, does),
+                        })}
+                      />
                       <Column
                         project={project.id}
                         step={item.key === draft?.key ? null : item}
@@ -729,6 +771,7 @@ export function StatusFlow({ project }: { project: Project }) {
                 ({ key }) => key !== step.key && key !== draft?.key,
               )}
               to={going.to}
+              automations={going.automations}
               onTo={(to) => setLeaving({ ...going, to })}
               onCancel={() => setLeaving(null)}
               onDelete={() => {
@@ -762,6 +805,17 @@ export function StatusFlow({ project }: { project: Project }) {
               onNamed={(how) => commit(step.key, how)}
               onChange={(edit) => patch(step, edit)}
               onDelete={() => askDelete(step)}
+              starts={
+                nameOf(step) && (
+                  <PanelStarts
+                    name={nameOf(step)}
+                    automations={startsOf(step)}
+                    agents={agents}
+                    onAdd={(does) => start(step, does)}
+                    onSwitch={(automation, on) => void setOn(automation, on)}
+                  />
+                )
+              }
             />
           </StepPanel>
         ))}

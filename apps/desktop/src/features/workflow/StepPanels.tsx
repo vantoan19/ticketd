@@ -1,5 +1,5 @@
 /** The two panels beside the line: one status, and where a deleted one's tickets go. */
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -13,6 +13,7 @@ import {
   ticketTagColors,
   type TicketTagColor,
 } from "@/lib/api/ticket-tag-groups";
+import { plural } from "@/lib/format";
 import type { TicketStatus } from "@/lib/statuses";
 import "./workflow.css";
 import type { Step } from "./steps";
@@ -46,7 +47,9 @@ export function StepSettings({
   onNamed,
   onChange,
   onDelete,
+  starts,
 }: {
+  starts: ReactNode;
   project: string;
   item: Step;
   name: string;
@@ -157,6 +160,7 @@ export function StepSettings({
           </small>
         </label>
       )}
+      {starts}
       <div className="flow-panel-section wf-panel-end">
         <Button variant="ghost" size="sm" disabled={needed} onClick={onDelete}>
           <DesktopIcon name="Trash2" data-icon="inline-start" />
@@ -177,6 +181,7 @@ export function MoveTickets({
   count,
   others,
   to,
+  automations,
   onTo,
   onCancel,
   onDelete,
@@ -184,6 +189,7 @@ export function MoveTickets({
   count: number;
   others: Step[];
   to: string;
+  automations: number;
   onTo: (key: string) => void;
   onCancel: () => void;
   onDelete: () => void;
@@ -212,7 +218,11 @@ export function MoveTickets({
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>
-        <p className="flow-panel-note">Or click a step.</p>
+        <p className="flow-panel-note">
+          Or click a step.
+          {automations > 0 &&
+            ` ${plural(automations, "Automation")} here ${automations === 1 ? "pauses" : "pause"} until you pick another step.`}
+        </p>
       </div>
       <div className="flow-panel-section wf-panel-foot">
         <Button variant="ghost" size="sm" onClick={onCancel}>

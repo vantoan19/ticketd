@@ -34,6 +34,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: Record<string, unknown>) => {
     if (command === "workspace_change_token") return 1;
     if (command === "find_ticket_rows") return { rows: [], next_offset: null };
+    // Read for what starts at a status; starts.test.tsx is about them.
+    if (command === "automation_list" || command === "agent_list") return [];
     bridge.calls.push([command, args]);
     return bridge.answer(command, args);
   },
