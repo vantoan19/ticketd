@@ -332,6 +332,11 @@ blockquote.chat-quote {
 .chat-records:has([data-named-restore]) {
   flex-wrap: wrap;
 }
+/* Beside the 16px icon and its 8px gap, so long sentences are cut, not
+   wrapped under it. */
+.chat-records:has([data-named-restore]) > .chat-records-items {
+  max-width: calc(100% - 24px);
+}
 /* The 4px under the line keeps the links' underline inside the clip. */
 .chat-records-items {
   min-width: 0;
