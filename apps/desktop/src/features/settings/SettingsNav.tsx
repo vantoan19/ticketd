@@ -126,8 +126,20 @@ export function SettingsNav({
     contextBrowserSupported === undefined,
   );
   const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
-  const { items, indicator } = useSettingsNavItems(browserSupported);
+  const { items: allItems, indicator: ownIndicator } =
+    useSettingsNavItems(browserSupported);
   const page = resolveSettingsPage(chosen, { browserSupported });
+  const inChatApps = page === "agents" || page.startsWith("agent:");
+  const items = inChatApps
+    ? allItems
+    : allItems.filter((item) => !item.harness);
+  const indicator = (id: SettingsPageId) =>
+    ownIndicator(id) ??
+    (id === "agents" && !inChatApps
+      ? (allItems
+          .map((item) => (item.harness ? ownIndicator(item.id) : null))
+          .find(Boolean) ?? null)
+      : null);
   const selected = items.some((item) => item.id === page)
     ? page
     : navSectionOf(page);

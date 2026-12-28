@@ -5,7 +5,15 @@
 .codex-account-row,
 .codex-installation-row,
 .agent-overview-row {
-  column-gap: 16px;
+  column-gap: 12px;
+}
+
+.settings-list-row.agent-overview-row > [data-slot="icon-tile"] {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
 }
 
 .codex-account-row {
@@ -65,7 +73,7 @@
 }
 
 .account-columns {
-  padding: 8px 74px 8px 16px;
+  padding: 6px 70px 6px var(--set-inset);
 }
 
 .account-reset {
