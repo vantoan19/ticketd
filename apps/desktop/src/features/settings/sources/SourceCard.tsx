@@ -292,6 +292,25 @@ export function SourceCard({
         (initialRepository ? { repositories: [initialRepository] } : undefined),
     ),
   );
+  // A replacement may reuse a field key for plain text. Reconcile before
+  // rendering or issuing any requests, retaining only compatible public values.
+  const [draftSchema, setDraftSchema] = useState({ fields, approvalRevision });
+  if (
+    draftSchema.approvalRevision !== approvalRevision ||
+    draftSchema.fields.length !== fields.length ||
+    fields.some(
+      ({ key, type }, index) =>
+        draftSchema.fields[index]?.key !== key ||
+        draftSchema.fields[index]?.type !== type,
+    )
+  ) {
+    const retained = { ...draft };
+    for (const { key, type } of draftSchema.fields) {
+      if (type === "secret") delete retained[key];
+    }
+    setDraftSchema({ fields, approvalRevision });
+    setDraft(draftFromConfig(fields, retained));
+  }
   const [busy, setBusy] = useState<Busy>(null);
   const [failure, setFailure] = useState<SourceFailure | null>(null);
   const [failedStep, setFailedStep] = useState<Exclude<Busy, null>>("saving");

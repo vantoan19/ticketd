@@ -1077,6 +1077,49 @@ test("a saved source without a credential shows one row that says how to sign in
   expect(screen.getByText("Saved for octo")).toBeTruthy();
 });
 
+test("a replacement cannot turn a draft key into public configuration", () => {
+  function source(type: "text" | "secret", revision: string): SourceEntry {
+    return {
+      ...entry,
+      connector: {
+        ...entry.connector,
+        schema: {
+          fields: [
+            ...entry.connector.schema.fields,
+            { key: "token", label: "Token", required: false, type },
+          ],
+        },
+      },
+      extension: {
+        id: "github",
+        version: "1",
+        path: "/fixture",
+        approval_revision: revision,
+        development: false,
+        hosts: [],
+        command: "example",
+        stopped: false,
+        bundled: false,
+      },
+    };
+  }
+  const { rerender } = render(<SourceCard entry={source("secret", "a")} />);
+  fireEvent.change(screen.getByLabelText(/Token/), {
+    target: { value: "synthetic-only" },
+  });
+  fireEvent.change(screen.getByLabelText(/Assignee/), {
+    target: { value: "octo" },
+  });
+  rerender(<SourceCard entry={source("text", "b")} />);
+  expect(screen.getByLabelText(/Token/)).toHaveProperty("value", "");
+  expect(screen.getByLabelText(/Assignee/)).toHaveProperty("value", "octo");
+  expect(sourcesClient.configurationSummary).toHaveBeenLastCalledWith(
+    "github",
+    { assignee: "octo" },
+    "b",
+  );
+});
+
 test("credential replacement stays signed in through an unavailable health read", async () => {
   const saved = {
     id: "credential-example",
