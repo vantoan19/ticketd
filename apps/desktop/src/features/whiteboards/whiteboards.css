@@ -1271,6 +1271,6 @@ button.wb-ref:hover {
 }
 
 /* New ticket, opened from a note, covers the bar over that note. */
-body:has(.create-form) .wb-selection {
+body[data-create-ticket] .wb-selection {
   visibility: hidden;
 }

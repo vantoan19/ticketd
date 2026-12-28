@@ -335,7 +335,10 @@ test("a ticket from a note starts filled in; Cancel creates nothing and Create l
   expect(
     screen.getByRole("button", { name: "Project: No project" }),
   ).toBeTruthy();
+  // A board hides its selection bar while this is open.
+  expect(document.body.dataset.createTicket).toBe("");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(document.body.dataset.createTicket).toBeUndefined();
   expect(create).not.toHaveBeenCalled();
   expect(linked).toEqual([]);
   // What was filled in is kept, as any unsent ticket is.

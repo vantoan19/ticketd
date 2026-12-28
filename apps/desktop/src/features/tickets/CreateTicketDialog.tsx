@@ -248,6 +248,12 @@ function RecoveredCreateTicketDialog({
     if (seed?.note && seed.onLinked)
       onLinked.current.set(seed.note, seed.onLinked);
   }, [seed]);
+  // The page under it can tell: a board hides the bar over its selected note.
+  useEffect(() => {
+    if (!open) return;
+    document.body.dataset.createTicket = "";
+    return () => void delete document.body.dataset.createTicket;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     let active = true;
