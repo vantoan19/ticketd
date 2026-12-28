@@ -1550,7 +1550,14 @@ fn concurrent_project_moves_remove_the_previous_checkout() {
     let (initial, last) = (dir.path().join("initial"), dir.path().join("final"));
     std::fs::create_dir_all(&initial).unwrap();
     std::fs::create_dir_all(&last).unwrap();
-    let last = last.canonicalize().unwrap().to_str().unwrap().to_owned();
+    let last_canonical = last.canonicalize().unwrap().to_str().unwrap().to_owned();
+    #[cfg(windows)]
+    let last = last_canonical
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&last_canonical)
+        .to_owned();
+    #[cfg(not(windows))]
+    let last = last_canonical;
     let project = workspace
         .create_project("Project", initial.to_str().unwrap())
         .unwrap();

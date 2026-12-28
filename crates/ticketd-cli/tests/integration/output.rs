@@ -31,7 +31,18 @@ fn cli_restores_to_an_explicit_recovery_target_without_replacing_the_current_wor
         String::from_utf8_lossy(&output.stderr)
     );
     let printed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(printed["safety_backup"].is_string(), "{printed}");
+    assert!(printed.get("safety_backup").is_none(), "{printed}");
+    let created_safety_files: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.contains(".safety-"))
+        })
+        .collect();
+    assert!(created_safety_files.is_empty(), "{created_safety_files:?}");
     assert!(
         printed["restored"]
             .as_str()

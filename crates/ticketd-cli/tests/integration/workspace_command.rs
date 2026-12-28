@@ -604,13 +604,14 @@ fn project_register_warns_about_a_remote_mismatch_and_still_registers() {
         let registered: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(registered["remote"], expected);
         let canonical = std::fs::canonicalize(path).unwrap();
-        assert!(
-            registered["paths"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|value| value == canonical.to_str().unwrap())
-        );
+        assert!(registered["paths"].as_array().unwrap().iter().any(|value| {
+            let Some(text) = value.as_str() else {
+                return false;
+            };
+            #[cfg(windows)]
+            assert!(!text.starts_with(r"\\?\"), "{registered:?}");
+            std::path::Path::new(text).canonicalize().ok().as_ref() == Some(&canonical)
+        }));
     }
 }
 

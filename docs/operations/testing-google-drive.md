@@ -54,10 +54,12 @@ Workspace. Follow its help for parameters. It creates uniquely named synthetic
 files and preserves remote files for inspection. Keep its reports under ignored
 `target` output and keep credentials out of Git. The CLI runner never uses the
 person's default Workspace. `google-drive-sync.ps1` in the same directory checks
-the Workspace sync adapter with a saved connection alone; see `tests/live/README.md`.
-It covers storage only: folder discovery, listing, download, update at a current
-and a stale version, Drive revisions and chunked transfer. It does not exercise
-merging, conflict review or the desktop, and it leaves its folder in Drive.
+Workspace sync with a saved connection alone; see `tests/live/README.md`.
+It covers the storage (folder discovery, listing, download, update at a current
+and a stale version, Drive revisions and chunked transfer) and the sync engine:
+two temporary Workspaces exchange tickets and a file with several requests at once,
+and merge a change that an update replaced on Drive. It does not exercise conflict
+review or the desktop, and it leaves its two folders in Drive.
 
 The deterministic suite runs on a controlled transport, and that script starts
 from a saved connection, so neither sends a sign-in through the app. The live
@@ -85,6 +87,7 @@ but only Google can confirm what it answers. The live check must confirm:
 - an update at a stale version is refused by the adapter's check, and a file
   moved to Drive's trash is reported as missing, written again as another file,
   and seen as another file when the first one is restored;
+- files sent several at a time arrive whole, and each is stored once;
 - a throttled request (403 or 429 with `Retry-After`) is retried and then
   succeeds, and a full Drive reports as storage full;
 - whether `changes.list` reports this app's files under `drive.file` (the

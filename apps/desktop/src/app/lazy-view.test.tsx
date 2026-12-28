@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { lazyView } from "./lazy-view";
 
@@ -11,13 +11,19 @@ function Greeting({ name }: { name: string }) {
 
 test("a view loads on first render", async () => {
   const View = lazyView(() => Promise.resolve(Greeting));
+  expect(View.isLoaded()).toBe(false);
   render(<View name="Ada" />);
   expect(await screen.findByText("Hello Ada")).toBeTruthy();
+  expect(View.isLoaded()).toBe(true);
 });
 
-test("a preloaded view renders at once, without suspending", async () => {
-  const View = lazyView(() => Promise.resolve(Greeting));
-  await View.preload();
+test("a preloaded view renders at once, without suspending, and shares concurrent preloads", async () => {
+  const load = vi.fn(() => Promise.resolve(Greeting));
+  const View = lazyView(load);
+  expect(View.isLoaded()).toBe(false);
+  await Promise.all([View.preload(), View.preload()]);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(View.isLoaded()).toBe(true);
   render(<View name="Ada" />);
   expect(screen.getByText("Hello Ada")).toBeTruthy();
 });
