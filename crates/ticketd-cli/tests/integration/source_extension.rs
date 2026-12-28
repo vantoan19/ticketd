@@ -53,13 +53,13 @@ fn desktop_review_fixture() {
     stream.write_all(b"\n").unwrap();
 }
 
-fn review(command: &mut Command, decision: &str) -> std::process::Output {
+fn review(command: &mut Command, decision: &str) -> std::io::Result<std::process::Output> {
     use std::{
         io::Write,
         process::Stdio,
         time::{Duration, Instant},
     };
-    let mut app = Command::new(std::env::current_exe().unwrap());
+    let mut app = Command::new(std::env::current_exe()?);
     for (key, value) in command.get_envs() {
         if let Some(value) = value {
             app.env(key, value);
@@ -73,9 +73,8 @@ fn review(command: &mut Command, decision: &str) -> std::process::Output {
     let workspace = command
         .get_envs()
         .find(|(key, _)| *key == "TICKETD_TEST_WORKSPACE")
-        .unwrap()
-        .1
-        .unwrap();
+        .and_then(|(_, value)| value)
+        .ok_or_else(|| std::io::Error::other("review requires a disposable Workspace"))?;
     let endpoint = ticketd_core::terminal_ipc::endpoint_path_for_workspace(Path::new(workspace));
     let mut app = app
         .args([
@@ -85,31 +84,33 @@ fn review(command: &mut Command, decision: &str) -> std::process::Output {
             "--nocapture",
         ])
         .env("TICKETD_TEST_REVIEW", decision)
-        .spawn()
-        .unwrap();
+        .spawn()?;
     let start = Instant::now();
     while !endpoint.is_file() {
-        assert!(app.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(30));
+        assert!(app.try_wait()?.is_none() && start.elapsed() < Duration::from_secs(30));
         std::thread::sleep(Duration::from_millis(10));
     }
     let mut cli = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .spawn()?;
     // A typed yes must have no authority over the desktop's answer.
-    let _ = cli.stdin.take().unwrap().write_all(b"yes\n");
-    let output = cli.wait_with_output().unwrap();
+    let _ = cli
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing CLI input pipe"))?
+        .write_all(b"yes\n");
+    let output = cli.wait_with_output()?;
     if endpoint.exists() {
         let _ = app.kill();
     }
     assert!(
-        app.wait().unwrap().success(),
+        app.wait()?.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    output
+    Ok(output)
 }
 
 #[test]
@@ -149,7 +150,8 @@ fn links_and_syncs_the_typescript_tracker() {
             .args(["source", "extension", "link"])
             .arg(&example),
         "approve",
-    );
+    )
+    .unwrap();
     assert!(output.status.success());
     let link: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(link["development"], true);
@@ -329,7 +331,7 @@ fn installs_only_after_consent_and_refuses_a_changed_install() {
         command
     };
     let add = |decision| review(command().arg("add").arg(&package), decision);
-    let canceled = add("cancel");
+    let canceled = add("cancel").unwrap();
     assert!(!canceled.status.success());
     assert!(String::from_utf8_lossy(&canceled.stderr).contains("canceled"));
     assert!(!registry.join("example-tracker.json").exists());
@@ -344,7 +346,7 @@ fn installs_only_after_consent_and_refuses_a_changed_install() {
             .unwrap()
             .contains("tracker.ts")
     );
-    let accepted = add("approve");
+    let accepted = add("approve").unwrap();
     assert!(
         accepted.status.success(),
         "{}",
@@ -475,7 +477,8 @@ fn add_finds_node_from_a_dock_launch_and_refresh_keeps_the_approved_program() {
     let output = review(
         cli().args(["source", "extension", "add"]).arg(example),
         "approve",
-    );
+    )
+    .unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -1050,15 +1053,16 @@ fn typing_yes_cannot_add_or_link_an_extension_without_the_desktop() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../ticketd-core/tests/fixtures/source-extension");
     for operation in ["add", "link"] {
-        for chat in [false, true] {
+        for (chat, automation) in [(false, false), (true, false), (true, true), (false, true)] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
             command
                 .env_remove(ticketd_core::CHAT_ID_VARIABLE)
                 .env_remove(ticketd_core::AUTOMATION_RUN_ID_VARIABLE);
             if chat {
-                command
-                    .env(ticketd_core::CHAT_ID_VARIABLE, "chat")
-                    .env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, "run");
+                command.env(ticketd_core::CHAT_ID_VARIABLE, "chat");
+            }
+            if automation {
+                command.env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, "run");
             }
             let mut child = command
                 .env(
@@ -1077,7 +1081,12 @@ fn typing_yes_cannot_add_or_link_an_extension_without_the_desktop() {
             let output = child.wait_with_output().unwrap();
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(
-                !output.status.success() && error.contains("Open ticketd"),
+                !output.status.success()
+                    && error.contains(if automation {
+                        "Automation"
+                    } else {
+                        "Open ticketd"
+                    }),
                 "{operation}: {error}"
             );
             assert!(!registry.exists());

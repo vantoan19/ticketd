@@ -2602,7 +2602,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     let command = match command {
         Command::Source {
             command: SourceCommand::Extension { command },
-        } => return extension_command(output, command),
+        } => return extension_command(output, origin, command),
         Command::Source {
             command:
                 SourceCommand::Conformance {
@@ -4061,10 +4061,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
 
 fn extension_command(
     output: &mut impl Write,
+    origin: &Origin,
     command: ExtensionCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use ticketd_core::source::ExtensionAction;
     let request = |action, path: PathBuf| -> Result<_, Box<dyn std::error::Error>> {
+        if origin.automation_run_id.is_some() {
+            return Err("An Automation cannot request approval. Add or link the ticket source yourself in ticketd.".into());
+        }
         let workspace = ticketd_core::default_workspace_path()?;
         let folder = std::path::absolute(path)?;
         let registration =
