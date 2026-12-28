@@ -27,12 +27,15 @@ export function MonthGrid({
   onText,
   onSubmit,
   onPick,
+  invalid,
 }: {
   value: string | null;
   text: string;
   onText: (text: string) => void;
   onSubmit: () => void;
   onPick: (day: string | null) => void;
+  /** Marks the box, when what was typed isn't a day. */
+  invalid?: { "aria-invalid"?: boolean; "aria-describedby"?: string };
 }) {
   const today = localToday();
   const [month, setMonth] = useState((value ?? today).slice(0, 7));
@@ -61,12 +64,13 @@ export function MonthGrid({
       <div className="month">
         <Input
           aria-label="Date"
+          {...invalid}
           value={text}
           placeholder="Type a date"
           onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => onText(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
             onSubmit();
           }}

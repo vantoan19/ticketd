@@ -76,7 +76,8 @@ export function StepSettings({
           onChange={(event) => onName(event.currentTarget.value)}
           onBlur={() => onNamed("leave")}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onNamed("enter");
+            if (event.key === "Enter" && !event.nativeEvent.isComposing)
+              onNamed("enter");
           }}
         />
         {refused && (

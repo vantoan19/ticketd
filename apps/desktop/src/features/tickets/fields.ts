@@ -12,6 +12,12 @@ export const STORED_DAYS = {
   numberingSystem: "latn",
 } as const;
 
+/** Whether the text is a day as it is stored. Feb 30 is none. */
+export function isDay(text: string): boolean {
+  const date = atUtc(text);
+  return !Number.isNaN(date.getTime()) && isoDay(date) === text;
+}
+
 /** The person's calendar day. */
 export function localToday(): string {
   const now = new Date();

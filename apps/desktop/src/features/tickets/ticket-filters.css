@@ -102,3 +102,9 @@
   width: 248px;
   padding: 4px;
 }
+
+.filters-menu-unread {
+  color: var(--destructive);
+  font-size: var(--text-xs);
+  padding-top: 4px;
+}

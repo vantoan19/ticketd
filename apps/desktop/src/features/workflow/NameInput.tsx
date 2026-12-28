@@ -37,7 +37,7 @@ export function NameInput({
       onChange={(event) => onText(event.target.value)}
       onBlur={onLeave}
       onKeyDown={(event) => {
-        if (event.key === "Enter") {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           onEnter();
         }
