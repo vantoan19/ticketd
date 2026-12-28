@@ -5,7 +5,7 @@
 //! field, not to a Project, so it stays when the ticket's type or Project changes, and it
 //! may arrive before its field.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -16,27 +16,54 @@ use uuid::Uuid;
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
 use crate::ordered_names::{self, GAP};
-use crate::sync_files::{SyncValue, canonical_number};
+use crate::sync_files::{SyncValue, canonical_number, is_guid};
 use crate::write_scope::{self, WriteScope};
-use crate::{Error, StatusPlace, Workspace, history, projects};
+use crate::{Error, StatusPlace, TicketTagColor, Workspace, history, projects};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "fields.ticket-fields",
-        requires: &[],
-        apply: migrate,
-        tables: &[
-            Table::exported("ticket_fields", "id, name, type, trashed", Moves),
-            Table::exported(
-                "project_fields",
-                "id, project_id, field_id, position, on_cards, types, trashed",
+    migrations: &[
+        Migration {
+            id: "fields.ticket-fields",
+            requires: &[],
+            apply: migrate,
+            tables: &[
+                Table::exported("ticket_fields", "id, name, type, trashed", Moves),
+                Table::exported(
+                    "project_fields",
+                    "id, project_id, field_id, position, on_cards, types, trashed",
+                    Moves,
+                ),
+                Table::exported("ticket_field_values", "ticket_id, field_id, value", Moves),
+            ],
+        },
+        Migration {
+            id: "fields.ticket-field-options",
+            requires: &["fields.ticket-fields"],
+            apply: migrate_options,
+            tables: &[Table::exported(
+                "ticket_field_options",
+                "id, field_id, name, color, position, trashed",
                 Moves,
-            ),
-            Table::exported("ticket_field_values", "ticket_id, field_id, value", Moves),
-        ],
-    }],
+            )],
+        },
+    ],
 };
+
+fn migrate_options(connection: &Transaction<'_>) -> Result<(), Error> {
+    // No key names the field: an option may arrive before it.
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ticket_field_options (
+            id TEXT NOT NULL PRIMARY KEY,
+            field_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            color TEXT NOT NULL DEFAULT 'neutral',
+            position INTEGER NOT NULL DEFAULT 0,
+            trashed INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS ticket_field_options_by_field ON ticket_field_options(field_id);",
+    )?;
+    crate::sync::migrate_field_option_capture(connection)
+}
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     // No key names the field or the Project: either may arrive after what names it.
@@ -74,15 +101,24 @@ pub enum FieldType {
     Date,
     Link,
     Checkbox,
+    /// One of the field's options.
+    Single,
+    /// Any number of the field's options.
+    Multiple,
+    /// Where a Project shows the assigned Agent. It holds no values of its own.
+    Agent,
 }
 
 impl FieldType {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Text,
         Self::Number,
         Self::Date,
         Self::Link,
         Self::Checkbox,
+        Self::Single,
+        Self::Multiple,
+        Self::Agent,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -92,6 +128,9 @@ impl FieldType {
             Self::Date => "date",
             Self::Link => "link",
             Self::Checkbox => "checkbox",
+            Self::Single => "single",
+            Self::Multiple => "multiple",
+            Self::Agent => "agent",
         }
     }
 
@@ -107,6 +146,9 @@ impl FieldType {
             Self::Date => "a calendar day as YYYY-MM-DD",
             Self::Link => "an http://, https:// or ticketd:// link",
             Self::Checkbox => "true or false",
+            Self::Single => "the name or ID of one option",
+            Self::Multiple => "a list of option names or IDs",
+            Self::Agent => "no value",
         }
     }
 }
@@ -119,9 +161,32 @@ pub struct TicketFieldValue {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: FieldType,
-    /// Text, a number or `true`.
-    #[cfg_attr(feature = "desktop-bindings", ts(type = "string | number | boolean"))]
+    /// Text, a number, `true`, or for a choice field a [`FieldOption`] or a list of them.
+    #[cfg_attr(
+        feature = "desktop-bindings",
+        ts(
+            type = "string | number | boolean | { id: string, name: string, color: import(\"./TicketTagColor\").TicketTagColor } | Array<{ id: string, name: string, color: import(\"./TicketTagColor\").TicketTagColor }>"
+        )
+    )]
     pub value: Value,
+}
+
+/// One option of a choice field, as output shows it. Every Project using the field
+/// shares it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldOption {
+    pub id: String,
+    pub name: String,
+    pub color: TicketTagColor,
+}
+
+/// A deleted option; [`Workspace::restore_field_option`] takes it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldOptionRemoval {
+    pub id: String,
+    pub name: String,
+    /// Tickets holding it in any Project, those in Trash excluded.
+    pub tickets: u64,
 }
 
 /// A field as a history entry names it.
@@ -158,6 +223,9 @@ pub struct ProjectField {
     pub types: Vec<String>,
     /// Tickets of the Project holding a value, those in Trash excluded.
     pub tickets: u64,
+    /// A choice field's options in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<FieldOption>,
 }
 
 /// A field removed from a Project; [`Workspace::restore_project_field`] takes it back.
@@ -178,23 +246,190 @@ pub struct ProjectFieldEdit {
     pub types: Option<Vec<String>>,
 }
 
+/// An option as stored, deleted ones included.
+#[derive(Debug, Deserialize)]
+struct Choice {
+    id: String,
+    name: String,
+    color: TicketTagColor,
+    position: i64,
+    trashed: u8,
+}
+
+/// The options of the field `field`, an SQL expression, as JSON for [`def_at`].
+fn options_sql(field: &str) -> String {
+    format!(
+        "(SELECT json_group_array(json_object('id', o.id, 'name', o.name, 'color', o.color,
+            'position', o.position, 'trashed', o.trashed))
+           FROM ticket_field_options o WHERE o.field_id = {field})"
+    )
+}
+
 /// A field as a value is checked against it.
 pub(crate) struct Def {
     pub id: String,
     pub name: String,
     pub kind: FieldType,
+    /// In order; empty unless it is a choice field.
+    options: Vec<Choice>,
+}
+
+/// The option a text names by id or name. Two of one name are never picked between.
+fn pick<'a>(
+    field: &str,
+    options: impl Iterator<Item = &'a Choice> + Clone,
+    text: &str,
+) -> Result<&'a Choice, Error> {
+    if let Some(option) = options.clone().find(|option| option.id == text) {
+        return Ok(option);
+    }
+    let lower = text.trim().to_lowercase();
+    let mut named = options
+        .clone()
+        .filter(|option| option.name.to_lowercase() == lower);
+    match (named.next(), named.next()) {
+        (Some(option), None) => Ok(option),
+        (Some(first), Some(second)) => Err(Error::TicketField(format!(
+            "two options of '{field}' are named '{text}'; use an ID: {}, {}",
+            first.id, second.id
+        ))),
+        (None, _) => {
+            let choices: Vec<_> = options.map(|option| option.name.as_str()).collect();
+            Err(Error::TicketField(if choices.is_empty() {
+                format!("'{text}' is not an option of '{field}'; it has none")
+            } else {
+                format!(
+                    "'{text}' is not an option of '{field}'; choose one of: {}",
+                    choices.join(", ")
+                )
+            }))
+        }
+    }
+}
+
+/// The option ids a stored value names.
+fn members(value: &SyncValue) -> Vec<&str> {
+    match value {
+        SyncValue::Text(id) => vec![id],
+        SyncValue::Set(ids) => ids.iter().map(String::as_str).collect(),
+        SyncValue::Number(_) | SyncValue::Flag(_) => Vec::new(),
+    }
 }
 
 impl Def {
+    fn is_choice(&self) -> bool {
+        matches!(self.kind, FieldType::Single | FieldType::Multiple)
+    }
+
+    /// The options that aren't deleted.
+    fn live(&self) -> impl Iterator<Item = &Choice> + Clone {
+        self.options.iter().filter(|option| option.trashed == 0)
+    }
+
+    /// The options a stored value shows: not the deleted ones, nor one that hasn't arrived.
+    fn chosen(&self, stored: &SyncValue) -> Vec<&Choice> {
+        let ids = members(stored);
+        self.live()
+            .filter(|option| ids.contains(&option.id.as_str()))
+            .collect()
+    }
+
+    /// The stored form of some option ids.
+    fn choice_value(&self, ids: BTreeSet<String>) -> Option<SyncValue> {
+        match self.kind {
+            FieldType::Single => ids.into_iter().next().map(SyncValue::Text),
+            _ => (!ids.is_empty()).then_some(SyncValue::Set(ids)),
+        }
+    }
+
+    /// What a person sees of a stored value, in its stored form.
+    fn visible(&self, stored: &SyncValue) -> Option<SyncValue> {
+        if !self.is_choice() {
+            return Some(stored.clone());
+        }
+        let ids = self
+            .chosen(stored)
+            .into_iter()
+            .map(|option| option.id.clone());
+        self.choice_value(ids.collect())
+    }
+
+    /// What to store for `new`. Multiple choice keeps the options nobody can see, so that
+    /// restoring a deleted one brings it back.
+    fn keeping_hidden(&self, new: Option<SyncValue>, old: Option<&SyncValue>) -> Option<SyncValue> {
+        let (FieldType::Multiple, Some(old)) = (self.kind, old) else {
+            return new;
+        };
+        let seen: Vec<&str> = self.chosen(old).iter().map(|o| o.id.as_str()).collect();
+        let mut ids: BTreeSet<String> = members(old)
+            .into_iter()
+            .filter(|id| !seen.contains(id))
+            .map(str::to_owned)
+            .collect();
+        ids.extend(new.iter().flat_map(members).map(str::to_owned));
+        self.choice_value(ids)
+    }
+
+    fn refuse(&self, input: &Value) -> Error {
+        Error::TicketField(format!(
+            "{input} is not a value for '{}'; it takes {}",
+            self.name,
+            self.kind.accepts()
+        ))
+    }
+
+    /// The option ids a caller names: one text, or for multiple choice a list.
+    fn choose(&self, input: &Value) -> Result<Option<SyncValue>, Error> {
+        let texts: Vec<&str> = match input {
+            Value::Null => Vec::new(),
+            Value::String(text) if text.trim().is_empty() => Vec::new(),
+            Value::String(text) => vec![text],
+            Value::Array(list) if self.kind == FieldType::Multiple => list
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<_>>()
+                .ok_or_else(|| self.refuse(input))?,
+            _ => return Err(self.refuse(input)),
+        };
+        let ids = texts
+            .into_iter()
+            .map(|text| Ok(pick(&self.name, self.live(), text.trim())?.id.clone()))
+            .collect::<Result<_, Error>>()?;
+        Ok(self.choice_value(ids))
+    }
+
+    /// The stored form of a value from a ticket's file. An option id is kept even when
+    /// the option is deleted or has not arrived yet.
+    fn arriving(&self, value: &SyncValue) -> Result<Option<SyncValue>, Error> {
+        if !self.is_choice() {
+            return self.normalize(&input_of(value));
+        }
+        let given = members(value);
+        if given.is_empty() || (self.kind == FieldType::Single && given.len() > 1) {
+            return Err(self.refuse(&input_of(value)));
+        }
+        let ids = given
+            .into_iter()
+            .map(|text| {
+                Ok(if is_guid(text) {
+                    text.to_owned()
+                } else {
+                    pick(&self.name, self.live(), text)?.id.clone()
+                })
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(self.choice_value(ids))
+    }
+
     /// The stored form of `input`, or `None` when it empties the field.
     pub(crate) fn normalize(&self, input: &Value) -> Result<Option<SyncValue>, Error> {
-        let refuse = || {
-            Error::TicketField(format!(
-                "{input} is not a value for '{}'; it takes {}",
-                self.name,
-                self.kind.accepts()
-            ))
-        };
+        if self.kind == FieldType::Agent {
+            return Err(Error::TicketField(format!(
+                "'{}' holds no value of its own; use --assigned-agent or \"assigned_agent\"",
+                self.name
+            )));
+        }
+        let refuse = || self.refuse(input);
         let text = match input {
             Value::Null => return Ok(None),
             Value::String(text) if text.trim().is_empty() => return Ok(None),
@@ -232,6 +467,8 @@ impl Def {
                 // An unticked checkbox is empty.
                 return Ok(ticked.then_some(SyncValue::Flag(true)));
             }
+            FieldType::Single | FieldType::Multiple => return self.choose(input),
+            FieldType::Agent => return Err(refuse()),
         };
         value.map(Some).ok_or_else(refuse)
     }
@@ -239,6 +476,19 @@ impl Def {
     /// The value as output shows it; `None` when what is stored does not fit the type,
     /// which only a file that arrived before its field can bring.
     fn shown(&self, stored: &SyncValue) -> Option<Value> {
+        if self.is_choice() {
+            let mut options = self.chosen(stored).into_iter().map(|option| {
+                serde_json::json!({
+                    "id": option.id, "name": option.name, "color": option.color
+                })
+            });
+            return match self.kind {
+                FieldType::Single => options.next(),
+                _ => Some(options.collect::<Vec<_>>())
+                    .filter(|list| !list.is_empty())
+                    .map(Value::Array),
+            };
+        }
         match self.normalize(&input_of(stored)).ok().flatten()? {
             SyncValue::Text(text) => Some(Value::String(text)),
             SyncValue::Number(number) => serde_json::from_str(&number).ok(),
@@ -278,27 +528,48 @@ fn input_of(value: &SyncValue) -> Value {
     }
 }
 
-/// A value as history words it, empty for no value.
-fn words(value: Option<&SyncValue>) -> String {
-    match value {
-        None => String::new(),
-        Some(SyncValue::Text(text) | SyncValue::Number(text)) => text.clone(),
-        Some(SyncValue::Flag(flag)) => flag.to_string(),
-        Some(SyncValue::Set(members)) => members.iter().cloned().collect::<Vec<_>>().join(", "),
+impl Def {
+    /// A value as history words it, empty for no value: options by their names now.
+    fn words(&self, value: Option<&SyncValue>) -> String {
+        match value {
+            None => String::new(),
+            Some(value) if self.is_choice() => {
+                let names: Vec<_> = self.chosen(value).iter().map(|o| o.name.as_str()).collect();
+                names.join(", ")
+            }
+            Some(SyncValue::Text(text) | SyncValue::Number(text)) => text.clone(),
+            Some(SyncValue::Flag(flag)) => flag.to_string(),
+            Some(SyncValue::Set(members)) => members.iter().cloned().collect::<Vec<_>>().join(", "),
+        }
     }
 }
 
-fn def_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Def>> {
-    let kind: String = row.get(2)?;
-    // A type a later ticketd added is left alone.
-    Ok(match FieldType::parse(&kind) {
-        Some(kind) => Some(Def {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            kind,
-        }),
-        None => None,
-    })
+/// The field whose id, name, type and options start at column `first`. `None` for a
+/// type a later ticketd added, which is left alone.
+fn def_at(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Option<Def>> {
+    let kind: String = row.get(first + 2)?;
+    let Some(kind) = FieldType::parse(&kind) else {
+        return Ok(None);
+    };
+    Ok(Some(Def {
+        id: row.get(first)?,
+        name: row.get(first + 1)?,
+        kind,
+        options: options_at(row, first + 3)?,
+    }))
+}
+
+fn options_at(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Vec<Choice>> {
+    let json: String = row.get(column)?;
+    let mut options: Vec<Choice> = serde_json::from_str(&json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })?;
+    options.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    Ok(options)
 }
 
 fn defs(
@@ -308,7 +579,7 @@ fn defs(
 ) -> Result<Vec<Def>, Error> {
     Ok(connection
         .prepare_cached(sql)?
-        .query_map(params, def_from_row)?
+        .query_map(params, |row| def_at(row, 0))?
         .filter_map(Result::transpose)
         .collect::<Result<_, _>>()?)
 }
@@ -317,7 +588,10 @@ fn defs(
 pub(crate) fn by_id(connection: &Connection, field_id: &str) -> Result<Option<Def>, Error> {
     Ok(defs(
         connection,
-        "SELECT id, name, type FROM ticket_fields WHERE id = ?1",
+        &format!(
+            "SELECT f.id, f.name, f.type, {} FROM ticket_fields f WHERE f.id = ?1",
+            options_sql("f.id")
+        ),
         [field_id],
     )?
     .pop())
@@ -336,8 +610,9 @@ fn find(
     if let Some(def) = defs(
         connection,
         &format!(
-            "SELECT f.id, f.name, f.type FROM ticket_fields f
-              WHERE f.id = ?1 AND f.trashed = 0 AND NOT {removed_here}"
+            "SELECT f.id, f.name, f.type, {} FROM ticket_fields f
+              WHERE f.id = ?1 AND f.trashed = 0 AND NOT {removed_here}",
+            options_sql("f.id")
         ),
         params![key, project_id],
     )?
@@ -347,16 +622,22 @@ fn find(
     }
     let of_project = defs(
         connection,
-        "SELECT f.id, f.name, f.type FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE p.project_id = ?1 AND p.trashed = 0 AND f.trashed = 0 ORDER BY p.position, f.id",
+        &format!(
+            "SELECT f.id, f.name, f.type, {} FROM project_fields p
+               JOIN ticket_fields f ON f.id = p.field_id
+              WHERE p.project_id = ?1 AND p.trashed = 0 AND f.trashed = 0
+              ORDER BY p.position, f.id",
+            options_sql("f.id")
+        ),
         [project_id],
     )?;
     let held = defs(
         connection,
         &format!(
-            "SELECT f.id, f.name, f.type FROM ticket_field_values v
+            "SELECT f.id, f.name, f.type, {} FROM ticket_field_values v
                JOIN ticket_fields f ON f.id = v.field_id
-              WHERE v.ticket_id = ?1 AND f.trashed = 0 AND NOT {removed_here}"
+              WHERE v.ticket_id = ?1 AND f.trashed = 0 AND NOT {removed_here}",
+            options_sql("f.id")
         ),
         params![ticket_id, project_id],
     )?;
@@ -444,28 +725,34 @@ pub(crate) fn change(
         let def = find(scope, ticket_id, project_id, key)?;
         let new = def.normalize(input)?;
         let old = stored(scope, ticket_id, &def.id)?;
+        let seen = old.as_ref().and_then(|old| def.visible(old));
         if expectations
             .get(&def.id)
-            .is_some_and(|expected| expected.as_ref() != Some(&old))
+            .is_some_and(|expected| expected.as_ref() != Some(&seen))
         {
             return Err(Error::TicketChanged(reference.to_owned()));
         }
-        if writes.insert(def.id, (old, new)).is_some() {
-            return Err(Error::TicketField(format!("'{}' is set twice", def.name)));
+        let name = def.name.clone();
+        if writes
+            .insert(def.id.clone(), (def, old, seen, new))
+            .is_some()
+        {
+            return Err(Error::TicketField(format!("'{name}' is set twice")));
         }
     }
     let mut changed = false;
-    for (field_id, (old, new)) in writes {
-        if old == new {
+    for (field_id, (def, old, seen, new)) in writes {
+        if seen == new {
             continue;
         }
-        store(scope, ticket_id, &field_id, new.as_ref())?;
+        let kept = def.keeping_hidden(new.clone(), old.as_ref());
+        store(scope, ticket_id, &field_id, kept.as_ref())?;
         history::record(
             scope,
             ticket_id,
             &format!("field:{field_id}"),
-            &words(old.as_ref()),
-            &words(new.as_ref()),
+            &def.words(seen.as_ref()),
+            &def.words(new.as_ref()),
             agent,
         )?;
         changed = true;
@@ -500,13 +787,10 @@ pub(crate) fn apply_file_value(
 ) -> Result<(), Error> {
     let value = match (by_id(connection, field_id)?, value) {
         // A refused value is that one file's fault: it is skipped, the rest syncs.
-        (Some(def), Some(value)) => {
-            def.normalize(&input_of(value))
-                .map_err(|error| match error {
-                    Error::TicketField(words) => Error::SyncFile(words),
-                    other => other,
-                })?
-        }
+        (Some(def), Some(value)) => def.arriving(value).map_err(|error| match error {
+            Error::TicketField(words) => Error::SyncFile(words),
+            other => other,
+        })?,
         (_, value) => value.cloned(),
     };
     store(connection, ticket_id, field_id, value.as_ref())
@@ -518,27 +802,23 @@ pub(crate) fn of_tickets(
     connection: &Connection,
     ids: &str,
 ) -> Result<HashMap<String, Vec<TicketFieldValue>>, Error> {
-    let mut statement = connection.prepare_cached(
-        "SELECT v.ticket_id, f.id, f.name, f.type, v.value
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT v.ticket_id, f.id, f.name, f.type, {}, v.value
            FROM ticket_field_values v
            JOIN ticket_fields f ON f.id = v.field_id AND f.trashed = 0
            JOIN tickets t ON t.id = v.ticket_id
            LEFT JOIN project_fields p ON p.project_id = t.project_id AND p.field_id = f.id
           WHERE v.ticket_id IN (SELECT value FROM json_each(?1)) AND COALESCE(p.trashed, 0) = 0
           ORDER BY p.position IS NULL, p.position, f.name, f.id",
-    )?;
+        options_sql("f.id")
+    ))?;
     let mut rows = statement.query([ids])?;
     let mut values: HashMap<String, Vec<TicketFieldValue>> = HashMap::new();
     while let Some(row) = rows.next()? {
-        let Some(kind) = FieldType::parse(&row.get::<_, String>(3)?) else {
+        let Some(def) = def_at(row, 1)? else {
             continue;
         };
-        let def = Def {
-            id: row.get(1)?,
-            name: row.get(2)?,
-            kind,
-        };
-        let stored: SyncValue = serde_json::from_str(&row.get::<_, String>(4)?)?;
+        let stored: SyncValue = serde_json::from_str(&row.get::<_, String>(5)?)?;
         if let Some(value) = def.shown(&stored) {
             values
                 .entry(row.get(0)?)
@@ -546,7 +826,7 @@ pub(crate) fn of_tickets(
                 .push(TicketFieldValue {
                     id: def.id,
                     name: def.name,
-                    kind,
+                    kind: def.kind,
                     value,
                 });
         }
@@ -562,14 +842,21 @@ fn list(
 ) -> Result<Vec<ProjectField>, Error> {
     projects::find(connection, project_id)?;
     let rows = connection
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT f.id, f.name, f.type, p.on_cards, p.types,
-                    (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-                      WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0)
+                    CASE f.type WHEN 'agent' THEN
+                        (SELECT COUNT(*) FROM tickets t WHERE t.project_id = ?1 AND t.trashed = 0
+                            AND t.assigned_agent_id IS NOT NULL)
+                    ELSE
+                        (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
+                          WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0)
+                    END,
+                    {}
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
               WHERE p.project_id = ?1 AND p.trashed = ?2 AND (f.trashed = 0 OR ?2)
               ORDER BY p.position, f.id",
-        )?
+            options_sql("f.id")
+        ))?
         .query_map(params![project_id, removed], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -578,11 +865,12 @@ fn list(
                 row.get::<_, bool>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, u64>(5)?,
+                options_at(row, 6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut fields = Vec::new();
-    for (id, name, kind, on_cards, types, tickets) in rows {
+    for (id, name, kind, on_cards, types, tickets, options) in rows {
         let Some(kind) = FieldType::parse(&kind) else {
             continue;
         };
@@ -593,6 +881,15 @@ fn list(
             name,
             kind,
             on_cards,
+            options: options
+                .into_iter()
+                .filter(|option| option.trashed == 0)
+                .map(|option| FieldOption {
+                    id: option.id,
+                    name: option.name,
+                    color: option.color,
+                })
+                .collect(),
         });
     }
     Ok(fields)
@@ -716,6 +1013,161 @@ fn row_id(project_id: &str, field_id: &str) -> String {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
 }
 
+/// The ID of a Project's Agent field: the same on every desktop.
+fn agent_field_id(project_id: &str) -> String {
+    let name = format!("ticket_field:{project_id}:agent");
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
+}
+
+/// The place beside another field, or after the last one.
+fn place_at(
+    connection: &Connection,
+    project_id: &str,
+    field_id: &str,
+    place: Option<StatusPlace<'_>>,
+) -> Result<i64, Error> {
+    Ok(match place {
+        Some(place) => position_at(connection, project_id, field_id, place)?,
+        None => connection.query_row(
+            "SELECT COALESCE(MAX(position), 0) + ?2 FROM project_fields
+              WHERE project_id = ?1 AND trashed = 0",
+            params![project_id, GAP],
+            |row| row.get(0),
+        )?,
+    })
+}
+
+/// Give a Project a field, or give back one it had removed, with its own place, card
+/// mark and ticket types.
+fn join(
+    connection: &Connection,
+    project_id: &str,
+    field_id: &str,
+    on_cards: bool,
+    types: &[String],
+    place: Option<StatusPlace<'_>>,
+) -> Result<(), Error> {
+    let types = valid_types(connection, types, &[])?;
+    let position = place_at(connection, project_id, field_id, place)?;
+    connection.execute(
+        "INSERT INTO project_fields (id, project_id, field_id, position, on_cards, types)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET position = excluded.position,
+             on_cards = excluded.on_cards, types = excluded.types, trashed = 0",
+        params![
+            row_id(project_id, field_id),
+            project_id,
+            field_id,
+            position,
+            on_cards,
+            types
+        ],
+    )?;
+    Ok(())
+}
+
+/// The field some Project uses that a text names, by id or name.
+fn shared(connection: &Connection, text: &str) -> Result<(String, String), Error> {
+    let mut fields = connection
+        // Each Project has an Agent field of its own.
+        .prepare(
+            "SELECT id, name FROM ticket_fields WHERE trashed = 0 AND type <> 'agent' ORDER BY id",
+        )?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let lower = text.trim().to_lowercase();
+    let by_id = fields.iter().any(|(id, _)| id == text);
+    fields.retain(|(id, name)| {
+        if by_id {
+            id == text
+        } else {
+            name.to_lowercase() == lower
+        }
+    });
+    match fields.as_slice() {
+        [field] => Ok(field.clone()),
+        [] => Err(Error::TicketField(format!(
+            "no Project has a field named '{text}'; give a new one a type"
+        ))),
+        _ => {
+            let ids: Vec<&str> = fields.iter().map(|(id, _)| id.as_str()).collect();
+            Err(Error::TicketField(format!(
+                "two fields are named '{text}'; use an ID: {}",
+                ids.join(", ")
+            )))
+        }
+    }
+}
+
+/// The choice field a Project's options are changed through.
+fn choice_field(connection: &Connection, project_id: &str, field: &str) -> Result<Def, Error> {
+    projects::ensure_active(connection, project_id)?;
+    let fields = list(connection, project_id, false)?;
+    let id = &required(&fields, field)?.id;
+    let def = by_id(connection, id)?.ok_or_else(|| Error::NotFound(id.clone()))?;
+    if !def.is_choice() {
+        return Err(Error::TicketField(format!(
+            "'{}' is not a choice field; only those have options",
+            def.name
+        )));
+    }
+    Ok(def)
+}
+
+/// The trimmed name, if an option of the field other than `id` may have it.
+fn valid_option_name(def: &Def, id: &str, name: &str) -> Result<String, Error> {
+    let name = ordered_names::trimmed("option", name, None).map_err(Error::TicketField)?;
+    let lower = name.to_lowercase();
+    if def
+        .live()
+        .any(|option| option.id != id && option.name.to_lowercase() == lower)
+    {
+        return Err(Error::TicketField(format!(
+            "'{}' already has an option named '{name}'",
+            def.name
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+/// The position of an option beside another, or after the last one.
+fn option_position(
+    connection: &Connection,
+    def: &Def,
+    moving: &str,
+    place: Option<StatusPlace<'_>>,
+) -> Result<i64, Error> {
+    let others: Vec<&Choice> = def.live().filter(|option| option.id != moving).collect();
+    let order: Vec<_> = others
+        .iter()
+        .map(|option| (option.id.as_str(), option.position))
+        .collect();
+    let index = match place {
+        None => others.len(),
+        Some(place) => {
+            let (name, after) = match place {
+                StatusPlace::Before(name) => (name, false),
+                StatusPlace::After(name) => (name, true),
+            };
+            let target = &pick(&def.name, others.iter().copied(), name)?.id;
+            others
+                .iter()
+                .position(|option| &option.id == target)
+                .unwrap_or_default()
+                + usize::from(after)
+        }
+    };
+    ordered_names::position_at(&order, index, |id, position| {
+        connection.execute(
+            "UPDATE ticket_field_options SET position = ?1 WHERE id = ?2",
+            params![position, id],
+        )?;
+        Ok(())
+    })
+}
+
 fn set_removed(
     connection: &Connection,
     project_id: &str,
@@ -757,34 +1209,49 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             projects::ensure_active(scope, project_id)?;
             let existing = list(scope, project_id, false)?;
-            let id = Uuid::new_v4().to_string();
-            let name = valid_name(&existing, &id, name)?;
-            let types = valid_types(scope, types, &[])?;
-            let position = match place {
-                Some(place) => position_at(scope, project_id, &id, place)?,
-                None => scope.query_row(
-                    "SELECT COALESCE(MAX(position), 0) + ?2 FROM project_fields
-                      WHERE project_id = ?1 AND trashed = 0",
-                    params![project_id, GAP],
-                    |row| row.get(0),
-                )?,
+            let id = if kind == FieldType::Agent {
+                if existing.iter().any(|field| field.kind == kind) {
+                    return Err(Error::TicketField(
+                        "this Project already shows the Agent".into(),
+                    ));
+                }
+                agent_field_id(project_id)
+            } else {
+                Uuid::new_v4().to_string()
             };
+            let name = valid_name(&existing, &id, name)?;
+            // Only the Agent field has a fixed ID, so only it can be here already.
             scope.execute(
-                "INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)",
+                "INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, trashed = 0",
                 params![id, name, kind.as_str()],
             )?;
-            scope.execute(
-                "INSERT INTO project_fields (id, project_id, field_id, position, on_cards, types)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    row_id(project_id, &id),
-                    project_id,
-                    id,
-                    position,
-                    on_cards,
-                    types
-                ],
-            )?;
+            join(scope, project_id, &id, on_cards, types, place)?;
+            list(scope, project_id, false)
+        })
+    }
+
+    /// Add a field another Project uses, named or by id. The Projects share its options;
+    /// each has its own place, card mark and ticket types.
+    pub fn add_existing_project_field(
+        &mut self,
+        project_id: &str,
+        field: &str,
+        on_cards: bool,
+        types: &[String],
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        write_scope::run(&self.connection, |scope| {
+            projects::ensure_active(scope, project_id)?;
+            let existing = list(scope, project_id, false)?;
+            let (id, name) = shared(scope, field)?;
+            if existing.iter().any(|field| field.id == id) {
+                return Err(Error::TicketField(format!(
+                    "this Project already has '{name}'"
+                )));
+            }
+            valid_name(&existing, &id, &name)?;
+            join(scope, project_id, &id, on_cards, types, place)?;
             list(scope, project_id, false)
         })
     }
@@ -802,6 +1269,17 @@ impl Workspace {
             let field = required(&existing, field)?;
             if let Some(name) = &edit.name {
                 let name = valid_name(&existing, &field.id, name)?;
+                // The name must be free in every Project that shares the field.
+                let shared_with = scope
+                    .prepare(
+                        "SELECT p.project_id FROM project_fields p JOIN projects q ON q.id = p.project_id
+                          WHERE p.field_id = ?1 AND p.trashed = 0",
+                    )?
+                    .query_map([&field.id], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                for other in shared_with {
+                    valid_name(&list(scope, &other, false)?, &field.id, &name)?;
+                }
                 scope.execute(
                     "UPDATE ticket_fields SET name = ?2 WHERE id = ?1",
                     params![field.id, name],
@@ -877,6 +1355,122 @@ impl Workspace {
             let field = required(&removed, field)?;
             valid_name(&list(scope, project_id, false)?, &field.id, &field.name)?;
             set_removed(scope, project_id, &field.id, false)?;
+            list(scope, project_id, false)
+        })
+    }
+
+    /// Add an option to a choice field, at the end unless placed.
+    pub fn add_field_option(
+        &mut self,
+        project_id: &str,
+        field: &str,
+        name: &str,
+        color: TicketTagColor,
+        place: Option<StatusPlace<'_>>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let def = choice_field(scope, project_id, field)?;
+            let id = Uuid::new_v4().to_string();
+            let name = valid_option_name(&def, &id, name)?;
+            let position = option_position(scope, &def, &id, place)?;
+            scope.execute(
+                "INSERT INTO ticket_field_options (id, field_id, name, color, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, def.id, name, color.as_str(), position],
+            )?;
+            list(scope, project_id, false)
+        })
+    }
+
+    /// Rename or color an option. No ticket changes.
+    pub fn edit_field_option(
+        &mut self,
+        project_id: &str,
+        field: &str,
+        option: &str,
+        name: Option<&str>,
+        color: Option<TicketTagColor>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let def = choice_field(scope, project_id, field)?;
+            let option = pick(&def.name, def.live(), option)?;
+            let name = match name {
+                Some(name) => valid_option_name(&def, &option.id, name)?,
+                None => option.name.clone(),
+            };
+            scope.execute(
+                "UPDATE ticket_field_options SET name = ?2, color = ?3 WHERE id = ?1",
+                params![option.id, name, color.unwrap_or(option.color).as_str()],
+            )?;
+            list(scope, project_id, false)
+        })
+    }
+
+    /// Put an option before or after another one.
+    pub fn move_field_option(
+        &mut self,
+        project_id: &str,
+        field: &str,
+        option: &str,
+        place: StatusPlace<'_>,
+    ) -> Result<Vec<ProjectField>, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let def = choice_field(scope, project_id, field)?;
+            let id = &pick(&def.name, def.live(), option)?.id;
+            let position = option_position(scope, &def, id, Some(place))?;
+            scope.execute(
+                "UPDATE ticket_field_options SET position = ?2 WHERE id = ?1",
+                params![id, position],
+            )?;
+            list(scope, project_id, false)
+        })
+    }
+
+    /// Delete an option. Ticket values stay, hidden, until it is restored.
+    pub fn delete_field_option(
+        &mut self,
+        project_id: &str,
+        field: &str,
+        option: &str,
+    ) -> Result<FieldOptionRemoval, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let def = choice_field(scope, project_id, field)?;
+            let option = pick(&def.name, def.live(), option)?;
+            let tickets = scope.query_row(
+                "SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
+                  WHERE v.field_id = ?1 AND t.trashed = 0
+                    AND EXISTS (SELECT 1 FROM json_tree(v.value) j WHERE j.value = ?2)",
+                [&def.id, &option.id],
+                |row| row.get(0),
+            )?;
+            scope.execute(
+                "UPDATE ticket_field_options SET trashed = 1 WHERE id = ?1",
+                [&option.id],
+            )?;
+            Ok(FieldOptionRemoval {
+                id: option.id.clone(),
+                name: option.name.clone(),
+                tickets,
+            })
+        })
+    }
+
+    /// Undo a deletion: the option returns with its place, and tickets show it again.
+    pub fn restore_field_option(
+        &mut self,
+        project_id: &str,
+        field: &str,
+        option: &str,
+    ) -> Result<Vec<ProjectField>, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let def = choice_field(scope, project_id, field)?;
+            let deleted = def.options.iter().filter(|option| option.trashed != 0);
+            let option = pick(&def.name, deleted, option)?;
+            valid_option_name(&def, &option.id, &option.name)?;
+            scope.execute(
+                "UPDATE ticket_field_options SET trashed = 0 WHERE id = ?1",
+                [&option.id],
+            )?;
             list(scope, project_id, false)
         })
     }

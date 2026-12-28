@@ -12,6 +12,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Plan                    | `plans/`                  | The name                                              |
 | Project                 | `projects/`               | The name                                              |
 | Ticket field            | `ticket_fields/`          | The name                                              |
+| Field option            | `ticket_field_options/`   | The name                                              |
 | Project field           | `project_fields/`         | The field's name                                      |
 | Automation              | `automations/`            | The name, or `Untitled.md`                            |
 | Automation agent        | `automation_agents/`      | The name, or `Untitled.md`                            |
@@ -202,7 +203,7 @@ A value under `fields` takes one of these forms. The type is checked only by a d
 | Single choice   | The option's GUID, in quotes                                      |
 | Multiple choice | A list of option GUIDs                                            |
 
-ticketd writes each field's name as a comment after its value, and reading ignores it. A desktop stores a value as soon as it arrives, with or without its field. One that knows the field rejects a file whose value has the wrong form; a link is `http`, `https` or `ticketd://`, a date is a real day, a number is at most 10^18 either way, and text is one line. Each field's value merges on its own.
+ticketd writes each field's name as a comment after its value, and reading ignores it. For a choice the comment also names the option (`# Channel: Newsletter`), or each option of a list has its own. A desktop stores a value as soon as it arrives, with or without its field. One that knows the field rejects a file whose value has the wrong form; a link is `http`, `https` or `ticketd://`, a date is a real day, a number is at most 10^18 either way, and text is one line. An option GUID is kept even when its option is deleted or has not arrived; a name that the field doesn't offer rejects the file. A field of type `agent` takes no value: the Agent travels as `assigned_agent`. Each field's value merges on its own.
 
 Each field merges on its own. Lists combine both desktops' changes. Any other value changed on two desktops goes to Needs review. `status` and `project_status` are one value: both come from the same desktop, or they go to Needs review together.
 
@@ -420,13 +421,27 @@ Every payload a version names is stored in `attachments/` under its payload ID b
 
 ### Ticket field
 
-| Field     | Value                                                                       |
-| --------- | --------------------------------------------------------------------------- |
-| `name`    | Required, not blank.                                                        |
-| `type`    | Required: `text`, `number`, `date`, `link` or `checkbox`; it never changes. |
-| `trashed` | Whether every Project has removed the field.                                |
+| Field     | Value                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| `name`    | Required, not blank.                                                                                       |
+| `type`    | Required: `text`, `number`, `date`, `link`, `checkbox`, `single`, `multiple` or `agent`; it never changes. |
+| `trashed` | Whether every Project has removed the field.                                                               |
 
 A new record kind has its own folder, so these files and Project field files say format 1. There is no text after the header.
+
+### Field option
+
+One option of a choice field. Every Project that uses the field shares it.
+
+| Field      | Value                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------- |
+| `field`    | Required. GUID of the ticket field.                                                   |
+| `name`     | Required, not blank.                                                                  |
+| `color`    | Required: `neutral`, `red`, `orange`, `yellow`, `green`, `teal` or `purple`.          |
+| `position` | A whole number in quotes; lower comes first.                                          |
+| `trashed`  | Whether it was deleted. Tickets keep its GUID, so restoring it brings the value back. |
+
+An option may arrive after a ticket that uses it; the value waits. There is no text after the header, and these files say format 1.
 
 ### Project field
 

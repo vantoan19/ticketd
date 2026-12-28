@@ -36,6 +36,7 @@ pub enum RecordKind {
     AutomationAgent,
     AgentMemory,
     TicketField,
+    TicketFieldOption,
     ProjectField,
     RecordOrigin,
     Discussion,
@@ -58,6 +59,7 @@ impl RecordKind {
             Self::AutomationAgent => "automation_agent",
             Self::AgentMemory => "agent_memory",
             Self::TicketField => "ticket_field",
+            Self::TicketFieldOption => "ticket_field_option",
             Self::ProjectField => "project_field",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
@@ -82,6 +84,7 @@ impl FromSql for RecordKind {
             "automation_agent" => Ok(Self::AutomationAgent),
             "agent_memory" => Ok(Self::AgentMemory),
             "ticket_field" => Ok(Self::TicketField),
+            "ticket_field_option" => Ok(Self::TicketFieldOption),
             "project_field" => Ok(Self::ProjectField),
             "record_origin" => Ok(Self::RecordOrigin),
             "discussion" => Ok(Self::Discussion),
@@ -244,11 +247,26 @@ pub(crate) fn migrate_agent_memory_capture(connection: &Connection) -> Result<()
 /// Fields are never deleted, only trashed. A value has no file of its own: it travels in
 /// its ticket's.
 pub(crate) fn migrate_field_capture(connection: &Connection) -> Result<(), Error> {
-    for (table, record, column) in [
-        ("ticket_fields", RecordKind::TicketField, "id"),
-        ("project_fields", RecordKind::ProjectField, "id"),
-        ("ticket_field_values", RecordKind::Ticket, "ticket_id"),
-    ] {
+    capture_tables(
+        connection,
+        &[
+            ("ticket_fields", RecordKind::TicketField, "id"),
+            ("project_fields", RecordKind::ProjectField, "id"),
+            ("ticket_field_values", RecordKind::Ticket, "ticket_id"),
+        ],
+    )
+}
+
+pub(crate) fn migrate_field_option_capture(connection: &Connection) -> Result<(), Error> {
+    let options = ("ticket_field_options", RecordKind::TicketFieldOption, "id");
+    capture_tables(connection, &[options])
+}
+
+fn capture_tables(
+    connection: &Connection,
+    tables: &[(&str, RecordKind, &str)],
+) -> Result<(), Error> {
+    for &(table, record, column) in tables {
         let kind = record.as_str();
         let (old, new) = (mark(kind, "OLD", column), mark(kind, "NEW", column));
         connection.execute_batch(&format!(

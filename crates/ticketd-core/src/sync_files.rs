@@ -42,6 +42,7 @@ pub enum SyncKind {
     Artifact,
     Project,
     TicketField,
+    TicketFieldOption,
     ProjectField,
     Document,
     WorkspaceInstructions,
@@ -56,13 +57,14 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
         Self::Artifact,
         Self::Project,
         Self::TicketField,
+        Self::TicketFieldOption,
         Self::ProjectField,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -80,6 +82,7 @@ impl SyncKind {
         match self {
             Self::Project => "project",
             Self::TicketField => "ticket_field",
+            Self::TicketFieldOption => "ticket_field_option",
             Self::ProjectField => "project_field",
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
@@ -106,6 +109,7 @@ impl SyncKind {
         match self {
             Self::Project => "projects",
             Self::TicketField => "ticket_fields",
+            Self::TicketFieldOption => "ticket_field_options",
             Self::ProjectField => "project_fields",
             Self::TicketTagLayout => "ticket_tag_layouts",
             Self::TicketTagAppearance => "ticket_tag_appearances",
@@ -625,12 +629,26 @@ const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
 const TICKET_FIELD: &[Field] = &[
     ("name", Type::Name, true),
-    // T-UB969 adds the choice types.
     (
         "type",
-        Type::Choice(&["text", "number", "date", "link", "checkbox"]),
+        Type::Choice(&[
+            "text", "number", "date", "link", "checkbox", "single", "multiple", "agent",
+        ]),
         true,
     ),
+    ("trashed", Type::Flag, false),
+];
+const TICKET_FIELD_OPTION: &[Field] = &[
+    ("field", Type::Id, true),
+    ("name", Type::Name, true),
+    (
+        "color",
+        Type::Choice(&[
+            "neutral", "red", "orange", "yellow", "green", "teal", "purple",
+        ]),
+        true,
+    ),
+    ("position", Type::Text, false),
     ("trashed", Type::Flag, false),
 ];
 /// A Project's row for a field. A file without a Project is kept and shown nowhere.
@@ -834,6 +852,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::AttachmentTags) => (&[("tags", Type::Tags, false)], false),
         Block::Record(SyncKind::Project) => (PROJECT, false),
         Block::Record(SyncKind::TicketField) => (TICKET_FIELD, false),
+        Block::Record(SyncKind::TicketFieldOption) => (TICKET_FIELD_OPTION, false),
         Block::Record(SyncKind::ProjectField) => (PROJECT_FIELD, false),
         Block::Record(SyncKind::AutomationAgent) => (AUTOMATION_AGENT, true),
         Block::Record(SyncKind::Automation) => (AUTOMATION, true),
@@ -1483,7 +1502,15 @@ fn write_field_values(out: &mut String, fields: &Fields, quote: &dyn Fn(&str) ->
         };
         match value {
             SyncValue::Text(text) => {
-                out.push_str(&format!("  {id}: {}{name}\n", quote(text)));
+                // A single choice reads as `# Channel: Newsletter`.
+                let written = quote(text);
+                let line = match written.split_once(" # ") {
+                    Some((value, option)) if !name.is_empty() => {
+                        format!("{value}{name}: {option}")
+                    }
+                    _ => format!("{written}{name}"),
+                };
+                out.push_str(&format!("  {id}: {line}\n"));
             }
             SyncValue::Number(number) => out.push_str(&format!("  {id}: {number}{name}\n")),
             SyncValue::Flag(flag) => out.push_str(&format!("  {id}: {flag}{name}\n")),
@@ -1931,7 +1958,7 @@ impl SyncRecord {
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
             SyncKind::AgentMemory => format!("Agent memory {}", self.id),
-            SyncKind::TicketField => field("name").to_owned(),
+            SyncKind::TicketField | SyncKind::TicketFieldOption => field("name").to_owned(),
             SyncKind::ProjectField => format!("Project field {}", self.id),
             SyncKind::Artifact => field("title").to_owned(),
             SyncKind::RecordOrigin => format!("{} origin ({})", field("record_kind"), self.id),
@@ -2775,6 +2802,10 @@ fn read_record_before_source_presentation(
             "SELECT name, type, trashed FROM ticket_fields WHERE id = ?1",
             &["name", "type", "trashed"],
         )],
+        SyncKind::TicketFieldOption => &[(
+            "SELECT field_id, name, color, CAST(position AS TEXT), trashed FROM ticket_field_options WHERE id = ?1",
+            &["field", "name", "color", "position", "trashed"],
+        )],
         SyncKind::ProjectField => &[(
             "SELECT project_id, field_id, CAST(position AS TEXT), on_cards, trashed FROM project_fields WHERE id = ?1",
             &["project", "field", "position", "on_cards", "trashed"],
@@ -2911,6 +2942,7 @@ fn read_record_before_source_presentation(
         | SyncKind::WorkspaceInstructions
         | SyncKind::Plan
         | SyncKind::TicketField
+        | SyncKind::TicketFieldOption
         | SyncKind::TicketTagLayout
         | SyncKind::TicketTagAppearance
         | SyncKind::AttachmentTags
@@ -3321,6 +3353,12 @@ impl Apply<'_> {
                     params![id, text(fields, "name"), text(fields, "type")],
                 )?;
             }
+            SyncKind::TicketFieldOption => {
+                c.execute(
+                    "INSERT INTO ticket_field_options (id, field_id, name) VALUES (?1, ?2, ?3)",
+                    params![id, text(fields, "field"), text(fields, "name")],
+                )?;
+            }
             SyncKind::ProjectField => {
                 c.execute(
                     "INSERT INTO project_fields (id, field_id) VALUES (?1, ?2)",
@@ -3408,13 +3446,16 @@ impl Apply<'_> {
             (SyncKind::Ticket, name) if let Some(field_id) = field_id(name) => {
                 crate::fields::apply_file_value(c, id, field_id, fields.get(field))?
             }
-            (SyncKind::TicketField, "name" | "type") => put(c, table, field, id, &value)?,
-            (SyncKind::TicketField | SyncKind::ProjectField, "trashed") => {
-                put(c, table, field, id, &flag)?
-            }
+            (SyncKind::TicketField, "name" | "type")
+            | (SyncKind::TicketFieldOption, "name" | "color") => put(c, table, field, id, &value)?,
+            (SyncKind::TicketFieldOption, "field") => put(c, table, "field_id", id, &value)?,
+            (
+                SyncKind::TicketField | SyncKind::TicketFieldOption | SyncKind::ProjectField,
+                "trashed",
+            ) => put(c, table, field, id, &flag)?,
             (SyncKind::ProjectField, "project") => put(c, table, "project_id", id, &value)?,
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
-            (SyncKind::ProjectField, "position") => {
+            (SyncKind::TicketFieldOption | SyncKind::ProjectField, "position") => {
                 let position: i64 = value
                     .unwrap_or("0")
                     .parse()
@@ -3978,6 +4019,7 @@ impl Apply<'_> {
                 SyncKind::Document | SyncKind::Plan => reindex_mentions(c, &record.id)?,
                 SyncKind::Project
                 | SyncKind::TicketField
+                | SyncKind::TicketFieldOption
                 | SyncKind::ProjectField
                 | SyncKind::WorkspaceInstructions
                 | SyncKind::AutomationAgent
@@ -4074,6 +4116,7 @@ impl Workspace {
             | SyncKind::AttachmentTags
             | SyncKind::Artifact
             | SyncKind::TicketField
+            | SyncKind::TicketFieldOption
             | SyncKind::ProjectField
             | SyncKind::RecordOrigin => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
@@ -4103,9 +4146,29 @@ impl Workspace {
                 }
             }
         }
-        for id in record.fields.keys().filter_map(|name| field_id(name)) {
+        let mut option = self
+            .connection
+            .prepare("SELECT name FROM ticket_field_options WHERE id = ?1")?;
+        for (name, value) in &record.fields {
+            let Some(id) = field_id(name) else {
+                continue;
+            };
             if let Some(field) = crate::fields::by_id(&self.connection, id)? {
                 labels.insert(id.to_owned(), field.name.replace(['\n', '\r'], " "));
+            }
+            // A choice field's value is option ids, each named beside it.
+            let chosen = match value {
+                SyncValue::Text(member) => BTreeSet::from([member.clone()]),
+                SyncValue::Set(members) => members.clone(),
+                SyncValue::Number(_) | SyncValue::Flag(_) => continue,
+            };
+            for id in chosen {
+                if let Some(name) = option
+                    .query_row([&id], |row| row.get::<_, String>(0))
+                    .optional()?
+                {
+                    labels.insert(id, name.replace(['\n', '\r'], " "));
+                }
             }
         }
         // The Agent's name too. A comment ends with its line, so the name may not.
@@ -4444,7 +4507,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         // Every format reads them, as a hand edit keeps the file's number. 19 is not read here.
         let format_20 = format_18.replace(
             "project: name archived workflow_guide\n",
-            "project: name archived workflow_guide\nticket_field: name type trashed\nproject_field: project field position on_cards types trashed\n",
+            "project: name archived workflow_guide\nticket_field: name type trashed\nticket_field_option: field name color position trashed\nproject_field: project field position on_cards types trashed\n",
         );
         assert_eq!(LATEST_FILE_FORMAT, 20);
         for (format, expected) in [
@@ -4487,7 +4550,12 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
                 .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
                 .filter(|kind| {
-                    !matches!(*kind, SyncKind::TicketField | SyncKind::ProjectField) || format >= 20
+                    !matches!(
+                        *kind,
+                        SyncKind::TicketField
+                            | SyncKind::TicketFieldOption
+                            | SyncKind::ProjectField
+                    ) || format >= 20
                 })
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {

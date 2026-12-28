@@ -19,7 +19,7 @@ pub use attachments::{AttachmentAvailability, AttachmentAvailabilityState, Attac
 pub(crate) use capture::mark_dirty;
 pub use capture::{DirtyRecord, RecordKind};
 pub(crate) use capture::{
-    migrate_agent_memory_capture, migrate_field_capture, migrate_record_origin_capture,
+    migrate_agent_memory_capture, migrate_field_capture, migrate_field_option_capture, migrate_record_origin_capture,
     migrate_source_observation_capture,
 };
 pub use engine::{

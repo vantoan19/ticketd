@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use ticketd_core::{
-    Error, FieldType, MarkdownExportSource, ProjectFieldEdit, StatusPlace, SyncKind, SyncRecord,
-    Ticket, TicketPatch, Workspace,
+    AgentChanges, Error, FieldType, MarkdownExportSource, ProjectFieldEdit, StatusPlace, SyncKind,
+    SyncRecord, SyncValue, Ticket, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncNoticeKind, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -594,5 +594,465 @@ fn a_wrong_value_in_one_file_skips_that_file_and_the_rest_still_syncs() {
                 .unwrap()
         ),
         is(&[("Budget", json!(25))])
+    );
+}
+
+/// Add an option at the end and return its id.
+fn option(workspace: &mut Workspace, project: &str, field: &str, name: &str) -> String {
+    workspace
+        .add_field_option(project, field, name, TicketTagColor::Neutral, None)
+        .unwrap()
+        .into_iter()
+        .find(|listed| listed.id == field || listed.name == field)
+        .unwrap()
+        .options
+        .into_iter()
+        .find(|option| option.name == name)
+        .unwrap()
+        .id
+}
+
+fn option_names(workspace: &Workspace, project: &str, field: &str) -> Vec<String> {
+    workspace
+        .project_fields(project)
+        .unwrap()
+        .into_iter()
+        .find(|listed| listed.name == field)
+        .unwrap()
+        .options
+        .into_iter()
+        .map(|option| option.name)
+        .collect()
+}
+
+/// Each choice field a ticket shows with the names of its options.
+fn chosen(workspace: &Workspace, reference: &str) -> Vec<(String, Vec<String>)> {
+    let name = |option: &Value| option["name"].as_str().unwrap().to_owned();
+    workspace
+        .show_ticket(reference)
+        .unwrap()
+        .fields
+        .into_iter()
+        .map(|field| {
+            let options = match &field.value {
+                Value::Array(list) => list.iter().map(name).collect(),
+                one => vec![name(one)],
+            };
+            (field.name, options)
+        })
+        .collect()
+}
+
+fn are(expected: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+    expected
+        .iter()
+        .map(|(field, options)| {
+            let options = options.iter().map(|option| (*option).to_owned()).collect();
+            ((*field).to_owned(), options)
+        })
+        .collect()
+}
+
+#[test]
+fn a_deleted_option_keeps_its_values_and_a_renamed_one_changes_no_ticket() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    add(workspace, &project, "Channel", FieldType::Single);
+    add(workspace, &project, "Topics", FieldType::Multiple);
+    let newsletter = option(workspace, &project, "Channel", "Newsletter");
+    for (field, name) in [
+        ("Channel", "Blog"),
+        ("Channel", "High"),
+        ("Topics", "paper"),
+        ("Topics", "Studio"),
+        // Each field has options of its own.
+        ("Topics", "High"),
+    ] {
+        option(workspace, &project, field, name);
+    }
+    assert!(matches!(
+        workspace.add_field_option(&project, "Channel", "blog", TicketTagColor::Red, None),
+        Err(Error::TicketField(_))
+    ));
+    // Moving again and again between the same two runs out of gaps and numbers them anew.
+    for _ in 0..12 {
+        for name in ["High", "Blog"] {
+            workspace
+                .move_field_option(&project, "Channel", name, StatusPlace::After("Newsletter"))
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        option_names(workspace, &project, "Channel"),
+        ["Newsletter", "Blog", "High"]
+    );
+
+    let reference = workspace
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[
+                ("Channel", json!("newsletter")),
+                ("Topics", json!(["Studio", "paper"])),
+            ]),
+        )
+        .unwrap()
+        .reference;
+    assert_eq!(
+        workspace.show_ticket(&reference).unwrap().fields[0].value,
+        json!({"id": newsletter, "name": "Newsletter", "color": "neutral"})
+    );
+    for (field, wrong) in [
+        ("Channel", json!(["Blog", "High"])),
+        ("Channel", json!("Radio")),
+        ("Topics", json!(["paper", "Radio"])),
+    ] {
+        assert!(matches!(
+            workspace.change_ticket(&reference, set(&[(field, wrong)])),
+            Err(Error::TicketField(_))
+        ));
+    }
+
+    // A single choice replaces the value, and history words it by name.
+    workspace
+        .change_ticket(&reference, set(&[("Channel", json!("Blog"))]))
+        .unwrap();
+    let last = workspace.ticket_history(&reference).unwrap().pop().unwrap();
+    assert_eq!((&*last.from_value, &*last.to_value), ("Newsletter", "Blog"));
+
+    let id = workspace.show_ticket(&reference).unwrap().id;
+    let file = workspace.export_sync_record(SyncKind::Ticket, &id).unwrap();
+    workspace
+        .edit_field_option(&project, "Channel", "Blog", Some("Journal"), None)
+        .unwrap();
+    assert_eq!(
+        workspace.export_sync_record(SyncKind::Ticket, &id).unwrap(),
+        file
+    );
+
+    let removal = workspace
+        .delete_field_option(&project, "Topics", "Studio")
+        .unwrap();
+    assert_eq!((&*removal.name, removal.tickets), ("Studio", 1));
+    workspace
+        .delete_field_option(&project, "Channel", "Journal")
+        .unwrap();
+    assert_eq!(
+        chosen(workspace, &reference),
+        are(&[("Topics", &["paper"])])
+    );
+    assert!(
+        workspace
+            .change_ticket(&reference, set(&[("Topics", json!(["Studio"]))]))
+            .is_err()
+    );
+    // A change to what a person can see leaves the hidden choices in place, and its
+    // guard compares only what was seen.
+    workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                fields: values(&[("Topics", json!(["High"])), ("Channel", Value::Null)]),
+                expected_fields: values(&[("Topics", json!(["paper"])), ("Channel", Value::Null)]),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(chosen(workspace, &reference), are(&[("Topics", &["High"])]));
+    workspace
+        .restore_field_option(&project, "Topics", "Studio")
+        .unwrap();
+    workspace
+        .restore_field_option(&project, "Channel", "Journal")
+        .unwrap();
+    assert_eq!(
+        chosen(workspace, &reference),
+        are(&[("Channel", &["Journal"]), ("Topics", &["Studio", "High"])])
+    );
+}
+
+#[test]
+fn projects_share_a_fields_options_and_keep_their_own_order() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    let other = |workspace: &mut Workspace, name: &str| {
+        let path = world.dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        workspace
+            .create_project(name, path.to_str().unwrap())
+            .unwrap()
+            .id
+    };
+    let site = other(workspace, "Site");
+    let shop = other(workspace, "Shop");
+    let channel = add(workspace, &project, "Channel", FieldType::Single);
+    option(workspace, &project, "Channel", "Newsletter");
+    add(workspace, &site, "Budget", FieldType::Number);
+    let listed = workspace
+        .add_existing_project_field(
+            &site,
+            "channel",
+            true,
+            &[],
+            Some(StatusPlace::Before("Budget")),
+        )
+        .unwrap();
+    assert_eq!((&listed[0].id, listed[0].on_cards), (&channel, true));
+    assert!(!workspace.project_fields(&project).unwrap()[0].on_cards);
+    option(workspace, &site, "Channel", "Blog");
+    assert_eq!(
+        option_names(workspace, &project, "Channel"),
+        ["Newsletter", "Blog"]
+    );
+    assert!(
+        workspace
+            .add_existing_project_field(&site, "Channel", false, &[], None)
+            .is_err()
+    );
+    // A shared field's name is free in every Project that has it, or it isn't taken.
+    assert!(
+        workspace
+            .edit_project_field(
+                &project,
+                "Channel",
+                ProjectFieldEdit {
+                    name: Some("budget".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(workspace.project_fields(&shop).unwrap().is_empty());
+    assert!(
+        workspace
+            .create_ticket_with_fields(
+                "Book the studio",
+                Some(&shop),
+                None,
+                values(&[("Channel", json!("Blog"))]),
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn choices_from_two_desktops_combine_and_two_single_choices_go_to_review() {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let desk = &mut devices.workspaces[0];
+    let project = desk
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let channel = add(desk, &project, "Channel", FieldType::Single);
+    add(desk, &project, "Topics", FieldType::Multiple);
+    option(desk, &project, "Channel", "Newsletter");
+    let blog = option(desk, &project, "Channel", "Blog");
+    option(desk, &project, "Channel", "Site");
+    for name in ["paper", "studio", "film"] {
+        option(desk, &project, "Topics", name);
+    }
+    let reference = desk
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[
+                ("Channel", json!("Newsletter")),
+                ("Topics", json!(["paper"])),
+            ]),
+        )
+        .unwrap()
+        .reference;
+    settle(&mut devices);
+    let id = devices.workspaces[1].show_ticket(&reference).unwrap().id;
+    for (device, single, topic, added) in
+        [(0, "Blog", "studio", "Radio"), (1, "Site", "film", "Press")]
+    {
+        let workspace = &mut devices.workspaces[device];
+        workspace
+            .change_ticket(
+                &reference,
+                set(&[
+                    ("Channel", json!(single)),
+                    ("Topics", json!(["paper", topic])),
+                ]),
+            )
+            .unwrap();
+        option(workspace, &project, "Channel", added);
+    }
+    settle(&mut devices);
+
+    let laptop = &mut devices.workspaces[1];
+    let conflict = laptop.sync_conflict(SyncKind::Ticket, &id).unwrap();
+    let in_review: Vec<_> = conflict.fields.iter().map(|field| &*field.field).collect();
+    assert_eq!(in_review, [format!("field_{channel}")]);
+    assert_eq!(conflict.fields[0].remote, Some(SyncValue::Text(blog)));
+    laptop
+        .resolve_sync_conflict(
+            SyncKind::Ticket,
+            &id,
+            &[SyncResolution {
+                field: conflict.fields[0].field.clone(),
+                detected_at: conflict.fields[0].detected_at.clone(),
+                choice: SyncChoice::Remote,
+            }],
+        )
+        .unwrap();
+    settle(&mut devices);
+    for workspace in &devices.workspaces {
+        assert_eq!(
+            chosen(workspace, &reference),
+            are(&[
+                ("Channel", &["Blog"]),
+                ("Topics", &["paper", "studio", "film"])
+            ])
+        );
+        let offered = option_names(workspace, &project, "Channel");
+        assert_eq!(offered.len(), 5, "{offered:?}");
+    }
+
+    // Deleting an option and restoring it travel too.
+    devices.workspaces[0]
+        .delete_field_option(&project, "Topics", "studio")
+        .unwrap();
+    settle(&mut devices);
+    let laptop = &mut devices.workspaces[1];
+    assert_eq!(chosen(laptop, &reference)[1].1, ["paper", "film"]);
+    laptop
+        .restore_field_option(&project, "Topics", "studio")
+        .unwrap();
+    settle(&mut devices);
+    assert_eq!(
+        chosen(&devices.workspaces[0], &reference)[1].1,
+        ["paper", "studio", "film"]
+    );
+}
+
+#[test]
+fn a_ticket_keeps_its_choices_until_their_options_arrive() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    let channel = add(workspace, &project, "Channel", FieldType::Single);
+    let topics = add(workspace, &project, "Topics", FieldType::Multiple);
+    let newsletter = option(workspace, &project, "Channel", "Newsletter");
+    let paper = option(workspace, &project, "Topics", "paper");
+    let ticket = workspace
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[
+                ("Channel", json!("Newsletter")),
+                ("Topics", json!(["paper"])),
+            ]),
+        )
+        .unwrap();
+    let record = |kind, id: &str| workspace.export_sync_record(kind, id).unwrap();
+    let file = workspace
+        .sync_file_text(&record(SyncKind::Ticket, &ticket.id))
+        .unwrap();
+    for line in [
+        format!("  \"{channel}\": \"{newsletter}\" # Channel: Newsletter\n"),
+        format!("  \"{topics}\": # Topics\n    - \"{paper}\" # paper\n"),
+    ] {
+        assert!(file.contains(&line), "{file}");
+    }
+    let read = SyncRecord::parse(&file).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut other = Workspace::open(dir.path().join("w.sqlite3")).unwrap();
+    let apply = |other: &mut Workspace, kind, id: &str| {
+        let file = record(kind, id).to_markdown();
+        other
+            .apply_sync_record(&SyncRecord::parse(&file).unwrap())
+            .unwrap();
+    };
+    apply(&mut other, SyncKind::Project, &project);
+    for id in [&channel, &topics] {
+        apply(&mut other, SyncKind::TicketField, id);
+    }
+    // The fields are here, the options are not.
+    other.apply_sync_record(&read).unwrap();
+    for id in workspace.sync_record_ids(SyncKind::ProjectField).unwrap() {
+        apply(&mut other, SyncKind::ProjectField, &id);
+    }
+    assert!(chosen(&other, &ticket.reference).is_empty());
+    assert_eq!(
+        other
+            .export_sync_record(SyncKind::Ticket, &ticket.id)
+            .unwrap()
+            .fields,
+        read.fields
+    );
+    for id in [&newsletter, &paper] {
+        apply(&mut other, SyncKind::TicketFieldOption, id);
+    }
+    assert_eq!(
+        chosen(&other, &ticket.reference),
+        are(&[("Channel", &["Newsletter"]), ("Topics", &["paper"])])
+    );
+
+    // A name the field doesn't offer is the fault of that file.
+    let wrong = file.replace(&format!("\"{newsletter}\" #"), "\"Radio\" #");
+    assert!(matches!(
+        other.apply_sync_record(&SyncRecord::parse(&wrong).unwrap()),
+        Err(Error::SyncFile(_))
+    ));
+}
+
+#[test]
+fn a_project_shows_the_agent_as_one_field_without_values() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    let shown_as = add(workspace, &project, "Agent", FieldType::Agent);
+    assert!(
+        workspace
+            .add_project_field(&project, "Owner", FieldType::Agent, false, &[], None)
+            .is_err()
+    );
+    let agent = workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let reference = workspace
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap()
+        .reference;
+    let ticket = workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                assigned_agent: Some(Some(agent)),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    assert!(ticket.fields.is_empty());
+    for value in [json!("Folio"), Value::Null] {
+        let error = workspace
+            .change_ticket(&reference, set(&[("Agent", value)]))
+            .unwrap_err();
+        assert!(error.to_string().contains("--assigned-agent"), "{error}");
+    }
+    let mut file = workspace
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    file.fields
+        .insert(format!("field_{shown_as}"), SyncValue::Text("Folio".into()));
+    assert!(matches!(
+        workspace.apply_sync_record(&file),
+        Err(Error::SyncFile(_))
+    ));
+    let removal = workspace.delete_project_field(&project, "Agent").unwrap();
+    assert_eq!(removal.tickets, 1);
+    assert_eq!(
+        add(workspace, &project, "Agent", FieldType::Agent),
+        shown_as
     );
 }

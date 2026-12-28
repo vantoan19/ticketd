@@ -148,8 +148,10 @@ same name and kind, else it takes the kind's default.
 
 ## Fields
 
-A Project can define fields of type `text`, `number`, `date`, `link` or
-`checkbox`. Ticket output adds `fields` when a ticket has values.
+A Project can define fields of type `text`, `number`, `date`, `link`,
+`checkbox`, `single` or `multiple` choice. An `agent` field only shows the
+assigned Agent: set that with `--assigned-agent`. Ticket output adds `fields`
+when a ticket has values.
 
 ```sh
 ticketd project fields PROJECT_ID
@@ -159,6 +161,13 @@ ticketd project field edit PROJECT_ID Budget --name "Ad budget" --all-types
 ticketd project field move PROJECT_ID "Ad budget" --before "Publish date"
 ticketd project field delete PROJECT_ID "Ad budget"
 ticketd project field restore PROJECT_ID "Ad budget"
+ticketd project field add PROJECT_ID Channel --type single
+ticketd project field option add PROJECT_ID Channel Newsletter --color teal
+ticketd project field option edit PROJECT_ID Channel Newsletter --name Digest
+ticketd project field option move PROJECT_ID Channel Digest --before Blog
+ticketd project field option delete PROJECT_ID Channel Digest
+ticketd project field option restore PROJECT_ID Channel Digest
+ticketd project field add OTHER_PROJECT_ID Channel
 ticketd create "Film the reel" --project PROJECT_ID --field "Publish date=2026-12-04"
 ticketd change T-KQ1 --field "Ad budget=1200" --clear-field "Publish date"
 ```
@@ -171,7 +180,11 @@ significant digits, and a checkbox takes `true` or `false`. `--types` names tags
 of the Type group; it says where the app offers the field and never blocks a
 value. A value stays when the ticket's type or Project changes. `delete` prints
 how many tickets use the field, keeps their values and `restore` brings them back.
-Fields of tickets from GitHub or Linear stay in ticketd.
+A choice takes an option's name or ID. Repeat `--field` once per option of a
+multiple choice; in JSON give a list. Output has `{id, name, color}`. Projects
+that use one field share its options: add it to another project by leaving out
+`--type`. Deleting an option prints how many tickets use it and keeps their
+values. Fields of tickets from GitHub or Linear stay in ticketd.
 
 ## Projects and trash
 
