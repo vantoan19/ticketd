@@ -272,6 +272,22 @@ fn pages_of_thousands_of_tickets_with_shared_and_empty_values_miss_none_and_repe
             }
             assert_eq!(seen.len(), TICKETS, "{by}: a ticket is skipped");
             if by == words {
+                // Read with --nocapture: one sorted page beside one unsorted page.
+                let time = |filter: &TicketFilter| {
+                    let start = std::time::Instant::now();
+                    world.rows(filter);
+                    start.elapsed()
+                };
+                filter.offset = 0;
+                let unsorted = TicketFilter {
+                    sort: None,
+                    ..filter.clone()
+                };
+                eprintln!(
+                    "first page of {TICKETS}: sorted {:?}, unsorted {:?}",
+                    time(&filter),
+                    time(&unsorted)
+                );
                 let filled: Vec<u64> = values
                     .iter()
                     .map_while(|value| value.as_deref().map(|text| text.parse().unwrap()))
