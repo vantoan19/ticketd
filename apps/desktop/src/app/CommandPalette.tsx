@@ -26,6 +26,7 @@ import {
 } from "@/features/documents/navigation";
 import { useLinkedChats, useChatRequests } from "@/features/chats/use-chats";
 import { statusLabel } from "@/features/chats/model";
+import { statusWord } from "@/lib/statuses";
 import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
@@ -810,8 +811,12 @@ export function CommandPalette({
                             disabled={actions.blocked || actions.pending}
                             onSelect={() => choose(option.value)}
                           >
-                            {scope === "Status" ? (
-                              <StatusIcon status={option.value} decorative />
+                            {option.status ? (
+                              <StatusIcon
+                                status={option.status.kind}
+                                color={option.status.color}
+                                decorative
+                              />
                             ) : option.change ? (
                               <TagChoiceIcon
                                 size="picker"
@@ -851,7 +856,7 @@ export function CommandPalette({
                       const Icon = icons[action.scope];
                       const value =
                         action.scope === "Status"
-                          ? actions.ticket?.status
+                          ? actions.ticket && statusWord(actions.ticket)
                           : action.scope === "Plan"
                             ? plans.find(
                                 (p) => p.id === actions.ticket?.plan_id,
@@ -872,6 +877,7 @@ export function CommandPalette({
                           {action.scope === "Status" ? (
                             <StatusIcon
                               status={actions.ticket!.status}
+                              own={actions.ticket!.project_status}
                               decorative
                             />
                           ) : (

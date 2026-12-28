@@ -21,7 +21,7 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
 import { client, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import { directStatuses } from "@/lib/statuses";
+import { namedStatus, statusChoices } from "./board-columns";
 import { loadPreferences } from "@/lib/preferences";
 import { z } from "zod";
 import {
@@ -247,9 +247,19 @@ function RecoveredCreateTicketDialog({
     : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });
-  const ownStatus = projects
-    .find((project) => project.id === draft.project)
-    ?.statuses?.find((status) => status.id === draft.projectStatus);
+  // What the draft's Project offers; a kind without a choice shows its default.
+  const statuses = projects.find(
+    (project) => project.id === draft.project,
+  )?.statuses;
+  const choices = statusChoices(statuses, draft.status).filter(
+    (choice) => choice.id !== "Duplicate",
+  );
+  const chosenId = statuses?.some((item) => item.id === draft.projectStatus)
+    ? draft.projectStatus
+    : (statuses?.find((item) => item.default && item.kind === draft.status)
+        ?.id ?? draft.status);
+  const chosen = choices.find((choice) => choice.id === chosenId);
+  const ownStatus = chosen && namedStatus(chosen);
   function close() {
     if (completedCreation) return;
     const dirty = !!(
@@ -594,24 +604,28 @@ function RecoveredCreateTicketDialog({
           >
             <DraftPropertyPicker
               label="Status"
-              display={ownStatus?.name ?? draft.status}
+              display={chosen?.name ?? draft.status}
               icon={
                 <StatusIcon
                   status={draft.status}
-                  color={ownStatus?.color}
+                  color={chosen?.color}
                   decorative
                 />
               }
-              selected={draft.status}
+              selected={chosenId ?? draft.status}
               disabled={fieldsLocked}
               shortcut="ticket-status"
-              onSelect={(status) =>
-                update({ status, projectStatus: undefined })
-              }
-              options={directStatuses.map((status) => ({
-                value: status,
-                label: status,
-                icon: <StatusIcon status={status} decorative />,
+              onSelect={(status) => update(startingIn(status))}
+              options={choices.map((choice) => ({
+                value: choice.id,
+                label: choice.name,
+                icon: (
+                  <StatusIcon
+                    status={choice.kind}
+                    color={choice.color}
+                    decorative
+                  />
+                ),
               }))}
             />
             <DraftPropertyPicker

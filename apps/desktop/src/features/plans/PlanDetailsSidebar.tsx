@@ -42,7 +42,7 @@ function changeText(event: PlanActivity): [headline: string, did: string] {
     case "joined":
       return [event.title, "Joined"];
     case "status":
-      return [event.title, event.to];
+      return [event.title, event.to_project_status?.name ?? event.to];
   }
 }
 
@@ -159,6 +159,8 @@ export function PlanDetailsSidebar({
         reference: string;
         title: string;
         status: View["members"][number]["status"];
+        project_status?:
+          { id: string; name: string; color: string } | undefined;
         dependents: string[];
       }
     >();
@@ -173,6 +175,7 @@ export function PlanDetailsSidebar({
             reference: blocker.reference,
             title: blocker.title,
             status: blocker.status,
+            project_status: blocker.project_status,
             dependents: [item.ticket.reference],
           });
         }
@@ -268,6 +271,7 @@ export function PlanDetailsSidebar({
                     <span className="main-details-row-icon" aria-hidden="true">
                       <StatusIcon
                         status={blocker.status}
+                        own={blocker.project_status}
                         size={14}
                         decorative
                       />
@@ -348,7 +352,12 @@ export function PlanDetailsSidebar({
                 >
                   <span className="main-details-row-icon" aria-hidden="true">
                     {event.kind === "status" ? (
-                      <StatusIcon status={event.to} size={14} decorative />
+                      <StatusIcon
+                        status={event.to}
+                        own={event.to_project_status}
+                        size={14}
+                        decorative
+                      />
                     ) : event.kind === "joined" ? (
                       <ListPlus size={14} />
                     ) : (

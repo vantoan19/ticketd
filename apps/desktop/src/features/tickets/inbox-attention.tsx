@@ -40,6 +40,11 @@ type TicketRead = {
   entries: Entry[];
   restoredReviews?: ReadonlyMap<number, HistoryEntry>;
   statuses: ReadonlyMap<string, string>;
+  /** The Project status each reviewed ticket shows now. */
+  projectStatuses?: ReadonlyMap<
+    string,
+    { id: string; name: string; color: string }
+  >;
   reminders: ReadonlyMap<string, string | null>;
   latestStatusChanges: ReadonlyMap<string, HistoryEntry>;
   reviewHistoryNumbers: ReadonlyMap<string, number>;
@@ -93,6 +98,9 @@ function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
     entries: ticket.entries,
     ...(ticket.restoredReviews && { restoredReviews: ticket.restoredReviews }),
     statuses: ticket.statuses,
+    ...(ticket.projectStatuses && {
+      projectStatuses: ticket.projectStatuses,
+    }),
     reminders: ticket.reminders,
     latestStatusChanges: ticket.latestStatusChanges,
     reviewHistoryNumbers: ticket.reviewHistoryNumbers,
@@ -159,6 +167,11 @@ async function readTicket(
       current.map((restored) => [restored.id, restored.transition]),
     ),
     statuses,
+    projectStatuses: new Map(
+      attention.reviews.flatMap(({ reference, project_status }) =>
+        project_status ? [[reference, project_status] as const] : [],
+      ),
+    ),
     latestStatusChanges,
     reviewHistoryNumbers: new Map(
       attention.reviews.flatMap(({ reference, status_history_number }) =>

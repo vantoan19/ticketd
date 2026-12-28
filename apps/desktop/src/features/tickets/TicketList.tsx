@@ -62,6 +62,8 @@ import { useKnownTicket, useTicket } from "./open-ticket";
 import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
 import { groupTickets } from "./ticket-groups";
+import type { BoardColumnSource } from "./board-columns";
+import { statusWord } from "@/lib/statuses";
 import {
   progressSummary,
   readiness,
@@ -268,6 +270,7 @@ type TicketListRowProps = {
   selectable: boolean;
   selectionDisabled: boolean;
   grouped: boolean;
+  headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
   hideContext: boolean;
@@ -383,6 +386,7 @@ const TicketListRow = memo(function TicketListRow({
   selectable,
   selectionDisabled,
   grouped,
+  headerSaysWord,
   unreadUpdate,
   scope,
   hideContext,
@@ -556,6 +560,7 @@ const TicketListRow = memo(function TicketListRow({
             <RowFace
               {...details}
               grouped={grouped}
+              headerSaysWord={headerSaysWord}
               unreadUpdate={unreadUpdate}
             />
             {prAttention && (
@@ -693,6 +698,8 @@ export function TicketList({
    */
   grouping?: {
     counts: StatusCounts;
+    /** One Project's statuses, when the list is of that Project. */
+    source?: BoardColumnSource;
     /** A Plan List can fold its Done group. */
     done?: { open: boolean; onOpenChange: (open: boolean) => void };
     /** Omit to hide the per-group Add action (a read-only scope). */
@@ -803,14 +810,17 @@ export function TicketList({
     | { ticket: BrowseTicket }
   )[] =
     grouping && !singleStatus
-      ? groupTickets(sticky.tickets, grouping.counts, sticky.status).flatMap(
-          (group) => [
-            { header: group },
-            ...(group.status === "Done" && grouping.done?.open === false
-              ? []
-              : group.tickets.map((ticket) => ({ ticket }))),
-          ],
-        )
+      ? groupTickets(
+          sticky.tickets,
+          grouping.counts,
+          sticky.placed,
+          grouping.source,
+        ).flatMap((group) => [
+          { header: group },
+          ...(group.kind === "Done" && grouping.done?.open === false
+            ? []
+            : group.tickets.map((ticket) => ({ ticket }))),
+        ])
       : sticky.tickets.map((ticket) => ({ ticket }));
   const ordered = entries.flatMap((entry) =>
     "ticket" in entry ? [entry.ticket] : [],
@@ -1051,12 +1061,19 @@ export function TicketList({
                   initial: false as const,
                 }),
               };
-              const { status, count, tickets: shown } = entry.header;
-              const done = status === "Done" ? grouping?.done : undefined;
+              const {
+                status,
+                kind,
+                name,
+                color,
+                count,
+                tickets: shown,
+              } = entry.header;
+              const done = kind === "Done" ? grouping?.done : undefined;
               // Ready is summarised here, not repeated on every row (list R-10);
               // only a whole group can say how many are ready.
               const ready =
-                status === "Todo" && shown.length === count
+                kind === "Todo" && shown.length === count
                   ? shown.filter((ticket) => readiness(ticket).kind === "ready")
                       .length
                   : 0;
@@ -1064,7 +1081,7 @@ export function TicketList({
                 <Item key={`group-${status}`} variant="ledger-group" asChild>
                   <m.li
                     className="ticket-group-header"
-                    data-status={status}
+                    data-status={kind}
                     // The gap above a group opens and closes with its header.
                     {...headerMotion}
                   >
@@ -1075,7 +1092,7 @@ export function TicketList({
                           variant="ghost"
                           size="xs"
                           className="-ml-2"
-                          aria-label={`Done ${count} ${count === 1 ? "ticket" : "tickets"}`}
+                          aria-label={`${name} ${count} ${count === 1 ? "ticket" : "tickets"}`}
                           aria-expanded={done.open}
                           onClick={() => done.onOpenChange(!done.open)}
                         >
@@ -1084,14 +1101,14 @@ export function TicketList({
                             aria-hidden="true"
                             className={done.open ? "rotate-90" : undefined}
                           />
-                          Done
+                          {name}
                           <Count>{count}</Count>
                         </Button>
                       </h2>
                     ) : (
                       <>
-                        <StatusIcon status={status} decorative />
-                        <h2>{status}</h2>
+                        <StatusIcon status={kind} color={color} decorative />
+                        <h2>{name}</h2>
                         {/* Always the group's total, never the part shown (list R-09). */}
                         {/* The noun sits outside Count so the number alone crossfades. */}
                         <Count>{count}</Count>
@@ -1101,7 +1118,7 @@ export function TicketList({
                         </span>
                       </>
                     )}
-                    {status === "Todo" && shown.length === count && (
+                    {kind === "Todo" && shown.length === count && (
                       <span className="ticket-group-meta">
                         <CrossfadeText>{`· ${ready} ready`}</CrossfadeText>
                       </span>
@@ -1114,7 +1131,7 @@ export function TicketList({
                           label={
                             status === "Duplicate"
                               ? "Mark a ticket as duplicate…"
-                              : `Add ${status} ticket`
+                              : `Add ${name} ticket`
                           }
                           data-project-add=""
                           onClick={(event) =>
@@ -1168,6 +1185,9 @@ export function TicketList({
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
+                headerSaysWord={Boolean(
+                  grouping?.source?.defaultColumn && !singleStatus,
+                )}
                 unreadUpdate={
                   !ticket.trashed && unreadUpdates.has(ticket.reference)
                 }
@@ -1267,6 +1287,8 @@ type RowFaceProps = {
   ticket: BrowseTicket;
   /** The group header names the status, so the row's glyph has no tooltip. */
   grouped: boolean;
+  /** The group header already names the ticket's own status. */
+  headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
   hideContext: boolean;
@@ -1290,6 +1312,7 @@ type RowFaceProps = {
 const RowFace = memo(function RowFace({
   ticket,
   grouped,
+  headerSaysWord,
   unreadUpdate,
   ...details
 }: RowFaceProps) {
@@ -1300,17 +1323,17 @@ const RowFace = memo(function RowFace({
         // keep the status in the row's accessible name without a text span.
         <span
           role="img"
-          aria-label={ticket.status}
+          aria-label={statusWord(ticket)}
           className="ticket-row-status"
         />
       ) : grouped ? (
         <span className="ticket-row-status">
-          <StatusIcon status={ticket.status} />
+          <StatusIcon status={ticket.status} own={ticket.project_status} />
         </span>
       ) : (
-        <Tooltip content={ticket.status}>
+        <Tooltip content={statusWord(ticket)}>
           <span className="ticket-row-status">
-            <StatusIcon status={ticket.status} />
+            <StatusIcon status={ticket.status} own={ticket.project_status} />
           </span>
         </Tooltip>
       )}
@@ -1324,6 +1347,12 @@ const RowFace = memo(function RowFace({
         <Tooltip content={ticket.title} overflowOnly>
           <span className="ticket-title">{ticket.title}</span>
         </Tooltip>
+        {!headerSaysWord && statusWord(ticket) !== ticket.status && (
+          // Read by the row's status glyph, which already has the word.
+          <span className="ticket-row-own" aria-hidden="true">
+            {statusWord(ticket)}
+          </span>
+        )}
         {unreadUpdate && (
           <span
             role="img"

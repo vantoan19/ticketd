@@ -17,12 +17,18 @@ const noLookups: Lookups = {
 /** Plain-language sentence for one recorded change, never an event key. */
 export function historySentence(entry: Entry, lookups: Lookups): string {
   // The values are Agent IDs; the entry names the Agents it knows.
-  const named = (id: string, name: string | undefined) =>
-    entry.kind === "assigned_agent" && id ? (name ?? "an unknown Agent") : id;
+  const named = (
+    value: string,
+    agent: string | undefined,
+    status: { name: string } | undefined,
+  ) =>
+    entry.kind === "assigned_agent" && value
+      ? (agent ?? "an unknown Agent")
+      : (status?.name ?? value);
   return describeChange(
     entry.kind,
-    named(entry.from_value, entry.from_agent),
-    named(entry.to_value, entry.to_agent),
+    named(entry.from_value, entry.from_agent, entry.from_project_status),
+    named(entry.to_value, entry.to_agent, entry.to_project_status),
     lookups,
   );
 }
@@ -177,8 +183,10 @@ export function changeSummary(changes: Entry[]): string {
     if (kind === "evidence")
       return `${count} ${count === 1 ? "piece" : "pieces"} of evidence`;
     if (kind === "link") return `${count} ${count === 1 ? "link" : "links"}`;
-    if (kind === "status")
-      return `status to ${changes.find((entry) => entry.kind === "status")?.to_value}`;
+    if (kind === "status") {
+      const change = changes.find((entry) => entry.kind === "status");
+      return `status to ${change?.to_project_status?.name ?? change?.to_value}`;
+    }
     if (kind === "plan") return "Plan";
     if (kind === "assigned_agent") return "Agent";
     if (kind === "project") return "project";

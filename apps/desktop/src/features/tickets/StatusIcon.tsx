@@ -19,16 +19,20 @@ const iconColor: Partial<Record<TicketTagColor, string>> = {
 export function StatusIcon({
   status,
   color,
+  own,
   size = 16,
   className,
   decorative = false,
 }: {
   status: string;
   color?: TicketTagColor | undefined;
+  /** The Project status the ticket shows: its color and its word. */
+  own?: { name: string; color: string } | null | undefined;
   size?: number;
   className?: string;
   decorative?: boolean;
 }) {
+  color ??= own?.color as TicketTagColor | undefined;
   const element = useRef<SVGSVGElement>(null);
   const previousStatus = useRef(status);
   useLayoutEffect(() => {
@@ -63,7 +67,7 @@ export function StatusIcon({
     <Icon
       ref={element}
       role="img"
-      aria-label={status}
+      aria-label={own?.name ?? status}
       size={size}
       className={className}
       {...tint}

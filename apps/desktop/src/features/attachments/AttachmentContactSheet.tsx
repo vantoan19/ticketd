@@ -123,7 +123,10 @@ function ContactSheet({
           <span className="attachment-contact-heading">
             {source.kind === "ticket" ? (
               <>
-                <StatusIcon status={source.status} />
+                <StatusIcon
+                  status={source.status}
+                  own={source.project_status}
+                />
                 <Reference>{source.reference}</Reference>
               </>
             ) : source.kind === "plan" ? (

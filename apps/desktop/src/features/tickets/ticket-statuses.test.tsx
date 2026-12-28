@@ -1,0 +1,347 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "@/app/App";
+import type { FindFilter, Ticket } from "@/lib/api/client";
+import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
+import { compactFixture } from "@/test/ticket-row-fixtures";
+import { openMenu } from "@/app/app-test-harness";
+import { ReceiptRow } from "@/features/chats/ReceiptRow";
+import { changeLine } from "@/features/chats/model";
+
+// The rules of one Project's own statuses outside its Board.
+const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => bridge);
+vi.mock("@uiw/react-codemirror", () => ({ default: () => null }));
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Object.defineProperty(window, "matchMedia", {
+  value: () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }),
+});
+Element.prototype.scrollIntoView = () => {};
+
+const status = (name: string, kind: string, isDefault = true) => ({
+  id: name.toLowerCase(),
+  name,
+  kind,
+  color: "teal",
+  default: isDefault,
+});
+const statuses = [
+  status("Idea", "Todo"),
+  status("Drafting", "In progress"),
+  status("Scheduled", "In progress", false),
+  status("Published", "Done"),
+];
+const project = {
+  id: "press",
+  name: "Press kit",
+  path: "/press",
+  paths: ["/press"],
+  statuses,
+};
+
+const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
+
+let saved: Ticket[];
+let token = 0;
+function ticket(n: number, kind: string, own?: string): Ticket {
+  const named = statuses.find((item) => item.name === own);
+  return {
+    id: String(n),
+    local_number: n,
+    reference: `T-KQ${n}`,
+    title: `Ticket ${n}`,
+    body: "",
+    status: kind,
+    ...(named && {
+      project_status: { id: named.id, name: named.name, color: named.color },
+    }),
+    trashed: false,
+    tags: [],
+    project_id: "press",
+    plan_id: null,
+    availability: null,
+    parent: null,
+    children: [],
+    prerequisites: [],
+  };
+}
+const matching = (filter: FindFilter) =>
+  saved.filter(
+    (item) =>
+      (!filter.project || item.project_id === filter.project) &&
+      ((!filter.status && !filter.project_statuses?.length) ||
+        item.status === filter.status ||
+        filter.project_statuses?.includes(item.project_status?.id ?? "")),
+  );
+function counts(filter: FindFilter) {
+  const found = matching(filter);
+  const of = (kind: string) =>
+    found.filter((item) => item.status === kind).length;
+  return {
+    total: found.length,
+    todo: of("Todo"),
+    in_progress: of("In progress"),
+    in_review: of("In review"),
+    done: of("Done"),
+    canceled: 0,
+    duplicate: 0,
+    ...(filter.project && {
+      project_statuses: Object.fromEntries(
+        statuses.map((item) => [
+          item.id,
+          found.filter((one) => one.project_status?.id === item.id).length,
+        ]),
+      ),
+    }),
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  project.statuses = statuses;
+  saved = [
+    ticket(1, "In progress", "Drafting"),
+    ticket(2, "In review"),
+    ticket(3, "In progress", "Scheduled"),
+    ticket(4, "Todo", "Idea"),
+  ];
+  bridge.invoke.mockReset();
+  bridge.invoke.mockImplementation(
+    async (
+      command: string,
+      args?: {
+        filter?: FindFilter;
+        reference?: string;
+        withContinuation?: boolean;
+        patch?: { status: string; project_status?: string };
+        references?: string[];
+        status?: string;
+      },
+    ) => {
+      if (command === "workspace_change_token") return token;
+      if (command === "list_projects") return [project, vault];
+      if (command === "list_plans") return [];
+      const filter = args?.filter;
+      if (command === "find_ticket_rows" && filter) {
+        const rows = matching(filter).map((item) => ({
+          ...compactFixture(item),
+          project_status: item.project_status,
+        }));
+        return args.withContinuation ? { rows, next_offset: null } : rows;
+      }
+      if (command === "count_tickets" && filter) return counts(filter);
+      const found = saved.find((item) => item.reference === args?.reference);
+      if (command === "show_ticket") return found;
+      if (command === "change_ticket" && found) {
+        const patch = args!.patch!;
+        if (!patch.status) {
+          const moved = { ...found, project_id: "vault" };
+          delete moved.project_status;
+          saved = saved.map((item) => (item === found ? moved : item));
+          return moved;
+        }
+        const own = statuses.find((item) =>
+          patch.project_status
+            ? item.id === patch.project_status
+            : item.kind === patch.status && item.default,
+        );
+        const next = ticket(found.local_number!, patch.status, own?.name);
+        saved = saved.map((item) => (item === found ? next : item));
+        return next;
+      }
+      if (command === "find_tickets_with_updates") return [];
+      if (command === "bulk_status")
+        return saved.filter((item) =>
+          args!.references!.includes(item.reference),
+        );
+      return bridgeDefault(command, args);
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  localStorage.clear();
+  expect(unknownCommands.splice(0)).toEqual([]);
+});
+async function settle(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+const changes = () =>
+  bridge.invoke.mock.calls
+    .filter(([command]) => command === "change_ticket")
+    .map(([, args]) => (args as { patch: object }).patch);
+const open = async (project?: RegExp) => {
+  render(<App />);
+  await settle();
+  if (project) fireEvent.click(screen.getByRole("button", { name: project }));
+  await settle(20);
+};
+const groups = () =>
+  [...document.querySelectorAll(".ticket-group-header")].map((element) =>
+    element.textContent!.replace(/\d.*$/, ""),
+  );
+const ownWords = () =>
+  [...document.querySelectorAll(".ticket-row-own")].map(
+    (element) => element.textContent,
+  );
+
+test("one Project's list groups by its statuses inside today's order of kinds", async () => {
+  await open(/^Press kit/);
+  expect(groups()).toEqual(["Drafting", "Scheduled", "In review", "Idea"]);
+  // The headers say the status, so the rows don't.
+  expect(ownWords()).toEqual([]);
+});
+
+test("a list of several Projects groups by kind and names a differing status after the title", async () => {
+  await open();
+  expect(ownWords().sort()).toEqual(["Drafting", "Idea", "Scheduled"]);
+});
+
+test("the ticket page offers its Project's statuses, writes the exact one and undoes to it", async () => {
+  await open(/^Press kit/);
+  fireEvent.click(
+    document.querySelector<HTMLElement>(`[data-ticket-reference="T-KQ1"]`)!,
+  );
+  await settle(20);
+  fireEvent.click(screen.getByRole("button", { name: "Status: Drafting" }));
+  await settle(20);
+  expect(
+    screen.getAllByRole("option").map((option) => option.textContent),
+  ).toEqual(
+    expect.arrayContaining(["Idea", "Drafting", "Scheduled", "Published"]),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
+  await settle(20);
+  // The same kind, another status: still a change.
+  expect(changes()[0]).toMatchObject({
+    status: "In progress",
+    project_status: "scheduled",
+    expected_project_status: "drafting",
+  });
+  expect(
+    screen.getByRole("button", { name: "Status: Scheduled" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await settle(20);
+  expect(changes()[1]).toMatchObject({
+    status: "In progress",
+    project_status: "drafting",
+    expected_project_status: "scheduled",
+  });
+});
+
+test("several tickets of one Project are offered its statuses", async () => {
+  await open(/^Press kit/);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ4" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Scheduled" }));
+  await settle(20);
+  expect(
+    bridge.invoke.mock.calls.filter(([command]) => command === "bulk_status"),
+  ).toHaveLength(1);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "bulk_status",
+    expect.objectContaining({
+      references: ["T-KQ1", "T-KQ4"],
+      status: "In progress",
+      projectStatus: "scheduled",
+      expected: { "T-KQ1": "drafting", "T-KQ4": "idea" },
+    }),
+  );
+});
+
+test("moving to another Project says which status the ticket has now", async () => {
+  await open();
+  fireEvent.click(
+    document.querySelector<HTMLElement>(`[data-ticket-reference="T-KQ3"]`)!,
+  );
+  await settle(20);
+  fireEvent.click(screen.getByRole("button", { name: /^Project.*Press kit/ }));
+  await settle(20);
+  fireEvent.click(screen.getByRole("option", { name: /Vault/ }));
+  await settle(20);
+  expect(
+    screen.getByText("Moved to Vault. Scheduled is now In progress."),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await settle(20);
+  // Moving back alone would give Drafting, its kind's default.
+  expect(changes()[1]).toMatchObject({
+    project_id: "press",
+    status: "In progress",
+    project_status: "scheduled",
+  });
+});
+
+test("a status filter whose status is gone filters nothing", async () => {
+  vi.useRealTimers();
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: /^Press kit/ }));
+  await user.click(await screen.findByRole("button", { name: "Filters" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Status/ }));
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: /^Scheduled/ }),
+  );
+  await vi.waitFor(() =>
+    expect(screen.getByLabelText("Active filters").textContent).toContain(
+      "Scheduled",
+    ),
+  );
+  const rows = () => document.querySelectorAll("[data-ticket-reference]");
+  await vi.waitFor(() => expect(rows()).toHaveLength(1));
+
+  // Deleted on the Workflow page, then the list is opened again.
+  await user.keyboard("{Escape}{Escape}");
+  await user.click(screen.getByRole("button", { name: /^Vault/ }));
+  project.statuses = statuses.filter((item) => item.name !== "Scheduled");
+  // The core moves its tickets to the kind's default.
+  saved[2] = ticket(3, "In progress", "Drafting");
+  token += 1;
+  await user.click(screen.getByRole("button", { name: /^Press kit/ }));
+  await vi.waitFor(
+    () => {
+      expect(screen.queryByLabelText("Active filters")).toBeNull();
+      expect(rows()).toHaveLength(4);
+    },
+    { timeout: 5000 },
+  );
+});
+
+test("a Chat's list of changes says the Project's words", () => {
+  const change = {
+    kind: "status" as const,
+    reference: "T-KQ1",
+    title: "Ticket 1",
+    from: "In progress",
+    to: "In progress",
+    from_project_status: { id: "drafting", name: "Drafting", color: "teal" },
+    to_project_status: { id: "scheduled", name: "Scheduled", color: "teal" },
+  };
+  expect(changeLine(change)).toBe("Moved T-KQ1 to Scheduled");
+  render(<ReceiptRow changes={[change]} onMore={() => {}} />);
+  expect(document.querySelector(".chat-records")!.textContent).toBe(
+    "Moved T-KQ1 to Scheduled",
+  );
+  expect(screen.getByText("Drafting → Scheduled")).toBeTruthy();
+});

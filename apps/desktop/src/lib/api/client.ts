@@ -1,3 +1,4 @@
+import { projectStatusRefSchema } from "./project-status-ref";
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { githubPullRequestSchema } from "./github-pull-requests";
 import { latestUpdateSchema } from "./progress";
@@ -155,6 +156,7 @@ export const ticketSchema = lazySchema(() =>
         reference: z.string(),
         title: z.string(),
         status: z.string(),
+        project_status: projectStatusRefSchema.optional(),
         trashed: z.boolean(),
         /** Still has to be Done before the ticket that depends on it is Ready. */
         unresolved: z.boolean(),
@@ -194,6 +196,7 @@ const relatedSchema = lazySchema(() =>
     reference: z.string(),
     title: z.object({ text: z.string() }),
     status: z.string(),
+    project_status: projectStatusRefSchema.optional(),
     trashed: z.boolean(),
     /** Whether this ticket still has to be Done for a dependency on it to clear. */
     unresolved: z.boolean(),
@@ -309,6 +312,7 @@ export const graphSchema = lazySchema(() =>
         reference: z.string(),
         title: z.string(),
         status: z.string(),
+        project_status: projectStatusRefSchema.optional(),
         availability: z.string().nullable(),
         boundary: z.boolean().optional(),
         project_id: z.string().nullable().optional(),
@@ -354,6 +358,7 @@ const duplicatePreviewSchema = lazySchema(() =>
       z.object({
         ticket: z.string(),
         status: statusSchema,
+        project_status: projectStatusRefSchema.optional(),
         trashed: z.boolean(),
         readiness: readinessSchema,
         unresolved: z.array(z.string()),
@@ -371,6 +376,7 @@ const waitingOutcomeSchema = lazySchema(() =>
   z.object({
     ticket: z.string(),
     status: statusSchema,
+    project_status: projectStatusRefSchema.optional(),
     trashed: z.boolean(),
     before: readinessSchema,
     after: readinessSchema,
@@ -396,9 +402,6 @@ const projectStatusSchema = lazySchema(() =>
   }),
 );
 export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
-const projectStatusRefSchema = lazySchema(() =>
-  z.object({ id: z.string(), name: z.string(), color: z.string() }),
-);
 export const projectSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -762,12 +765,18 @@ export const client = {
       }),
     );
   },
-  async bulkStatus(references: string[], status: string, requestId: string) {
+  async bulkStatus(
+    references: string[],
+    status: string,
+    requestId: string,
+    /** A status of the tickets' shared Project, and what each one showed. */
+    own?: { projectStatus?: string; expected?: Record<string, string> },
+  ) {
     return z
       .array(ticketSchema)
       .parse(
         await structured(
-          invoke("bulk_status", { references, status, requestId }),
+          invoke("bulk_status", { references, status, requestId, ...own }),
         ),
       );
   },
@@ -1027,6 +1036,7 @@ export const client = {
             reference: z.string(),
             title: z.string(),
             status: z.string(),
+            project_status: projectStatusRefSchema.optional(),
             mentioned_at: z.string(),
             passages: z.array(mentionPassageSchema).min(1),
             next_offset: z

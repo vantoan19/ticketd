@@ -156,7 +156,13 @@ function EntryIcon({ entry }: { entry: Entry }) {
   }
   if (entry.kind === "automation_run") return <Workflow aria-hidden="true" />;
   if (entry.kind === "status")
-    return <StatusIcon status={entry.to_value} decorative />;
+    return (
+      <StatusIcon
+        status={entry.to_value}
+        own={entry.to_project_status}
+        decorative
+      />
+    );
   return entry.kind.startsWith("relationship:") ||
     entry.kind === "parent" ||
     entry.kind === "dependency" ? (
@@ -1444,6 +1450,10 @@ function InboxContent({
                   e.kind === "status" && e.to_value === "In review"
                     ? attention.statuses.get(e.reference)
                     : undefined;
+                // What the reviewed ticket shows now, in its Project's words.
+                const reviewOwn = reviewStatus
+                  ? attention.projectStatuses?.get(e.reference)
+                  : undefined;
                 return (
                   <InboxRow
                     key={e.id}
@@ -1452,14 +1462,15 @@ function InboxContent({
                     title={e.title}
                     summary={
                       reviewStatus && reviewStatus !== "In review" ? (
-                        <>Review resolved · {reviewStatus}</>
+                        <>Review resolved · {reviewOwn?.name ?? reviewStatus}</>
                       ) : needsYou(e, projection, new Date(now)) &&
                         e.kind === "status" ? (
                         <>
                           <span className="inbox-agent-name">
                             {e.editing_agent}
                           </span>{" "}
-                          moved it to In review, waiting for you
+                          moved it to {e.to_project_status?.name ?? "In review"}
+                          , waiting for you
                         </>
                       ) : e.kind === "activity" &&
                         !e.deleted &&
@@ -1477,7 +1488,13 @@ function InboxContent({
                     icon={
                       <EntryIcon
                         entry={
-                          reviewStatus ? { ...e, to_value: reviewStatus } : e
+                          reviewStatus
+                            ? {
+                                ...e,
+                                to_value: reviewStatus,
+                                to_project_status: reviewOwn,
+                              }
+                            : e
                         }
                       />
                     }

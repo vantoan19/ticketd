@@ -151,6 +151,7 @@ export function ScratchMoveHost() {
                   reference: record.reference,
                   title: record.title,
                   status: record.status,
+                  project_status: record.project_status,
                   target: { kind: "ticket", reference: record.reference },
                 });
               } else if (record.kind === "plan") {

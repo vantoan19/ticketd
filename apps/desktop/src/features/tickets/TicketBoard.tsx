@@ -69,7 +69,6 @@ import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
-import { ticketStatuses } from "@/lib/statuses";
 import type { BrowseTicket, Project } from "@/lib/api/client";
 import { FailureState } from "@/components/ui/failure-alert";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
@@ -106,7 +105,15 @@ import {
   type RowContextKind,
 } from "./ticket-row";
 import { externalSource, ticketStatusChoices } from "./ticket-source";
-import { builtInBoardColumns, columnById, columnSpec } from "./board-columns";
+import {
+  builtInBoardColumns,
+  columnById,
+  columnSpec,
+  namedStatus,
+  statusChoices,
+  type BoardColumnSpec,
+} from "./board-columns";
+import { statusWord } from "@/lib/statuses";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 import type { BoardMove } from "./useBoardStatus";
 import { useBoardDrag } from "./useBoardDrag";
@@ -551,8 +558,12 @@ export function TicketBoard({
         }
       }
     },
-    choose: (ticket, status) =>
-      void latest.current.statusAction.choose(ticket, status),
+    choose: (ticket, choice) =>
+      void latest.current.statusAction.choose(
+        ticket,
+        choice.kind,
+        namedStatus(choice),
+      ),
     retry: (reference) => latest.current.statusAction.retry(reference),
     openTicket: (reference) => latest.current.onOpen(reference),
     highlight: (input, target) =>
@@ -601,7 +612,9 @@ export function TicketBoard({
       <ConfirmLeaveDuplicate
         canonical={statusAction.review?.ticket.duplicate_of ?? ""}
         status={
-          reviewed?.kind !== "Duplicate" ? (reviewed?.name ?? null) : null
+          reviewed && reviewed.kind !== "Duplicate"
+            ? (statusAction.review?.own?.name ?? reviewed.name)
+            : null
         }
         returnFocus={statusAction.returnFocus}
         onCancel={statusAction.cancelReview}
@@ -1163,7 +1176,7 @@ type CardActions = {
     event: React.MouseEvent<HTMLButtonElement>,
     reference: string,
   ) => void;
-  choose: (ticket: BrowseTicket, status: string) => void;
+  choose: (ticket: BrowseTicket, status: BoardColumnSpec) => void;
   retry: (reference: string) => void;
   highlight: (input: HighlightInput, target: BoardHighlight | null) => void;
   /** Opens the ticket from its menu's Open row. */
@@ -1262,7 +1275,7 @@ function CardButton({
         menu: { projects: Project[]; plans: PlanChoice[] };
         open: boolean;
         onOpen: () => void;
-        onChooseStatus: (status: string) => void;
+        onChooseStatus: (status: BoardColumnSpec) => void;
       }
     | undefined;
 }) {
@@ -1308,7 +1321,8 @@ const BoardCard = memo(function BoardCard({
   prerequisite,
   showsOwnStatus = false,
   becomes,
-}: Parameters<typeof rowContextItem>[1] & {
+}: Omit<Parameters<typeof rowContextItem>[1], "projects"> & {
+  projects: Project[];
   /** Columns are kinds: the card says the Project's own word when it differs. */
   showsOwnStatus?: boolean;
   /** Held over another column: the status a drop sets in its Project. */
@@ -1385,6 +1399,11 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  const cardChoices = () =>
+    statusChoices(
+      projects.find((project) => project.id === ticket.project_id)?.statuses,
+      ticket.status,
+    );
   const own = showsOwnStatus ? ticket.project_status?.name : undefined;
   const ownStatus = own && (becomes || own !== ticket.status) ? own : undefined;
   const unread = badge?.entries.some(
@@ -1526,7 +1545,7 @@ const BoardCard = memo(function BoardCard({
             <Arrival {...arrivedAt(arrival, entrance && entered)} />
             {failure && (
               <span className="sr-only">
-                {ticket.status} {ticket.reference}
+                {statusWord(ticket)} {ticket.reference}
               </span>
             )}
             <span
@@ -1769,13 +1788,18 @@ const BoardCard = memo(function BoardCard({
                 variant="ghost"
                 size="icon-card"
                 data-board-status-reference={ticket.reference}
-                label={`Change status of ${ticket.reference}, current status: ${ticket.status}`}
+                label={`Change status of ${ticket.reference}, current status: ${statusWord(ticket)}`}
                 tooltipSide="top"
                 shortcut={shortcutLabel("ticket-status")}
                 aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
                 disabled={ticket.trashed || pending}
               >
-                <StatusIcon status={ticket.status} size={14} decorative />
+                <StatusIcon
+                  status={ticket.status}
+                  own={ticket.project_status}
+                  size={14}
+                  decorative
+                />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -1786,20 +1810,27 @@ const BoardCard = memo(function BoardCard({
             >
               <DropdownMenuLabel>Status</DropdownMenuLabel>
               <DropdownMenuRadioGroup
-                value={ticket.status}
-                onValueChange={(status) => actions.choose(ticket, status)}
+                value={ticket.project_status?.id ?? ticket.status}
+                onValueChange={(id) => {
+                  const choice = cardChoices().find((item) => item.id === id);
+                  if (choice) actions.choose(ticket, choice);
+                }}
               >
-                {ticketStatuses.map((choice) => (
+                {cardChoices().map((choice) => (
                   <DropdownMenuRadioItem
-                    key={choice}
-                    value={choice}
+                    key={choice.id}
+                    value={choice.id}
                     disabled={
-                      choice !== ticket.status &&
-                      !ticketStatusChoices(ticket).includes(choice)
+                      choice.kind !== ticket.status &&
+                      !ticketStatusChoices(ticket).includes(choice.kind)
                     }
                   >
-                    <StatusIcon status={choice} decorative />
-                    {choice}
+                    <StatusIcon
+                      status={choice.kind}
+                      color={choice.color}
+                      decorative
+                    />
+                    {choice.name}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>

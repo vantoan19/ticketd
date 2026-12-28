@@ -112,6 +112,8 @@ function columnOnBoard(
   if (
     ticket.trashed ||
     (filter.status && filter.status !== ticket.status) ||
+    (filter.project_statuses?.length &&
+      !filter.project_statuses.includes(ticket.project_status?.id ?? "")) ||
     (filter.availability && filter.availability !== ticket.availability)
   )
     return null;
@@ -238,7 +240,11 @@ type BoardCountsState = ReturnType<typeof useRead<FindFilter, StatusCounts>>;
 
 /** Intersect, rather than replace, an explicit status constraint. */
 function skips(column: BoardColumnSpec, filter: FindFilter) {
-  return Boolean(filter.status && filter.status !== column.kind);
+  return Boolean(
+    (filter.status && filter.status !== column.kind) ||
+    (filter.project_statuses?.length &&
+      !filter.project_statuses.includes(column.id)),
+  );
 }
 
 function columnArgs(
