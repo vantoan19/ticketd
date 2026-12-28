@@ -7,3 +7,7 @@
   font-size: var(--text-ui);
   color: var(--secondary-foreground);
 }
+
+.ui-popover .display-foot {
+  margin: 12px -16px -16px;
+}

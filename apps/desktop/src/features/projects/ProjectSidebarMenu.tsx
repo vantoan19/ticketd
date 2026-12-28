@@ -1,3 +1,4 @@
+import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { useContext, useRef, useState, type ReactElement } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
@@ -46,6 +47,7 @@ export function ProjectSidebarMenu({
   const { copy } = useCopy();
   const { requestChat } = useChatRequests();
   const openSettings = useContext(SettingsNavigation);
+  const openWorkflow = useContext(WorkflowNavigation);
   const lifecycle = useProjectLifecycle(onChange, onCommitted);
   const lastArchive = useRef(0);
   const anchor = useRef<HTMLElement | null>(null);
@@ -109,6 +111,9 @@ export function ProjectSidebarMenu({
                 ...(openSettings && {
                   instructions: () =>
                     openSettings("instructions", { projectId: project.id }),
+                }),
+                ...(openWorkflow && {
+                  workflow: () => openWorkflow(project.id),
                 }),
               }),
               copyId: () =>
