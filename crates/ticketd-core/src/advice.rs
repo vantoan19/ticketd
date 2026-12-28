@@ -455,6 +455,7 @@ impl Workspace {
         &mut self,
         now_ms: i64,
         timeout_ms: i64,
+        stopped: impl Fn(&str) -> bool,
     ) -> Result<Vec<AdviceDispatch>, Error> {
         self.in_immediate_write(|workspace| {
             let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
@@ -462,7 +463,7 @@ impl Workspace {
             for request in stored(&workspace.connection, "r.state = ?1", "open")? {
                 let id = request.advice.id.clone();
                 // A restore leaves requests behind without the authority to send.
-                if request.generation != generation {
+                if request.generation != generation || stopped(&request.advice.lead_chat_id) {
                     workspace.set_advice_state(&id, AdviceState::Cancelled)?;
                     continue;
                 }
@@ -736,6 +737,22 @@ impl Workspace {
         Ok(())
     }
 
+    /// The lead for this specific Advice input. A later message from the person in
+    /// the same Chat does not belong to the lead.
+    pub fn advice_lead_of(&self, chat_id: &str, message_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT q.lead_chat_id FROM advice_attempts a
+             JOIN advice_requests q ON q.id = a.request_id
+             JOIN request_outcomes r ON a.command_id = r.id
+             WHERE a.chat_id = ?1 AND r.outcome = json_quote(?2)",
+                [chat_id, message_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// The host's question about an input in an adviser's Chat; `None` for any other
     /// Chat. The adviser gets its own defaults and the approved excerpts only.
     pub fn address_advice_input(
@@ -748,13 +765,7 @@ impl Workspace {
                 return Ok(None);
             };
             let current = request.advice.chat_id.as_deref() == Some(chat_id);
-            let own: bool = workspace.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM request_outcomes r
-                 JOIN advice_attempts a ON a.command_id = r.id
-                 WHERE a.chat_id = ?1 AND r.outcome = json_quote(?2))",
-                [chat_id, message_id],
-                |row| row.get(0),
-            )?;
+            let own = workspace.advice_lead_of(chat_id, message_id)?.is_some();
             if own && (!current || request.state != "open") {
                 return Ok(Some(Addressing::Held {
                     reason: "this request for advice is no longer waiting".into(),

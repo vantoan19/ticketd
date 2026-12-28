@@ -362,7 +362,7 @@ impl ChatHost {
     /// over, which stops the agent by closing its unattended harness. It means the
     /// person's Stop and nothing else: when ticketd closes an agent because its run
     /// ended, it uses `end_run_agents`.
-    pub async fn stop(&self, chat_id: &str) -> Result<(), HostError> {
+    pub(crate) async fn stop_one(&self, chat_id: &str) -> Result<(), HostError> {
         loop {
             if let Some(stopped) = self.stop_attempt(chat_id).await.transpose() {
                 return stopped;

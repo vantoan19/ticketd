@@ -392,11 +392,41 @@ pub struct AutomationPromptAdmission {
     pub(crate) run_id: String,
 }
 
-impl AutomationPromptAdmission {
-    pub async fn lock(&self) -> OwnedMutexGuard<()> {
-        self.fence.clone().lock_owned().await
+/// The last check, under the transport writer lock, before handing a Prompt to a Harness.
+pub enum PromptAdmission {
+    Automation(AutomationPromptAdmission),
+    Chat(Arc<crate::advice::ChatPromptAdmission>),
+}
+
+impl PromptAdmission {
+    pub async fn lock(&self) -> Option<OwnedMutexGuard<()>> {
+        match self {
+            Self::Automation(run) => Some(run.fence.clone().lock_owned().await),
+            Self::Chat(_) => None,
+        }
     }
 
+    pub fn check(&self) -> Result<(), Refusal> {
+        match self {
+            Self::Automation(run) => run.check(),
+            Self::Chat(input) => input.check(),
+        }
+    }
+
+    pub(crate) async fn for_write(
+        admission: Option<Self>,
+    ) -> Result<Option<OwnedMutexGuard<()>>, Refusal> {
+        if let Some(admission) = admission {
+            let guard = admission.lock().await;
+            admission.check()?;
+            Ok(guard)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+impl AutomationPromptAdmission {
     /// Rechecks independently ended runs immediately before attempting the write.
     pub fn check(&self) -> Result<(), Refusal> {
         if !self
@@ -421,18 +451,6 @@ impl AutomationPromptAdmission {
             Ok(true) => Ok(()),
             Ok(false) => Err(Refusal::AutomationPromptNotAllowed),
             Err(_) => Err(Refusal::AutomationPromptOwnershipUnavailable),
-        }
-    }
-
-    pub(crate) async fn for_write(
-        admission: Option<Self>,
-    ) -> Result<Option<OwnedMutexGuard<()>>, Refusal> {
-        if let Some(admission) = admission {
-            let guard = admission.lock().await;
-            admission.check()?;
-            Ok(Some(guard))
-        } else {
-            Ok(None)
         }
     }
 }
@@ -1817,14 +1835,14 @@ pub trait HarnessRuntime: Send + Sync + std::fmt::Debug {
     /// immediately before the write.
     async fn submit(&self, submission: Submission) -> DispatchOutcome;
 
-    /// The built-in unattended runtimes hold the admission through the bounded
+    /// The built-in runtimes check admission at the bounded transport
     /// write, then release it before waiting for evidence from the harness.
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> DispatchOutcome {
-        let _guard = match AutomationPromptAdmission::for_write(admission).await {
+        let _guard = match PromptAdmission::for_write(admission).await {
             Ok(guard) => guard,
             Err(refusal) => return DispatchOutcome::NotSent(refusal),
         };

@@ -13,10 +13,10 @@ use ticketd_core::ChatAttachmentContent;
 use tokio::time::timeout;
 
 use crate::{
-    ADAPTER_CLOSE_TIMEOUT, AutomationPromptAdmission, Capabilities, CloseOutcome, DispatchOutcome,
-    EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse,
-    InterruptOutcome, InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime,
-    Problem, ProblemKind, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration,
+    ADAPTER_CLOSE_TIMEOUT, Capabilities, CloseOutcome, DispatchOutcome, EventKind, EventStream,
+    HarnessOptions, HarnessRuntime, HarnessUsage, InteractionResponse, InterruptOutcome,
+    InterruptRequest, LoginState, NativeSubAgentId, OpenRequest, OpenedRuntime, Problem,
+    ProblemKind, PromptAdmission, ProviderDetail, Refusal, RespondOutcome, RuntimeGeneration,
     SendSubAgentRequest, SessionStart, SettingChange, SettingOutcome, StopBackgroundTaskOutcome,
     StopBackgroundTaskRequest, StopSubAgentOutcome, StopSubAgentRequest, Submission,
     SubmissionKind, UsageState,
@@ -1137,7 +1137,7 @@ impl HarnessRuntime for CodexRuntime {
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> DispatchOutcome {
         let Submission {
             submission: id,

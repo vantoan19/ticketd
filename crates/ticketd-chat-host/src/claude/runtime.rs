@@ -26,14 +26,13 @@ use crate::connection::{
 use crate::install::parse_version;
 use crate::stdio::{Io, Line, opening_worktree_use};
 use crate::{
-    AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome,
-    EVENT_BUFFER, EventKind, EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection,
-    InteractionResponse, InterruptOutcome, InterruptRequest, LoginState, NativeRequestId,
-    NoticeKind, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal,
-    RespondOutcome, RuntimeEvent, RuntimeGeneration, SessionStart, SettingChange, SettingKey,
-    SettingOutcome, StartSettings, StopBackgroundTaskOutcome, StopBackgroundTaskRequest,
-    StopSubAgentOutcome, StopSubAgentRequest, Submission, SubmissionId, SubmissionKind, UsageState,
-    UsageWindow,
+    Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome, EVENT_BUFFER, EventKind,
+    EventStream, HarnessOptions, HarnessRuntime, HarnessUsage, Inspection, InteractionResponse,
+    InterruptOutcome, InterruptRequest, LoginState, NativeRequestId, NoticeKind, OpenRequest,
+    OpenedRuntime, Problem, ProblemKind, PromptAdmission, ProviderDetail, Refusal, RespondOutcome,
+    RuntimeEvent, RuntimeGeneration, SessionStart, SettingChange, SettingKey, SettingOutcome,
+    StartSettings, StopBackgroundTaskOutcome, StopBackgroundTaskRequest, StopSubAgentOutcome,
+    StopSubAgentRequest, Submission, SubmissionId, SubmissionKind, UsageState, UsageWindow,
 };
 
 use super::attachment_refusal;
@@ -236,7 +235,7 @@ impl Connection {
         &self,
         waits: bool,
         prepare: impl FnOnce(&mut Session) -> Result<(Value, Kind), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
         files: Option<AttachmentFiles>,
     ) -> Result<(String, Option<oneshot::Receiver<Reply>>), WriteFailure> {
         self.wire
@@ -280,7 +279,7 @@ impl Connection {
     async fn call_with_admission(
         &self,
         prepare: impl FnOnce(&mut Session) -> Result<(Value, Kind), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
         files: Option<AttachmentFiles>,
     ) -> CallOutcome {
         let mut opening = false;
@@ -1395,7 +1394,7 @@ impl HarnessRuntime for ClaudeRuntime {
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> DispatchOutcome {
         if let Some(refusal) = self.stale(submission.generation) {
             return DispatchOutcome::NotSent(refusal);

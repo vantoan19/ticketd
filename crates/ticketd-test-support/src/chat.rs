@@ -611,10 +611,10 @@ impl HarnessRuntime for FakeRuntime {
     async fn submit_with_admission(
         &self,
         submission: Submission,
-        admission: Option<ticketd_chat_host::AutomationPromptAdmission>,
+        admission: Option<ticketd_chat_host::PromptAdmission>,
     ) -> DispatchOutcome {
         let prompt = match &admission {
-            Some(admission) => Some(admission.lock().await),
+            Some(admission) => admission.lock().await,
             None => None,
         };
         let hold = self.fake.state().submit_write_holds.pop_front();

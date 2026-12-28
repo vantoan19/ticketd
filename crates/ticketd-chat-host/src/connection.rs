@@ -15,8 +15,8 @@ use crate::stdio::{
     write_bounded,
 };
 use crate::{
-    AutomationPromptAdmission, CloseOutcome, EVENT_BUFFER, EventKind, Harness, Refusal,
-    RuntimeEvent, RuntimeGeneration, WRITE_TIMEOUT,
+    CloseOutcome, EVENT_BUFFER, EventKind, Harness, PromptAdmission, Refusal, RuntimeEvent,
+    RuntimeGeneration, WRITE_TIMEOUT,
 };
 
 pub(crate) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -77,10 +77,10 @@ impl Connection {
     pub(crate) async fn write_checked<T, Frames: IntoIterator<Item = Vec<u8>>>(
         &self,
         prepare: impl FnOnce() -> Result<(Frames, T), Refusal>,
-        admission: Option<AutomationPromptAdmission>,
+        admission: Option<PromptAdmission>,
     ) -> Result<T, WriteFailure> {
         let mut stdin = self.stdin.lock().await;
-        let _prompt = AutomationPromptAdmission::for_write(admission)
+        let _prompt = PromptAdmission::for_write(admission)
             .await
             .map_err(WriteFailure::Refused)?;
         let (frames, prepared) = prepare().map_err(WriteFailure::Refused)?;

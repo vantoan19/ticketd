@@ -65,15 +65,14 @@ use crate::outcome::{settle, tool_state};
 use crate::subscription::ChatUpdate;
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
-    ApprovalDecision, AutomationPromptAdmission, Capabilities, CloseOutcome, DeliveryEvidence,
-    DispatchOutcome, EventKind, HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind,
-    InteractionRequest, InteractionResolution, InteractionResponse, InterruptOutcome,
-    InterruptRequest, NativeItemId, NativeRequestId, NativeSessionId, NativeSubAgentId,
-    NativeTurnId, NoticeKind, OpenRequest, OpenedRuntime, Problem, ProviderDetail, Refusal,
-    RespondOutcome, RuntimeEvent, RuntimeGeneration, SendSubAgentRequest, SessionStart,
-    StopSubAgentOutcome, StopSubAgentRequest, SubAgentOutcome, SubAgentStopper, Submission,
-    SubmissionId, SubmissionKind, Subscription, ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome,
-    TurnStarter,
+    ApprovalDecision, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome, EventKind,
+    HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind, InteractionRequest,
+    InteractionResolution, InteractionResponse, InterruptOutcome, InterruptRequest, NativeItemId,
+    NativeRequestId, NativeSessionId, NativeSubAgentId, NativeTurnId, NoticeKind, OpenRequest,
+    OpenedRuntime, Problem, PromptAdmission, ProviderDetail, Refusal, RespondOutcome, RuntimeEvent,
+    RuntimeGeneration, SendSubAgentRequest, SessionStart, StopSubAgentOutcome, StopSubAgentRequest,
+    SubAgentOutcome, SubAgentStopper, Submission, SubmissionId, SubmissionKind, Subscription,
+    ToolStatus, TurnEvidence, TurnOrigin, TurnOutcome, TurnStarter,
 };
 use views::{AttachRequest, AttachSnapshot, HistorySource, JournalProgress, Views};
 
@@ -654,6 +653,7 @@ pub(crate) struct Supervisor {
     monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     addressing: Option<AddressSource>,
+    chat_admission: Option<Arc<crate::advice::ChatPromptAdmission>>,
     /// The section versions the running turn was started with.
     turn_context: Vec<(String, String)>,
     /// Set for the Chat of an Automation run: every session opens with these settings.
@@ -853,6 +853,7 @@ impl Supervisor {
             monitor,
             context,
             addressing: None,
+            chat_admission: None,
             turn_context: Vec::new(),
             unattended,
             board,
@@ -3130,13 +3131,19 @@ impl Supervisor {
             if why == StopReason::TakenOver {
                 self.publish_takeover_stop(StopState::Requested);
             }
-            let interrupting = handle.clone();
-            let outcome = self
-                .drive(timeout(CLOSE_TIMEOUT, async move {
-                    interrupting.interrupt(request).await
-                }))
-                .await;
-            if outcome == Ok(InterruptOutcome::Acknowledged) {
+            // Trash requests Stop before its Workspace write. Whether the write
+            // succeeded or failed, let that interrupt finish instead of sending two.
+            let interrupted = matches!(why, StopReason::Trashed | StopReason::StorageFailed)
+                && matches!(
+                    self.stop,
+                    Some(StopState::Requested | StopState::Acknowledged)
+                );
+            if interrupted
+                || self
+                    .drive(timeout(CLOSE_TIMEOUT, handle.interrupt(request)))
+                    .await
+                    == Ok(InterruptOutcome::Acknowledged)
+            {
                 if why == StopReason::TakenOver && self.active.is_some() {
                     self.publish_takeover_stop(StopState::Acknowledged);
                 }
@@ -3270,6 +3277,7 @@ impl Supervisor {
     fn runtime_gone(&mut self, ending: TurnEnding, pause_queue: bool) {
         // Output still held is written before the loss marks what ran as lost contact.
         self.forget_tasks();
+        self.chat_admission = None;
         let active = self.active.take();
         if let Some(turn) = &active {
             self.observe_ending(&turn.turn_id, &ending, Instant::now());
@@ -3866,6 +3874,7 @@ impl Supervisor {
         let allows_images = handle.supports_steer_image_input() != Some(false);
         let stop_revision = self.stop_revision;
         let addressing = self.addressing.clone().filter(|_| unattended.is_none());
+        let lifecycle = self.lifecycle.clone();
         // Opening another session closes this one, which ends whatever it still runs.
         let background_work = !self.background_tasks.is_empty()
             || !self.sub_agents.is_empty()
@@ -3888,7 +3897,20 @@ impl Supervisor {
                     return Ok(PreparedDispatch::NeedsNewTurn);
                 }
                 let mut address = None;
+                let mut chat_admission = None;
                 if let Some(source) = addressing {
+                    // Register before asking the source. Stop can withdraw this question
+                    // while addressing reads the Workspace or while the writer waits.
+                    let lead = core.advice_lead_of(chat, message_id)?;
+                    chat_admission = crate::advice::ChatPromptAdmission::register(
+                        &lifecycle,
+                        chat,
+                        lead,
+                        starts_turn,
+                    );
+                    if chat_admission.is_none() {
+                        return Ok(PreparedDispatch::Held("you stopped this request".into()));
+                    }
                     address = match source(core, chat, message_id) {
                         Ok(Addressing::Ordinary) => None,
                         Ok(Addressing::Addressed(address)) => Some(address),
@@ -3985,10 +4007,11 @@ impl Supervisor {
                     guide,
                     agent,
                     address,
+                    chat_admission,
                 )))
             })
             .await;
-        let (message, attachments, guide, agent, address) = match recorded {
+        let (message, attachments, guide, agent, address, chat_admission) = match recorded {
             Ok(PreparedDispatch::Ready(recorded)) => recorded,
             Ok(PreparedDispatch::NeedsNewTurn) if self.stop_revision == stop_revision => {
                 return DispatchProgress::NeedsNewTurn;
@@ -4190,17 +4213,23 @@ impl Supervisor {
         let open_workspace = self.open_workspace.clone();
         let lifecycle = self.lifecycle.clone();
         let workspace_generation = self.workspace_generation;
+        if starts_turn {
+            self.chat_admission = chat_admission;
+        }
         let admission = self
             .unattended
             .as_ref()
-            .map(|agent| AutomationPromptAdmission {
-                fence: agent.prompt_fence.clone(),
-                open_workspace: open_workspace.clone(),
-                lifecycle: lifecycle.clone(),
-                workspace_generation,
-                chat_id: chat.clone(),
-                run_id: agent.settings.run_id.clone(),
-            });
+            .map(|agent| {
+                PromptAdmission::Automation(crate::AutomationPromptAdmission {
+                    fence: agent.prompt_fence.clone(),
+                    open_workspace: open_workspace.clone(),
+                    lifecycle: lifecycle.clone(),
+                    workspace_generation,
+                    chat_id: chat.clone(),
+                    run_id: agent.settings.run_id.clone(),
+                })
+            })
+            .or_else(|| self.chat_admission.clone().map(PromptAdmission::Chat));
         tokio::spawn(async move {
             let attempt_id = submission.submission.0.clone();
             let outcome = timeout(
@@ -5214,6 +5243,7 @@ impl Supervisor {
                     if stopped && self.shut_down_for != Some(StopReason::TakenOver) {
                         self.end_sub_agents_stopped(&mut Vec::new(), None);
                     }
+                    self.chat_admission = None;
                     self.active = None;
                     self.stop = None;
                     self.stop_deadline = None;

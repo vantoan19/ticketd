@@ -2,9 +2,11 @@
 //! adviser's own Chat, records what came of it, and stops what the lead no longer waits
 //! for. The rules live in the core; this only connects them to the host.
 
-use std::sync::Arc;
+use crate::host::HostLifecycle;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
-use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, AdviceState, Workspace};
+use ticketd_core::{ADVICE_TIMEOUT_MS, Addressing, Workspace};
 
 use crate::{AddressSource, ChatHost, HostError, SendMode, WorkspaceOpener};
 
@@ -26,6 +28,108 @@ pub fn with_advice(base: AddressSource) -> AddressSource {
             .extend_lead_addressing(chat, addressing)
             .map_err(|error| error.to_string())
     })
+}
+
+/// One mark closes a Chat and all of its outstanding questions. An old writer
+/// must still see the Stop after a later message has reopened the Chat.
+#[derive(Default)]
+struct ChatStop {
+    epoch: u64,
+    stopped: bool,
+    advisers: Vec<Weak<ChatPromptAdmission>>,
+}
+
+#[derive(Default)]
+pub(crate) struct AdviceStops {
+    pending: HashMap<String, u64>,
+    chats: HashMap<String, ChatStop>,
+}
+
+impl AdviceStops {
+    pub(crate) fn pending(&self, chat: &str) -> bool {
+        self.pending.contains_key(chat)
+    }
+
+    pub(crate) fn unsaved(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    fn stopped(&self, chat: &str) -> bool {
+        self.chats.get(chat).is_some_and(|state| state.stopped)
+    }
+
+    fn epoch(&self, chat: &str) -> u64 {
+        self.chats.get(chat).map_or(0, |state| state.epoch)
+    }
+
+    fn mark(&mut self, lead: &str) -> (u64, Vec<String>) {
+        let state = self.chats.entry(lead.to_owned()).or_default();
+        state.epoch += 1;
+        state.stopped = true;
+        self.pending.insert(lead.to_owned(), state.epoch);
+        let chats = state
+            .advisers
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(|adviser| adviser.chat.clone())
+            .collect();
+        (state.epoch, chats)
+    }
+}
+
+/// The supervisor owns this through the Turn. Only the input carrying the
+/// question belongs to the lead, even if the person later uses the same Chat.
+pub struct ChatPromptAdmission {
+    lifecycle: Arc<HostLifecycle>,
+    chat: String,
+    epoch: u64,
+    lead: Option<(String, u64)>,
+    starts_turn: bool,
+}
+
+impl ChatPromptAdmission {
+    pub(crate) fn register(
+        lifecycle: &Arc<HostLifecycle>,
+        chat: &str,
+        lead: Option<String>,
+        starts_turn: bool,
+    ) -> Option<Arc<Self>> {
+        let mut stops = lifecycle.advice_stops();
+        if lead.as_ref().is_some_and(|lead| stops.stopped(lead)) {
+            return None;
+        }
+        let input = Arc::new(Self {
+            lifecycle: lifecycle.clone(),
+            chat: chat.to_owned(),
+            epoch: stops.epoch(chat),
+            lead: lead.map(|lead| (lead.clone(), stops.epoch(&lead))),
+            starts_turn,
+        });
+        if let Some((lead, _)) = &input.lead {
+            let advisers = &mut stops.chats.entry(lead.clone()).or_default().advisers;
+            advisers.retain(|entry| entry.strong_count() > 0);
+            advisers.push(Arc::downgrade(&input));
+        }
+        Some(input)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), crate::Refusal> {
+        let mut stops = self.lifecycle.advice_stops();
+        if stops.epoch(&self.chat) != self.epoch
+            || self
+                .lead
+                .as_ref()
+                .is_some_and(|(lead, epoch)| stops.epoch(lead) != *epoch || stops.stopped(lead))
+        {
+            return Err(crate::Refusal::UnknownRequest);
+        }
+        if self.starts_turn
+            && let Some(state) = stops.chats.get_mut(&self.chat)
+        {
+            state.stopped = false;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone)]
@@ -64,10 +168,15 @@ impl AdviceCoordinator {
         self.save_stops().await?;
         let now = (self.clock)();
         for chat in self.core(move |core| core.settle_advice(now)).await? {
-            self.host.stop(&chat).await?;
+            self.host.stop_one(&chat).await?;
         }
+        let host = self.host.clone();
         for attempt in self
-            .core(move |core| core.dispatch_advice(now, ADVICE_TIMEOUT_MS))
+            .core(move |core| {
+                core.dispatch_advice(now, ADVICE_TIMEOUT_MS, |lead| {
+                    host.advice_stops().stopped(lead)
+                })
+            })
             .await?
         {
             self.host
@@ -91,58 +200,16 @@ impl AdviceCoordinator {
         Ok(())
     }
 
-    /// The person's Stop on a Chat. Its right to publish and its advice are withdrawn
-    /// before anything is asked to stop, but an unwritable Workspace never delays the
-    /// Stop: what could not be saved is remembered and saved later.
+    /// Stop the Chat and its advisers together, even if revocation must wait.
     pub async fn stop(&self, lead_chat_id: &str) -> Result<(), HostError> {
-        let advisers = match self.revoke(lead_chat_id).await {
-            Ok(advisers) => advisers,
-            Err(error) => {
-                let error_kind = match &error {
-                    HostError::Core(error) => error.kind().code(),
-                    _ => "chat_host",
-                };
-                tracing::warn!(error_kind, "could not save a Stop yet");
-                self.host.unsaved_stops().insert(lead_chat_id.to_owned());
-                // Reading often still works, and the advisers should not keep running.
-                let lead = lead_chat_id.to_owned();
-                self.core(move |core| core.advice_asked_in(&lead))
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|advice| {
-                        matches!(advice.state, AdviceState::Waiting | AdviceState::Asking)
-                    })
-                    .filter_map(|advice| advice.chat_id)
-                    .collect()
-            }
-        };
-        self.host.stop(lead_chat_id).await?;
-        for chat in advisers {
-            self.host.stop(&chat).await?;
-        }
-        Ok(())
-    }
-
-    /// Save that nothing of this Chat publishes, and return the adviser Chats to stop.
-    async fn revoke(&self, lead_chat_id: &str) -> Result<Vec<String>, HostError> {
-        let lead = lead_chat_id.to_owned();
-        self.core(move |core| {
-            core.stop_chat_agent_requests(&lead)?;
-            core.cancel_advice(&lead)
-        })
-        .await
+        self.host.stop(lead_chat_id).await
     }
 
     /// Save the Stops the Workspace could not take at the time.
     pub async fn save_stops(&self) -> Result<(), HostError> {
-        let stopped: Vec<String> = self.host.unsaved_stops().iter().cloned().collect();
-        for lead in stopped {
-            let advisers = self.revoke(&lead).await?;
-            self.host.unsaved_stops().remove(&lead);
-            for chat in advisers {
-                self.host.stop(&chat).await?;
-            }
+        let stopped = self.host.advice_stops().pending.clone();
+        for (lead, generation) in stopped {
+            self.host.save_stop(lead, generation).await?;
         }
         Ok(())
     }
@@ -154,7 +221,7 @@ impl AdviceCoordinator {
             .core(move |core| core.abandoned_advice_chats(&lead))
             .await?
         {
-            self.host.stop(&chat).await?;
+            self.host.stop_one(&chat).await?;
         }
         Ok(())
     }
@@ -176,5 +243,51 @@ impl AdviceCoordinator {
                 .await?;
         }
         self.tick().await
+    }
+}
+
+impl ChatHost {
+    /// Mark every question before routing any Stop. A busy or unresponsive Chat
+    /// cannot hold up its siblings. Persist only after all interrupts are underway.
+    pub async fn stop(&self, lead: &str) -> Result<(), HostError> {
+        self.serving()?;
+        if !self.has_addressing() {
+            return self.stop_one(lead).await;
+        }
+        let (generation, advisers) = self.advice_stops().mark(lead);
+        let mut pending = tokio::task::JoinSet::new();
+        for chat in advisers {
+            let host = self.clone();
+            pending.spawn(async move { host.stop_one(&chat).await });
+        }
+        let mut result = self.stop_one(lead).await;
+        while let Some(stopped) = pending.join_next().await {
+            result = result.and(stopped.unwrap_or(Err(HostError::Quitting)));
+        }
+        if let Err(error) = self.save_stop(lead.to_owned(), generation).await {
+            let error_kind = match error {
+                HostError::Core(error) => error.kind().code(),
+                _ => "chat_host",
+            };
+            tracing::warn!(error_kind, "could not save a Stop yet");
+        }
+        result
+    }
+
+    async fn save_stop(&self, lead: String, generation: u64) -> Result<(), HostError> {
+        self.route_io(move |host| {
+            let mut core = host.workspace()?;
+            if host.advice_stops().pending.get(&lead) != Some(&generation) {
+                return Ok(());
+            }
+            core.stop_chat_agent_requests(&lead)?;
+            core.cancel_advice(&lead)?;
+            let mut stops = host.advice_stops();
+            if stops.pending.get(&lead) == Some(&generation) {
+                stops.pending.remove(&lead);
+            }
+            Ok(())
+        })
+        .await
     }
 }

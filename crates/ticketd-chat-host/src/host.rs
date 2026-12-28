@@ -457,8 +457,6 @@ struct Inner {
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
     addressing: std::sync::OnceLock<AddressSource>,
-    /// Chats the person stopped whose revocation the Workspace has not saved yet.
-    unsaved_stops: Arc<Mutex<HashSet<String>>>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     monitor: Arc<HarnessMonitor>,
@@ -484,6 +482,7 @@ struct RetiredRuntime {
 /// Eligibility and process cleanup outlive any one supervisor.
 #[derive(Default)]
 pub(crate) struct HostLifecycle {
+    advice_stops: Mutex<crate::advice::AdviceStops>,
     quitting: AtomicBool,
     /// Set while the workspace is being replaced by a backup. Checked where `quitting`
     /// is, so every clone of the host refuses to start or reach a supervisor.
@@ -499,6 +498,12 @@ pub(crate) struct HostLifecycle {
 }
 
 impl HostLifecycle {
+    pub(crate) fn advice_stops(&self) -> MutexGuard<'_, crate::advice::AdviceStops> {
+        self.advice_stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn workspace_generation(&self) -> u64 {
         self.workspace_generation.load(Ordering::SeqCst)
     }
@@ -831,7 +836,6 @@ impl ChatHost {
                 persistence,
                 context,
                 addressing: std::sync::OnceLock::new(),
-                unsaved_stops: Arc::default(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
@@ -858,41 +862,36 @@ impl ChatHost {
     /// right after starting the host: a Chat already open keeps what it started with,
     /// and a second call changes nothing.
     pub fn set_addressing(&self, source: AddressSource) {
-        let stops = Arc::clone(&self.inner.unsaved_stops);
+        let lifecycle = Arc::clone(&self.inner.lifecycle);
         let _ = self
             .inner
             .addressing
             .set(Arc::new(move |core, chat, message| {
-                let stopped = stops.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                for lead in stopped {
-                    // A request's input, or anything for an adviser of the stopped Chat.
-                    let covered = if lead == chat {
-                        core.is_agent_request_input(chat, message)
-                    } else {
-                        core.advice_lead_chat(chat)
-                            .map(|of| of.is_some_and(|of| of == lead))
-                    }
-                    .map_err(|error| error.to_string())?;
-                    if covered {
-                        return Ok(Addressing::Held {
-                            reason: "you stopped this request".to_owned(),
-                        });
-                    }
+                let pending = lifecycle.advice_stops().pending(chat);
+                if pending
+                    && core
+                        .is_agent_request_input(chat, message)
+                        .map_err(|error| error.to_string())?
+                {
+                    return Ok(Addressing::Held {
+                        reason: "you stopped this request".to_owned(),
+                    });
                 }
                 source(core, chat, message)
             }));
     }
 
-    /// Whether a Stop still waits to be saved. Nothing publishes until it is.
-    pub fn stops_unsaved(&self) -> bool {
-        !self.unsaved_stops().is_empty()
+    pub(crate) fn has_addressing(&self) -> bool {
+        self.inner.addressing.get().is_some()
     }
 
-    pub(crate) fn unsaved_stops(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        self.inner
-            .unsaved_stops
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Whether a Stop still waits to be saved. Nothing publishes until it is.
+    pub fn stops_unsaved(&self) -> bool {
+        self.advice_stops().unsaved()
+    }
+
+    pub(crate) fn advice_stops(&self) -> MutexGuard<'_, crate::advice::AdviceStops> {
+        self.inner.lifecycle.advice_stops()
     }
 
     /// Live state of every Chat that has a supervisor. A Chat that is absent is idle
@@ -1534,6 +1533,7 @@ impl ChatHost {
     /// Moves the Chat to the trash and stops its work. Returns why cleanup could not be
     /// confirmed, if it could not.
     pub async fn trash(&self, chat_id: &str) -> Result<Option<String>, HostError> {
+        self.stop(chat_id).await?;
         self.ask(chat_id, Command::Trash).await
     }
 

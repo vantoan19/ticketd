@@ -1045,3 +1045,87 @@ async fn a_resume_that_never_left_is_dropped_once_the_person_carried_on() {
     settle().await;
     assert_eq!(submits(&f.lead).len(), before);
 }
+
+#[tokio::test(start_paused = true)]
+async fn stop_prevents_a_question_from_reaching_an_adviser_at_the_write_boundary() {
+    let f = Fixture::new();
+    f.ask_lead().await;
+    let (reached, release) = f.adviser.hold_next_submit_write();
+    f.request("a1").unwrap();
+    f.tick().await;
+    tokio::time::timeout(Duration::from_secs(10), reached)
+        .await
+        .unwrap()
+        .unwrap();
+
+    f.advice.stop(&f.chat).await.unwrap();
+    let _ = release.send(());
+    settle().await;
+    assert_eq!(submits(&f.adviser).len(), 0, "a question left after Stop");
+    assert_eq!(f.state("a1"), AdviceState::Cancelled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_and_trash_reach_both_harnesses_before_the_workspace_can_save() {
+    for trash in [false, true] {
+        let f = Fixture::new();
+        f.ask_lead().await;
+        f.request("a1").unwrap();
+        f.dispatch("turn-1").await;
+
+        f.locked.store(true, Ordering::SeqCst);
+        if trash {
+            assert!(
+                f.host.trash(&f.chat).await.is_err(),
+                "Trash cannot be saved yet"
+            );
+        } else {
+            f.advice.stop(&f.chat).await.unwrap();
+        }
+        settle().await;
+        assert_eq!(
+            (interrupts(&f.lead), interrupts(&f.adviser)),
+            (1, 1),
+            "trash: {trash}"
+        );
+
+        f.locked.store(false, Ordering::SeqCst);
+        f.advice.tend().await.unwrap();
+        assert_eq!(f.state("a1"), AdviceState::Cancelled);
+        assert_eq!(interrupts(&f.adviser), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_keeps_finished_advice_and_allows_new_advice_only_on_the_next_message() {
+    let f = Fixture::new();
+    f.ask_lead().await;
+    f.request("answered").unwrap();
+    f.dispatch("turn-1").await;
+    f.advise("turn-1", "Already saved.").await;
+
+    f.advice.stop(&f.chat).await.unwrap();
+    // The harness has not acknowledged the interrupt yet. A late command
+    // still sees an active Turn in the Workspace.
+    f.request("late").unwrap();
+    f.tick().await;
+    assert_eq!(submits(&f.adviser).len(), 1);
+    assert_eq!(f.state("late"), AdviceState::Cancelled);
+    assert_eq!(
+        f.core().advice("answered").unwrap().answer.as_deref(),
+        Some("Already saved.")
+    );
+
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.host
+        .send(&f.chat, None, "Check the next payment.", SendMode::Auto)
+        .await
+        .unwrap();
+    f.wait_for_lead_submissions(2).await;
+    begin(&f.lead, "turn-2").await;
+    f.request("new").unwrap();
+    f.dispatch("turn-2").await;
+    f.advise("turn-2", "New answer.").await;
+    assert_eq!(f.state("new"), AdviceState::Answered);
+    assert_eq!(submits(&f.adviser).len(), 2);
+}
