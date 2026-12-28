@@ -4101,7 +4101,7 @@ impl Workspace {
             )?;
             // The branch is still beside the board its source was started beside.
             connection.execute(
-                "INSERT INTO chat_boards (chat_id, board_id)
+                "INSERT OR IGNORE INTO chat_boards (chat_id, board_id)
                  SELECT ?1, board_id FROM chat_boards WHERE chat_id = ?2",
                 params![created.id, source_chat_id],
             )?;
