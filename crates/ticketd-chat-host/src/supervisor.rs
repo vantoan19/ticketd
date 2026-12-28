@@ -193,6 +193,8 @@ pub(crate) enum Command {
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
+    #[cfg(test)]
+    BeforeNextNoteWrite(Box<dyn FnOnce() + Send + Sync>),
     /// The Chat's links were changed; the session is given the new context.
     LinksChanged,
     /// Stop the runtime and report unconfirmed cleanup. An unresolved permission
@@ -454,6 +456,8 @@ enum DispatchProgress {
     },
     Skipped,
     WorkspaceBusy,
+    /// As `WorkspaceBusy`, after the attempt was recorded and then recorded as not sent.
+    Unsent,
     NeedsNewTurn,
 }
 
@@ -1467,6 +1471,8 @@ impl Supervisor {
             Command::StallNextClaimedWrite(stall) => {
                 self.journal.before_claimed_write = Some(stall)
             }
+            #[cfg(test)]
+            Command::BeforeNextNoteWrite(hook) => self.journal.before_note_write = Some(hook),
             Command::Shutdown(..) => {}
         }
     }
@@ -3742,10 +3748,17 @@ impl Supervisor {
                     self.queue_read_retry_at = Some(Instant::now());
                     return;
                 }
-                DispatchProgress::WorkspaceBusy => {
+                progress @ (DispatchProgress::WorkspaceBusy | DispatchProgress::Unsent) => {
+                    // Recording the attempt moved queued input behind the rest of the
+                    // queue: it is held here so that it still goes first.
+                    let held = matches!(progress, DispatchProgress::Unsent)
+                        && resend.is_none()
+                        && direct.is_none();
                     self.resend = resend;
                     if let Some((index, input)) = direct {
                         self.direct.insert(index.min(self.direct.len()), input);
+                    } else if held {
+                        self.direct.push_front((input, DirectSend::AfterTurn));
                     }
                     self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
                     return;
@@ -4052,13 +4065,17 @@ impl Supervisor {
                     attempt_id: attempt,
                     detail: Some(detail.clone()),
                 }]);
-                if let HostError::Core(error) = error {
-                    if is_refusal(&error) {
+                match error {
+                    HostError::Working => return DispatchProgress::Unsent,
+                    HostError::Core(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                        return DispatchProgress::Unsent;
+                    }
+                    HostError::Core(error) if is_refusal(&error) => {
                         self.notice(format!("A message was not sent: {detail}"));
                         let _ = self.stage_pause();
-                    } else {
-                        self.mark_storage_failed(&error);
                     }
+                    HostError::Core(error) => self.mark_storage_failed(&error),
+                    _ => {}
                 }
                 return DispatchProgress::Finished;
             }

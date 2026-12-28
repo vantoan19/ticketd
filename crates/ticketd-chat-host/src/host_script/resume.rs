@@ -5,9 +5,9 @@
 use std::time::Duration;
 
 use super::{HostScript, fixture};
-use crate::ChatProblem;
 use crate::attention::Rank;
-use ticketd_core::{ChatItem, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState};
+use crate::{ChatProblem, SendMode};
+use ticketd_core::{ChatDelivery, ChatItem, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState};
 
 fn only_sub_agent(h: &HostScript) -> ChatSubAgent {
     let mut records = h.sub_agents();
@@ -332,6 +332,161 @@ async fn after_a_restart_a_codex_chat_is_told_which_sub_agents_were_lost_without
         )
     );
     h.finish().await;
+}
+
+/// The restarted Codex Chat of the test above, holding its note for the next message.
+async fn restarted_after_losing_a_sub_agent() -> HostScript {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake"),
+            fixture!("codex", "sub_agent_outlives_turn"),
+        ])
+        .process([fixture!("codex", "sub_agent_restart_resume")])
+        .start();
+    h.send("Start one sub-agent on the slow check, do not wait for it, and end your turn")
+        .await;
+    h.play_to("the parent's turn ended while the sub-agent runs")
+        .await;
+    h.restart_ticketd().await;
+    h
+}
+
+/// Another writer takes the Workspace just as the note is about to be written.
+async fn lock_at_the_note(h: &HostScript) -> std::sync::mpsc::Receiver<rusqlite::Connection> {
+    let (locked, writer) = std::sync::mpsc::channel();
+    let path = h.workspace_path().to_owned();
+    h.host()
+        .before_next_note_write(
+            h.chat_id(),
+            Box::new(move || {
+                let writer = rusqlite::Connection::open(path).expect("the Workspace");
+                writer
+                    .execute_batch("BEGIN IMMEDIATE")
+                    .expect("the write lock");
+                locked.send(writer).expect("the test waits for the lock");
+            }),
+        )
+        .await;
+    writer
+}
+
+/// Real time passes until `done`: the busy wait is SQLite's, not the paused clock's.
+async fn until(mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "it never happened");
+        std::thread::sleep(Duration::from_millis(2));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// The other writer's connection, once it holds the lock. Waited for without blocking the
+/// thread the host runs on.
+async fn taken(writer: std::sync::mpsc::Receiver<rusqlite::Connection>) -> rusqlite::Connection {
+    let mut held = None;
+    until(|| {
+        held = writer.try_recv().ok();
+        held.is_some()
+    })
+    .await;
+    held.expect("the note was about to be written")
+}
+
+fn deliveries(h: &HostScript, text: &str) -> Vec<ChatDelivery> {
+    h.items()
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == text => Some(message),
+            _ => None,
+        })
+        .expect("the message is in the history")
+        .attempts
+        .iter()
+        .map(|attempt| attempt.delivery)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workspace_busy_for_a_moment_as_the_note_is_written_only_delays_the_message() {
+    let mut h = restarted_after_losing_a_sub_agent().await;
+    let writer = lock_at_the_note(&h).await;
+    let release = std::thread::spawn(move || {
+        let writer = writer
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the note was about to be written");
+        std::thread::sleep(Duration::from_millis(50));
+        drop(writer);
+    });
+
+    // The input goes out once the harness has resumed, while the fixture plays on.
+    h.send("What is left?").await;
+    h.play_all().await;
+    release.join().expect("the lock was taken and let go");
+
+    assert!(note_of(&h, "What is left?").is_some());
+    assert_eq!(
+        deliveries(&h, "What is left?"),
+        [ChatDelivery::Acknowledged],
+        "one attempt: the write waited"
+    );
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workspace_that_stays_busy_as_the_note_is_written_sends_the_message_once_when_it_is_free()
+{
+    let mut h = restarted_after_losing_a_sub_agent().await;
+    let writer = lock_at_the_note(&h).await;
+    h.host()
+        .send(h.chat_id(), None, "What is left?", SendMode::Auto)
+        .await
+        .expect("the host accepts the message");
+    let writer = taken(writer).await;
+
+    // The write gives up and its "not delivered" waits to be saved.
+    until(|| h.live_now().is_some_and(|live| live.saving)).await;
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let live = h.live_now().expect("the Chat runs");
+    assert_eq!(live.problem, None);
+    assert_eq!(live.sending.len(), 1, "the message is still on its way");
+
+    drop(writer);
+    h.settle().await;
+    h.play_all().await;
+
+    assert!(note_of(&h, "What is left?").is_some());
+    assert_eq!(
+        deliveries(&h, "What is left?"),
+        [ChatDelivery::NotDelivered, ChatDelivery::Acknowledged]
+    );
+    assert_eq!(h.live().await.problem, None);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_input_whose_note_met_a_busy_workspace_still_goes_before_the_input_behind_it() {
+    let h = restarted_after_losing_a_sub_agent().await;
+    for text in ["What is left?", "And after that?"] {
+        h.host()
+            .send(h.chat_id(), None, text, SendMode::Queue)
+            .await
+            .expect("the host queues the message");
+    }
+    let writer = lock_at_the_note(&h).await;
+    h.host()
+        .resume_queue(h.chat_id())
+        .await
+        .expect("the queue runs");
+    let writer = taken(writer).await;
+    until(|| h.live_now().is_some_and(|live| live.saving)).await;
+
+    drop(writer);
+    until(|| deliveries(&h, "What is left?").len() == 2).await;
+
+    assert!(note_of(&h, "What is left?").is_some());
+    assert_eq!(deliveries(&h, "And after that?"), []);
 }
 
 #[tokio::test(start_paused = true)]

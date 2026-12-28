@@ -302,7 +302,9 @@ impl Shared {
                 ChatItem::Message(message) if message.role == ChatRole::User => Some(message),
                 _ => None,
             })
-            .flat_map(|message| message.attempts.into_iter().map(|attempt| attempt.id))
+            .flat_map(|message| message.attempts)
+            .filter(|attempt| attempt.delivery != ticketd_core::ChatDelivery::NotDelivered)
+            .map(|attempt| attempt.id)
             .collect()
     }
 }
@@ -1098,6 +1100,11 @@ impl HostScript {
     }
 
     /// What the host holds in memory about the Chat now: activity, pending requests.
+    /// The published live state, without reading the Chat (which a test may have locked).
+    pub fn live_now(&self) -> Option<ChatLive> {
+        self.host.live().get(&self.chat.id).cloned()
+    }
+
     pub async fn live(&self) -> ChatLive {
         self.host
             .attach(&self.chat.id)

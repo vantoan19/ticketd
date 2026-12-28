@@ -129,6 +129,8 @@ pub(super) struct Journal {
     input_checkout: Option<JoinHandle<()>>,
     #[cfg(test)]
     pub(super) before_claimed_write: Option<Box<dyn FnOnce() + Send + Sync>>,
+    #[cfg(test)]
+    pub(super) before_note_write: Option<Box<dyn FnOnce() + Send + Sync>>,
     admission_unconfirmed: bool,
     /// A refused attempt left an intact FIFO that Retry storage can admit.
     retained_prefix: bool,
@@ -151,6 +153,8 @@ impl Journal {
             input_checkout: None,
             #[cfg(test)]
             before_claimed_write: None,
+            #[cfg(test)]
+            before_note_write: None,
             admission_unconfirmed: false,
             retained_prefix: false,
             pending_stop_pause: None,
@@ -567,15 +571,15 @@ impl Supervisor {
         }
     }
 
+    /// Waits as a person's input does, and leaves a failed write to the caller.
     pub(super) async fn run_input_storage<T: Send + 'static>(
         &mut self,
-        busy_timeout: Duration,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(
             INPUT_CHECKOUT_TIMEOUT,
             WorkspaceAccess::Write,
-            Some(busy_timeout),
+            Some(SEND_INPUT_BUSY_TIMEOUT),
             call,
         )
         .await?

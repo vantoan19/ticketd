@@ -2283,6 +2283,22 @@ pub fn problem_kind(key: &str) -> ProblemKind {
 }
 
 #[cfg(test)]
+impl ChatHost {
+    /// Runs `hook` on the write worker just before the Chat next writes a message note.
+    pub(crate) async fn before_next_note_write(
+        &self,
+        chat_id: &str,
+        hook: Box<dyn FnOnce() + Send + Sync>,
+    ) {
+        let route = self.sender(chat_id).expect("the Chat has a supervisor");
+        route
+            .send(Command::BeforeNextNoteWrite(hook))
+            .await
+            .expect("the supervisor runs");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Unattended;

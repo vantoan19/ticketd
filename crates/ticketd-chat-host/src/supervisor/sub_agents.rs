@@ -1177,8 +1177,10 @@ impl Supervisor {
             .as_ref()
             .is_some_and(|adapter| adapter.harness().sub_agents.resume);
         let message_id = message.id.clone();
+        #[cfg(test)]
+        let before_note_write = self.journal.before_note_write.take();
         let note = self
-            .run_input_storage(Duration::ZERO, move |core| {
+            .run_input_storage(move |core| {
                 let (Ok(lost), Ok(lost_tasks)) = (
                     core.chat_restart_notice(&chat),
                     core.chat_background_restart_notice(&chat),
@@ -1213,8 +1215,13 @@ impl Supervisor {
                 };
                 // Told with this message, whether or not it gets through: a resend carries the
                 // stored note again.
-                // On failure the caller records that the submission never went out before
-                // marking storage failed, which stops accepting observations.
+                // On failure the caller records that the submission never went out, then
+                // sends it again if the Workspace was busy, else marks storage failed, which
+                // stops accepting observations.
+                #[cfg(test)]
+                if let Some(before_note_write) = before_note_write {
+                    before_note_write();
+                }
                 let written = core.record_chat_message_note(&chat, &message_id, &note);
                 Ok(Some(written.map(|()| note)))
             })
