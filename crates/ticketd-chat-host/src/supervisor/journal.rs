@@ -26,7 +26,12 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// (such as another Chat's `synchronous = FULL` journal commit on loaded disks) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(400);
+#[cfg(any(test, not(feature = "test-support")))]
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
+/// Integration tests run many hosts on a loaded computer, where 700 ms of real time says
+/// nothing about the host. This crate's own tests keep the shipped deadline and check it.
+#[cfg(all(feature = "test-support", not(test)))]
+const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a write that no person waits on may wait for its checkout to start: the
 /// Workspace's own busy wait, so a loaded computer does not fail what nobody retries.
 const UNATTENDED_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(10);

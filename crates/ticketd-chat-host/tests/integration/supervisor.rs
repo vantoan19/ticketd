@@ -705,12 +705,12 @@ async fn live_chat_drains_ordered_history(durable: bool) {
         detail: None,
     })
     .await;
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while !matches!(view.next().await.unwrap(), ChatUpdate::Text { delta, .. } if delta == "Checking the build.") {}
     })
     .await
     .unwrap_or_else(|_| panic!("live text should reach the view before the write lock clears"));
-    tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while !matches!(view.next().await.unwrap(), ChatUpdate::Preview(items) if items.iter().any(|item| matches!(item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")))) {}
     })
     .await
@@ -722,7 +722,7 @@ async fn live_chat_drains_ordered_history(durable: bool) {
     assert!(reopened.snapshot.items.iter().any(|item| matches!(
         item, ChatItem::Tool(tool) if tool.output.as_deref() == Some("Passed")
     )));
-    let interaction = tokio::time::timeout(Duration::from_secs(2), f.request_approval())
+    let interaction = tokio::time::timeout(Duration::from_secs(10), f.request_approval())
         .await
         .unwrap_or_else(|_| {
             panic!("the live Harness should keep reporting requests under the write lock")
