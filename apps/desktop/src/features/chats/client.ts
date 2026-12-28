@@ -1,3 +1,4 @@
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -105,6 +106,7 @@ export const linkedRecordSchema = z.discriminatedUnion("kind", [
     reference: z.string(),
     title: z.string(),
     status: z.string(),
+    project_status: projectStatusRefSchema.optional(),
   }),
   z.object({
     kind: z.literal("document"),
@@ -137,6 +139,8 @@ export const recordChangeSchema = z.discriminatedUnion("kind", [
     title: z.string(),
     from: z.string(),
     to: z.string(),
+    from_project_status: projectStatusRefSchema.optional(),
+    to_project_status: projectStatusRefSchema.optional(),
     gone: goneSchema.nullish(),
   }),
   z.object({
@@ -571,6 +575,7 @@ export const subAgentLinkedTicketSchema = z.object({
   reference: z.string(),
   title: z.string(),
   status: z.string(),
+  project_status: projectStatusRefSchema.optional(),
   trashed: z.boolean(),
 });
 export type SubAgentLinkedTicket = z.infer<typeof subAgentLinkedTicketSchema>;

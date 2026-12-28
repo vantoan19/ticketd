@@ -12,19 +12,12 @@ import { builtInBoardColumns, columnById } from "./board-columns";
 type CountMove = ReturnType<ReturnType<typeof useTicketBoard>["beginMove"]>;
 
 // Every `status` below is a column ID: the status's name on the built-in columns.
-// `restore` is the Project status an Undo goes back to where the columns are kinds.
-type Attempt = {
-  ticket: Ticket;
-  status: string;
-  id: string;
-  restore?: string | undefined;
-};
-type Intent = {
-  ticket: BrowseTicket;
-  status: string;
-  restore?: string | undefined;
-};
-type Review = { ticket: Ticket; status: string };
+// `own` is the Project status to name where the columns are kinds: a menu's
+// choice, or what an Undo goes back to.
+type Own = BrowseTicket["project_status"];
+type Attempt = { ticket: Ticket; status: string; id: string; own?: Own };
+type Intent = { ticket: BrowseTicket; status: string; own?: Own };
+type Review = { ticket: Ticket; status: string; own?: Own };
 /** Where a card was before it moved at once, so a failure can put it back. */
 export type BoardMove = { status: string; index: number; height?: number };
 type Notice = { message: string; undo?: () => unknown };
@@ -88,7 +81,11 @@ export function useBoardStatus(workspace: {
     });
   }
   /** Shows the move at once; null when the card was not on the board. */
-  function moveAtOnce(ticket: BrowseTicket, status: string): BoardMove | null {
+  function moveAtOnce(
+    ticket: BrowseTicket,
+    status: string,
+    own?: Own,
+  ): BoardMove | null {
     const height = document
       .querySelector<HTMLElement>(
         `[data-ticket-reference="${ticket.reference}"]`,
@@ -97,6 +94,7 @@ export function useBoardStatus(workspace: {
     const from = {
       ...latest.current.board.placeTicket({
         ...source().move(ticket, column(status)),
+        ...(own && { project_status: own }),
         availability: null,
       }),
       ...(height && { height }),
@@ -164,11 +162,16 @@ export function useBoardStatus(workspace: {
     previous?: string,
     target?: string,
     countMove?: CountMove,
-    left?: string,
+    left?: Own,
+    own?: Own,
   ) {
     const current = await reconcile(reference, wrote, countMove);
     const now = columnOf(current);
-    const replaced = target !== undefined && now !== target;
+    const replaced =
+      target !== undefined &&
+      (now !== target ||
+        (own !== undefined && current.project_status?.id !== own.id));
+    const name = current.project_status?.name ?? column(now).name;
     for (;;) {
       const board = latest.current.board;
       const matches = await board.matches(current);
@@ -177,15 +180,15 @@ export function useBoardStatus(workspace: {
       const undoable =
         previous !== undefined &&
         !replaced &&
-        previous !== now &&
+        (previous !== now || left?.id !== current.project_status?.id) &&
         column(previous).kind !== "Duplicate" &&
         current.status !== "Duplicate";
       setNotice({
         scope: board.key,
         message: `${
           replaced
-            ? `${reference} is now ${column(now).name}. Your move to ${column(target).name} was already saved`
-            : `Moved ${reference} to ${column(now).name}`
+            ? `${reference} is now ${name}. Your move to ${own?.name ?? column(target).name} was already saved`
+            : `Moved ${reference} to ${name}`
         }${matches ? "" : ". It no longer matches the filters"}`,
         ...(undoable && { undo: () => choose(current, previous, left) }),
       });
@@ -205,7 +208,7 @@ export function useBoardStatus(workspace: {
       const { kind } = column(attempt.status);
       // A Project's own column names its status; a kind lets the core choose.
       const named = source().defaultColumn && attempt.status !== kind;
-      const to = named ? attempt.status : attempt.restore;
+      const to = named ? attempt.status : attempt.own?.id;
       const shown = attempt.ticket.project_status?.id;
       await client.changeTicket(
         reference,
@@ -223,7 +226,8 @@ export function useBoardStatus(workspace: {
         columnOf(attempt.ticket),
         attempt.status,
         countMove,
-        attempt.ticket.project_status?.id,
+        attempt.ticket.project_status,
+        attempt.own,
       );
       attempts.current.delete(reference);
       return true;
@@ -235,12 +239,15 @@ export function useBoardStatus(workspace: {
         const current = await reconcile(
           reference,
           {
-            landed: (read) => columnOf(read) === attempt.status,
+            landed: (read) =>
+              columnOf(read) === attempt.status &&
+              (!attempt.own || read.project_status?.id === attempt.own.id),
           },
           countMove,
         );
         putBack(current, move);
-        const { name } = column(columnOf(current));
+        const name =
+          current.project_status?.name ?? column(columnOf(current)).name;
         placement =
           columnOf(current) === columnOf(attempt.ticket)
             ? `It is still ${name}.`
@@ -250,7 +257,7 @@ export function useBoardStatus(workspace: {
       }
       const failure = describeFailure(
         reason,
-        `move ${reference} to ${column(attempt.status).name}`,
+        `move ${reference} to ${attempt.own?.name ?? column(attempt.status).name}`,
       );
       setFailures((old) => ({
         ...old,
@@ -267,30 +274,33 @@ export function useBoardStatus(workspace: {
       restoreFocus(reference);
     }
   }
-  async function choose(
-    ticket: BrowseTicket,
-    chosen: string,
-    restore?: string,
-  ) {
+  async function choose(ticket: BrowseTicket, chosen: string, own?: Own) {
     const reference = ticket.reference;
     const { columns, defaultColumn } = source();
-    // A menu names a kind: on a Project's own columns that is its default.
+    const has = (id: string) => columns.some((item) => item.id === id);
+    // A Project's own columns are its statuses. A bare kind there is its default.
     const status =
-      !defaultColumn || columns.some((item) => item.id === chosen)
-        ? chosen
-        : ticket.status === chosen
-          ? columnOf(ticket)
-          : defaultColumn(chosen as TicketStatus);
+      own && has(own.id)
+        ? own.id
+        : !defaultColumn || has(chosen)
+          ? chosen
+          : ticket.status === chosen
+            ? columnOf(ticket)
+            : defaultColumn(chosen as TicketStatus);
+    /** Already set means the same status, not only the same column. */
+    const already = (read: BrowseTicket) =>
+      columnOf(read) === status && (!own || read.project_status?.id === own.id);
     if (
       busy.current.has(reference) ||
       review?.ticket.reference === reference ||
-      status === columnOf(ticket)
+      already(ticket)
     )
       return;
-    intents.current.set(reference, { ticket, status, restore });
+    intents.current.set(reference, { ticket, status, own });
     const previous = attempts.current.get(reference);
     if (
       previous?.status === status &&
+      previous.own?.id === own?.id &&
       columnOf(previous.ticket) === columnOf(ticket)
     ) {
       await submit(previous, null);
@@ -308,12 +318,12 @@ export function useBoardStatus(workspace: {
     const reviewed =
       kind === "Duplicate" ||
       (ticket.status === "Duplicate" && Boolean(ticket.duplicate_of));
-    let from = reviewed ? null : moveAtOnce(ticket, status);
+    let from = reviewed ? null : moveAtOnce(ticket, status, own);
     try {
       // Authority may have changed since the card was read. The write also validates atomically.
       const current = await client.showTicket(reference);
       latest.current.patchTicket(current);
-      if (columnOf(current) === status) {
+      if (already(current)) {
         await saved(reference, false);
         from = null;
         return;
@@ -332,14 +342,14 @@ export function useBoardStatus(workspace: {
       ) {
         putBack(current, from);
         from = null;
-        setReview({ ticket: current, status });
+        setReview({ ticket: current, status, own });
         return;
       }
       lock(reference, false);
       const move = from;
       from = null;
       await submit(
-        { ticket: current, status, id: crypto.randomUUID(), restore },
+        { ticket: current, status, id: crypto.randomUUID(), own },
         move,
       );
     } catch (reason) {
@@ -374,9 +384,9 @@ export function useBoardStatus(workspace: {
     },
     confirmLeave(status: string) {
       if (!review) return;
-      const ticket = review.ticket;
+      const { ticket, own } = review;
       setReview(null);
-      void submit({ ticket, status, id: crypto.randomUUID() }, null);
+      void submit({ ticket, status, id: crypto.randomUUID(), own }, null);
     },
     beginDuplicate() {
       const move = review
@@ -414,8 +424,7 @@ export function useBoardStatus(workspace: {
       const attempt = attempts.current.get(reference);
       const intent = intents.current.get(reference);
       if (attempt) void submit(attempt, null);
-      else if (intent)
-        void choose(intent.ticket, intent.status, intent.restore);
+      else if (intent) void choose(intent.ticket, intent.status, intent.own);
     },
     /** Hides a card's failure once read (its × or a later success). */
     dismissFailure(reference: string) {

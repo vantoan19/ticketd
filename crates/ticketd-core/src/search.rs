@@ -532,10 +532,10 @@ impl Workspace {
             );
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
+                TicketOrder::Workflow => sql.push_str(&crate::statuses::workflow_order_sql(
+                    connection,
+                    filter.project.as_deref(),
+                )?),
             }
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
@@ -589,10 +589,10 @@ impl Workspace {
             );
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
+                TicketOrder::Workflow => sql.push_str(&crate::statuses::workflow_order_sql(
+                    connection,
+                    filter.project.as_deref(),
+                )?),
             }
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push((i64::from(limit) + i64::from(look_ahead)).into());
@@ -676,10 +676,10 @@ impl Workspace {
             }
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
+                TicketOrder::Workflow => sql.push_str(&crate::statuses::workflow_order_sql(
+                    tx,
+                    filter.project.as_deref(),
+                )?),
             }
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());

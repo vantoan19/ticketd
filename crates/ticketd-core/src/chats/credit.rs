@@ -756,12 +756,15 @@ pub(super) fn sub_agent_changes(
     until: Option<i64>,
 ) -> Result<Vec<ChatAgentChange>, Error> {
     let mut statement = connection.prepare(
-        "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp
+        "SELECT 0, h.number, NULL, w.call_id, t.reference, t.title, h.from_value, h.to_value, h.timestamp,
+             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
+             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
          FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
          JOIN chat_record_writes w ON w.history_number = h.number
-         WHERE w.chat_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
+         WHERE w.chat_id = ?1 AND h.kind = 'status'
+             AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
          UNION ALL
-         SELECT 1, a.number, a.id, w.call_id, t.reference, t.title, '', a.brief, a.reported_at
+         SELECT 1, a.number, a.id, w.call_id, t.reference, t.title, '', a.brief, a.reported_at, NULL, NULL
          FROM activities a JOIN tickets t ON t.id = a.ticket_id
          JOIN chat_record_writes w ON w.activity_id = a.id
          WHERE w.chat_id = ?1
@@ -782,6 +785,8 @@ pub(super) fn sub_agent_changes(
                 row.get::<_, String>(5)?,
                 row.get::<_, String>(6)?,
                 row.get::<_, String>(7)?,
+                row.get::<_, Option<crate::ProjectStatusRef>>(9)?,
+                row.get::<_, Option<crate::ProjectStatusRef>>(10)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -790,7 +795,7 @@ pub(super) fn sub_agent_changes(
         return Ok(Vec::new());
     };
     let mut changes = Vec::new();
-    for (write, reference, title, from_value, to_value) in rows {
+    for (write, reference, title, from_value, to_value, from_ref, to_ref) in rows {
         let Some((owner, position)) = placing.place(&write, &reference) else {
             continue;
         };
@@ -803,6 +808,8 @@ pub(super) fn sub_agent_changes(
                 title,
                 from: from_value,
                 to: to_value,
+                from_project_status: from_ref,
+                to_project_status: to_ref,
             },
             Feed::Activity => ChatAgentChange::Update {
                 reference,

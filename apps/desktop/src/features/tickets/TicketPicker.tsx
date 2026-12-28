@@ -69,7 +69,13 @@ export function TicketPicker({
           value: ticket.reference,
           label: ticket.title,
           reference: ticket.reference,
-          icon: <StatusIcon status={ticket.status} decorative />,
+          icon: (
+            <StatusIcon
+              status={ticket.status}
+              own={ticket.project_status}
+              decorative
+            />
+          ),
           ...(meta && { meta }),
         };
       })}

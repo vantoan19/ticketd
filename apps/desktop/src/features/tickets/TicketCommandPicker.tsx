@@ -92,7 +92,7 @@ export function TicketCommandPicker({
   }
   const selected =
     scope === "Status"
-      ? ticket.status
+      ? (ticket.project_status?.id ?? ticket.status)
       : scope === "Project"
         ? (ticket.project_id ?? "")
         : scope === "Plan"
@@ -233,7 +233,12 @@ export function TicketCommandPicker({
               options={actions.options.map((option) => ({
                 ...option,
                 ...(scope === "Status" && {
-                  icon: <StatusIcon status={option.value} decorative />,
+                  icon: (
+                    <StatusIcon
+                      status={option.status?.kind ?? option.value}
+                      decorative
+                    />
+                  ),
                 }),
                 ...(scope === "Project" && {
                   icon:

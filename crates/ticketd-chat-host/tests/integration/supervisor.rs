@@ -6294,6 +6294,8 @@ async fn storage_recovery_keeps_the_observed_turn_ending_and_its_receipt() {
                     title: ticket.title,
                     from: "Todo".into(),
                     to: "In progress".into(),
+                    from_project_status: None,
+                    to_project_status: None,
                 },
                 ChatAgentChange::Update {
                     reference: ticket.reference,
@@ -6356,6 +6358,8 @@ async fn a_chat_write_before_the_first_turn_event_is_kept_in_its_transcript() {
         title: ticket.title,
         from: "Todo".to_owned(),
         to: "In progress".to_owned(),
+        from_project_status: None,
+        to_project_status: None,
     }];
     assert_eq!(changes.as_deref(), Some(expected.as_slice()));
     assert_eq!(

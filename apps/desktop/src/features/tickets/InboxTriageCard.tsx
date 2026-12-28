@@ -53,6 +53,7 @@ import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
 import { RailRow } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
+import { statusWord } from "@/lib/statuses";
 import {
   completeTicketReview,
   openBlockersLabel,
@@ -374,7 +375,8 @@ function InboxTriage({
       let completionNumber = 0;
       let restoredNumber: number | undefined;
       void perform(
-        `Moved ${reference} to Done`,
+        (written) =>
+          `Moved ${reference} to ${written ? statusWord(written) : "Done"}`,
         async () => {
           const updated = await completeTicketReview(
             reference,
@@ -732,7 +734,9 @@ function InboxTriage({
                 role="status"
               >
                 <p className="font-medium">
-                  {sentBack ? "Sent back to In progress" : "Moved to Done"}
+                  {sentBack
+                    ? `Sent back to ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
+                    : `Moved to ${ticket ? statusWord(ticket) : "Done"}`}
                 </p>
                 {sentBack && (
                   <p className="whitespace-pre-wrap">{sentBack.brief}</p>
@@ -893,7 +897,13 @@ function InboxBlockersPopover({
           <BlockerList rows={blockers}>
             {(row) => (
               <RailRow
-                icon={<StatusIcon status={row.status} decorative />}
+                icon={
+                  <StatusIcon
+                    status={row.status}
+                    own={row.project_status}
+                    decorative
+                  />
+                }
                 disabled={!onOpenTicket}
                 onClick={() => {
                   setOpen(false);
@@ -903,7 +913,10 @@ function InboxBlockersPopover({
                 <span>
                   {row.reference} {row.title}
                 </span>
-                <span className="text-muted-foreground"> · {row.status}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {statusWord(row)}
+                </span>
               </RailRow>
             )}
           </BlockerList>

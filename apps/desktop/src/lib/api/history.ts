@@ -3,6 +3,7 @@ import { invoke } from "@/lib/api/bridge-failure";
 import { creditedSubAgentSchema } from "@/lib/api/credit";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 
 const baseHistoryEntrySchema = lazySchema(() =>
   z.object({
@@ -12,6 +13,9 @@ const baseHistoryEntrySchema = lazySchema(() =>
     timestamp: z.string(),
     editing_agent: z.string().nullable(),
     origin: recordOriginSchema.nullish(),
+    /** The Project's statuses on a `status` change; the values are kinds. */
+    from_project_status: projectStatusRefSchema.optional(),
+    to_project_status: projectStatusRefSchema.optional(),
     /** The Agents' names on an `assigned_agent` change; the values are IDs. */
     from_agent: z.string().optional(),
     to_agent: z.string().optional(),

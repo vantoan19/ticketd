@@ -483,6 +483,8 @@ fn capturing_a_short_turn_skips_unrelated_tickets_and_feed_rows() {
                 title: "Outcome".into(),
                 from: "Todo".into(),
                 to: "In progress".into(),
+                from_project_status: None,
+                to_project_status: None,
             },
             ChatAgentChange::Update {
                 reference: "T-KQ2001".into(),

@@ -15,6 +15,7 @@ import { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import { useTicketBoard } from "./useTicketBoard";
 import {
   builtInBoardColumns,
+  columnById,
   columnSpec,
   projectBoardColumns,
 } from "./board-columns";
@@ -121,6 +122,14 @@ async function readPages(filter: FindFilter, pages: number) {
   return [...new Map(tickets.map((ticket) => [ticket.id, ticket])).values()];
 }
 type Filters = TicketsPlace["filters"];
+/** The status filter holds a kind, or one Project status by its ID. */
+function statusCriteria(status: string) {
+  const kind = ticketStatuses.find((known) => known === status);
+  return {
+    status: kind ?? null,
+    ...(status && !kind && { project_statuses: [status] }),
+  };
+}
 /** What each filter holds when it says nothing. */
 const NO_FILTERS: Filters = {
   query: "",
@@ -242,7 +251,17 @@ export function useTicketWorkspace(
   const [pages, setPages] = useState(1);
   const resetPaging = useCallback(() => setPages(1), []);
   const [plan, setPlanFilter] = useState("");
-  const [status, setStatusFilter] = useState("");
+  const [statusKept, setStatusFilter] = useState("");
+  // A status that is gone filters nothing: no chip, every row.
+  const liveStatus = (chosen: string) =>
+    !projectsState.value ||
+    ticketStatuses.some((kind) => kind === chosen) ||
+    projects.some((project) =>
+      project.statuses?.some((own) => own.id === chosen),
+    )
+      ? chosen
+      : "";
+  const status = liveStatus(statusKept);
   const [tags, setTagsFilter] = useState("");
   const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
     [],
@@ -729,7 +748,7 @@ export function useTicketWorkspace(
       project: filter === "all" || filter === "unlinked" ? null : filter,
       unlinked: filter === "unlinked",
       plan: plan || null,
-      status: status || null,
+      ...statusCriteria(status),
       ...tagFilters,
       availability: availability || null,
       family: family || null,
@@ -875,6 +894,7 @@ export function useTicketWorkspace(
       query: "",
       plan: scopePlan || null,
       status: scopeKind === "progress" ? "In progress" : null,
+      ...(filterArgs.project_statuses && { project_statuses: [] }),
       tags: [],
       ...(filterArgs.tag_ids && { tag_ids: [] }),
       ...(filterArgs.tag_groups && { tag_groups: [] }),
@@ -1309,17 +1329,18 @@ export function useTicketWorkspace(
   /** A ticket's place in the whole result; null when it is not among the loaded rows. */
   function positionFor(reference: string | null): TicketListPosition | null {
     const index = tickets.findIndex((item) => item.reference === reference);
-    const status = tickets[index]?.status;
-    if (!status) return null;
-    const group = tickets.filter((item) => item.status === status);
-    const knownStatus = ticketStatuses.find((known) => known === status);
-    const groupCount =
-      counts && knownStatus ? counts[statusCountKey[knownStatus]] : 0;
+    const ticket = tickets[index];
+    if (!ticket) return null;
+    const column = columnById(columnSource, columnSource.columnOf(ticket));
+    const group = tickets.filter(
+      (item) => columnSource.columnOf(item) === column.id,
+    );
+    const groupCount = counts ? columnSource.total(counts, column) : 0;
     return {
       index: index + 1,
       total,
       statusGroup: {
-        status,
+        status: column.name,
         index: group.findIndex((item) => item.reference === reference) + 1,
         // Counts include later pages. A just-saved status can move the row
         // before those counts refresh, so the loaded group is the minimum.
@@ -1349,9 +1370,14 @@ export function useTicketWorkspace(
   // A decision needs the queue before the write can remove its row from the
   // results. Read beyond the loaded page only when the review count requires it.
   async function readReviewQueue(fresh = false) {
-    if (trash || (filterArgs.status && filterArgs.status !== "In review"))
-      return [];
-    const reviewFilter = { ...filterArgs, status: "In review" };
+    const [chosen] = filterArgs.project_statuses ?? [];
+    const kind = chosen
+      ? columnById(columnSource, chosen).kind
+      : filterArgs.status;
+    if (trash || (kind && kind !== "In review")) return [];
+    const reviewFilter = chosen
+      ? filterArgs
+      : { ...filterArgs, status: "In review" };
     if (fresh) {
       const { total } = await client.countTickets(reviewFilter);
       return readPages(reviewFilter, Math.ceil(total / PAGE_SIZE));
@@ -1522,11 +1548,12 @@ export function useTicketWorkspace(
    */
   async function setAsideHiding(
     reference: string,
-    kept: Filters,
+    remembered: Filters,
     keptPages: number,
     visit: number,
     token: number,
   ) {
+    const kept = { ...remembered, status: liveStatus(remembered.status) };
     const base: FindFilter = {
       query: "",
       project: null,
@@ -1544,7 +1571,7 @@ export function useTicketWorkspace(
     const narrowing: [keyof Filters, Partial<FindFilter>][] = [
       ["query", { query: kept.query, order: "Newest" }],
       ["plan", { plan: kept.plan || null }],
-      ["status", { status: kept.status || null }],
+      ["status", statusCriteria(kept.status)],
       ["availability", { availability: kept.availability || null }],
       ["tags", tagCriteria(kept.tags, [], definitions)],
       ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
@@ -1616,6 +1643,7 @@ export function useTicketWorkspace(
     memory?.onOpen?.(reference, scopeKey);
   }
   return {
+    columnSource,
     layout,
     board,
     statusAction,

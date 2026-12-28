@@ -43,7 +43,12 @@ import {
 } from "@/lib/api/client";
 import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
-import { ticketStatuses } from "@/lib/statuses";
+import {
+  builtInBoardColumns,
+  columnById,
+  type BoardColumnSource,
+  type BoardColumnSpec,
+} from "./board-columns";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { TicketPicker } from "./TicketPicker";
 import {
@@ -96,6 +101,8 @@ type Props = {
   scopeTotal: number | null;
   /** Per-status totals of the current result, for the Status submenu. */
   counts?: StatusCounts | null;
+  /** The statuses on offer: the kinds, or the chosen Project's own. */
+  columns?: BoardColumnSource;
   /**
    * The menu's open state and its open submenu, shared by the header's
    * trigger and the chip row (a chip reopens its own submenu).
@@ -140,7 +147,7 @@ function dimensions(p: Props) {
   if (shown.Status && p.status)
     chips.push({
       dimension: "Status",
-      value: p.status,
+      value: columnById(p.columns ?? builtInBoardColumns, p.status).name,
       clear: () => update(p.setStatus, ""),
     });
   if (shown.Availability && p.availability)
@@ -304,12 +311,14 @@ function FiltersMenu(
   const activePlans = p.plans.filter((item) => !item.archived);
   const archivedPlans = p.plans.filter((item) => item.archived);
   // Per-status totals mean something only while no status narrows them.
-  const statusCount = (status: string) => {
-    if (p.status || !p.counts) return undefined;
-    const key = status.toLowerCase().replace(" ", "_") as keyof StatusCounts;
-    const value = p.counts[key];
-    return typeof value === "number" ? value : undefined;
-  };
+  const source = p.columns ?? builtInBoardColumns;
+  const statusCount = (column: BoardColumnSpec) =>
+    p.status || !p.counts ? undefined : source.total(p.counts, column);
+  const chosen = p.status ? columnById(source, p.status) : undefined;
+  // A kind the Project has no status of is offered while it has tickets.
+  const statusOptions = source.columns.filter(
+    (column) => !column.hideWhenEmpty || statusCount(column) !== 0,
+  );
   const sub = (dimension: Dimension) => ({
     open: menu.sub === dimension,
     onOpenChange: (open: boolean) => {
@@ -356,9 +365,9 @@ function FiltersMenu(
         {shown.Status && (
           <DropdownMenuSub {...sub("Status")}>
             <DropdownMenuSubTrigger>
-              <StatusIcon status={p.status || "Todo"} decorative />
+              <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
               Status
-              {valueMeta(p.status)}
+              {valueMeta(chosen?.name)}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent
               aria-label="Status"
@@ -368,11 +377,11 @@ function FiltersMenu(
                 value={p.status}
                 onValueChange={(value) => update(p.setStatus, value)}
               >
-                {ticketStatuses.map((status) => (
-                  <DropdownMenuRadioItem key={status} value={status}>
-                    <StatusIcon status={status} decorative />
-                    {status}
-                    <MenuCount value={statusCount(status)} />
+                {statusOptions.map((column) => (
+                  <DropdownMenuRadioItem key={column.id} value={column.id}>
+                    <StatusIcon status={column.kind} decorative />
+                    {column.name}
+                    <MenuCount value={statusCount(column)} />
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>

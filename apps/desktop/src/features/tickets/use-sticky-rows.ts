@@ -97,6 +97,7 @@ export function useStickyRows(
         ((!listed && allowMissing && previousScope === scopeKey) ||
           (after &&
             (before.status !== after.status ||
+              before.project_status?.id !== after.project_status?.id ||
               before.plan_id !== after.plan_id ||
               before.project_id !== after.project_id)))
       )
@@ -232,8 +233,11 @@ export function useStickyRows(
   return {
     tickets: displayed,
     watching,
+    /** The kind a row is placed under: a held one keeps it. */
     status: (ticket: BrowseTicket) =>
       held.get(ticket.id)?.status ?? ticket.status,
+    /** The row as it is placed: a held one keeps its group. */
+    placed: (ticket: BrowseTicket) => held.get(ticket.id)?.ticket ?? ticket,
     arrivals,
     onArrivalEnd: (id: string) =>
       setArrivals(

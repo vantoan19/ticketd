@@ -26,7 +26,11 @@ function Row({
             </>
           ) : (
             <>
-              <StatusIcon status={suggestion.ticket.status} decorative />
+              <StatusIcon
+                status={suggestion.ticket.status}
+                own={suggestion.ticket.project_status}
+                decorative
+              />
               <span className="chat-suggestion-words">
                 {suggestion.kind === "continue" ? "Continue" : "Review"}{" "}
                 <Reference>{suggestion.ticket.reference}</Reference>{" "}

@@ -176,25 +176,47 @@ pub struct Asking {
 pub fn net_changes(changes: &[ChatAgentChange]) -> Vec<ChatAgentChange> {
     let mut net: Vec<ChatAgentChange> = Vec::new();
     for change in changes {
-        if let ChatAgentChange::Status { reference, to, .. } = change
-            && let Some(ChatAgentChange::Status { to: earlier, .. }) =
-                net.iter_mut().find(|kept| {
-                    matches!(kept, ChatAgentChange::Status { reference: kept, .. } if kept == reference)
-                })
+        if let ChatAgentChange::Status {
+            reference,
+            to,
+            to_project_status,
+            ..
+        } = change
+            && let Some(ChatAgentChange::Status {
+                to: earlier,
+                to_project_status: earlier_status,
+                ..
+            }) = net.iter_mut().find(|kept| {
+                matches!(kept, ChatAgentChange::Status { reference: kept, .. } if kept == reference)
+            })
         {
             earlier.clone_from(to);
+            earlier_status.clone_from(to_project_status);
         } else {
             net.push(change.clone());
         }
     }
-    net.retain(|change| !matches!(change, ChatAgentChange::Status { from, to, .. } if from == to));
+    net.retain(|change| {
+        !matches!(change, ChatAgentChange::Status { from, to, from_project_status, to_project_status, .. }
+            if from == to
+                && from_project_status.as_ref().map(|status| &status.id)
+                    == to_project_status.as_ref().map(|status| &status.id))
+    });
     net
 }
 
 /// What the agent did to a record, verb first.
 pub fn change_line(change: &ChatAgentChange) -> String {
     match change {
-        ChatAgentChange::Status { reference, to, .. } => format!("Moved {reference} to {to}"),
+        ChatAgentChange::Status {
+            reference,
+            to,
+            to_project_status,
+            ..
+        } => {
+            let word = to_project_status.as_ref().map_or(to, |status| &status.name);
+            format!("Moved {reference} to {word}")
+        }
         ChatAgentChange::Update { reference, .. } => format!("Posted an update on {reference}"),
     }
 }

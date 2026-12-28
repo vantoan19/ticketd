@@ -2914,6 +2914,8 @@ fn the_ticket_changes_a_chats_agent_made_during_a_turn_are_listed() {
                 title: "Reset email".into(),
                 from: "Todo".into(),
                 to: "In progress".into(),
+                from_project_status: None,
+                to_project_status: None,
             },
             ticketd_core::ChatAgentChange::Update {
                 reference,
@@ -2921,6 +2923,74 @@ fn the_ticket_changes_a_chats_agent_made_during_a_turn_are_listed() {
             },
         ]
     );
+}
+
+/// A move between two of a Project's statuses of one kind is a change, listed by name.
+#[test]
+fn a_move_inside_one_kind_is_listed_with_the_projects_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let project = workspace
+        .create_project("Press", dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    for name in ["Drafting", "Scheduled"] {
+        workspace
+            .add_project_status(
+                &project,
+                name,
+                ticketd_core::Status::InProgress,
+                ticketd_core::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+    }
+    let reference = workspace.create_ticket("Launch post").unwrap().reference;
+    let agent = |patch: ticketd_core::TicketPatch| ticketd_core::TicketPatch {
+        editing_agent: Some("claude-code".into()),
+        ..patch
+    };
+    workspace
+        .change_ticket(
+            &reference,
+            agent(ticketd_core::TicketPatch {
+                project_id: Some(Some(project.clone())),
+                status: Some(ticketd_core::Status::InProgress),
+                project_status: Some("Drafting".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    start_turn(&mut workspace, &chat, "go", "turn-1");
+    workspace
+        .change_ticket(
+            &reference,
+            agent(ticketd_core::TicketPatch {
+                project_status: Some("Scheduled".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+
+    let changes = workspace
+        .chat_turn_agent_changes(&chat.id, "turn-1")
+        .unwrap();
+    let [
+        ticketd_core::ChatAgentChange::Status {
+            from,
+            to,
+            from_project_status,
+            to_project_status,
+            ..
+        },
+    ] = changes.as_slice()
+    else {
+        panic!("one status change, not {changes:?}");
+    };
+    assert_eq!((from.as_str(), to.as_str()), ("In progress", "In progress"));
+    assert_eq!(from_project_status.as_ref().unwrap().name, "Drafting");
+    assert_eq!(to_project_status.as_ref().unwrap().name, "Scheduled");
 }
 
 /// N2: two Chats of one harness working at the same time are each credited only with
@@ -3046,6 +3116,8 @@ fn adjacent_turns_credit_only_their_own_tagged_writes_at_the_same_millisecond() 
                 title: ticket.title,
                 from: "Todo".into(),
                 to: "In progress".into(),
+                from_project_status: None,
+                to_project_status: None,
             }],
         ),
         (
