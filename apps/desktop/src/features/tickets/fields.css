@@ -120,8 +120,6 @@
 }
 .card-field > svg {
   flex: none;
-  width: 13px;
-  height: 13px;
   margin-inline: 0.5px;
 }
 .card-field > :first-child:not(svg) {
