@@ -1,0 +1,198 @@
+/* Fields on the ticket: the same rows as Status, Project and Plan. */
+.ticket-rail-property-list:not([hidden]):has(> [data-field]) {
+  grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
+}
+.ticket-rail-property-list:has(> [data-field]) > .ticket-rail-property {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.ticket-rail-property-list:has(> [data-field]) .ticket-rail-label {
+  max-width: 104px;
+  padding-inline-end: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ticket-rail-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-rail-property > .field-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.field-link > .rail-row {
+  flex: 1;
+  min-width: 0;
+}
+/* A color dot takes the icon's 14 px, so every value starts on one line. */
+.ticket-rail-property[data-field] .rail-row > .ticket-tag-marker {
+  margin-inline: -1px;
+}
+.field-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px var(--control-boundary);
+}
+.field-check[data-on] {
+  background: var(--primary);
+  box-shadow: none;
+}
+.rail-row .field-check[data-on] svg {
+  width: 12px;
+  height: 12px;
+  color: var(--primary-foreground);
+}
+.field-edit {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.field-edit .ui-input {
+  height: 28px;
+  padding: 4px 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.field-name {
+  margin-inline-end: 6px;
+  color: var(--muted-foreground);
+}
+.field-more {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-inline-start: -8px;
+  padding-inline: 6px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.field-more:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.field-kept {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  min-height: 28px;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.field-kept > :last-child {
+  padding-inline: 30px 8px;
+}
+
+/* Cards */
+.board-card-fields {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 20px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.card-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.card-field:first-child {
+  flex: none;
+  max-width: 70%;
+}
+.card-field > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-inline: 0.5px;
+}
+.card-field > :first-child:not(svg) {
+  min-width: 0;
+}
+.card-field-name::after {
+  content: " ";
+  white-space: pre;
+}
+/* A card with fields but no Plan or tags lets the footer's line go. */
+.board-card-container:has(.board-card-fields):not(:has(.board-card-tags))
+  .board-card-footer:not(:has(> *)) {
+  min-height: 12px;
+}
+
+/* A month, on the app's 28 px control. */
+.ui-popover.field-date {
+  width: 244px;
+}
+.month {
+  display: grid;
+  gap: 8px;
+  padding: 12px 12px 8px;
+}
+.month .ui-input {
+  height: 32px;
+  padding: 4px 10px;
+  font-size: var(--text-ui);
+}
+.month-head {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.month-head > span {
+  flex: 1;
+  padding-inline-start: 8px;
+}
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  justify-items: center;
+}
+.month-name {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.month-grid button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.month-grid button:hover {
+  background: var(--hover);
+}
+.month-grid button[data-out] {
+  color: var(--disabled-foreground);
+}
+.month-grid button[data-today] {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.month-grid button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
