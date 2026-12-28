@@ -806,12 +806,12 @@ export function StatusFlow({
               onChange={(edit) => patch(step, edit)}
               onDelete={() => askDelete(step)}
               starts={
-                step.key !== draft?.key && (
+                nameOf(step) && (
                   <PanelStarts
-                    name={step.name}
+                    name={nameOf(step)}
                     automations={startsOf(step)}
                     agents={agents}
-                    onAdd={(does) => void add(placeOf(step), does)}
+                    onAdd={(does) => start(step, does)}
                     onSwitch={(automation, on) => void setOn(automation, on)}
                   />
                 )
