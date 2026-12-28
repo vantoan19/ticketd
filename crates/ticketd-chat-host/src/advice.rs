@@ -270,23 +270,11 @@ impl AdviceCoordinator {
         request_id: &str,
     ) -> Result<ticketd_core::AgentRequest, HostError> {
         let id = request_id.to_owned();
-        let (request, withdrawn) = self
-            .core(move |core| {
-                let request = core.stop_agent_request(&id)?;
-                let withdrawn = request
-                    .message_id
-                    .as_ref()
-                    .filter(|_| request.state == ticketd_core::AgentRequestState::Stopped)
-                    .map(|message| core.withdraw_chat_input(&request.chat_id, message).is_ok());
-                Ok((request, withdrawn))
-            })
-            .await?;
-        if let Some(withdrawn) = withdrawn {
-            if withdrawn {
-                self.host.notify_changed(&request.chat_id).await?;
-            } else {
-                self.host.stop_one(&request.chat_id).await?;
-            }
+        let request = self.core(move |core| core.stop_agent_request(&id)).await?;
+        if request.state == ticketd_core::AgentRequestState::Stopped
+            && let Some(message) = &request.message_id
+        {
+            self.host.stop_input(&request.chat_id, message).await?;
             self.stop_abandoned(&request.chat_id).await?;
         }
         Ok(request)

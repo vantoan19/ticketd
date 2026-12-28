@@ -1537,6 +1537,18 @@ impl ChatHost {
         self.ask(chat_id, Command::Trash).await
     }
 
+    pub(crate) async fn stop_input(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::StopInput {
+            message_id: message_id.to_owned(),
+            reply,
+        })
+        .await
+    }
+
     /// Publishes Chat changes written directly through the core (title, links, folder,
     /// archive, restore) to attached views.
     pub async fn notify_changed(&self, chat_id: &str) -> Result<(), HostError> {

@@ -810,10 +810,20 @@ async fn stopping_one_discussion_request_preserves_a_queued_sibling() {
     let queued = f.queue_invitation("r2").await;
     assert_eq!(active.chat_id, queued.chat_id);
     f.advice.stop_agent_request("r1").await.unwrap();
+    settle().await;
+    assert_eq!(interrupts(&f.lead), 1);
     end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
     f.host.resume_queue(&f.chat).await.unwrap();
     f.wait_for_lead_submissions(2).await;
     begin(&f.lead, "turn-2").await;
+    let stopped = interrupts(&f.lead);
+    f.advice.stop_agent_request("r1").await.unwrap();
+    settle().await;
+    assert_eq!(
+        interrupts(&f.lead),
+        stopped,
+        "a repeated Stop interrupted the sibling"
+    );
     f.lead_answers("turn-2", "Second answer.").await;
     f.core().publish_agent_answers().unwrap();
     assert_eq!(f.replies(), ["Second answer."]);

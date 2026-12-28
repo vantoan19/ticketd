@@ -124,6 +124,10 @@ pub(crate) enum Command {
     },
     Stop(Reply<()>),
     StopOrdinary(Reply<bool>),
+    StopInput {
+        message_id: String,
+        reply: Reply<()>,
+    },
     /// The person's Stop for one sub-agent.
     StopSubAgent {
         native_id: String,
@@ -1326,6 +1330,9 @@ impl Supervisor {
                 };
                 let _ = reply.send(stopped);
             }
+            Command::StopInput { message_id, reply } => {
+                let _ = reply.send(self.stop_input(message_id).await);
+            }
             Command::StopSubAgent { native_id, reply } => {
                 let _ = reply.send(self.stop_sub_agent(&native_id).await);
             }
@@ -2507,6 +2514,42 @@ impl Supervisor {
         self.clear_direct();
         self.stop = None;
         self.stop_deadline = None;
+    }
+
+    // The supervisor serializes withdrawal with dispatch. A repeated discussion
+    // Stop can arrive after a sibling has started its own Turn in this Chat.
+    async fn stop_input(&mut self, message_id: String) -> Result<(), HostError> {
+        let chat = self.chat_id.clone();
+        let id = message_id.clone();
+        let attempt = self
+            .write_workspace_command(move |core| {
+                let Some(ChatItem::Message(mut message)) = core.chat_history_item(&chat, &id)?
+                else {
+                    return Ok(None);
+                };
+                if message.queued {
+                    core.withdraw_chat_input(&chat, &id)?;
+                    return Ok(None);
+                }
+                Ok(message.attempts.pop())
+            })
+            .await?;
+        self.direct.retain(|(input, _)| input.id != message_id);
+        self.views.invalidate_live();
+        if let Some(attempt) = attempt
+            && (self
+                .active
+                .as_ref()
+                .is_some_and(|turn| attempt.turn_id.as_ref() == Some(&turn.turn_id))
+                || self
+                    .dispatching
+                    .as_ref()
+                    .is_some_and(|sending| sending.attempt == attempt.id)
+                || self.unconfirmed_start.as_ref() == Some(&attempt.id))
+        {
+            self.stop_requested(false).await?;
+        }
+        Ok(())
     }
 
     fn interrupt(&mut self) {
