@@ -241,7 +241,13 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
     assert_eq!(listed["statuses"][0]["default"], true);
     assert_eq!(json(&["project", "statuses", p]), listed);
     json(&[
-        "project", "status", "add", p, "Waiting", "--kind", "in-progress",
+        "project",
+        "status",
+        "add",
+        p,
+        "Waiting",
+        "--kind",
+        "in-progress",
     ]);
     let moved = json(&[
         "project",

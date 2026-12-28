@@ -1353,18 +1353,16 @@ fn merge_records(
     remote: &SyncRecord,
     assume_neutral: bool,
 ) -> Result<(SyncRecord, Vec<Conflict>), Error> {
-    let defaults = if local.kind == SyncKind::TicketTagAppearance
-        && base.is_none()
-        && assume_neutral
-    {
-        // Before the first appearance file, the tag's color is already Neutral.
-        BTreeMap::from([(
-            "color".into(),
-            SyncValue::Text(TicketTagColor::Neutral.as_str().into()),
-        )])
-    } else {
-        BTreeMap::new()
-    };
+    let defaults =
+        if local.kind == SyncKind::TicketTagAppearance && base.is_none() && assume_neutral {
+            // Before the first appearance file, the tag's color is already Neutral.
+            BTreeMap::from([(
+                "color".into(),
+                SyncValue::Text(TicketTagColor::Neutral.as_str().into()),
+            )])
+        } else {
+            BTreeMap::new()
+        };
     if local.kind == SyncKind::AgentMemory {
         // Held for review inside the record, so that every desktop withholds it.
         return Ok((crate::agent_memory::merge(base, local, remote), Vec::new()));
@@ -2448,9 +2446,10 @@ impl Workspace {
                     // what each desktop did to them is a change to how they started.
                     // After a restore or a reconnect the difference may be between an
                     // old value and a newer one, so it goes to review.
-                    let first = (kind == SyncKind::ProjectStatus && base.is_none() && synced_before)
-                        .then(|| crate::statuses::first_record(&local))
-                        .flatten();
+                    let first =
+                        (kind == SyncKind::ProjectStatus && base.is_none() && synced_before)
+                            .then(|| crate::statuses::first_record(&local))
+                            .flatten();
                     // Likewise a tag's color before its first appearance file was
                     // Neutral. A desktop that has not synced may hold an older color.
                     let neutral = SyncValue::Text(TicketTagColor::Neutral.as_str().into());

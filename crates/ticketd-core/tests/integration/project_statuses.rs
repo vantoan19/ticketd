@@ -1013,7 +1013,9 @@ fn the_last_canceled_status_goes_without_a_target_and_its_tickets_show_canceled(
         .project_statuses(&world.project)
         .unwrap()
         .statuses;
-    let canceled = statuses.iter().find(|status| status.kind == Status::Canceled);
+    let canceled = statuses
+        .iter()
+        .find(|status| status.kind == Status::Canceled);
     assert_eq!(canceled.unwrap().tickets, 1);
 
     world

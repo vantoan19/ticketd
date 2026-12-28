@@ -529,7 +529,10 @@ fn deleting_a_status_that_only_a_step_names_switches_the_automation_off_until_un
     let automations = [check, change(set(), None), failure].map(|first| {
         let automation = world
             .workspace
-            .create_automation(definition(Trigger::TagAdded { tag: "go".into() }, vec![first]))
+            .create_automation(definition(
+                Trigger::TagAdded { tag: "go".into() },
+                vec![first],
+            ))
             .unwrap();
         world
             .workspace

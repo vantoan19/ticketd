@@ -460,9 +460,7 @@ impl Workspace {
             step_id: step_id.to_owned(),
             chat_id: chat.id,
             agent,
-            started_by: started_by(run, &|id| {
-                crate::statuses::name_of(&self.connection, id)
-            }),
+            started_by: started_by(run, &|id| crate::statuses::name_of(&self.connection, id)),
         }))))
     }
 }

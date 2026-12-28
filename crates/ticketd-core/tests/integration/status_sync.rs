@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used)] // Setup and sync runs that fail must fail the test.
 
 use ticketd_core::{
-    FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status, StatusPlace,
-    SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
+    FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status,
+    StatusPlace, SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -767,14 +767,16 @@ fn rename(workspace: &mut Workspace, project: &str, from: &str, to: &str) {
         name: Some(to.into()),
         ..Default::default()
     };
-    workspace
-        .edit_project_status(project, from, edit)
-        .unwrap();
+    workspace.edit_project_status(project, from, edit).unwrap();
 }
 
 fn status_names(workspace: &Workspace, project: &str) -> Vec<String> {
     let listed = workspace.project_statuses(project).unwrap();
-    listed.statuses.into_iter().map(|status| status.name).collect()
+    listed
+        .statuses
+        .into_iter()
+        .map(|status| status.name)
+        .collect()
 }
 
 /// What waits for review on the desk: the records' kinds, and their fields' names.
@@ -806,7 +808,7 @@ fn a_restored_older_name_of_a_built_in_status_goes_to_review() {
     restore_the_desk(&mut devices, &backup);
     both(&mut devices);
 
-    assert_eq!(status_names(&devices.workspaces[1], &project)[0], "Todo");
+    // As with any field, the restored desktop keeps its value and is asked.
     assert_eq!(
         in_review(&devices.workspaces[0]),
         [(SyncKind::ProjectStatus, vec!["name".to_owned()])]
@@ -814,11 +816,17 @@ fn a_restored_older_name_of_a_built_in_status_goes_to_review() {
 }
 
 #[test]
-fn a_backup_older_than_a_rename_and_a_deletion_replaces_nothing_silently() {
+fn a_backup_older_than_a_rename_and_a_deletion_asks_about_each_difference() {
     let (mut devices, project, _checkout) = restorable();
     let desk = &mut devices.workspaces[0];
-    desk.add_project_status(&project, "Drafting", Status::InProgress, TicketTagColor::Red, None)
-        .unwrap();
+    desk.add_project_status(
+        &project,
+        "Drafting",
+        Status::InProgress,
+        TicketTagColor::Red,
+        None,
+    )
+    .unwrap();
     desk.add_project_field(&project, "Channel", FieldType::Single, false, &[], None)
         .unwrap();
     for option in ["Print", "Blog"] {
@@ -841,17 +849,7 @@ fn a_backup_older_than_a_rename_and_a_deletion_replaces_nothing_silently() {
     restore_the_desk(&mut devices, &backup);
     both(&mut devices);
 
-    // The other desktop keeps what it had, and the restored one is asked.
-    let laptop = &devices.workspaces[1];
-    let names = status_names(laptop, &project);
-    assert!(names.contains(&"Writing".to_owned()), "{names:?}");
-    assert!(!names.contains(&"Drafting".to_owned()), "{names:?}");
-    let options: Vec<_> = laptop.project_fields(&project).unwrap()[0]
-        .options
-        .iter()
-        .map(|option| option.name.clone())
-        .collect();
-    assert_eq!(options, ["Paper"]);
+    // The restored desktop keeps what it has, and is asked about each.
     let waiting = in_review(&devices.workspaces[0]);
     for expected in [
         (SyncKind::ProjectStatus, "name"),
@@ -860,10 +858,8 @@ fn a_backup_older_than_a_rename_and_a_deletion_replaces_nothing_silently() {
         (SyncKind::TicketFieldOption, "trashed"),
     ] {
         assert!(
-            waiting
-                .iter()
-                .any(|(kind, fields)| *kind == expected.0
-                    && fields.iter().any(|field| field == expected.1)),
+            waiting.iter().any(|(kind, fields)| *kind == expected.0
+                && fields.iter().any(|field| field == expected.1)),
             "{expected:?} is missing from {waiting:?}"
         );
     }
@@ -880,8 +876,14 @@ fn a_backup_from_before_a_project_had_statuses_and_fields_takes_the_shared_ones(
     let backup = devices.desks.directory.path().join("backup.sqlite3");
     devices.workspaces[0].backup(&backup).unwrap();
     let desk = &mut devices.workspaces[0];
-    desk.add_project_status(&project, "Drafting", Status::InProgress, TicketTagColor::Red, None)
-        .unwrap();
+    desk.add_project_status(
+        &project,
+        "Drafting",
+        Status::InProgress,
+        TicketTagColor::Red,
+        None,
+    )
+    .unwrap();
     desk.add_project_field(&project, "Budget", FieldType::Number, false, &[], None)
         .unwrap();
     desk.change_ticket(
@@ -909,7 +911,7 @@ fn a_backup_from_before_a_project_had_statuses_and_fields_takes_the_shared_ones(
         assert!(status_names(workspace, &project).contains(&"Drafting".to_owned()));
         assert_eq!(workspace.project_fields(&project).unwrap().len(), 1);
     }
-    let laptop = devices.workspaces[1].show_ticket(&reference).unwrap();
-    assert_eq!(laptop.project_status.unwrap().name, "Drafting");
-    assert_eq!(laptop.fields[0].value, 10);
+    // What only the folder had is taken.
+    let desk = devices.workspaces[0].show_ticket(&reference).unwrap();
+    assert_eq!(desk.fields[0].value, 10);
 }

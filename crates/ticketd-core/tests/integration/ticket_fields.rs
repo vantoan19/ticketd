@@ -132,7 +132,7 @@ fn values_are_checked_by_type_and_read_back_in_the_projects_order() {
         ("Publish date", json!("+12026-01-01")),
         ("Brief", json!("javascript:alert(1)")),
         ("Brief", json!("example.com")),
-        ("Cleared", json!("yes")),
+        ("Cleared", json!("maybe")),
     ] {
         let error = workspace
             .change_ticket(&reference, set(&[(name, wrong.clone())]))
@@ -1281,6 +1281,15 @@ fn a_field_removed_from_each_project_on_another_desktop_is_gone_until_either_und
                 workspace.project_fields(&projects[undo]).unwrap()[0].name,
                 "Budget"
             );
+        }
+        // The ticket is in Site. Press alone having it again, Site is offered it.
+        if undo == 0 {
+            shared.devices.workspaces[0]
+                .add_existing_project_field(&projects[1], "Budget", false, &[], None)
+                .unwrap();
+            settle(&mut shared.devices);
+        }
+        for workspace in &shared.devices.workspaces {
             assert_eq!(
                 shown(&workspace.show_ticket(&shared.reference).unwrap()),
                 is(&[("Budget", json!(10))])

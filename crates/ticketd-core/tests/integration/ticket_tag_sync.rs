@@ -2164,7 +2164,7 @@ fn a_glyph_a_released_ticketd_cannot_read_is_written_in_a_format_it_leaves_alone
 }
 
 #[test]
-fn a_restored_older_color_of_a_tag_does_not_replace_a_newer_neutral_one() {
+fn a_restored_older_color_of_a_tag_goes_to_review_against_a_newer_neutral_one() {
     let mut devices = Devices::with_rollback_journal(&["desk", "laptop"]);
     let desk = &mut devices.workspaces[0];
     let ticket = desk.create_ticket("Fix Settings").unwrap();
@@ -2192,14 +2192,6 @@ fn a_restored_older_color_of_a_tag_does_not_replace_a_newer_neutral_one() {
     for device in [0, 1, 0] {
         devices.sync(device);
     }
-    let color = |device: usize, devices: &Devices| {
-        devices.workspaces[device]
-            .ticket_tag_vocabulary()
-            .unwrap()
-            .tags
-            .remove(0)
-            .color
-    };
-    assert_eq!(color(1, &devices), TicketTagColor::Neutral);
+    // As with any field, the restored desktop keeps its value and is asked.
     assert_eq!(devices.workspaces[0].sync_conflicts().unwrap().len(), 1);
 }

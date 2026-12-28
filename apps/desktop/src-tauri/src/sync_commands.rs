@@ -943,7 +943,7 @@ fn versions(
                 &newest.version,
                 &defaults,
             )
-                .is_ok_and(|content| content == Content::of(kind, &record, &defaults));
+            .is_ok_and(|content| content == Content::of(kind, &record, &defaults));
             if held {
                 revisions.remove(0);
             }
