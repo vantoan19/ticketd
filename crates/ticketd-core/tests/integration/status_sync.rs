@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used)] // Setup and sync runs that fail must fail the test.
 
 use ticketd_core::{
-    ProjectStatusEdit, ProjectStatuses, Status, StatusPlace, SyncValue, TicketPatch,
-    TicketTagColor, MarkdownExportSource, SyncKind, Workspace,
+    MarkdownExportSource, ProjectStatusEdit, ProjectStatuses, Status, StatusPlace, SyncKind,
+    SyncValue, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -202,7 +202,14 @@ fn a_rename_a_recolor_and_two_reorders_combine() {
         two.settle(order);
         assert_eq!(
             two.names(0),
-            ["Editing", "Todo", "In progress", "Done", "In review", "Writing"]
+            [
+                "Editing",
+                "Todo",
+                "In progress",
+                "Done",
+                "In review",
+                "Writing"
+            ]
         );
         let writing = two.statuses(1).statuses.pop().unwrap();
         assert_eq!(writing.color, TicketTagColor::Red);
@@ -421,7 +428,13 @@ fn two_statuses_of_one_name_both_stay_and_the_name_picks_neither() {
     two.add(0, "Editing", Status::InProgress);
     two.add(1, "Editing", Status::InProgress);
     two.settle(FIRST);
-    assert_eq!(two.names(0).iter().filter(|name| *name == "Editing").count(), 2);
+    assert_eq!(
+        two.names(0)
+            .iter()
+            .filter(|name| *name == "Editing")
+            .count(),
+        2
+    );
     let ticket = two.ticket(0, "Film the reel");
     let error = two.devices.workspaces[0]
         .change_ticket(&ticket, named("editing"))
@@ -452,7 +465,13 @@ fn a_wrong_status_file_is_skipped_and_the_rest_still_syncs() {
     let folder = two.devices.folder.clone();
     two.devices
         .remote
-        .write(&folder, &key, "Drafting.md", Some(&version), &mut wrong.as_bytes())
+        .write(
+            &folder,
+            &key,
+            "Drafting.md",
+            Some(&version),
+            &mut std::io::Cursor::new(wrong.into_bytes()),
+        )
         .unwrap();
     let ticket = two.ticket(0, "Film the reel");
     two.devices.sync(0);

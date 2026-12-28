@@ -1132,9 +1132,7 @@ fn restore(
                 .and_then(|status| status.parse::<Status>().ok())
                 .filter(|status| *status != Status::Duplicate);
             let project_status = match (status, &earlier.project_status) {
-                (Some(kind), Some(id)) => {
-                    workspace.carried_project_status(&reference, id, kind)?
-                }
+                (Some(kind), Some(id)) => workspace.carried_project_status(&reference, id, kind)?,
                 _ => None,
             };
             WriteRequest::ChangeTicket {
@@ -2313,10 +2311,16 @@ mod tests {
             ..Default::default()
         };
         let reference = ticket.reference.as_str();
-        desks.there.change_ticket(reference, named("Drafting")).unwrap();
+        desks
+            .there
+            .change_ticket(reference, named("Drafting"))
+            .unwrap();
         desks.remote.set_now("2026-03-01T09:00:00Z");
         desks.sync_there();
-        desks.there.change_ticket(reference, named("Editing")).unwrap();
+        desks
+            .there
+            .change_ticket(reference, named("Editing"))
+            .unwrap();
         desks.remote.set_now("2026-03-02T09:00:00Z");
         desks.sync_there();
         desks.sync_here();
@@ -2333,20 +2337,38 @@ mod tests {
                 current: "Editing".into()
             }]
         );
-        restore(&mut desks.here, bound, kind, id, Source::S3, &list[0].id, "r").unwrap();
+        restore(
+            &mut desks.here,
+            bound,
+            kind,
+            id,
+            Source::S3,
+            &list[0].id,
+            "r",
+        )
+        .unwrap();
         let restored = desks.here.show_ticket(reference).unwrap();
         assert_eq!(restored.project_status.unwrap().name, "Drafting");
 
         desks.sync_here();
         desks.sync_there();
-        desks.there.change_ticket(reference, named("In progress")).unwrap();
-        desks.here.change_ticket(reference, named("Editing")).unwrap();
+        desks
+            .there
+            .change_ticket(reference, named("In progress"))
+            .unwrap();
+        desks
+            .here
+            .change_ticket(reference, named("Editing"))
+            .unwrap();
         desks.sync_there();
         desks.sync_here();
         let shown = conflict(&desks.here, SyncKind::Ticket, id, Some(&desks.bound)).unwrap();
         assert_eq!(shown.fields.len(), 1);
         assert_eq!(
-            (shown.fields[0].local.as_str(), shown.fields[0].remote.as_str()),
+            (
+                shown.fields[0].local.as_str(),
+                shown.fields[0].remote.as_str()
+            ),
             ("Editing", "In progress")
         );
     }

@@ -21,7 +21,7 @@ use crate::{
     DocumentRole, Error, InstructionMode, Status, TicketTagIcon, Workspace, document_links,
     history,
     inbox::LOCAL_PERSON,
-    instructions, source,
+    instructions, source, statuses,
     sync::{
         RecordKind, mark_dirty,
         merge::{Conflict, merge_part},
@@ -3730,17 +3730,15 @@ impl Apply<'_> {
             (
                 SyncKind::Ticket,
                 "duplicate_of" | "duplicate_restore" | DUPLICATE_RESTORE_PROJECT_STATUS,
-            ) => {
-                match self.target("duplicate_of", "tickets")? {
-                    Some(Some(canonical)) => {
-                        c.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status, restore_project_status_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id, restore_status = excluded.restore_status, restore_project_status_id = excluded.restore_project_status_id", params![id, canonical, text(fields, "duplicate_restore"), text(fields, DUPLICATE_RESTORE_PROJECT_STATUS)])?;
-                    }
-                    Some(None) => {
-                        c.execute("DELETE FROM duplicate_tickets WHERE source_id = ?1", [id])?;
-                    }
-                    None => {}
+            ) => match self.target("duplicate_of", "tickets")? {
+                Some(Some(canonical)) => {
+                    c.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status, restore_project_status_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id, restore_status = excluded.restore_status, restore_project_status_id = excluded.restore_project_status_id", params![id, canonical, text(fields, "duplicate_restore"), text(fields, DUPLICATE_RESTORE_PROJECT_STATUS)])?;
                 }
-            }
+                Some(None) => {
+                    c.execute("DELETE FROM duplicate_tickets WHERE source_id = ?1", [id])?;
+                }
+                None => {}
+            },
             (SyncKind::Ticket, "following") => {
                 c.execute(
                     if flag {

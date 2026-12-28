@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::format::named::Migration;
-use crate::sync_files::{SyncRecord, SyncValue};
 use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::sync_files::{SyncRecord, SyncValue};
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, Status, TicketTagColor, Workspace, history, inbox, projects, source};
 
@@ -43,30 +43,34 @@ const ORIGINS: Table = Table::exported(
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "statuses.project-statuses",
-        requires: &[],
-        apply: migrate,
-        tables: &[
-            Table::exported(
-                "project_statuses",
-                "id, project_id, name, kind, color, position, is_default, trashed",
-                Moves,
-            ),
-            TICKETS,
-            HISTORY,
-        ],
-    }, Migration {
-        id: "statuses.sync",
-        requires: &["statuses.project-statuses"],
-        apply: |transaction| crate::sync::migrate_project_status_capture(transaction),
-        tables: &[],
-    }, Migration {
-        id: "statuses.record-origin-ids",
-        requires: &["statuses.project-statuses"],
-        apply: migrate_origin_ids,
-        tables: &[ORIGINS],
-    }],
+    migrations: &[
+        Migration {
+            id: "statuses.project-statuses",
+            requires: &[],
+            apply: migrate,
+            tables: &[
+                Table::exported(
+                    "project_statuses",
+                    "id, project_id, name, kind, color, position, is_default, trashed",
+                    Moves,
+                ),
+                TICKETS,
+                HISTORY,
+            ],
+        },
+        Migration {
+            id: "statuses.sync",
+            requires: &["statuses.project-statuses"],
+            apply: |transaction| crate::sync::migrate_project_status_capture(transaction),
+            tables: &[],
+        },
+        Migration {
+            id: "statuses.record-origin-ids",
+            requires: &["statuses.project-statuses"],
+            apply: migrate_origin_ids,
+            tables: &[ORIGINS],
+        },
+    ],
 };
 
 /// A status origin names the Project statuses it moved between, so that a move within a
