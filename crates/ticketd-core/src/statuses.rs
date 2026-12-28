@@ -107,13 +107,10 @@ pub(crate) fn default_sql(project: &str, kind: &str) -> String {
     )
 }
 
-/// The id of the Project status the ticket row `row` shows, empty for a built-in one. A
-/// ticket that names a deleted status shows what one that names only its kind would.
+/// The id of the Project status the ticket row `row` shows, empty for a built-in one.
 pub(crate) fn shown_sql(row: &str) -> String {
     format!(
-        "COALESCE(CASE WHEN EXISTS (SELECT 1 FROM project_statuses ps_g
-                 WHERE ps_g.id = {row}.project_status_id AND ps_g.trashed = 1)
-             THEN NULL ELSE {row}.project_status_id END, {})",
+        "COALESCE({row}.project_status_id, {})",
         default_sql(&format!("{row}.project_id"), &format!("{row}.status"))
     )
 }
@@ -199,8 +196,7 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
          DROP TRIGGER IF EXISTS ticket_status_pair_update;
          CREATE TRIGGER ticket_status_pair_insert BEFORE INSERT ON tickets WHEN {pair} BEGIN {refuse} END;
          CREATE TRIGGER ticket_status_pair_update BEFORE UPDATE OF status, project_id, project_status_id ON tickets
-         WHEN (OLD.status IS NOT NEW.status OR OLD.project_id IS NOT NEW.project_id
-             OR OLD.project_status_id IS NOT NEW.project_status_id) AND {pair} BEGIN {refuse} END;
+         WHEN {pair} BEGIN {refuse} END;
 
          DROP TRIGGER IF EXISTS workspace_event_ticket_status_changed;
          CREATE TRIGGER workspace_event_ticket_status_changed AFTER UPDATE OF status, project_status_id ON tickets
@@ -636,16 +632,18 @@ fn find<'a>(rows: &'a [Row], text: &str) -> Result<Option<&'a Row>, Error> {
 
 fn required<'a>(rows: &'a [Row], text: &str) -> Result<&'a Row, Error> {
     find(rows, text)?.ok_or_else(|| {
+        let choices: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
+        let choices = choices.join(", ");
         // The list shows the built-in status of a kind the Project has none of.
         if let Some(kind) = Status::parse_loose(text.trim())
             && rows.iter().all(|row| row.kind != kind)
         {
-            return Error::ProjectStatus(format!("'{kind}' is built in and can't be changed"));
+            return Error::ProjectStatus(format!(
+                "'{kind}' is built in, so it isn't one of this Project's own statuses; choose one of: {choices}"
+            ));
         }
-        let choices: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         Error::ProjectStatus(format!(
-            "'{text}' is not a status of this Project; choose one of: {}",
-            choices.join(", ")
+            "'{text}' is not a status of this Project; choose one of: {choices}"
         ))
     })
 }
@@ -848,8 +846,8 @@ fn keep_default(connection: &Connection, project_id: &str, kind: Status) -> Resu
 fn move_ticket(
     scope: &WriteScope<'_>,
     reference: &str,
-    (from, from_kind): (&str, Status),
-    (to, to_kind): (&str, Status),
+    (from, from_kind): (Option<&str>, Status),
+    (to, to_kind): (Option<&str>, Status),
     agent: Option<&str>,
 ) -> Result<i64, Error> {
     let ticket = scope.ticket_even_if_trashed(reference)?;
@@ -857,13 +855,13 @@ fn move_ticket(
     let review = (to_kind == Status::InReview && from_kind != to_kind)
         .then(|| inbox::ReviewNotificationBoundary::capture(scope))
         .transpose()?;
-    write(scope, &ticket.id, to_kind, Some(to), None, None)?;
+    write(scope, &ticket.id, to_kind, to, None, None)?;
     let (from_value, to_value) = (from_kind.to_string(), to_kind.to_string());
     match review {
         Some(review) => review.record(scope, &ticket.id, &from_value, agent)?,
         None => history::record(scope, &ticket.id, "status", &from_value, &to_value, agent)?,
     }
-    history::set_status_ids(scope, &ticket.id, Some(from), Some(to))?;
+    history::set_status_ids(scope, &ticket.id, from, to)?;
     last_status_change(scope, &ticket.id)
 }
 
@@ -968,8 +966,8 @@ fn change_kind(
         move_ticket(
             scope,
             &reference,
-            (&row.id, row.kind),
-            (&row.id, kind),
+            (Some(&row.id), row.kind),
+            (Some(&row.id), kind),
             None,
         )?;
     }
@@ -1171,44 +1169,40 @@ impl Workspace {
             let references = showing(scope, project_id, row)?;
             keep_default(scope, project_id, row.kind)?;
             let switched_off = automations::enabled_using_status(scope, &row.id)?;
-            let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusSetup))?;
-            let mut tickets = Vec::new();
-            match target {
-                Some(target) => {
-                    for reference in references {
-                        let history_number = move_ticket(
-                            scope,
-                            &reference,
-                            (&row.id, row.kind),
-                            (&target.id, target.kind),
-                            agent,
-                        )?;
-                        tickets.push(RemovedStatusTicket {
-                            reference,
-                            history_number,
-                        });
-                    }
-                }
-                None if !references.is_empty() && !falls_back(&existing, row) => {
-                    return Err(Error::ProjectStatus(format!(
-                        "{} has {} ticket{}; name the status they move to, for example '{}'",
-                        row.name,
-                        references.len(),
-                        if references.len() == 1 { "" } else { "s" },
-                        suggested(&existing, row).map_or_else(String::new, |status| status.name)
-                    )));
-                }
-                None => {}
+            // Only the last Canceled status may go without a target.
+            if target.is_none() && !references.is_empty() && !falls_back(&existing, row) {
+                return Err(Error::ProjectStatus(format!(
+                    "{} has {} ticket{}; name the status they move to, for example '{}'",
+                    row.name,
+                    references.len(),
+                    if references.len() == 1 { "" } else { "s" },
+                    suggested(&existing, row).map_or_else(String::new, |status| status.name)
+                )));
             }
-            events::set_actor(scope, own_actor)?;
             for automation in &switched_off {
                 automations::switch_off(scope, automation)?;
             }
+            // Deleted first: a ticket that names only its kind must not show this status.
             scope.execute(
                 "UPDATE project_statuses SET trashed = 1 WHERE id = ?1",
                 [&row.id],
             )?;
+            let to = match target {
+                Some(target) => (Some(target.id.as_str()), target.kind),
+                None => (None, row.kind),
+            };
+            let own_actor = events::actor(scope)?;
+            events::set_actor(scope, Some(Acting::StatusSetup))?;
+            let mut tickets = Vec::new();
+            for reference in references {
+                let from = (Some(row.id.as_str()), row.kind);
+                let history_number = move_ticket(scope, &reference, from, to, agent)?;
+                tickets.push(RemovedStatusTicket {
+                    reference,
+                    history_number,
+                });
+            }
+            events::set_actor(scope, own_actor)?;
             keep_default(scope, project_id, row.kind)?;
             Ok(RemovedProjectStatus {
                 project_id: project_id.to_owned(),
@@ -1273,17 +1267,11 @@ impl Workspace {
                     params![position, id],
                 )?;
             }
-            if default {
-                // Tickets naming only the kind stay where they are.
-                pin(scope, project_id, kind)?;
-                scope.execute(
-                    "UPDATE project_statuses SET is_default = 0 WHERE project_id = ?1 AND kind = ?2",
-                    params![project_id, kind.to_string()],
-                )?;
-            }
+            // What a ticket that names only the kind shows now.
+            let unnamed = default_of(scope, Some(project_id), kind)?;
             scope.execute(
-                "UPDATE project_statuses SET trashed = 0, is_default = ?1 WHERE id = ?2",
-                params![default, id],
+                "UPDATE project_statuses SET trashed = 0, is_default = 0 WHERE id = ?1",
+                [id],
             )?;
             let own_actor = events::actor(scope)?;
             events::set_actor(scope, Some(Acting::StatusSetup))?;
@@ -1291,12 +1279,12 @@ impl Workspace {
             for ticket in &removal.tickets {
                 // The history row is the receipt: it must be this removal's move, and
                 // still the ticket's last status change.
-                let moved: Option<(String, String, String, String)> = scope
+                let moved: Option<(String, String, String, Option<String>)> = scope
                     .query_row(
                         "SELECT t.id, t.reference, t.status, t.project_status_id FROM ticket_history h
                            JOIN tickets t ON t.id = h.ticket_id
                           WHERE h.number = ?1 AND h.from_status_id = ?2
-                            AND t.project_id = ?3 AND t.project_status_id = h.to_status_id",
+                            AND t.project_id = ?3 AND t.project_status_id IS h.to_status_id",
                         params![ticket.history_number, id, project_id],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                     )
@@ -1312,8 +1300,8 @@ impl Workspace {
                 match move_ticket(
                     scope,
                     &reference,
-                    (&shown, current.parse()?),
-                    (id, kind),
+                    (shown.as_deref().or(unnamed.as_deref()), current.parse()?),
+                    (Some(id), kind),
                     None,
                 ) {
                     Ok(_) => {}
@@ -1323,6 +1311,14 @@ impl Workspace {
                 }
             }
             events::set_actor(scope, own_actor)?;
+            if default {
+                // Tickets naming only the kind stay where they are.
+                pin(scope, project_id, kind)?;
+                scope.execute(
+                    "UPDATE project_statuses SET is_default = (id = ?1) WHERE project_id = ?2 AND kind = ?3",
+                    params![id, project_id, kind.to_string()],
+                )?;
+            }
             for automation in &removal.switched_off {
                 automations::switch_on_again(scope, automation)?;
             }

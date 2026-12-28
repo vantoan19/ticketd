@@ -48,7 +48,8 @@ available.
 
 Deleting a status moves its tickets to a status you pick, and Undo moves back
 those nobody has changed since. The last Canceled status needs no pick: its
-tickets show Canceled. Setting statuses up this way starts no Automation.
+tickets show Canceled. Changing a status's kind moves its tickets with it. Neither a
+deletion nor a kind change starts an Automation.
 
 ## Fields
 
@@ -60,7 +61,7 @@ the field brings them back.
 
 ## Assigned Agent
 
-A ticket can name one saved Agent. Assigning starts no work. **Start**, or
+A ticket can name one saved Agent. Assigning starts no work by itself. **Start**, or
 **Assign and start**, opens a Chat for that Agent. A removed Agent stays on its
 tickets, shown as unavailable.
 

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
@@ -28,6 +28,7 @@ export function MonthGrid({
   onSubmit,
   onPick,
   invalid,
+  reason,
 }: {
   value: string | null;
   text: string;
@@ -36,6 +37,8 @@ export function MonthGrid({
   onPick: (day: string | null) => void;
   /** Marks the box, when what was typed isn't a day. */
   invalid?: { "aria-invalid"?: boolean; "aria-describedby"?: string };
+  /** Why, right under the box. */
+  reason?: ReactNode;
 }) {
   const today = localToday();
   const [month, setMonth] = useState((value ?? today).slice(0, 7));
@@ -75,6 +78,7 @@ export function MonthGrid({
             onSubmit();
           }}
         />
+        {reason}
         <div className="month-head">
           <span>
             {new Intl.DateTimeFormat(undefined, {

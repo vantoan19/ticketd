@@ -303,7 +303,11 @@ function NameBox({
           void commit();
           onEnter?.();
         }
-        if (event.key === "Escape" && typed !== null) {
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          typed !== null
+        ) {
           event.stopPropagation();
           setTyped(null);
           setRefused(null);

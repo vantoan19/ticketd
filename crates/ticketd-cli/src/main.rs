@@ -1043,7 +1043,7 @@ enum Command {
         project: Option<String>,
         #[arg(long)]
         clear_project: bool,
-        /// A saved Agent by name, handle or ID. Assigning starts no work
+        /// A saved Agent by name, handle or ID. Assigning starts no work by itself
         #[arg(long, conflicts_with = "clear_assigned_agent")]
         assigned_agent: Option<String>,
         #[arg(long)]
@@ -2202,7 +2202,8 @@ enum StatusCommand {
         project: String,
         /// The status's name or ID
         status: String,
-        /// The status its tickets move to; needed when it has tickets
+        /// The status its tickets move to; needed when it has tickets, except for the
+        /// last Canceled status
         #[arg(long)]
         to: Option<String>,
         /// The agent deleting it; omit for the person

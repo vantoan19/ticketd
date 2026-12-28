@@ -41,7 +41,7 @@ export function NameInput({
           event.preventDefault();
           onEnter();
         }
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.stopPropagation();
           onEscape();
         }

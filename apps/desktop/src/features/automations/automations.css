@@ -843,6 +843,7 @@
 }
 .flow-panel-head h3 {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -850,6 +851,9 @@
   font-size: var(--text-ui);
   font-weight: 500;
   line-height: var(--text-ui-line);
+}
+.flow-panel-head h3 > :not(.truncate) {
+  flex: none;
 }
 .flow-panel-head h3 svg {
   color: var(--muted-foreground);

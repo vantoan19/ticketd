@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureCaption } from "@/components/ui/failure-alert";
@@ -137,7 +137,7 @@ function InlineValue(props: Props) {
   const { ticket, field, rail } = props;
   const key = `${ticket.id}:${field.id}`;
   const held = ticket.fields?.find(({ id }) => id === field.id);
-  const { save } = useSave(props);
+  const { save, report } = useSave(props);
   const web = useWebLinkNavigation();
   const line = useStatusLine();
   const [edit, setEdit] = useState<Edit | undefined>(() => unsaved.get(key));
@@ -155,6 +155,11 @@ function InlineValue(props: Props) {
     returns.current = focus;
     keep(undefined);
   }
+  // Asked when a save lands: is the person in this field's box, this one or a later one?
+  const there = () =>
+    document.activeElement
+      ?.closest("[data-field-box]")
+      ?.getAttribute("data-field-box") === key;
   async function commit(current: Edit, focus: boolean, base = current.base) {
     if (busy.current) return;
     if (!current.failure && current.draft === current.initial)
@@ -165,25 +170,32 @@ function InlineValue(props: Props) {
         ? parseNumber(current.draft)
         : (field.type === "link" ? withScheme(typed) : typed) || null;
     busy.current = true;
+    let newer: Edit | undefined;
     try {
       await save(next, base);
-      // Text typed since stays, against the value just saved. No entry: Escape.
-      const typed = unsaved.get(key)?.draft;
-      if (typed === undefined) return;
-      if (typed === current.draft) return close(focus);
-      keep({ draft: typed, initial: current.draft, base: next });
+      // No entry: Escape.
+      const draft = unsaved.get(key)?.draft;
+      if (draft === undefined) return;
+      if (draft === current.draft) return close(focus);
+      // Text typed since stays, against the value just saved.
+      newer = { draft, initial: current.draft, base: next };
+      keep(newer);
     } catch (reason) {
-      const draft = unsaved.get(key)?.draft ?? current.draft;
+      const draft = unsaved.get(key)?.draft;
+      if (draft === undefined) return report(reason);
       keep({ ...current, draft, failure: describe(reason, field) });
     } finally {
       busy.current = false;
     }
+    // Nobody is there to press Enter.
+    if (newer && !there()) await commit(newer, false);
   }
 
   if (edit)
     return (
       <span
         className="field-edit"
+        data-field-box={key}
         onBlur={(event) => {
           // Moving to Retry is not leaving; a failed save waits for the person.
           if (edit.failure || event.currentTarget.contains(event.relatedTarget))
@@ -207,7 +219,7 @@ function InlineValue(props: Props) {
             keep({ ...edit, draft: event.currentTarget.value })
           }
           onKeyDown={(event) => {
-            if (event.key === "Escape") {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.stopPropagation();
               close(true);
@@ -297,62 +309,70 @@ function DateValue(props: Props) {
     initial: "",
     base: null,
   });
+  // The same two as a running save reads them when it lands.
+  const latest = useRef(edit);
+  const isOpen = useRef(false);
+  const put = (next: Edit) => {
+    latest.current = next;
+    setEdit(next);
+  };
+  const show = (next: boolean) => {
+    isOpen.current = next;
+    setOpen(next);
+  };
+  // The ticket closed: nobody is there.
+  useEffect(() => () => void (isOpen.current = false), []);
   const busy = useRef(false);
-  const cancelled = useRef(false);
-  // Whether the person typed since the running save began.
-  const retyped = useRef(false);
+  // Escape was pressed, and nothing was typed or picked since.
+  const escaped = useRef(false);
 
-  /** `typed` is what the box shows; a day picked in the month has none. */
-  async function commit(next: FieldInput, base = edit.base) {
+  async function commit(next: FieldInput, base = latest.current.base) {
     if (busy.current) return;
     busy.current = true;
-    retyped.current = false;
+    escaped.current = false;
+    const sent = latest.current.draft;
+    let newer: string | undefined;
     try {
       await save(next, base);
-      if (retyped.current) {
-        const initial = next ? formatDay(String(next), { weekday: true }) : "";
-        setEdit(({ draft }) => ({ draft, initial, base: next }));
-        setOpen(true);
-        return;
-      }
-      setEdit((current) => ({ ...current, draft: current.initial }));
-      setOpen(false);
+      const saved = next ? formatDay(String(next), { weekday: true }) : "";
+      const { draft } = latest.current;
+      if (!escaped.current && draft !== sent) newer = draft;
+      put({ draft: newer ?? saved, initial: saved, base: next });
+      if (newer === undefined && !escaped.current) show(false);
     } catch (reason) {
-      setEdit((current) => ({ ...current, failure: describe(reason, field) }));
-      // A popover already closed has nowhere to show it.
-      if (cancelled.current) report(reason);
-      else setOpen(true);
+      if (!escaped.current)
+        put({ ...latest.current, failure: describe(reason, field) });
+      // A closed popover has nowhere to show it, and stays closed.
+      if (!isOpen.current) report(reason);
     } finally {
       busy.current = false;
     }
+    // Nobody is there to press Enter.
+    if (newer !== undefined && !isOpen.current)
+      await commit(parseDay(newer), next);
   }
-  const submit = (base = edit.base) => {
-    if (!edit.failure && edit.draft === edit.initial) return setOpen(false);
-    void commit(parseDay(edit.draft), base);
+  const submit = () => {
+    const { draft, initial, failure } = latest.current;
+    if (!failure && draft === initial) return show(false);
+    void commit(parseDay(draft));
   };
 
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next);
+        show(next);
+        const { draft, initial, failure } = latest.current;
         if (next) {
-          cancelled.current = false;
-          const draft = day ? formatDay(day, { weekday: true }) : "";
-          // A draft that failed to save is still here.
-          if (!edit.failure)
-            setEdit({ draft, initial: draft, base: inputOf(held) });
+          // A draft that failed to save, or typed during a save, is still here.
+          if (failure || (busy.current && !escaped.current)) return;
+          const shown = day ? formatDay(day, { weekday: true }) : "";
+          put({ draft: shown, initial: shown, base: inputOf(held) });
           return;
         }
         // Clicking away keeps what was typed.
-        if (
-          !cancelled.current &&
-          !edit.failure &&
-          edit.draft !== edit.initial
-        ) {
-          cancelled.current = true;
-          void commit(parseDay(edit.draft));
-        }
+        if (!escaped.current && !failure && draft !== initial)
+          void commit(parseDay(draft));
       }}
     >
       <PopoverTrigger asChild>
@@ -373,23 +393,26 @@ function DateValue(props: Props) {
         variant="form-footer"
         className="w-61"
         aria-label={field.name}
-        onEscapeKeyDown={() => {
-          cancelled.current = true;
-          setEdit({ draft: "", initial: "", base: null });
+        onEscapeKeyDown={(event) => {
+          // An input method's Escape only drops the word being composed.
+          if (event.isComposing) return event.preventDefault();
+          escaped.current = true;
+          put({ draft: "", initial: "", base: null });
         }}
       >
         <MonthGrid
           value={day}
           text={edit.draft}
           onText={(draft) => {
-            retyped.current = true;
-            setEdit({ ...edit, draft });
+            escaped.current = false;
+            put({ ...latest.current, draft });
           }}
-          onSubmit={() => submit()}
+          onSubmit={submit}
           onPick={(picked) => {
             // The box says what is being saved, so that Retry sends it.
             const draft = picked ? formatDay(picked, { weekday: true }) : "";
-            setEdit((current) => ({ ...current, draft }));
+            escaped.current = false;
+            put({ ...latest.current, draft });
             void commit(picked);
           }}
         />
@@ -484,6 +507,7 @@ function ChoiceValue(props: Props) {
         align={rail ? "end" : "start"}
         variant="constrained-list"
         data-choices=""
+        onEscapeKeyDown={(event) => event.isComposing && event.preventDefault()}
         aria-label={field.name}
       >
         <ChoiceList

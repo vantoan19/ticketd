@@ -79,6 +79,10 @@ describe("calendar days", () => {
     ["Dec 4 or 5", "en-US", "Dec 4 or 5"],
     ["13/45", "en-US", "13/45"],
     ["4/12/202", "de-DE", "4/12/202"],
+    // "mar" is Tuesday as well as March.
+    ["3 mar", "es-ES", "2026-03-03"],
+    // What names the month counts, whatever weekday is written with it.
+    ["12月5日周五", "zh-CN", "2026-12-05"],
   ])("reads %j in %s", (text, locale, day) => {
     vi.useFakeTimers({ now: new Date(2026, 11, 2) });
     expect(parseDay(text, locale)).toBe(day);
@@ -88,14 +92,19 @@ describe("calendar days", () => {
     ...["en-US", "en-GB", "de-DE", "fr-FR", "vi", "ja", "pt-BR"],
     // Languages whose own calendar or digits are not the ones a day is stored in.
     ...["th-TH", "fa-IR", "ar-EG"],
+    // Weekdays inside other words or against the day, and months like weekdays.
+    ...["es-ES", "it-IT", "hu-HU", "he-IL", "ca-ES", "et-EE"],
+    ...["zh-CN", "zh-TW", "zh-HK"],
   ])("the box's own text is read back in %s", (locale) => {
     vi.useFakeTimers({ now: new Date(2026, 11, 2) });
     for (const year of [2026, 2027])
       for (let month = 1; month <= 12; month++)
         for (const date of [1, 4, 12, 28]) {
           const day = `${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
-          const text = formatDay(day, { locale, weekday: true });
-          expect([text, parseDay(text, locale)]).toEqual([text, day]);
+          for (const weekday of [true, false]) {
+            const text = formatDay(day, { locale, weekday });
+            expect([text, parseDay(text, locale)]).toEqual([text, day]);
+          }
         }
   });
 
@@ -126,6 +135,14 @@ test.each([
 ])("the number %j typed in %s is saved as %j", (text, locale, saved) => {
   expect(parseNumber(text, locale)).toBe(saved);
 });
+
+test.each(["sv-SE", "fa-IR", "ar-EG", "he-IL"])(
+  "a negative number is read back in %s",
+  (locale) => {
+    const text = formatNumber(-1200.5, locale, { grouping: false });
+    expect(parseNumber(text, locale)).toBe("-1200.5");
+  },
+);
 
 test.each(["de-DE", "fa-IR", "ar-EG"])(
   "a number box's own text is read back in %s",
