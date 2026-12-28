@@ -76,6 +76,7 @@ fn setup(harness: &str, temp: &Path) -> (ChatHost, Chat) {
         locator: None,
     };
     let adapter = (registration(harness).unwrap().make_adapter)(&resources).unwrap();
+    ticketd_chat_host::test_hooks::raise_input_checkout_timeout();
     let host = ChatHost::new(
         Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
         vec![adapter],

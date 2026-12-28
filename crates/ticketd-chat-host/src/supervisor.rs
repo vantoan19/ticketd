@@ -12,6 +12,9 @@ mod permissions;
 mod sub_agents;
 mod views;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use journal::raise_input_checkout_timeout;
+
 #[cfg(test)]
 use link_context::MAX_PENDING_CONTEXTS;
 use link_context::{ContextRefreshScope, LinkContext, SessionContext};

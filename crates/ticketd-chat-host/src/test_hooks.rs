@@ -6,6 +6,11 @@ use crate::HarnessAdapter;
 
 pub type ScriptedRuntimeState = crate::runtime::RuntimeState<()>;
 
+/// Gives input checkout ten seconds, for this whole process.
+pub fn raise_input_checkout_timeout() {
+    crate::supervisor::raise_input_checkout_timeout();
+}
+
 /// Starts the ordinary Chat host with a small in-memory budget for pending observations.
 pub fn chat_host_with_pending_bytes(
     open: crate::WorkspaceOpener,

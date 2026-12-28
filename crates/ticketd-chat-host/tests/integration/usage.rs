@@ -81,6 +81,7 @@ fn setup_host() -> (
     drop(Workspace::open(&path).unwrap());
     let (codex_probes, codex_reads) = mpsc::unbounded_channel();
     let (claude_probes, claude_reads) = mpsc::unbounded_channel();
+    ticketd_chat_host::test_hooks::raise_input_checkout_timeout();
     let host = ChatHost::new(
         Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
         vec![

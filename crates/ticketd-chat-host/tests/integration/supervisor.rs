@@ -75,6 +75,7 @@ fn new_chat(workspace: &mut Workspace, harness: &str, folder: &std::path::Path) 
 
 impl Fixture {
     fn new(fake: FakeAdapter) -> Self {
+        ticketd_chat_host::test_hooks::raise_input_checkout_timeout();
         let (dir, path) = temp_workspace().unwrap();
         let harness = fake.harness().key.as_str();
         let chat = new_chat(&mut Workspace::open(&path).unwrap(), harness, dir.path());
@@ -1012,7 +1013,7 @@ async fn workspace_contention_rejects_queue_input_promptly_and_the_same_request_
             .send(&f.chat.id, Some("queue-command"), "second", SendMode::Queue)
     };
     // Well below WORKSPACE_BUSY_TIMEOUT (10s), with headroom above
-    // INPUT_CHECKOUT_TIMEOUT (700ms) + SEND_INPUT_BUSY_TIMEOUT (400ms) on loaded CI VMs.
+    // the input checkout and SEND_INPUT_BUSY_TIMEOUT (400ms) on loaded CI VMs.
     let failure = tokio::time::timeout(Duration::from_secs(3), queue())
         .await
         .expect("a busy Workspace does not hold the Chat actor")

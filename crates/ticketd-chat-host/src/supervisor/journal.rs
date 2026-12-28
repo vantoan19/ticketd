@@ -26,12 +26,26 @@ const ADMISSION_RETRY: Duration = Duration::from_millis(125);
 /// (such as another Chat's `synchronous = FULL` journal commit on loaded disks) settle
 /// cleanly while prolonged external Workspace locks still fail promptly.
 const SEND_INPUT_BUSY_TIMEOUT: Duration = Duration::from_millis(400);
-#[cfg(any(test, not(feature = "test-support")))]
 const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(700);
-/// Integration tests run many hosts on a loaded computer, where 700 ms of real time says
-/// nothing about the host. This crate's own tests keep the shipped deadline and check it.
-#[cfg(all(feature = "test-support", not(test)))]
-const INPUT_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Set only by `test_hooks`: integration tests run many hosts at once, and a real
+/// 700 ms is not enough for a loaded machine to check out input.
+#[cfg(any(test, feature = "test-support"))]
+static LONG_INPUT_CHECKOUT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn raise_input_checkout_timeout() {
+    LONG_INPUT_CHECKOUT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn input_checkout_timeout() -> Duration {
+    #[cfg(any(test, feature = "test-support"))]
+    if LONG_INPUT_CHECKOUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return Duration::from_secs(10);
+    }
+    INPUT_CHECKOUT_TIMEOUT
+}
 /// How long a write that no person waits on may wait for its checkout to start: the
 /// Workspace's own busy wait, so a loaded computer does not fail what nobody retries.
 const UNATTENDED_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -446,7 +460,7 @@ impl Supervisor {
         call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(
-            INPUT_CHECKOUT_TIMEOUT,
+            input_checkout_timeout(),
             WorkspaceAccess::Read,
             Some(SEND_INPUT_BUSY_TIMEOUT),
             move |workspace| call(workspace),
@@ -471,7 +485,7 @@ impl Supervisor {
         self.views.history_changed();
         let result = self
             .run_workspace_io(
-                INPUT_CHECKOUT_TIMEOUT,
+                input_checkout_timeout(),
                 WorkspaceAccess::Write,
                 Some(busy_timeout),
                 call,
@@ -491,7 +505,7 @@ impl Supervisor {
         call: impl FnOnce(&Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
         self.run_workspace_io(
-            INPUT_CHECKOUT_TIMEOUT,
+            input_checkout_timeout(),
             WorkspaceAccess::Read,
             None,
             move |workspace| call(workspace),
@@ -504,7 +518,7 @@ impl Supervisor {
         &mut self,
         call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, HostError> {
-        self.write_workspace_command_within(INPUT_CHECKOUT_TIMEOUT, call)
+        self.write_workspace_command_within(input_checkout_timeout(), call)
             .await
     }
 
@@ -545,7 +559,7 @@ impl Supervisor {
         let chat_id = self.chat_id.clone();
         let scheduled = matches!(
             self.run_workspace_io(
-                INPUT_CHECKOUT_TIMEOUT,
+                input_checkout_timeout(),
                 WorkspaceAccess::Read,
                 None,
                 move |core| Ok(core.chat(&chat_id)?.continue_at.is_some()),
@@ -559,7 +573,7 @@ impl Supervisor {
         let chat_id = self.chat_id.clone();
         match self
             .run_workspace_io(
-                INPUT_CHECKOUT_TIMEOUT,
+                input_checkout_timeout(),
                 WorkspaceAccess::Write,
                 None,
                 move |core| core.set_chat_continue_at(&chat_id, None),
