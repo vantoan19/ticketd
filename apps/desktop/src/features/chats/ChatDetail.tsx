@@ -3181,9 +3181,13 @@ export const ChatDetail = memo(function ChatDetail({
     "back" | "close" | "return-from-tabs" | "review-draft" | null
   >(null);
   const ticketBeside = Boolean(besideTicket?.reference);
+  const besideContext = useContext(BesideTicket) !== null;
+  // A Chat in a record's tab: it has no Tabs of its own to show or make room for.
+  const beside = besideContext && !besideTicket;
+  const hasOwnTabs = visible && !beside;
   const ownTabs = useTabsPanelShown({
-    store: visible ? tabs : null,
-    open: visible && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
+    store: hasOwnTabs ? tabs : null,
+    open: hasOwnTabs && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
     canvasWidth: layoutWidth,
     panelWidth,
     // The Chats list folds as Tabs opens, so the width on arrival isn't final.
@@ -3198,7 +3202,7 @@ export const ChatDetail = memo(function ChatDetail({
     tabs.setPanelOpen(open);
     mainTabs?.registry.setPanelOpen(open);
   };
-  const tabsPanelOpen = visible && (ticketBeside || ownTabs.shown);
+  const tabsPanelOpen = hasOwnTabs && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -3210,8 +3214,6 @@ export const ChatDetail = memo(function ChatDetail({
     [id, onInspectingChange],
   );
 
-  const besideContext = useContext(BesideTicket) !== null;
-  const beside = besideContext && !besideTicket;
   const terminalOwner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id }),
     [id],

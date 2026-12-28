@@ -513,7 +513,8 @@ fn put_beside(
     }
     let notes = read_notes(tx, &note.board_id)?;
     let taken = taken_on(tx, &note.board_id, &notes)?;
-    let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
+    let height =
+        estimated_height(body, NOTE_WIDTH) + foot_height(&note.tags, mark.author.is_some());
     let (x, y) = spot(&taken, (NOTE_WIDTH, height), Some((note.x, note.y)), None);
     let made = insert(
         tx,
@@ -616,7 +617,8 @@ impl Bounds {
             x: note.x,
             y: note.y,
             width: note.width,
-            height: estimated_height(&note.body, note.width) + tags_height(&note.tags),
+            height: estimated_height(&note.body, note.width)
+                + foot_height(&note.tags, note.author.is_some()),
         }
     }
 
@@ -629,9 +631,10 @@ impl Bounds {
     }
 }
 
-/// A line of tag chips and the space above it.
-fn tags_height(tags: &[String]) -> i64 {
-    if tags.is_empty() { 0 } else { 28 }
+/// The card's one footer, holding tag chips and the agent's name, and the space
+/// above it.
+fn foot_height(tags: &[String], named: bool) -> i64 {
+    if tags.is_empty() && !named { 0 } else { 28 }
 }
 
 /// The height of a note as the desktop draws it, estimated without drawing it:
@@ -841,7 +844,10 @@ impl Workspace {
                 Place::Free { after, view_width } => {
                     let notes = read_notes(tx, board_id)?;
                     let taken = taken_on(tx, board_id, &notes)?;
-                    let height = estimated_height(body, NOTE_WIDTH) + tags_height(&note.tags);
+                    // Named below: by the Chat it came from, or the Chat running this.
+                    let named = note.from.is_some() || chat_writer(tx)?.is_some();
+                    let height =
+                        estimated_height(body, NOTE_WIDTH) + foot_height(&note.tags, named);
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)
                     } else {
@@ -1038,8 +1044,8 @@ fn taken_on(c: &Connection, board_id: &str, notes: &[Note]) -> Result<Vec<Bounds
         .iter()
         .map(|note| {
             let mut bounds = Bounds::of(note);
-            // Chips and links share one row.
-            if linked.contains(&note.id) && note.tags.is_empty() {
+            // Chips, the name and links share one row.
+            if linked.contains(&note.id) && note.tags.is_empty() && note.author.is_none() {
                 bounds.height += LINKS_HEIGHT;
             }
             bounds
@@ -1061,6 +1067,7 @@ pub(crate) fn free_spots(
     for note in arriving {
         let mut bounds = Bounds::of(note);
         if note.tags.is_empty()
+            && note.author.is_none()
             && crate::note_links::linked_notes(c, &note.board_id)?.contains(&note.id)
         {
             bounds.height += LINKS_HEIGHT;

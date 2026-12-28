@@ -720,3 +720,44 @@ fn a_note_kept_from_an_answer_names_its_writer_everywhere_and_its_chat_only_here
             .is_empty()
     );
 }
+
+#[test]
+fn a_new_note_clears_the_row_that_names_an_agent() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(&directory);
+    // Two lines: 64px, and 92px once an agent's name is under them.
+    let body = "Print the edition number on the back, not the front.";
+    let agents = |workspace: &mut Workspace, board: &str, place: Place| {
+        let chat_id = chat(workspace);
+        workspace
+            .add_note(
+                board,
+                NewNote {
+                    body: body.into(),
+                    place,
+                    tags: Vec::new(),
+                    from: Some(NoteSource {
+                        author: "codex".into(),
+                        chat_id,
+                    }),
+                    copy_of: None,
+                },
+            )
+            .unwrap()
+    };
+    let first_column = || Place::Free {
+        after: None,
+        view_width: Some(400),
+    };
+
+    let above = workspace.create_board("Under an agent's note").unwrap().id;
+    agents(&mut workspace, &above, Place::At { x: 84, y: 64 });
+    let below = add(&mut workspace, &above, body, first_column());
+    assert!(below.y >= 64 + 92 + 16, "covers the name: y = {}", below.y);
+
+    // The new note's own name counts too.
+    let gap = workspace.create_board("Over a note").unwrap().id;
+    add(&mut workspace, &gap, body, Place::At { x: 84, y: 144 });
+    let note = agents(&mut workspace, &gap, first_column());
+    assert_ne!(note.y, 64, "its name would lie on the note below");
+}
