@@ -13,7 +13,11 @@ import {
 } from "react";
 import { useSourceConnectionRefresh } from "./useSourceConnectionRefresh";
 import { useTicketBoard } from "./useTicketBoard";
-import { builtInBoardColumns, columnSpec } from "./board-columns";
+import {
+  builtInBoardColumns,
+  columnSpec,
+  projectBoardColumns,
+} from "./board-columns";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
@@ -741,12 +745,24 @@ export function useTicketWorkspace(
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  // The Board's columns. A Project with its own statuses passes them here.
+  // One chosen Project with its own statuses shows them as columns; otherwise
+  // the columns are the kinds.
+  const ownStatuses = projects.find(
+    (project) => project.id === filterArgs.project,
+  )?.statuses;
+  const columnSource = useMemo(
+    () =>
+      ownStatuses?.length
+        ? projectBoardColumns(ownStatuses)
+        : builtInBoardColumns,
+    [ownStatuses],
+  );
   const board = useTicketBoard(
     filterArgs,
-    boardActive,
+    // Which columns a Project has is not known until the Projects are read.
+    boardActive && !(filterArgs.project && projectsWaiting),
     boardLimits,
-    builtInBoardColumns,
+    columnSource,
   );
   const retryBoardFailed = board.retryFailed;
   const loadMoreBoard = useRef(board.loadMore);
@@ -1232,6 +1248,7 @@ export function useTicketWorkspace(
     requestId?: string,
     followCreated?: boolean,
     blockers: string[] = [],
+    projectStatus?: string,
   ) {
     const ticket = await client.createTicket(
       title,
@@ -1243,6 +1260,7 @@ export function useTicketWorkspace(
       followCreated ?? loadPreferences().followCreated,
       requestId,
       blockers,
+      projectStatus,
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });
@@ -1262,7 +1280,10 @@ export function useTicketWorkspace(
           projectsRead,
           undefined,
           (items) =>
-            items.map((item) => (item.id === updated.id ? updated : item)),
+            items.map((item) =>
+              // A write returns the Project without its statuses.
+              item.id === updated.id ? { ...item, ...updated } : item,
+            ),
           EMPTY_PROJECTS,
         ),
       );

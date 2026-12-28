@@ -30,8 +30,8 @@ use uuid::Uuid;
 use crate::write_scope::{self, WriteScope};
 use crate::{
     Activity, Error, Status, Ticket, TicketPatch, TicketTagGroupSelection, Workspace, activities,
-    device, document_links, duplicates, fields, hierarchy, history, inbox, plans, projects,
-    provenance, read_ticket, relationships, source, statuses, tags, ticket_from_row,
+    assigned_agent, device, document_links, duplicates, fields, hierarchy, history, inbox, plans,
+    projects, provenance, read_ticket, relationships, source, statuses, tags, ticket_from_row,
 };
 
 impl WriteScope<'_> {
@@ -296,6 +296,8 @@ pub(crate) fn edit(
         refuse_leaving_duplicate(scope, reference, asked.as_ref().map(|asked| asked.kind))?;
     }
     let ticket = scope.editable_ticket(reference)?;
+    // A refusal below rolls this back with the rest of the write.
+    let reassigned = assigned_agent::change(scope, &ticket.id, reference, patch)?;
     let (_, shown) = statuses::of_ticket(scope, &ticket.id)?;
     let stale = |new: &Option<String>, expected: &Option<String>, stored: &str| {
         new.is_some()
@@ -377,6 +379,7 @@ pub(crate) fn edit(
     let delta = PatchAutoLinkDelta {
         status_changed: moved,
         other_ticket_field_changed: values_changed
+            || reassigned
             || title.is_some_and(|new| new != ticket.title)
             || patch.body.as_deref().is_some_and(|new| new != ticket.body)
             || patch

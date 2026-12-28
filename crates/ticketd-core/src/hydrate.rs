@@ -24,6 +24,10 @@ impl Ids {
             &ids.into_iter().collect::<Vec<_>>(),
         )?))
     }
+
+    pub(crate) fn json(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Rows of `sql`, which selects a ticket id first, grouped by that id in the order read.
@@ -217,6 +221,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     let mut children = children(connection, &ids)?;
     let mut duplicate_of = duplicate_of(connection, &ids)?;
     let mut duplicates = duplicates(connection, &ids)?;
+    let mut assigned = crate::assigned_agent::of_tickets(connection, &ids)?;
     let mut latest = grouped(
         connection,
         &format!("SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
@@ -252,6 +257,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     for ticket in tickets.iter_mut() {
         let id = ticket.id.as_str();
         ticket.tags = all(&mut tags, id);
+        ticket.assigned_agent = assigned.remove(id);
         ticket.fields = all(&mut fields, id);
         ticket.prerequisites = all(&mut prerequisites, id);
         ticket.parent = first(&mut parents, id);
@@ -356,6 +362,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
     let mut duplicate_of = duplicate_of(connection, &ids)?;
     let mut latest = updates(connection, &ids, crate::activities::PROGRESS_ELIGIBILITY)?;
     let mut covers = cover_images(connection, &ids)?;
+    let mut assigned = crate::assigned_agent::of_tickets(connection, &ids)?;
     let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
     let mut pills = grouped(
         connection,
@@ -424,6 +431,7 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         row.latest_update = first(&mut latest, id);
         row.publication_pending = publishing.iter().any(|publishing| publishing == id);
         row.cover_image = covers.remove(id);
+        row.assigned_agent = assigned.remove(id);
         row.source = if let Some(RowSource {
             provider,
             locator,

@@ -1,0 +1,66 @@
+.ui-popover[data-agent-picker] {
+  width: 320px;
+  padding: 0;
+}
+[data-agent-picker] [cmdk-root],
+[data-agent-picker] [data-choice-size] {
+  padding: 4px;
+}
+[data-agent-picker] [data-slot="command-item"] .text-xs {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Wider than the list, it would make the list scroll sideways. */
+[data-agent-picker] [data-slot="command-separator"] {
+  margin-inline: 0;
+}
+.agent-picker-none {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.agent-gone {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-segment);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--disabled-foreground);
+}
+.agent-gone[data-size="20"] {
+  width: 20px;
+  height: 20px;
+}
+.agent-gone > svg,
+.rail-row .agent-gone > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--disabled-foreground);
+}
+/* A face takes the icon's 14 px, so every value starts on one line. */
+.ticket-rail-property .rail-row :is(.agent-face, .agent-gone) {
+  margin-inline: -2px;
+}
+.ticket-rail-property .rail-row .agent-face svg {
+  width: 100%;
+  height: 100%;
+}
+.agent-unavailable {
+  color: var(--muted-foreground);
+}
+.board-card-agent {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 12px;
+  display: grid;
+}
+.board-card-container:has(.board-card-primary-icon) .board-card-agent {
+  inset-inline-end: 40px;
+}
+.board-card-container:has(> .board-card-agent) .board-card-top {
+  padding-inline-end: 28px;
+}

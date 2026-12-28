@@ -110,10 +110,25 @@ fn with_summary(body: &str, summary: Option<&str>) -> String {
     format!("{summary}\n\n{body}")
 }
 
-/// The entries an exported ticket file starts with: its field values, by name. Empty
-/// when the ticket has none, so its file is as before.
+fn ticket_markdown(ticket: &crate::Ticket) -> String {
+    format!(
+        "# {} · {}\n\n{}",
+        ticket.reference,
+        markdown_text(&ticket.title),
+        ticket.body
+    )
+}
+
+/// The entries an export with files starts with, using names, when the ticket has
+/// any. Copying a ticket's text leaves them out.
 fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
     let mut entries = String::new();
+    if let Some(agent) = &ticket.assigned_agent
+        && !agent.name.is_empty()
+    {
+        let name = serde_json::to_string(&agent.name)?;
+        entries.push_str(&format!("assigned_agent: {name}\n"));
+    }
     if !ticket.fields.is_empty() {
         entries.push_str("fields:\n");
         for field in &ticket.fields {
@@ -126,15 +141,6 @@ fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
     } else {
         format!("---\n{entries}---\n\n")
     })
-}
-
-fn ticket_markdown(ticket: &crate::Ticket) -> String {
-    format!(
-        "# {} · {}\n\n{}",
-        ticket.reference,
-        markdown_text(&ticket.title),
-        ticket.body
-    )
 }
 
 impl Workspace {

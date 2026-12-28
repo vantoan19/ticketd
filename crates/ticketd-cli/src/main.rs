@@ -1042,6 +1042,11 @@ enum Command {
         project: Option<String>,
         #[arg(long)]
         clear_project: bool,
+        /// A saved Agent by name, handle or ID. Assigning starts no work
+        #[arg(long, conflicts_with = "clear_assigned_agent")]
+        assigned_agent: Option<String>,
+        #[arg(long)]
+        clear_assigned_agent: bool,
         /// Set a field of the ticket's Project, as NAME=VALUE; repeatable
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
         fields: Vec<String>,
@@ -1653,8 +1658,10 @@ struct FindArgs {
     /// Only tickets in this Plan ID
     #[arg(long)]
     plan: Option<String>,
-    #[arg(long, value_parser = parse_status)]
-    status: Option<Status>,
+    /// A status of a project, or Todo, In progress, In review, Done, Canceled or Duplicate,
+    /// which covers every status of that kind
+    #[arg(long)]
+    status: Option<String>,
     #[command(flatten)]
     tag_filter: TagFilterArgs,
     #[arg(long, value_enum)]
@@ -1696,12 +1703,12 @@ impl FindArgs {
         let tag_groups = self
             .tag_filter
             .tag_group_filters(workspace, TagCollection::Tickets)?;
-        Ok(TicketFilter {
+        let status = self.status;
+        let mut filter = TicketFilter {
             query,
             project: self.project,
             unlinked: self.unlinked,
             plan: self.plan,
-            status: self.status,
             tags: self.tag_filter.tag,
             tag_groups,
             availability: self.availability.map(|a| match a {
@@ -1719,7 +1726,11 @@ impl FindArgs {
             limit: self.limit,
             offset: self.offset,
             ..TicketFilter::default()
-        })
+        };
+        if let Some(status) = status {
+            workspace.filter_status(&mut filter, &status)?;
+        }
+        Ok(filter)
     }
 }
 
@@ -2079,6 +2090,18 @@ enum StatusCommand {
         before: Option<String>,
         #[arg(long)]
         after: Option<String>,
+    },
+    /// Delete a status and move its tickets, those in Trash too
+    Delete {
+        project: String,
+        /// The status's name or ID
+        status: String,
+        /// The status its tickets move to; needed when it has tickets
+        #[arg(long)]
+        to: Option<String>,
+        /// The agent deleting it; omit for the person
+        #[arg(long)]
+        agent: Option<String>,
     },
 }
 
@@ -2546,6 +2569,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
         "body" => "The Markdown description",
         "body_file" => "Read the description from a file (- reads stdin)",
         "clear_project" => "Unlink the ticket from its project",
+        "clear_assigned_agent" => "Leave the ticket with no assigned Agent",
         "value" => "The URL, reference, path or verification result",
         "source" => "The source ticket, for example T-KQ12",
         "bodies" => "Include the Documents' text, not only their titles",
@@ -3485,50 +3509,61 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     serde_json::to_string(&workspace.restore_project_field(&project, &field)?)?
                 }
             },
-            ProjectCommand::Status { command } => {
-                serde_json::to_string(&match command {
-                    StatusCommand::Add {
-                        project,
-                        name,
-                        kind,
-                        color,
-                        before,
-                        after,
-                    } => workspace.add_project_status(
-                        &project,
-                        &name,
-                        kind,
-                        color,
-                        status_place(&before, &after),
-                    )?,
-                    StatusCommand::Edit {
-                        project,
-                        status,
+            ProjectCommand::Status { command } => match command {
+                StatusCommand::Add {
+                    project,
+                    name,
+                    kind,
+                    color,
+                    before,
+                    after,
+                } => serde_json::to_string(&workspace.add_project_status(
+                    &project,
+                    &name,
+                    kind,
+                    color,
+                    status_place(&before, &after),
+                )?)?,
+                StatusCommand::Edit {
+                    project,
+                    status,
+                    name,
+                    kind,
+                    color,
+                    default,
+                } => serde_json::to_string(&workspace.edit_project_status(
+                    &project,
+                    &status,
+                    ProjectStatusEdit {
                         name,
                         kind,
                         color,
                         default,
-                    } => workspace.edit_project_status(
-                        &project,
-                        &status,
-                        ProjectStatusEdit {
-                            name,
-                            kind,
-                            color,
-                            default,
-                        },
-                    )?,
-                    StatusCommand::Move {
-                        project,
-                        status,
-                        before,
-                        after,
-                    } => {
-                        let place = status_place(&before, &after).ok_or("name a place")?;
-                        workspace.move_project_status(&project, &status, place)?
-                    }
-                })?
-            }
+                    },
+                )?)?,
+                StatusCommand::Move {
+                    project,
+                    status,
+                    before,
+                    after,
+                } => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    serde_json::to_string(
+                        &workspace.move_project_status(&project, &status, place)?,
+                    )?
+                }
+                StatusCommand::Delete {
+                    project,
+                    status,
+                    to,
+                    agent,
+                } => serde_json::to_string(&workspace.delete_project_status(
+                    &project,
+                    &status,
+                    to.as_deref(),
+                    agent.as_deref(),
+                )?)?,
+            },
             ProjectCommand::Create {
                 name,
                 path,
@@ -3665,6 +3700,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             agent,
             project,
             clear_project,
+            assigned_agent,
+            clear_assigned_agent,
             fields,
             clear_fields,
         } => {
@@ -3690,6 +3727,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         Some(None)
                     } else {
                         project.map(Some)
+                    },
+                    assigned_agent: if clear_assigned_agent {
+                        Some(None)
+                    } else {
+                        assigned_agent.map(Some)
                     },
                     // The CLI never guards on a base revision: its change always applies.
                     ..TicketPatch::default()

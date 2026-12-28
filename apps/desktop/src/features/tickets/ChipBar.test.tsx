@@ -179,6 +179,7 @@ test("a narrow pane shows only present properties and adds a project through the
     "Project",
     "PlanL",
     "ReminderH",
+    "AgentA",
     "Blocked by…B",
     "Parent…",
     "Subticket…",

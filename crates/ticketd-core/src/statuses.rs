@@ -7,7 +7,7 @@
 //! keep the pair valid. The database refuses any other pair.
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -202,6 +202,35 @@ pub struct ProjectStatuses {
     pub statuses: Vec<ProjectStatus>,
 }
 
+/// What is known before a status is deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectStatusRemovalPreview {
+    /// The tickets that would move, those in Trash included.
+    pub tickets: u64,
+    pub suggested: Option<ProjectStatusRef>,
+}
+
+/// A deleted status and the tickets it moved: what Undo needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedProjectStatus {
+    pub project_id: String,
+    pub status: ProjectStatusRef,
+    /// Empty when no ticket had to move.
+    pub target: Option<ProjectStatusRef>,
+    pub tickets: Vec<RemovedStatusTicket>,
+    /// The order before the deletion, as status ids.
+    previous_order: Vec<String>,
+}
+
+/// A ticket a removal moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedStatusTicket {
+    pub reference: String,
+    /// The history row of the move. While it is the ticket's last status change,
+    /// nobody has changed the status since.
+    history_number: i64,
+}
+
 /// Where a status goes in the order, beside another named by name or id.
 #[derive(Debug, Clone, Copy)]
 pub enum StatusPlace<'a> {
@@ -335,21 +364,59 @@ pub(crate) fn write_kind(
     write(connection, ticket_id, kind, status.as_deref(), None, None)
 }
 
+/// The status a ticket that showed `from` takes in a Project with `kind`: `from` while
+/// the Project has it, else the Project's status with the same name and kind, else the
+/// kind's default. A built-in status (no `from`) has its kind's name.
+pub(crate) fn carried(
+    connection: &Connection,
+    from: Option<&str>,
+    project_id: Option<&str>,
+    kind: Status,
+) -> Result<Option<String>, Error> {
+    let Some(project_id) = project_id else {
+        return Ok(None);
+    };
+    let name = match from {
+        Some(from) => connection
+            .prepare_cached("SELECT name FROM project_statuses WHERE id = ?1")?
+            .query_row([from], |row| row.get::<_, String>(0))
+            .optional()?,
+        None => None,
+    }
+    .unwrap_or_else(|| kind.to_string())
+    .to_lowercase();
+    let mut own = rows(connection, project_id)?;
+    own.retain(|row| row.kind == kind);
+    let same = own
+        .iter()
+        .find(|row| Some(row.id.as_str()) == from)
+        .or_else(|| own.iter().find(|row| row.name.to_lowercase() == name));
+    match same {
+        Some(row) => Ok(Some(row.id.clone())),
+        None => default_of(connection, Some(project_id), kind),
+    }
+}
+
 /// Put a ticket in a Project. A status belongs to one Project, so a move takes the
-/// default of the ticket's kind in the new one, in the same write.
+/// status of the same name and kind in the new one, in the same write.
 pub(crate) fn set_project(
     connection: &Connection,
     ticket_id: &str,
     project_id: Option<&str>,
 ) -> Result<(), Error> {
+    let (current, kind): (Option<String>, String) = connection.query_row(
+        "SELECT project_id, status FROM tickets WHERE id = ?1",
+        [ticket_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if current.as_deref() == project_id {
+        return Ok(());
+    }
+    let (_, shown) = of_ticket(connection, ticket_id)?;
+    let status = carried(connection, shown.as_deref(), project_id, kind.parse()?)?;
     connection
-        .prepare_cached(&format!(
-            "UPDATE tickets SET project_id = ?1,
-                project_status_id = CASE WHEN project_id IS ?1 THEN project_status_id ELSE {} END
-              WHERE id = ?2",
-            default_sql("?1", "tickets.status")
-        ))?
-        .execute(params![project_id, ticket_id])?;
+        .prepare_cached("UPDATE tickets SET project_id = ?1, project_status_id = ?2 WHERE id = ?3")?
+        .execute(params![project_id, status, ticket_id])?;
     Ok(())
 }
 
@@ -404,6 +471,16 @@ pub(crate) fn named(
         return Ok(None);
     };
     Ok(find(&rows(connection, project_id)?, name).map(|row| row.id.clone()))
+}
+
+impl Row {
+    fn reference(&self) -> ProjectStatusRef {
+        ProjectStatusRef {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            color: self.color,
+        }
+    }
 }
 
 fn find<'a>(rows: &'a [Row], text: &str) -> Option<&'a Row> {
@@ -494,6 +571,21 @@ fn first_id(project_id: &str, kind: Status) -> String {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
 }
 
+/// The four statuses a Project's first change gives it.
+fn first_rows(project_id: &str) -> Vec<Row> {
+    (1..)
+        .zip(BUILT_IN.into_iter().take(4))
+        .map(|(index, (kind, color))| Row {
+            id: first_id(project_id, kind),
+            name: kind.to_string(),
+            kind,
+            color,
+            position: index * GAP,
+            default: true,
+        })
+        .collect()
+}
+
 /// The Project's statuses, creating them first if this is its first change.
 fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error> {
     projects::ensure_active(connection, project_id)?;
@@ -501,19 +593,8 @@ fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error
     if !existing.is_empty() {
         return Ok(existing);
     }
-    for (index, (kind, color)) in (1..).zip(BUILT_IN.into_iter().take(4)) {
-        insert(
-            connection,
-            project_id,
-            &Row {
-                id: first_id(project_id, kind),
-                name: kind.to_string(),
-                kind,
-                color,
-                position: index * GAP,
-                default: true,
-            },
-        )?;
+    for row in first_rows(project_id) {
+        insert(connection, project_id, &row)?;
     }
     rows(connection, project_id)
 }
@@ -587,6 +668,88 @@ fn keep_default(connection: &Connection, project_id: &str, kind: Status) -> Resu
     Ok(())
 }
 
+/// Move one ticket between two statuses of its Project, with all that a status change
+/// brings. A ticket in Trash moves too. Returns the number of its history row.
+fn move_ticket(
+    scope: &WriteScope<'_>,
+    reference: &str,
+    (from, from_kind): (&str, Status),
+    (to, to_kind): (&str, Status),
+    agent: Option<&str>,
+) -> Result<i64, Error> {
+    let ticket = scope.ticket_even_if_trashed(reference)?;
+    source::guard_change(scope, &ticket, None, None, to_kind)?;
+    let review = (to_kind == Status::InReview && from_kind != to_kind)
+        .then(|| inbox::ReviewNotificationBoundary::capture(scope))
+        .transpose()?;
+    write(scope, &ticket.id, to_kind, Some(to), None, None)?;
+    let (from_value, to_value) = (from_kind.to_string(), to_kind.to_string());
+    match review {
+        Some(review) => review.record(scope, &ticket.id, &from_value, agent)?,
+        None => history::record(scope, &ticket.id, "status", &from_value, &to_value, agent)?,
+    }
+    history::set_status_ids(scope, &ticket.id, Some(from), Some(to))?;
+    last_status_change(scope, &ticket.id)
+}
+
+fn last_status_change(connection: &Connection, ticket_id: &str) -> Result<i64, Error> {
+    Ok(connection.query_row(
+        "SELECT COALESCE(MAX(number), 0) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
+        [ticket_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// A Project keeps a status of the kinds Todo and Done.
+fn keep_one(
+    connection: &Connection,
+    project_id: &str,
+    all: &[Row],
+    row: &Row,
+) -> Result<(), Error> {
+    if matches!(row.kind, Status::Todo | Status::Done)
+        && !all
+            .iter()
+            .any(|other| other.id != row.id && other.kind == row.kind)
+    {
+        return Err(Error::ProjectStatus(format!(
+            "{} needs one {} status.",
+            projects::find(connection, project_id)?.name,
+            row.kind
+        )));
+    }
+    Ok(())
+}
+
+/// Where the app suggests that tickets go: a status of the same kind, the default first,
+/// else the one before it in the order, else the one after it.
+fn suggested(all: &[Row], row: &Row) -> Option<ProjectStatusRef> {
+    let index = all.iter().position(|other| other.id == row.id)?;
+    let others = || all.iter().filter(|other| other.id != row.id);
+    others()
+        .filter(|other| other.kind == row.kind)
+        .min_by_key(|other| !other.default)
+        .or_else(|| all[..index].last())
+        .or_else(|| others().next())
+        .map(Row::reference)
+}
+
+/// The tickets showing a status, those in Trash included.
+fn showing(connection: &Connection, project_id: &str, row: &Row) -> Result<Vec<String>, Error> {
+    // Until a Project has statuses of its own, every ticket of a kind shows the built-in one.
+    let (filter, value) = if rows(connection, project_id)?.is_empty() {
+        ("t.status = ?2".into(), row.kind.to_string())
+    } else {
+        (format!("{} = ?2", shown_sql("t")), row.id.clone())
+    };
+    Ok(connection
+        .prepare(&format!(
+            "SELECT t.reference FROM tickets t WHERE t.project_id = ?1 AND {filter} ORDER BY t.number"
+        ))?
+        .query_map(params![project_id, value], |ticket| ticket.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// Move a status to another kind, and every ticket showing it with it.
 fn change_kind(
     scope: &WriteScope<'_>,
@@ -600,12 +763,7 @@ fn change_kind(
             .iter()
             .any(|other| other.id != row.id && other.kind == wanted)
     };
-    if matches!(row.kind, Status::Todo | Status::Done) && !another(row.kind) {
-        return Err(Error::ProjectStatus(format!(
-            "a Project keeps at least one {} status",
-            row.kind
-        )));
-    }
+    keep_one(scope, project_id, &others, row)?;
     if default_of(scope, Some(project_id), row.kind)?.as_deref() == Some(&row.id) {
         pin(scope, project_id, row.kind)?;
     }
@@ -618,24 +776,13 @@ fn change_kind(
         .query_map([&row.id], |ticket| ticket.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     for reference in tickets {
-        let ticket = scope.ticket_even_if_trashed(&reference)?;
-        source::guard_change(scope, &ticket, None, None, kind)?;
-        let review = (kind == Status::InReview)
-            .then(|| inbox::ReviewNotificationBoundary::capture(scope))
-            .transpose()?;
-        write(scope, &ticket.id, kind, Some(&row.id), None, None)?;
-        match review {
-            Some(review) => review.record(scope, &ticket.id, &row.kind.to_string(), None)?,
-            None => history::record(
-                scope,
-                &ticket.id,
-                "status",
-                &row.kind.to_string(),
-                &kind.to_string(),
-                None,
-            )?,
-        }
-        history::set_status_ids(scope, &ticket.id, Some(&row.id), Some(&row.id))?;
+        move_ticket(
+            scope,
+            &reference,
+            (&row.id, row.kind),
+            (&row.id, kind),
+            None,
+        )?;
     }
     keep_default(scope, project_id, row.kind)?;
     keep_default(scope, project_id, kind)
@@ -773,6 +920,194 @@ impl Workspace {
                 )?;
             }
             list(scope, project_id)
+        })
+    }
+
+    /// How many tickets a deletion would move, and where to suggest they go.
+    pub fn project_status_removal(
+        &self,
+        project_id: &str,
+        status: &str,
+    ) -> Result<ProjectStatusRemovalPreview, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            projects::find(connection, project_id)?;
+            let mut all = rows(connection, project_id)?;
+            if all.is_empty() {
+                all = first_rows(project_id);
+            }
+            let row = required(&all, status)?;
+            keep_one(connection, project_id, &all, row)?;
+            Ok(ProjectStatusRemovalPreview {
+                tickets: showing(connection, project_id, row)?.len() as u64,
+                suggested: suggested(&all, row),
+            })
+        })
+    }
+
+    /// Delete a status and move every ticket showing it to `to`, in one step. The status
+    /// stays as a trashed row, so that history can still name it.
+    pub fn delete_project_status(
+        &mut self,
+        project_id: &str,
+        status: &str,
+        to: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<RemovedProjectStatus, Error> {
+        write_scope::run(&self.connection, |scope| {
+            let existing = own_rows(scope, project_id)?;
+            let row = required(&existing, status)?;
+            keep_one(scope, project_id, &existing, row)?;
+            let others: Vec<_> = existing
+                .iter()
+                .filter(|other| other.id != row.id)
+                .cloned()
+                .collect();
+            let target = to.map(|to| required(&others, to)).transpose()?;
+            let references = showing(scope, project_id, row)?;
+            keep_default(scope, project_id, row.kind)?;
+            let mut tickets = Vec::new();
+            match target {
+                Some(target) => {
+                    for reference in references {
+                        let history_number = move_ticket(
+                            scope,
+                            &reference,
+                            (&row.id, row.kind),
+                            (&target.id, target.kind),
+                            agent,
+                        )?;
+                        tickets.push(RemovedStatusTicket {
+                            reference,
+                            history_number,
+                        });
+                    }
+                }
+                None if !references.is_empty() => {
+                    return Err(Error::ProjectStatus(format!(
+                        "{} has {} ticket{}; name the status they move to, for example '{}'",
+                        row.name,
+                        references.len(),
+                        if references.len() == 1 { "" } else { "s" },
+                        suggested(&existing, row).map_or_else(String::new, |status| status.name)
+                    )));
+                }
+                None => {}
+            }
+            scope.execute(
+                "UPDATE project_statuses SET trashed = 1 WHERE id = ?1",
+                [&row.id],
+            )?;
+            keep_default(scope, project_id, row.kind)?;
+            Ok(RemovedProjectStatus {
+                project_id: project_id.to_owned(),
+                status: row.reference(),
+                target: target.map(Row::reference),
+                tickets,
+                previous_order: existing.iter().map(|row| row.id.clone()).collect(),
+            })
+        })
+    }
+
+    /// Restore a deleted status with its place and default mark, and move back each
+    /// ticket whose status nobody changed since. Returns the references of the others.
+    pub fn undo_project_status_removal(
+        &mut self,
+        removal: &RemovedProjectStatus,
+    ) -> Result<Vec<String>, Error> {
+        let project_id = removal.project_id.as_str();
+        let id = removal.status.id.as_str();
+        write_scope::run(&self.connection, |scope| {
+            projects::ensure_active(scope, project_id)?;
+            let (name, kind, default): (String, String, bool) = scope
+                .query_row(
+                    "SELECT name, kind, is_default FROM project_statuses
+                      WHERE id = ?1 AND project_id = ?2 AND trashed = 1",
+                    params![id, project_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    Error::ProjectStatus("this status is no longer there to restore".into())
+                })?;
+            let kind: Status = kind.parse()?;
+            let existing = rows(scope, project_id)?;
+            let lower = name.to_lowercase();
+            if existing.iter().any(|row| row.name.to_lowercase() == lower) {
+                return Err(Error::ProjectStatus(format!(
+                    "another status is now named '{name}'; rename it, then restore this one"
+                )));
+            }
+            // After the closest status that came before it, else before the next one.
+            let order = &removal.previous_order;
+            let index = order.iter().position(|other| other == id).unwrap_or(0);
+            let (before, after) = order.split_at(index);
+            let there = |other: &&String| existing.iter().any(|row| row.id == **other);
+            let place = before
+                .iter()
+                .rev()
+                .find(there)
+                .map(|other| StatusPlace::After(other))
+                .or_else(|| {
+                    after
+                        .iter()
+                        .find(there)
+                        .map(|other| StatusPlace::Before(other))
+                });
+            if let Some(place) = place {
+                let position = position_at(scope, project_id, id, place)?;
+                scope.execute(
+                    "UPDATE project_statuses SET position = ?1 WHERE id = ?2",
+                    params![position, id],
+                )?;
+            }
+            if default {
+                // Tickets naming only the kind stay where they are.
+                pin(scope, project_id, kind)?;
+                scope.execute(
+                    "UPDATE project_statuses SET is_default = 0 WHERE project_id = ?1 AND kind = ?2",
+                    params![project_id, kind.to_string()],
+                )?;
+            }
+            scope.execute(
+                "UPDATE project_statuses SET trashed = 0, is_default = ?1 WHERE id = ?2",
+                params![default, id],
+            )?;
+            let mut skipped = Vec::new();
+            for ticket in &removal.tickets {
+                // The history row is the receipt: it must be this removal's move, and
+                // still the ticket's last status change.
+                let moved: Option<(String, String, String, String)> = scope
+                    .query_row(
+                        "SELECT t.id, t.reference, t.status, t.project_status_id FROM ticket_history h
+                           JOIN tickets t ON t.id = h.ticket_id
+                          WHERE h.number = ?1 AND h.from_status_id = ?2
+                            AND t.project_id = ?3 AND t.project_status_id = h.to_status_id",
+                        params![ticket.history_number, id, project_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()?;
+                let Some((ticket_id, reference, current, shown)) = moved else {
+                    skipped.push(ticket.reference.clone());
+                    continue;
+                };
+                if last_status_change(scope, &ticket_id)? != ticket.history_number {
+                    skipped.push(reference);
+                    continue;
+                }
+                match move_ticket(
+                    scope,
+                    &reference,
+                    (&shown, current.parse()?),
+                    (id, kind),
+                    None,
+                ) {
+                    Ok(_) => {}
+                    // Its source decides the status now.
+                    Err(Error::ExternalStatus { .. }) => skipped.push(reference),
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(skipped)
         })
     }
 

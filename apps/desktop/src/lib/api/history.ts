@@ -12,6 +12,9 @@ const baseHistoryEntrySchema = lazySchema(() =>
     timestamp: z.string(),
     editing_agent: z.string().nullable(),
     origin: recordOriginSchema.nullish(),
+    /** The Agents' names on an `assigned_agent` change; the values are IDs. */
+    from_agent: z.string().optional(),
+    to_agent: z.string().optional(),
   }),
 );
 

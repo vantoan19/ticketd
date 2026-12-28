@@ -502,10 +502,13 @@ pub(crate) fn apply_file_value(
 ) -> Result<(), Error> {
     let value = match (by_id(connection, field_id)?, value) {
         // A refused value is that one file's fault: it is skipped, the rest syncs.
-        (Some(def), Some(value)) => def.normalize(&input_of(value)).map_err(|error| match error {
-            Error::TicketField(words) => Error::SyncFile(words),
-            other => other,
-        })?,
+        (Some(def), Some(value)) => {
+            def.normalize(&input_of(value))
+                .map_err(|error| match error {
+                    Error::TicketField(words) => Error::SyncFile(words),
+                    other => other,
+                })?
+        }
         (_, value) => value.cloned(),
     };
     store(connection, ticket_id, field_id, value.as_ref())

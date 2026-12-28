@@ -213,19 +213,15 @@ impl Workspace {
                 // Duplicate needs its canonical ticket and is set by its own workflow.
                 let status = version.status.filter(|status| *status != Status::Duplicate);
                 // The version's own status while the Project still has it, else the
-                // default of its kind.
+                // one of the same name, else the default of its kind.
                 let project_status = match (status, &version.project_status) {
-                    (Some(kind), Some(own))
-                        if statuses::belongs(
-                            &self.connection,
-                            &own.id,
-                            project.as_deref(),
-                            kind,
-                        )? =>
-                    {
-                        Some(own.id.clone())
-                    }
-                    (Some(kind), _) => {
+                    (Some(kind), Some(own)) => statuses::carried(
+                        &self.connection,
+                        Some(&own.id),
+                        project.as_deref(),
+                        kind,
+                    )?,
+                    (Some(kind), None) => {
                         statuses::default_of(&self.connection, project.as_deref(), kind)?
                     }
                     (None, _) => None,

@@ -54,6 +54,8 @@ pub use office::{
     DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
     read_spreadsheet,
 };
+mod assigned_agent;
+pub use assigned_agent::AssignedAgent;
 mod agent_memory;
 mod fields;
 pub use agent_memory::{
@@ -192,9 +194,12 @@ mod project_remote;
 mod projects;
 mod relationships;
 pub use relationships::RelationshipKind;
+mod status_columns;
+pub use status_columns::ProjectStatusColumn;
 mod statuses;
 pub use statuses::{
-    ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatuses, StatusPlace,
+    ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatusRemovalPreview,
+    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusPlace,
 };
 mod search;
 pub use search::{
@@ -444,8 +449,12 @@ pub enum Error {
     /// A Project status that cannot be named, or a change to one that is refused.
     #[error("{0}")]
     ProjectStatus(String),
+    /// A field, or a value for one, that is refused.
     #[error("{0}")]
     TicketField(String),
+    /// A name that no saved Agent has, or that more than one has.
+    #[error("{0}")]
+    AssignedAgent(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -915,6 +924,10 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<ProjectStatusRef>,
+    /// The Agent assigned to it. Assigning starts no work.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<AssignedAgent>,
     /// The values of its fields, left out when it has none.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -992,6 +1005,23 @@ pub struct TicketPatch {
     /// The id of the Project status a person acted on, checked like `expected_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_status: Option<String>,
+    /// A saved Agent by name, handle or id to assign; null clears it.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_project_patch"
+    )]
+    pub assigned_agent: Option<Option<String>>,
+    /// The id of the Agent a person saw assigned, or null for none, checked like
+    /// `expected_status`.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_project_patch"
+    )]
+    pub expected_assigned_agent: Option<Option<String>>,
     #[cfg_attr(
         feature = "desktop-bindings",
         ts(
@@ -1041,6 +1071,10 @@ struct PatchInput {
     status: Option<String>,
     project_status: Option<String>,
     expected_project_status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    assigned_agent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    expected_assigned_agent: Option<Option<String>>,
     #[serde(default)]
     fields: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default)]
@@ -1078,6 +1112,8 @@ impl TryFrom<PatchInput> for TicketPatch {
             status,
             project_status,
             expected_project_status: input.expected_project_status,
+            assigned_agent: input.assigned_agent,
+            expected_assigned_agent: input.expected_assigned_agent,
             fields: input.fields,
             expected_fields: input.expected_fields,
             editing_agent: input.editing_agent,
@@ -1996,6 +2032,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
             )
         })?,
         project_status: None,
+        assigned_agent: None,
         fields: Vec::new(),
         status_history_number: None,
         body: row.get(4)?,

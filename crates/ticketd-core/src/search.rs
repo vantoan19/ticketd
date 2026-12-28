@@ -77,6 +77,8 @@ pub struct TicketFilter {
     pub unlinked: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
+    /// Project statuses by ID; a ticket passes with the kind above or one of these.
+    pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
     /// Individual tag identities remain valid across membership and appearance changes.
     pub tag_ids: Vec<String>,
@@ -97,6 +99,7 @@ impl Default for TicketFilter {
             unlinked: false,
             plan: None,
             status: None,
+            project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
             tag_groups: vec![],
@@ -153,6 +156,9 @@ pub struct TicketRow {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<crate::ProjectStatusRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<crate::AssignedAgent>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -438,9 +444,14 @@ impl Workspace {
             sql.push_str(" AND t.plan_id = ?");
             values.push(plan.clone().into());
         }
-        if let Some(status) = filter.status {
-            sql.push_str(" AND t.status = ?");
-            values.push(status.to_string().into());
+        if filter.status.is_some() || !filter.project_statuses.is_empty() {
+            let (any, more) = crate::status_columns::condition(
+                &self.connection,
+                filter.status,
+                &filter.project_statuses,
+            )?;
+            sql.push_str(&any);
+            values.extend(more);
         }
         for tag in &filter.tags {
             let tag = tag.trim().to_lowercase();
@@ -606,6 +617,7 @@ impl Workspace {
                         availability: row.get(8)?,
                         local_number: row.get(9)?,
                         project_status: row.get(10)?,
+                        assigned_agent: None,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
@@ -747,14 +759,7 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut counts = StatusCounts::default();
             for (status, count) in rows {
-                match status.parse::<Status>()? {
-                    Status::Todo => counts.todo = count,
-                    Status::InProgress => counts.in_progress = count,
-                    Status::InReview => counts.in_review = count,
-                    Status::Done => counts.done = count,
-                    Status::Canceled => counts.canceled = count,
-                    Status::Duplicate => counts.duplicate = count,
-                }
+                counts.add(status.parse()?, count);
             }
             Ok(counts)
         })
