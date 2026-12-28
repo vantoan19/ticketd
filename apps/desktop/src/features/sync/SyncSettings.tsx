@@ -7,7 +7,6 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FailureDetails } from "@/components/ui/failure-alert";
-import { PathText } from "@/components/ui/path-text";
 import { RevealButton } from "@/components/ui/reveal-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -131,7 +130,7 @@ export function SyncSettings({
       )}
       {/* What stopped a first sync is shown with its action, not as progress standing still. */}
       {connected && (!status.first_sync || status.recovery) ? (
-        <SyncConnected status={status} />
+        <SyncConnected status={status} onSettings={computers.setSettings} />
       ) : (
         <ol className="sync-rail" aria-label="Sync setup">
           <RailStep
@@ -278,7 +277,7 @@ function Replaced({
   }, [downloading, syncedAt]);
   return (
     <div className="sync-block">
-      <Alert role="status" tone={syncWarning ? "attention" : "neutral"}>
+      <Alert role="status" flat tone={syncWarning ? "attention" : "neutral"}>
         <AlertTitle>This Workspace was replaced</AlertTitle>
         {(safetyBackup || syncWarning || skipped > 0) && (
           <AlertDescription>
@@ -286,9 +285,6 @@ function Replaced({
               <>
                 A safety backup of the Workspace this computer had before is
                 kept.
-                <span className="sync-safety-path">
-                  <PathText path={safetyBackup} />
-                </span>
               </>
             )}
             {syncWarning && (

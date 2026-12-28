@@ -122,6 +122,9 @@
   height: 36px;
   margin-inline-start: 20px;
 }
+.map-others li > span {
+  min-width: 0;
+}
 .map-others li::before {
   content: "";
   position: absolute;
@@ -451,11 +454,6 @@
   line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
-.sync-safety-path {
-  display: flex;
-  min-width: 0;
-  margin-top: 4px;
-}
 .sync-summary {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -529,6 +527,7 @@
   .map-name,
   .map-node .map-note {
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   .sync-map:has(.map-others) {
     grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
@@ -545,6 +544,8 @@
   }
   .map-others li {
     grid-template-columns: 45px minmax(0, 1fr);
+    height: auto;
+    min-height: 36px;
     margin-inline-start: 0;
   }
   .map-others li::before {

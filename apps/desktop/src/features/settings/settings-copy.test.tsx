@@ -230,6 +230,17 @@ test("every search entry's title and description are on the page it opens", asyn
     for (const entry of SETTINGS_ENTRIES.filter(
       (candidate) => candidate.section === section.id,
     )) {
+      // A setting shown under another live value (a stop on the Workspace sync rail)
+      // identifies itself via `data-setting` instead of repeating its search title/copy.
+      const marked = Array.from(
+        container.querySelectorAll("[data-setting]"),
+      ).find(
+        (element) =>
+          !element.closest("[hidden]") &&
+          plain(element.getAttribute("data-setting") ?? "") ===
+            plain(entry.title),
+      );
+      if (marked) continue;
       if (!page.includes(plain(entry.title)))
         drifted.push(`${section.id}: title "${entry.title}"`);
       // Search opens the page and shows this element.

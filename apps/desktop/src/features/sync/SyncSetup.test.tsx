@@ -436,7 +436,17 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   expect(
     screen.queryByText("The final Workspace directory sync failed."),
   ).toBeNull();
-  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "A safety backup of the Workspace this computer had before is kept.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("workspace.sqlite3.safety-1.sqlite3")).toBeNull();
+  vi.mocked(workspaceClient.reveal).mockResolvedValue(undefined);
+  fireEvent.click(screen.getByRole("button", { name: /^Show in / }));
+  expect(workspaceClient.reveal).toHaveBeenCalledWith(
+    "/ticketd/workspace.sqlite3.safety-1.sqlite3",
+  );
   await revealFailureDetails();
   expect(
     screen.getByText("The final Workspace directory sync failed."),
@@ -573,7 +583,7 @@ test("a folder this computer synced before is offered first, and nothing is repl
   expect(screen.queryByRole("radio", { name: /separate/ })).toBeNull();
   press("Reconnect");
   expect(
-    await screen.findByRole("heading", { name: "Computers" }),
+    await screen.findByRole("list", { name: "Workspace sync" }),
   ).toBeTruthy();
   expect(api.reconnect).toHaveBeenCalled();
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
