@@ -288,6 +288,7 @@ test("a synced bucket names the storage, sign-in and address on the rail and ope
   ).toBeTruthy();
   expect(stops[1]?.textContent).toContain("S3");
   expect(stops[1]?.textContent).toContain(`profile “work” · ${ARN}`);
+  expect(stops[1]?.textContent).not.toContain("null");
   expect(
     within(stops[1]!).getByRole("button", { name: "Disconnect…" }),
   ).toBeTruthy();
@@ -303,6 +304,16 @@ test("a synced bucket names the storage, sign-in and address on the rail and ope
   );
   expect(api.openFolder).toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Copy s3/ })).toBeNull();
+});
+
+test("a synced bucket without an account string shows only the profile name", async () => {
+  api.status.mockResolvedValue(connected({ account: null }));
+  show();
+  const rail = await screen.findByRole("list", { name: "Workspace sync" });
+  const storageStop = within(rail).getAllByRole("listitem")[1]!;
+  expect(storageStop.textContent).toContain("profile “work”");
+  expect(storageStop.textContent).not.toContain("null");
+  expect(storageStop.textContent).not.toContain("·");
 });
 
 test("another S3 service has no console, so its address is copied", async () => {

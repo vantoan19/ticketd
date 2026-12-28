@@ -146,7 +146,7 @@ describe("QuickCapturePage", () => {
     expect(client.openScreenCaptureSettings).toHaveBeenCalledTimes(1);
   });
 
-  it("places Global shortcut before Menu bar and hides Screen capture when unsupported", async () => {
+  it("keeps Menu bar before Global shortcut and hides Screen capture when unsupported", async () => {
     const client = makeClient({
       screenCapturePermission: vi.fn(async () => ({
         supported: false,

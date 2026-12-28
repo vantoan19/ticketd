@@ -86,6 +86,7 @@ export function SyncSettings({
   if (connected !== wasConnected) {
     setWasConnected(connected);
     if (connected) setIntent(null);
+    setWay(null);
     setStep(1);
     setSwitching(false);
     setStep2Busy(false);
@@ -109,13 +110,13 @@ export function SyncSettings({
           provider={null}
           way={null}
         />
-        <StatusSkeleton />
         <ol className="sync-rail" aria-label="Sync setup">
           <RailStep number={1} state="next" title="Start or join" />
           <RailStep number={2} state="next" title="Where it syncs" />
           <RailStep number={3} state="next" title="Choose a Workspace" />
           <RailStep number={4} state="next" title="In sync" />
         </ol>
+        <StatusSkeleton />
       </div>
     );
   }

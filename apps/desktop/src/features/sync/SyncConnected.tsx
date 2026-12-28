@@ -595,9 +595,9 @@ function StopSyncing({ status }: { status: SyncStatus }) {
       title={storageName(status.provider).full}
       answer={
         <span className="wrap-anywhere">
-          {status.s3
-            ? `profile “${status.s3.profile}” · ${status.account}`
-            : status.account}
+          {[status.s3 && `profile “${status.s3.profile}”`, status.account]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       }
       action={

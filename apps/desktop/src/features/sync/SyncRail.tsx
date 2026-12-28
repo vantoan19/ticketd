@@ -10,6 +10,7 @@ import {
 import type { SyncDevice, SyncProvider, SyncStatus } from "@/lib/sync-api";
 import { useNow } from "@/lib/use-now";
 import { agoWords } from "./sync-words";
+import { storageName } from "./storage-name";
 
 /** Other computers drawn before "Show all". */
 const SHOWN = 3;
@@ -89,11 +90,7 @@ export function SyncMap({
           )}
         </span>
         <span className="map-name">
-          {provider === "s3"
-            ? "S3"
-            : provider
-              ? "Google Drive"
-              : "Your storage"}
+          {provider ? storageName(provider).full : "Your storage"}
         </span>
         {first ? (
           <span className="map-note">

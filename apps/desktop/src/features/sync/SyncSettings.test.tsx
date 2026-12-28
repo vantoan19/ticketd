@@ -110,6 +110,8 @@ test("while the status is read, the page shows the setup track and a row-shaped 
   const { container } = show();
   const track = screen.getByRole("list", { name: "Sync setup" });
   expect(within(track).getAllByRole("listitem")).toHaveLength(4);
+  const map = container.querySelector(".sync-map")!;
+  expect(map.nextElementSibling).toBe(track);
   expect(
     screen.getByRole("status", { name: "Reading Google Drive" }),
   ).toBeTruthy();
