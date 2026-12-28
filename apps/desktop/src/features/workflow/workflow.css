@@ -714,11 +714,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wf-panel-add.wf-panel-add {
+.wf-panel-add {
   align-self: flex-start;
   margin-inline-start: -8px;
+}
+.wf-panel-add > .ui-button {
   color: var(--muted-foreground);
 }
-.wf-panel-add.wf-panel-add:hover {
+.wf-panel-add > .ui-button:hover {
   color: var(--foreground);
 }

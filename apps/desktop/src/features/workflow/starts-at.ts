@@ -32,7 +32,8 @@ export function startsAt(
         reached &&
         conditions.every(
           (condition) =>
-            condition.kind !== "project" || condition.any_of.includes(projectId),
+            condition.kind !== "project" ||
+            condition.any_of.includes(projectId),
         )
       );
     })
