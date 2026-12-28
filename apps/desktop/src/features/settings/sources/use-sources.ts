@@ -15,7 +15,7 @@ import { sourcesClient, type SourceEntry } from "@/lib/api/sources";
 
 /**
  * The sources this build offers. Settings shows a source only once the core has
- * reported its connector, so nothing appears while loading or when the list
+ * reported its source, so nothing appears while loading or when the list
  * cannot be read. The workspace reads the list once for every view; a view
  * rendered alone reads it itself.
  */

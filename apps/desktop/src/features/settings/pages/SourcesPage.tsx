@@ -83,9 +83,7 @@ export function SourcesPage({
   const [opening, setOpening] = useState<string | null>(null);
   useEffect(() => {
     if (!active || !opening || checking || blocked) return;
-    const entry = entries.find(
-      ({ connector }) => connector.provider === opening,
-    );
+    const entry = entries.find(({ source }) => source.provider === opening);
     if (!entry) return;
     // The page leaves with the navigation, so there is nothing to reset.
     onOpen(sourcePageId(entry));
@@ -97,8 +95,8 @@ export function SourcesPage({
     JSON.stringify([projectSetup.setup.projectId, projectSetup.setup.provider]);
   const currentProjectEntry = projectSetup
     ? entries.find(
-        ({ connector, next_id, unavailable }) =>
-          connector.provider === projectSetup.setup.provider &&
+        ({ source, next_id, unavailable }) =>
+          source.provider === projectSetup.setup.provider &&
           next_id &&
           !unavailable,
       )
@@ -264,7 +262,7 @@ function SourceTableRow({
           <IconTile>
             {row.entry ? (
               <SourceIcon
-                svg={row.entry.connector.presentation?.icon_svg}
+                svg={row.entry.source.presentation?.icon_svg}
                 size={18}
               />
             ) : (

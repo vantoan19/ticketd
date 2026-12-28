@@ -110,7 +110,7 @@ function CredentialDialog({
     entry: currentEntry,
     saved: currentSaved,
   });
-  const fields = entry.connector.schema.fields;
+  const fields = entry.source.schema.fields;
   const [draft, setDraft] = useState(() =>
     draftFromConfig(fields, saved.config),
   );
@@ -166,7 +166,7 @@ function CredentialDialog({
         if (!open) onClose();
       }}
       title="Re-enter credentials"
-      description={`Update the credentials for ${saved.name ?? entry.connector.name}.`}
+      description={`Update the credentials for ${saved.name ?? entry.source.name}.`}
       primaryLabel={busy ? "Saving…" : "Save credentials"}
       blockedReason={
         busy
@@ -181,7 +181,7 @@ function CredentialDialog({
     >
       <SchemaForm
         fields={fields}
-        presentation={entry.connector.presentation?.fields}
+        presentation={entry.source.presentation?.fields}
         draft={draft}
         storedSecrets={stored}
         secretsOnly
@@ -202,10 +202,10 @@ function CredentialDialog({
  * What to do when the credential is missing or refused. Not signed in needs a
  * sign-in, not "connecting again", and the way to it is named.
  */
-function signInStep(connector: SourceEntry["connector"]) {
+function signInStep(source: SourceEntry["source"]) {
   return (
-    connector.presentation?.sign_in.desktop_instruction ??
-    `Sign in to ${connector.name} on this computer, then choose Check connection.`
+    source.presentation?.sign_in.desktop_instruction ??
+    `Sign in to ${source.name} on this computer, then choose Check connection.`
   );
 }
 
@@ -266,16 +266,16 @@ export function SourceCard({
   onProjectLinked?: (projectId: string, connection: string) => void;
 }) {
   const now = useNow();
-  const { connector } = entry;
-  const { presentation, provider } = connector;
+  const { source } = entry;
+  const { presentation, provider } = source;
   const programMissing = missingProgramRecovery !== undefined;
   const approvalRevision = entry.extension?.approval_revision;
   const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
-  const [name, setName] = useState(connector.name);
+  const [name, setName] = useState(source.name);
   const firstConnectionId = !saved ? entry.next_id : undefined;
   const connectionId = adding?.id ?? saved?.id;
-  const publishes = connector.capabilities.includes("publish");
-  const syncedFields = connector.capabilities.includes("comments")
+  const publishes = source.capabilities.includes("publish");
+  const syncedFields = source.capabilities.includes("comments")
     ? "title, description, state and comments"
     : "title, description and state";
   const schedule = useSourceActivity();
@@ -297,7 +297,7 @@ export function SourceCard({
     health === undefined ||
     health.health === "synced" ||
     health.health === "waiting";
-  const fields = connector.schema.fields;
+  const fields = source.schema.fields;
   const [draft, setDraft] = useState<Draft>(() =>
     draftFromConfig(
       fields,
@@ -449,7 +449,7 @@ export function SourceCard({
     programMissing
       ? Promise.resolve([])
       : sourcesClient.options(
-          connector.provider,
+          source.provider,
           field,
           query,
           config,
@@ -497,7 +497,7 @@ export function SourceCard({
     let next: Account;
     try {
       const info = await sourcesClient.checkConnection(
-        connector.provider,
+        source.provider,
         config,
         connectionId,
         approvalRevision,
@@ -510,7 +510,7 @@ export function SourceCard({
       } else {
         const failure = describeFailure(
           sourceFailure,
-          `check your ${connector.name} account`,
+          `check your ${source.name} account`,
         );
         next = SIGNED_OUT.includes(failure.code)
           ? { status: "signed_out", failure }
@@ -591,7 +591,7 @@ export function SourceCard({
       "previewing",
       () =>
         sourcesClient.preview(
-          connector.provider,
+          source.provider,
           config,
           connectionId,
           approvalRevision,
@@ -611,7 +611,7 @@ export function SourceCard({
       () =>
         adding
           ? sourcesClient.add(
-              connector.provider,
+              source.provider,
               adding.id,
               name,
               config,
@@ -619,14 +619,14 @@ export function SourceCard({
             )
           : firstConnectionId
             ? sourcesClient.add(
-                connector.provider,
+                source.provider,
                 firstConnectionId,
-                connector.name,
+                source.name,
                 config,
                 approvalRevision,
               )
             : sourcesClient.save(
-                connector.provider,
+                source.provider,
                 config,
                 connectionId,
                 approvalRevision,
@@ -781,12 +781,10 @@ export function SourceCard({
       <StatusLabel tone="positive">Signed in as {signedIn}</StatusLabel>
     ) : account === null || account.status === "checking" ? (
       <span className="source-checking">
-        Checking your {connector.name} account…
+        Checking your {source.name} account…
       </span>
     ) : account.status === "signed_out" ? (
-      <StatusLabel tone="attention">
-        Not signed in to {connector.name}
-      </StatusLabel>
+      <StatusLabel tone="attention">Not signed in to {source.name}</StatusLabel>
     ) : account.status === "settings" ? (
       <StatusLabel tone={settingsProblem ? "attention" : "neutral"}>
         {settingsProblem
@@ -795,7 +793,7 @@ export function SourceCard({
       </StatusLabel>
     ) : (
       <StatusLabel tone="attention">
-        Couldn't check your {connector.name} account
+        Couldn't check your {source.name} account
       </StatusLabel>
     );
   const accountFailure =
@@ -814,14 +812,14 @@ export function SourceCard({
         ? "Update the settings below, then check again."
         : "Check the updated settings to verify the connection."
       : accountFailure && needsSignIn(accountFailure.code)
-        ? signInStep(connector)
+        ? signInStep(source)
         : accountFailure?.sentence;
   const healthSentence = health?.error
     ? needsSignIn(health.error.code)
-      ? signInStep(connector)
+      ? signInStep(source)
       : describeFailure(
           { code: health.error.code, message: health.error.message },
-          `sync ${connector.name}`,
+          `sync ${source.name}`,
         ).sentence
     : undefined;
   const healthRepeatsAccount =
@@ -835,8 +833,8 @@ export function SourceCard({
       onBack={adding ? adding.onCancel : (onBack ?? (() => {}))}
       label={
         adding
-          ? `Add ${connector.name} connection`
-          : (entry.saved?.name ?? connector.name)
+          ? `Add ${source.name} connection`
+          : (entry.saved?.name ?? source.name)
       }
       icon={CircleDot}
       iconContent={<SourceIcon svg={presentation?.icon_svg} />}
@@ -847,7 +845,7 @@ export function SourceCard({
           tag
         )
       }
-      lede={`Bring matching ${connector.name} issues into this workspace. Their ${syncedFields} sync inward; ${connector.name} stays the place to edit them.`}
+      lede={`Bring matching ${source.name} issues into this workspace. Their ${syncedFields} sync inward; ${source.name} stays the place to edit them.`}
       endSlot={
         <StatusLabel tone={short.tone} size="caption">
           {short.text}
@@ -914,10 +912,10 @@ export function SourceCard({
             description={
               saved
                 ? publishes
-                  ? `Routine sync only reads; ticketd writes to ${connector.name} only when you publish a ticket.`
-                  : `Routine sync only reads from ${connector.name}.`
+                  ? `Routine sync only reads; ticketd writes to ${source.name} only when you publish a ticket.`
+                  : `Routine sync only reads from ${source.name}.`
                 : publishes
-                  ? `Save discovery rules below to connect this workspace. Until then tickets can't be published to ${connector.name}.`
+                  ? `Save discovery rules below to connect this workspace. Until then tickets can't be published to ${source.name}.`
                   : "Save discovery rules below to connect this workspace."
             }
           />
@@ -938,8 +936,8 @@ export function SourceCard({
               accountSentence
                 ? accountSentence
                 : signedIn
-                  ? `ticketd uses your own ${connector.name} permissions.`
-                  : `ticketd uses your own ${connector.name} sign-in and permissions.`
+                  ? `ticketd uses your own ${source.name} permissions.`
+                  : `ticketd uses your own ${source.name} sign-in and permissions.`
             }
             trailing={
               credentialRecovery ? (
@@ -970,10 +968,10 @@ export function SourceCard({
                   <StatusLabel tone="attention">
                     <span data-health={health.health}>
                       {health.health === "unavailable"
-                        ? `${connector.name} is unavailable`
+                        ? `${source.name} is unavailable`
                         : health.health === "delayed"
-                          ? `${connector.name} sync is delayed`
-                          : `${connector.name} is partly synced`}
+                          ? `${source.name} sync is delayed`
+                          : `${source.name} is partly synced`}
                     </span>
                   </StatusLabel>
                 }
@@ -993,7 +991,7 @@ export function SourceCard({
       </SettingsSection>
       <SettingsSection
         title="Discovery"
-        caption={`Choose the open issues to discover. Matching issues are imported as tickets on the next sync. Nothing is changed in ${connector.name}.`}
+        caption={`Choose the open issues to discover. Matching issues are imported as tickets on the next sync. Nothing is changed in ${source.name}.`}
       >
         <SettingsList>
           <SettingsRow variant="stacked">
@@ -1048,7 +1046,7 @@ export function SourceCard({
           }}
         />
       )}
-      {connector.provider === "github" && saved?.id && (
+      {source.provider === "github" && saved?.id && (
         <SourceRepositoryRoutes
           connection={saved.id}
           hidden={hidden}
@@ -1095,11 +1093,11 @@ export function SourceCard({
                 {activeSync?.stopping
                   ? "Canceling sync…"
                   : refreshing
-                    ? `Syncing ${connector.name}…${progressLabel ? ` · ${progressLabel}` : ""}`
+                    ? `Syncing ${source.name}…${progressLabel ? ` · ${progressLabel}` : ""}`
                     : outcome?.canceled
                       ? "Sync canceled"
                       : lastRefreshed
-                        ? `${syncing ? "Synced" : "Last synced"} ${ago(lastRefreshed, now) ?? formatDateTime(lastRefreshed)}${health?.last_checked_tickets != null ? ` · ${health.last_checked_tickets} ${connector.name} ${health.last_checked_tickets === 1 ? "ticket" : "tickets"} checked` : ""}`
+                        ? `${syncing ? "Synced" : "Last synced"} ${ago(lastRefreshed, now) ?? formatDateTime(lastRefreshed)}${health?.last_checked_tickets != null ? ` · ${health.last_checked_tickets} ${source.name} ${health.last_checked_tickets === 1 ? "ticket" : "tickets"} checked` : ""}`
                         : "Not synced yet"}
               </span>
             }

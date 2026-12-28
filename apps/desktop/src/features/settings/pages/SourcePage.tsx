@@ -54,8 +54,8 @@ export function SourcePage({
   const manage = connection ? (
     <SourceManage
       id={connection}
-      name={entry.saved?.name ?? entry.connector.name}
-      sourceName={entry.connector.name}
+      name={entry.saved?.name ?? entry.source.name}
+      sourceName={entry.source.name}
       {...(entry.next_id &&
         !entry.unavailable && { onAdd: () => setAdding(true) })}
       onRemoved={() => {
@@ -104,7 +104,7 @@ export function SourcePage({
       <SettingsDrillIn
         parent="ticket-sources"
         onBack={onBack}
-        label={entry.saved?.name ?? entry.connector.name}
+        label={entry.saved?.name ?? entry.source.name}
         icon={CircleDot}
         titleAccessory={custom && <CustomTag />}
         lede="The program for this source is missing or has changed, so ticketd can't read it. Its tickets keep their last synced content."

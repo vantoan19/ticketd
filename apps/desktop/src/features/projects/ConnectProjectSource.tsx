@@ -127,8 +127,8 @@ function ProjectSourceReview({
     (candidates.length > 1 || (candidates.length === 1 && !candidate));
   const source = candidate?.source;
   const sourceName =
-    entries?.find(({ connector }) => connector.provider === candidate?.provider)
-      ?.connector.name ?? candidate?.name;
+    entries?.find(({ source }) => source.provider === candidate?.provider)
+      ?.source.name ?? candidate?.name;
   useEffect(() => {
     if (!source) return;
     let current = true;

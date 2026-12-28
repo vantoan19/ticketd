@@ -32,11 +32,11 @@ const minutesAgo = (minutes: number) =>
 
 const github: SourceEntry = {
   ...githubSource,
-  connector: {
-    ...githubSource.connector,
+  source: {
+    ...githubSource.source,
     schema: { fields: [] },
     presentation: {
-      ...githubSource.connector.presentation!,
+      ...githubSource.source.presentation!,
       target: {
         field: "repositories",
         label: "Repository",
@@ -49,7 +49,7 @@ const github: SourceEntry = {
   next_id: "github",
 };
 const linear: SourceEntry = {
-  connector: {
+  source: {
     provider: "linear",
     name: "Linear",
     contract_version: 2,
@@ -76,7 +76,7 @@ const linear: SourceEntry = {
   next_id: "linear",
 };
 const jira: SourceEntry = {
-  connector: {
+  source: {
     provider: "jira",
     name: "Jira",
     contract_version: 2,

@@ -23,7 +23,7 @@ vi.mock(
   async () => (await import("./app-test-mocks")).codeMirrorMock,
 );
 
-import { githubSource } from "@/test/source-fixtures";
+import { githubWireSource } from "@/test/source-fixtures";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { SourceHealth } from "@/lib/api/sources";
 import { chooseFilter } from "@/test/filters";
@@ -1335,7 +1335,7 @@ test("the sidebar popup follows persisted source health and keeps the list", asy
     count_tickets: counted({ todo: 1 }),
     list_sources: [
       {
-        ...githubSource,
+        ...githubWireSource,
         saved: {
           provider: "github",
           id: "github-2",

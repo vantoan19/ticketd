@@ -70,7 +70,7 @@ const fresh: SetupReadings = {
 
 const source = (provider: string, name: string): SourceEntry =>
   ({
-    connector: { provider, name, schema: { fields: [] } },
+    source: { provider, name, schema: { fields: [] } },
     saved: { provider, config: {}, account: "a", saved_at: "2026-11-25" },
   }) as unknown as SourceEntry;
 
@@ -263,9 +263,9 @@ test("steps 3 to 5 tick from GitHub issue import, sync and the system's permissi
   );
   expect(setupStep(state, "sync").description).toBe("Synced through S3.");
   expect(setupStep(state, "notifications").done).toBe(true);
-  // A connector that was never saved is not a connection.
+  // A source that was never saved is not a connection.
   const unsaved = {
-    connector: { provider: "linear", name: "Linear" },
+    source: { provider: "linear", name: "Linear" },
     saved: null,
   } as unknown as SourceEntry;
   expect(

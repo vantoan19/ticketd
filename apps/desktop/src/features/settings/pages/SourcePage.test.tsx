@@ -48,8 +48,8 @@ const connected: SourceEntry = { ...githubSource, saved };
 const withRepositories: SourceEntry = {
   ...connected,
   next_id: "github-3",
-  connector: {
-    ...githubSource.connector,
+  source: {
+    ...githubSource.source,
     schema: {
       fields: [
         {
@@ -199,8 +199,8 @@ test("a source that is not connected yet has nothing to rename or remove", async
 test("an unavailable source's page says what happened and still renames and removes", async () => {
   vi.mocked(sourcesClient.remove).mockResolvedValue(undefined);
   const unavailable: SourceEntry = {
-    connector: {
-      ...githubSource.connector,
+    source: {
+      ...githubSource.source,
       name: "Fixture Tracker",
       provider: "tracker",
     },

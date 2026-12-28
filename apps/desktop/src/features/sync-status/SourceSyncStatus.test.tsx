@@ -452,12 +452,12 @@ test("offers Add when there are no saved ticket sources", async () => {
 test("shows the saved Linear team label and opens Linear and the exact Settings page", async () => {
   const openSettings = vi.fn();
   const entry: SourceEntry = {
-    connector: {
-      ...githubSource.connector,
+    source: {
+      ...githubSource.source,
       provider: "linear",
       name: "Linear",
       presentation: {
-        ...githubSource.connector.presentation!,
+        ...githubSource.source.presentation!,
         target: {
           field: "team",
           label: "Team",

@@ -390,9 +390,7 @@ export function ConditionRows({
   onChange: (conditions: AutomationCondition[]) => void;
 }) {
   const { entries: sources } = useSources();
-  const providers = [
-    ...new Set(sources.map(({ connector }) => connector.provider)),
-  ];
+  const providers = [...new Set(sources.map(({ source }) => source.provider))];
   const sourceNote = OR.format([
     ...providers.map((provider) => sourceName(provider, sources)),
     "Local",

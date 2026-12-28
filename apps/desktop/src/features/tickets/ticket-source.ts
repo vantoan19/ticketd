@@ -20,8 +20,8 @@ export function attribution(
   agent: string,
   sources: readonly SourceEntry[],
 ): string {
-  const source = sources.find(({ connector }) => connector.provider === agent);
-  return source ? `Changed on ${source.connector.name}` : agent;
+  const entry = sources.find(({ source }) => source.provider === agent);
+  return entry ? `Changed on ${entry.source.name}` : agent;
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */

@@ -266,7 +266,7 @@ export function useTicketWorkspace(
   const [family, setFamilyFilter] = useState("");
   // "all", "local", or a provider id such as "github".
   const [source, setSourceFilter] = useState("all");
-  // The connectors and what is saved for each. The source filter appears once one is saved.
+  // The sources and what is saved for each. The source filter appears once one is saved.
   const sourceCatalog = useRead(sourceCatalogRead, undefined);
   const githubCatalog = useRead(githubRepositoriesRead, undefined);
   const githubChecks = useGithubChecks();
@@ -329,7 +329,7 @@ export function useTicketWorkspace(
     ...new Set(
       sourceEntries
         .filter((entry) => entry.saved)
-        .map((entry) => entry.connector.provider)
+        .map((entry) => entry.source.provider)
         .concat(githubIntegration?.repositories.length ? ["github"] : []),
     ),
   ];
@@ -1196,8 +1196,8 @@ export function useTicketWorkspace(
           undefined,
           (current) => [
             ...current.filter(
-              ({ connector, saved }) =>
-                connector.provider !== added.connector.provider ||
+              ({ source, saved }) =>
+                source.provider !== added.source.provider ||
                 (saved && saved.id !== id),
             ),
             added,

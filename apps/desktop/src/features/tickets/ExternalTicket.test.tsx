@@ -495,7 +495,7 @@ test.each([
   async ({ desk2Saved, expected }) => {
     const entries: SourceEntry[] = [
       {
-        connector: {
+        source: {
           provider: "desk",
           name: "Desk Studio",
           contract_version: 1,
@@ -511,7 +511,7 @@ test.each([
         },
       },
       {
-        connector: {
+        source: {
           provider: "desk-2",
           name: "Desk Two",
           contract_version: 1,

@@ -23,7 +23,7 @@ import { SyncStatusIndicator } from "./SyncStatusParts";
 import type { SyncStatusLink, SyncStatusRow } from "./sync-status-model";
 
 function targetFact(entry: SourceEntry) {
-  const target = entry.connector.presentation?.target;
+  const target = entry.source.presentation?.target;
   if (!target || !entry.saved) return null;
   const value = entry.saved.config[target.field];
   const selected = (Array.isArray(value) ? value : [value]).filter(
@@ -66,9 +66,9 @@ export function useSourceSyncRows(): SyncStatusRow[] {
   const github = activity.github;
   const githubRow = github ? githubSourceRow(github, now) : undefined;
   const rows = (activity.entries ?? []).flatMap((entry): SyncStatusRow[] => {
-    const { saved, connector } = entry;
+    const { saved, source } = entry;
     const builtInGithub =
-      connector.provider === "github" && !saved ? github : null;
+      source.provider === "github" && !saved ? github : null;
     const id = builtInGithub?.id ?? saved?.id;
     if (!id) return [];
     const health = activity.sources.find((status) =>
@@ -83,7 +83,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       !(health?.tracked_tickets || health?.last_attempt_at)
     )
       return [];
-    const name = saved?.name ?? connector.name;
+    const name = saved?.name ?? source.name;
     const refreshing = activity.connectionRefreshes?.active.get(id);
     const running = activity.connectionRefreshes?.running[id];
     const result = activity.connectionRefreshes?.outcomes.get(id);
@@ -276,7 +276,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
       {
         id: `source-${id}`,
         name,
-        icon: <SourceIcon size={16} svg={connector.presentation?.icon_svg} />,
+        icon: <SourceIcon size={16} svg={source.presentation?.icon_svg} />,
         detail: busy
           ? refreshingLabel
           : (state ??

@@ -54,8 +54,8 @@ vi.mock("@/lib/api/sources", async (importOriginal) => ({
 }));
 
 const entry: SourceEntry = {
-  connector: {
-    ...githubSource.connector,
+  source: {
+    ...githubSource.source,
     schema: {
       fields: [
         {
@@ -426,11 +426,11 @@ function saveBar() {
 }
 const withLabels: SourceEntry = {
   ...entry,
-  connector: {
-    ...entry.connector,
+  source: {
+    ...entry.source,
     schema: {
       fields: [
-        ...entry.connector.schema.fields,
+        ...entry.source.schema.fields,
         {
           key: "labels",
           label: "Labels",
@@ -612,11 +612,11 @@ test("field problems from the core appear beside their fields", async () => {
 test("conditional settings, advanced fields and setup links use the source schema", async () => {
   const richer: SourceEntry = {
     ...entry,
-    connector: {
-      ...entry.connector,
+    source: {
+      ...entry.source,
       schema: {
         fields: [
-          ...entry.connector.schema.fields,
+          ...entry.source.schema.fields,
           { key: "site", label: "Site", type: "text", required: false },
           {
             key: "project",
@@ -734,7 +734,7 @@ test("a saved configuration is shown as saved until edited", () => {
   expect(screen.getByText(/still applies until you save/)).toBeTruthy();
 });
 
-test("dynamic suggestions come from the connector and can be picked", async () => {
+test("dynamic suggestions come from the source and can be picked", async () => {
   vi.useFakeTimers();
   vi.mocked(sourcesClient.options).mockResolvedValue([
     { value: "o/alpha", label: "o/alpha", description: "Private" },
@@ -828,7 +828,7 @@ test("opening a source focuses its page title, named for the source", async () =
 
 test("switching settings sections retains the source draft and its preview", async () => {
   vi.mocked(sourcesClient.list).mockResolvedValue([
-    { ...entry, connector: { ...entry.connector, provider: "example" } },
+    { ...entry, source: { ...entry.source, provider: "example" } },
   ]);
   vi.mocked(sourcesClient.preview).mockResolvedValue(preview);
   const props = { onRestore: async () => {} };
@@ -872,7 +872,7 @@ test("switching settings sections retains the source draft and its preview", asy
 test("opening a source for the first time uses its latest saved configuration", () => {
   const saved = (assignee: string): SourceEntry => ({
     ...entry,
-    connector: { ...entry.connector, provider: "example" },
+    source: { ...entry.source, provider: "example" },
     saved: {
       provider: "example",
       config: { repositories: ["o/r"], assignee },
@@ -1081,11 +1081,11 @@ test("a replacement cannot turn a draft key into public configuration", () => {
   function source(type: "text" | "secret", revision: string): SourceEntry {
     return {
       ...entry,
-      connector: {
-        ...entry.connector,
+      source: {
+        ...entry.source,
         schema: {
           fields: [
-            ...entry.connector.schema.fields,
+            ...entry.source.schema.fields,
             { key: "token", label: "Token", required: false, type },
           ],
         },
@@ -1200,11 +1200,11 @@ test("credential replacement stays signed in through an unavailable health read"
           <SourceCard
             entry={{
               ...entry,
-              connector: {
-                ...entry.connector,
+              source: {
+                ...entry.source,
                 schema: {
                   fields: [
-                    ...entry.connector.schema.fields,
+                    ...entry.source.schema.fields,
                     {
                       key: "api_key",
                       label: "API key",
@@ -1414,7 +1414,7 @@ test("the save actions live in the save bar, not in the Discovery section", () =
   }
 });
 
-test("the connector's readback follows draft changes and preserves emphasis", async () => {
+test("the source's readback follows draft changes and preserves emphasis", async () => {
   vi.mocked(sourcesClient.configurationSummary)
     .mockResolvedValueOnce([{ text: "No repositories yet.", emphasis: false }])
     .mockResolvedValueOnce([
@@ -1498,8 +1498,8 @@ test("Sync now reports progress, cancels its run, and shows the next successful 
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1607,8 +1607,8 @@ test("repeated timeouts switch the Sync button to Retry and unlatch on click", a
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1668,8 +1668,8 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1836,8 +1836,8 @@ test("a delayed source shows its pause time beside Sync now and clears it once p
       <SourceCard
         entry={{
           ...entry,
-          connector: {
-            ...entry.connector,
+          source: {
+            ...entry.source,
             provider: "example",
             name: "Example",
           },
@@ -1945,7 +1945,7 @@ function collidingSources(kind: "linked" | "installed") {
     ],
   };
   const desk: SourceEntry = {
-    connector: {
+    source: {
       provider: "desk",
       name: "Desk",
       contract_version: 2,
@@ -1975,8 +1975,8 @@ function collidingSources(kind: "linked" | "installed") {
     next_id: "desk-3",
   };
   const deskNext: SourceEntry = {
-    connector: {
-      ...desk.connector,
+    source: {
+      ...desk.source,
       provider: "desk-2",
       name: "Desk Next",
     },
@@ -2025,8 +2025,8 @@ function CollidingSettingsHarness({
           if (added?.saved?.id) {
             setEntries((current) => [
               ...current.filter(
-                ({ connector, saved }) =>
-                  connector.provider !== added.connector.provider ||
+                ({ source, saved }) =>
+                  source.provider !== added.source.provider ||
                   (saved && saved.id !== added.saved?.id),
               ),
               added,

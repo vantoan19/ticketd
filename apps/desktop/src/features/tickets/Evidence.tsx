@@ -262,15 +262,15 @@ export function Evidence({
     // A pasted pull request link fills the type and a name (S11).
     const onGithub = isGithubLink(value);
     suggestForValue.current = !editing && onGithub ? value : null;
-    const connector =
+    const source =
       !editing && !onGithub ? presentPullRequest(value.trim(), sources) : null;
     setDraft((draft) =>
-      connector
+      source
         ? {
             ...draft,
             value,
             kind: "pull_request",
-            name: draft.name || `PR #${connector.number}`,
+            name: draft.name || `PR #${source.number}`,
           }
         : { ...draft, value },
     );
@@ -805,8 +805,8 @@ function presentPullRequest(value: string, sources: readonly SourceEntry[]) {
     return null;
   const recognized =
     (url.host === "github.com" && segment === "pull") ||
-    sources.some(({ connector }) => {
-      const link = connector.presentation?.pull_request_link;
+    sources.some(({ source }) => {
+      const link = source.presentation?.pull_request_link;
       return (
         link &&
         link.host === url.host &&

@@ -2,7 +2,7 @@ import type { GithubHost, GithubIntegration } from "@/lib/api/github";
 import type { SourceEntry } from "@/lib/api/sources";
 
 export const githubSource: SourceEntry = {
-  connector: {
+  source: {
     provider: "github",
     name: "GitHub",
     contract_version: 1,
@@ -42,7 +42,7 @@ export const beaconIcon =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l10 20H2z"/><script>window.beaconIconRan = true</script></svg>';
 
 export const beaconSource: SourceEntry = {
-  connector: {
+  source: {
     provider: "beacon",
     name: "Beacon Tracker",
     contract_version: 1,
@@ -110,3 +110,10 @@ export function githubIntegration(
     migration_notices: [],
   };
 }
+
+function asWireEntry({ source, ...entry }: SourceEntry) {
+  return { ...entry, connector: source };
+}
+
+export const githubWireSource = asWireEntry(githubSource);
+export const beaconWireSource = asWireEntry(beaconSource);

@@ -230,7 +230,7 @@ export function bridgeDefault(
     case "attachment_availability":
     case "list_trash":
     case "source_configuration_summary":
-    case "list_sources": // no built-in connector unless a test supplies one
+    case "list_sources": // no built-in source unless a test supplies one
     case "terminal_list":
     case "terminal_running_for_owner":
     case "terminal_running_in_folder":

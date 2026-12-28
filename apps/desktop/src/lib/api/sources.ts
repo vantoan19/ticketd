@@ -180,25 +180,28 @@ export const FOLDER_REFUSALS = [
 ] as const;
 
 const sourceEntrySchema = lazySchema(() =>
-  z.object({
-    connector: sourceDescriptionSchema,
-    saved: savedSourceSchema.nullable(),
-    connection_presentation: z
-      .object({
-        target_labels: z.record(z.string(), z.string()),
-        open_url: z.string().nullable(),
-        open_label: z.string().optional(),
-        target_plural: z.string().optional(),
-      })
-      .optional(),
-    next_id: z.string().optional(),
-    integration_revision: z.string().optional(),
-    connection_revision: z.string().optional(),
-    development: z.boolean().optional(),
-    unavailable: z.boolean().optional(),
-    extension: extensionStateSchema.optional(),
-  }),
+  z
+    .object({
+      connector: sourceDescriptionSchema,
+      saved: savedSourceSchema.nullable(),
+      connection_presentation: z
+        .object({
+          target_labels: z.record(z.string(), z.string()),
+          open_url: z.string().nullable(),
+          open_label: z.string().optional(),
+          target_plural: z.string().optional(),
+        })
+        .optional(),
+      next_id: z.string().optional(),
+      integration_revision: z.string().optional(),
+      connection_revision: z.string().optional(),
+      development: z.boolean().optional(),
+      unavailable: z.boolean().optional(),
+      extension: extensionStateSchema.optional(),
+    })
+    .transform(({ connector, ...entry }) => ({ ...entry, source: connector })),
 );
+export type WireSourceEntry = z.input<typeof sourceEntrySchema>;
 export type SourceEntry = z.infer<typeof sourceEntrySchema>;
 
 export function providerName(
@@ -206,8 +209,8 @@ export function providerName(
   entries: readonly SourceEntry[],
 ): string {
   return (
-    entries.find(({ connector }) => connector.provider === provider)?.connector
-      .name ?? provider
+    entries.find(({ source }) => source.provider === provider)?.source.name ??
+    provider
   );
 }
 

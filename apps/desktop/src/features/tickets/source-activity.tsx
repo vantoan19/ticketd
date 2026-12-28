@@ -16,7 +16,7 @@ export type SourceActivity = {
   sources: SourceStatus[];
   connectionRefreshes?: ReturnType<typeof useSourceConnectionRefresh>;
   /**
-   * The connectors this build offers and what is saved for each, read once by the
+   * The sources this build offers and what is saved for each, read once by the
    * workspace. `null` where no workspace provides it (a view rendered alone).
    */
   entries: SourceEntry[] | null;

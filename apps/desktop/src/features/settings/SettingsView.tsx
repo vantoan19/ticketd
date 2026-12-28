@@ -142,7 +142,7 @@ export function SettingsView({
   } | null>(null);
   const rememberedProvider =
     activeProvider?.restores === restores &&
-    sourceProviderPageId(activeProvider.entry.connector.provider) === selected
+    sourceProviderPageId(activeProvider.entry.source.provider) === selected
       ? activeProvider.entry
       : null;
   const listedProvider = sources.find(
@@ -153,8 +153,8 @@ export function SettingsView({
   // provider. Keep the active form on its provider route with the latest next ID.
   const currentProvider = sources.find(
     (entry) =>
-      entry.connector.provider ===
-        (listedProvider ?? rememberedProvider)?.connector.provider &&
+      entry.source.provider ===
+        (listedProvider ?? rememberedProvider)?.source.provider &&
       entry.next_id &&
       !entry.unavailable,
   );
@@ -346,7 +346,7 @@ export function SettingsView({
         }}
       />
       {sourcePages
-        .filter(({ connector }) => connector.provider !== "github")
+        .filter(({ source }) => source.provider !== "github")
         .map((entry) => {
           const pageId = sourcePageId(entry);
           return (

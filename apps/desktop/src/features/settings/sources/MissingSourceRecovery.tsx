@@ -24,7 +24,7 @@ export function MissingSourceRecovery({ entry }: { entry: SourceEntry }) {
     else schedule.readCatalog?.();
   }
   const again = useAddCustomSource({
-    expectId: entry.connector.provider,
+    expectId: entry.source.provider,
     onAdded: check,
   });
   const custom = entry.extension && !entry.extension.development;

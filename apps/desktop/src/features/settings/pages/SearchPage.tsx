@@ -91,32 +91,29 @@ export function SettingsSearchResults() {
       ),
       ...supportEntries(),
     ];
-    if (
-      github ||
-      sources.some(({ connector }) => connector.provider === "github")
-    ) {
+    if (github || sources.some(({ source }) => source.provider === "github")) {
       const section = sourceSection("github", "GitHub", undefined);
       pages.set(section.id, section);
       entries.push(...sourceEntries("github", "GitHub"));
     }
     for (const entry of sources) {
-      const { connector, saved } = entry;
-      if (connector.provider === "github") continue;
+      const { source, saved } = entry;
+      if (source.provider === "github") continue;
       const pageId = sourcePageId(entry);
-      const id = saved?.id ?? connector.provider;
-      const label = saved?.name ?? connector.name;
+      const id = saved?.id ?? source.provider;
+      const label = saved?.name ?? source.name;
       const section = sourceSection(
         id,
         label,
-        connector.presentation?.icon_svg,
+        source.presentation?.icon_svg,
         pageId,
       );
       pages.set(section.id, section);
       entries.push(
         ...sourceEntries(
           id,
-          connector.name,
-          connector.schema.fields.map(({ label }) => label),
+          source.name,
+          source.schema.fields.map(({ label }) => label),
           label,
           pageId,
         ),

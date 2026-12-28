@@ -50,8 +50,8 @@ export function ProgramSection({
   const { readCatalog } = useSourceActivity();
   const statusLine = useStatusLine();
   const { extension } = entry;
-  const id = extension?.id ?? entry.connector.provider;
-  const name = entry.connector.name;
+  const id = extension?.id ?? entry.source.provider;
+  const name = entry.source.name;
   // Its files changed, or the program is gone altogether.
   const stopped = extension ? extension.stopped : entry.unavailable === true;
   const again = useAddCustomSource({
@@ -192,7 +192,7 @@ export function CustomSourceEmpty({
   onConnected: (source: SavedSource) => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const { connector } = entry;
+  const { source } = entry;
   if (adding && entry.next_id)
     return (
       <SourceCard
@@ -217,18 +217,18 @@ export function CustomSourceEmpty({
         parent="ticket-sources"
         onBack={onBack}
         hidden={hidden}
-        label={connector.name}
+        label={source.name}
         icon={CircleDot}
         lede="This source was removed. Go back to Ticket sources to add it again."
         children={null}
       />
     );
-  const target = connector.presentation?.target;
+  const target = source.presentation?.target;
   const signs = signsInWith(entry);
   // "An API token" reads "a Jira API token" here: this page is about one source.
   const phrase = signs.replace(/^An? /, "");
   const named = /^(API )?(key|token)$/i.test(phrase)
-    ? withArticle(`${connector.name} ${phrase}`)
+    ? withArticle(`${source.name} ${phrase}`)
     : signs;
   const lowered = named.charAt(0).toLowerCase() + named.slice(1);
   const sentence = [
@@ -244,13 +244,11 @@ export function CustomSourceEmpty({
       parent="ticket-sources"
       onBack={onBack}
       hidden={hidden}
-      label={connector.name}
+      label={source.name}
       icon={CircleDot}
-      iconContent={
-        <SourceIcon svg={connector.presentation?.icon_svg} size={20} />
-      }
+      iconContent={<SourceIcon svg={source.presentation?.icon_svg} size={20} />}
       titleAccessory={<CustomTag />}
-      lede={`Your ${connector.name} issues arrive as tickets. Edit them in ${connector.name}.`}
+      lede={`Your ${source.name} issues arrive as tickets. Edit them in ${source.name}.`}
     >
       <SettingsSection title="Connections">
         <SettingsList>

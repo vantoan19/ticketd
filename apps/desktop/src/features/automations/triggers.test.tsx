@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { beaconSource, githubSource } from "@/test/source-fixtures";
+import { beaconWireSource, githubWireSource } from "@/test/source-fixtures";
 import { EditorUnderTest } from "@/features/automations/testing";
 import type {
   Automation,
@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "list_projects") return PROJECTS;
     if (command === "list_sources")
-      return [githubSource, { ...beaconSource, saved: null }];
+      return [githubWireSource, { ...beaconWireSource, saved: null }];
     throw new Error(`unexpected command ${command}`);
   });
 });

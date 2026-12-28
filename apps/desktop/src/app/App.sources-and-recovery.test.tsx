@@ -27,9 +27,9 @@ vi.mock(
 
 import {
   beaconIcon,
-  beaconSource,
+  beaconWireSource,
   githubIntegration,
-  githubSource,
+  githubWireSource,
 } from "@/test/source-fixtures";
 import {
   act,
@@ -42,7 +42,7 @@ import {
 import { expect, test } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/app/App";
-import type { RefreshReport, SourceEntry } from "@/lib/api/sources";
+import type { RefreshReport, WireSourceEntry } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { showAnswersByFrame } from "@/lib/workspace-reads";
 import { deferred } from "@/lib/workspace-reads/test-support";
@@ -167,7 +167,7 @@ test("an archived Project's scope reflects reactivation even if the catalog refr
 
 test("Settings renders the registered providers' display data as text and an isolated icon", async () => {
   await renderReviewApp({
-    list_sources: [githubSource, beaconSource],
+    list_sources: [githubWireSource, beaconWireSource],
     source_check_connection: () => {
       throw { code: "unauthenticated", message: "Signed out", fields: [] };
     },
@@ -214,8 +214,8 @@ test("entering Ticket sources checks the registry after an older startup read fi
 }) => {
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
-  const startup = deferred<SourceEntry[]>();
-  const afterEntry = deferred<SourceEntry[]>();
+  const startup = deferred<WireSourceEntry[]>();
+  const afterEntry = deferred<WireSourceEntry[]>();
   const list = vi
     .fn(() => afterEntry.promise)
     .mockImplementationOnce(() => startup.promise);
@@ -231,7 +231,7 @@ test("entering Ticket sources checks the registry after an older startup read fi
 
   // The old read saw Beacon before a separate process removed the program.
   await act(async () => {
-    startup.resolve([githubSource, { ...beaconSource, saved: null }]);
+    startup.resolve([githubWireSource, { ...beaconWireSource, saved: null }]);
   });
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2), { timeout: 1000 });
   expect(
@@ -241,7 +241,7 @@ test("entering Ticket sources checks the registry after an older startup read fi
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
-  await act(async () => afterEntry.resolve([githubSource]));
+  await act(async () => afterEntry.resolve([githubWireSource]));
   await screen.findByRole("row", { name: /^GitHub/ });
   expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
   expect(list).toHaveBeenCalledTimes(2);
@@ -252,8 +252,8 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
 }) => {
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
-  const afterEntry = deferred<SourceEntry[]>();
-  const initial = [githubSource, { ...beaconSource, saved: null }];
+  const afterEntry = deferred<WireSourceEntry[]>();
+  const initial = [githubWireSource, { ...beaconWireSource, saved: null }];
   let listed = initial;
   let unreadable = false;
   await renderReviewApp({
@@ -305,7 +305,7 @@ test("a failed catalog check keeps old source rows unavailable until retry confi
   }
   const failure = screen.getByRole("alert");
   unreadable = false;
-  listed = [githubSource];
+  listed = [githubWireSource];
   fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(add.disabled).toBe(false));
   expect(screen.queryByRole("button", { name: /^Beacon Tracker/ })).toBeNull();
@@ -325,7 +325,7 @@ test.for(["installed", "development", "project setup"])(
     onTestFinished(() => changes.mockRestore());
     const project = { ...projectForRemote, remote: "github.com/acme/api" };
     const source = {
-      ...beaconSource.saved!,
+      ...beaconWireSource.saved!,
       id: "beacon",
       name: "Beacon Tracker",
     };
@@ -348,14 +348,14 @@ test.for(["installed", "development", "project setup"])(
       bundled: false,
     };
     const unsaved = {
-      ...beaconSource,
+      ...beaconWireSource,
       development,
       saved: null,
       next_id: "beacon",
       extension,
     };
-    let catalog: SourceEntry[] = [githubSource, unsaved];
-    let catalogRead: Promise<SourceEntry[]> | null = null;
+    let catalog: WireSourceEntry[] = [githubWireSource, unsaved];
+    let catalogRead: Promise<WireSourceEntry[]> | null = null;
     const list = vi.fn(() => catalogRead ?? catalog);
     const pick = vi
       .spyOn(workspaceClient, "chooseFolder")
@@ -372,7 +372,7 @@ test.for(["installed", "development", "project setup"])(
     };
     const competing = { ...source, name: "Existing Beacon connection" };
     const replacementCatalog = [
-      githubSource,
+      githubWireSource,
       { ...replacement, saved: competing, next_id: "beacon-2" },
     ];
     const firstSave = deferred<unknown>();
@@ -457,13 +457,13 @@ test.for(["installed", "development", "project setup"])(
     fireEvent.click(screen.getByRole("button", { name: saveLabel }));
     await screen.findByRole("button", { name: "Saving…" });
 
-    const publish = async (entries: SourceEntry[]) => {
+    const publish = async (entries: WireSourceEntry[]) => {
       catalog = entries;
       token++;
       await act(async () => vi.advanceTimersByTimeAsync(2000));
       expect(list).toHaveLastReturnedWith(entries);
     };
-    await publish([githubSource]);
+    await publish([githubWireSource]);
     firstSave.reject({
       code: "extension_approval_retired",
       message: "approval retired",
@@ -496,7 +496,7 @@ test.for(["installed", "development", "project setup"])(
       );
     } else {
       if (development) {
-        const unavailable = deferred<SourceEntry[]>();
+        const unavailable = deferred<WireSourceEntry[]>();
         catalogRead = unavailable.promise;
         fireEvent.click(
           screen.getByRole("button", { name: "Check for source" }),
@@ -532,7 +532,7 @@ test.for(["installed", "development", "project setup"])(
     fireEvent.click(previewButton);
     await screen.findByRole("region", { name: "Preview" });
     catalog = [
-      githubSource,
+      githubWireSource,
       { ...replacement, saved: competing, next_id: "beacon-2" },
       {
         ...replacement,
@@ -573,14 +573,14 @@ test("returning to Ticket sources shows a saved connection as unavailable after 
   const token = vi.spyOn(bridge.token, "next").mockReturnValue(0);
   onTestFinished(() => token.mockRestore());
   const connection = {
-    ...beaconSource,
-    saved: { ...beaconSource.saved!, id: "beacon" },
+    ...beaconWireSource,
+    saved: { ...beaconWireSource.saved!, id: "beacon" },
   };
   let removed = false;
   const refresh = deferred<RefreshReport>();
   await renderReviewApp({
     list_sources: () => [
-      githubSource,
+      githubWireSource,
       removed ? { ...connection, unavailable: true } : connection,
     ],
     source_check_connection: { account: "demo" },
@@ -628,7 +628,7 @@ test("returning to Ticket sources shows a saved connection as unavailable after 
 });
 
 test("a new connection can be configured while the shared source list is refreshing", async () => {
-  const available = { ...beaconSource, saved: null, next_id: "beacon" };
+  const available = { ...beaconWireSource, saved: null, next_id: "beacon" };
   const source = {
     id: "beacon",
     name: "Work tracker",
@@ -731,7 +731,7 @@ test("setting up the source from a project pre-fills discovery and resumes backf
   };
   await renderReviewApp({
     list_projects: () => [{ ...project, archived }],
-    list_sources: [githubSource],
+    list_sources: [githubWireSource],
     get_github_repositories: () => ({
       id: available.id,
       repositories: saved ? [configured] : [],

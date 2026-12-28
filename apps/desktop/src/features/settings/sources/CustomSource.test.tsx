@@ -64,7 +64,7 @@ const consent: ExtensionConsent = {
   args: ["dist/index.js"],
 };
 const jira: SourceEntry = {
-  connector: {
+  source: {
     provider: "jira",
     name: "Jira",
     contract_version: 2,
@@ -590,7 +590,7 @@ test("a transport failure during removal keeps the confirmation open with generi
 test("adding a custom source whose provider ID collides with a saved connection opens the unsaved provider page", async () => {
   const existing: SourceEntry = {
     ...jira,
-    connector: { ...jira.connector, provider: "desk", name: "Desk" },
+    source: { ...jira.source, provider: "desk", name: "Desk" },
     saved: {
       id: "desk-2",
       name: "Desk Studio",
@@ -603,7 +603,7 @@ test("adding a custom source whose provider ID collides with a saved connection 
   };
   const colliding: SourceEntry = {
     ...jira,
-    connector: { ...jira.connector, provider: "desk-2", name: "Desk Next" },
+    source: { ...jira.source, provider: "desk-2", name: "Desk Next" },
     saved: null,
     next_id: "desk-2-2",
     extension: { ...extension, id: "desk-2" },
