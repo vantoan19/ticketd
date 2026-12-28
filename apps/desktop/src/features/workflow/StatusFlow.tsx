@@ -767,7 +767,10 @@ export function StatusFlow({
             key="leaving"
             title={`Delete ${step.name}?`}
             icon={<ColorIcon item={step} />}
-            onClose={() => setLeaving(null)}
+            onClose={() => {
+              setLeaving(null);
+              focusAfter.current = `[data-card="${step.key}"]`;
+            }}
           >
             <MoveTickets
               count={going.count}
@@ -789,7 +792,12 @@ export function StatusFlow({
             key={step.key}
             title={nameOf(step) || "New status"}
             icon={<ColorIcon item={step} />}
-            onClose={() => select(null)}
+            onClose={() => {
+              select(null);
+              // A new status that never got a name goes, card and all.
+              if (step.key !== draft?.key)
+                focusAfter.current = `[data-card="${step.key}"]`;
+            }}
             onDelete={() => askDelete(step)}
           >
             <StepSettings

@@ -359,3 +359,17 @@ test("dragging a row onto the card shows it on cards", async () => {
   ]);
   vi.restoreAllMocks();
 });
+
+test("closing a panel by keyboard puts the focus back on the field's row", async () => {
+  await open();
+  const headline = row(/^Headline, Text/);
+  headline.focus();
+  // A button's Enter arrives as a click.
+  await act(async () => {
+    fireEvent.click(headline);
+  });
+  await act(async () => {
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  });
+  expect(document.activeElement).toBe(headline);
+});

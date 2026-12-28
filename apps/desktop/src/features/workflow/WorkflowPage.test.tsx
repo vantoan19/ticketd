@@ -464,3 +464,11 @@ test("the last Canceled status is deleted at once, and its tickets show Canceled
     { projectId: "p1", status: "rejected", to: null },
   ]);
 });
+
+test("closing a panel by keyboard puts the focus back on the step", async () => {
+  const user = userEvent.setup();
+  open();
+  (await card("Drafting")).focus();
+  await user.keyboard("{Enter}{Escape}");
+  expect(document.activeElement).toBe(await card("Drafting"));
+});
