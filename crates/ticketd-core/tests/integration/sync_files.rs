@@ -227,7 +227,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
-        [0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 1, 1, 4, 0, 0, 0, 10, 0]
+        [0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 1, 1, 0, 4, 0, 0, 10, 0]
     );
 
     // Reversed: every relationship arrives before its target.
@@ -455,7 +455,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
         (good.replace("title: \"Fix login\"\n", ""), "'title'"),
         (good.replace("\"Fix login\"", "\" \""), "'title'"),
         (good.replace("\"Fix login\"", "2024"), "'title'"),
-        (good.replace("\"Todo\"", "\"Doing\""), "'status'"),
+        (good.replace("\"Todo\"", "\" \""), "'status'"),
         (good.replace("\"T-KQ1\"", "\"T-1\""), "'ref'"),
         (
             good.replace("trashed: false", "trashed: \"no\""),

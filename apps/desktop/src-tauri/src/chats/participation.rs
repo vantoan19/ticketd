@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ticketd_chat_host::{Activity, ChatHost, SendMode, StartSettings};
+use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
     FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection, TicketStart,
@@ -245,9 +245,12 @@ impl Chats {
             .await
             .map_err(ChatFailure::from)?;
         if last.first_message == FirstMessage::Queued {
-            host.resume_queue(&chat.id)
-                .await
-                .map_err(ChatFailure::from)?;
+            match host.resume_queue(&chat.id).await {
+                // A Chat that is working takes its queue itself: a second click got here
+                // while the first one's message was being handed over.
+                Ok(()) | Err(HostError::Working) => {}
+                Err(error) => return Err(error.into()),
+            }
         } else {
             host.send(
                 &chat.id,

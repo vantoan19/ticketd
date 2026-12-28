@@ -343,12 +343,12 @@ fn an_upgraded_workspace_keeps_fields_of_a_source_ticket_in_ticketd() {
         written.starts_with("---\nfields:\n  \"Budget\": 10\n---\n\n# T-UP1"),
         "{written}"
     );
-    // Copying the ticket's text leaves the header out.
+    // Copying the ticket's text starts with the same entries.
     assert!(
         workspace
             .ticket_export_markdown("T-UP1")
             .unwrap()
-            .starts_with("# T-UP1")
+            .starts_with("---\nfields:\n  \"Budget\": 10\n---\n\n# T-UP1")
     );
 }
 

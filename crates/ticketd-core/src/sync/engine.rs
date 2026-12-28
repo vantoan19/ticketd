@@ -44,7 +44,7 @@ use crate::{
         DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection,
         MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS, archive_displaced_evidence,
         copy_ticket_entries, find_record, from_newer_version, is_guid, merge_evidence_part,
-        resolve_ticket_references, workflow_guide_trashed, write_source,
+        resolve_ticket_names, resolve_ticket_references, workflow_guide_trashed, write_source,
     },
 };
 
@@ -60,6 +60,7 @@ const DEVICE_LINE: &str = "# synced from: ";
 const STATUS_ORIGIN_LINE: &str = "# status origin: ";
 const EVIDENCE_WRITER_LINE: &str = "# evidence history writer: ";
 const PAGED_EVIDENCE_LINE: &str = "# paged evidence cache: ";
+const NAMED_LINE: &str = "# names by hand: ";
 const COMMAND_MODE: [&str; 3] = ["harness", "run_commands", "any_command"];
 const COMMAND_LIST: &str = "allowed_commands";
 const COMMAND_POLICY: &str = "command_policy";
@@ -377,6 +378,9 @@ struct Stored {
     /// The file in the storage is one only a newer ticketd reads: it is not
     /// replaced from here.
     newer: bool,
+    /// The file in the storage holds names written by hand, so it is written again
+    /// with the ids although the record did not change.
+    named: bool,
 }
 
 fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, Error> {
@@ -411,6 +415,7 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
         file_created,
         version,
         paged_evidence: base.as_deref().is_some_and(was_paged),
+        named: base.as_deref().is_some_and(was_named),
         base: parse(base),
         wanted: parse(wanted),
         applied: parse(applied),
@@ -425,6 +430,11 @@ fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> 
         && let Some(text) = base.as_mut()
     {
         mark_paged(text);
+    }
+    if stored.named
+        && let Some(text) = base.as_mut()
+    {
+        mark_named(text);
     }
     connection.execute(
         "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -1681,6 +1691,18 @@ fn mark_paged(file: &mut String) {
     }
 }
 
+fn was_named(file: &str) -> bool {
+    header_comment(file, NAMED_LINE) == Some("yes")
+}
+
+/// Marks the last synced copy, as `mark_paged` does; the file in the storage never
+/// carries it.
+fn mark_named(file: &mut String) {
+    if let Some(first_line) = file.find('\n') {
+        file.insert_str(first_line + 1, &format!("{NAMED_LINE}yes\n"));
+    }
+}
+
 fn with_header_comments(
     file: &str,
     device: &str,
@@ -2308,6 +2330,14 @@ impl Workspace {
             {
                 stored.base = None;
             }
+            // The listing's earlier kinds are applied, so a name that arrived in this
+            // run is known.
+            let named = resolve_ticket_names(
+                &workspace.connection,
+                &mut remote,
+                stored.base.as_ref(),
+                status_origin,
+            )?;
             let waiting_for_attachment = kind == SyncKind::AttachmentTags
                 && stored.wanted.is_some()
                 && stored.applied.is_none();
@@ -2504,6 +2534,7 @@ impl Workspace {
             let published = match revision {
                 IncomingRevision::Listed { .. } => {
                     stored.paged_evidence = was_paged(file);
+                    stored.named = named;
                     if let Some(previous_remote) = deferred_assignment_base {
                         // The next pass can read this revision from the listing.
                         ticket_tags::copy_assignments(&mut remote, previous_remote);
@@ -2516,6 +2547,7 @@ impl Workspace {
                     deferred,
                 } => {
                     stored.paged_evidence = written_paged;
+                    stored.named = false;
                     if let Some(previous_remote) = deferred_assignment_base {
                         // The listing now holds our write. Keep the displaced
                         // assignments and their original basis in the same transaction.
@@ -2544,7 +2576,10 @@ impl Workspace {
                 stored.file_created = Some(from.created.clone());
             }
             // What local changes remain shows as a difference from the remote copy.
-            if merged != published || matches!(revision, IncomingRevision::Displaced { .. }) {
+            if merged != published
+                || stored.named
+                || matches!(revision, IncomingRevision::Displaced { .. })
+            {
                 mark_dirty(connection, dirty_kind(kind), id)?;
             }
             stored.base = Some(published);
@@ -3028,7 +3063,7 @@ impl Workspace {
             Some(base) => base == &local,
             None => false,
         };
-        if stored.version.is_some() && same_contents {
+        if stored.version.is_some() && same_contents && !stored.named {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
             self.clear_dirty(dirty)?;
             return Ok(RecordUpload::Skipped);
@@ -3169,6 +3204,7 @@ impl Workspace {
                     stored.file_created = Some(file.created);
                     stored.base = Some(local);
                     stored.paged_evidence = written_paged;
+                    stored.named = false;
                     store(&self.connection, kind, &dirty.id, &stored)?;
                 }
                 if replaced.is_some() && !recovered {
