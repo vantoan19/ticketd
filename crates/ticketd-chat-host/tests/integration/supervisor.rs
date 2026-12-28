@@ -10471,7 +10471,7 @@ mod background {
 
         let g = running(&[("a", BackgroundTaskKind::Command)]).await;
         g.host.quit().await;
-        settle(&f.host).await;
+        settle(&g.host).await;
         let stored = task(&g, "a");
         assert_eq!(stored.state, BackgroundTaskState::Stopped);
         assert_eq!(stored.stop_reason.as_deref(), Some("quit"));
@@ -10484,7 +10484,7 @@ mod background {
         // Nothing runs yet: the same path for a running Chat is Trash/Quit above.
         let g = running(&[("a", BackgroundTaskKind::Command)]).await;
         g.host.stop_all(StopReason::RunEnded).await;
-        settle(&f.host).await;
+        settle(&g.host).await;
         assert_eq!(task(&g, "a").stop_reason.as_deref(), Some("run_ended"));
     }
 
