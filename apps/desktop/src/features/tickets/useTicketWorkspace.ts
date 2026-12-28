@@ -1087,7 +1087,7 @@ export function useTicketWorkspace(
       if (column.total === null) return null;
       next[statusCountKey[column.status]] += column.total;
       // A Project's own status is counted by itself, too.
-      if (column.id !== column.status)
+      if (column.id && column.id !== column.status)
         next.project_statuses = {
           ...next.project_statuses,
           [column.id]: column.total,

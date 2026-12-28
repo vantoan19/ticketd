@@ -1,6 +1,7 @@
 /** The two panels beside the line: one status, and where a deleted one's tickets go. */
-import { useId, type ReactNode, type FocusEvent } from "react";
+import { useId, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
+import { chooseOnClick } from "./choose-on-click";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
@@ -25,8 +26,6 @@ const KINDS: { kind: TicketStatus; line: string }[] = [
   { kind: "Done", line: "Finished. Unblocks other tickets." },
   { kind: "Canceled", line: "Stopped. Unblocks nothing." },
 ];
-/** For a radio that saves at once: arrows only move the focus, Space or a click chooses. */
-export const chooseOnClick = (event: FocusEvent) => event.preventDefault();
 export const ColorIcon = ({
   item,
 }: {
