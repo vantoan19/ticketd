@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -378,4 +378,50 @@ it("quiet overlay scrollbars (.q-scroll) hide the thumb at rest without disablin
   for (const rule of scrollbarRules) {
     expect(rule.body).not.toMatch(/\bscrollbar-(?:width|color)\s*:/);
   }
+});
+
+it("a quiet scrollbar's states also change the scroller itself", () => {
+  // Chromium draws a thumb again only then: without it the thumb stayed hidden under the
+  // pointer, and stayed drawn after focus had left the sidebar.
+  const states = rules
+    .flatMap((rule) => rule.selectors)
+    .filter((selector) =>
+      /(?::hover|:focus-within\)|\.is-scrolling)::-webkit-scrollbar-thumb$/.test(
+        selector,
+      ),
+    )
+    .map((selector) => selector.replace("::-webkit-scrollbar-thumb", ""));
+  expect(states).toEqual([
+    ".q-scroll:hover",
+    ".q-scroll.is-scrolling",
+    ".sidebar-body:is(:hover, :focus-within)",
+  ]);
+  const changed = rules.find((rule) => rule.body.includes("column-rule-color"));
+  expect(changed?.selectors).toEqual(states);
+});
+
+it("never reads the whole page with :has() to style something inside it", () => {
+  // One such rule made the browser restyle most of the page whenever any
+  // element was added: over 1,000 elements, four times for each opened file.
+  // Mark the body instead, as `data-dialog-open` and `data-ctx-open` do.
+  const src = join(__dirname, "..");
+  const pageWide = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".css"))
+    .flatMap((file) => {
+      let text = readFileSync(join(src, file), "utf8").replace(
+        /\/\*[\s\S]*?\*\//g,
+        "",
+      );
+      // Drops what is in brackets, so only the selector's own steps are left.
+      while (/\([^()]*\)/.test(text)) text = text.replace(/\([^()]*\)/g, "");
+      return [...text.matchAll(/([^{}]+)\{/g)]
+        .flatMap((match) => selectorList(match[1] ?? ""))
+        .filter((part) =>
+          /^(?:html|body|:root|#root|\.workspace)(?![\w-])\S*:has\b\S*\s+\S/.test(
+            part,
+          ),
+        )
+        .map((part) => `${file}: ${part}`);
+    });
+  expect(pageWide).toEqual([]);
 });
