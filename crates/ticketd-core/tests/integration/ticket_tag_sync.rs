@@ -2162,3 +2162,44 @@ fn a_glyph_a_released_ticketd_cannot_read_is_written_in_a_format_it_leaves_alone
     devices.sync(0);
     assert!(published(&devices).contains("format: 1\n"));
 }
+
+#[test]
+fn a_restored_older_color_of_a_tag_does_not_replace_a_newer_neutral_one() {
+    let mut devices = Devices::with_rollback_journal(&["desk", "laptop"]);
+    let desk = &mut devices.workspaces[0];
+    let ticket = desk.create_ticket("Fix Settings").unwrap();
+    desk.add_tag(&ticket.reference, "bug").unwrap();
+    let tag = desk.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    desk.update_ticket_tag_color(&tag.id, TicketTagColor::Red)
+        .unwrap();
+    for device in [0, 1] {
+        devices.sync(device);
+    }
+    let backup = devices.desks.directory.path().join("backup.sqlite3");
+    devices.workspaces[0].backup(&backup).unwrap();
+    devices.workspaces[0]
+        .update_ticket_tag_color(&tag.id, TicketTagColor::Neutral)
+        .unwrap();
+    for device in [0, 1] {
+        devices.sync(device);
+    }
+    let path = devices.desks.directory.path().join("desk");
+    drop(devices.workspaces.remove(0));
+    ticketd_core::Workspace::restore(&path, &backup).unwrap();
+    let mut desk = ticketd_core::Workspace::open(&path).unwrap();
+    desk.sync_reconnect(&devices.remote).unwrap();
+    devices.workspaces.insert(0, desk);
+    for device in [0, 1, 0] {
+        devices.sync(device);
+    }
+    let color = |device: usize, devices: &Devices| {
+        devices.workspaces[device]
+            .ticket_tag_vocabulary()
+            .unwrap()
+            .tags
+            .remove(0)
+            .color
+    };
+    assert_eq!(color(1, &devices), TicketTagColor::Neutral);
+    assert_eq!(devices.workspaces[0].sync_conflicts().unwrap().len(), 1);
+}

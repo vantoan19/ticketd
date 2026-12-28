@@ -1015,6 +1015,8 @@ fn a_project_shows_the_agent_as_one_field_without_values() {
     let mut world = world();
     let (workspace, project) = (&mut world.workspace, world.project.clone());
     let shown_as = add(workspace, &project, "Agent", FieldType::Agent);
+    // Added without the mark, and shown: the switch rules the Agent's face on cards.
+    assert!(workspace.project_fields(&project).unwrap()[0].on_cards);
     assert!(
         workspace
             .add_project_field(&project, "Owner", FieldType::Agent, false, &[], None)
@@ -1174,4 +1176,271 @@ fn a_limited_field_counts_the_tickets_of_other_types_that_keep_a_value() {
     assert_eq!(kept(workspace), 2);
     workspace.add_tag(&reference, "bug").unwrap();
     assert_eq!(kept(workspace), 1);
+}
+
+/// Two desktops that share the Projects "Press kit" and "Site". "Press kit" has the field
+/// "Budget"; the ticket is in "Site".
+struct Shared {
+    devices: Devices,
+    press: String,
+    site: String,
+    reference: String,
+    _checkouts: (tempfile::TempDir, tempfile::TempDir),
+}
+
+fn shared_budget() -> Shared {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let checkouts = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let desk = &mut devices.workspaces[0];
+    let press = desk
+        .create_project("Press kit", checkouts.0.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let site = desk
+        .create_project("Site", checkouts.1.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    add(desk, &press, "Budget", FieldType::Number);
+    let reference = desk
+        .create_ticket_in_project("Film the reel", Some(&site))
+        .unwrap()
+        .reference;
+    settle(&mut devices);
+    Shared {
+        devices,
+        press,
+        site,
+        reference,
+        _checkouts: checkouts,
+    }
+}
+
+fn give_site_the_budget(shared: &mut Shared) {
+    let desk = &mut shared.devices.workspaces[0];
+    desk.add_existing_project_field(&shared.site, "Budget", false, &[], None)
+        .unwrap();
+    desk.change_ticket(&shared.reference, set(&[("Budget", json!("10"))]))
+        .unwrap();
+}
+
+#[test]
+fn a_field_one_desktop_shares_while_another_removes_it_stays_with_its_values() {
+    let mut shared = shared_budget();
+    give_site_the_budget(&mut shared);
+    shared.devices.workspaces[1]
+        .delete_project_field(&shared.press, "Budget")
+        .unwrap();
+    settle(&mut shared.devices);
+    for workspace in &shared.devices.workspaces {
+        assert_eq!(
+            shown(&workspace.show_ticket(&shared.reference).unwrap()),
+            is(&[("Budget", json!(10))])
+        );
+        assert_eq!(
+            workspace.project_fields(&shared.site).unwrap()[0].name,
+            "Budget"
+        );
+        assert!(workspace.project_fields(&shared.press).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_field_removed_from_each_project_on_another_desktop_is_gone_until_either_undoes() {
+    for undo in [0, 1] {
+        let mut shared = shared_budget();
+        give_site_the_budget(&mut shared);
+        settle(&mut shared.devices);
+        let projects = [shared.press.clone(), shared.site.clone()];
+        for (device, project) in projects.iter().enumerate() {
+            shared.devices.workspaces[device]
+                .delete_project_field(project, "Budget")
+                .unwrap();
+        }
+        settle(&mut shared.devices);
+        for workspace in &mut shared.devices.workspaces {
+            assert!(
+                workspace
+                    .show_ticket(&shared.reference)
+                    .unwrap()
+                    .fields
+                    .is_empty()
+            );
+            // No Project uses it, so nobody offers it.
+            assert!(
+                workspace
+                    .add_existing_project_field(&projects[0], "Budget", false, &[], None)
+                    .is_err()
+            );
+        }
+        shared.devices.workspaces[undo]
+            .restore_project_field(&projects[undo], "Budget")
+            .unwrap();
+        settle(&mut shared.devices);
+        for workspace in &shared.devices.workspaces {
+            assert_eq!(
+                workspace.project_fields(&projects[undo]).unwrap()[0].name,
+                "Budget"
+            );
+            assert_eq!(
+                shown(&workspace.show_ticket(&shared.reference).unwrap()),
+                is(&[("Budget", json!(10))])
+            );
+        }
+    }
+}
+
+#[test]
+fn yes_and_no_tick_a_box_and_an_empty_text_empties_a_choice() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    add(workspace, &project, "Approved", FieldType::Checkbox);
+    let channel = add(workspace, &project, "Channel", FieldType::Single);
+    option(workspace, &project, "Channel", "Print");
+    let ticket = workspace
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap();
+    let ticked = workspace
+        .change_ticket(
+            &ticket.reference,
+            set(&[("Approved", json!("Yes")), ("Channel", json!("Print"))]),
+        )
+        .unwrap();
+    assert_eq!(ticked.fields.len(), 2);
+    let cleared = workspace
+        .change_ticket(&ticket.reference, set(&[("Approved", json!("no"))]))
+        .unwrap();
+    assert_eq!(cleared.fields.len(), 1);
+    let mut file = workspace
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    file.fields
+        .insert(format!("field_{channel}"), SyncValue::Text(String::new()));
+    workspace.apply_sync_record(&file).unwrap();
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .fields
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_new_color_for_an_option_shows_on_its_tickets() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    add(workspace, &project, "Channel", FieldType::Single);
+    option(workspace, &project, "Channel", "Print");
+    let reference = workspace
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[("Channel", json!("Print"))]),
+        )
+        .unwrap()
+        .reference;
+    workspace
+        .edit_field_option(
+            &project,
+            "Channel",
+            "Print",
+            None,
+            Some(TicketTagColor::Red),
+        )
+        .unwrap();
+    let shown = workspace.show_ticket(&reference).unwrap();
+    assert_eq!(shown.fields[0].value["color"], "red");
+}
+
+#[test]
+fn an_exported_ticket_names_each_field_once_the_projects_own_first() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    let other = workspace
+        .create_project("Site", world.dir.path().join("..").to_str().unwrap())
+        .unwrap()
+        .id;
+    add(workspace, &project, "Budget", FieldType::Number);
+    add(workspace, &other, "budget", FieldType::Number);
+    let reference = workspace
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[("Budget", json!("10"))]),
+        )
+        .unwrap()
+        .reference;
+    workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                project_id: Some(Some(other)),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .change_ticket(&reference, set(&[("budget", json!("20"))]))
+        .unwrap();
+    let copied = workspace.ticket_export_markdown(&reference).unwrap();
+    assert!(
+        copied.starts_with("---\nfields:\n  \"budget\": 20\n---\n"),
+        "{copied}"
+    );
+}
+
+#[test]
+fn a_backup_holds_the_values_options_and_agent_and_the_export_the_fields() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    add(workspace, &project, "Channel", FieldType::Single);
+    option(workspace, &project, "Channel", "Print");
+    let agent = workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let reference = workspace
+        .create_ticket_with_fields(
+            "Film the reel",
+            Some(&project),
+            None,
+            values(&[("Channel", json!("Print"))]),
+        )
+        .unwrap()
+        .reference;
+    workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                assigned_agent: Some(Some(agent)),
+                ..TicketPatch::default()
+            },
+        )
+        .unwrap();
+    let fields = workspace.project_fields(&project).unwrap();
+    let ticket = workspace.show_ticket(&reference).unwrap();
+    let export = workspace.export().unwrap();
+    assert_eq!(export["project_fields"].as_array().unwrap().len(), 1);
+    assert_eq!(export["ticket_field_options"][0]["name"], "Print");
+
+    let path = world.dir.path().join("w.sqlite3");
+    let backup = world.dir.path().join("backup.sqlite3");
+    world.workspace.backup(&backup).unwrap();
+    world
+        .workspace
+        .delete_project_field(&project, "Channel")
+        .unwrap();
+    drop(world.workspace);
+    Workspace::restore(&path, &backup).unwrap();
+    let restored = Workspace::open(&path).unwrap();
+    assert_eq!(restored.project_fields(&project).unwrap(), fields);
+    let after = restored.show_ticket(&reference).unwrap();
+    assert_eq!(after.fields, ticket.fields);
+    assert_eq!(after.assigned_agent, ticket.assigned_agent);
 }

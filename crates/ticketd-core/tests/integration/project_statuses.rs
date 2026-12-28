@@ -969,3 +969,56 @@ fn moves_duplicates_and_versions_keep_the_status_of_the_same_name_and_kind() {
     world.workspace.restore_version(version.id).unwrap();
     assert_eq!(world.shown(&reference), is(Status::InProgress, "editing"));
 }
+
+#[test]
+fn a_second_todo_status_made_the_default_is_where_a_new_ticket_starts() {
+    let mut world = world();
+    world.add("Backlog", Status::Todo);
+    world.edit("Backlog", default()).unwrap();
+    let reference = world.create("Film the reel");
+    assert_eq!(world.shown(&reference), is(Status::Todo, "Backlog"));
+}
+
+#[test]
+fn the_last_canceled_status_goes_without_a_target_and_its_tickets_show_canceled() {
+    let mut world = world();
+    world.add("Rejected", Status::Canceled);
+    let reference = world.create("Film the reel");
+    world.to(&reference, "Rejected");
+    let preview = world
+        .workspace
+        .project_status_removal(&world.project, "Rejected")
+        .unwrap();
+    assert_eq!((preview.tickets, preview.suggested), (1, None));
+
+    let removal = world
+        .workspace
+        .delete_project_status(&world.project, "Rejected", None, None)
+        .unwrap();
+    assert!(removal.tickets.is_empty());
+    assert_eq!(world.shown(&reference), (Status::Canceled, None));
+    // It can still be edited, and nothing lists the deleted name.
+    world
+        .workspace
+        .change_ticket(
+            &reference,
+            TicketPatch {
+                title: Some("Film the reel again".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let statuses = world
+        .workspace
+        .project_statuses(&world.project)
+        .unwrap()
+        .statuses;
+    let canceled = statuses.iter().find(|status| status.kind == Status::Canceled);
+    assert_eq!(canceled.unwrap().tickets, 1);
+
+    world
+        .workspace
+        .undo_project_status_removal(&removal)
+        .unwrap();
+    assert_eq!(world.shown(&reference), is(Status::Canceled, "Rejected"));
+}

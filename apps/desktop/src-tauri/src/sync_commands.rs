@@ -2446,6 +2446,68 @@ mod tests {
     }
 
     #[test]
+    fn a_version_from_before_the_project_had_statuses_means_the_default_of_its_kind() {
+        let mut desks = desks();
+        let folder = desks._directory.path().to_str().unwrap().to_owned();
+        let project = desks.there.create_project("Web", &folder).unwrap().id;
+        let ticket = desks
+            .there
+            .create_ticket_in_project("Fix login", Some(&project))
+            .unwrap();
+        let reference = ticket.reference.as_str();
+        let started = TicketPatch {
+            status: Some(Status::InProgress),
+            ..Default::default()
+        };
+        desks.there.change_ticket(reference, started).unwrap();
+        desks.remote.set_now("2026-03-01T09:00:00Z");
+        desks.sync_there();
+        desks
+            .there
+            .add_project_status(
+                &project,
+                "Drafting",
+                Status::InProgress,
+                ticketd_core::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        let named = TicketPatch {
+            project_status: Some("Drafting".into()),
+            ..Default::default()
+        };
+        desks.there.change_ticket(reference, named).unwrap();
+        desks.remote.set_now("2026-03-02T09:00:00Z");
+        desks.sync_there();
+        desks.sync_here();
+        let (kind, id) = (RecordKind::Ticket, ticket.id.as_str());
+
+        let bound = Some(&desks.bound);
+        let list = versions(&desks.here, bound, kind, id, Source::S3).unwrap();
+        let detail = version_detail(&desks.here, bound, kind, id, Source::S3, &list[0].id).unwrap();
+        assert_eq!(
+            detail.fields,
+            [VersionField {
+                field: "status",
+                value: "In progress".into(),
+                current: "Drafting".into()
+            }]
+        );
+        restore(
+            &mut desks.here,
+            bound,
+            kind,
+            id,
+            Source::S3,
+            &list[0].id,
+            "r",
+        )
+        .unwrap();
+        let restored = desks.here.show_ticket(reference).unwrap();
+        assert_eq!(restored.project_status.unwrap().name, "In progress");
+    }
+
+    #[test]
     fn a_version_id_up_to_the_storages_own_limit_is_looked_up_not_refused_unseen() {
         // S3's VersionIds can be 1024 bytes; the storage says whether one exists.
         let mut desks = desks();
