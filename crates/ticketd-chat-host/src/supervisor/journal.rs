@@ -314,6 +314,14 @@ impl Journal {
         self.deferred.iter().map(|deferred| deferred.batch.as_ref())
     }
 
+    /// Whether an answer or withdrawal of this request still waits to be admitted. Its
+    /// preview is made from the request, so the request is kept until then.
+    pub(super) fn resolution_pending(&self, id: &str) -> bool {
+        self.deferred_batches().flat_map(|batch| &batch.observations).any(|observation| {
+            matches!(observation, ChatObservation::InteractionResolved { interaction_id, .. } if interaction_id == id)
+        })
+    }
+
     pub(super) fn pending_recorded_settings(&self) -> Option<&str> {
         self.deferred
             .iter()

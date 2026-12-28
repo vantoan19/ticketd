@@ -1601,7 +1601,7 @@ impl Supervisor {
                         return;
                     }
                     self.views.remember_snapshot(&snapshot, committed, |id| {
-                        self.interactions.contains_key(id)
+                        self.interactions.contains_key(id) || self.journal.resolution_pending(id)
                     });
                     Ok(*snapshot)
                 }
@@ -4279,7 +4279,7 @@ impl Supervisor {
             } => self
                 .views
                 .on_history_read(cursor, committed, result, &self.text, |id| {
-                    self.interactions.contains_key(id)
+                    self.interactions.contains_key(id) || self.journal.resolution_pending(id)
                 }),
             Done::Dispatched {
                 attempt_id,
@@ -5801,7 +5801,7 @@ impl Supervisor {
         };
         self.views
             .publish(live, progress, history, self.shutting_down, |id| {
-                self.interactions.contains_key(id)
+                self.interactions.contains_key(id) || self.journal.resolution_pending(id)
             });
     }
 }
@@ -7021,6 +7021,7 @@ mod tests {
 
         assert_eq!(supervisor.views.retired_through(), 1);
         let cursor = supervisor.views.cursor();
+        let committed = supervisor.journal.confirmation().committed;
         let (late, _) = supervisor.attach(None, false).await.unwrap();
         assert!(!checkout_attempted.load(Ordering::SeqCst));
         assert_eq!(late.snapshot.sequence, cursor);
@@ -7178,6 +7179,7 @@ mod tests {
         });
         supervisor.journal.set_confirmations(receiver);
         let cursor = supervisor.views.cursor();
+        let committed = supervisor.journal.confirmation().committed;
         supervisor.publish();
         assert_eq!(supervisor.views.retired_through(), 1);
         let mut snapshot = supervisor.views.cached_window(None).unwrap();
@@ -8833,6 +8835,73 @@ mod tests {
         assert!(supervisor.interactions.contains_key("ask"));
         supervisor.on_event(ended("r2"));
         assert!(supervisor.interactions.is_empty());
+    }
+
+    /// The order a busy computer produces: the person answers, a history read finishes,
+    /// and only then is the answer admitted to the journal.
+    #[tokio::test]
+    async fn a_history_read_before_the_answer_is_admitted_keeps_its_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
+        let generation = open(&mut supervisor, &chat).await;
+        let asked = EventKind::InteractionRequested(InteractionRequest {
+            request: NativeRequestId::new("ask"),
+            turn: Some(NativeTurnId::new("turn")),
+            owner: None,
+            item: None,
+            kind: InteractionKind::Approval {
+                description: "cargo test".to_owned(),
+                reason: None,
+                decisions: vec![ApprovalDecision::Allow],
+            },
+            detail: None,
+        });
+        let started = EventKind::TurnStarted {
+            turn: NativeTurnId::new("turn"),
+            origin: None,
+        };
+        for kind in [started, asked] {
+            supervisor.on_event(Some(RuntimeEvent { generation, kind }));
+        }
+        supervisor.wait_for_save().await.unwrap();
+        while supervisor.awaiting_confirmation() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        supervisor.publish();
+        let mut stored = supervisor
+            .core(|core| core.chat_snapshot(&chat.id, 100))
+            .unwrap();
+
+        supervisor.on_event(Some(RuntimeEvent {
+            generation,
+            kind: EventKind::InteractionResolved {
+                request: NativeRequestId::new("ask"),
+                resolution: InteractionResolution::Answered,
+            },
+        }));
+        let cursor = supervisor.views.cursor();
+        let committed = supervisor.journal.confirmation().committed;
+        supervisor.on_done(Done::HistoryRead {
+            cursor,
+            committed,
+            result: Ok(ticketd_core::ChatCatchUp::Changes {
+                changes: Vec::new(),
+                sequence: cursor,
+                more: false,
+            }),
+        });
+        supervisor.wait_for_save().await.unwrap();
+
+        supervisor.views.overlay(&mut stored, std::iter::empty());
+        let states: Vec<_> = stored
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ChatItem::Interaction(request) => Some(request.state),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, [ChatInteractionState::Answered]);
     }
 
     #[tokio::test(start_paused = true)]
