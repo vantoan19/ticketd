@@ -528,25 +528,31 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("backup or restore failed: restore failed: {source}; safety backup: {}", safety.display())]
+    #[error(
+        "backup or restore failed: restore failed: {source}{}",
+        safety.as_deref().map_or_else(String::new, |path| format!("; safety backup: {}", path.display()))
+    )]
     Restore {
-        safety: std::path::PathBuf,
-        #[source]
-        source: Box<Error>,
-    },
-    #[error("The restored workspace was installed. Its final directory sync failed ({source}). Safety backup at {}.", safety.display())]
-    RestoreInstalled {
-        safety: std::path::PathBuf,
+        safety: Option<std::path::PathBuf>,
         #[source]
         source: Box<Error>,
     },
     #[error(
-        "The replacement Workspace was installed. Accessing it failed ({source}). Safety backup at {}.{}",
-        safety.display(),
+        "The restored workspace was installed. Its final directory sync failed ({source}).{}",
+        safety_backup_sentence(safety.as_deref())
+    )]
+    RestoreInstalled {
+        safety: Option<std::path::PathBuf>,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "The replacement Workspace was installed. Accessing it failed ({source}).{}{}",
+        safety_backup_sentence(safety.as_deref()),
         .sync_warning.as_deref().map_or_else(String::new, |warning| format!(" {warning}"))
     )]
     InstalledWorkspaceUnavailable {
-        safety: std::path::PathBuf,
+        safety: Option<std::path::PathBuf>,
         sync_warning: Option<String>,
         #[source]
         source: Box<Error>,
@@ -982,6 +988,12 @@ pub(crate) fn deserialize_project_patch<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(deserializer).map(Some)
 }
 
+fn safety_backup_sentence(safety: Option<&std::path::Path>) -> String {
+    safety.map_or_else(String::new, |path| {
+        format!(" Safety backup at {}.", path.display())
+    })
+}
+
 fn upload_limit_message(limit: u64) -> String {
     let bound = if limit.is_multiple_of(1_048_576) {
         format!("{} MiB ({limit} bytes)", limit / 1_048_576)
@@ -1190,6 +1202,12 @@ pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
     _lock: std::fs::File,
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        crate::write_scope::discard_deferred_restores(&self.connection);
+    }
 }
 
 impl Workspace {
