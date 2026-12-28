@@ -2916,7 +2916,8 @@ fn read_record_before_source_presentation(
         | SyncKind::AttachmentTags
         | SyncKind::Artifact
         | SyncKind::RecordOrigin
-        | SyncKind::Discussion => {}
+        | SyncKind::Discussion
+        | SyncKind::Ticket => {}
     }
     let mut parts = Vec::new();
     if kind == SyncKind::Discussion {
