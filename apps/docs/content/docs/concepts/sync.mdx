@@ -5,6 +5,11 @@ description: Keep one person's Workspace in step across desktops through Google 
 
 Workspace sync shares your tickets, Documents, Plans, Projects, tag vocabulary, and managed Attachments across your own desktops using storage you control. Each computer keeps its own local SQLite database and continues to work offline.
 
+A ticket's file carries its Project status, field values and assigned Agent, each
+with its name beside it. In a file you edit by hand you can write names instead. A
+name that matches nothing in the ticket's Project rejects the file: nothing
+changes, and Needs attention names it.
+
 Each synced record is written as one readable, unencrypted Markdown file. Disjoint field edits and ordinary tag sets merge automatically against each desktop's last-synced copy; edits to the same field (or conflicting choices in the same scoped tag group) keep the local value and mark the record **Needs review**. Workspace sync never publishes tickets to external trackers, and local-only data (Chats, Automation runs, credentials, device restore points) never syncs. See [Privacy](/docs/reference/privacy) for the exact boundary.
 
 A Workspace connects to one storage backend at a time: **Google Drive** or **S3**.

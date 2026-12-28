@@ -642,7 +642,7 @@ pub(crate) fn is_day(text: &str) -> bool {
 pub(crate) fn used_sql(field: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM project_fields used WHERE used.field_id = {field}
-            AND used.project_id IS NOT NULL AND used.trashed = 0)"
+            AND used.project_id IS NOT NULL AND used.trashed = 0) AND NOT EXISTS (SELECT 1 FROM project_fields gone WHERE gone.field_id = {field} AND gone.trashed = 1)"
     )
 }
 

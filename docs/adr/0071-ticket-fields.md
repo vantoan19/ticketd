@@ -11,8 +11,9 @@ Nothing but the value's own field checks it, in one place, for commands, JSON
 writes and files from Workspace sync. A value whose field is not here is stored
 as written and shown once the field arrives.
 
-Deleting a field from a Project marks the Project's row. The field itself goes
-to Trash only when no Project uses it. Values are never removed by it.
+Deleting a field from a Project marks the Project's row. A field is offered and
+shown only while some Project uses it; that is read from those rows, never stored
+on the field, so removals made apart merge. Values are never removed.
 
 A number is kept as decimal text with at most 15 significant digits, no larger
 than 10^18 either way, so that a file and the app read back the same number. A
