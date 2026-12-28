@@ -82,7 +82,8 @@ impl Workspace {
             WorkspaceEventType::TicketCreated
             | WorkspaceEventType::TicketUpdated
             | WorkspaceEventType::TicketStatusChanged
-            | WorkspaceEventType::ActivityCreated => None,
+            | WorkspaceEventType::ActivityCreated
+            | WorkspaceEventType::TicketAssigned => None,
         });
         Ok(Fields {
             reference: ticket.reference,

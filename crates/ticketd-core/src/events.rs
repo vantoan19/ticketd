@@ -46,6 +46,9 @@ pub enum WorkspaceEventType {
     /// An authored update was posted on the ticket.
     #[serde(rename = "activity.created")]
     ActivityCreated,
+    /// The assigned Agent changed, or was cleared.
+    #[serde(rename = "ticket.assigned")]
+    TicketAssigned,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -263,7 +266,7 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     let created = created_values("tickets");
     connection
         .prepare_cached(
-            "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed')
+            "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned')
              AND ticket_id IN (SELECT ticket_id FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')",
         )?
         .execute([since])?;

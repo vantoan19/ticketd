@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Automation, AutomationDefinition, Check, RunAction, Status, Step, StepAction, StepChange, SyncKind,
-    TicketPatch, TicketTagColor, Trigger, Workspace,
+    AgentChanges, Automation, AutomationDefinition, Check, RunAction, Status, Step, StepAction, StepChange, SyncKind,
+    TicketPatch, TicketTagColor, Trigger, Workspace, WorkspaceEventType,
 };
 
 use crate::support::sync_desks::Devices;
@@ -334,4 +334,65 @@ fn deleting_a_status_pauses_what_names_it_and_its_moves_start_nothing_until_afte
     to(&mut world.workspace, &reference, &editing);
     to(&mut world.workspace, &reference, &drafting);
     assert_eq!(started(&mut world.workspace, &named), [reference]);
+}
+
+#[test]
+fn an_assignment_made_here_starts_what_waits_for_an_agent() {
+    let mut devices = Devices::new(&["desk", "laptop"]);
+    let desk = &mut devices.workspaces[0];
+    let folio = desk
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let reference = desk.create_ticket("Film the reel").unwrap().reference;
+    devices.sync(0);
+    devices.sync(1);
+    let watching = [0, 1].map(|device| {
+        on(&mut devices.workspaces[device], Trigger::AgentAssigned)
+    });
+    let assign = |agent: Option<&str>| TicketPatch {
+        assigned_agent: Some(agent.map(Into::into)),
+        ..Default::default()
+    };
+
+    let desk = &mut devices.workspaces[0];
+    desk.change_ticket(&reference, assign(Some(&folio))).unwrap();
+    assert_eq!(started(desk, &watching[0]), [reference.as_str()]);
+    // The Automation asks for a newer ticketd, on the file too.
+    let record = desk
+        .export_sync_record(SyncKind::Automation, &watching[0].id)
+        .unwrap();
+    let file = desk.sync_file_text(&record).unwrap();
+    assert!(file.contains("\nformat: 20\n"), "{file}");
+    assert!(file.contains("\"schema_version\": 2"), "{file}");
+
+    devices.sync(0);
+    devices.sync(1);
+    let laptop = &mut devices.workspaces[1];
+    assert!(
+        laptop
+            .show_ticket(&reference)
+            .unwrap()
+            .assigned_agent
+            .is_some()
+    );
+    assert!(started(laptop, &watching[1]).is_empty());
+
+    // Clearing assigns nobody.
+    let desk = &mut devices.workspaces[0];
+    let before = desk.workspace_event_head().unwrap();
+    let other = desk.create_ticket("Write the notes").unwrap().reference;
+    desk.change_ticket(&other, assign(Some(&folio))).unwrap();
+    desk.change_ticket(&other, assign(None)).unwrap();
+    let assigned: Vec<_> = desk
+        .workspace_events_after(before, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind == WorkspaceEventType::TicketAssigned)
+        .collect();
+    assert_eq!(assigned.len(), 2);
 }

@@ -25,6 +25,7 @@ pub(crate) fn event_kind(trigger: Option<&Trigger>) -> Option<WorkspaceEventType
         Trigger::TagAdded { .. } => Some(WorkspaceEventType::TicketTagAdded),
         Trigger::TagRemoved { .. } => Some(WorkspaceEventType::TicketTagRemoved),
         Trigger::ActivityCreated => Some(WorkspaceEventType::ActivityCreated),
+        Trigger::AgentAssigned => Some(WorkspaceEventType::TicketAssigned),
         Trigger::Schedule { .. } | Trigger::ByHand => None,
     }
 }
@@ -72,6 +73,8 @@ pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent)
                     None => from.is_none_or(|from| was("status") == Some(&json!(from))),
                 }
         }
+        // Clearing the Agent assigns none.
+        Some(Trigger::AgentAssigned) => now("assigned_agent").is_some_and(|agent| !agent.is_null()),
         Some(Trigger::TagAdded { tag }) => now("tag") == Some(&json!(tag)),
         Some(Trigger::TagRemoved { tag }) => was("tag") == Some(&json!(tag)),
         Some(Trigger::Schedule { .. } | Trigger::ByHand) | None => false,

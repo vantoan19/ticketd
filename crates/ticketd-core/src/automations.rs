@@ -91,6 +91,8 @@ pub enum Trigger {
     },
     /// An authored update is posted on a ticket.
     ActivityCreated,
+    /// A person or a command on this computer assigns an Agent to a ticket.
+    AgentAssigned,
     Schedule {
         schedule: Schedule,
     },
@@ -686,7 +688,8 @@ pub(crate) fn tidied(mut definition: AutomationDefinition) -> Result<AutomationD
 }
 
 fn encode(definition: &AutomationDefinition) -> Result<String, Error> {
-    let newer = !named_statuses(definition).is_empty();
+    let newer = definition.trigger == Some(Trigger::AgentAssigned)
+        || !named_statuses(definition).is_empty();
     serde_json::to_string(&Stored {
         schema_version: if newer {
             SCHEMA_VERSION
