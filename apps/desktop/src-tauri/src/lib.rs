@@ -36,6 +36,7 @@ mod diagnostics_commands;
 mod discussion_commands;
 mod document_commands;
 mod drive_commands;
+mod extension_requests;
 mod folder_probe;
 mod github_commands;
 mod graph_commands;
@@ -797,6 +798,7 @@ pub fn run() -> Result<(), tauri::Error> {
                         &runtime_handle,
                         &workspace_path,
                         std::sync::Arc::clone(&terminal_registry),
+                        extension_requests::ExtensionDialogs::new(app.handle()),
                     ) {
                         Ok(server) => {
                             tauri::Manager::manage(app, server);

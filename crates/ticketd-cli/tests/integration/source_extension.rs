@@ -1,6 +1,116 @@
 use std::{path::Path, process::Command};
 
 use serde_json::Value;
+use ticketd_core::source::ExtensionRegistry;
+
+/// Run the desktop side in another process so its PATH, shell profile,
+/// extension environment and diagnostics stay isolated from the test runner.
+#[test]
+#[ignore = "invoked by the CLI integration tests"]
+fn desktop_review_fixture() {
+    use std::io::{BufRead, BufReader, Write};
+    use ticketd_core::terminal_ipc::*;
+    let Ok(decision) = std::env::var("TICKETD_TEST_REVIEW") else {
+        return;
+    };
+    let workspace = ticketd_core::test_workspace_env().unwrap();
+    let endpoint = endpoint_path_for_workspace(&workspace);
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let metadata = TerminalEndpointMetadata {
+        version: PROTOCOL_VERSION,
+        port: listener.local_addr().unwrap().port(),
+        token: generate_token(),
+        pid: std::process::id(),
+    };
+    write_endpoint_metadata(&endpoint, &metadata).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).unwrap();
+    let request: ExtensionIpcRequest = serde_json::from_str(&line).unwrap();
+    assert_eq!(request.token, metadata.token);
+    let registry = ExtensionRegistry::device().unwrap();
+    let pending = ticketd_core::source::PendingExtensions::default();
+    let (token, outcome) = pending
+        .request(&registry, &request.folder, request.action, &[])
+        .unwrap();
+    let shown = pending.command().unwrap();
+    assert_eq!(shown.token, token);
+    assert!(registry.list().unwrap().is_empty());
+    std::fs::write(
+        workspace.with_extension("shown.json"),
+        serde_json::to_vec(&shown.consent).unwrap(),
+    )
+    .unwrap();
+    match decision.as_str() {
+        "approve" => {
+            pending.approve(&registry, &token, &[]).unwrap();
+        }
+        "cancel" => pending.cancel(&token),
+        _ => unreachable!(),
+    }
+    remove_endpoint_metadata_if_matches(&endpoint, &metadata);
+    serde_json::to_writer(&stream, &outcome.blocking_recv().unwrap()).unwrap();
+    stream.write_all(b"\n").unwrap();
+}
+
+fn review(command: &mut Command, decision: &str) -> std::process::Output {
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let mut app = Command::new(std::env::current_exe().unwrap());
+    for (key, value) in command.get_envs() {
+        if let Some(value) = value {
+            app.env(key, value);
+        } else {
+            app.env_remove(key);
+        }
+    }
+    if let Some(cwd) = command.get_current_dir() {
+        app.current_dir(cwd);
+    }
+    let workspace = command
+        .get_envs()
+        .find(|(key, _)| *key == "TICKETD_TEST_WORKSPACE")
+        .unwrap()
+        .1
+        .unwrap();
+    let endpoint = ticketd_core::terminal_ipc::endpoint_path_for_workspace(Path::new(workspace));
+    let mut app = app
+        .args([
+            "--ignored",
+            "--exact",
+            "source_extension::desktop_review_fixture",
+            "--nocapture",
+        ])
+        .env("TICKETD_TEST_REVIEW", decision)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !endpoint.is_file() {
+        assert!(app.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut cli = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A typed yes must have no authority over the desktop's answer.
+    let _ = cli.stdin.take().unwrap().write_all(b"yes\n");
+    let output = cli.wait_with_output().unwrap();
+    if endpoint.exists() {
+        let _ = app.kill();
+    }
+    assert!(
+        app.wait().unwrap().success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
 
 #[test]
 fn links_and_syncs_the_typescript_tracker() {
@@ -32,7 +142,16 @@ fn links_and_syncs_the_typescript_tracker() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
 
-    let link = run(&["source", "extension", "link", example.to_str().unwrap()]);
+    let output = review(
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .env("TICKETD_TEST_WORKSPACE", &workspace)
+            .env("TICKETD_SOURCE_EXTENSIONS_DIR", &registry)
+            .args(["source", "extension", "link"])
+            .arg(&example),
+        "approve",
+    );
+    assert!(output.status.success());
+    let link: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(link["development"], true);
     assert!(!workspace.exists());
     let linked_list = run(&["source", "extension", "list"]);
@@ -154,11 +273,7 @@ fn links_and_syncs_the_typescript_tracker() {
 
 #[test]
 fn installs_only_after_consent_and_refuses_a_changed_install() {
-    use std::{
-        fs,
-        io::{Read, Write},
-        process::Stdio,
-    };
+    use std::fs;
 
     let directory = tempfile::tempdir().unwrap();
     let workspace = directory.path().join("workspace.sqlite3");
@@ -213,37 +328,23 @@ fn installs_only_after_consent_and_refuses_a_changed_install() {
         command.args(["source", "extension"]);
         command
     };
-    let add = |consent: &[u8]| {
-        let mut child = command()
-            .arg("add")
-            .arg(&package)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stderr = child.stderr.take().unwrap();
-        let mut prompt = Vec::new();
-        while !prompt.ends_with(b"[y/N] ") {
-            let mut byte = [0];
-            if stderr.read(&mut byte).unwrap() == 0 {
-                break;
-            }
-            prompt.push(byte[0]);
-        }
-        let prompt = String::from_utf8(prompt).unwrap();
-        assert!(prompt.contains("example-tracker"), "{prompt}");
-        assert!(prompt.contains("0.1.0"), "{prompt}");
-        assert!(prompt.contains("tracker.example"), "{prompt}");
-        assert!(prompt.contains("tracker.ts"), "{prompt}");
-        assert!(!registry.join("example-tracker").exists());
-        child.stdin.take().unwrap().write_all(consent).unwrap();
-        child.wait_with_output().unwrap()
-    };
-
-    assert!(!add(b"no\n").status.success());
-    assert!(!registry.join("example-tracker").exists());
-    let accepted = add(b"yes\n");
+    let add = |decision| review(command().arg("add").arg(&package), decision);
+    let canceled = add("cancel");
+    assert!(!canceled.status.success());
+    assert!(String::from_utf8_lossy(&canceled.stderr).contains("canceled"));
+    assert!(!registry.join("example-tracker.json").exists());
+    let shown: Value =
+        serde_json::from_slice(&fs::read(workspace.with_extension("shown.json")).unwrap()).unwrap();
+    assert_eq!(shown["extension"]["id"], "example-tracker");
+    assert_eq!(shown["extension"]["version"], "0.1.0");
+    assert_eq!(shown["extension"]["hosts"][0], "tracker.example");
+    assert!(
+        shown["extension"]["command"]
+            .as_str()
+            .unwrap()
+            .contains("tracker.ts")
+    );
+    let accepted = add("approve");
     assert!(
         accepted.status.success(),
         "{}",
@@ -334,7 +435,7 @@ fn installs_only_after_consent_and_refuses_a_changed_install() {
 #[cfg(target_os = "macos")]
 #[test]
 fn add_finds_node_from_a_dock_launch_and_refresh_keeps_the_approved_program() {
-    use std::{fs, io::Write, os::unix::fs::symlink, process::Stdio};
+    use std::{fs, os::unix::fs::symlink};
 
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path();
@@ -371,19 +472,18 @@ fn add_finds_node_from_a_dock_launch_and_refresh_keeps_the_approved_program() {
     };
     let example =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ticket-source-example-ts");
-    let mut add = cli()
-        .args(["source", "extension", "add"])
-        .arg(example)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    add.stdin.take().unwrap().write_all(b"yes\n").unwrap();
-    let output = add.wait_with_output().unwrap();
-    let prompt = String::from_utf8(output.stderr).unwrap();
-    assert!(output.status.success(), "{prompt}");
-    assert!(prompt.contains(node.trim()), "{prompt}");
+    let output = review(
+        cli().args(["source", "extension", "add"]).arg(example),
+        "approve",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shown: Value =
+        serde_json::from_slice(&fs::read(home.join("workspace.shown.json")).unwrap()).unwrap();
+    assert_eq!(shown["executable"], node.trim());
 
     fs::remove_file(bin.join("node")).unwrap();
     symlink("/usr/bin/false", bin.join("node")).unwrap();
@@ -427,10 +527,9 @@ fn an_extension_credential_is_resolved_for_each_cli_invocation() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    succeeded(&run(
-        &["source", "extension", "link", example.to_str().unwrap()],
-        &[],
-    ));
+    ExtensionRegistry::new(registry.clone())
+        .link(&example)
+        .unwrap();
     let synthetic = "qz85-not-a-live-api-key";
     let from_env = [("TICKETD_SOURCE_EXAMPLE_TRACKER_API_KEY", synthetic)];
     let added = run(
@@ -497,25 +596,23 @@ fn a_hidden_environment_override_blocks_an_address_change() {
             .output()
             .unwrap()
     };
-    for args in [
-        &["source", "extension", "link", extension.to_str().unwrap()][..],
-        &[
-            "source",
-            "add",
-            "scripted",
-            "--set",
-            "mode=ok",
-            "--set",
-            "address=old.example",
-        ],
-    ] {
-        let output = run(args);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    ExtensionRegistry::new(directory.path().join("extensions"))
+        .link(&extension)
+        .unwrap();
+    let output = run(&[
+        "source",
+        "add",
+        "scripted",
+        "--set",
+        "mode=ok",
+        "--set",
+        "address=old.example",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let output = run(&["source", "scripted", "edit", "--set", "address=new.example"]);
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success() && error.contains(name), "{error}");
@@ -559,10 +656,9 @@ fn a_publication_uses_the_same_credential_as_its_account_check() {
         );
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
-    run(
-        &["source", "extension", "link", extension.to_str().unwrap()],
-        false,
-    );
+    ExtensionRegistry::new(registry.clone())
+        .link(&extension)
+        .unwrap();
     run(
         &[
             "source",
@@ -617,7 +713,9 @@ fn a_retired_connection_cannot_leak_its_override_to_a_new_provider() {
             )
             .unwrap();
         }
-        run(&["source", "extension", "link", folder.to_str().unwrap()]);
+        ExtensionRegistry::new(registry.clone())
+            .link(&folder)
+            .unwrap();
     };
     link("dev--tracker");
     let first = run(&["source", "add", "dev--tracker", "--set", "mode=valid"]);
@@ -663,11 +761,9 @@ fn known_credentials_are_redacted_in_diagnostics_and_rejected_in_results() {
             .output()
             .unwrap()
     };
-    let linked = command(
-        secret,
-        &["source", "extension", "link", extension.to_str().unwrap()],
-    );
-    assert!(linked.status.success(), "{:?}", linked.stderr);
+    ExtensionRegistry::new(registry.clone())
+        .link(&extension)
+        .unwrap();
     for (mode, value, expected) in [
         (
             "secret_stdout",
@@ -767,13 +863,9 @@ fn an_unavailable_linux_keyring_reports_session_only_and_does_not_persist_a_key(
             );
         command
     };
-    assert!(
-        command()
-            .args(["source", "extension", "link", example.to_str().unwrap()])
-            .status()
-            .unwrap()
-            .success()
-    );
+    ExtensionRegistry::new(registry.clone())
+        .link(&example)
+        .unwrap();
     assert!(
         command()
             .env(env_key, "synthetic-initial")
@@ -905,12 +997,9 @@ for await (const line of createInterface({{ input: process.stdin, crlfDelay: Inf
             .output()
             .unwrap()
     };
-    let link = run(&["source", "extension", "link", extension.to_str().unwrap()]);
-    assert!(
-        link.status.success(),
-        "{}",
-        String::from_utf8_lossy(&link.stderr)
-    );
+    ExtensionRegistry::new(registry.clone())
+        .link(&extension)
+        .unwrap();
     let add = run(&["source", "add", "rate-limited-tracker"]);
     assert!(
         add.status.success(),
@@ -951,4 +1040,47 @@ for await (const line of createInterface({{ input: process.stdin, crlfDelay: Inf
     let status = stored.source_statuses().unwrap().remove(0);
     assert_eq!(status.health, ticketd_core::source::SourceHealth::Synced);
     assert_eq!(status.retry_after, None);
+}
+
+#[test]
+fn typing_yes_cannot_add_or_link_an_extension_without_the_desktop() {
+    use std::{io::Write, process::Stdio};
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = scratch.path().join("extensions");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ticketd-core/tests/fixtures/source-extension");
+    for operation in ["add", "link"] {
+        for chat in [false, true] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+            command
+                .env_remove(ticketd_core::CHAT_ID_VARIABLE)
+                .env_remove(ticketd_core::AUTOMATION_RUN_ID_VARIABLE);
+            if chat {
+                command
+                    .env(ticketd_core::CHAT_ID_VARIABLE, "chat")
+                    .env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, "run");
+            }
+            let mut child = command
+                .env(
+                    "TICKETD_TEST_WORKSPACE",
+                    scratch.path().join("workspace.sqlite3"),
+                )
+                .env("TICKETD_SOURCE_EXTENSIONS_DIR", &registry)
+                .args(["source", "extension", operation])
+                .arg(&fixture)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let _ = child.stdin.take().unwrap().write_all(b"yes\n");
+            let output = child.wait_with_output().unwrap();
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && error.contains("Open ticketd"),
+                "{operation}: {error}"
+            );
+            assert!(!registry.exists());
+        }
+    }
 }

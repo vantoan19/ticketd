@@ -10,7 +10,8 @@ writes UTF-8 on standard input and output.
 From the ticketd checkout, use the Node version in [`.nvmrc`](../../.nvmrc)
 and a ticketd CLI that supports Contract 2. Make sure `node` is on the PATH of
 the process that launches the CLI or desktop. The [example package](../../examples/ticket-source-example-ts)
-uses synthetic issues and makes no network requests.
+uses synthetic issues and makes no network requests. Open the ticketd desktop
+app for this Workspace before running the commands.
 
 ```sh
 ticketd source extension link examples/ticket-source-example-ts
@@ -61,15 +62,19 @@ The provider IDs `github`, `linear`, `notion` and `atlassian` are reserved even
 when the corresponding service is absent. Existing registrations continue to
 work. To add or link a new copy, choose an unreserved ID.
 
-Run `ticketd source extension link PATH` on your build folder. Linking runs a
-startup handshake and records the folder as **Development**. Rebuild the
+Both `add` and `link` open a dialog in the ticketd window. Review the command,
+folder, declared hosts and saved connections whose keys the program can use.
+The command waits for your decision. Typing yes in the terminal has no effect.
+
+Run `ticketd source extension link PATH` on your build folder. After approval,
+linking runs a startup handshake and records the folder as **Development**. Rebuild the
 executable in place and run conformance again. Relink when you change the
 manifest or the description returned by the executable, since ticketd caches
 the registration and description. Use `ticketd source extension list` to
 inspect registrations and `ticketd source extension remove ID` to remove one.
 For a debug build, set `TICKETD_TEST_WORKSPACE` to an absolute SQLite file path
 and `TICKETD_SOURCE_EXTENSIONS_DIR` to a separate absolute directory. Use the
-same environment for each command and verify the database path before linking
+same environment for the app and CLI and verify the database path before linking
 or adding a connection.
 
 ```sh
@@ -82,9 +87,8 @@ ticketd workspace
 The [disposable Workspace setup](../operations/development.md#use-a-disposable-workspace)
 has native Windows examples.
 
-To install a copy, run `ticketd source extension add PATH`. ticketd shows the
-exact executable, arguments, working directory, provider ID, version and
-declared hosts before running it. Review the package, its dependencies and any
+To install a copy, run `ticketd source extension add PATH`.
+Review the package, its dependencies and any
 interpreter it launches. Extensions run as your OS user with access to its
 files and network. The host list informs approval. The installed copy must
 contain regular files and directories. For a bare command, ticketd checks the

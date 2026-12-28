@@ -284,15 +284,23 @@ fn source_extension_prepare(
         .map_err(SourceFailure::from)
 }
 
-/// Approves what `source_extension_prepare` showed, as `ticketd source extension add` does.
+#[tauri::command]
+fn source_extension_pending(
+    pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
+) -> Option<ticketd_core::source::PendingConsent> {
+    pending.command()
+}
+
+/// Only the main window can approve the held folder.
 #[tauri::command]
 fn source_extension_add(
     token: String,
     sources: tauri::State<'_, SourceRegistry>,
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::RegisteredExtension, SourceFailure> {
+    let saved = open_workspace()?.saved_sources()?;
     pending
-        .approve(&sources, &token)
+        .approve(&sources, &token, &saved)
         .map_err(SourceFailure::from)
 }
 
@@ -940,6 +948,7 @@ pub(super) fn start_periodic_refresh(
 command_family![
     list_sources: blocking,
     source_extension_prepare: blocking,
+    source_extension_pending: blocking,
     source_extension_add: blocking,
     source_extension_cancel: blocking,
     source_extension_remove: blocking,

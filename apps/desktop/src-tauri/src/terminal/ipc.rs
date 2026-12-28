@@ -1,16 +1,18 @@
-//! Desktop-owned loopback IPC server for read-only agent terminal access (`T-UB766`).
+//! Desktop-owned loopback IPC server for terminal reads and extension review requests.
 //!
 //! Runs only while the desktop process is active for an open Workspace (no background daemon).
 //! Every request is authenticated with a per-run bearer token stored in a `0600` endpoint file
-//! beside the Workspace database, and authorized by re-reading the calling Chat's current links
-//! from SQLite on every request.
+//! beside the Workspace database. Terminal reads also require the current Chat links.
+//! A separate request can open the extension dialog and wait for a decision.
 
 use std::net::{Ipv4Addr, TcpListener as StdTcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::extension_requests::ExtensionDialogs;
 use ticketd_core::ChatLinkKind;
+use ticketd_core::terminal_ipc::ExtensionIpcRequest;
 use ticketd_core::terminal_ipc::{
     MAX_REQUEST_BYTES, PROTOCOL_VERSION, TerminalEndpointMetadata, TerminalIpcAction,
     TerminalIpcRequest, TerminalIpcResponse, TerminalSummary, endpoint_path_for_workspace,
@@ -55,6 +57,7 @@ impl TerminalIpcServer {
         handle: &tokio::runtime::Handle,
         workspace_path: &Path,
         registry: Arc<TerminalRegistry>,
+        dialogs: ExtensionDialogs,
     ) -> Result<Self, String> {
         let std_listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .map_err(|error| format!("binding loopback terminal IPC listener: {error}"))?;
@@ -90,8 +93,9 @@ impl TerminalIpcServer {
                             Ok((stream, _peer)) => {
                                 let registry = Arc::clone(&registry);
                                 let token = Arc::clone(&expected_token);
+                                let dialogs = dialogs.clone();
                                 tokio::spawn(async move {
-                                    handle_connection(stream, registry, token).await;
+                                    handle_connection(stream, registry, token, dialogs).await;
                                 });
                             }
                             Err(error) => {
@@ -143,34 +147,56 @@ async fn handle_connection(
     stream: TcpStream,
     registry: Arc<TerminalRegistry>,
     expected_token: Arc<String>,
+    dialogs: ExtensionDialogs,
 ) {
-    let _ = tokio::time::timeout(CONNECTION_TIMEOUT, async move {
-        let (reader, mut writer) = stream.into_split();
-        let mut line = String::new();
-        let mut buf = BufReader::new(reader.take((MAX_REQUEST_BYTES + 1) as u64));
-        let response = match buf.read_line(&mut line).await {
-            Ok(0) => return,
-            Ok(n) if n > MAX_REQUEST_BYTES => ipc_error(
-                "invalid_request",
-                "Terminal IPC request exceeded size limit.",
-            ),
-            Ok(_) => match serde_json::from_str::<TerminalIpcRequest>(line.trim_end()) {
-                Ok(request) => process_request(request, &registry, &expected_token).await,
-                Err(_) => ipc_error("invalid_request", "Malformed terminal IPC request."),
-            },
-            Err(error) => {
-                tracing::debug!(%error, "terminal IPC read failed");
-                return;
-            }
-        };
-
-        if let Ok(mut encoded) = serde_json::to_vec(&response) {
-            encoded.push(b'\n');
-            let _ = writer.write_all(&encoded).await;
-            let _ = writer.flush().await;
+    let (reader, mut writer) = stream.into_split();
+    let mut line = String::new();
+    let mut buf = BufReader::new(reader.take((MAX_REQUEST_BYTES + 1) as u64));
+    let Ok(Ok(size)) = tokio::time::timeout(CONNECTION_TIMEOUT, buf.read_line(&mut line)).await
+    else {
+        return;
+    };
+    if size == 0 {
+        return;
+    }
+    let request = line.trim_end();
+    let encoded = if size > MAX_REQUEST_BYTES {
+        serde_json::to_vec(&ipc_error(
+            "invalid_request",
+            "Terminal IPC request exceeded size limit.",
+        ))
+    } else if let Ok(dialog) = serde_json::from_str::<ExtensionIpcRequest>(request) {
+        if !tokens_equal(&dialog.token, &expected_token) {
+            return;
         }
-    })
-    .await;
+        let result = dialogs
+            .request(
+                dialog,
+                registry.open_workspace_fn(),
+                buf.into_inner().into_inner(),
+            )
+            .await;
+        serde_json::to_vec(&result)
+    } else if let Ok(request) = serde_json::from_str::<TerminalIpcRequest>(request) {
+        let Ok(response) = tokio::time::timeout(
+            CONNECTION_TIMEOUT,
+            process_request(request, &registry, &expected_token),
+        )
+        .await
+        else {
+            return;
+        };
+        serde_json::to_vec(&response)
+    } else {
+        serde_json::to_vec(&ipc_error(
+            "invalid_request",
+            "Malformed terminal IPC request.",
+        ))
+    };
+    if let Ok(mut encoded) = encoded {
+        encoded.push(b'\n');
+        let _ = tokio::time::timeout(CONNECTION_TIMEOUT, writer.write_all(&encoded)).await;
+    }
 }
 
 async fn process_request(

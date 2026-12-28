@@ -177,7 +177,7 @@ impl<'a> ExtensionApprovals<'a> {
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// A device-local extension registration. Connections keep their own settings.
-#[derive(Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct RegisteredExtension {
     pub id: String,
     pub version: String,
@@ -399,6 +399,14 @@ impl Launch {
             approval_revision: self.approval_revision()?,
             extension: self.registration(),
         })
+    }
+
+    pub(super) fn link_consent(&self) -> ExtensionConsent {
+        ExtensionConsent {
+            extension: self.registration(),
+            executable: self.manifest.executable.clone(),
+            args: self.manifest.args.clone(),
+        }
     }
 
     fn registration(&self) -> RegisteredExtension {
@@ -756,8 +764,18 @@ impl ExtensionRegistry {
 
     /// Register a development folder after a successful handshake.
     pub fn link(&self, path: &Path) -> Result<RegisteredExtension, SourceError> {
-        let launch = Launch::load(path)?;
+        self.approve_link(Launch::load(path)?)
+    }
+
+    pub(super) fn approve_link(&self, launch: Launch) -> Result<RegisteredExtension, SourceError> {
         let _lock = self.lock()?;
+        if launch.folder.canonicalize().map_err(storage_error)? != launch.folder
+            || Manifest::read(&launch.folder)? != launch.manifest
+        {
+            return Err(SourceError::NotSent(
+                "The folder changed. Request the link again.".into(),
+            ));
+        }
         let previous = match self.read_record(&launch.manifest.id) {
             Ok(record) => Some(record),
             Err(SourceError::UnknownProvider(_)) => None,

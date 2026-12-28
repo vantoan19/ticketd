@@ -71,11 +71,12 @@ active login unless a Project selects another through
 
 ## Register and test an extension
 
-Use `source extension list` to find registered extension IDs. `source extension
-add PATH` shows the exact command and asks for approval before running it
-with the user's OS permissions. `source extension link PATH` runs a trusted
-development folder in place. `source extension remove ID` removes the extension
-registration.
+Use `source extension list` to find registered extension IDs. Both
+`source extension add PATH` and `source extension link PATH` open a request
+in the running ticketd app. Only the person can approve it there. The program
+runs with their OS permissions. Adding installs a copy. Linking runs a
+development folder in place, including later changes without another prompt.
+`source extension remove ID` removes the extension registration.
 
 `source conformance PROVIDER` checks a registered extension with settings
 provided through `--set` or `--config-file -`. Read the report and its skip

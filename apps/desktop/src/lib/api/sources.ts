@@ -171,6 +171,34 @@ const extensionConsentSchema = lazySchema(() =>
 );
 export type ExtensionConsent = z.infer<typeof extensionConsentSchema>;
 
+const extensionCommandConsentSchema = lazySchema(() =>
+  extensionConsentSchema.extend({ saved_keys: z.array(z.string()) }).nullable(),
+);
+export type ExtensionCommandConsent = NonNullable<
+  z.infer<typeof extensionCommandConsentSchema>
+>;
+
+/** Re-read after subscribing so a request made during window startup survives. */
+export async function onExtensionRequest(
+  show: (request: ExtensionCommandConsent | null) => void,
+) {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  let generation = 0;
+  async function refresh() {
+    const current = ++generation;
+    const request = extensionCommandConsentSchema.parse(
+      await invoke("source_extension_pending"),
+    );
+    if (current === generation) show(request);
+  }
+  const changed = () => {
+    void refresh().catch(() => {});
+  };
+  const stop = await listen("source-extension-request", changed);
+  changed();
+  return stop;
+}
+
 /** The codes of a folder that cannot be added, said before any consent. */
 export const FOLDER_REFUSALS = [
   "not_a_folder",

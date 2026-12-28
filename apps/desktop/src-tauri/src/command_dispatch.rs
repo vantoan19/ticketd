@@ -157,6 +157,15 @@ pub(crate) const SCRATCH_WINDOW_COMMANDS: &[&str] = &[
 
 /// Whether a trusted window may call one of the app's own commands.
 pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
+    if matches!(
+        command,
+        "source_extension_pending"
+            | "source_extension_prepare"
+            | "source_extension_add"
+            | "source_extension_cancel"
+    ) {
+        return label == "main";
+    }
     !is_scratch_window_label(label) || SCRATCH_WINDOW_COMMANDS.contains(&command)
 }
 
@@ -337,7 +346,21 @@ mod tests {
     }
 
     #[test]
-    fn window_may_call_limits_only_scratch_windows() {
+    fn only_the_main_window_can_receive_or_answer_extension_requests() {
+        for command in [
+            "source_extension_pending",
+            "source_extension_prepare",
+            "source_extension_add",
+            "source_extension_cancel",
+        ] {
+            assert!(window_may_call("main", command));
+            assert!(!window_may_call("quick-capture", command));
+            assert!(!window_may_call("scratch-browser-2", command));
+        }
+    }
+
+    #[test]
+    fn window_may_call_limits_scratch_windows() {
         assert!(!window_may_call("scratch-browser-2", "create_ticket"));
         assert!(!window_may_call(
             "scratch-browser-2",

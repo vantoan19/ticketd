@@ -1015,6 +1015,7 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
         &tokio::runtime::Handle::current(),
         &db,
         Arc::clone(&registry),
+        dialogs_for_test(&db, Arc::new(|_| false)),
     )
     .unwrap();
     let endpoint_path = endpoint_path_for_workspace(&db);
@@ -1420,4 +1421,108 @@ async fn real_cli_against_desktop_terminal_registry_and_ipc_server() {
     );
 
     registry.shutdown_all().await;
+}
+
+fn dialogs_for_test(
+    db: &std::path::Path,
+    notify: Arc<dyn Fn(bool) -> bool + Send + Sync>,
+) -> crate::extension_requests::ExtensionDialogs {
+    crate::extension_requests::ExtensionDialogs {
+        sources: Arc::new(ticketd_core::source::ExtensionRegistry::new(
+            db.with_extension("extensions"),
+        )),
+        pending: Arc::default(),
+        notify,
+    }
+}
+
+#[tokio::test]
+async fn extension_requests_use_the_live_window_for_the_only_decision() {
+    use ticketd_core::{source::ExtensionAction, terminal_ipc::request_extension};
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("workspace.sqlite3");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/ticketd-core/tests/fixtures/source-extension");
+    let (shown, mut notices) = mpsc::unbounded_channel();
+    let dialogs = dialogs_for_test(&db, Arc::new(move |show| shown.send(show).is_ok()));
+    let _ipc = TerminalIpcServer::start(
+        &tokio::runtime::Handle::current(),
+        &db,
+        test_registry(db.clone(), None),
+        dialogs.clone(),
+    )
+    .unwrap();
+    let ask = |action| {
+        let path = fixture.clone();
+        let db = db.clone();
+        tokio::task::spawn_blocking(move || request_extension(&db, action, path))
+    };
+    let first = ask(ExtensionAction::Link);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let held = dialogs.pending.command().unwrap();
+    assert!(held.consent.extension.development);
+    assert!(ask(ExtensionAction::Add).await.unwrap().is_err());
+    assert!(dialogs.sources.list().unwrap().is_empty());
+    dialogs.pending.cancel(&held.token);
+    assert!(first.await.unwrap().is_err());
+
+    // A command that exits while its request is visible leaves no usable decision.
+    use tokio::io::AsyncWriteExt;
+    let endpoint = read_endpoint_metadata(&endpoint_path_for_workspace(&db)).unwrap();
+    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", endpoint.port))
+        .await
+        .unwrap();
+    let request = ticketd_core::terminal_ipc::ExtensionIpcRequest {
+        token: endpoint.token,
+        action: ExtensionAction::Link,
+        folder: fixture.clone(),
+    };
+    let mut bytes = serde_json::to_vec(&request).unwrap();
+    bytes.push(b'\n');
+    client.write_all(&bytes).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let abandoned = dialogs.pending.command().unwrap();
+    drop(client);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    assert!(
+        dialogs
+            .pending
+            .approve(&dialogs.sources, &abandoned.token, &[])
+            .is_err()
+    );
+    assert!(dialogs.sources.list().unwrap().is_empty());
+
+    let next = ask(ExtensionAction::Add);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(20), notices.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let pending = dialogs.pending.command().unwrap();
+    assert!(!pending.consent.extension.development);
+    tokio::task::spawn_blocking(move || {
+        dialogs
+            .pending
+            .approve(&dialogs.sources, &pending.token, &[])
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(next.await.unwrap().unwrap().id, "scripted");
 }

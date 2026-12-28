@@ -17,11 +17,13 @@ import "@/features/settings/sources/custom-source.css";
 export function ProgramFacts({
   extension,
   fromLabel,
+  children,
 }: {
   extension: Pick<
     RegisteredExtension,
     "id" | "version" | "command" | "hosts" | "origin"
   >;
+  children?: React.ReactNode;
   fromLabel: "From" | "Added from";
 }) {
   return (
@@ -52,6 +54,7 @@ export function ProgramFacts({
           </dd>
         </>
       )}
+      {children}
     </dl>
   );
 }

@@ -5,7 +5,8 @@
 //! ephemeral port and writes a `0600` endpoint metadata file next to the Workspace database
 //! holding `{ version, port, token, pid }`. The CLI reads that file to issue authenticated
 //! `list` and paged `read` requests, and reports a clean error when the desktop is closed
-//! or the metadata is stale. There is intentionally no write or input action in this protocol.
+//! or the metadata is stale. Terminal access remains read-only. A separate request on
+//! the same channel can open an extension dialog but cannot answer it.
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -262,18 +263,62 @@ pub fn send_request_to_endpoint(
     if chat_id.is_empty() {
         return Err(TerminalIpcError::MissingChatId);
     }
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, metadata.port));
-    let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-        .map_err(|_| TerminalIpcError::DesktopNotRunning)?;
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-
     let request = TerminalIpcRequest {
         token: metadata.token.clone(),
         chat_id: chat_id.to_owned(),
         action,
     };
-    let mut encoded = serde_json::to_vec(&request)
+    exchange(metadata, &request, IO_TIMEOUT)
+}
+
+/// This request never carries a decision, executable, environment or approval token.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionIpcRequest {
+    pub token: String,
+    pub action: crate::source::ExtensionAction,
+    pub folder: PathBuf,
+}
+
+pub type ExtensionIpcResponse = Result<crate::source::RegisteredExtension, String>;
+
+pub const EXTENSION_REVIEW_TIME: Duration = Duration::from_secs(300);
+
+pub fn request_extension(
+    workspace: &Path,
+    action: crate::source::ExtensionAction,
+    folder: PathBuf,
+) -> ExtensionIpcResponse {
+    let closed = "Open ticketd for this workspace and run the command again.";
+    let endpoint = read_endpoint_metadata(&endpoint_path_for_workspace(workspace)).ok_or(closed)?;
+    let request = ExtensionIpcRequest {
+        token: endpoint.token.clone(),
+        action,
+        folder,
+    };
+    exchange(
+        &endpoint,
+        &request,
+        EXTENSION_REVIEW_TIME + Duration::from_secs(30),
+    )
+    .map_err(|error| match error {
+        TerminalIpcError::DesktopNotRunning => closed.to_owned(),
+        _ => "Could not confirm the result. Check Ticket sources in ticketd.".to_owned(),
+    })?
+}
+
+fn exchange<R: serde::de::DeserializeOwned>(
+    metadata: &TerminalEndpointMetadata,
+    request: &impl Serialize,
+    wait: Duration,
+) -> Result<R, TerminalIpcError> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, metadata.port));
+    let mut stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+        .map_err(|_| TerminalIpcError::DesktopNotRunning)?;
+    let _ = stream.set_read_timeout(Some(wait));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+
+    let mut encoded = serde_json::to_vec(request)
         .map_err(|error| TerminalIpcError::Protocol(error.to_string()))?;
     encoded.push(b'\n');
     if encoded.len() > MAX_REQUEST_BYTES {
@@ -302,7 +347,7 @@ pub fn send_request_to_endpoint(
         ));
     }
 
-    let response: TerminalIpcResponse = serde_json::from_str(line.trim_end())
+    let response = serde_json::from_str(line.trim_end())
         .map_err(|error| TerminalIpcError::Protocol(error.to_string()))?;
     Ok(response)
 }

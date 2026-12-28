@@ -1450,7 +1450,7 @@ enum GithubCommand {
 
 #[derive(Subcommand)]
 enum ExtensionCommand {
-    /// Copy and approve an extension from a local folder
+    /// Ask in the ticketd window before installing a copy of a local folder
     Add {
         /// Folder containing ticketd-source.json
         path: PathBuf,
@@ -1462,7 +1462,7 @@ enum ExtensionCommand {
         /// Extension ID
         id: String,
     },
-    /// Link and run an extension from a local development folder
+    /// Ask in the ticketd window before linking a live development folder
     Link {
         /// Folder containing ticketd-source.json
         path: PathBuf,
@@ -4063,52 +4063,20 @@ fn extension_command(
     output: &mut impl Write,
     command: ExtensionCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let registry = ExtensionRegistry::device()?;
+    use ticketd_core::source::ExtensionAction;
+    let request = |action, path: PathBuf| -> Result<_, Box<dyn std::error::Error>> {
+        let workspace = ticketd_core::default_workspace_path()?;
+        let folder = std::path::absolute(path)?;
+        let registration =
+            ticketd_core::terminal_ipc::request_extension(&workspace, action, folder)?;
+        Ok(serde_json::to_string(&registration)?)
+    };
     let result = match command {
-        ExtensionCommand::Add { path } => {
-            let prepared = registry.prepare_add(&path)?;
-            let consent = prepared.consent();
-            {
-                let mut prompt = std::io::stderr().lock();
-                writeln!(
-                    prompt,
-                    "Extension {} {}",
-                    consent.extension.id, consent.extension.version
-                )?;
-                writeln!(
-                    prompt,
-                    "Program {}",
-                    serde_json::to_string(&consent.executable)?
-                )?;
-                writeln!(
-                    prompt,
-                    "Arguments {}",
-                    serde_json::to_string(&consent.args)?
-                )?;
-                writeln!(
-                    prompt,
-                    "Working directory {}",
-                    serde_json::to_string(&consent.extension.path)?
-                )?;
-                writeln!(
-                    prompt,
-                    "Declared hosts {}",
-                    serde_json::to_string(&consent.extension.hosts)?
-                )?;
-                write!(prompt, "Run with your OS permissions and install? [y/N] ")?;
-                prompt.flush()?;
-            }
-            let mut answer = String::new();
-            std::io::stdin().read_line(&mut answer)?;
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                return Err("extension installation declined".into());
-            }
-            serde_json::to_string(&registry.add(prepared)?)?
-        }
-        ExtensionCommand::Link { path } => serde_json::to_string(&registry.link(&path)?)?,
-        ExtensionCommand::List => serde_json::to_string(&registry.list()?)?,
+        ExtensionCommand::Add { path } => request(ExtensionAction::Add, path)?,
+        ExtensionCommand::Link { path } => request(ExtensionAction::Link, path)?,
+        ExtensionCommand::List => serde_json::to_string(&ExtensionRegistry::device()?.list()?)?,
         ExtensionCommand::Remove { id } => {
-            registry.remove(&id)?;
+            ExtensionRegistry::device()?.remove(&id)?;
             r#"{"ok":true}"#.into()
         }
     };

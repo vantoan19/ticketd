@@ -2301,7 +2301,7 @@ fn adding_from_the_app_registers_what_adding_from_the_cli_does() {
     let pending = PendingExtensions::default();
     let shown = pending.prepare(&app, &fixture).unwrap();
     let app_consent = serde_json::to_value(&shown.consent).unwrap();
-    let app_added = pending.approve(&app, &shown.token).unwrap();
+    let app_added = pending.approve(&app, &shown.token, &[]).unwrap();
 
     // The person is shown the same facts, and approving them leaves the same registration.
     assert_eq!(without_path(app_consent), without_path(cli_consent));
@@ -2325,7 +2325,7 @@ fn adding_from_the_app_registers_what_adding_from_the_cli_does() {
     assert!(!app_added.development);
     // Approving takes the held copy: the same token cannot add it twice.
     assert!(matches!(
-        pending.approve(&app, &shown.token),
+        pending.approve(&app, &shown.token, &[]),
         Err(AddError::Expired)
     ));
 }
@@ -2339,7 +2339,7 @@ fn a_changed_source_stays_stopped_until_it_is_added_again_in_the_app_or_the_cli(
     let add = |name: &str, registry: &ExtensionRegistry| {
         if name == "app" {
             let shown = pending.prepare(registry, &fixture).unwrap();
-            pending.approve(registry, &shown.token).unwrap()
+            pending.approve(registry, &shown.token, &[]).unwrap()
         } else {
             registry
                 .add(registry.prepare_add(&fixture).unwrap())
@@ -2379,6 +2379,28 @@ fn a_changed_source_stays_stopped_until_it_is_added_again_in_the_app_or_the_cli(
             "{name}"
         );
     }
+}
+
+#[test]
+fn another_request_cannot_replace_the_extension_under_review() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let pending = PendingExtensions::default();
+    let first = pending.prepare(&registry, &fixture_folder()).unwrap();
+    let second = scratch.path().join("second");
+    package_for(&second, "other");
+    assert!(pending.prepare(&registry, &second).is_err());
+    pending.cancel("stale");
+    assert_eq!(
+        pending.approve(&registry, &first.token, &[]).unwrap().id,
+        "scripted"
+    );
+    let next = pending.prepare(&registry, &second).unwrap();
+    pending.cancel(&next.token);
+    assert!(matches!(
+        pending.approve(&registry, &next.token, &[]),
+        Err(AddError::Expired)
+    ));
 }
 
 #[test]
@@ -2437,7 +2459,7 @@ fn a_folder_that_cannot_be_added_says_why_before_anything_is_shown() {
 
     // Nothing was held for approval and nothing was registered.
     assert!(matches!(
-        pending.approve(&registry, "anything"),
+        pending.approve(&registry, "anything", &[]),
         Err(AddError::Expired)
     ));
     assert!(registry.list().unwrap().is_empty());
@@ -2490,6 +2512,73 @@ fn a_development_link_is_never_stopped_and_has_no_origin() {
     assert!(states[0].extension.development);
     assert!(!states[0].stopped);
     assert_eq!(states[0].extension.origin, None);
+}
+
+#[test]
+fn command_link_waits_for_this_dialog_and_refuses_a_changed_manifest() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let pending = PendingExtensions::default();
+    let package = scratch.path().join("local");
+    package_for(&package, "paper-trail");
+    let (first, reply) = pending
+        .request(&registry, &package, ExtensionAction::Link, &[])
+        .unwrap();
+    assert!(registry.list().unwrap().is_empty());
+    assert!(pending.prepare(&registry, &package).is_err());
+    let shown = pending.command().unwrap();
+    assert_eq!(shown.token, first);
+    assert!(shown.consent.extension.development);
+    assert_eq!(shown.saved_keys, Vec::<String>::new());
+    assert!(pending.approve(&registry, "stale", &[]).is_err());
+
+    fixture_arguments(&package, json!(["driver.mjs", "new"]));
+    assert!(pending.approve(&registry, &first, &[]).is_err());
+    assert!(reply.blocking_recv().unwrap().is_err());
+    assert!(registry.list().unwrap().is_empty());
+    let (second, reply) = pending
+        .request(&registry, &package, ExtensionAction::Link, &[])
+        .unwrap();
+    pending.cancel(&first);
+    pending.approve(&registry, &second, &[]).unwrap();
+    assert!(reply.blocking_recv().unwrap().unwrap().development);
+    assert_eq!(registry.list().unwrap()[0].id, "paper-trail");
+}
+
+#[test]
+fn command_add_discloses_saved_keys_and_never_accepts_a_different_connection() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    let pending = PendingExtensions::default();
+    let mut saved = crate::source::SavedSource {
+        id: "team".into(),
+        name: "Team".into(),
+        provider: "scripted".into(),
+        saved_at: "2026-10-05".into(),
+        account: "octo".into(),
+        config: configuration("valid"),
+        secret_fields: vec!["token".into()],
+        session_secret_fields: vec![],
+    };
+    let (token, reply) = pending
+        .request(
+            &registry,
+            &fixture_folder(),
+            ExtensionAction::Add,
+            std::slice::from_ref(&saved),
+        )
+        .unwrap();
+    assert_eq!(pending.command().unwrap().saved_keys, ["Team"]);
+    saved.id = "replacement".into();
+    assert!(pending.approve(&registry, &token, &[saved]).is_err());
+    assert!(reply.blocking_recv().unwrap().is_err());
+    assert!(registry.list().unwrap().is_empty());
+    let (token, reply) = pending
+        .request(&registry, &fixture_folder(), ExtensionAction::Add, &[])
+        .unwrap();
+    pending.cancel(&token);
+    assert!(reply.blocking_recv().unwrap().is_err());
+    assert!(registry.list().unwrap().is_empty());
 }
 
 mod refresh_approvals;

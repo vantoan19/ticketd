@@ -530,6 +530,7 @@ export type BridgeCommand =
   | "source_discussions"
   | "source_extension_add"
   | "source_extension_cancel"
+  | "source_extension_pending"
   | "source_extension_prepare"
   | "source_extension_remove"
   | "source_health"

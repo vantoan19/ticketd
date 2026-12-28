@@ -23,6 +23,7 @@ import { setReportedRoute } from "@/lib/error-report";
 import { usePageZoom } from "./use-page-zoom";
 import { useResponsiveNavigationFocus } from "./use-responsive-navigation-focus";
 import { PageZoomStatus } from "./PageZoomStatus";
+import { ExtensionRequest } from "@/features/settings/sources/ExtensionRequest";
 import { SourceShutdownNotice } from "./SourceShutdownNotice";
 import { useCommandKeys, type GoTo } from "./use-command-keys";
 import { useContextMenuGuard } from "./use-context-menu-guard";
@@ -1674,6 +1675,11 @@ function AppContent() {
                                   />
                                   <PageZoomStatus zoom={pageZoom} />
                                   <SourceShutdownNotice />
+                                  <ExtensionRequest
+                                    onAdded={() => {
+                                      void sourceConnectionsChanged();
+                                    }}
+                                  />
                                   <NewPlanDialog
                                     open={creatingPlan}
                                     onOpenChange={setCreatingPlan}

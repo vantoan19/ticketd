@@ -26,7 +26,10 @@ use host::{Definition, Host};
 use registry::Launch;
 use wire::{Call, ConnectionParams, IssueParams};
 
-pub use add::{AddError, FolderRefusal, PendingConsent, PendingExtensions, check_extension_folder};
+pub use add::{
+    AddError, ExtensionAction, FolderRefusal, PendingConsent, PendingExtensions,
+    check_extension_folder,
+};
 pub(super) use process::password_output;
 pub(super) use registry::{ApprovalRejection, ExtensionApprovals, RegistryApprovals};
 pub use registry::{
