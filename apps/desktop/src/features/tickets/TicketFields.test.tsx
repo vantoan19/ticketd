@@ -529,6 +529,29 @@ test("a day that fails to save after Escape says so, though the box was opened a
   expect(screen.queryByText(/Not saved/)).toBeNull();
 });
 
+test.each([
+  ["saves", false],
+  ["fails", true],
+])(
+  "the row waits for a save that Escape came too late for, when it %s",
+  async (_, fails) => {
+    const { change, held, box, opener } = typeWhileSaving(
+      "Headline",
+      `early-${fails}`,
+    );
+    fireEvent.keyDown(box, { key: "Escape" });
+    fireEvent.click(row(opener));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await act(async () => held.settle(fails ? "fails" : undefined));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByText(/The disk is full/)).toHaveLength(+fails);
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    fireEvent.click(row(opener));
+    expect(screen.getByRole("textbox", { name: "Headline" })).toBeTruthy();
+  },
+);
+
 test("Escape that ends a composed word keeps the box", () => {
   render(line(ticketWith({ id: "composing" })));
   fireEvent.click(row(/^Headline/));
