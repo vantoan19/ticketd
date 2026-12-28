@@ -27,6 +27,9 @@ const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
   VerbosityLevel: { ERRORS: 0 },
+  PDFWorker: class {
+    destroy() {}
+  },
   getDocument,
 }));
 
@@ -696,22 +699,20 @@ test("cards that left before their turn do not hold up the one still waiting beh
       onOpen={() => {}}
     />
   );
-  const ids = ["busy-a", "busy-b", "gone-c", "gone-d", "stays-e"];
-  const view = render(<>{ids.map(card)}</>);
+  const busy = ["busy-a", "busy-b", "busy-c", "busy-d"];
+  const gone = ["gone-e", "gone-f", "gone-g", "gone-h"];
+  const view = render(<>{[...busy, ...gone, "stays-i"].map(card)}</>);
   arrive();
-  // Two reads run at a time; the other three wait their turn.
-  await waitFor(() => expect(reads()).toEqual(["busy-a", "busy-b"]));
-  // Two of the waiting cards leave (a ticket switch, a folded list).
-  view.rerender(<>{["busy-a", "busy-b", "stays-e"].map(card)}</>);
+  // Four reads run at a time; the other five wait their turn.
+  await waitFor(() => expect(reads()).toEqual(busy));
+  // As many waiting cards leave as there are turns (a ticket switch, a folded list).
+  view.rerender(<>{[...busy, "stays-i"].map(card)}</>);
   await act(async () => {
-    releases.get("busy-a")!();
-    releases.get("busy-b")!();
+    for (const id of busy) releases.get(id)!();
   });
-  // The one left waiting is read, though both turns went first to cards that were gone.
-  await waitFor(() => expect(reads()).toContain("stays-e"));
-  expect(reads()).not.toContain("gone-c");
-  expect(reads()).not.toContain("gone-d");
-  await act(async () => releases.get("stays-e")!());
+  // The one left waiting is read, though the turns went first to cards that were gone.
+  await waitFor(() => expect(reads()).toEqual([...busy, "stays-i"]));
+  await act(async () => releases.get("stays-i")!());
 });
 
 test("a picture card asks for its file's facts once, not once for the still and once for Missing", async () => {

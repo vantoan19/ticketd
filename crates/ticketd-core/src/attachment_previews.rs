@@ -8,7 +8,10 @@ use std::{
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{Attachment, AttachmentHome, AttachmentKind, Error, Workspace};
+use crate::{
+    Attachment, AttachmentHome, AttachmentKind, Error, Workspace,
+    attachments::{ATTACHMENT_COLUMNS, attachment_row},
+};
 
 mod artifact_preview;
 pub(crate) mod authorization;
@@ -74,6 +77,9 @@ pub struct AttachmentPreview {
     pub merged_into: Option<String>,
     pub status: PreviewStatus,
     pub media_type: Option<String>,
+    /// An available picture's size, so a viewer can place it before its bytes arrive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<PictureSize>,
     pub message: Option<String>,
     pub can_open: bool,
     pub usage: PreviewUsage,
@@ -95,6 +101,13 @@ pub struct AttachmentPreview {
     /// A plain-text file (a log, notes) the viewer reads with `attachment_text`, whole up to
     /// `TEXT_WHOLE_BYTES` and otherwise its end. Never media or HTML.
     pub text: Option<TextScope>,
+}
+
+/// The size a picture is shown at, from its header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PictureSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The initial page and available pages of a ZIP HTML bundle.
@@ -354,6 +367,7 @@ pub enum PreviewUseTarget {
 pub struct AttachmentMedia {
     file: File,
     media_type: &'static str,
+    picture: Option<PictureSize>,
     length: u64,
 }
 
@@ -441,13 +455,14 @@ impl Workspace {
     ) -> Result<(AttachmentPreview, Option<LiveZipBundle>), Error> {
         let static_only = mode == AttachmentPreviewMode::Card;
         let attachment = self.preview_attachment(workspace, id)?;
-        let (mut status, media_type, mut message) = match self.open_media(&attachment) {
+        let (mut status, media_type, picture, mut message) = match self.open_media(&attachment) {
             Ok(media) => (
                 PreviewStatus::Available,
                 Some(media.media_type.into()),
+                media.picture,
                 None,
             ),
-            Err(error) => (error.status, None, Some(error.message)),
+            Err(error) => (error.status, None, None, Some(error.message)),
         };
         let can_open = self.attachment_open_target(id).is_ok();
         let id = attachment.id.clone();
@@ -556,6 +571,7 @@ impl Workspace {
             attachment,
             status,
             media_type,
+            picture,
             message,
             can_open,
             usage: self.preview_usage(&id)?,
@@ -823,6 +839,24 @@ impl Workspace {
         Ok(file)
     }
 
+    /// Which of these files' stored copies are gone or cut short on this computer. The
+    /// check reads the disk for each file, so a list asks it for rows that come into view.
+    pub fn missing_attachments(&self, ids: &[String]) -> Result<Vec<String>, Error> {
+        let files = self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {ATTACHMENT_COLUMNS} FROM attachments a
+                 WHERE a.id IN (SELECT value FROM json_each(?1))"
+            ))?
+            .query_map([serde_json::to_string(ids)?], attachment_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(files
+            .into_iter()
+            .filter(|file| self.snapshot_missing(file))
+            .map(|file| file.id)
+            .collect())
+    }
+
     /// Whether a kept local file's stored copy is gone or cut short on this
     /// computer. Quarantined and deleted files, and Drive references, never are.
     pub(crate) fn snapshot_missing(&self, attachment: &Attachment) -> bool {
@@ -925,24 +959,26 @@ impl Workspace {
             };
             SnapshotFailure::new(PreviewStatus::Unsupported, message)
         })?;
-        if media_type.starts_with("image/") {
-            let dimensions = image_dimensions(&header, media_type);
-            if dimensions.is_none_or(|(width, height)| {
-                width == 0
-                    || height == 0
-                    || width > 16_384
-                    || height > 16_384
-                    || u64::from(width) * u64::from(height) > 40_000_000
-            }) {
-                return Err(SnapshotFailure::new(
-                    PreviewStatus::TooLarge,
-                    "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
-                ));
-            }
-        }
+        let picture = media_type
+            .starts_with("image/")
+            .then(|| {
+                image_dimensions(&header, media_type)
+                    .filter(|&(width, height)| {
+                        (1..=16_384).contains(&width)
+                            && (1..=16_384).contains(&height)
+                            && u64::from(width) * u64::from(height) <= 40_000_000
+                    })
+                    .map(|(width, height)| PictureSize { width, height })
+                    .ok_or_else(|| SnapshotFailure::new(
+                        PreviewStatus::TooLarge,
+                        "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
+                    ))
+            })
+            .transpose()?;
         Ok(AttachmentMedia {
             file,
             media_type,
+            picture,
             length,
         })
     }
@@ -1328,6 +1364,7 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
         },
         "image/jpeg" => {
             let mut offset = 2;
+            let mut orientation = None;
             while offset + 4 <= header.len() {
                 if header[offset] != 0xff {
                     return None;
@@ -1343,12 +1380,20 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
                 if length < 2 {
                     return None;
                 }
+                if marker == 0xe1 && orientation.is_none() {
+                    orientation = header
+                        .get(offset + 4..offset + 2 + length)
+                        .and_then(exif_orientation);
+                }
                 if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
                     let size = header.get(offset + 5..offset + 9)?;
-                    return Some((
-                        u32::from(u16::from_be_bytes([size[2], size[3]])),
-                        u32::from(u16::from_be_bytes([size[0], size[1]])),
-                    ));
+                    let height = u32::from(u16::from_be_bytes([size[0], size[1]]));
+                    let width = u32::from(u16::from_be_bytes([size[2], size[3]]));
+                    return Some(if matches!(orientation, Some(5..=8)) {
+                        (height, width)
+                    } else {
+                        (width, height)
+                    });
                 }
                 offset = offset.checked_add(2 + length)?;
             }
@@ -1356,6 +1401,27 @@ fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {
         }
         _ => None,
     }
+}
+
+/// How the camera was held, from a JPEG's Exif block: from 5 on, the photo lies on its side
+/// and is shown turned.
+fn exif_orientation(segment: &[u8]) -> Option<usize> {
+    let tiff = segment.strip_prefix(b"Exif\0\0")?;
+    let number = |at: usize, length: usize| {
+        let bytes = tiff.get(at..at.checked_add(length)?)?;
+        let add = |value, byte: &u8| (value << 8) | usize::from(*byte);
+        Some(if tiff.starts_with(b"II") {
+            bytes.iter().rev().fold(0, add)
+        } else {
+            bytes.iter().fold(0, add)
+        })
+    };
+    let entries = number(4, 4)?;
+    let orientation = (0..number(entries, 2)?)
+        .map(|entry| entries + 2 + 12 * entry)
+        .take_while(|&entry| entry < tiff.len())
+        .find(|&entry| number(entry, 2) == Some(0x0112))?;
+    number(orientation + 8, 2)
 }
 
 pub(crate) struct SnapshotFailure {

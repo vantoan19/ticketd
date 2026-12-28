@@ -74,10 +74,22 @@ function DialogClose({
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
+/** How many dialogs cover the page; `body[data-dialog-open]` while any does. */
+let openOverlays = 0;
+function markBodyCovered() {
+  openOverlays += 1;
+  document.body.dataset.dialogOpen = "";
+  return () => {
+    openOverlays -= 1;
+    if (openOverlays === 0) delete document.body.dataset.dialogOpen;
+  };
+}
+
 function DialogOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+  React.useLayoutEffect(markBodyCovered, []);
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
