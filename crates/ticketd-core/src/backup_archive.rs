@@ -67,11 +67,12 @@ fn retained_files(
     // `quarantine` first, even before `directory` as the move can create `bytes`, may list
     // the file twice but never misses it.
     let quarantine = directory.join("quarantine");
-    if quarantine
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
-    {
-        retained_files(root, &quarantine, files)?;
+    match quarantine.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => retained_files(root, &quarantine, files)?,
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // The loop below passes over the folder, so a failed look would leave it out.
+        Err(error) => return Err(error.into()),
     }
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
