@@ -320,15 +320,24 @@ impl Manifest {
     }
 
     pub(super) fn read(folder: &Path) -> Result<Self, SourceError> {
+        Self::read_package(folder, false)
+    }
+
+    fn read_package(folder: &Path, bundled: bool) -> Result<Self, SourceError> {
         let manifest: Self = serde_json::from_slice(
             &read_limited(&folder.join(MANIFEST), MANIFEST_LIMIT).map_err(storage_error)?,
         )
         .map_err(|error| SourceError::Protocol(format!("invalid {MANIFEST}: {error}")))?;
         manifest.validate()?;
-        if Engine::builtin().descriptor(&manifest.id).is_ok() {
-            return Err(SourceError::Protocol(
-                "the extension ID belongs to a built-in ticket source".into(),
-            ));
+        // Reserve IDs when registering a folder, not in validate(): older
+        // registrations still need to load, even after a name becomes reserved.
+        if Engine::builtin().descriptor(&manifest.id).is_ok()
+            || (!bundled && matches!(manifest.id.as_str(), "linear" | "notion" | "atlassian"))
+        {
+            return Err(SourceError::Protocol(format!(
+                "the extension ID '{}' is reserved for a built-in service. Choose a different ID",
+                manifest.id
+            )));
         }
         Ok(manifest)
     }
@@ -746,6 +755,14 @@ impl ExtensionRegistry {
 
     /// Copy and inspect a package without executing it or registering it.
     pub fn prepare_add(&self, path: &Path) -> Result<PreparedExtension, SourceError> {
+        self.prepare_install(path, false)
+    }
+
+    fn prepare_install(
+        &self,
+        path: &Path,
+        bundled: bool,
+    ) -> Result<PreparedExtension, SourceError> {
         let source = path.canonicalize().map_err(storage_error)?;
         let staging = tempfile::tempdir().map_err(storage_error)?;
         let staging_path = staging.path().canonicalize().map_err(storage_error)?;
@@ -754,7 +771,7 @@ impl ExtensionRegistry {
             return Err(SourceError::Protocol("cannot install this extension folder because it contains the system temporary directory".into()));
         }
         copy_package(&source, &package).map_err(storage_error)?;
-        let manifest = Manifest::read(&package)?;
+        let manifest = Manifest::read_package(&package, bundled)?;
         fs::create_dir_all(&self.folder).map_err(storage_error)?;
         let registry = self.folder.canonicalize().map_err(storage_error)?;
         let folder = registry
@@ -772,8 +789,8 @@ impl ExtensionRegistry {
             mode: LaunchMode::Installed {
                 hash: folder_digest(&package).map_err(storage_error)?,
                 executable: executable.clone(),
-                bundled: false,
-                origin: Some(source.clone()),
+                bundled,
+                origin: (!bundled).then_some(source),
             },
         };
         let consent = ExtensionConsent {
@@ -844,14 +861,7 @@ impl ExtensionRegistry {
             SourceError::Protocol("could not encode the bundled source manifest".into())
         })?;
         fs::write(original.path().join(MANIFEST), manifest).map_err(storage_error)?;
-        let mut prepared = self.prepare_add(original.path())?;
-        if let LaunchMode::Installed {
-            bundled, origin, ..
-        } = &mut prepared.launch.mode
-        {
-            *bundled = true;
-            *origin = None;
-        }
+        let prepared = self.prepare_install(original.path(), true)?;
         let hello = Description {
             contract_versions: vec![CONTRACT_VERSION],
             contract_version: Some(CONTRACT_VERSION),

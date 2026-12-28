@@ -57,6 +57,10 @@ This manifest launches an executable named `tracker` from a POSIX package.
 | `hosts`      | Optional array of declared network hostnames or IP addresses. ticketd displays them at approval and in Settings.                                                                                                             |
 | `env`        | Optional array of extra environment variable names. Use letters, digits and underscores.                                                                                                                                     |
 
+The provider IDs `github`, `linear`, `notion` and `atlassian` are reserved even
+when the corresponding service is absent. Existing registrations continue to
+work. To add or link a new copy, choose an unreserved ID.
+
 Run `ticketd source extension link PATH` on your build folder. Linking runs a
 startup handshake and records the folder as **Development**. Rebuild the
 executable in place and run conformance again. Relink when you change the

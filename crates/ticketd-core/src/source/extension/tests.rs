@@ -2398,6 +2398,38 @@ fn a_folder_that_cannot_be_added_says_why_before_anything_is_shown() {
 }
 
 #[test]
+fn built_in_ids_are_reserved_before_an_extension_can_run() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    for id in ["github", "linear", "notion", "atlassian"] {
+        let package = scratch.path().join(id);
+        package_for(&package, id);
+        fixture_arguments(
+            &package,
+            json!(["-e", "require('fs').writeFileSync('started', 'yes')"]),
+        );
+
+        let linked = registry.link(&package);
+        assert!(!package.join("started").exists(), "{id} ran before refusal");
+        assert!(matches!(linked, Err(SourceError::Protocol(_))), "{id}");
+        assert!(
+            matches!(
+                registry.prepare_add(&package),
+                Err(SourceError::Protocol(_))
+            ),
+            "{id}"
+        );
+        assert!(
+            matches!(
+                check_extension_folder(&package),
+                Err(FolderRefusal::Invalid { .. })
+            ),
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn a_development_link_is_never_stopped_and_has_no_origin() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
