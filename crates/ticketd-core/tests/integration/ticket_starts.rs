@@ -102,7 +102,7 @@ fn a_started_chat_stays_the_agents_until_it_is_in_trash() {
     assert_eq!(answering.name, "Folio");
     assert_eq!(
         f.workspace.agent_chats().unwrap()[0].chat_ids,
-        [chat.clone()]
+        std::slice::from_ref(&chat)
     );
     assert_eq!(
         f.workspace.ticket_start_agent(&chat, &f.ticket).unwrap(),
