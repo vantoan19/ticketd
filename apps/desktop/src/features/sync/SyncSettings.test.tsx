@@ -680,3 +680,22 @@ test("disconnecting a Workspace set up on this page starts the next setup at Sta
     await screen.findByRole("radiogroup", { name: "Start or join" }),
   ).toBeTruthy();
 });
+
+test("downloading into a computer with no prior Workspace omits the safety backup card details", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.downloadWorkspace.mockResolvedValue({
+    ...syncStatus(),
+    safety_backup: undefined,
+  });
+  show();
+  fireEvent.click(
+    await screen.findByRole("radio", { name: /Join “ticketd · web-app”/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Join…" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Replace Workspace" }),
+  );
+  expect(await screen.findByText("This Workspace was replaced")).toBeTruthy();
+  expect(screen.queryByText(/A safety backup of the Workspace/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Show in / })).toBeNull();
+});

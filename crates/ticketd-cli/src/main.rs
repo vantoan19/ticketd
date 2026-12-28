@@ -19,6 +19,7 @@ mod artifact_attempt;
 mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
+mod board;
 mod instructions;
 mod output;
 mod retry;
@@ -904,6 +905,11 @@ enum Command {
     Attachment {
         #[command(subcommand)]
         command: AttachmentCommand,
+    },
+    /// Read and change Whiteboards: boards and their notes
+    Board {
+        #[command(subcommand)]
+        command: board::BoardCommand,
     },
     /// Capture and read Documents
     Document {
@@ -2563,6 +2569,7 @@ impl Command {
                     | AttachmentCommand::Rename { request_id, .. },
             } => request_id.as_deref(),
             Self::Artifact { command } => command.request_id(),
+            Self::Board { command } => command.request_id(),
             Self::Work {
                 command:
                     WorkCommand::Start { ticket, .. }
@@ -2741,6 +2748,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let text = match command {
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
+        Command::Board { command } => board::run(&mut workspace, command)?,
         Command::Artifact { command } => artifact::run(&mut workspace, command, output)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {
@@ -4471,11 +4479,13 @@ fn restore_workspace(
     let sync_warning = outcome.sync_warning();
     let safety_backup = outcome.safety_backup;
     if let Some(warning) = &sync_warning {
+        let safety_note = safety_backup.as_ref().map_or_else(String::new, |safety| {
+            format!(" Safety backup at {}.", safety.display())
+        });
         let _ = writeln!(
             warnings,
-            "warning: The Workspace was restored to {}. {warning} Safety backup at {}.",
+            "warning: The Workspace was restored to {}. {warning}{safety_note}",
             restored.path.display(),
-            safety_backup.display(),
         );
     }
     writeln!(
@@ -5186,6 +5196,37 @@ mod restore_tests {
         assert_eq!(
             saved.show_ticket(&original.reference).unwrap().title,
             original.title,
+        );
+    }
+
+    #[test]
+    fn restore_into_empty_target_reports_warning_without_safety_copy_when_final_sync_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let seed_path = dir.path().join("seed.sqlite3");
+        let mut seed = Workspace::open(&seed_path).unwrap();
+        let recovered = seed.create_ticket("In the backup").unwrap();
+        seed.backup(&backup).unwrap();
+        drop(seed);
+
+        ticketd_core::fail_final_restore_sync_for_test();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        restore_workspace(Some(&workspace), &backup, &mut stdout, &mut stderr).unwrap();
+
+        let reported: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        assert!(reported.get("safety_backup").is_none(), "{reported}");
+        let sync_warning = reported["sync_warning"].as_str().unwrap();
+        let stderr = String::from_utf8(stderr).unwrap();
+        assert!(stderr.contains("The Workspace was restored"));
+        assert!(stderr.contains(sync_warning));
+        assert!(!stderr.contains("Safety backup at"), "{stderr}");
+
+        let installed = Workspace::open(reported["restored"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            installed.show_ticket(&recovered.reference).unwrap().title,
+            recovered.title,
         );
     }
 }

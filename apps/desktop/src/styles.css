@@ -198,6 +198,8 @@
   --shadow-tray: inset 0 0 0 1px var(--well-ring);
   --shadow-sheet: var(--shadow-menu);
   --shadow-sheet-hover: 0 0 0 1px #00000020, 0 4px 12px -4px #00000012;
+  /* The lift of Scratchpad's sheet: paper resting above the desk. */
+  --shadow-pad: 0 2px 6px #0000000d, 0 38px 44px -18px #0000004d;
   --shadow-paper-button: 0 0 0 1px #0000001b, 0 1px 2px #0000000a;
   --hairline: #ededed;
   --spine: var(--border);
@@ -577,6 +579,7 @@
   --shadow-sheet: var(--shadow-menu);
   --shadow-sheet-hover:
     0 0 0 1px #ffffff38, inset 0 1px 0 #ffffff1a, 0 6px 16px -4px #0000008c;
+  --shadow-pad: 0 2px 6px #0004, 0 38px 44px -18px #000000d0;
   --shadow-paper-button: 0 0 0 1px #ffffff2e, inset 0 1px 0 #ffffff14;
   --hairline: #262626;
   --spine: var(--border);

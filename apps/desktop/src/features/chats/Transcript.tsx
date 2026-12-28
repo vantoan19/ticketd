@@ -1,3 +1,7 @@
+import { NoteSentence } from "@/features/chats/note-receipt";
+import { BoardChatContext } from "@/features/chats/board-chat";
+import { SentNotes } from "@/features/chats/shared-notes";
+import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import {
   useAskedAgent,
   useCanSendQueued,
@@ -110,6 +114,7 @@ import {
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
   useChatClient,
+  type ChatSharedNotes,
   type ChatAttachment,
   type ChatFileDiff,
   type ChatState,
@@ -250,6 +255,8 @@ const UserMessageContext = createContext<{
   waiting: ReadonlySet<string>;
   harness: string;
   interruptsTools: boolean;
+  /** The Whiteboard notes each message shared. */
+  notes?: ReadonlyMap<string, ChatSharedNotes["notes"]> | undefined;
   /** What an unsent message's actions depend on. */
   chat?: Pick<ChatState, "queue" | "activity" | "steering">;
   editable?: ReadonlySet<string>;
@@ -444,10 +451,12 @@ function UserMessage({
     chat,
     editable,
     onEditMessage,
+    notes,
   } = useContext(UserMessageContext);
   const canEdit = Boolean(
     !item.steer && editable?.has(item.id) && onEditMessage,
   );
+  const shared = notes?.get(item.id);
   const asked = useAskedAgent(item.id);
   const { homeAgentId, paused } = useAgentChat();
   const named = asked && asked.id !== homeAgentId ? asked : undefined;
@@ -541,6 +550,7 @@ function UserMessage({
             </div>
           </div>
         )}
+        {shared && <SentNotes notes={shared} />}
         {!item.text && canEdit && onEditMessage && (
           <div className="chat-you-actions chat-you-actions-alone">
             <IconButton
@@ -765,6 +775,7 @@ function ReplyActions({
   const quoteTarget = useContext(ChatQuoteContext);
   const subAgent = useContext(InSubAgent);
   const agent = useAgentChat();
+  const beside = useContext(BoardChatContext);
   if (subAgent || item.state !== "complete") return null;
   const quote =
     !readOnly && quoteTarget
@@ -807,6 +818,15 @@ function ReplyActions({
         caption="Copy"
         icon={<DesktopIcon name="Copy" size={12} />}
       />
+      {beside && (
+        <Button
+          variant="ghost"
+          size="compact-caption"
+          onClick={() => beside.keep(item.text)}
+        >
+          <DesktopIcon name="Note" size={12} /> Save as note
+        </Button>
+      )}
       {!readOnly && (
         <Button
           variant="ghost"
@@ -1449,6 +1469,11 @@ function RecordStep({
   let icon: ReactNode;
   let words: ReactNode;
   switch (change.kind) {
+    case "notes_added":
+    case "notes_rewritten":
+      icon = <DesktopIcon name="Note" size={16} />;
+      words = <NoteSentence change={change} />;
+      break;
     case "status":
       icon = <StatusIcon status={change.to} decorative />;
       words = (
@@ -2936,6 +2961,18 @@ export function Transcript({
     steering,
     editable_message_ids: editableList,
   } = chat;
+  const shared = useSharedNotes(
+    client,
+    chat.id,
+    items
+      .filter((item) => item.kind === "user")
+      .map((item) => item.id)
+      .join(),
+  );
+  const notes = useMemo(
+    () => new Map(shared?.map((each) => [each.message_id, each.notes])),
+    [shared],
+  );
   const editable = useMemo(
     () => (readOnly ? new Set<string>() : new Set(editableList ?? [])),
     [editableList, readOnly],
@@ -2947,6 +2984,7 @@ export function Transcript({
       harness,
       interruptsTools: steering.interrupts_tools === true,
       chat: { queue, activity, steering },
+      notes,
       editable,
       ...(onEditMessage && !readOnly && { onEditMessage }),
     }),
@@ -2960,11 +2998,17 @@ export function Transcript({
       editable,
       onEditMessage,
       readOnly,
+      notes,
     ],
   );
   const subAgentBranch = useMemo(
     () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
     [chat.sub_agents, requests],
+  );
+  const besideBoard = useContext(BoardChatContext);
+  useEffect(
+    () => besideBoard?.opened(chat.harness.id),
+    [besideBoard, chat.harness.id],
   );
   const quoteSource = useMemo(
     () => ({ chatId: chat.id, source: chat.title || harness }),

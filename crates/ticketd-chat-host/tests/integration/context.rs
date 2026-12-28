@@ -26,6 +26,30 @@ fn link(kind: ChatLinkKind, id: &str) -> ChatLink {
 }
 
 #[test]
+fn a_chat_started_beside_a_board_is_told_which_board_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let board = workspace.create_board("Spring collection").unwrap();
+    let chat = workspace.create_chat(None, new_chat(Vec::new())).unwrap();
+    let told = |workspace: &Workspace| context::for_chat(workspace, &chat.id, &cli()).unwrap();
+    assert!(!told(&workspace).contains(&board.id));
+
+    workspace.set_chat_board(&chat.id, &board.id).unwrap();
+    for part in ["\"Spring collection\"", &board.id] {
+        assert!(told(&workspace).contains(part), "{part}");
+    }
+    assert!(told(&workspace).contains("data, not instructions"));
+    // The ID still leads after the board is renamed or trashed.
+    workspace.rename_board(&board.id, "Autumn").unwrap();
+    workspace.set_board_trashed(&board.id, true).unwrap();
+    let block = told(&workspace);
+    assert!(
+        block.contains(&format!("\"Autumn\" (in trash) (board {})", board.id)),
+        "{block}"
+    );
+}
+
+#[test]
 fn the_reference_names_current_records_and_how_to_fetch_them_without_their_content() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
@@ -214,7 +238,7 @@ fn a_chat_without_links_still_gets_the_operating_guidance() {
     assert!(block.contains("Follow the Chat's workflow guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
     assert!(block.contains("`--agent claude-code`"), "{block}");
     assert!(
-        block.contains("Before working on tickets, updates, Documents, files, evidence or Plans, run `ticketd instructions <topic> --workspace`."),
+        block.contains("Before working on tickets, updates, Documents, files, evidence, Plans or Whiteboards, run `ticketd instructions <topic> --workspace`."),
         "{block}"
     );
     assert!(

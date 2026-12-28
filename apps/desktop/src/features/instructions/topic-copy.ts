@@ -31,6 +31,11 @@ export const topicCopy = {
     when: "When agents break work into a Plan",
     before: "planning",
   },
+  whiteboards: {
+    label: "Whiteboards",
+    when: "When agents read or change Whiteboards",
+    before: "working on a Whiteboard",
+  },
 } satisfies Record<
   InstructionTopic,
   { label: string; when: string; before: string }

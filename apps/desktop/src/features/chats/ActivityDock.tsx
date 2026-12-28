@@ -1,3 +1,6 @@
+import { useSharedNotes } from "@/features/chats/use-shared-notes";
+import { useChatClient } from "@/features/chats/client";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useAgentProfile } from "@/features/chats/agent-chat-context";
 import {
   useCanSendQueued,
@@ -705,6 +708,7 @@ function QueueCard({
   canSendNow,
   steerEffect,
   adopted,
+  notes,
   canRemove,
   move,
   onSendNow,
@@ -716,6 +720,8 @@ function QueueCard({
   /** Set while a turn runs: Send now steers it, and this says what that does. */
   steerEffect?: string | undefined;
   adopted: boolean;
+  /** How many Whiteboard notes go with it. */
+  notes: number;
   canRemove: boolean;
   move?: { up: boolean; down: boolean; run: (by: -1 | 1) => void } | undefined;
   onSendNow: () => Promise<void>;
@@ -796,6 +802,16 @@ function QueueCard({
                 <span aria-hidden>{queued.attachments?.length}</span>
               </span>
             </Tooltip>
+          )}
+          {notes > 0 && (
+            <span
+              className="chat-queue-files"
+              role="img"
+              aria-label={notes === 1 ? "1 note" : `${notes} notes`}
+            >
+              <DesktopIcon name="Note" size={14} />
+              <span aria-hidden>{notes}</span>
+            </span>
           )}
           {sending ? (
             <span className="chat-queue-sending">Sending…</span>
@@ -1075,6 +1091,11 @@ export function ChatQueueSection({
   onResume: () => void;
 }) {
   const { queue, queue_paused: paused } = chat;
+  const shared = useSharedNotes(
+    useChatClient(),
+    chat.id,
+    queue.map((queued) => queued.id).join(),
+  );
   const canSendNow = useCanSendQueued(chat);
   const [moving, setMoving] = useState(false);
   const canMove = !moving && !draftLocked;
@@ -1140,6 +1161,10 @@ export function ChatQueueSection({
                   key={queued.id}
                   queued={queued}
                   adopted={queueEdits.includes(queued.id)}
+                  notes={
+                    shared?.find((each) => each.message_id === queued.id)?.notes
+                      .length ?? 0
+                  }
                   canRemove={!draftLocked}
                   move={
                     onReorder && queue.length > 1

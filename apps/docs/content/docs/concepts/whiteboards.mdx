@@ -1,0 +1,151 @@
+---
+title: Whiteboards
+description: Write a thought on Scratchpad's sheet, arrange notes on named boards, and link to a board or a note.
+---
+
+A **note** is a short piece of Markdown, with text or a picture, that lies on one
+**board**. **Scratchpad** is the board every workspace has. It cannot be renamed
+or moved to Trash.
+
+Open **Whiteboards** in the sidebar, or press `G` then `W`.
+
+## Write a note
+
+Press `A`, write on the sheet and press `↵`. `⇧↵` starts a new line, and the
+paperclip or a paste adds a picture. What you have not added yet is kept when you
+leave the page or restart ticketd. In an empty sheet, `⌘Z` takes back the note
+you just added.
+
+Quick Capture saves notes to Scratchpad from any app.
+
+## Make a board
+
+Choose **New board** and type its name. Boards are listed under Scratchpad. To
+rename one, use its menu, double-click its name while it is open, or press `F2`.
+
+## Write and arrange notes
+
+Choose **Open Scratchpad**, or open a board from the list.
+
+- Type in the field at the bottom and press `↵`. The note takes free space and
+  the field stays ready for the next one.
+- Press `N` and click, double-click the canvas, or right-click it and choose
+  **New note** to write a note where you want it. A note left empty disappears.
+- Paste text or a picture on the canvas, or drop a picture on it.
+- Double-click a note, or press `↵`, to edit it in Markdown. `Esc` or `⌘↵`
+  ends writing.
+- Drag notes to move them, and drag a selected note's corner to set its width.
+  Use the bar over a selection, or a right-click, to color, duplicate or copy.
+
+## Connect and group notes
+
+- Press `L` with two notes selected to connect them, or to remove their
+  connector. Otherwise `L` picks the Connect tool: drag from one note to another.
+- Press `⌘G` with several notes selected to group them, or pick the Group tool
+  and draw around notes. Type the group's name and press `↵`.
+- Drag a group's frame to move its notes as one. Drag a note into a group to add
+  it, or out to remove it.
+- Double-click a group to rename it. Its menu and the bar over it ungroup it.
+
+## Tags
+
+Type `#` in Quick Capture, on the sheet, in the field or in a note, then choose a
+tag or **Create**. The typed word is removed and the note gets the tag. `Esc`
+keeps the text. Pasted hashtags stay text.
+
+To tag several notes, select them and press `T`. A dash marks a tag that only
+some of them have. Notes use tags that are not in a group.
+
+**Filter** by tag from the header. The gallery lists matching notes from every
+board. An open board fades the other notes where they are; **Select** selects the
+matches.
+
+| Keys          | Action                                                    |
+| ------------- | --------------------------------------------------------- |
+| `V`, `H`, `N` | Select, Pan and Note tools                                |
+| `L`           | Connect two selected notes, or the Connect tool           |
+| `⌘G`          | Group the selected notes, or the Group tool               |
+| `Tab`, `⇧Tab` | Next or previous note, row by row                         |
+| `Space`, `⌘A` | Select the focused note, or all notes                     |
+| Arrows        | Move the selected notes (`⇧` farther), or else the canvas |
+| `⌘←`, `⌘→`    | Make the selected notes narrower or wider                 |
+| `⌘D`          | Duplicate the selected notes                              |
+| `T`           | Tag the selected notes                                    |
+| `⌫`           | Move the selected notes to Trash                          |
+| `⇧F10`        | Open the focused note's menu                              |
+| `+`, `−`, `0` | Zoom in, zoom out, fit everything                         |
+| `⌘Z`, `⇧⌘Z`   | Undo or redo your own steps on this board                 |
+
+On Windows and Linux, press `Ctrl` where this page shows `⌘`.
+
+## Find a note
+
+In the gallery, choose **Search** or press `⌘F`. It searches board names and the
+text of every note. Choose a result to open its board at that note; **Whiteboards**
+takes you back to the results.
+
+On an open board, `⌘F` lists its notes. Choose one to select it and bring it into
+view.
+
+## Move notes to another board
+
+Choose **Move to board…** in the menu of one or several notes, then a board, or
+type a new name to create one. The notes keep their color, Chats, tickets,
+Documents and links. Connectors to notes left behind are removed. The message
+that follows can **Open** the board or **Undo** the move.
+
+## Tickets and Documents from a note
+
+Open the menu of one note:
+
+- **Create ticket…** opens New ticket filled in from the note, with a line that
+  names the board. Nothing is created until you choose **Create ticket**.
+- **Create Document…** starts a Document titled by the note's first line. It
+  saves as you write.
+
+The note stays. Under its text it names the ticket or Document; choose that to
+open it beside the board. A trashed one reads **In Trash**.
+
+## Talk about notes
+
+Select notes and choose **Add to chat**, or press `⌘L`. The Chat beside the
+board takes them, or a new one starts. The list above the message box shows what
+goes with your next message; remove a note there to leave it out. Selecting notes
+alone shares nothing.
+
+A sent message keeps each note as it was, and says if you edited it since or
+moved it to Trash. Open the message's **notes** line to read them. Editing a
+queued or sent message keeps its notes as they were; a note you add while editing
+goes as it is now.
+
+In an answer, **Save as note** writes it on the board, or select some words first
+to save only those. The note carries the agent's name. A note's right-click menu
+lists the Chats it went to or came from.
+
+Chats stay on one computer. On another, the note keeps the agent's name and has
+no Chat to open.
+
+## Agents and the command line
+
+An agent can read and change boards with `ticketd board` when you ask it to. A
+note it writes carries its name. Its changes appear on an open board without
+moving your view. Put how you want it done under **Settings → Instructions →
+Whiteboards**, for the workspace or for one Project.
+
+## Trash
+
+Press `⌫`, or choose **Move to Trash** in a note's menu. A named board's menu
+moves the board and its notes. **Undo** in the message, or `⌘Z`, brings them
+back. Tickets, Documents and Chats are never touched. A board's Terminals and
+Browser tabs stop and its tabs close; reopen its Chats with `+`.
+
+Whiteboards keeps its own Trash, under **More** beside New board. **Restore**
+puts a note back on its board, where it was. A board in Trash lists as one row:
+open it to read it, and restore it to edit it again. A note you moved to Trash
+by itself stays there until you restore it, also after its board comes back.
+
+## Links
+
+**Copy link** in a board's menu copies a Markdown link. In a ticket, a Document
+or a Chat, `ticketd://board/<id>` opens the board and `ticketd://note/<id>` opens
+the board at that note.

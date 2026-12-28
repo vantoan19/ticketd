@@ -256,7 +256,7 @@ export function ReturnCrumb({
   onReturn,
   label = `Back to ${origin}`,
   arrow = true,
-  arrowSize = 14,
+  arrowSize,
   separator = true,
   iconOnly = false,
 }: {
@@ -266,7 +266,8 @@ export function ReturnCrumb({
   label?: string;
   /** Without the arrow, a crumb that continues the path of the one before it. */
   arrow?: boolean;
-  arrowSize?: 14 | 16;
+  /** Unset, the arrow is 14 beside its words and 16 alone. */
+  arrowSize?: 14 | 16 | undefined;
   /** The trailing "/" that opens a path; off when the origin is a place. */
   separator?: boolean;
   /** Show the destination in the Back arrow's tooltip in compact headers. */
@@ -276,7 +277,7 @@ export function ReturnCrumb({
     <span data-slot="return-crumb" className="ui-return-crumb">
       {iconOnly ? (
         <IconButton label={label} onClick={onReturn}>
-          <DesktopIcon name="ArrowLeft" />
+          <DesktopIcon name="ArrowLeft" size={arrowSize ?? 16} />
         </IconButton>
       ) : (
         <>
@@ -286,7 +287,7 @@ export function ReturnCrumb({
             aria-label={label}
             onClick={onReturn}
           >
-            {arrow && <DesktopIcon name="ArrowLeft" size={arrowSize} />}
+            {arrow && <DesktopIcon name="ArrowLeft" size={arrowSize ?? 14} />}
             <span className="ui-return-crumb-origin">{origin}</span>
           </Button>
           {separator && <span aria-hidden="true">/</span>}

@@ -5,14 +5,14 @@
 //! updates only files it created there; it never deletes or shares anything.
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::client::{CHUNK, ClientError, DriveClient, Failure, ReadError, Retry};
+use super::client::{ClientError, DriveClient, Failure, ReadError, Retry};
 use super::{
     CredentialStore, DriveError, DriveErrorKind, DriveFolder, DriveResponse, DriveTransport,
     SyncUploadsFolder, valid_file_id,
@@ -47,6 +47,8 @@ const RECORDS_PAGE: &str = "1000";
 /// How many raw files a run finds one by one before it lists them all, which costs a
 /// request for each 500.
 const RAW_LOOKUPS: usize = 16;
+/// The largest new file that goes up in one request.
+const ONE_REQUEST: u64 = 256 * 1024;
 /// File IDs reserved in one request, for the files a run creates.
 const RESERVED: usize = 100;
 
@@ -105,6 +107,8 @@ fn subfolder(kind: RemoteKind) -> Option<&'static str> {
     match kind {
         RemoteKind::Ticket => Some("tickets"),
         RemoteKind::Document => Some("documents"),
+        RemoteKind::Board => Some("boards"),
+        RemoteKind::Note => Some("notes"),
         RemoteKind::WorkspaceInstructions => Some("workspace_instructions"),
         RemoteKind::Plan => Some("plans"),
         RemoteKind::Project => Some("projects"),
@@ -177,6 +181,8 @@ pub struct DriveRemote<'a> {
     lists_all: AtomicBool,
     /// Reserved file IDs the run has not used yet.
     reserved: Mutex<Vec<String>>,
+    folder_create: Mutex<()>,
+    folder_epoch: AtomicU64,
 }
 
 /// What Drive last said about a file. A version never changes, so its size holds
@@ -241,6 +247,8 @@ fn content_type(kind: RemoteKind) -> &'static str {
     match kind {
         RemoteKind::Ticket
         | RemoteKind::Document
+        | RemoteKind::Board
+        | RemoteKind::Note
         | RemoteKind::Plan
         | RemoteKind::Project
         | RemoteKind::Automation
@@ -279,6 +287,8 @@ impl<'a> DriveRemote<'a> {
             raw_lookups: AtomicUsize::new(0),
             lists_all: AtomicBool::new(false),
             reserved: Mutex::new(Vec::new()),
+            folder_create: Mutex::new(()),
+            folder_epoch: AtomicU64::new(0),
         }
     }
 
@@ -436,6 +446,7 @@ impl<'a> DriveRemote<'a> {
         if cached && let Some(folders) = lock(&self.folders).get(folder) {
             return Ok(folders.clone());
         }
+        let start_epoch = self.folder_epoch.load(Ordering::Acquire);
         let entries = self.query(&format!("{} and trashed=false", property(SYNC, folder)))?;
         let mut found: Vec<&Entry> = entries
             .iter()
@@ -461,12 +472,28 @@ impl<'a> DriveRemote<'a> {
         let Some(root) = root else {
             return Err(self.folder_gone(folder));
         };
-        let folders = Folders {
+        let mut folders = Folders {
             root,
             subfolders,
             all: found.iter().map(|entry| entry.id.clone()).collect(),
         };
-        lock(&self.folders).insert(folder.into(), folders.clone());
+        let mut cache = lock(&self.folders);
+        if self.folder_epoch.load(Ordering::Acquire) != start_epoch
+            && let Some(existing) = cache.get(folder)
+            && existing.root == folders.root
+        {
+            // Keep subfolders created concurrently while our listing query was in flight.
+            for (role, id) in &existing.subfolders {
+                folders
+                    .subfolders
+                    .entry(role.clone())
+                    .or_insert_with(|| id.clone());
+                if !folders.all.contains(id) {
+                    folders.all.push(id.clone());
+                }
+            }
+        }
+        cache.insert(folder.into(), folders.clone());
         Ok(folders)
     }
 
@@ -523,10 +550,29 @@ impl<'a> DriveRemote<'a> {
         if let Some(id) = folders.subfolders.get(name) {
             return Ok(id.clone());
         }
-        let id = self.create_folder(folder, name, name, Some(&folders.root))?;
-        if let Some(cached) = lock(&self.folders).get_mut(folder) {
-            cached.subfolders.insert(name.into(), id.clone());
-            cached.all.push(id.clone());
+        // Parallel uploads may start with clones from before the subfolder existed;
+        // serialize creation and re-read the shared cache so only the first creates it.
+        let _creating = lock(&self.folder_create);
+        let root = {
+            let cache = lock(&self.folders);
+            if let Some(id) = cache
+                .get(folder)
+                .and_then(|cached| cached.subfolders.get(name))
+            {
+                return Ok(id.clone());
+            }
+            cache
+                .get(folder)
+                .map_or_else(|| folders.root.clone(), |cached| cached.root.clone())
+        };
+        let id = self.create_folder(folder, name, name, Some(&root))?;
+        {
+            let mut cache = lock(&self.folders);
+            if let Some(cached) = cache.get_mut(folder) {
+                cached.subfolders.insert(name.into(), id.clone());
+                cached.all.push(id.clone());
+            }
+            self.folder_epoch.fetch_add(1, Ordering::Release);
         }
         Ok(id)
     }
@@ -639,7 +685,7 @@ impl<'a> DriveRemote<'a> {
         content: &mut dyn RemoteContent,
     ) -> Result<Result<Entry, u16>, RemoteError> {
         let parameters = format!("supportsAllDrives=true&fields={FILE_FIELDS}");
-        if method == "POST" && (1..=CHUNK).contains(&size) {
+        if method == "POST" && (1..=ONE_REQUEST).contains(&size) {
             let mut bytes = vec![0; size as usize];
             content
                 .read_exact(&mut bytes)
@@ -814,14 +860,25 @@ impl RemoteStorage for DriveRemote<'_> {
         let folders = match self.resolve(folder, false) {
             Ok(folders) => folders,
             Err(RemoteError::FolderMissing) => {
-                let root = self.create_folder(folder, WORKSPACE, name, None)?;
-                let folders = Folders {
-                    root: root.clone(),
-                    subfolders: HashMap::new(),
-                    all: vec![root],
-                };
-                lock(&self.folders).insert(folder.into(), folders.clone());
-                folders
+                let _creating = lock(&self.folder_create);
+                match self.resolve(folder, false) {
+                    Ok(folders) => folders,
+                    Err(RemoteError::FolderMissing) => {
+                        let root = self.create_folder(folder, WORKSPACE, name, None)?;
+                        let folders = Folders {
+                            root: root.clone(),
+                            subfolders: HashMap::new(),
+                            all: vec![root],
+                        };
+                        {
+                            let mut cache = lock(&self.folders);
+                            cache.insert(folder.into(), folders.clone());
+                            self.folder_epoch.fetch_add(1, Ordering::Release);
+                        }
+                        folders
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Err(error) => return Err(error),
         };

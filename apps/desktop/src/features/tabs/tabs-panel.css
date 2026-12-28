@@ -157,6 +157,15 @@
   color: var(--foreground);
 }
 
+/* A harness mark keeps its 16px in a narrow panel too. */
+.tabs-tab .tabs-tab-icon:has(> .harness-mark) {
+  width: 16px;
+}
+
+.tabs-tab:has(.harness-mark) .tabs-tab-label {
+  padding-right: 1px;
+}
+
 .tabs-tab.preview .tabs-tab-label {
   font-style: italic;
   font-synthesis: style;

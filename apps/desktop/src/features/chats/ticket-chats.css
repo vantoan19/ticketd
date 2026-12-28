@@ -328,6 +328,15 @@ blockquote.chat-quote {
 .chat-records > svg {
   flex: none;
 }
+/* A Restore that carries words goes under the sentences rather than cut them. */
+.chat-records:has([data-named-restore]) {
+  flex-wrap: wrap;
+}
+/* Beside the 16px icon and its 8px gap, so long sentences are cut, not
+   wrapped under it. */
+.chat-records:has([data-named-restore]) > .chat-records-items {
+  max-width: calc(100% - 24px);
+}
 /* The 4px under the line keeps the links' underline inside the clip. */
 .chat-records-items {
   min-width: 0;
@@ -352,6 +361,26 @@ blockquote.chat-quote {
 }
 .chat-records-ref:hover {
   color: var(--interactive);
+}
+/* A board receipt reads at the Whiteboards design's size, in the Chat pane too. */
+.chat-pane .chat-records:has(.chat-records-notes),
+.chat-records:has(.chat-records-notes) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* "3 notes": words, not a reference, so they keep the row's own type. */
+.chat-records .chat-records-notes > * {
+  padding: 0;
+  margin: 0;
+  border-radius: var(--tag-radius);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.chat-records .chat-records-notes > *:hover {
+  color: var(--link-foreground);
 }
 .chat-records-more {
   display: inline-flex;

@@ -1,6 +1,8 @@
 import { CopyButton } from "@/components/ui/copy-button";
 import { Button } from "@/components/ui/button";
 import {
+  useImperativeHandle,
+  type Ref,
   useEffect,
   useId,
   useMemo,
@@ -1236,7 +1238,16 @@ export interface MarkdownEditorProps {
   attachmentTicketReference?: string | null | undefined;
   /** Added to the editable box, for a host where it is the part that scrolls. */
   contentClassName?: string;
+  /** For a host that completes a typed word, such as a note's `#`. */
+  caretRef?: Ref<EditorCaret>;
 }
+
+export type EditorCaret = {
+  /** The block's text before the caret; null while text is selected. */
+  before: () => string | null;
+  /** Take back the characters just typed. */
+  remove: (count: number) => void;
+};
 
 /** Controlled draft editor. Persistence and external-update decisions belong to its caller. */
 export function MarkdownEditor({
@@ -1259,6 +1270,7 @@ export function MarkdownEditor({
   recoveryOwner = label,
   attachmentTicketReference = null,
   contentClassName,
+  caretRef,
 }: MarkdownEditorProps) {
   const recovery = useDraftRecovery();
   // The workspace band reports a failure to protect drafts once for the whole
@@ -1713,6 +1725,19 @@ export function MarkdownEditor({
     for (const operation of editor.operations)
       outsideOperations.current.add(operation);
   }, [value, document, editor, report]);
+  useImperativeHandle(
+    caretRef,
+    () => ({
+      before: () => textBeforeCaret(editor),
+      remove: (count) =>
+        editor.tf.delete({
+          distance: count,
+          unit: "character",
+          reverse: true,
+        }),
+    }),
+    [editor],
+  );
   const choices = slashChoices(slashQuery);
   function closeSlash() {
     setSlash(false);
