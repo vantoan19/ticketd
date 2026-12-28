@@ -199,7 +199,6 @@ fn list_sources(
     let workspace = open_workspace()?;
     let engine = sources.engine()?;
     let saved = workspace.source_connections_with_presentation(&engine)?;
-    let extensions = sources.states()?;
     let mut entries = Vec::new();
     for description in engine.descriptions() {
         let provider = &description.descriptor.provider;
@@ -212,12 +211,13 @@ fn list_sources(
         } else {
             None
         };
-        let development = sources.is_development(provider);
         // A source whose files changed stays listed, stopped, until it is added again.
-        let extension = extensions
-            .iter()
-            .find(|state| &state.extension.id == provider && !state.bundled)
-            .cloned();
+        let extension = engine
+            .extension_state(provider)?
+            .filter(|state| !state.bundled);
+        let development = extension
+            .as_ref()
+            .is_some_and(|state| state.extension.development);
         let unavailable = extension.as_ref().is_some_and(|state| state.stopped);
         let first = entries.len();
         entries.extend(

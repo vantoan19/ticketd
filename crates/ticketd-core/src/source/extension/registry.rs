@@ -379,6 +379,19 @@ impl Launch {
         Ok(format!("{:x}", Sha256::digest(launch)))
     }
 
+    fn is_bundled(&self) -> bool {
+        matches!(self.mode, LaunchMode::Installed { bundled: true, .. })
+    }
+
+    fn state(&self) -> Result<ExtensionState, SourceError> {
+        Ok(ExtensionState {
+            stopped: !self.is_bundled() && self.verify_trust().is_err(),
+            bundled: self.is_bundled(),
+            approval_revision: self.approval_revision()?,
+            extension: self.registration(),
+        })
+    }
+
     fn registration(&self) -> RegisteredExtension {
         RegisteredExtension {
             id: self.manifest.id.clone(),
@@ -532,6 +545,16 @@ pub struct ExtensionRegistry {
     cache: Mutex<Cache>,
 }
 
+impl Engine {
+    /// Return the approval that supplied this Engine's source description.
+    pub fn extension_state(&self, provider: &str) -> Result<Option<ExtensionState>, SourceError> {
+        self.extension_approvals()
+            .and_then(|approvals| approvals.entries.get(provider))
+            .map(|approval| approval.launch.state())
+            .transpose()
+    }
+}
+
 impl ExtensionRegistry {
     /// The device's registry sits beside its default Workspace file.
     pub fn device() -> Result<Self, crate::Error> {
@@ -654,14 +677,16 @@ impl ExtensionRegistry {
         approval_revision: Option<&str>,
     ) -> Result<Engine, SourceError> {
         let engine = self.engine()?;
-        if let Some(expected) = approval_revision {
-            let approval = engine
-                .extension_approvals()
-                .and_then(|approvals| approvals.entries.get(provider))
-                .ok_or_else(|| retired_approval_error(provider))?;
-            if approval.launch.approval_revision()? != expected {
-                return Err(retired_approval_error(provider));
-            }
+        let launch = engine
+            .extension_approvals()
+            .and_then(|approvals| approvals.entries.get(provider))
+            .map(|approval| &approval.launch);
+        let expected = match launch {
+            Some(launch) if !launch.is_bundled() => Some(launch.approval_revision()?),
+            _ => None,
+        };
+        if approval_revision != expected.as_deref() {
+            return Err(retired_approval_error(provider));
         }
         Ok(engine)
     }
@@ -942,13 +967,7 @@ impl ExtensionRegistry {
             .map(|(path, bytes)| {
                 let launch =
                     decode_record(path.file_stem().and_then(OsStr::to_str), &bytes)?.launch;
-                let bundled = matches!(launch.mode, LaunchMode::Installed { bundled: true, .. });
-                Ok(ExtensionState {
-                    stopped: !bundled && launch.verify_trust().is_err(),
-                    bundled,
-                    approval_revision: launch.approval_revision()?,
-                    extension: launch.registration(),
-                })
+                launch.state()
             })
             .collect()
     }

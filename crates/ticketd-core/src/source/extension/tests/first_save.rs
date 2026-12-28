@@ -40,6 +40,9 @@ fn first_save_after_a_preview_cannot_dispatch_to_a_replacement_approval() {
     );
 
     replace_extension_process(&folder, &replacement);
+    // The Settings list must describe the same approval as the displayed schema.
+    let displayed = preview_engine.extension_state(PROVIDER).unwrap().unwrap();
+    assert_eq!(displayed.approval_revision, original.approval_revision);
     let listener = fixture_listener();
     let mut stale_form = configuration("lifetime");
     stale_form.insert(
@@ -76,6 +79,13 @@ fn engine_for_approval_rejects_a_removed_approval_and_allows_builtin_dispatch() 
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
     install_fixture(&registry, &super::fixture_folder());
     let original = registry.states().unwrap().pop().unwrap();
+    assert!(matches!(
+        registry.engine_for_approval(PROVIDER, None),
+        Err(SourceError::ExtensionLifecycle {
+            failure: ExtensionLifecycleFailure::ApprovalRetired,
+            ..
+        })
+    ));
     registry.remove(PROVIDER).unwrap();
     let missing = registry.engine_for_approval(PROVIDER, Some(&original.approval_revision));
     assert!(matches!(
