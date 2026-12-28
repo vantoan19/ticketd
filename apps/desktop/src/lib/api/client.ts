@@ -1115,6 +1115,16 @@ export const client = {
       .array(z.string())
       .parse(await invoke("project_agents", { projectId }));
   },
+  /** The assignment of "Assign and start", which starts no Automation. */
+  async assignAgentToStart(
+    reference: string,
+    agentId: string,
+    expected: string | null,
+  ) {
+    return ticketSchema.parse(
+      await invoke("chat_assign_to_start", { reference, agentId, expected }),
+    );
+  },
   async findTickets(filter: FindFilter) {
     const page = z
       .array(

@@ -90,7 +90,7 @@ The [accepted design for optional participation](adr/0056-optional-agent-partici
 
 ### Assigned Agents
 
-A ticket can name one saved Agent. A person assigns it from the ticket (the **A** key) or the command line; the choice is part of history, can be undone, and travels with sync, backup and export. Assigning starts nothing on any desktop ([ADR 0072](adr/0072-assigning-an-agent-starts-nothing.md)). A removed Agent stays named and shows as unavailable until the person picks another.
+A ticket can name one saved Agent. A person assigns it from the ticket (the **A** key) or the command line; the choice is part of history, can be undone, and travels with sync, backup and export. Assigning starts nothing on any desktop ([ADR 0072](adr/0072-assigning-an-agent-starts-nothing.md)). **Start**, or **Assign and start**, opens a Chat for that Agent with the ticket linked, in the Project's folder. While it works on this computer the ticket says **Working**, and changing the Agent leaves that Chat alone. A removed Agent stays named and shows as unavailable until the person picks another.
 
 ### Native Chats
 

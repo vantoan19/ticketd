@@ -220,11 +220,9 @@ impl Workspace {
             let chat = workspace.chat(chat_id)?;
             let started_for = match recipient {
                 Some(_) => None,
-                None => workspace.chat_followed(chat_id)?,
+                None => workspace.chat_started_for(chat_id)?,
             };
-            let recipient = recipient.or(started_for
-                .as_ref()
-                .map(|followed| followed.to.agent_id.as_str()));
+            let recipient = recipient.or(started_for.as_ref().map(|to| to.agent_id.as_str()));
             if let Some(agent_id) = recipient {
                 let agent = workspace.agent(agent_id)?;
                 if chat.harness != agent.runs_with.harness.as_str() {
@@ -360,8 +358,8 @@ impl Workspace {
                 Some(_) => stored(&workspace.connection, "chat_id = ?1", chat_id)?
                     .pop()
                     .map(|request| request.agent_id),
-                None => match workspace.chat_followed(chat_id)? {
-                    Some(followed) => Some(followed.to.agent_id),
+                None => match workspace.chat_started_for(chat_id)? {
+                    Some(to) => Some(to.agent_id),
                     None => workspace.home_chat_agent(chat_id)?,
                 },
             };

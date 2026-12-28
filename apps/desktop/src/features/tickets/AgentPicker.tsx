@@ -28,6 +28,7 @@ import {
   useAgentPicking,
   useNewAgentWanted,
 } from "./agent-picking";
+import { useStartAgent, useWorkingChat } from "./agent-start";
 import "./agent-picker.css";
 
 /** The face of an assigned Agent; an outlined gray robot once it is unavailable. */
@@ -47,7 +48,10 @@ export function AssignedFace({
   );
 }
 
-type Picked = Pick<Ticket, "reference" | "project_id" | "assigned_agent">;
+type Picked = Pick<
+  Ticket,
+  "id" | "reference" | "project_id" | "assigned_agent"
+>;
 type Props = {
   ticket: Picked;
   /** Saves reach the open screens through this. */
@@ -55,7 +59,7 @@ type Props = {
   close: () => void;
 };
 
-/** Pick, then Assign. Assigning saves the choice and starts no work. */
+/** Pick, then say whether work starts. Assign alone never starts anything. */
 function Choices({ ticket, refresh, close }: Props) {
   const { reference } = ticket;
   const current = ticket.assigned_agent;
@@ -67,6 +71,8 @@ function Choices({ ticket, refresh, close }: Props) {
   );
   const root = useRef<HTMLDivElement>(null);
   const line = useStatusLine();
+  const start = useStartAgent();
+  const working = useWorkingChat(ticket.id, current?.id);
   useEffect(() => {
     let active = true;
     // Only the order depends on it: without it the Agents stay by name.
@@ -109,6 +115,25 @@ function Choices({ ticket, refresh, close }: Props) {
         `Assigned ${reference} to ${choice.name}. No work has started.`,
       );
   };
+  async function assignAndStart() {
+    if (!choice) return;
+    const from = current?.id ?? null;
+    close();
+    if (choice.id !== from) {
+      try {
+        await refresh(
+          await client.assignAgentToStart(reference, choice.id, from),
+        );
+      } catch (reason) {
+        line.show({
+          message: failureText(reason, "assign the Agent"),
+          tone: "error",
+        });
+        return;
+      }
+    }
+    await start(reference, choice);
+  }
   const rank = (id: string) => (used?.includes(id) ? 0 : 1);
   const choices: Choice[] = [...(agents ?? [])]
     .sort((a, b) => rank(a.id) - rank(b.id))
@@ -121,7 +146,8 @@ function Choices({ ticket, refresh, close }: Props) {
   return (
     <div
       ref={root}
-      // ↵ on the picked row assigns; on another row it picks that one.
+      // ↵ on the picked row assigns, with Ctrl it also starts; on another row
+      // it picks that one.
       onKeyDownCapture={(event) => {
         if (
           event.key !== "Enter" ||
@@ -134,7 +160,8 @@ function Choices({ ticket, refresh, close }: Props) {
         if (!choice || (row && row !== picked)) return;
         event.preventDefault();
         event.stopPropagation();
-        assignChoice();
+        if (event.ctrlKey || event.metaKey) void assignAndStart();
+        else assignChoice();
       }}
     >
       {/* Listed once in order, so that the highlight starts on the first row. */}
@@ -161,10 +188,13 @@ function Choices({ ticket, refresh, close }: Props) {
             },
           })}
           notice={
-            gone &&
-            (gone.name
-              ? `${gone.name} was removed. Pick another Agent.`
-              : "This Agent is not on this computer. Pick another Agent.")
+            gone
+              ? gone.name
+                ? `${gone.name} was removed. Pick another Agent.`
+                : "This Agent is not on this computer. Pick another Agent."
+              : working && choice && choice.id !== current?.id
+                ? `${current?.name} keeps working in its Chat.`
+                : undefined
           }
           empty={agents.length ? "No matches" : "No Agents yet"}
         />
@@ -182,14 +212,23 @@ function Choices({ ticket, refresh, close }: Props) {
               New Agent…
             </Button>
           ) : (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={!choice}
-              onClick={assignChoice}
-            >
-              Assign<ButtonKeyHint>↵</ButtonKeyHint>
-            </Button>
+            <>
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={!choice}
+                onClick={assignChoice}
+              >
+                Assign<ButtonKeyHint>↵</ButtonKeyHint>
+              </Button>
+              <Button
+                size="compact"
+                disabled={!choice}
+                onClick={() => void assignAndStart()}
+              >
+                Assign and start<ButtonKeyHint>Ctrl ↵</ButtonKeyHint>
+              </Button>
+            </>
           )
         }
       />

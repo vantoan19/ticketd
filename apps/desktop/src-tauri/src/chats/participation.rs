@@ -3,16 +3,17 @@
 
 use std::sync::Arc;
 
-use ticketd_chat_host::SendMode;
+use ticketd_chat_host::{Activity, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
     FileLocator, NewAgentRequest, NewChat, NewSelection,
 };
 
 use super::{
-    AttachmentInput, Chats, Created, LinkRef, NewChatInput, Outcome, blocking, failed,
-    managed_chat_folders,
+    AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, NewChatInput, Outcome,
+    blocking, failed, managed_chat_folders,
 };
+use crate::chat_view::WORK_ON_LEAD;
 
 /// The location in a File a first question is about.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -76,11 +77,29 @@ pub struct ContinueChatInput {
     pub excluded: Vec<String>,
 }
 
-/// The Chat a new one continues, and the Agent it is started for.
-pub(super) struct Follows {
-    pub(super) chat_id: String,
-    pub(super) agent_id: String,
-    pub(super) excluded: Vec<String>,
+/// What a new Chat is started for an Agent from: an earlier Chat it continues, or the
+/// ticket the Agent is assigned to.
+pub(super) enum Follows {
+    Chat {
+        chat_id: String,
+        agent_id: String,
+        excluded: Vec<String>,
+    },
+    Ticket {
+        ticket_id: String,
+        agent_id: String,
+    },
+}
+
+/// Starts the Agent assigned to a ticket.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartTicketInput {
+    /// A UUID made once per start and repeated on a retry.
+    pub command_id: String,
+    pub reference: String,
+    pub agent_id: String,
 }
 
 /// The record a new discussion is on.
@@ -124,7 +143,7 @@ impl Chats {
                 effort: None,
                 permission: None,
             };
-            let follows = Follows {
+            let follows = Follows::Chat {
                 chat_id: earlier.id,
                 agent_id: agent.id,
                 excluded: input.excluded,
@@ -133,6 +152,86 @@ impl Chats {
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
+        self.create_following(new, Some(follows)).await
+    }
+
+    /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
+    /// start is one Chat: while that Chat works, or while its first message has not
+    /// gone out, starting again answers with it.
+    pub async fn start_on_ticket(
+        self: &Arc<Self>,
+        input: StartTicketInput,
+    ) -> Outcome<Created> {
+        let _one_at_a_time = self.ticket_starts.lock().await;
+        let host = self.host()?;
+        let chats = Arc::clone(self);
+        let (new, follows, last) = blocking(move || -> Outcome<_> {
+            let workspace = chats.workspace()?;
+            let ticket = workspace.show_ticket(&input.reference)?;
+            if ticket.trashed {
+                return Err(failed(format!("{} is in Trash", ticket.reference)));
+            }
+            let agent = workspace.agent(&input.agent_id)?;
+            let harness = agent.runs_with.harness.as_str().to_owned();
+            chats.check_agent_app(&harness)?;
+            let last = workspace.last_ticket_start(&ticket.id, &agent.id)?;
+            // As "Chat about this ticket": the Project's folder, else a managed one.
+            let folder = match &ticket.project_id {
+                Some(id) => workspace
+                    .list_projects()?
+                    .into_iter()
+                    .find(|project| project.id == *id && !project.archived)
+                    .map(|project| project.path)
+                    .filter(|path| !path.is_empty()),
+                None => None,
+            };
+            let mut command_id = input.command_id;
+            if workspace.ticket_start_retired(&format!("{command_id}:first"))? {
+                command_id = uuid::Uuid::new_v4().to_string();
+            }
+            let new = NewChatInput {
+                home: None,
+                command_id,
+                harness_id: harness,
+                codex_account_id: None,
+                folder,
+                new_worktree: None,
+                worktree_id: None,
+                links: vec![LinkRef {
+                    kind: LinkKind::Ticket,
+                    id: ticket.id.clone(),
+                }],
+                message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
+                attachments: Vec::new(),
+                model: agent.runs_with.model,
+                effort: None,
+                permission: None,
+            };
+            let follows = Follows::Ticket {
+                ticket_id: ticket.id,
+                agent_id: agent.id,
+            };
+            Ok((new, follows, last))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        if let Some(last) = last {
+            let working = self.live(&last.chat_id).activity != Activity::Idle;
+            if !working && last.unsent {
+                host.prepare_first_send(&last.chat_id, StartSettings::default())
+                    .await
+                    .map_err(ChatFailure::from)?;
+                host.resume_queue(&last.chat_id)
+                    .await
+                    .map_err(ChatFailure::from)?;
+            }
+            if working || last.unsent {
+                return Ok(Created {
+                    chat_id: last.chat_id,
+                    send_error: None,
+                });
+            }
+        }
         self.create_following(new, Some(follows)).await
     }
 
