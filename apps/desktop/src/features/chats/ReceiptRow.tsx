@@ -127,6 +127,8 @@ export function ReceiptRow({
   const first = changes[0];
   if (!first) return null;
   const rest = changes.length - SHOWN;
+  const rewrites = changes.filter((c) => c.kind === "notes_rewritten");
+  const boards = new Set(rewrites.map((change) => change.board_id)).size;
   const ticketCards = ticketCardsFromChanges(changes);
   return (
     <div className="chat-records-group">
@@ -148,13 +150,16 @@ export function ReceiptRow({
             </Fragment>
           ))}
         </span>
-        {/* Every rewrite, those under "N more" too. */}
-        {changes.map(
-          (change, index) =>
-            change.kind === "notes_rewritten" && (
-              <RestoreNotes key={index} change={change} />
-            ),
-        )}
+        {/* Every rewrite, those under "N more" too. A button that the row does
+            not explain says what it puts back. */}
+        {rewrites.map((change, index) => (
+          <RestoreNotes
+            key={index}
+            change={change}
+            named={rewrites.length > 1 || change !== first}
+            onBoard={boards > 1}
+          />
+        ))}
         {rest > 0 && (
           // Inline text, not a Button: it reads as a link inside the sentence.
           <button

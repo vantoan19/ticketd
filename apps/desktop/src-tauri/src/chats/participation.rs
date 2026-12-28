@@ -125,7 +125,7 @@ impl Chats {
                 message: input.message,
                 attachments: input.attachments,
                 notes: input.notes,
-                board: None,
+                board: workspace.chat_board(&earlier.id)?.map(|board| board.id),
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,

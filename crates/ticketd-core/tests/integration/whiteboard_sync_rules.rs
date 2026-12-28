@@ -271,3 +271,43 @@ fn a_place_far_off_the_canvas_is_held_where_every_desktop_can_read_it() {
     let there = devices.workspaces[1].show_note(&far.id).unwrap();
     assert_eq!((there.x, there.y), (-1_000_000, 1_000_000));
 }
+
+#[test]
+fn a_hand_merged_text_is_saved_for_a_note_that_is_off_its_board() {
+    for trashed in [true, false] {
+        let mut devices = desks();
+        let id = shared(&mut devices).id;
+        write(&mut devices.workspaces[0], &id, "By hand");
+        write(&mut devices.workspaces[1], &id, "Another way");
+        devices.sync(0);
+        assert_eq!(devices.sync(1).conflicts, 1);
+        let second = &mut devices.workspaces[1];
+        if trashed {
+            second
+                .set_notes_trashed(std::slice::from_ref(&id), true)
+                .unwrap();
+        } else {
+            second.set_note_withdrawn(&id, true, None).unwrap();
+        }
+        choose(second, &id, SyncChoice::Edited("Both ways".into()));
+    }
+}
+
+#[test]
+fn an_undone_note_stays_undone_when_both_desktops_say_the_same() {
+    for order in ORDERS {
+        let mut devices = desks();
+        let id = shared(&mut devices).id;
+        write(&mut devices.workspaces[0], &id, "Agreed words");
+        devices.workspaces[0]
+            .set_note_withdrawn(&id, true, Some("Agreed words"))
+            .unwrap();
+        write(&mut devices.workspaces[1], &id, "Agreed words");
+        devices.sync(order[0]);
+        devices.sync(order[1]);
+        settle(&mut devices);
+        for workspace in &devices.workspaces {
+            assert!(workspace.show_note(&id).is_err(), "{order:?}");
+        }
+    }
+}

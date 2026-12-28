@@ -328,6 +328,10 @@ blockquote.chat-quote {
 .chat-records > svg {
   flex: none;
 }
+/* A Restore that carries words goes under the sentences rather than cut them. */
+.chat-records:has([data-named-restore]) {
+  flex-wrap: wrap;
+}
 /* The 4px under the line keeps the links' underline inside the clip. */
 .chat-records-items {
   min-width: 0;

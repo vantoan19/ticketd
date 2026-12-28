@@ -210,11 +210,16 @@ export function QuickCaptureApp({
   }, [body, mode]);
 
   /** A note has no title field: its text is where writing starts. */
-  const focusEntry = useCallback(() => {
-    window.setTimeout(() => {
+  const [focusRequest, setFocusRequest] = useState(0);
+  const focusEntry = useCallback(() => setFocusRequest((n) => n + 1), []);
+  // After the render that shows the type asked for, so the field is its own.
+  useEffect(() => {
+    if (!focusRequest) return;
+    const timer = window.setTimeout(() => {
       (titleRef.current ?? bodyRef.current)?.focus();
     }, 0);
-  }, []);
+    return () => window.clearTimeout(timer);
+  }, [focusRequest]);
 
   // Dynamically resize the frameless native window to fit content cleanly.
   useEffect(() => {

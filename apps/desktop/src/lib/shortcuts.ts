@@ -194,6 +194,7 @@ export const SHORTCUTS = [
   {
     id: "whiteboard-pan",
     keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
+    shown: [["←", "↑", "↓", "→"]],
     scope: "Whiteboards",
     label: "Move the canvas when nothing is selected",
   },
@@ -340,7 +341,7 @@ export const SHORTCUTS = [
       ["Mod", "3"],
     ],
     scope: "Everywhere",
-    label: "In Quick Capture, save a note, ticket or Document",
+    label: "In Quick Capture, switch to Note, Ticket or Document",
   },
   {
     id: "add-to-chat",

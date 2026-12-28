@@ -4099,6 +4099,12 @@ impl Workspace {
                 "UPDATE chats SET continued_from_chat_id = ?2, continued_from_message_id = ?3 WHERE id = ?1",
                 params![created.id, source_chat_id, source_message_id],
             )?;
+            // The branch is still beside the board its source was started beside.
+            connection.execute(
+                "INSERT INTO chat_boards (chat_id, board_id)
+                 SELECT ?1, board_id FROM chat_boards WHERE chat_id = ?2",
+                params![created.id, source_chat_id],
+            )?;
             if let Some(settings) = effective_settings {
                 set_effective_settings(connection, &created.id, settings)?;
             }

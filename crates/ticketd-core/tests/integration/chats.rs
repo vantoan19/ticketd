@@ -7930,6 +7930,8 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     );
 
     // Branched Chat persists continued_from_* and omits Edit on its first local message.
+    let board = workspace.create_board("Spring").unwrap().id;
+    workspace.set_chat_board(&claude_chat.id, &board).unwrap();
     let branched = workspace
         .create_chat_for_branch(
             "branch-cmd-1",
@@ -7957,6 +7959,11 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     assert_eq!(
         branched.continued_from_message_id.as_deref(),
         Some(cu3.id.as_str())
+    );
+    // It stays beside the same board.
+    assert_eq!(
+        workspace.chat_board(&branched.id).unwrap().map(|b| b.id),
+        Some(board)
     );
     let bu1 = workspace
         .save_chat_input(Some("b1"), &branched.id, "Two edited")

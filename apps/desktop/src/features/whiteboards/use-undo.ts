@@ -28,8 +28,29 @@ export type Step =
       after: string;
     };
 
-/** Takes a step back (`undo`) or does it again. */
-async function apply(step: Step, undo: boolean) {
+/** Every item that can go does; then the first refusal is told. */
+async function each<T>(
+  items: readonly T[],
+  act: (item: T) => Promise<unknown>,
+  partly: (went: T[]) => void,
+) {
+  const went: T[] = [];
+  let refused: { error: unknown } | undefined;
+  for (const item of items)
+    await act(item).then(
+      () => went.push(item),
+      (error: unknown) => (refused ??= { error }),
+    );
+  if (!refused) return;
+  if (went.length) partly(went);
+  throw refused.error;
+}
+
+/**
+ * Takes a step back (`undo`) or does it again. A step over several notes that
+ * only some of them took tells `partly` what of it was done.
+ */
+async function apply(step: Step, undo: boolean, partly: (went: Step) => void) {
   if (step.kind === "move")
     return void (await whiteboardApi.setMove(step.moved, undo));
   if (step.kind === "tag")
@@ -60,17 +81,18 @@ async function apply(step: Step, undo: boolean) {
   // The ticket or Document stays; only the note's link to it goes or returns.
   if (step.kind === "link")
     return void (await setNoteLink(step.noteId, step.recordId, !undo));
-  if (step.kind === "remove") {
-    for (const id of step.noteIds) await whiteboardApi.setWithdrawn(id, !undo);
-    return;
-  }
-  // Every note that can go does; then the first refusal is told.
-  let refused: { error: unknown } | undefined;
-  for (const { id, body } of step.notes)
-    await whiteboardApi
-      .setWithdrawn(id, undo, undo ? body : undefined)
-      .catch((error: unknown) => (refused ??= { error }));
-  if (refused) throw refused.error;
+  if (step.kind === "remove")
+    return each(
+      step.noteIds,
+      (id) => whiteboardApi.setWithdrawn(id, !undo),
+      (noteIds) => partly({ kind: "remove", noteIds }),
+    );
+  return each(
+    step.notes,
+    ({ id, body }) =>
+      whiteboardApi.setWithdrawn(id, undo, undo ? body : undefined),
+    (notes) => partly({ kind: "add", notes }),
+  );
 }
 
 type Stacks = { undo: Step[]; redo: Step[] };
@@ -107,26 +129,29 @@ export function useUndo(
   ) => {
     if (!step || !of(id)[from].includes(step) || busy.current) return;
     // A move is one step on two boards: it leaves and lands on both together.
-    const settle = (to?: "undo" | "redo") => {
+    const settle = (to?: "undo" | "redo", kept = step) => {
       for (const [board, stacks] of boards.current) {
         const at = stacks[from].indexOf(step);
         if (at < 0) continue;
         stacks[from].splice(at, 1);
-        if (to) stacks[to].push(step);
+        if (to) stacks[to].push(kept);
         changed(board);
       }
     };
     busy.current = true;
+    const other = from === "undo" ? "redo" : "undo";
+    let went: Step | undefined;
     try {
-      await apply(step, from === "undo");
-      settle(from === "undo" ? "redo" : "undo");
+      await apply(step, from === "undo", (part) => (went = part));
+      settle(other);
       done(step, from, true);
     } catch (error) {
       failed(error);
       // A step whose note changed or went can never apply: it must not stand in
-      // front of the steps under it.
+      // front of the steps under it. What did go can still be taken back.
       const { kind } = toFailure(error);
-      if (kind === "conflict" || kind === "not_found") settle();
+      if (kind === "conflict" || kind === "not_found")
+        settle(went && other, went);
       done(step, from, false);
     } finally {
       busy.current = false;
