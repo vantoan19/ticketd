@@ -260,11 +260,7 @@ export function BulkActions({
               radioChoice(
                 choice.id,
                 statuses.having(choice),
-                <StatusIcon
-                  status={choice.kind}
-                  color={choice.color}
-                  decorative
-                />,
+                <StatusIcon status={choice.kind} decorative />,
                 choice.name,
               ),
             )}

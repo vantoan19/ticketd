@@ -393,13 +393,7 @@ export function TicketContextLine({
       scope="Status"
       trigger={
         <RailRow
-          icon={
-            <StatusIcon
-              status={ticket.status}
-              own={ticket.project_status}
-              decorative
-            />
-          }
+          icon={<StatusIcon status={ticket.status} decorative />}
           className={rail ? "ticket-rail-field" : undefined}
           aria-label={`Status: ${statusWord(ticket)}`}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}

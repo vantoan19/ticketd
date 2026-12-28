@@ -320,11 +320,7 @@ export function BulkControls({
                           )
                         }
                       >
-                        <StatusIcon
-                          status={choice.kind}
-                          color={choice.color}
-                          decorative
-                        />
+                        <StatusIcon status={choice.kind} decorative />
                         {choice.name}
                         {/* A check when every selected ticket has it; otherwise
                         how many do (list B-04). */}

@@ -814,7 +814,6 @@ export function CommandPalette({
                             {option.status ? (
                               <StatusIcon
                                 status={option.status.kind}
-                                color={option.status.color}
                                 decorative
                               />
                             ) : option.change ? (
@@ -877,7 +876,6 @@ export function CommandPalette({
                           {action.scope === "Status" ? (
                             <StatusIcon
                               status={actions.ticket!.status}
-                              own={actions.ticket!.project_status}
                               decorative
                             />
                           ) : (

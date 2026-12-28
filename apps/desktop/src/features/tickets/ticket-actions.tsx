@@ -216,11 +216,7 @@ export function TicketActions({
         <>
           <Sub>
             <SubTrigger aria-label="Status">
-              <StatusIcon
-                status={ticket.status}
-                own={ticket.project_status}
-                decorative
-              />
+              <StatusIcon status={ticket.status} decorative />
               Status
               <Shortcut>{shortcutLabel("ticket-status")}</Shortcut>
             </SubTrigger>
@@ -372,11 +368,7 @@ function StatusChoices(props: ChoiceProps) {
               value={option.value}
               disabled={commands.blocked}
             >
-              <StatusIcon
-                status={option.status!.kind}
-                color={option.color}
-                decorative
-              />
+              <StatusIcon status={option.status!.kind} decorative />
               {option.label}
             </RadioItem>
           ))}

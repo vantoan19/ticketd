@@ -229,6 +229,10 @@ test("the ticket page offers its Project's statuses, writes the exact one and un
   ).toEqual(
     expect.arrayContaining(["Idea", "Drafting", "Scheduled", "Published"]),
   );
+  // Its own status is the one marked.
+  expect(screen.getByRole("option", { name: "Drafting" }).innerHTML).toContain(
+    "choice-check",
+  );
   fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
   await settle(20);
   // The same kind, another status: still a change.

@@ -605,13 +605,7 @@ function RecoveredCreateTicketDialog({
             <DraftPropertyPicker
               label="Status"
               display={chosen?.name ?? draft.status}
-              icon={
-                <StatusIcon
-                  status={draft.status}
-                  color={chosen?.color}
-                  decorative
-                />
-              }
+              icon={<StatusIcon status={draft.status} decorative />}
               selected={chosenId ?? draft.status}
               disabled={fieldsLocked}
               shortcut="ticket-status"
@@ -619,13 +613,7 @@ function RecoveredCreateTicketDialog({
               options={choices.map((choice) => ({
                 value: choice.id,
                 label: choice.name,
-                icon: (
-                  <StatusIcon
-                    status={choice.kind}
-                    color={choice.color}
-                    decorative
-                  />
-                ),
+                icon: <StatusIcon status={choice.kind} decorative />,
               }))}
             />
             <DraftPropertyPicker

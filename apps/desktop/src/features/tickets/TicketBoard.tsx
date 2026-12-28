@@ -1794,12 +1794,7 @@ const BoardCard = memo(function BoardCard({
                 aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
                 disabled={ticket.trashed || pending}
               >
-                <StatusIcon
-                  status={ticket.status}
-                  own={ticket.project_status}
-                  size={14}
-                  decorative
-                />
+                <StatusIcon status={ticket.status} size={14} decorative />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -1825,11 +1820,7 @@ const BoardCard = memo(function BoardCard({
                       !ticketStatusChoices(ticket).includes(choice.kind)
                     }
                   >
-                    <StatusIcon
-                      status={choice.kind}
-                      color={choice.color}
-                      decorative
-                    />
+                    <StatusIcon status={choice.kind} decorative />
                     {choice.name}
                   </DropdownMenuRadioItem>
                 ))}

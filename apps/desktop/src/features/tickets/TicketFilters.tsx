@@ -365,11 +365,7 @@ function FiltersMenu(
         {shown.Status && (
           <DropdownMenuSub {...sub("Status")}>
             <DropdownMenuSubTrigger>
-              <StatusIcon
-                status={chosen?.kind ?? "Todo"}
-                color={chosen?.color}
-                decorative
-              />
+              <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
               Status
               {valueMeta(chosen?.name)}
             </DropdownMenuSubTrigger>
@@ -383,11 +379,7 @@ function FiltersMenu(
               >
                 {statusOptions.map((column) => (
                   <DropdownMenuRadioItem key={column.id} value={column.id}>
-                    <StatusIcon
-                      status={column.kind}
-                      color={column.color}
-                      decorative
-                    />
+                    <StatusIcon status={column.kind} decorative />
                     {column.name}
                     <MenuCount value={statusCount(column)} />
                   </DropdownMenuRadioItem>
