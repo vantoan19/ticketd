@@ -880,6 +880,7 @@ export function AttachmentPreview({
     browse.onSelect(next, at + delta);
   };
   useReadAhead(
+    preview.workspace,
     walking ? [ids[at - 1], ids[at + 1]].filter((id) => id !== undefined) : [],
     preview.info !== null,
     warm,

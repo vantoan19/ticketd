@@ -7,6 +7,7 @@ import type { RelatedTicket } from "./RelatedTicket";
 import type { ReportedUpdate } from "./ReportedUpdate";
 import type { ReviewDelivery } from "./ReviewDelivery";
 import type { Status } from "./Status";
+import type { TicketFieldValue } from "./TicketFieldValue";
 import type { TicketSource } from "./TicketSource";
 
 export type SendBackResponse = { review_delivery: ReviewDelivery, id: string,
@@ -23,6 +24,10 @@ project_status?: ProjectStatusRef,
  * The Agent assigned to it. Assigning starts no work.
  */
 assigned_agent?: AssignedAgent,
+/**
+ * The values of its fields, left out when it has none.
+ */
+fields?: Array<TicketFieldValue>,
 /**
  * Device-local identity of the latest status change.
  */

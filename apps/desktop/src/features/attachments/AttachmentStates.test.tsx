@@ -493,7 +493,8 @@ test("a missing file is flagged in the library and its preview offers a real way
         unused_size_bytes: 17,
       };
     if (command === "search_attachments")
-      return [{ attachment: notes, usage, related: false, missing: true }];
+      return [{ attachment: notes, usage, related: false }];
+    if (command === "missing_attachments") return [notes.id];
     if (command === "attachment_availability")
       return (args as { ids: string[] }).ids.map((id) => ({
         id,

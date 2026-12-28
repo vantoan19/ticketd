@@ -9,7 +9,8 @@
         "minWidth": 480,
         "minHeight": 600,
         "backgroundColor": "#FFFFFF",
-        "decorations": false
+        "decorations": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --enable-features=SpareRendererForSitePerProcess"
       }
     ]
   }

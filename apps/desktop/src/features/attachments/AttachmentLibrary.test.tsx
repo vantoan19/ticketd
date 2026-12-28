@@ -738,7 +738,6 @@ test("typing a search keeps the rows in place until the new answer arrives", asy
         used_in: 0,
         legacy_drafts_pending: false,
         pdf_pages: null,
-        missing: false,
         opened: false,
         last_opened_at: null,
       },

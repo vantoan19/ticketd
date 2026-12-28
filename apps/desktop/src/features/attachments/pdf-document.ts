@@ -1,4 +1,4 @@
-import type { PDFPageProxy } from "pdfjs-dist";
+import type { PDFPageProxy, PDFWorker } from "pdfjs-dist";
 import type { PdfText } from "./pdf-excerpt";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
@@ -31,6 +31,9 @@ export class PdfUnreadable extends Error {
 
 const SIZE_BATCH = 64;
 
+/** Started once a PDF has opened, so the next one doesn't wait for its worker to start. */
+let readyWorker: PDFWorker | null = null;
+
 /**
  * Opens a PDF from its bytes. Nothing leaves this computer and nothing runs from
  * the file: the worker is bundled with the app (same origin, no CDN), scripting
@@ -42,8 +45,13 @@ async function startPdf(bytes: Uint8Array, signal?: AbortSignal) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   signal?.throwIfAborted();
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const verbosity = pdfjs.VerbosityLevel.ERRORS;
+  // Each PDF has a worker of its own, so closing one stops all it was doing.
+  const worker = readyWorker ?? new pdfjs.PDFWorker({ verbosity });
+  readyWorker = null;
   const task = pdfjs.getDocument({
     data: bytes,
+    worker,
     disableFontFace: true,
     useSystemFonts: true,
     useWasm: false,
@@ -51,9 +59,19 @@ async function startPdf(bytes: Uint8Array, signal?: AbortSignal) {
     enableXfa: false,
     disableAutoFetch: true,
     disableStream: true,
-    verbosity: pdfjs.VerbosityLevel.ERRORS,
+    verbosity,
   });
-  return { pdfjs, task };
+  const prepareNext = () => {
+    readyWorker ??= new pdfjs.PDFWorker({ verbosity });
+  };
+  task.promise.then(prepareNext, prepareNext);
+  const destroy = () => {
+    void task
+      .destroy()
+      .catch(() => {})
+      .finally(() => worker.destroy());
+  };
+  return { pdfjs, task, destroy };
 }
 
 function paintPage(
@@ -75,7 +93,7 @@ export async function renderPdfFirstPage(
   maxHeight: number,
   signal?: AbortSignal,
 ): Promise<number> {
-  const { task } = await startPdf(bytes, signal);
+  const { task, destroy } = await startPdf(bytes, signal);
   let running: ReturnType<typeof paintPage> | undefined;
   let abort: (() => void) | undefined;
   const cancelled = new Promise<never>((_, reject) => {
@@ -109,12 +127,12 @@ export async function renderPdfFirstPage(
     return await Promise.race([draw(), cancelled]);
   } finally {
     if (abort) signal?.removeEventListener("abort", abort);
-    void task.destroy().catch(() => {});
+    destroy();
   }
 }
 
 export async function openPdf(bytes: Uint8Array): Promise<PdfDocument> {
-  const { pdfjs, task } = await startPdf(bytes);
+  const { pdfjs, task, destroy } = await startPdf(bytes);
   try {
     const document = await task.promise;
     const sizes: PdfPageSize[] = [];
@@ -182,12 +200,10 @@ export async function openPdf(bytes: Uint8Array): Promise<PdfDocument> {
           page.cleanup();
         }
       },
-      destroy() {
-        void task.destroy();
-      },
+      destroy,
     };
   } catch (reason) {
-    void task.destroy();
+    destroy();
     throw new PdfUnreadable({ cause: reason });
   }
 }

@@ -230,7 +230,6 @@ const attachmentBrowseRowSchema = lazySchema(() =>
     tags: z.array(z.string()).optional(),
     family: attachmentFamilySchema,
     pdf_pages: z.number().int().positive().nullable(),
-    missing: z.boolean(),
     home: attachmentHomeSchema.nullable(),
     used_in: z.number().int().nonnegative(),
     opened: z.boolean(),
@@ -368,6 +367,13 @@ const previewSchema = lazySchema(() =>
         "video/ogg",
       ])
       .nullable(),
+    /** A picture's size from its header, known before its bytes arrive. */
+    picture: z
+      .object({
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+      })
+      .optional(),
     message: z.string().nullable(),
     can_open: z.boolean(),
     home: attachmentHomeSchema.nullish(),
@@ -949,6 +955,12 @@ export const attachments = {
         ...(tagFilter && { tagFilter }),
       }),
     );
+  },
+  /** Which of these files' stored copies are gone or cut short on this computer. */
+  async missing(ids: string[]) {
+    return z
+      .array(z.string())
+      .parse(await invoke("missing_attachments", { ids }));
   },
   async homeSet(id: string) {
     return z
