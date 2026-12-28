@@ -24,6 +24,9 @@
   display: inline-flex;
   color: var(--disabled-foreground);
 }
+.program-facts dd {
+  overflow-wrap: anywhere;
+}
 .program-facts dt:first-of-type,
 .program-facts dt:first-of-type + dd {
   box-shadow: none;
