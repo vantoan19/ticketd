@@ -197,7 +197,11 @@ pub(super) fn check_draft_address(
             .and_then(Value::as_str)
             .filter(|_| schema.is_active(field, &effective))
             .map(str::trim);
-        before != after && (before.is_some_and(is_address) || after.is_some_and(is_address))
+        before != after
+            && (before.is_some_and(is_address)
+                || after.is_some_and(is_address)
+                || names_address(&field.key)
+                || names_address(&field.label))
     });
     if !changed {
         return Ok(());
@@ -235,6 +239,18 @@ pub(super) fn check_draft_address(
         }
     }
     Ok(())
+}
+
+// A single-label intranet host looks just like a team or board name. Use
+// the field's own description to distinguish them without invalidating every edit.
+fn names_address(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "address" | "host" | "hostname" | "url" | "endpoint" | "server" | "domain" | "site"
+            )
+        })
 }
 
 fn is_address(text: &str) -> bool {

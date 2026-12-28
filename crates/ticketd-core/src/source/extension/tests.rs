@@ -1257,6 +1257,17 @@ fn an_unsaved_address_change_requires_the_key_again() {
             .account,
         "octo"
     );
+    draft.insert("address".into(), "tracker-a".into());
+    reopened
+        .update_source_connection(&engine, id, &draft)
+        .unwrap();
+    draft.remove("fixture_key");
+    draft.insert("address".into(), "tracker-b".into());
+    refused(
+        reopened
+            .check_source_connection(&engine, "scripted", Some(id), &draft)
+            .unwrap_err(),
+    );
     reopened.remove_source_connection(id).unwrap();
 }
 
