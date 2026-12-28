@@ -381,9 +381,9 @@ fn an_inbox_update_names_the_statuses_the_ticket_moved_between() {
             ))
             .collect::<Vec<_>>(),
         [
-            (None, Some("Editing".into())),
-            (Some("Drafting".into()), None),
-            (None, Some("Drafting".into())),
+            (Some("Todo".into()), Some("Editing".into())),
+            (Some("Drafting".into()), Some("Todo".into())),
+            (Some("Todo".into()), Some("Drafting".into())),
         ]
     );
     assert_eq!(world.workspace.inbox_attention().unwrap().entries, updates);

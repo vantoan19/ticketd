@@ -29,7 +29,7 @@ it("gives an icon-only action one accessible name and supports keyboard activati
   expect(openSearch).toHaveBeenCalledTimes(1);
 });
 
-it("renders all 506 registered names as 470 drawings at their original proportions", () => {
+it("renders all 507 registered names as 471 drawings at their original proportions", () => {
   const { container } = render(
     <>
       {(Object.keys(names) as DesktopIconName[]).map((name) => (
@@ -39,9 +39,9 @@ it("renders all 506 registered names as 470 drawings at their original proportio
   );
 
   const icons = [...container.querySelectorAll("svg")];
-  expect(icons).toHaveLength(506);
+  expect(icons).toHaveLength(507);
   expect(icons.every((icon) => icon.children.length > 0)).toBe(true);
-  expect(new Set(icons.map((icon) => icon.innerHTML)).size).toBe(470);
+  expect(new Set(icons.map((icon) => icon.innerHTML)).size).toBe(471);
 
   const grid = screen.getByRole("img", { name: "Grid2x2" });
   for (const alias of ["Grid2X2", "LayoutGrid"]) {
