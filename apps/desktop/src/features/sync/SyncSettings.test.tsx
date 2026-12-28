@@ -366,7 +366,7 @@ test("while settings are loading, this computer has a truthful label and Rename�
   ).toBe(true);
   const map = container.querySelector(".sync-map") as HTMLElement;
   expect(within(map).getByText("Your other computers")).toBeTruthy();
-  expect(within(map).getByText("Join from Settings there")).toBeTruthy();
+  expect(await within(map).findByText("Join from Settings there")).toBeTruthy();
 });
 
 test("a device list that cannot be read still shows this computer", async () => {
@@ -377,7 +377,7 @@ test("a device list that cannot be read still shows this computer", async () => 
     await screen.findByText("New tickets here are T-KQ1, T-KQ2…"),
   ).toBeTruthy();
   expect(screen.queryByText("Mac mini")).toBeNull();
-  expect(screen.getByText("Join from Settings there")).toBeTruthy();
+  expect(await screen.findByText("Join from Settings there")).toBeTruthy();
 });
 
 async function openRenameDialog() {
@@ -816,4 +816,82 @@ test("downloading into a computer with no prior Workspace omits the safety backu
   expect(await screen.findByText("This Workspace was replaced")).toBeTruthy();
   expect(screen.queryByText(/A safety backup of the Workspace/)).toBeNull();
   expect(screen.queryByRole("button", { name: /^Show in / })).toBeNull();
+});
+
+test("while other computers are loading on mount, the map says Checking instead of Join from Settings there", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  let resolveDevices: (devices: SyncDevice[]) => void = () => {};
+  api.devices.mockReturnValue(
+    new Promise((resolve) => {
+      resolveDevices = resolve;
+    }),
+  );
+  const { container } = show();
+  await screen.findByRole("list", { name: "Workspace sync" });
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("Checking…")).toBeTruthy();
+  expect(within(map).queryByText("Join from Settings there")).toBeNull();
+
+  resolveDevices([computers()[0]!]);
+  expect(await within(map).findByText("Join from Settings there")).toBeTruthy();
+  expect(within(map).queryByText("Checking…")).toBeNull();
+});
+
+test("disconnecting and connecting a different Workspace clears previous devices immediately", async () => {
+  api.status.mockResolvedValue(syncStatus({ folder: { name: "Workspace A" } }));
+  api.disconnect.mockResolvedValue(notConnected());
+  api.connect.mockResolvedValue(choosing());
+  api.setupOptions.mockResolvedValue({ ...options, existing: [] });
+  api.uploadWorkspace.mockResolvedValue(
+    syncStatus({
+      folder: { name: "Workspace B" },
+      last_synced_at: new Date().toISOString(),
+    }),
+  );
+  const { container } = show();
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(await within(map).findByText("Mac mini")).toBeTruthy();
+
+  // Disconnect Workspace A.
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Disconnect this computer?" }),
+    ).getByRole("button", { name: "Disconnect" }),
+  );
+  await screen.findByRole("radiogroup", { name: "Start or join" });
+  expect(within(map).queryByText("Mac mini")).toBeNull();
+
+  // Connect Workspace B while its device list is still pending: old devices must not reappear.
+  let resolveWorkspaceBDevices: (devices: SyncDevice[]) => void = () => {};
+  api.devices.mockReturnValue(
+    new Promise((resolve) => {
+      resolveWorkspaceBDevices = resolve;
+    }),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: /Start with this/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Connect Google Drive/ }),
+  );
+  await screen.findByRole("list", { name: "Workspace sync" });
+  expect(within(map).queryByText("Mac mini")).toBeNull();
+  expect(within(map).getByText("Checking…")).toBeTruthy();
+
+  resolveWorkspaceBDevices([computers()[0]!]);
+  expect(await within(map).findByText("Join from Settings there")).toBeTruthy();
+  expect(within(map).queryByText("Mac mini")).toBeNull();
+});
+
+test("connected sync reads settings once and reports a settings read failure", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  show();
+  await screen.findByText("New tickets here are T-KQ1, T-KQ2…");
+  expect(api.settings).toHaveBeenCalledTimes(1);
+  cleanup();
+
+  api.settings.mockRejectedValue(hostFailure("settings unreadable"));
+  show();
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Couldn't read the sync settings");
 });

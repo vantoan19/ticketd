@@ -1,9 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  DesktopIcon,
-  type DesktopIconName,
-} from "@/components/ui/desktop-icon";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   MapLink,
   Screen,
@@ -30,7 +27,8 @@ export function SyncMap({
 }: {
   status: SyncStatus | null;
   name: string | undefined;
-  others: SyncDevice[];
+  /** Other computers sharing this Workspace, or `null` while loading or disconnected. */
+  others: SyncDevice[] | null;
   provider: SyncProvider | null;
   way: "start" | "join" | null;
 }) {
@@ -51,8 +49,9 @@ export function SyncMap({
           ? "on"
           : "off";
   const joining = way === "join" && !connected;
+  const list = others ?? [];
   const far: MapLinkState =
-    connected && others.length > 0 && !first ? "on" : "off";
+    connected && list.length > 0 && !first ? "on" : "off";
   const moved =
     first && first.total > 0
       ? Math.min(1, Math.max(0, first.done / first.total))
@@ -112,13 +111,15 @@ export function SyncMap({
         )}
       </div>
       <MapLink state={far} />
-      {others.length === 0 ? (
+      {list.length === 0 ? (
         <div className="map-node" data-waiting={joining ? undefined : ""}>
           <Screen empty={!joining} />
           <span className="map-name">Your other computers</span>
           <span className="map-note">
             {connected && !first
-              ? "Join from Settings there"
+              ? others === null
+                ? "Checking…"
+                : "Join from Settings there"
               : joining
                 ? "Already in sync"
                 : "Join later"}
@@ -127,7 +128,7 @@ export function SyncMap({
       ) : (
         <div className="map-others" data-state={far}>
           <ul aria-label="Your other computers">
-            {(all ? others : others.slice(0, SHOWN)).map((device) => (
+            {(all ? list : list.slice(0, SHOWN)).map((device) => (
               <li key={device.id}>
                 <Screen />
                 <span>
@@ -143,14 +144,14 @@ export function SyncMap({
               </li>
             ))}
           </ul>
-          {others.length > SHOWN && (
+          {list.length > SHOWN && (
             <Button
               variant="ghost"
               size="sm"
               aria-expanded={all}
               onClick={() => setAll(!all)}
             >
-              {all ? "Show fewer" : `Show all ${others.length}`}
+              {all ? "Show fewer" : `Show all ${list.length}`}
             </Button>
           )}
         </div>
@@ -226,8 +227,4 @@ export function RailStep({
       )}
     </li>
   );
-}
-
-export function RailIcon({ name }: { name: DesktopIconName }) {
-  return <DesktopIcon name={name} size={16} />;
 }

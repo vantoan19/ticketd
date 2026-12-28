@@ -10,7 +10,7 @@ Canonical hex, pixel, shadow, and spring definitions live in [`apps/desktop/src/
   - The sidebar is 260px wide. Its rows are 30px high with a 1px gap, in 14px/20px Geist ink at weight 400, current or not. Group labels (`Projects`, `Plans`, `Context`) are 14px/20px secondary text. Counts are 13px/18px secondary text, search hints 12px, and icons use `--icon-foreground`.
   - Single-status views (e.g. `Ready` or a single-status filter) omit status group headers and render a one-line caption under the pane title.
   - Tag pills carry a shadow-boundary ring (`--shadow-border-base`) so they remain distinct in dark mode; links use `--link-foreground`, and a link inside reading text or a form the quieter `--quiet-link-foreground`.
-  - A selected option tile has a 1px `--foreground` edge and a filled radio mark. In Settings it also takes the `--recessed` fill.
+  - A selected option tile has a 1px `--foreground` edge and a filled radio mark. In Settings it uses a 2px `var(--primary)` edge on `--surface` with a primary-ringed radio mark.
   - The unlinked project choice is always labeled **"No project"** (never "None" or "Unassigned").
 
 ## Color roles and themes

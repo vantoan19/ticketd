@@ -32,7 +32,6 @@ import { useSourceActivity } from "@/features/tickets/source-activity";
 import { useNow } from "@/lib/use-now";
 import { useWaitingDelay } from "@/lib/waiting";
 import type { SavedSource, SourceEntry } from "@/lib/api/sources";
-import "@/features/settings/pages/agent-settings.css";
 
 const TONES: Record<SourceRowStatus, StatusDotTone> = {
   Connected: "positive",
@@ -169,7 +168,7 @@ export function SourcesPage({
   );
 }
 
-/** A source as a row, like a chat app: its mark, what it brings, its state. */
+/** A source as a row, like a chat app: its mark, sign-in/what it brings, and state. */
 function SourceListRow({
   row,
   onOpen,
@@ -180,7 +179,7 @@ function SourceListRow({
   return (
     <SettingsRow
       role="listitem"
-      className="agent-overview-row"
+      className="settings-logo-row"
       leading={
         <IconTile>
           {row.entry ? (
@@ -203,7 +202,13 @@ function SourceListRow({
           row.name
         )
       }
-      description={[row.bringsIn ?? "Nothing yet", row.refreshed]
+      description={[
+        row.signsInWith && row.signsInWith !== row.status
+          ? row.signsInWith
+          : null,
+        row.bringsIn ?? "Nothing yet",
+        row.refreshed,
+      ]
         .filter(Boolean)
         .join(" · ")}
       trailing={

@@ -33,7 +33,10 @@ import {
 } from "@/features/settings/settings-search";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { sourcePageId } from "@/features/settings/sources/source-rows";
-import { useSyncStatus } from "@/features/sync/sync-status";
+import {
+  isSyncConnectedView,
+  useSyncStatus,
+} from "@/features/sync/sync-status";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -81,9 +84,7 @@ export function SettingsSearchResults() {
   const { entries: sources, github } = useSources();
   const { status: syncStatus } = useSyncStatus();
   const mac = isMacPlatform();
-  const syncConnected =
-    syncStatus?.connection === "connected" &&
-    (!syncStatus.first_sync || syncStatus.recovery !== null);
+  const syncConnected = isSyncConnectedView(syncStatus);
   const resultId = useId();
 
   const { pages, entries } = useMemo(() => {

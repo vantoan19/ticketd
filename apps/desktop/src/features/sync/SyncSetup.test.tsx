@@ -310,6 +310,14 @@ test("waiting for the Google sign-in says so and holds the buttons", async () =>
   expect(
     screen.getByRole("button", { name: "Back" }).getAttribute("aria-disabled"),
   ).toBe("true");
+  const change = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Change",
+  });
+  expect(change.disabled).toBe(true);
+  fireEvent.click(change);
+  expect(
+    screen.getByRole("radiogroup", { name: "Where it syncs" }),
+  ).toBeTruthy();
 });
 
 test("a build without a Drive app configuration says so and holds back sign-in", async () => {
@@ -1012,9 +1020,56 @@ test("while Connect S3 is pending the storage cannot be switched to Google Drive
 
   const drive = await radio(/Google Drive/);
   await waitFor(() => expect(drive.hasAttribute("disabled")).toBe(true));
+  const change = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Change",
+  });
+  expect(change.disabled).toBe(true);
+  fireEvent.click(change);
   fireEvent.click(drive);
   expect(screen.getByRole("button", { name: "Connect S3" })).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Connect Google Drive" }),
   ).toBeNull();
+});
+
+test("while Start syncing or Join is pending at step 3, Use another account or bucket stays disabled", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.uploadWorkspace.mockImplementation(() => new Promise(() => {}));
+  show();
+  fireEvent.click(await radio(/Start a separate Workspace/));
+  press("Start syncing");
+  const switchAccount = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Use another account…",
+  });
+  await waitFor(() => expect(switchAccount.disabled).toBe(true));
+  fireEvent.click(switchAccount);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  cleanup();
+
+  api.status.mockResolvedValue({
+    ...choosing(),
+    provider: "s3",
+    account: "Mori Studio role",
+    s3: {
+      bucket: "mori-studio",
+      prefix: "archive/",
+      profile: "mori-studio",
+      aws_cli_path: null,
+    },
+  });
+  api.downloadWorkspace.mockImplementation(() => new Promise(() => {}));
+  show();
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Replace Workspace",
+    }),
+  );
+  const switchBucket = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Use another bucket…",
+  });
+  await waitFor(() => expect(switchBucket.disabled).toBe(true));
+  fireEvent.click(switchBucket);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

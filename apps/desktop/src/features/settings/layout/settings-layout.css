@@ -170,6 +170,13 @@
   width: 24px;
   height: 24px;
 }
+.settings-list-row.settings-logo-row > [data-slot="icon-tile"] {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  color: var(--foreground);
+}
 /* A row with only a name is 40 high, whatever control it carries. */
 .settings-list-row:is(
   [data-tight],
@@ -408,8 +415,8 @@
     padding-inline: 12px;
   }
   .settings-page
-    [data-slot="choice-tiles"]
-    > [data-slot="choice-tile"]:not(.mgmt-theme-tiles *) {
+    [data-slot="choice-tiles"]:not([data-variant="preview"])
+    > [data-slot="choice-tile"] {
     padding-inline: 12px;
   }
   .settings-page .cli-details :is(dt, dd) {

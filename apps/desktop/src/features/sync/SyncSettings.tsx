@@ -29,7 +29,7 @@ import {
   WhereItSyncs,
   type SetupIntent,
 } from "./SyncSetup";
-import { useSyncStatus } from "./sync-status";
+import { isSyncConnectedView, useSyncStatus } from "./sync-status";
 import "@/features/settings/settings.css";
 import "./sync.css";
 
@@ -72,6 +72,8 @@ export function SyncSettings({
     setupProvider ?? "google_drive",
   );
   const [switching, setSwitching] = useState(false);
+  const [step2Busy, setStep2Busy] = useState(false);
+  const [choosingBusy, setChoosingBusy] = useState(false);
   const [prevSetupProvider, setPrevSetupProvider] = useState(setupProvider);
   if (setupProvider !== prevSetupProvider) {
     setPrevSetupProvider(setupProvider);
@@ -86,6 +88,16 @@ export function SyncSettings({
     if (connected) setIntent(null);
     setStep(1);
     setSwitching(false);
+    setStep2Busy(false);
+    setChoosingBusy(false);
+  }
+  const choosing = status?.connection === "choosing";
+  const at: 1 | 2 | 3 | 4 = connected ? 4 : choosing ? 3 : step;
+  const [prevAt, setPrevAt] = useState<1 | 2 | 3 | 4>(at);
+  if (at !== prevAt) {
+    setPrevAt(at);
+    setStep2Busy(false);
+    setChoosingBusy(false);
   }
   if (!status) {
     return (
@@ -93,7 +105,7 @@ export function SyncSettings({
         <SyncMap
           status={null}
           name={computers.settings?.desktop_name}
-          others={[]}
+          others={null}
           provider={null}
           way={null}
         />
@@ -107,8 +119,6 @@ export function SyncSettings({
       </div>
     );
   }
-  const choosing = status.connection === "choosing";
-  const at = connected ? 4 : choosing ? 3 : step;
   const words = storageName(status.provider);
   return (
     <div className="settings-sync">
@@ -129,8 +139,13 @@ export function SyncSettings({
         />
       )}
       {/* What stopped a first sync is shown with its action, not as progress standing still. */}
-      {connected && (!status.first_sync || status.recovery) ? (
-        <SyncConnected status={status} onSettings={computers.setSettings} />
+      {isSyncConnectedView(status) ? (
+        <SyncConnected
+          status={status}
+          settings={computers.settings}
+          settingsFailure={computers.settingsFailure}
+          onSettings={computers.setSettings}
+        />
       ) : (
         <ol className="sync-rail" aria-label="Sync setup">
           <RailStep
@@ -147,7 +162,12 @@ export function SyncSettings({
             }
             action={
               at === 2 && (
-                <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={step2Busy}
+                  onClick={() => setStep(1)}
+                >
                   Change
                 </Button>
               )
@@ -175,6 +195,7 @@ export function SyncSettings({
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={choosingBusy}
                   onClick={() => setSwitching(true)}
                 >
                   {status.provider === "s3"
@@ -189,6 +210,7 @@ export function SyncSettings({
                 key={setupProvider}
                 setupProvider={storage}
                 onStorage={setStorage}
+                onBusyChange={setStep2Busy}
                 onBack={() => setStep(1)}
               />
             )}
@@ -211,6 +233,7 @@ export function SyncSettings({
                 switching={switching}
                 onSwitching={setSwitching}
                 onShown={setWay}
+                onBusyChange={setChoosingBusy}
                 onDownloaded={(safetyBackup, syncWarning) =>
                   setDownloaded({ safetyBackup, syncWarning })
                 }

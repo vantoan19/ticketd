@@ -30,7 +30,7 @@ import {
 } from "@/lib/sync-api";
 import { useNow } from "@/lib/use-now";
 import { SyncFailure as Failure } from "./SyncFailure";
-import { RailIcon, RailStep } from "./SyncRail";
+import { RailStep } from "./SyncRail";
 import { storageName } from "./storage-name";
 import {
   recoveryCopy,
@@ -53,35 +53,16 @@ import "./sync.css";
  */
 export function SyncConnected({
   status,
+  settings,
+  settingsFailure,
   onSettings,
 }: {
   status: SyncStatus;
-  onSettings?: ((settings: Settings) => void) | undefined;
+  settings: Settings | null;
+  settingsFailure: FailureDescription | null;
+  onSettings: (settings: Settings) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  // This computer's name and the options, read once and kept here: Rename… and the
-  // Options both write them.
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  useEffect(() => {
-    let current = true;
-    syncApi
-      .settings()
-      .then((read) => {
-        if (current) setSettings(read);
-      })
-      .catch((reason: unknown) => {
-        if (current)
-          setFailure(describeFailure(reason, "read the sync settings"));
-      });
-    return () => {
-      current = false;
-    };
-  }, []);
-  const updateSettings = (next: Settings) => {
-    setSettings(next);
-    onSettings?.(next);
-  };
   return (
     <>
       <ol className="sync-rail" aria-label="Workspace sync">
@@ -89,7 +70,7 @@ export function SyncConnected({
           number={1}
           setting="Computers"
           state="done"
-          icon={<RailIcon name="Monitor" />}
+          icon={<DesktopIcon name="Monitor" />}
           title={settings?.desktop_name ?? "This computer"}
           answer={
             settings &&
@@ -116,14 +97,18 @@ export function SyncConnected({
           onClose={() => setRenaming(false)}
           onRenamed={(next) => {
             setRenaming(false);
-            updateSettings(next);
+            onSettings(next);
           }}
         />
       )}
-      {failure && (
-        <FailureAlert size="compact" failure={failure} className="mt-3" />
+      {settingsFailure && (
+        <FailureAlert
+          size="compact"
+          failure={settingsFailure}
+          className="mt-3"
+        />
       )}
-      <Options settings={settings} onSaved={updateSettings} />
+      <Options settings={settings} onSaved={onSettings} />
     </>
   );
 }
@@ -215,7 +200,7 @@ function StatusRow({ status }: { status: SyncStatus }) {
         }
         {...(row.tone !== "attention" && {
           icon: (
-            <RailIcon
+            <DesktopIcon
               name={
                 status.recovery
                   ? "CloudOff"
@@ -318,7 +303,7 @@ function Place({ status }: { status: SyncStatus }) {
     <RailStep
       number={3}
       state="done"
-      icon={<RailIcon name="Folder" />}
+      icon={<DesktopIcon name="Folder" />}
       title={folder ?? "Not created yet"}
       answer={
         s3

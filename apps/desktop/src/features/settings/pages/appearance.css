@@ -2,44 +2,7 @@
 @import "../pictures.css";
 
 /* Theme miniatures use the same scoped tokens as the full application, on the
-   same compact preview tile size as Open tickets and Open links. */
-.settings-page .mgmt-theme-tiles > [data-slot="choice-tiles"] {
-  gap: 8px;
-}
-.settings-page
-  .mgmt-theme-tiles
-  > [data-slot="choice-tiles"]
-  > [data-slot="choice-tile"][data-slot="choice-tile"] {
-  gap: 8px;
-  padding: 4px 4px 10px;
-  min-height: 0;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.settings-page
-  .mgmt-theme-tiles
-  > [data-slot="choice-tiles"]
-  > [data-slot="choice-tile"][data-state="unchecked"]:enabled:hover {
-  background: var(--hover);
-}
-.settings-page
-  .mgmt-theme-tiles
-  > [data-slot="choice-tiles"]
-  > [data-slot="choice-tile"][data-state="checked"][data-state="checked"] {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 2px var(--primary);
-}
-.settings-page
-  .mgmt-theme-tiles
-  > [data-slot="choice-tiles"]
-  > [data-slot="choice-tile"]
-  > span:last-child {
-  gap: 8px;
-  padding-inline: 6px;
-}
+   same compact preview tile size as Open tickets and Open links (styled in pictures.css). */
 .settings-page .mgmt-theme-tiles .mgmt-theme-preview {
   display: flex;
   align-items: center;
@@ -202,12 +165,16 @@
   }
   .settings-page
     .mgmt-theme-tiles
-    [data-slot="choice-tiles"]
-    [data-slot="choice-tile"] {
+    > [data-slot="choice-tiles"][data-variant="preview"]
+    > [data-slot="choice-tile"] {
     gap: 8px;
     padding: 4px 4px 8px;
   }
-  .settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
+  .settings-page
+    .mgmt-theme-tiles
+    > [data-slot="choice-tiles"][data-variant="preview"]
+    > [data-slot="choice-tile"]
+    > span:last-child {
     gap: 8px;
     padding-inline: 4px;
   }
