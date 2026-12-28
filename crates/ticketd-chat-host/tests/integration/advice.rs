@@ -40,6 +40,14 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 }
 
+/// A resumed request is sent from the queue, whose read can be put off for longer than
+/// [`settle`] waits.
+async fn second_submission(fake: &FakeAdapter) {
+    tokio::time::timeout(Duration::from_secs(10), fake.wait_for_submissions(2))
+        .await
+        .expect("the resumed request is sent");
+}
+
 fn agent(workspace: &mut Workspace, name: &str, harness: AgentHarness, private: &str) -> String {
     workspace
         .create_agent(AgentChanges {
@@ -818,7 +826,7 @@ async fn a_resumed_request_publishes_one_answer_that_uses_the_saved_advice() {
     assert!(f.replies().is_empty());
 
     f.advice.resume(&f.chat).await.unwrap();
-    settle().await;
+    second_submission(&f.lead).await;
     let again = &submits(&f.lead)[1];
     assert_eq!(again.text, "Can a retry charge twice?");
     assert!(again.context.join("\n").contains("Keys are missing."));
@@ -920,6 +928,7 @@ async fn an_interrupted_request_that_asked_no_advice_is_sent_again_only_on_resum
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
+    second_submission(&f.lead).await;
     settle().await;
     let sent = submits(&f.lead);
     assert_eq!(sent.len(), 2, "once");
@@ -973,6 +982,7 @@ async fn a_resume_that_never_reached_the_chat_can_be_repeated_and_is_sent_once()
 
     f.advice.resume(&f.chat).await.unwrap();
     f.advice.resume(&f.chat).await.unwrap();
+    second_submission(&f.lead).await;
     settle().await;
     assert_eq!(submits(&f.lead).len(), 2);
     assert_eq!(f.resumable(), [false]);

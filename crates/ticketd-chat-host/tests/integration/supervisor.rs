@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
+use crate::settle::settle;
 use ticketd_chat_host::records::{FILES_RECORD_NAME, PLAN_RECORD_NAME, REASONING_RECORD_NAME};
 use ticketd_chat_host::{
     AGENT_CHANGES_RECORD_NAME, Activity, ApprovalDecision, ApprovalOption, CONTEXT_RECORD_NAME,
@@ -252,14 +253,14 @@ impl Fixture {
     async fn send(&self, text: &str) -> ChatMessage {
         let message = self.host.send(&self.chat.id, None, text, SendMode::Auto);
         let message = message.await.unwrap();
-        settle().await;
+        settle(&self.host).await;
         message
     }
 
     async fn queue(&self, text: &str) -> ChatMessage {
         let message = self.host.send(&self.chat.id, None, text, SendMode::Queue);
         let message = message.await.unwrap();
-        settle().await;
+        settle(&self.host).await;
         message
     }
 
@@ -269,13 +270,13 @@ impl Fixture {
             .send_with_attachments(&self.chat.id, None, text, mode, vec![saved_file()])
             .await
             .unwrap();
-        settle().await;
+        settle(&self.host).await;
         message
     }
 
     async fn emit(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
-        settle().await;
+        settle(&self.host).await;
     }
 
     async fn live(&self) -> ticketd_chat_host::ChatLive {
@@ -351,6 +352,13 @@ fn start_host(
     .unwrap()
 }
 
+/// An opener on one warm pool, as desktop keeps it. A cold pool for every checkout can
+/// outlast the wall-clock deadline for saving input when many tests run at once.
+fn warm_opener(path: &std::path::Path) -> WorkspaceOpener {
+    let session = WorkspaceSession::for_file(path).unwrap();
+    Arc::new(move || session.workspace())
+}
+
 fn workspace_opener(path: &std::path::Path, storage_up: &Arc<AtomicBool>) -> WorkspaceOpener {
     // Desktop retains its WorkspaceSession between checkouts. Keep the same
     // warm pool here; fixtures that simulate checkout failure supply an opener.
@@ -375,11 +383,6 @@ fn start_durable_host(
         vec![Arc::new(fake.clone())],
     )
     .unwrap()
-}
-
-/// Lets every task run until all of them wait.
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
 async fn drain(subscription: &mut Subscription) -> Vec<ChatUpdate> {
@@ -427,7 +430,11 @@ async fn eventually(check: impl Fn() -> bool) {
 }
 
 fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
-    let path = f.path.clone();
+    let open = warm_opener(&f.path);
+    checkout_gate_on(f, open)
+}
+
+fn checkout_gate_on(f: &mut Fixture, open: WorkspaceOpener) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
     let locked = Arc::new(AtomicBool::new(false));
     let attempts = Arc::new(AtomicUsize::new(0));
     let gate = locked.clone();
@@ -442,7 +449,7 @@ fn checkout_gate(f: &mut Fixture) -> (Arc<AtomicBool>, Arc<AtomicUsize>) {
                 )
                 .into());
             }
-            WorkspaceSession::for_file(&path)?.workspace()
+            open()
         }),
         vec![Arc::new(f.fake.clone())],
     )
@@ -823,7 +830,13 @@ async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_una
 
     for missing in [false, true] {
         let mut f = Fixture::new(FakeAdapter::codex());
-        let (locked, attempts) = checkout_gate(&mut f);
+        // A pool of its own for every checkout: a warm one keeps holding the file lock
+        // that this test takes.
+        let path = f.path.clone();
+        let (locked, attempts) = checkout_gate_on(
+            &mut f,
+            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        );
         let ticket = f.core().create_ticket("Reset email").unwrap();
         // Keep the WAL open as a warm Workspace does, without taking the file lock
         // used to make the end boundary unavailable in one variant.
@@ -1456,7 +1469,7 @@ async fn streamed_checkpoints_use_the_pending_budget_once_and_keep_committed_met
     let mut f = Fixture::new(FakeAdapter::codex());
     let path = f.path.clone();
     f.host = chat_host_with_durable_pending_bytes(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone())],
         320 * 1024,
     )
@@ -1564,7 +1577,7 @@ async fn storage_failure_reports_cleanup_only_when_exit_is_unconfirmed() {
         let mut f = Fixture::new(FakeAdapter::codex());
         let path = f.path.clone();
         f.host = chat_host_with_durable_pending_bytes(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            warm_opener(&path),
             vec![Arc::new(f.fake.clone())],
             4 * 1024,
         )
@@ -1602,7 +1615,7 @@ async fn a_full_pending_store_reports_the_failure_and_preserves_accepted_history
     let mut f = Fixture::new(FakeAdapter::codex());
     let path = f.path.clone();
     f.host = chat_host_with_durable_pending_bytes(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone())],
         4 * 1024,
     )
@@ -1679,7 +1692,7 @@ async fn input_is_recorded_as_possibly_submitted_before_the_write_and_acknowledg
     assert_eq!(f.submits()[0].text, "hello");
 
     reply.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     let attempt = f.message(&input.id).attempts[0].clone();
     let turn = f.core().chat(&f.chat.id).unwrap().active_turn.unwrap();
@@ -1703,7 +1716,7 @@ async fn the_host_dispatches_a_saved_screenshot_as_one_message() {
         .send_with_attachments(&f.chat.id, None, "", SendMode::Auto, vec![image.clone()])
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     let retained = f.message(&saved.id);
     let submissions = f.submits();
@@ -1725,7 +1738,7 @@ async fn the_host_dispatches_a_saved_screenshot_as_one_message() {
     );
 
     reply.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.message(&saved.id).standing(),
         ticketd_core::ChatInputStanding::Delivered
@@ -1755,7 +1768,7 @@ async fn process_loss_after_the_write_leaves_the_attempt_uncertain_and_nothing_i
     f.queue("next").await;
 
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     reply.send(SubmitReply::Acknowledge).unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -1807,7 +1820,7 @@ async fn a_crash_between_recording_and_writing_is_uncertain_after_restart_and_no
     // never the input whose delivery is uncertain.
     let after = restarted.send(&f.chat.id, None, "after the restart", SendMode::Auto);
     after.await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     let submits = f.submits();
     assert_eq!(submits[0].attachments, [saved_file()]);
@@ -1921,7 +1934,7 @@ async fn a_steer_refused_after_the_turn_ended_falls_back_to_the_queue_and_runs_n
     reply
         .send(SubmitReply::Reject("the turn already completed".to_owned()))
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     let attempts = f.message(&steer.id).attempts;
     assert_eq!(attempts[0].delivery, ChatDelivery::Rejected);
@@ -1999,7 +2012,7 @@ async fn an_image_saved_before_turn_start_waits_when_only_text_can_steer() {
         .await
         .unwrap();
     first.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.submits().len(), 1);
     assert!(f.message(&message.id).attempts.is_empty());
@@ -2022,11 +2035,11 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     f.queue("later").await;
 
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.written().len(), 1, "nothing to interrupt yet");
 
     reply.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(matches!(
         f.fake.written().last(),
         Some(Written::Interrupt(request)) if request.expected_turn == turn_1()
@@ -2040,7 +2053,7 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
     assert_eq!(f.submits().len(), 1);
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits()[1].text, "later");
 }
 
@@ -2057,7 +2070,7 @@ async fn a_nonreturning_submit_preserves_late_evidence_and_does_not_block_stop_o
         .unwrap();
 
     tokio::time::advance(Duration::from_secs(46)).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.message(&first.id).attempts[0].delivery,
         ChatDelivery::Uncertain
@@ -2101,7 +2114,7 @@ async fn a_slash_command_sent_during_a_turn_waits_in_the_queue_for_a_new_turn() 
     f.send("first").await;
 
     f.send("  /compact").await;
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.submits().len(), 1, "nothing steered the turn");
     assert_eq!(f.queued(), ["  /compact"]);
@@ -2123,7 +2136,7 @@ async fn a_slash_command_sent_before_the_turn_started_is_not_steered_into_it() {
     f.send("/compact").await;
 
     first.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.submits().len(), 1, "nothing steered the turn");
     assert_eq!(f.queued(), ["/compact"]);
@@ -2145,7 +2158,7 @@ async fn steering_a_slash_command_is_refused_with_a_note_and_it_stays_queued() {
         .send_queued_now(&f.chat.id, &command.id)
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.submits().len(), 1, "nothing was written mid-turn");
     assert_eq!(f.queued(), ["later", "/compact"]);
@@ -2221,7 +2234,7 @@ async fn a_steer_the_harness_refuses_late_returns_to_the_queue_for_the_next_turn
     f.send("first").await;
     f.fake.script_submit(SubmitReply::Timeout);
     let steer = f.send("also this").await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.message(&steer.id).attempts[0].delivery,
         ChatDelivery::Possible
@@ -2234,7 +2247,7 @@ async fn a_steer_the_harness_refuses_late_returns_to_the_queue_for_the_next_turn
         },
     })
     .await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.message(&steer.id).attempts[0].delivery,
         ChatDelivery::Rejected
@@ -2256,10 +2269,10 @@ async fn stop_with_an_unconfirmed_steer_tells_the_person_and_never_resends_it() 
     f.send("first").await;
     f.fake.script_submit(SubmitReply::Timeout);
     let steer = f.send("also this").await;
-    settle().await;
+    settle(&f.host).await;
 
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -2286,10 +2299,10 @@ async fn a_turn_that_ends_with_an_unconfirmed_steer_settles_it_and_a_later_stop_
     f.send("first").await;
     f.fake.script_submit(SubmitReply::Timeout);
     let steer = f.send("also this").await;
-    settle().await;
+    settle(&f.host).await;
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(
         f.message(&steer.id).attempts.last().unwrap().delivery,
@@ -2306,13 +2319,13 @@ async fn a_turn_that_ends_with_an_unconfirmed_steer_settles_it_and_a_later_stop_
     f.send("next").await;
     f.wait_for_submissions(3).await;
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.emit(turn_ended(
         NativeTurnId::new("turn-2"),
         TurnOutcome::Interrupted,
     ))
     .await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(notices(&f).len(), 1, "{:?}", notices(&f));
     assert_eq!(f.submits().len(), 3, "the steer was not sent again");
 }
@@ -2324,12 +2337,12 @@ async fn a_steers_write_outcome_after_its_turn_ended_settles_it_as_uncertain() {
     f.send("first").await;
     let reply = f.fake.hold_next_submit();
     let steer = f.send("also this").await;
-    settle().await;
+    settle(&f.host).await;
 
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    settle().await;
+    settle(&f.host).await;
     reply.send(SubmitReply::Timeout).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(
         f.message(&steer.id).attempts.last().unwrap().delivery,
@@ -2348,12 +2361,12 @@ async fn stop_before_a_steers_write_outcome_still_tells_the_person_and_never_res
     f.send("first").await;
     let reply = f.fake.hold_next_submit();
     let steer = f.send("also this").await;
-    settle().await;
+    settle(&f.host).await;
 
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
-    settle().await;
+    settle(&f.host).await;
     reply.send(SubmitReply::Timeout).unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -2379,10 +2392,10 @@ async fn losing_the_runtime_with_an_unconfirmed_steer_tells_the_person() {
     f.send("first").await;
     let _reply = f.fake.hold_next_submit();
     let steer = f.send("also this").await;
-    settle().await;
+    settle(&f.host).await;
 
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(
         f.message(&steer.id).attempts.last().unwrap().delivery,
@@ -2402,7 +2415,7 @@ async fn a_turn_the_person_stopped_is_interrupted_even_when_the_harness_says_com
     let f = Fixture::new(FakeAdapter::codex());
     f.send("first").await;
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(matches!(
         f.fake.written().last(),
         Some(Written::Interrupt(_))
@@ -2419,7 +2432,7 @@ async fn a_stop_the_harness_never_confirms_is_reported_as_unconfirmed() {
     f.send("first").await;
 
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.live().await.stop, Some(StopState::Acknowledged));
 
     tokio::time::sleep(INTERRUPT_TIMEOUT).await;
@@ -2440,7 +2453,7 @@ async fn an_answer_the_harness_confirms_before_the_write_returns_keeps_the_choic
         .host
         .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow));
     let confirm = async {
-        settle().await;
+        settle(&f.host).await;
         f.emit(EventKind::InteractionResolved {
             request: NativeRequestId::new("approval-1"),
             resolution: InteractionResolution::Answered,
@@ -2449,7 +2462,7 @@ async fn an_answer_the_harness_confirms_before_the_write_returns_keeps_the_choic
         release.send(()).unwrap();
     };
     let (answered, ()) = tokio::join!(answering, confirm);
-    settle().await;
+    settle(&f.host).await;
 
     assert!(answered.is_ok(), "{answered:?}");
     let stored = f.items().into_iter().find_map(|item| match item {
@@ -2666,7 +2679,7 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
     .await;
     let interaction = f.request_approval().await;
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
 
     f.host.resume(&f.chat.id, ResumeMode::Native).await.unwrap();
     let reopened = f.fake.opens()[1].clone();
@@ -2681,7 +2694,7 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
         .respond(&f.chat.id, &interaction, approve(ApprovalDecision::Allow));
     assert!(matches!(answer.await, Err(HostError::InteractionExpired)));
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.fake.written().len(), 1, "only the first submission");
     assert!(f.items().iter().any(|item| matches!(
@@ -2710,7 +2723,7 @@ async fn provider_requests_are_handled_and_answered_while_a_submission_is_pendin
         ChatDelivery::Possible
     );
     reply.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.message(&steer.id).attempts[0].delivery,
         ChatDelivery::Acknowledged
@@ -2874,7 +2887,8 @@ async fn a_view_that_falls_behind_is_told_to_resync_while_work_continues() {
         };
         assert!(f.fake.emit(update).await);
         let suffix = format!(":{item}");
-        tokio::time::timeout(Duration::from_secs(5), async {
+        // Real time: a save this large can take seconds when many tests run at once.
+        tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 if let ChatUpdate::Changes(changes) = following.next().await.unwrap()
                     && changes.iter().any(|change| {
@@ -2951,7 +2965,7 @@ async fn automation_dispatches_its_prompt_without_draining_older_ordinary_input(
             .await
         }
     });
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.submits()[0].text, "Run-owned Prompt");
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
@@ -3039,7 +3053,7 @@ async fn a_cold_automation_prompt_waits_for_its_harness_lookup_to_recover() {
                 .await
         }
     });
-    settle().await;
+    settle(&f.host).await;
     assert!(prompt_reads.load(Ordering::SeqCst) >= 2);
     assert!(f.fake.opens().is_empty());
     let queued = f.core().chat_queue(&chat).unwrap();
@@ -3113,7 +3127,7 @@ async fn an_unconfirmed_automation_open_is_reported_until_late_close_finishes() 
     );
 
     open.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     assert!(f.host.stop_all(StopReason::Quit).await.is_empty());
 }
@@ -3134,7 +3148,7 @@ async fn automation_takeover_reports_unconfirmed_cleanup(send: bool) {
             .await
         }
     });
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits().len(), 1);
     let reason = "the old process did not exit".to_owned();
     f.fake.set_close_outcome(CloseOutcome::Unconfirmed {
@@ -3179,7 +3193,7 @@ async fn automation_takeover_reports_unconfirmed_cleanup(send: bool) {
     f.host.resume(&chat_id, ResumeMode::Native).await.unwrap();
     assert_eq!(f.fake.opens().len(), 2);
     // Shutdown's deadline is on the paused clock, but the journal saves on a real thread.
-    settle().await;
+    settle(&f.host).await;
     f.wait_for_chat_saved(&chat_id).await;
     assert_eq!(f.host.stop_all(StopReason::Quit).await, []);
 }
@@ -3212,9 +3226,10 @@ async fn live_queue_retries_one_failed_read(pause: bool) {
     let reads_after_end = Arc::new(AtomicUsize::new(0));
     let reads = reads_after_end.clone();
     let armed = waiting.clone();
+    let warm = warm_opener(&path);
     f.host = ChatHost::new(
         Arc::new(move || {
-            let core = WorkspaceSession::for_file(&path)?.workspace()?;
+            let core = warm()?;
             if armed.load(Ordering::SeqCst)
                 && core.chat(&chat_id)?.active_turn.is_none()
                 && reads.fetch_add(1, Ordering::SeqCst) == 1
@@ -3231,14 +3246,20 @@ async fn live_queue_retries_one_failed_read(pause: bool) {
     f.send("first").await;
     let queued = f.queue("drain this").await;
     waiting.store(true, Ordering::SeqCst);
-    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+    // Not `emit`: waiting for saves can outlast the 250 ms before the read is retried.
+    assert!(
+        f.fake
+            .emit(turn_ended(turn_1(), TurnOutcome::Completed))
+            .await
+    );
+    eventually(|| reads_after_end.load(Ordering::SeqCst) >= 2).await;
     assert_eq!(reads_after_end.load(Ordering::SeqCst), 2);
     assert!(f.message(&queued.id).attempts.is_empty());
     if pause {
         f.core().set_chat_queue_paused(&f.chat.id, true).unwrap();
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
-    settle().await;
+    settle(&f.host).await;
     assert!(reads_after_end.load(Ordering::SeqCst) > 2);
     if pause {
         assert_eq!(f.submits().len(), 1);
@@ -3286,19 +3307,19 @@ async fn saved_takeover_reply_retries_failed_read(fail_read: usize) {
         )
     };
     let receipt = send().await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(fails.load(Ordering::SeqCst), 1);
     assert!(f.submits().is_empty());
     assert_eq!(f.core().chat_queue(&chat_id).unwrap()[0].id, receipt.id);
 
     tokio::time::sleep(Duration::from_secs(2)).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.submits()[0].text, "Saved reply");
     assert!(f.core().chat_queue(&chat_id).unwrap().is_empty());
 
     let repeated = send().await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(repeated.id, receipt.id);
     assert_eq!(f.submits().len(), 1);
     assert_eq!(
@@ -3341,17 +3362,17 @@ async fn a_pending_open_blocks_both_resume_paths_until_late_cleanup_finishes() {
         "after storage failure {storage_failure:?}, explicit resume returned {explicit:?}"
     );
     queue.await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(f.fake.opens().is_empty());
     assert!(f.submits().is_empty());
 
     let first_close = f.fake.hold_next_close();
     first_open.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 1);
     assert!(matches!(f.fake.written().as_slice(), [Written::Close(_)]));
     first_close.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 2);
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.submits()[0].text, "Resume this input");
@@ -3607,7 +3628,7 @@ async fn first_send_retries_when_codex_identified_a_thread_before_receiving_inpu
     );
     assert!(core.chat_first_input_text(&f.chat.id).unwrap().is_none());
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
 
     prepare().await.unwrap();
     f.emit(EventKind::SessionIdentified {
@@ -3637,7 +3658,7 @@ async fn a_failed_native_resume_keeps_the_chat_readable_and_a_fresh_session_is_e
     })
     .await;
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     f.fake.fail_next_open(Problem {
         kind: ProblemKind::NativeHistoryUnavailable,
         message: "the session file is missing".to_owned(),
@@ -3773,7 +3794,7 @@ async fn chats_run_at_the_same_time_each_in_its_own_runtime() {
     );
     let opener: WorkspaceOpener = {
         let path = path.clone();
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace())
+        warm_opener(&path)
     };
     let adapters: Vec<Arc<dyn HarnessAdapter>> =
         vec![Arc::new(codex.clone()), Arc::new(claude.clone())];
@@ -3802,7 +3823,7 @@ async fn a_new_session_gets_the_ticketd_context_once_and_it_is_kept_apart_from_t
     let mut f = Fixture::new(FakeAdapter::codex());
     let path = f.path.clone();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(|chat_id| {
             Ok(Some(format!("context for {chat_id}")))
@@ -3966,7 +3987,7 @@ async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
 
     let opener: WorkspaceOpener = {
         let path = f.path.clone();
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace())
+        warm_opener(&path)
     };
     let context_workspace = opener.clone();
     f.host = ChatHost::with_context(
@@ -4049,14 +4070,14 @@ async fn an_unconfirmed_steer_and_its_notice_are_one_journal_batch() {
     assert_eq!(f.submits().len(), 2);
     // Let what was recorded so far reach the Workspace; from here on, with storage
     // down, the journal keeps every batch so they can be read back.
-    settle().await;
+    settle(&f.host).await;
     std::thread::sleep(Duration::from_millis(300));
-    settle().await;
+    settle(&f.host).await;
     f.storage_up.store(false, Ordering::SeqCst);
     reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
     let mut uncertain = Vec::new();
     for _ in 0..50 {
-        settle().await;
+        settle(&f.host).await;
         // The journal is written on another thread, in real time.
         std::thread::sleep(Duration::from_millis(20));
         uncertain = journal_batches(&f)
@@ -4122,7 +4143,7 @@ async fn a_stop_before_the_turn_is_known_becomes_unconfirmed_and_the_wait_for_it
     f.queue("later").await;
 
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.live().await.stop, Some(StopState::Requested));
 
     tokio::time::sleep(INTERRUPT_TIMEOUT).await;
@@ -4198,7 +4219,7 @@ async fn a_trashed_chat_cannot_be_resumed() {
             Err(HostError::Core(Error::ChatTrashed(_)))
         ));
     }
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 1, "no runtime was started");
 }
 
@@ -4223,7 +4244,7 @@ async fn a_chat_trashed_during_retained_runtime_cleanup_cannot_be_resumed() {
         .await
         .unwrap();
     setting.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(!f.live().await.running);
 
     f.fake
@@ -4231,7 +4252,7 @@ async fn a_chat_trashed_during_retained_runtime_cleanup_cannot_be_resumed() {
     let cleanup = f.fake.hold_next_close();
     let original = f.fake.opens()[0].generation;
     let (resumed, ()) = tokio::join!(f.host.resume(&f.chat.id, ResumeMode::Native), async {
-        settle().await;
+        settle(&f.host).await;
         let closes = f
             .fake
             .written()
@@ -4277,7 +4298,7 @@ async fn once_saved(ask: impl AsyncFn() -> Result<(), HostError>) {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
-        settle().await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
         answer = ask().await;
     }
     answer.unwrap();
@@ -4294,7 +4315,7 @@ async fn a_resend_is_a_new_submission_of_that_input_alone_and_only_when_asked() 
     f.queue("later").await;
 
     once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -4308,7 +4329,7 @@ async fn a_resend_is_a_new_submission_of_that_input_alone_and_only_when_asked() 
     assert_eq!(f.queued(), ["later"], "the queue waits for the person");
     // It was decided once; there is nothing left to resend.
     once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits().len(), 2);
     assert_eq!(notices(&f).len(), 1);
 }
@@ -4318,7 +4339,7 @@ async fn a_context_that_cannot_be_read_is_said_and_the_session_starts_without_it
     let mut f = Fixture::new(FakeAdapter::codex());
     let path = f.path.clone();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(|_| {
             Err("the workspace could not be opened".to_owned())
@@ -4346,7 +4367,7 @@ async fn an_early_harness_rejection_keeps_the_attachment_message_editable() {
     })
     .await;
     reply.send(SubmitReply::Timeout).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     let live = f.live().await;
     assert_eq!(
@@ -4374,7 +4395,7 @@ async fn a_discarded_message_is_never_sent_even_when_its_rejection_arrives_late(
     f.fake.script_submit(SubmitReply::Timeout);
     let input = f.send("first").await;
     tokio::time::sleep(DELIVERY_CONFIRMATION_TIMEOUT + Duration::from_secs(1)).await;
-    settle().await;
+    settle(&f.host).await;
     assert!(f.message(&input.id).awaits_decision());
     f.core()
         .discard_uncertain_chat_submission(&f.chat.id, &input.id)
@@ -4417,7 +4438,7 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
         .script_submit(SubmitReply::Reject("not now".to_owned()));
 
     once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
@@ -4433,7 +4454,7 @@ async fn a_refused_resend_returns_the_message_to_the_person_and_keeps_the_uncert
 
     // Asking again is a new submission of the same message.
     once_saved(async || f.host.resend(&f.chat.id, &input.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let submits = f.submits();
     assert_eq!(submits.len(), 3);
     for submit in submits {
@@ -4466,7 +4487,7 @@ async fn an_unavailable_optional_capability_is_a_stored_notice_and_never_the_cha
     f.send("second").await;
     assert_eq!(f.submits().len(), 2);
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     assert!(matches!(
         f.live().await.problem,
         Some(ChatProblem::RuntimeLost { .. })
@@ -4512,7 +4533,7 @@ async fn a_host_handle_taken_before_a_restore_can_start_nothing_during_it() {
     held.send(&f.chat.id, None, "after", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 2);
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
 
@@ -4538,7 +4559,7 @@ async fn a_harness_that_exits_while_idle_is_not_a_failed_turn() {
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
 
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
 
     let live = f.live().await;
     assert_eq!(live.problem, None);
@@ -4562,7 +4583,7 @@ async fn closing_an_idle_runtime_leaves_no_problem_behind() {
     assert_eq!(f.host.trash(&f.chat.id).await.unwrap(), None);
     f.core().set_chat_trashed(&f.chat.id, false).unwrap();
     f.host.notify_changed(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.live().await.problem, None);
 }
@@ -4615,10 +4636,11 @@ async fn streamed_text_does_not_read_the_workspace_for_every_fragment() {
     let fake = FakeAdapter::codex();
     let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = opens.clone();
+    let warm = warm_opener(&path);
     let host = ChatHost::new(
         Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
-            WorkspaceSession::for_file(&path)?.workspace()
+            warm()
         }),
         vec![Arc::new(fake.clone()) as Arc<dyn HarnessAdapter>],
     )
@@ -4626,10 +4648,10 @@ async fn streamed_text_does_not_read_the_workspace_for_every_fragment() {
     host.send(&chat.id, None, "first", SendMode::Auto)
         .await
         .unwrap();
-    settle().await;
+    settle(&host).await;
     let (_view, mut subscription) = host.attach(&chat.id).await.unwrap();
     assert!(fake.emit(text_delta("start ")).await);
-    settle().await;
+    settle(&host).await;
 
     let before = opens.load(Ordering::SeqCst);
     for _ in 0..200 {
@@ -4717,7 +4739,7 @@ fn fixture_with_link_context(
     let path = f.path.clone();
     let context_path = path.clone();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
             before_read()?;
@@ -4892,7 +4914,7 @@ async fn an_existing_link_saved_before_acknowledgement_waits_if_the_turn_cannot_
         .await
         .unwrap();
     first.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(f.message(&linked.id).attempts.is_empty());
     assert_eq!(f.submits().len(), 1);
 
@@ -5004,7 +5026,7 @@ async fn stop_cancels_a_resend_waiting_on_link_context() {
             {
                 break active;
             }
-            settle().await;
+            settle(&f.host).await;
         }
     })
     .await
@@ -5215,7 +5237,7 @@ async fn wait_for_context_read_failure(f: &Fixture) {
             .iter()
             .any(|notice| notice.contains("context source unavailable"))
         {
-            settle().await;
+            settle(&f.host).await;
         }
     })
     .await
@@ -5411,7 +5433,7 @@ async fn linked_attachment_reaches_the_session_with_context(active_mode: Option<
         )
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     if active_mode == Some(SendMode::Queue) {
         f.host
@@ -5467,7 +5489,7 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     let context_path = path.clone();
     let (read, mut context_reads) = tokio::sync::mpsc::unbounded_channel();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
             let chat = Workspace::open(&context_path)
@@ -5596,7 +5618,7 @@ async fn overlapping_linked_edits_dispatch_with_the_latest_context() {
     let context_path = path.clone();
     let (reading, mut reads) = tokio::sync::mpsc::unbounded_channel();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
             let chat = Workspace::open(&context_path)
@@ -5659,7 +5681,7 @@ async fn overlapping_linked_edits_dispatch_with_the_latest_context() {
 
     older.send(()).unwrap();
     newer.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 1);
     assert_eq!(
         f.wait_for_submissions(2).await[1].text,
@@ -5674,7 +5696,7 @@ async fn links_changed_after_the_session_started_reach_the_agent_with_the_next_m
     let context = Arc::new(std::sync::Mutex::new("links: none".to_owned()));
     let source = context.clone();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |_| Ok(Some(source.lock().unwrap().clone())))),
     )
@@ -5844,9 +5866,10 @@ async fn a_lost_turn_keeps_only_the_writes_committed_before_its_end() {
     let armed = Arc::new(AtomicBool::new(false));
     let (path, chat_id, reference) = (f.path.clone(), f.chat.id.clone(), ticket.reference.clone());
     let inject_write = armed.clone();
+    let warm = warm_opener(&path);
     f.host = ChatHost::new(
         Arc::new(move || {
-            let workspace = WorkspaceSession::for_file(&path)?.workspace()?;
+            let workspace = warm()?;
             if inject_write.load(Ordering::SeqCst)
                 && workspace.chat(&chat_id)?.active_turn.is_none()
             {
@@ -5876,7 +5899,7 @@ async fn a_lost_turn_keeps_only_the_writes_committed_before_its_end() {
 
     armed.store(true, Ordering::SeqCst);
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
 
     assert!(!armed.load(Ordering::SeqCst));
     let turn = &f.turns()[0];
@@ -5935,7 +5958,7 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
     )
     .unwrap();
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.turns()[0].state, ChatTurnState::Active);
     assert!(matches!(
         f.live().await.problem,
@@ -6012,7 +6035,7 @@ async fn storage_recovery_after_chat_off_and_on_keeps_the_lost_turns_receipt() {
     assert!(!f.core().chat(&peer.id).unwrap().queue_paused);
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits()[1].text, "Queued before loss");
 }
 
@@ -6406,7 +6429,7 @@ async fn work_is_its_session_opening_until_the_sessions_first_turn_starts() {
     assert_eq!(live.opening, Some(ChatSessionOrigin::New));
 
     reply.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.live().await.opening, None);
 
     // The next turn of the same session is not its session opening.
@@ -6427,7 +6450,7 @@ async fn send_now_steers_one_queued_input_and_leaves_the_rest_queued() {
     let now = f.send_file("this one now", SendMode::Queue).await;
 
     f.host.send_queued_now(&f.chat.id, &now.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(
         f.submits()[1].kind,
@@ -6484,7 +6507,7 @@ async fn send_now_waits_to_start_an_image_turn_when_steering_is_incompatible(
     // The first submission has been written, but the actor has no active turn yet.
     f.host.send_queued_now(&f.chat.id, &now.id).await.unwrap();
     first.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.submits().len(), 1);
     assert!(f.message(&now.id).attempts.is_empty());
@@ -6529,7 +6552,7 @@ async fn send_now_on_a_paused_queue_sends_only_that_input() {
     );
 
     f.host.send_queued_now(&f.chat.id, &now.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(
         !f.host
             .confirm_queue_edit(&f.chat.id, &now.id, "late-edit")
@@ -6571,7 +6594,7 @@ async fn an_auto_send_replay_keeps_prepared_and_confirmed_queue_edits_held() {
             .send(chat_id, Some("original"), "Held input", SendMode::Auto)
             .await
             .unwrap();
-        settle().await;
+        settle(&f.host).await;
 
         assert_eq!(replay.id, saved.id);
         assert_eq!(replay.editing, confirmed);
@@ -6654,7 +6677,7 @@ async fn an_unadopted_queue_edit_keeps_original_snapshots_through_host_restart()
             .is_err()
     );
     once_saved(async || reopened.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.submits().len(),
         1,
@@ -6704,7 +6727,7 @@ async fn an_unadopted_queue_edit_keeps_original_snapshots_through_host_restart()
         )
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(retired.id, saved.id);
     assert!(retired.message.is_none());
     assert!(f.queued().is_empty());
@@ -6730,7 +6753,7 @@ async fn an_unadopted_queue_edit_reports_its_hold_and_resume_sends_the_original(
     assert!(f.live().await.prepared_queue_edits.contains(&queued.id));
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert!(f.live().await.prepared_queue_edits.is_empty());
     let submissions = f.submits();
     assert_eq!(submissions.len(), 2);
@@ -6756,7 +6779,7 @@ async fn removing_an_abandoned_edit_releases_the_following_queue_entry() {
         .withdraw_chat_input(&f.chat.id, &abandoned.id)
         .unwrap();
     f.host.notify_changed(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         f.submits()
             .into_iter()
@@ -6998,7 +7021,7 @@ async fn a_setting_changed_during_a_turn_is_held_until_it_ends() {
         .change_setting(&f.chat.id, SettingKey::Model, "gpt-b")
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     // Full access is held like any other choice.
     assert_eq!(full, SettingChangeState::Held);
@@ -7105,7 +7128,7 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
     .await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
 
     let idle = f
         .live()
@@ -7193,7 +7216,7 @@ async fn an_accepted_permission_change_is_recorded_at_once() {
         .change_setting(&f.chat.id, SettingKey::Permission, "ask")
         .await
         .unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(changed, SettingChangeState::Sent);
     assert_eq!(
@@ -7325,7 +7348,7 @@ async fn a_queued_message_waits_for_a_permission_change_on_its_way() {
 
     let answer = f.fake.hold_next_setting();
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(
         written_kinds(&f),
         ["submit", "setting"],
@@ -7333,7 +7356,7 @@ async fn a_queued_message_waits_for_a_permission_change_on_its_way() {
     );
 
     answer.send(SettingOutcome::Applied).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(written_kinds(&f), ["submit", "setting", "submit"]);
 }
 
@@ -7352,7 +7375,7 @@ async fn an_unconfirmed_permission_change_pauses_the_queue() {
 
     drop(f.fake.hold_next_setting());
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(written_kinds(&f), ["submit", "setting"]);
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
@@ -7377,9 +7400,9 @@ async fn a_harness_lost_with_a_permission_change_on_its_way_pauses_and_keeps_it(
         .unwrap();
     assert_eq!(changed, SettingChangeState::Sent);
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     drop(answer);
-    settle().await;
+    settle(&f.host).await;
 
     let chat = f.core().chat(&f.chat.id).unwrap();
     assert!(
@@ -7564,7 +7587,7 @@ async fn a_refused_request_keeps_a_change_on_its_way_holding_dispatch() {
     );
 
     answer.send(SettingOutcome::Applied).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(written_kinds(&f), ["submit", "setting", "submit"]);
 }
 
@@ -7719,7 +7742,7 @@ async fn a_turn_records_how_the_harness_or_the_person_ended_it() {
 
     f.send("fourth").await;
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     assert!(matches!(
         TurnEnding::of(&f.turns()[3]),
         Some(TurnEnding::ContactLost(Some(reason))) if reason.starts_with("the harness process ended")
@@ -7873,15 +7896,15 @@ async fn a_permission_restart_resumes_the_same_session_before_releasing_the_queu
     let answer = f.fake.hold_next_setting();
     let replacement = f.fake.hold_next_open();
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    settle().await;
+    settle(&f.host).await;
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(written_kinds(&f), ["submit", "setting"]);
     assert_eq!(f.queued(), ["second"]);
 
     replacement.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
     assert_eq!(opens[1].session, SessionStart::Resume(native_session));
@@ -7921,7 +7944,7 @@ async fn a_permission_restart_without_a_native_session_retires_the_old_runtime()
     let interaction = f.live().await.interactions[0].interaction_id.clone();
 
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.wait_for_saved().await;
 
     f.send("second").await;
@@ -7954,7 +7977,7 @@ async fn a_permission_restart_without_a_native_session_retires_the_old_runtime()
     assert_eq!(opens[1].session, SessionStart::New);
     assert_eq!(opens[1].settings.permission.as_deref(), Some("ask"));
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let submits = f.submits();
     assert_eq!(submits[1].text, "second");
     assert_eq!(submits[1].generation, opens[1].generation);
@@ -7981,7 +8004,7 @@ async fn a_permission_restart_after_storage_loss_uses_the_selected_mode_on_retry
     f.queue("next").await;
     f.storage_up.store(false, Ordering::SeqCst);
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     let original = f.fake.opens()[0].generation;
     assert!(f.fake.written().contains(&Written::Close(original)));
@@ -7989,7 +8012,7 @@ async fn a_permission_restart_after_storage_loss_uses_the_selected_mode_on_retry
 
     f.storage_up.store(true, Ordering::SeqCst);
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let opens = f.fake.opens();
     assert_eq!(opens[1].session, SessionStart::Resume(native_session));
     assert_eq!(opens[1].settings.permission.as_deref(), Some("ask"));
@@ -8054,12 +8077,12 @@ async fn a_permission_restart_retry_keeps_waiting_for_the_same_native_session() 
     };
     f.fake.fail_next_open(missing_history.clone());
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(f.core().chat(&f.chat.id).unwrap().queue_paused);
 
     f.fake.fail_next_open(missing_history.clone());
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 1);
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.queued(), ["next"]);
@@ -8070,7 +8093,7 @@ async fn a_permission_restart_retry_keeps_waiting_for_the_same_native_session() 
     assert!(matches!(requested, Err(HostError::Harness(problem)) if problem == missing_history));
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let opens = f.fake.opens();
     assert_eq!(opens[1].session, SessionStart::Resume(native_session));
     assert_eq!(opens[1].settings.permission.as_deref(), Some("ask"));
@@ -8125,7 +8148,7 @@ async fn an_unconfirmed_permission_restart_rechecks_the_old_runtime_before_recov
         reason: "the exit could not be observed".to_owned(),
     });
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(!f.live().await.running);
     assert!(f.live().await.interactions.is_empty());
     let response = f
@@ -8243,7 +8266,7 @@ async fn an_unconfirmed_permission_restart_rechecks_the_old_runtime_before_recov
     )));
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
     assert_eq!(opens[1].session, SessionStart::New);
@@ -8286,7 +8309,7 @@ async fn a_restore_keeps_only_the_unconfirmed_permission_cleanup() {
     let close = f.fake.hold_next_close();
     let original = f.fake.opens()[0].generation;
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(f.fake.written().contains(&Written::Close(original)));
     let (unconfirmed, ()) = tokio::join!(f.host.begin_restore(), async {
         assert!(matches!(f.host.serving(), Err(HostError::Restoring)));
@@ -8331,7 +8354,7 @@ async fn a_restore_keeps_only_the_unconfirmed_permission_cleanup() {
     f.fake
         .set_close_outcome(CloseOutcome::Confirmed { exit_code: Some(0) });
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
     assert_eq!(opens[1].session, SessionStart::New);
@@ -8367,7 +8390,7 @@ async fn a_permission_restart_does_not_open_when_chat_turns_off_during_close() {
     f.host.send_queued_now(&f.chat.id, &next.id).await.unwrap();
     let close = f.fake.hold_next_close();
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert!(
         f.fake
             .written()
@@ -8391,12 +8414,12 @@ async fn a_permission_restart_does_not_open_when_chat_turns_off_during_close() {
 
     f.host.turn_on();
     f.host.attach(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.queued(), ["queued before turning off", "send this first"]);
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let opens = f.fake.opens();
     assert_eq!(opens.len(), 2);
     assert_eq!(opens[1].session, SessionStart::Resume(session));
@@ -8422,7 +8445,7 @@ async fn chat_off_declines_an_open_that_finishes_while_storage_recovery_is_pendi
     assert!(f.fake.written().is_empty());
 
     release_open.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     let late = f.fake.opens()[0].generation;
     assert_eq!(f.fake.written(), [Written::Close(late)]);
     assert!(!f.host.live()[&f.chat.id].running);
@@ -8430,7 +8453,7 @@ async fn chat_off_declines_an_open_that_finishes_while_storage_recovery_is_pendi
     f.storage_up.store(true, Ordering::SeqCst);
     f.host.turn_on();
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     assert_eq!(f.fake.opens().len(), 2);
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.submits()[0].text, "first");
@@ -8445,10 +8468,11 @@ async fn chat_off_keeps_a_delayed_context_completion_for_recovery() {
     let (started, refreshing) = tokio::sync::oneshot::channel();
     let (release, permit) = std::sync::mpsc::channel();
     let pending = std::sync::Mutex::new(Some((started, permit)));
+    let warm = warm_opener(&path);
     f.host = ChatHost::with_context(
         Arc::new(move || {
             if storage.load(Ordering::SeqCst) {
-                WorkspaceSession::for_file(&path)?.workspace()
+                warm()
             } else {
                 Err(Error::NoDataDirectory)
             }
@@ -8475,7 +8499,7 @@ async fn chat_off_keeps_a_delayed_context_completion_for_recovery() {
     assert!(f.host.turn_off().await.is_empty());
 
     release.send(()).unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.storage_up.store(true, Ordering::SeqCst);
     f.host.turn_on();
     f.host.attach(&f.chat.id).await.unwrap();
@@ -8495,11 +8519,11 @@ async fn chat_off_keeps_the_pending_dispatch_result_for_recovery() {
     assert!(f.host.turn_off().await.is_empty());
 
     pending.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.storage_up.store(true, Ordering::SeqCst);
     f.host.turn_on();
     f.host.attach(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.send("after enabling").await;
 
     let original = f.message(&first.id);
@@ -8560,7 +8584,7 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
         reason: reason.clone(),
     });
     answer.send(SettingOutcome::ReopenSession).unwrap();
-    settle().await;
+    settle(&f.host).await;
 
     for _ in 0..2 {
         assert_eq!(
@@ -8624,7 +8648,7 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
     assert_eq!(f.submits().len(), 1);
 
     once_saved(async || f.host.resume_queue(&f.chat.id).await).await;
-    settle().await;
+    settle(&f.host).await;
     let submits = f.submits();
     assert_eq!(submits.len(), 2);
     assert_eq!(submits[1].text, "before disabling");
@@ -8866,7 +8890,7 @@ async fn a_worktree_is_protected_during_startup_idle_and_unconfirmed_exit() {
     let mut reaped = f.fake.runtime_dropped();
     let host = f.host.clone();
     let stopped = tokio::spawn(async move { host.stop_all(StopReason::Quit).await });
-    settle().await;
+    settle(&f.host).await;
     assert!(core.claim_managed_worktree_removal(checkout.id).is_err());
     closing.send(()).unwrap();
     assert_eq!(stopped.await.unwrap().len(), 1);
@@ -8896,7 +8920,7 @@ async fn an_alias_retargeted_after_admission_does_not_change_the_runtime_folder(
     let path = f.path.clone();
     let retarget = checkout.path.clone();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone())],
         Some(Arc::new(move |_| {
             std::fs::remove_file(&alias).unwrap();
@@ -9059,7 +9083,7 @@ fn fixture_with_detailed_link_context(
     let context_path = path.clone();
     let (read_tx, read_rx) = tokio::sync::mpsc::unbounded_channel();
     f.host = ChatHost::with_context(
-        Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+        warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
             let result = {
@@ -9554,6 +9578,7 @@ async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native
     let drain_blocked = Arc::new(AtomicBool::new(false));
     let gate = drain_blocked.clone();
     let (read_tx, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    let warm = warm_opener(&path);
     f.host = ChatHost::with_context(
         Arc::new(move || {
             if gate.load(Ordering::SeqCst) {
@@ -9563,7 +9588,7 @@ async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native
                 )
                 .into());
             }
-            WorkspaceSession::for_file(&path)?.workspace()
+            warm()
         }),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
         Some(Arc::new(move |chat_id| {
@@ -9604,7 +9629,7 @@ async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native
     reads.recv().await.unwrap();
     drain_blocked.store(true, Ordering::SeqCst);
     release_submit.send(SubmitReply::Acknowledge).unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.emit(EventKind::SessionIdentified {
         native_session: NativeSessionId::new("session-1"),
     })
@@ -10178,7 +10203,7 @@ mod background {
             .set_chat_execution_folder(&f.chat.id, replacement.to_str().unwrap(), false)
             .unwrap();
         f.host.notify_changed(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
 
         let after = f.live().await;
         assert_eq!((after.sub_agents, after.background_tasks), (1, 1));
@@ -10256,7 +10281,7 @@ mod background {
         ])
         .await;
         f.host.stop(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["a", "b"]);
         assert!(!closed(&f));
         f.emit(end("a", BackgroundTaskOutcome::Stopped(Who::Harness)))
@@ -10278,7 +10303,7 @@ mod background {
         )))
         .await;
         f.host.stop(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert!(
             f.fake
                 .written()
@@ -10341,13 +10366,13 @@ mod background {
             reason: "no".to_owned(),
         });
         f.host.stop(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["a"]);
         f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
-        settle().await;
+        settle(&f.host).await;
         // The refused task is not left marked as asked: Stop on the quiet Chat asks again.
         f.host.stop(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["a", "a"]);
     }
 
@@ -10356,7 +10381,7 @@ mod background {
         let f = Fixture::new(FakeAdapter::codex());
         f.send("first").await;
         f.host.stop(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert!(stops(&f).is_empty());
         // The turn's end promotes what it left running, said before the end itself.
         f.emit(EventKind::BackgroundTaskStarted(start(
@@ -10366,7 +10391,7 @@ mod background {
         )))
         .await;
         f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["b"]);
     }
 
@@ -10377,7 +10402,7 @@ mod background {
         f.send("first").await;
         let quitting = f.host.quit();
         let promoting = async {
-            settle().await;
+            settle(&f.host).await;
             f.emit(EventKind::BackgroundTaskStarted(start(
                 "b",
                 BackgroundTaskKind::Command,
@@ -10387,7 +10412,7 @@ mod background {
             f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
         };
         tokio::join!(quitting, promoting);
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["b"]);
         let written = f.fake.written();
         let stopped = written
@@ -10421,7 +10446,7 @@ mod background {
         .await;
         f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
         f.host.stop(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert!(stops(&f).is_empty());
         assert!(closed(&f));
         let stored = task(&f, "a");
@@ -10433,7 +10458,7 @@ mod background {
     async fn trash_and_quit_stop_leftover_tasks_by_ticketd_before_closing() {
         let f = running(&[("a", BackgroundTaskKind::Command)]).await;
         f.host.trash(&f.chat.id).await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["a"]);
         let stored = task(&f, "a");
         assert_eq!(stored.state, BackgroundTaskState::Stopped);
@@ -10442,7 +10467,7 @@ mod background {
 
         let g = running(&[("a", BackgroundTaskKind::Command)]).await;
         g.host.quit().await;
-        settle().await;
+        settle(&f.host).await;
         let stored = task(&g, "a");
         assert_eq!(stored.state, BackgroundTaskState::Stopped);
         assert_eq!(stored.stop_reason.as_deref(), Some("quit"));
@@ -10455,7 +10480,7 @@ mod background {
         // Nothing runs yet: the same path for a running Chat is Trash/Quit above.
         let g = running(&[("a", BackgroundTaskKind::Command)]).await;
         g.host.stop_all(StopReason::RunEnded).await;
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(task(&g, "a").stop_reason.as_deref(), Some("run_ended"));
     }
 
@@ -10570,7 +10595,7 @@ mod background {
      {
         let f = running(&[("a", BackgroundTaskKind::Command)]).await;
         f.fake.lose_process().await;
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(task(&f, "a").state, BackgroundTaskState::Lost);
 
         let message = f.send("are you there?").await;
@@ -10618,7 +10643,7 @@ mod background {
             .await;
         }
         f.host.stop_sub_agent(&f.chat.id, "child").await.unwrap();
-        settle().await;
+        settle(&f.host).await;
         assert_eq!(stops(&f), ["mine"]);
     }
 }
@@ -10633,7 +10658,7 @@ async fn an_automatic_follow_up_steers_while_a_queued_one_waits() {
         } else {
             f.queue("Follow-up").await;
         }
-        settle().await;
+        settle(&f.host).await;
         let sent = f.submits();
         let parked = f.queued();
         if auto {
@@ -10659,14 +10684,14 @@ async fn a_steer_lost_in_either_order_is_uncertain_with_one_notice() {
         assert!(matches!(f.submits()[1].kind, SubmissionKind::Steer { .. }));
         if first == "loss event first" {
             f.fake.lose_process().await;
-            settle().await;
+            settle(&f.host).await;
             let _ = reply.send(SubmitReply::Timeout);
         } else {
             reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
-            settle().await;
+            settle(&f.host).await;
             f.fake.lose_process().await;
         }
-        settle().await;
+        settle(&f.host).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
         let saved = f.message(&follow.id);
         let shown = notices(&f);
@@ -10706,7 +10731,7 @@ async fn a_turn_receipt_confirms_only_the_steer_it_names() {
         submissions: vec![sent[1].submission.clone()],
     })
     .await;
-    settle().await;
+    settle(&f.host).await;
     let first = f.message(&confirmed.id);
     let second = f.message(&unknown.id);
     let shown = notices(&f);
@@ -10726,7 +10751,7 @@ async fn a_steer_lost_with_the_process_has_its_notice_in_every_event_order() {
         f.send("initial").await;
         f.fake.script_submit(SubmitReply::LoseProcess);
         let follow = f.send("pending follow-up").await;
-        settle().await;
+        settle(&f.host).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
         let saved = f.message(&follow.id);
         let shown = notices(&f);
@@ -10756,9 +10781,9 @@ async fn an_uncertain_steer_survives_a_restart_without_a_resend() {
     let reply = f.fake.hold_next_submit();
     let follow = f.send("pending follow-up").await;
     reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.fake.lose_process().await;
-    settle().await;
+    settle(&f.host).await;
     let written = f.fake.written();
 
     let restarted = start_durable_host(&f.path, &f.storage_up, &f.fake);
@@ -10786,14 +10811,14 @@ async fn a_late_loss_result_settles_the_steer_once_even_after_a_stop() {
     let reply = f.fake.hold_next_submit();
     let follow = f.send("pending follow-up").await;
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Interrupted)).await;
-    settle().await;
+    settle(&f.host).await;
     reply.send(SubmitReply::ReportLossBeforeEvent).unwrap();
-    settle().await;
+    settle(&f.host).await;
     // A later Stop is about whatever runs now, not about the old attempt.
     f.host.stop(&f.chat.id).await.unwrap();
-    settle().await;
+    settle(&f.host).await;
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     let saved = f.message(&follow.id);
@@ -10847,7 +10872,7 @@ async fn a_home_turn_sends_the_current_profile_with_the_persons_words_once() {
     )
     .unwrap();
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
-    settle().await;
+    settle(&f.host).await;
     f.send("And a refund?").await;
 
     let text = f.wait_for_submissions(2).await[1].text.clone();

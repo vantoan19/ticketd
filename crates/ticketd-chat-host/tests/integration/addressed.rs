@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::settle::settle;
 use ticketd_chat_host::{
     BackgroundTaskKind, BackgroundTaskStart, ChatHost, EventKind, NativeBackgroundTaskId,
     NativeSessionId, NativeSubAgentId, NativeTurnId, SendMode, SessionStart, SubAgentStart,
@@ -57,10 +58,6 @@ fn reviewer(version: &str) -> Addressing {
     })
 }
 
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(1)).await;
-}
-
 /// The host saves on threads of its own, which paused time does not wait for.
 async fn wait_until(what: &str, done: impl Fn() -> bool) {
     for _ in 0..1_000 {
@@ -68,7 +65,7 @@ async fn wait_until(what: &str, done: impl Fn() -> bool) {
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
-        settle().await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
     panic!("timed out: {what}");
 }
@@ -156,13 +153,13 @@ impl Fixture {
             .send(&self.chat, None, text, SendMode::Auto)
             .await
             .unwrap();
-        settle().await;
+        settle(&self.host).await;
         message
     }
 
     async fn emit(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
-        settle().await;
+        settle(&self.host).await;
     }
 
     async fn identify(&self, native: &str) {
@@ -336,7 +333,7 @@ async fn a_retired_session_is_replaced_in_the_same_chat_before_anything_is_sent(
     input.retire_session = true;
     f.answer("after forgetting", Addressing::Addressed(input));
     f.send("after forgetting").await;
-    settle().await;
+    settle(&f.host).await;
 
     assert_eq!(f.submits().len(), 2);
     assert_eq!(f.sessions(), [SessionStart::New, SessionStart::New]);
@@ -405,7 +402,7 @@ async fn addressing_an_agent_waits_while_background_work_runs() {
 
         f.answer("to the reviewer", reviewer("1"));
         f.send("to the reviewer").await;
-        settle().await;
+        settle(&f.host).await;
 
         assert_held_beside_background_work(&f, 1);
         assert_eq!(f.core().chat_participant(&f.chat).unwrap(), None);
@@ -428,7 +425,7 @@ async fn switching_back_or_starting_a_fresh_session_waits_while_background_work_
         f.end("turn-1").await;
 
         f.send("next").await;
-        settle().await;
+        settle(&f.host).await;
 
         assert_held_beside_background_work(&f, 1);
         let core = f.core();
