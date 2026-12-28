@@ -371,6 +371,15 @@ In the CLI, pipe a JSON object with credential fields to
 `ticketd source add PROVIDER --config-file -` to read settings and
 credentials from stdin.
 
+When a connection's address changes, enter its saved credentials again in
+the same form or with `ticketd source CONNECTION edit --config-file -`.
+This also applies to unsaved checks, previews and dynamic choices. Contract 2
+doesn't identify the address field, so ticketd checks every text field that
+looks like a URL or hostname before or after the edit. Other changes keep
+the saved credentials. Clear any environment override or password command
+for the affected credential before changing the address, since it would
+take precedence over a newly saved value on the next refresh.
+
 For each request ticketd checks the current draft value, direct environment
 override, password command, session store, then OS keychain. The environment
 variable is `TICKETD_SOURCE_<CONNECTION>_<FIELD>`. Uppercase the connection ID

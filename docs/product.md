@@ -83,6 +83,7 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Authority vs. provenance ([ADR 0006](adr/0006-external-ticket-authority.md)):** Externally owned tickets synchronize authoritative tracker fields inbound while keeping local status progress, Activities, Plan membership, dependencies, and tags in ticketd. Publishing a locally owned ticket is a one-time outward transfer that preserves its ticketd identity. Explicitly taking ownership stops sync while preserving external provenance; discovery never recreates or re-claims taken-over tickets.
 - **Active-Project routing:** External tickets route to an active Project matching their Project remote; archived Projects never auto-receive new tickets.
 - **Built-in GitHub + out-of-process extensions:** Built-in GitHub integration authenticates via the user's `gh` CLI (with per-Project host login overrides and scoped rate-limit pauses). Linear and third-party sources run as out-of-process Contract 2 stdio extensions ([ADR 0024](adr/0024-ticket-source-extensions-run-out-of-process.md)).
+- **Source credentials** stay bound to the connection's address. An address change requires fresh credentials before the extension receives even an unsaved account check, preview or request for choices. Other edits keep the saved credentials.
 
 ### Workspace sync
 

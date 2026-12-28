@@ -1165,6 +1165,102 @@ fn publication_during_replacement(mode: &str, release_reply: bool, known_issue: 
 }
 
 #[test]
+fn an_unsaved_address_change_requires_the_key_again() {
+    use crate::Workspace;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &fixture_folder());
+    let engine = registry.engine().unwrap();
+    let mut workspace = Workspace::open(scratch.path().join("workspace.sqlite3")).unwrap();
+    let mut config = configuration("credential_account");
+    config.insert("address".into(), "https://original.example".into());
+    config.insert("fixture_key".into(), "private-first".into());
+    let saved = workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap()
+        .source;
+    assert_eq!(saved.account, "octo");
+    let id = saved.id.as_str();
+    let mut draft = saved.config.clone();
+    draft.insert("address".into(), "https://changed.example".into());
+    let refused = |error: crate::Error| {
+        let message = error.to_string();
+        assert!(
+            message.contains("fixture_key") && message.contains("address"),
+            "{message}"
+        );
+    };
+    refused(
+        workspace
+            .check_source_connection(&engine, "scripted", Some(id), &draft)
+            .unwrap_err(),
+    );
+    refused(
+        workspace
+            .source_options(&engine, "scripted", Some(id), "teams", "", &draft)
+            .unwrap_err(),
+    );
+    refused(
+        workspace
+            .preview_source(&engine, "scripted", Some(id), &draft)
+            .unwrap_err(),
+    );
+    draft.insert("fixture_key".into(), "  ".into());
+    refused(
+        workspace
+            .update_source_connection(&engine, id, &draft)
+            .unwrap_err(),
+    );
+    draft.remove("address");
+    refused(
+        workspace
+            .check_source_connection(&engine, "scripted", Some(id), &draft)
+            .unwrap_err(),
+    );
+    assert_eq!(workspace.source_connection(id).unwrap(), saved);
+
+    // Changing another setting still uses the original account. A second address
+    // in any text field counts even if the first address is unchanged.
+    draft = saved.config;
+    draft.insert("port".into(), "dev@example.org".into());
+    let updated = workspace
+        .update_source_connection(&engine, id, &draft)
+        .unwrap();
+    assert_eq!(updated.preview.account, "octo");
+    workspace
+        .source_options(&engine, "scripted", Some(id), "teams", "", &draft)
+        .unwrap();
+    for address in ["localhost", "[::1]", "tracker.example:8443"] {
+        draft.insert("port".into(), address.into());
+        refused(
+            workspace
+                .update_source_connection(&engine, id, &draft)
+                .unwrap_err(),
+        );
+    }
+
+    draft.insert("fixture_key".into(), "private-first".into());
+    workspace
+        .update_source_connection(&engine, id, &draft)
+        .unwrap();
+    drop(workspace);
+    let mut reopened = Workspace::open(scratch.path().join("workspace.sqlite3")).unwrap();
+    assert_eq!(
+        reopened.source_connection(id).unwrap().config["port"],
+        "tracker.example:8443"
+    );
+    assert_eq!(
+        reopened
+            .test_source_connection(&engine, id)
+            .unwrap()
+            .account,
+        "octo"
+    );
+    reopened.remove_source_connection(id).unwrap();
+}
+
+#[test]
 fn retired_discovery_cannot_save_connection_settings() {
     retired_settings_verification("discover");
 }
