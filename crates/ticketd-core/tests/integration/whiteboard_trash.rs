@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Error, NewNote, Note, NoteChange, Place, SCRATCHPAD_BOARD_ID, Trashed, Workspace, WriteRequest,
+    Error, Group, NewNote, Note, NoteChange, NoteLink, Place, SCRATCHPAD_BOARD_ID, Trashed,
+    Workspace, WriteRequest,
 };
 
 use crate::support::sync_desks::Devices;
@@ -387,4 +388,64 @@ fn tags_of_a_note_in_trash_are_not_listed_or_counted() {
     assert!(workspace.tag_notes(ids, "paper", false).is_err());
     workspace.set_notes_trashed(ids, false).unwrap();
     assert_eq!(shown(&workspace), (1, true, 1));
+}
+
+/// All a board holds, in an order every desktop agrees on.
+fn whole(workspace: &Workspace, board: &str) -> (Vec<Note>, Vec<Group>, Vec<NoteLink>) {
+    let mut notes = workspace.board_notes(board).unwrap();
+    let mut links = workspace.board_note_links(board).unwrap();
+    notes.sort_by(|a, z| a.id.cmp(&z.id));
+    links.sort_by(|a, z| a.record_id.cmp(&z.record_id));
+    (notes, workspace.board_groups(board).unwrap(), links)
+}
+
+#[test]
+fn a_full_board_comes_back_whole_from_trash_on_another_desktop_and_from_its_backup() {
+    let mut devices = Devices::new(&["Desk A", "Desk B"]);
+    let desk = &mut devices.workspaces[0];
+    let board = desk.create_board("Spring collection").unwrap().id;
+    let (file, cover) = pictured(desk, &board);
+    let pack = add(desk, &board, "Sample pack");
+    let size = add(desk, &board, "Size guide");
+    let group = desk.group_notes(&[pack.id.clone(), size.id]).unwrap();
+    desk.rename_group(&board, &group.id, "Before launch")
+        .unwrap();
+    desk.connect_notes(&cover.id, &pack.id, true).unwrap();
+    desk.tag_notes(std::slice::from_ref(&pack.id), "pricing", true)
+        .unwrap();
+    desk.change_notes(vec![NoteChange {
+        id: cover.id.clone(),
+        color: Some("teal".into()),
+        ..NoteChange::default()
+    }])
+    .unwrap();
+    let ticket = desk.create_ticket("Order the box").unwrap().reference;
+    let document = desk.create_document(Some("Costs"), "200 sheets").unwrap();
+    for record in [&ticket, &document.id] {
+        desk.set_note_link(&pack.id, record, true).unwrap();
+    }
+    let before = whole(desk, &board);
+    assert_eq!((before.0.len(), before.1.len(), before.2.len()), (3, 1, 2));
+    desk.set_board_trashed(&board, true).unwrap();
+    settle(&mut devices);
+
+    let other = &mut devices.workspaces[1];
+    assert_eq!(bin(other).len(), 1);
+    other.set_board_trashed(&board, false).unwrap();
+    settle(&mut devices);
+
+    let directory = tempfile::tempdir().unwrap();
+    let backup = directory.path().join("backup.ticketd");
+    devices.workspaces[1].backup(&backup).unwrap();
+    let path = directory.path().join("restored.sqlite");
+    Workspace::restore(&path, &backup).unwrap();
+    let restored = Workspace::open(&path).unwrap();
+    let picture = |workspace: &Workspace| {
+        std::fs::read(workspace.attachment_open_path(&file).unwrap()).unwrap()
+    };
+    for workspace in [&devices.workspaces[0], &devices.workspaces[1], &restored] {
+        assert_eq!(whole(workspace, &board), before);
+        assert_eq!(picture(workspace), b"\x89PNG\r\n\x1a\nnot really");
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+    }
 }
