@@ -45,7 +45,7 @@ async fn settle() {
 async fn second_submission(fake: &FakeAdapter) {
     tokio::time::timeout(Duration::from_secs(10), fake.wait_for_submissions(2))
         .await
-        .expect("the resumed request is sent");
+        .unwrap_or_else(|_| panic!("the resumed request is not sent"));
 }
 
 fn agent(workspace: &mut Workspace, name: &str, harness: AgentHarness, private: &str) -> String {

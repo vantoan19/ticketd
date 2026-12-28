@@ -2322,7 +2322,7 @@ mod tests {
             .unwrap();
         let fake = FakeAdapter::codex();
         let host = ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
@@ -2500,7 +2500,7 @@ mod tests {
         drop(Workspace::open(&path).unwrap());
         let lifecycle = Arc::new(std::sync::OnceLock::new());
         let host = ChatHost::with_observation_store(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             Vec::new(),
             None,
             Box::new(RebindingStore(lifecycle.clone())),

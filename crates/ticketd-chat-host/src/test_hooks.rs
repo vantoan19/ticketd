@@ -58,3 +58,12 @@ pub fn chat_host_before_journal_cleanup(
         Some(Box::new(before_cleanup)),
     )
 }
+
+/// An opener on one warm pool, as desktop keeps it. A cold pool for every checkout can
+/// outlast the wall-clock deadline for saving input when many tests run at once.
+#[cfg(test)]
+pub(crate) fn warm_opener(path: &std::path::Path) -> crate::WorkspaceOpener {
+    #[allow(clippy::unwrap_used)]
+    let session = ticketd_core::WorkspaceSession::for_file(path).unwrap();
+    Arc::new(move || session.workspace())
+}

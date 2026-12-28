@@ -6624,7 +6624,7 @@ mod tests {
             .unwrap()
             .chat_receipt_reader();
         let persistence = Persistence::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             lifecycle.clone(),
             reader,
             store,
@@ -9039,10 +9039,7 @@ mod tests {
 
         let fake = FakeAdapter::claude();
         let host = crate::test_hooks::chat_host_with_durable_pending_bytes(
-            Arc::new({
-                let path = path.clone();
-                move || WorkspaceSession::for_file(&path)?.workspace()
-            }),
+            crate::test_hooks::warm_opener(&path),
             vec![Arc::new(fake.clone())],
             2048,
         )
@@ -9175,7 +9172,7 @@ mod tests {
 
         let fake = FakeAdapter::claude();
         let host = crate::ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&workspace_path)?.workspace()),
+            crate::test_hooks::warm_opener(&workspace_path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
@@ -9272,7 +9269,7 @@ mod tests {
 
         let fake = FakeAdapter::claude();
         let host = crate::ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&workspace_path)?.workspace()),
+            crate::test_hooks::warm_opener(&workspace_path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
