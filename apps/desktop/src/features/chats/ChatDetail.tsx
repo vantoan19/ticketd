@@ -678,6 +678,7 @@ const queueRequestKey = (
     messageIds,
     recipient: draft.recipient?.id,
     ...(draft.skipped.length && { excluded: draft.skipped }),
+    ...(draft.notes.length && { notes: draft.notes }),
   });
 
 /**
@@ -1360,6 +1361,8 @@ function Conversation({
     attemptId: string;
     picks: { model?: string; effort?: string; permission?: string };
     error: FailureDescription | null;
+    /** Settles once the draft holds the notes the message shared. */
+    holdNotes: () => Promise<void>;
   } | null>(null);
   const startBranchEdit = (item: ItemOf<"user">) => {
     const branchDraft = new ComposerDraft(
@@ -1367,6 +1370,19 @@ function Conversation({
       item.text,
       [],
     );
+    let loading: Promise<void> | undefined;
+    const holdNotes = () =>
+      (loading ??= Promise.resolve(client.sharedNotes?.(id)).then(
+        (all) => {
+          const shared = all?.find((each) => each.message_id === item.id);
+          if (shared) branchDraft.hold(shared.notes);
+        },
+        (reason: unknown) => {
+          loading = undefined;
+          throw reason;
+        },
+      ));
+    holdNotes().catch(() => {});
     setEditingBranch({
       messageId: item.id,
       draft: branchDraft,
@@ -1374,6 +1390,7 @@ function Conversation({
       attemptId: crypto.randomUUID(),
       picks: {},
       error: null,
+      holdNotes,
     });
     requestAnimationFrame(() => {
       const box = messageBox.current;
@@ -1619,6 +1636,9 @@ function Conversation({
             payload && {
               ...payload,
               excluded,
+              held: (await client.sharedNotes?.(id))?.find(
+                (shared) => shared.message_id === queuedId,
+              )?.notes,
               // A removed Agent stays named, so the edit cannot go elsewhere.
               recipient: original
                 ? (choice ?? { ...original, handle: "" })
@@ -1795,7 +1815,18 @@ function Conversation({
         queueEdit = { commandId: draft.requestId(key), messageIds };
         draft.rememberQueueSave(queueEdit, key, attemptedDraft, quotes);
       }
-      if (excluded) {
+      if (submitted.notes.length) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          queueEdit,
+          recipient,
+          excluded,
+          submitted.notes,
+        );
+      } else if (excluded) {
         await client[action](
           id,
           outgoingText,
@@ -1863,6 +1894,7 @@ function Conversation({
       links: [...links, ...quoteLinks(quotes)],
       attachments,
       excluded,
+      notes: draft.snapshot().notes,
     };
     // A retry of the same message finds the same new Chat.
     const command_id = draft.requestId(
@@ -1886,11 +1918,13 @@ function Conversation({
     if (!draft.belongsToWorkspace()) return "keep_draft";
     // The Chat exists but holds no message: the words wait in its composer.
     if (created.send_error) {
-      await draftOf(client, created.chat_id).recover({
+      const recovered = draftOf(client, created.chat_id);
+      await recovered.recover({
         text: input.message,
         attachments,
         excluded,
       });
+      recovered.addNotes(input.notes);
       arrivals.set(
         created.chat_id,
         `Your message wasn’t sent. ${sentence(created.send_error)} It’s in the box below.`,
@@ -1980,17 +2014,31 @@ function Conversation({
   ): Promise<SaveResult> => {
     if (!editingBranch || !client.branchFromMessage) return "keep_draft";
     const activeBranch = editingBranch;
-    setEditingBranch((current) =>
-      current && current.attemptId === activeBranch.attemptId
-        ? { ...current, error: null }
-        : current,
-    );
+    const fail = (error: FailureDescription | null) =>
+      setEditingBranch((current) =>
+        current && current.attemptId === activeBranch.attemptId
+          ? { ...current, error }
+          : current,
+      );
+    fail(null);
+    try {
+      await activeBranch.holdNotes();
+    } catch (reason) {
+      fail({
+        ...describeFailure(reason, "load the message’s notes"),
+        sentence:
+          "The notes this message shared couldn’t be loaded. Try again.",
+      });
+      return "keep_draft";
+    }
+    const { notes } = activeBranch.draft.snapshot();
     try {
       const created = await client.branchFromMessage({
         command_id: activeBranch.attemptId,
         source_chat_id: id,
         message_id: activeBranch.messageId,
         message: text,
+        ...(notes.length > 0 && { notes }),
         ...(linksToSend.length > 0 && { links: linksToSend }),
         ...(activeBranch.keptAttachments.length > 0 && {
           source_attachment_ids: activeBranch.keptAttachments.map(
@@ -2023,10 +2071,12 @@ function Conversation({
         const sentenceText = failure.sentence
           ? `${failure.sentence} Your message is in the box below.${keptNote}`
           : `Your message wasn’t sent, so it’s in the box below.${keptNote}`;
-        await draftOf(client, created.chat_id).recover({
+        const recovered = draftOf(client, created.chat_id);
+        await recovered.recover({
           text,
           attachments: attachmentsToSend ?? [],
         });
+        recovered.addNotes(notes);
         if (!draft.belongsToWorkspace()) return "keep_draft";
         arrivalFailures.set(created.chat_id, {
           ...failure,
@@ -2044,14 +2094,7 @@ function Conversation({
       });
       const sentenceText =
         failure.sentence || "The message wasn’t sent. Try again.";
-      setEditingBranch((current) =>
-        current && current.attemptId === activeBranch.attemptId
-          ? {
-              ...current,
-              error: { ...failure, sentence: sentenceText },
-            }
-          : current,
-      );
+      fail({ ...failure, sentence: sentenceText });
       return "keep_draft";
     }
   };
@@ -2953,6 +2996,7 @@ function Conversation({
                         whisper.push(
                           <span
                             key="account"
+                            data-chat-account=""
                             className="chat-fine inline-flex min-w-0 items-center gap-1.5"
                           >
                             <UserRound
@@ -3039,6 +3083,15 @@ export type ViewTarget = {
   messageId?: string;
 };
 
+/** What a tab beside a board draws in place of the Chat's header. */
+export type ChatTabBarInfo = {
+  chat: ChatState | undefined;
+  /** What the turn is doing, or null between turns. */
+  working: string | null;
+  /** Unarchive or Restore, when the Chat needs bringing back. */
+  retention: ReactNode;
+};
+
 /** One open Chat: its header, linked records, conversation and composer. */
 export const ChatDetail = memo(function ChatDetail({
   id,
@@ -3064,8 +3117,10 @@ export const ChatDetail = memo(function ChatDetail({
   besideTicket,
   onInspectingChange,
   onNewChat,
+  tabBar,
 }: {
   id: string;
+  tabBar?: ((info: ChatTabBarInfo) => ReactNode) | undefined;
   /** Where a narrow window's way back goes: the list this Chat replaced. */
   returnLabel?: string;
   /** The title to show until the Chat is read, when the opener knows it. */
@@ -3126,9 +3181,13 @@ export const ChatDetail = memo(function ChatDetail({
     "back" | "close" | "return-from-tabs" | "review-draft" | null
   >(null);
   const ticketBeside = Boolean(besideTicket?.reference);
+  const besideContext = useContext(BesideTicket) !== null;
+  // A Chat in a record's tab: it has no Tabs of its own to show or make room for.
+  const beside = besideContext && !besideTicket;
+  const hasOwnTabs = visible && !beside;
   const ownTabs = useTabsPanelShown({
-    store: visible ? tabs : null,
-    open: visible && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
+    store: hasOwnTabs ? tabs : null,
+    open: hasOwnTabs && (mainTabs ? sharedPanel.open : tabsSnapshot.panelOpen),
     canvasWidth: layoutWidth,
     panelWidth,
     // The Chats list folds as Tabs opens, so the width on arrival isn't final.
@@ -3143,7 +3202,7 @@ export const ChatDetail = memo(function ChatDetail({
     tabs.setPanelOpen(open);
     mainTabs?.registry.setPanelOpen(open);
   };
-  const tabsPanelOpen = visible && (ticketBeside || ownTabs.shown);
+  const tabsPanelOpen = hasOwnTabs && (ticketBeside || ownTabs.shown);
   const inspecting = tabsPanelOpen;
   useLayoutEffect(() => {
     onInspectingChange?.(inspecting);
@@ -3155,8 +3214,6 @@ export const ChatDetail = memo(function ChatDetail({
     [id, onInspectingChange],
   );
 
-  const besideContext = useContext(BesideTicket) !== null;
-  const beside = besideContext && !besideTicket;
   const terminalOwner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id }),
     [id],
@@ -4017,6 +4074,51 @@ export const ChatDetail = memo(function ChatDetail({
       (reason: unknown) =>
         setFailure(chatFailure(reason, name, () => retain(name, action))),
     );
+  // The tab bar's own state; the pane's header no longer says it.
+  const headerWorking =
+    !view &&
+    (chat?.activity === "working" || rawToggleSignal?.signal === "working");
+  const workingWords =
+    chat?.problem?.kind === "stop_unconfirmed" && !chat.problem.past
+      ? "Stop not confirmed"
+      : chat?.stopping
+        ? "Stopping"
+        : "Working";
+  /* Bringing a Chat back is the pane's one primary, archived or trashed
+    alike (CH-07). */
+  const retentionActions = !view && (
+    <>
+      {chat?.retention === "archived" && (
+        <Button
+          size="sm"
+          data-retention-action="unarchive"
+          onClick={() =>
+            retain("unarchive the Chat", () => client.unarchive(id))
+          }
+        >
+          Unarchive
+        </Button>
+      )}
+      {chat?.retention === "trashed" && (
+        <Button
+          size="sm"
+          data-retention-action="restore"
+          onClick={() => retain("restore the Chat", () => client.restore(id))}
+        >
+          Restore
+        </Button>
+      )}
+    </>
+  );
+  // A tab draws its own bar; a sub-agent's view keeps the header's way back.
+  const barShown = Boolean(tabBar && !view);
+  const failureAlert = failure && (
+    <FailureAlert
+      size="compact"
+      failure={failure.failure}
+      {...(failure.retry && { onRetry: failure.retry })}
+    />
+  );
   const pane = (
     <section
       className="ticket-detail chat-pane relative"
@@ -4025,7 +4127,7 @@ export const ChatDetail = memo(function ChatDetail({
       inert={maximized || undefined}
     >
       <div
-        className="detail-header"
+        className={barShown ? "hidden" : "detail-header"}
         data-chat-header=""
         data-chat-compact={compactHeader ? "" : undefined}
       >
@@ -4112,30 +4214,7 @@ export const ChatDetail = memo(function ChatDetail({
         </div>
         <div className="detail-actions">
           {!view && headerActions}
-          {/* Bringing a Chat back is the pane's one primary, archived or
-            trashed alike (CH-07). */}
-          {!view && chat?.retention === "archived" && (
-            <Button
-              size="sm"
-              data-retention-action="unarchive"
-              onClick={() =>
-                retain("unarchive the Chat", () => client.unarchive(id))
-              }
-            >
-              Unarchive
-            </Button>
-          )}
-          {!view && chat?.retention === "trashed" && (
-            <Button
-              size="sm"
-              data-retention-action="restore"
-              onClick={() =>
-                retain("restore the Chat", () => client.restore(id))
-              }
-            >
-              Restore
-            </Button>
-          )}
+          {retentionActions}
           {!view && chat ? (
             <>
               <ChatActionsMenu
@@ -4303,14 +4382,18 @@ export const ChatDetail = memo(function ChatDetail({
             </IconButton>
           )}
         </div>
-        {failure && (
-          <FailureAlert
-            size="compact"
-            failure={failure.failure}
-            {...(failure.retry && { onRetry: failure.retry })}
-          />
-        )}
+        {!barShown && failureAlert}
       </div>
+      {barShown && (
+        <>
+          {tabBar?.({
+            chat,
+            working: headerWorking ? workingWords : null,
+            retention: retentionActions,
+          })}
+          {failureAlert}
+        </>
+      )}
       {drop.failure && (
         <p className="px-3 py-2 text-sm text-muted-foreground" role="alert">
           {drop.failure}

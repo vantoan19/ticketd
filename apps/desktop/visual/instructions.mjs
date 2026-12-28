@@ -274,7 +274,7 @@ async function instructionsLayout(page) {
     "Guide row height",
   );
   const topicRows = topics.locator(".settings-list-row");
-  assert.equal(await topicRows.count(), 6);
+  assert.equal(await topicRows.count(), 7);
   for (const row of await topicRows.all()) {
     pixels((await box(row)).height, 56, "Topic row height");
   }
@@ -782,7 +782,15 @@ async function assertProjectTopics(scope, preview, modeButton, editButton) {
         ".settings-list-row-title .project-topic-title > span:first-child",
       )
       .allTextContents(),
-    ["Tickets", "Updates", "Documents", "Files", "Evidence", "Plans"],
+    [
+      "Tickets",
+      "Updates",
+      "Documents",
+      "Files",
+      "Evidence",
+      "Plans",
+      "Whiteboards",
+    ],
     "Project topics keep their order",
   );
   const copy = await box(text(scope, preview));
@@ -1036,7 +1044,7 @@ async function projectInstructions(page, capture) {
   await text(projectTopics, "Replaces Workspace").waitFor();
   await text(
     projectTopics,
-    "5 other topics have no Project instructions.",
+    "6 other topics have no Project instructions.",
   ).scrollIntoViewIfNeeded();
   const openArchivedTopic = button(
     projectTopics,

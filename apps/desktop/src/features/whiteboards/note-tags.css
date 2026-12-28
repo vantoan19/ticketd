@@ -1,0 +1,284 @@
+/* Tags on notes: the list under `#`, the chips, and what a tag filter shows. */
+.wb-tags-list {
+  position: fixed;
+  z-index: 60;
+  width: 250px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-tags-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  text-align: left;
+  white-space: nowrap;
+}
+.wb-tags-list button[aria-selected="true"],
+.wb-tags-list button:hover {
+  background: var(--accent);
+}
+.wb-tags-list button > span:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--disabled-foreground);
+}
+.wb-dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ticket-tag-mark, currentColor);
+}
+.wb-dot[data-new]::before {
+  border: 1px solid currentColor;
+  background: none;
+}
+
+.wb-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+/* Chips sit in the note's footer with its links and author. */
+.wb-note-foot > .wb-tags {
+  display: contents;
+}
+.wb-note-foot > .wb-tags + .wb-ref {
+  margin-left: 4px;
+}
+.wb-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 2px 8px;
+  border-radius: var(--tag-radius);
+  background: var(--chip-well);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+:is(:root[data-theme="dark"], [data-theme-preview="dark"]) .wb-note .wb-tag {
+  background: var(--accent);
+}
+.wb-note[data-color] .wb-tag,
+:is(:root[data-theme="dark"], [data-theme-preview="dark"])
+  .wb-note[data-color]
+  .wb-tag {
+  background: color-mix(in srgb, var(--background) 62%, transparent);
+}
+button.wb-tag {
+  gap: 4px;
+  padding-right: 5px;
+}
+button.wb-tag svg {
+  color: var(--icon-foreground);
+}
+button.wb-tag:hover {
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  color: var(--foreground);
+}
+.wb-sheet > .wb-tags {
+  flex: none;
+  margin-top: 10px;
+}
+.wb-field > .wb-tag {
+  margin: 4px 0 4px 4px;
+}
+.wb-field > .wb-tag + textarea {
+  margin-left: 4px;
+}
+
+/* A board's filter fades the rest where they are. */
+.wb-note[data-dimmed] {
+  background: color-mix(in srgb, var(--card) 35%, var(--background));
+}
+.wb-note[data-dimmed][data-color="red"] {
+  background: color-mix(in srgb, var(--tag-red-tint) 35%, var(--background));
+}
+.wb-note[data-dimmed][data-color="orange"] {
+  background: color-mix(in srgb, var(--tag-orange-tint) 35%, var(--background));
+}
+.wb-note[data-dimmed][data-color="yellow"] {
+  background: color-mix(in srgb, var(--tag-yellow-tint) 35%, var(--background));
+}
+.wb-note[data-dimmed][data-color="green"] {
+  background: color-mix(in srgb, var(--tag-green-tint) 35%, var(--background));
+}
+.wb-note[data-dimmed][data-color="teal"] {
+  background: color-mix(in srgb, var(--tag-teal-tint) 35%, var(--background));
+}
+.wb-note[data-dimmed][data-color="purple"] {
+  background: color-mix(in srgb, var(--tag-purple-tint) 35%, var(--background));
+}
+.wb-note[data-dimmed] > * {
+  opacity: 0.35;
+}
+.wb-note[data-dimmed]:not([data-selected])::after {
+  opacity: 0.35;
+}
+
+/* The notes a filter found in the gallery. */
+.wb-rows {
+  padding: 4px 0 24px;
+}
+.wb-rows h2 {
+  display: flex;
+  gap: 8px;
+  height: 30px;
+  margin-top: 8px;
+  padding: 0 16px;
+  align-items: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+.wb-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  text-align: left;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.wb-row::before {
+  content: "";
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  height: 1px;
+  background: var(--group-hairline);
+}
+.wb-row:hover {
+  background: var(--hover);
+}
+.wb-row > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.wb-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-row .wb-tags {
+  flex: none;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+.wb-row-board,
+.wb-row time {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-row-board {
+  width: 148px;
+  margin-left: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-row time {
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wb-rows-none {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 96px;
+}
+
+/* The design's inline code keeps the line it is on. */
+.wb-md :not(pre) > code {
+  line-height: var(--text-ui-line);
+}
+
+/* The bar's Tags button is lit while its list is open. */
+.wb-selection [data-icon-action][aria-expanded="true"] svg {
+  color: var(--foreground);
+}
+.wb-selection [data-icon-action][aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* A board's and the gallery's tag chips, as the design draws them. */
+.wb-pane .filter-chips {
+  background: none;
+}
+.wb-pane .filter-chips .ui-badge.ui-badge-filter {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-pane .filter-chips .ui-badge-dimension {
+  margin-right: 2px;
+}
+.wb-pane .filter-chips-tail > button {
+  padding: 0 10px;
+  color: var(--icon-foreground);
+}
+.wb-pane .filter-chips-tail {
+  gap: 2px;
+}
+
+/* The bar's tag list, 250px wide with the design's rows. */
+.ui-popover[data-variant="list"]:has(> .wb-tag-picker) {
+  width: 250px;
+  padding: 4px;
+}
+.wb-tag-picker :is([data-slot="command-list"], [cmdk-group]) {
+  padding: 0;
+}
+.wb-tag-picker [data-slot="command-input-wrapper"] {
+  margin: 0 0 4px;
+  padding-right: 4px;
+}
+.wb-tag-picker [data-slot="command-input"] {
+  border-radius: 0;
+}
+.wb-tag-picker [data-slot="command-item"] {
+  padding-block: 5px;
+}
+.wb-tag-picker [data-slot="choice-check"].invisible {
+  width: 0;
+  overflow: hidden;
+}
+.wb-tag-picker [data-slot="command-input"]::placeholder {
+  color: var(--placeholder);
+}
+.wb-tag-picker [data-slot="choice-check"] svg {
+  color: var(--ring);
+}

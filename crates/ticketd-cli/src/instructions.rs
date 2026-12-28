@@ -8,7 +8,7 @@ use ticketd_core::{
 
 #[derive(Args)]
 pub struct Arguments {
-    /// Choose tickets, updates, documents, files, evidence or plans
+    /// Choose tickets, updates, documents, files, evidence, plans or whiteboards
     topic: Option<InstructionTopic>,
     /// Return saved instructions as JSON without inferring a Project from the current directory
     #[arg(long)]

@@ -4,7 +4,7 @@
 
 .settings-tag-usage {
   display: grid;
-  grid-template-columns: 88px 104px 64px;
+  grid-template-columns: 88px 104px 64px 68px;
   white-space: nowrap;
   align-items: baseline;
   gap: 0.5rem;

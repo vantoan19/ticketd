@@ -1,11 +1,39 @@
-use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
-    "workspace_instructions",
-    "id, active_guide_id, trashed_guide_id",
-    Moves,
-)
-.legacy_export_order(12)]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[Table::exported(
+        "workspace_instructions",
+        "id, active_guide_id, trashed_guide_id",
+        Moves,
+    )
+    .legacy_export_order(12)],
+    migrations: &[Migration {
+        id: "instructions.whiteboards-topic",
+        requires: &[],
+        apply: |transaction| allow_whiteboards_role(transaction),
+        tables: &[],
+    }],
+};
+
+/// SQLite cannot alter a CHECK, so the role list is widened where the schema
+/// keeps it, as its documentation describes for loosening a constraint.
+fn allow_whiteboards_role(connection: &Connection) -> Result<(), Error> {
+    let version: i64 = connection.pragma_query_value(None, "schema_version", |row| row.get(0))?;
+    connection.execute_batch("PRAGMA writable_schema = ON")?;
+    let changed = connection.execute(
+        "UPDATE sqlite_schema SET sql = replace(sql, '''plans''))', '''plans'', ''whiteboards''))')
+         WHERE type = 'table' AND name = 'documents' AND instr(sql, '''plans''))') > 0",
+        [],
+    );
+    connection.pragma_update(None, "schema_version", version + 1)?;
+    connection.execute_batch("PRAGMA writable_schema = RESET")?;
+    if changed? != 1 {
+        return Err(Error::Backup(
+            "the Document role list was not where it was expected".into(),
+        ));
+    }
+    Ok(())
+}
 
 use crate::documents::{summary_columns, summary_from_row};
 use crate::format::add_column_if_missing;
@@ -26,16 +54,18 @@ pub enum InstructionTopic {
     Files,
     Evidence,
     Plans,
+    Whiteboards,
 }
 
 impl InstructionTopic {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Tickets,
         Self::Updates,
         Self::Documents,
         Self::Files,
         Self::Evidence,
         Self::Plans,
+        Self::Whiteboards,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -46,6 +76,7 @@ impl InstructionTopic {
             Self::Files => "files",
             Self::Evidence => "evidence",
             Self::Plans => "plans",
+            Self::Whiteboards => "whiteboards",
         }
     }
 
@@ -57,6 +88,7 @@ impl InstructionTopic {
             Self::Files => "Instructions for files",
             Self::Evidence => "Instructions for evidence",
             Self::Plans => "Instructions for Plans",
+            Self::Whiteboards => "Instructions for Whiteboards",
         }
     }
 
@@ -79,6 +111,9 @@ impl InstructionTopic {
             }
             Self::Plans => {
                 "- One Plan per feature, with its spec as a Document.\n- Break work into tickets an agent can finish in a day.\n- Mark what blocks what."
+            }
+            Self::Whiteboards => {
+                "- One thought per note, in a few lines.\n- Add notes beside what is there; rewrite or trash a note only when asked.\n- Tag with the Workspace's existing tags."
             }
         }
     }
@@ -289,7 +324,7 @@ pub struct ProjectTopicSlot {
     pub workspace_first_line: Option<String>,
 }
 
-/// One Project's instruction configuration and all 6 topic slots, from one snapshot.
+/// One Project's instruction configuration and all topic slots, from one snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectInstructions {
     pub project_id: String,
@@ -303,7 +338,7 @@ pub struct ProjectInstructions {
     /// The effective Workflow guide for this Project (Project choice, else Workspace default
     /// when `guide_mode == Inherit`, else `None`).
     pub effective_guide: Option<DocumentSummary>,
-    /// All 6 topics in display order.
+    /// All topics in display order.
     pub topics: Vec<ProjectTopicSlot>,
 }
 
@@ -781,7 +816,7 @@ impl Workspace {
         })
     }
 
-    /// One Project's Workflow guide choice, effective guide, and all 6 topic slots, from one snapshot.
+    /// One Project's Workflow guide choice, effective guide, and all topic slots, from one snapshot.
     pub fn project_instructions(&self, project_id: &str) -> Result<ProjectInstructions, Error> {
         self.read(|workspace| {
             let settings = project_guide_settings(&workspace.connection, project_id)?;

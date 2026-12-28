@@ -1,3 +1,4 @@
+import { ComposerNotes } from "@/features/chats/shared-notes";
 import { MidName } from "@/features/chats/MidName";
 import { createPortal } from "react-dom";
 import {
@@ -206,6 +207,8 @@ export function Composer({
     recipient: chosen,
     skipped,
     queueEdits,
+    notes,
+    held,
   } = useSyncExternalStore(draft.subscribe, draft.snapshot);
   const { questions } = draft;
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
@@ -372,350 +375,356 @@ export function Composer({
     input.value = "";
   };
   return (
-    <form
-      className="chat-composer"
-      data-bare={framed ? undefined : ""}
-      data-discussion={discussion ? "" : undefined}
-      data-home={homeAgentId ? "" : undefined}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (state.enabled) submit(primary);
-      }}
-      onPaste={(event) => {
-        if (draft.locked()) {
+    <>
+      <ComposerNotes ids={notes} held={held} onRemove={draft.removeNote} />
+      <form
+        className="chat-composer"
+        data-bare={framed ? undefined : ""}
+        data-discussion={discussion ? "" : undefined}
+        data-home={homeAgentId ? "" : undefined}
+        onSubmit={(event) => {
           event.preventDefault();
-          return;
-        }
-        if (attachments === NO_ATTACHMENTS) return;
-        const clipboard = event.clipboardData;
-        // The file list and file items can describe the same clipboard data.
-        const pastedFiles = Array.from(clipboard.files);
-        if (!pastedFiles.length) {
-          for (const item of Array.from(clipboard.items ?? [])) {
-            if (item.kind !== "file") continue;
-            const file = item.getAsFile();
-            if (file) pastedFiles.push(file);
-          }
-        }
-        if (pastedFiles.length) {
-          event.preventDefault();
-          attachments.add(pastedFiles);
-          return;
-        }
-        if (
-          clipboardImagePicker.current &&
-          event.isTrusted &&
-          redactedLinuxPaste(clipboard)
-        ) {
-          // An empty DOM payload can also be text left to WebKit's native paste.
-          attachments.addClipboardImage(
-            readLinuxClipboardImage(clipboardImagePicker.current),
-          );
-          return;
-        }
-        // Newer WebKitGTK hides the URI values for clipboard files from the DOM.
-        if (
-          clipboardFilePicker.current &&
-          event.isTrusted &&
-          !busy &&
-          !receivingClipboardFiles &&
-          clipboard.types.includes("text/uri-list") &&
-          !clipboard.getData("text/uri-list") &&
-          !clipboard.getData("text/plain") &&
-          !clipboard.getData("text/html")
-        ) {
-          try {
-            clipboardFilePicker.current.showPicker();
-          } catch {
-            // WebKit can decline a picker when there is no active gesture.
+          if (state.enabled) submit(primary);
+        }}
+        onPaste={(event) => {
+          if (draft.locked()) {
+            event.preventDefault();
             return;
           }
-          event.preventDefault();
-          setReceivingClipboardFiles(true);
-        }
-      }}
-    >
-      {queue}
-      {above}
-      {recipient && unavailable && (
-        <p className="px-3 pt-2 text-xs" role="alert">
-          {elsewhere
-            ? `${recipient.name} answers in a new Chat, and a queued message can’t move there.`
-            : `${recipient.name} is no longer available. Your draft is kept.`}
-        </p>
-      )}
-      {items.length > 0 && (
-        <ul className="chat-attachments" aria-label="Message attachments">
-          {items.map((item) => (
-            <li
-              key={item.id}
-              data-image={isImage(item) ? "" : undefined}
-              data-failed={item.state === "failed" ? "" : undefined}
-            >
-              {isImage(item) ? (
-                <img src={item.content.dataUrl} alt={item.name} />
-              ) : item.state === "capturing" ? (
-                <Spinner size={16} aria-hidden />
-              ) : item.state === "failed" ? (
-                <TriangleAlert aria-hidden />
-              ) : (
-                <File aria-hidden />
-              )}
-              <span className="chat-attached">
-                <MidName name={item.name} className="chat-attached-name" />
-                <small>
-                  {item.state === "capturing" && (
-                    <span role="status">
-                      {item.size === undefined
-                        ? "Reading…"
-                        : `Reading ${formatSize(item.size)}…`}
-                    </span>
-                  )}
-                  {item.state === "failed" && (
-                    <span role="alert">{item.error}</span>
-                  )}
-                  {item.state === "failed" &&
-                    !item.source &&
-                    !item.overLimit &&
-                    (item.dropped
-                      ? " Drop the file again to retry."
-                      : " Paste the screenshot again to retry.")}
-                  {item.state === "ready" && fileFacts(item.content, item.size)}
-                </small>
-              </span>
-              {item.state === "failed" && item.source && !item.overLimit && (
+          if (attachments === NO_ATTACHMENTS) return;
+          const clipboard = event.clipboardData;
+          // The file list and file items can describe the same clipboard data.
+          const pastedFiles = Array.from(clipboard.files);
+          if (!pastedFiles.length) {
+            for (const item of Array.from(clipboard.items ?? [])) {
+              if (item.kind !== "file") continue;
+              const file = item.getAsFile();
+              if (file) pastedFiles.push(file);
+            }
+          }
+          if (pastedFiles.length) {
+            event.preventDefault();
+            attachments.add(pastedFiles);
+            return;
+          }
+          if (
+            clipboardImagePicker.current &&
+            event.isTrusted &&
+            redactedLinuxPaste(clipboard)
+          ) {
+            // An empty DOM payload can also be text left to WebKit's native paste.
+            attachments.addClipboardImage(
+              readLinuxClipboardImage(clipboardImagePicker.current),
+            );
+            return;
+          }
+          // Newer WebKitGTK hides the URI values for clipboard files from the DOM.
+          if (
+            clipboardFilePicker.current &&
+            event.isTrusted &&
+            !busy &&
+            !receivingClipboardFiles &&
+            clipboard.types.includes("text/uri-list") &&
+            !clipboard.getData("text/uri-list") &&
+            !clipboard.getData("text/plain") &&
+            !clipboard.getData("text/html")
+          ) {
+            try {
+              clipboardFilePicker.current.showPicker();
+            } catch {
+              // WebKit can decline a picker when there is no active gesture.
+              return;
+            }
+            event.preventDefault();
+            setReceivingClipboardFiles(true);
+          }
+        }}
+      >
+        {queue}
+        {above}
+        {recipient && unavailable && (
+          <p className="px-3 pt-2 text-xs" role="alert">
+            {elsewhere
+              ? `${recipient.name} answers in a new Chat, and a queued message can’t move there.`
+              : `${recipient.name} is no longer available. Your draft is kept.`}
+          </p>
+        )}
+        {items.length > 0 && (
+          <ul className="chat-attachments" aria-label="Message attachments">
+            {items.map((item) => (
+              <li
+                key={item.id}
+                data-image={isImage(item) ? "" : undefined}
+                data-failed={item.state === "failed" ? "" : undefined}
+              >
+                {isImage(item) ? (
+                  <img src={item.content.dataUrl} alt={item.name} />
+                ) : item.state === "capturing" ? (
+                  <Spinner size={16} aria-hidden />
+                ) : item.state === "failed" ? (
+                  <TriangleAlert aria-hidden />
+                ) : (
+                  <File aria-hidden />
+                )}
+                <span className="chat-attached">
+                  <MidName name={item.name} className="chat-attached-name" />
+                  <small>
+                    {item.state === "capturing" && (
+                      <span role="status">
+                        {item.size === undefined
+                          ? "Reading…"
+                          : `Reading ${formatSize(item.size)}…`}
+                      </span>
+                    )}
+                    {item.state === "failed" && (
+                      <span role="alert">{item.error}</span>
+                    )}
+                    {item.state === "failed" &&
+                      !item.source &&
+                      !item.overLimit &&
+                      (item.dropped
+                        ? " Drop the file again to retry."
+                        : " Paste the screenshot again to retry.")}
+                    {item.state === "ready" &&
+                      fileFacts(item.content, item.size)}
+                  </small>
+                </span>
+                {item.state === "failed" && item.source && !item.overLimit && (
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-compact"
+                    label={`Retry ${item.name}`}
+                    disabled={busy}
+                    onClick={() => {
+                      if (!draft.locked()) attachments.retry(item.id);
+                    }}
+                  >
+                    <RotateCcw aria-hidden />
+                  </IconButton>
+                )}
                 <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-compact"
-                  label={`Retry ${item.name}`}
+                  label={`Remove ${item.name}`}
                   disabled={busy}
                   onClick={() => {
-                    if (!draft.locked()) attachments.retry(item.id);
+                    if (!draft.locked()) attachments.remove(new Set([item.id]));
                   }}
                 >
-                  <RotateCcw aria-hidden />
+                  <X aria-hidden />
                 </IconButton>
-              )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {continuing && <ContinuesNotice agent={continuing} />}
+        <ComposerField
+          inputRef={inputRef}
+          placeholder={
+            (answeredBy && placeholderFor?.(answeredBy.name)) || placeholder
+          }
+          text={text}
+          tokens={tokens}
+          mentions={mentions}
+          elsewhereRefused={queueEdits.length > 0}
+          onAgent={
+            answeringQuestion ? undefined : (agent) => draft.setRecipient(agent)
+          }
+          autoFocus={autoFocus}
+          readOnly={busy}
+          onChange={setText}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (
+              event.key === "ArrowUp" &&
+              onArrowUpFromEmpty &&
+              text === "" &&
+              items.length === 0 &&
+              !busy &&
+              !event.shiftKey &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey
+            ) {
+              event.preventDefault();
+              onArrowUpFromEmpty();
+              return;
+            }
+            if (event.key !== "Enter" || event.shiftKey) return;
+            const steerShortcut = event.metaKey || event.ctrlKey;
+            if (answeringQuestion && steerShortcut) return;
+            event.preventDefault();
+            if (steerShortcut && state.steers !== undefined) {
+              if (!state.steers) return;
+              if (state.enabled) submit(onSend);
+              else if (text.trim() === "" && items.length === 0)
+                onSteerHead?.();
+            } else if (steerShortcut && state.queues !== undefined)
+              submitQueue();
+            else if (state.enabled) submit(primary);
+          }}
+        />
+        {/* The harness's own controls lead and give up width first; the row
+          never wraps, so the composer keeps one height as a turn starts and
+          ends (STATIC-6). */}
+        <div className="chat-composer-row">
+          {shownRecipient && (
+            <AgentRecipientPicker
+              recipient={shownRecipient}
+              chosen={Boolean(recipient)}
+              choices={agents}
+              elsewhere={mentions?.elsewhere}
+              elsewhereRefused={queueEdits.length > 0}
+              disabled={busy}
+              onPick={(agent) => draft.setRecipient(agent)}
+              {...(discussion &&
+                attachments !== NO_ATTACHMENTS && {
+                  onAttach: () => filePicker.current?.click(),
+                })}
+            />
+          )}
+          {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
+            <HomeSourceMenu
+              disabled={busy}
+              onAttach={
+                attachments === NO_ATTACHMENTS
+                  ? undefined
+                  : () => filePicker.current?.click()
+              }
+              onContext={
+                answeredBy && !unavailable
+                  ? () => setContextOpen(true)
+                  : undefined
+              }
+              items={homeMenu}
+            />
+          ) : (
+            homeAgentId &&
+            attachments !== NO_ATTACHMENTS && (
               <IconButton
                 type="button"
                 variant="ghost"
                 size="icon-compact"
-                label={`Remove ${item.name}`}
+                label="Attach a source"
                 disabled={busy}
-                onClick={() => {
-                  if (!draft.locked()) attachments.remove(new Set([item.id]));
-                }}
+                onClick={() => filePicker.current?.click()}
               >
-                <X aria-hidden />
+                <Plus aria-hidden />
               </IconButton>
-            </li>
-          ))}
-        </ul>
-      )}
-      {continuing && <ContinuesNotice agent={continuing} />}
-      <ComposerField
-        inputRef={inputRef}
-        placeholder={
-          (answeredBy && placeholderFor?.(answeredBy.name)) || placeholder
-        }
-        text={text}
-        tokens={tokens}
-        mentions={mentions}
-        elsewhereRefused={queueEdits.length > 0}
-        onAgent={
-          answeringQuestion ? undefined : (agent) => draft.setRecipient(agent)
-        }
-        autoFocus={autoFocus}
-        readOnly={busy}
-        onChange={setText}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (
-            event.key === "ArrowUp" &&
-            onArrowUpFromEmpty &&
-            text === "" &&
-            items.length === 0 &&
-            !busy &&
-            !event.shiftKey &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.altKey
-          ) {
-            event.preventDefault();
-            onArrowUpFromEmpty();
-            return;
-          }
-          if (event.key !== "Enter" || event.shiftKey) return;
-          const steerShortcut = event.metaKey || event.ctrlKey;
-          if (answeringQuestion && steerShortcut) return;
-          event.preventDefault();
-          if (steerShortcut && state.steers !== undefined) {
-            if (!state.steers) return;
-            if (state.enabled) submit(onSend);
-            else if (text.trim() === "" && items.length === 0) onSteerHead?.();
-          } else if (steerShortcut && state.queues !== undefined) submitQueue();
-          else if (state.enabled) submit(primary);
-        }}
-      />
-      {/* The harness's own controls lead and give up width first; the row
-          never wraps, so the composer keeps one height as a turn starts and
-          ends (STATIC-6). */}
-      <div className="chat-composer-row">
-        {shownRecipient && (
-          <AgentRecipientPicker
-            recipient={shownRecipient}
-            chosen={Boolean(recipient)}
-            choices={agents}
-            elsewhere={mentions?.elsewhere}
-            elsewhereRefused={queueEdits.length > 0}
-            disabled={busy}
-            onPick={(agent) => draft.setRecipient(agent)}
-            {...(discussion &&
-              attachments !== NO_ATTACHMENTS && {
-                onAttach: () => filePicker.current?.click(),
-              })}
-          />
-        )}
-        {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
-          <HomeSourceMenu
-            disabled={busy}
-            onAttach={
-              attachments === NO_ATTACHMENTS
-                ? undefined
-                : () => filePicker.current?.click()
-            }
-            onContext={
-              answeredBy && !unavailable
-                ? () => setContextOpen(true)
-                : undefined
-            }
-            items={homeMenu}
-          />
-        ) : (
-          homeAgentId &&
-          attachments !== NO_ATTACHMENTS && (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-compact"
-              label="Attach a source"
-              disabled={busy}
-              onClick={() => filePicker.current?.click()}
-            >
-              <Plus aria-hidden />
-            </IconButton>
-          )
-        )}
-        {leading}
-        <div className="chat-composer-end">
-          {items.length > files.length && (
-            <span className="chat-send-wait">
-              {items.length - files.length === 1
-                ? "1 file isn’t ready"
-                : `${items.length - files.length} files aren’t ready`}
-            </span>
+            )
           )}
-          {beforeStop}
-          {answeredBy &&
-            !unavailable &&
-            inPlace(
-              <ContextList
-                owner={answeredBy.id}
-                load={loadContext}
-                quotedFrom="Quoted from the source"
-                fixedInstructions
-                excluded={skipped}
-                onExclude={(ids) => draft.setSkipped(ids)}
-                {...(homeAgentId && {
-                  open: contextOpen,
-                  onOpenChange: setContextOpen,
-                })}
-              />,
+          {leading}
+          <div className="chat-composer-end">
+            {items.length > files.length && (
+              <span className="chat-send-wait">
+                {items.length - files.length === 1
+                  ? "1 file isn’t ready"
+                  : `${items.length - files.length} files aren’t ready`}
+              </span>
             )}
-          {attachments !== NO_ATTACHMENTS && (
-            <>
-              <input
-                ref={filePicker}
-                type="file"
-                multiple
-                hidden
-                aria-label="Choose files to attach"
-                onChange={(event) => addPickedFiles(event.currentTarget)}
-              />
-              {clipboardPickerType && (
-                <>
-                  <input
-                    ref={bindClipboardFilePicker}
-                    type="file"
-                    multiple
-                    hidden
-                    accept={clipboardPickerType}
-                    onChange={(event) => {
-                      setReceivingClipboardFiles(false);
-                      addPickedFiles(event.currentTarget);
-                    }}
-                  />
-                  <input
-                    ref={clipboardImagePicker}
-                    type="file"
-                    multiple
-                    hidden
-                  />
-                </>
+            {beforeStop}
+            {answeredBy &&
+              !unavailable &&
+              inPlace(
+                <ContextList
+                  owner={answeredBy.id}
+                  load={loadContext}
+                  quotedFrom="Quoted from the source"
+                  fixedInstructions
+                  excluded={skipped}
+                  onExclude={(ids) => draft.setSkipped(ids)}
+                  {...(homeAgentId && {
+                    open: contextOpen,
+                    onOpenChange: setContextOpen,
+                  })}
+                />,
               )}
-              {/* A discussion's box attaches from its Agent menu, and an
-                  Agent's Home from the plus that leads the row. */}
-              {!homeAgentId && !(discussion && shownRecipient) && (
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-compact"
-                  label="Attach files"
-                  disabled={busy}
-                  onClick={() => filePicker.current?.click()}
-                >
-                  <Paperclip aria-hidden />
-                </IconButton>
-              )}
-            </>
-          )}
-          {onStop && (
-            <Tooltip
-              content={stopLabel}
-              fallbackSide="bottom"
-              {...(stopKey && { shortcut: "Esc" })}
-            >
-              <Button
-                type="button"
-                variant={replaceQueueWithStop ? "secondary" : "ghost"}
-                size="compact"
-                aria-label={stopLabel}
-                {...(stopKey && { "aria-keyshortcuts": "Escape" })}
-                disabled={stopping}
-                onClick={onStop}
-              >
-                {/* Filled and small, the stop sign does not read as a checkbox. */}
-                <Square
-                  className="chat-stop-mark"
-                  fill="currentColor"
-                  aria-hidden
+            {attachments !== NO_ATTACHMENTS && (
+              <>
+                <input
+                  ref={filePicker}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-label="Choose files to attach"
+                  onChange={(event) => addPickedFiles(event.currentTarget)}
                 />
-                Stop
-              </Button>
-            </Tooltip>
-          )}
-          {!replaceQueueWithStop && (
-            <SendButton
-              controls={state}
-              busy={busy}
-              iconOnly={Boolean(homeAgentId)}
-              onSteer={() => submit(onSend)}
-              onQueue={submitQueue}
-            />
-          )}
+                {clipboardPickerType && (
+                  <>
+                    <input
+                      ref={bindClipboardFilePicker}
+                      type="file"
+                      multiple
+                      hidden
+                      accept={clipboardPickerType}
+                      onChange={(event) => {
+                        setReceivingClipboardFiles(false);
+                        addPickedFiles(event.currentTarget);
+                      }}
+                    />
+                    <input
+                      ref={clipboardImagePicker}
+                      type="file"
+                      multiple
+                      hidden
+                    />
+                  </>
+                )}
+                {/* A discussion's box attaches from its Agent menu, and an
+                  Agent's Home from the plus that leads the row. */}
+                {!homeAgentId && !(discussion && shownRecipient) && (
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-compact"
+                    label="Attach files"
+                    disabled={busy}
+                    onClick={() => filePicker.current?.click()}
+                  >
+                    <Paperclip aria-hidden />
+                  </IconButton>
+                )}
+              </>
+            )}
+            {onStop && (
+              <Tooltip
+                content={stopLabel}
+                fallbackSide="bottom"
+                {...(stopKey && { shortcut: "Esc" })}
+              >
+                <Button
+                  type="button"
+                  variant={replaceQueueWithStop ? "secondary" : "ghost"}
+                  size="compact"
+                  aria-label={stopLabel}
+                  {...(stopKey && { "aria-keyshortcuts": "Escape" })}
+                  disabled={stopping}
+                  onClick={onStop}
+                >
+                  {/* Filled and small, the stop sign does not read as a checkbox. */}
+                  <Square
+                    className="chat-stop-mark"
+                    fill="currentColor"
+                    aria-hidden
+                  />
+                  Stop
+                </Button>
+              </Tooltip>
+            )}
+            {!replaceQueueWithStop && (
+              <SendButton
+                controls={state}
+                busy={busy}
+                iconOnly={Boolean(homeAgentId)}
+                onSteer={() => submit(onSend)}
+                onQueue={submitQueue}
+              />
+            )}
+          </div>
         </div>
-      </div>
-    </form>
+      </form>
+    </>
   );
 }
