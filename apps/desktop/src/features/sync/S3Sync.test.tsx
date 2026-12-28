@@ -287,7 +287,7 @@ test("a synced bucket names the storage, sign-in and address on the rail and ope
     await within(stops[0]!).findByText("New tickets here are T-KQ1, T-KQ2…"),
   ).toBeTruthy();
   expect(stops[1]?.textContent).toContain("S3");
-  expect(stops[1]?.textContent).toContain(ARN);
+  expect(stops[1]?.textContent).toContain(`profile “work” · ${ARN}`);
   expect(
     within(stops[1]!).getByRole("button", { name: "Disconnect…" }),
   ).toBeTruthy();

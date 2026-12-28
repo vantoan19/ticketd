@@ -22,14 +22,11 @@ export function useComputers(status: SyncStatus | null) {
     useState<FailureDescription | null>(null);
   const [devicesState, setDevicesState] = useState<{
     binding: string;
-    list: SyncDevice[];
+    list: SyncDevice[] | null;
+    failed: boolean;
   } | null>(null);
   const binding = workspaceSyncBinding(status);
   const syncedAt = status?.last_synced_at;
-  // Drop stale devices on disconnect or Workspace switch so a prior Workspace never flashes.
-  if (devicesState && devicesState.binding !== binding) {
-    setDevicesState(null);
-  }
   useEffect(() => {
     let current = true;
     syncApi
@@ -53,10 +50,10 @@ export function useComputers(status: SyncStatus | null) {
     let current = true;
     void syncApi.devices().then(
       (read) => {
-        if (current) setDevicesState({ binding, list: read });
+        if (current) setDevicesState({ binding, list: read, failed: false });
       },
       () => {
-        if (current) setDevicesState({ binding, list: [] });
+        if (current) setDevicesState({ binding, list: null, failed: true });
       },
     );
     return () => {
@@ -67,14 +64,14 @@ export function useComputers(status: SyncStatus | null) {
     setSettings(next);
     setSettingsFailure(null);
   }, []);
-  const devices =
-    binding !== null && devicesState?.binding === binding
-      ? devicesState.list
-      : null;
+  const currentDevices =
+    binding !== null && devicesState?.binding === binding ? devicesState : null;
+  const devices = currentDevices?.list ?? null;
   return {
     settings,
     settingsFailure,
     setSettings: updateSettings,
     others: devices === null ? null : devices.filter((device) => !device.this),
+    devicesError: currentDevices?.failed ?? false,
   };
 }

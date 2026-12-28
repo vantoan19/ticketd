@@ -163,7 +163,7 @@ describe("QuickCapturePage", () => {
     expect(screen.queryByText("Screen Recording permission")).toBeNull();
     expect(
       screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-    ).toEqual(["Global shortcut", "Menu bar"]);
+    ).toEqual(["Menu bar", "Global shortcut"]);
   });
 
   it("disables preference writes on settings load failure and lets the user retry", async () => {

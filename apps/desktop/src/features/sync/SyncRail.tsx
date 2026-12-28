@@ -22,13 +22,16 @@ export function SyncMap({
   status,
   name,
   others,
+  devicesError = false,
   provider,
   way,
 }: {
   status: SyncStatus | null;
   name: string | undefined;
-  /** Other computers sharing this Workspace, or `null` while loading or disconnected. */
+  /** Other computers sharing this Workspace, or `null` while loading, failed, or disconnected. */
   others: SyncDevice[] | null;
+  /** True when reading the device list failed, so the map does not claim zero computers. */
+  devicesError?: boolean;
   provider: SyncProvider | null;
   way: "start" | "join" | null;
 }) {
@@ -117,9 +120,11 @@ export function SyncMap({
           <span className="map-name">Your other computers</span>
           <span className="map-note">
             {connected && !first
-              ? others === null
-                ? "Checking…"
-                : "Join from Settings there"
+              ? devicesError
+                ? "Couldn't read computers"
+                : others === null
+                  ? "Checking…"
+                  : "Join from Settings there"
               : joining
                 ? "Already in sync"
                 : "Join later"}

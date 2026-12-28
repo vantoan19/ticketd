@@ -1,29 +1,5 @@
-/* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
-
-/* Choice tiles of the Appearance page. */
-.settings-page .mgmt-theme-tiles [data-slot="choice-tile"] {
-  gap: 8px;
-  padding: 4px 4px 10px;
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border);
-  font-size: var(--text-ui);
-  font-weight: 500;
-  line-height: var(--text-ui-line);
-}
-.settings-page .mgmt-theme-tiles [data-slot="choice-tile"]:enabled:hover {
-  background: var(--hover);
-}
-.settings-page
-  .mgmt-theme-tiles
-  [data-slot="choice-tile"][data-state="checked"] {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 2px var(--primary);
-}
-.settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
-  gap: 8px;
-  padding-inline: 6px;
-}
+/* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order.
+   Appearance preview choice-tile styles live alongside Browser tiles in settings/pictures.css. */
 .settings-page [data-slot="choice-tiles"][data-variant="rows"] {
   gap: 0;
   overflow: hidden;

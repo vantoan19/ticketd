@@ -219,20 +219,24 @@ test("a list shows each source's logo row, status and what it brings in", () => 
   expect(gh.getByText("GitHub")).toBeTruthy();
   expect(gh.getByText("Connected")).toBeTruthy();
   expect(
-    gh.getByText("Your gh login · 3 repositories · Refreshed 4 min ago"),
+    gh.getByText(
+      "Built in · Your gh login · 3 repositories · Refreshed 4 min ago",
+    ),
   ).toBeTruthy();
 
   const lin = row("Linear");
   expect(lin.getByText("Linear")).toBeTruthy();
   expect(lin.getByText("Not connected")).toBeTruthy();
-  expect(lin.getByText("An API key · Nothing yet")).toBeTruthy();
+  expect(lin.getByText("Built in · An API key · Nothing yet")).toBeTruthy();
 
   const custom = row("Jira");
   expect(custom.getByText("Jira")).toBeTruthy();
   expect(custom.getByText("Development")).toBeTruthy();
   expect(custom.getByText("Connected")).toBeTruthy();
   expect(
-    custom.getByText("An API token · 2 projects · Refreshed 12 min ago"),
+    custom.getByText(
+      "Custom · An API token · 2 projects · Refreshed 12 min ago",
+    ),
   ).toBeTruthy();
 
   for (const item of within(list).getAllByRole("listitem")) {
@@ -268,9 +272,13 @@ test("a first visit shows every source Not connected and Nothing yet while keepi
   open([github, linear], [], undefined, combined);
   expect(screen.getAllByText("Not connected")).toHaveLength(2);
   expect(
-    row("GitHub").getByText("octo · Nothing yet · Not refreshed yet"),
+    row("GitHub").getByText(
+      "Built in · octo · Nothing yet · Not refreshed yet",
+    ),
   ).toBeTruthy();
-  expect(row("Linear").getByText("An API key · Nothing yet")).toBeTruthy();
+  expect(
+    row("Linear").getByText("Built in · An API key · Nothing yet"),
+  ).toBeTruthy();
   expect(screen.queryByText(/No connections yet/)).toBeNull();
 });
 

@@ -96,12 +96,6 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "browser",
   },
   {
-    title: "Open Quick Capture",
-    description: "Works in any app. Also listed in Help › Keyboard shortcuts.",
-    keywords: "global shortcut hotkey keybinding quick capture ticket document",
-    section: "quick-capture",
-  },
-  {
     title: "Show icon in menu bar",
     description:
       "Left-click opens Quick Capture. Right-click opens the ticketd menu.",
@@ -113,6 +107,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     description:
       "Closing the window hides ticketd. Active work always stays in the tray.",
     keywords: "tray background close window hide quit",
+    section: "quick-capture",
+  },
+  {
+    title: "Open Quick Capture",
+    description: "Works in any app. Also listed in Help › Keyboard shortcuts.",
+    keywords: "global shortcut hotkey keybinding quick capture ticket document",
     section: "quick-capture",
   },
   {

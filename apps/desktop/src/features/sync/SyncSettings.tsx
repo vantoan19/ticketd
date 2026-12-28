@@ -126,6 +126,7 @@ export function SyncSettings({
         status={status}
         name={computers.settings?.desktop_name}
         others={computers.others}
+        devicesError={computers.devicesError}
         provider={at === 1 ? null : at === 2 ? storage : status.provider}
         way={connected ? null : choosing ? way : (intent ?? way)}
       />

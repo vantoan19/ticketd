@@ -183,6 +183,43 @@ export function QuickCapturePage({
         </Alert>
       )}
 
+      <SettingsSection title="Menu bar">
+        <SettingsList>
+          <SettingsRow
+            variant="top"
+            title="Show icon in menu bar"
+            titleId="qc-tray-enabled-label"
+            description="Left-click opens Quick Capture. Right-click opens the ticketd menu."
+            trailing={
+              <Switch
+                aria-labelledby="qc-tray-enabled-label"
+                checked={settings.trayEnabled}
+                disabled={controlsDisabled}
+                onCheckedChange={(trayEnabled) =>
+                  void persist({ ...settings, trayEnabled })
+                }
+              />
+            }
+          />
+          <SettingsRow
+            variant="top"
+            title="Keep running in tray when closing the window"
+            titleId="qc-keep-running-label"
+            description="Closing the window hides ticketd. Active work always stays in the tray."
+            trailing={
+              <Switch
+                aria-labelledby="qc-keep-running-label"
+                checked={settings.keepInTrayOnClose}
+                disabled={controlsDisabled}
+                onCheckedChange={(keepInTrayOnClose) =>
+                  void persist({ ...settings, keepInTrayOnClose })
+                }
+              />
+            }
+          />
+        </SettingsList>
+      </SettingsSection>
+
       <SettingsSection title="Global shortcut">
         <SettingsList>
           <SettingsRow
@@ -261,43 +298,6 @@ export function QuickCapturePage({
               </div>
             )}
           </SettingsRow>
-        </SettingsList>
-      </SettingsSection>
-
-      <SettingsSection title="Menu bar">
-        <SettingsList>
-          <SettingsRow
-            variant="top"
-            title="Show icon in menu bar"
-            titleId="qc-tray-enabled-label"
-            description="Left-click opens Quick Capture. Right-click opens the ticketd menu."
-            trailing={
-              <Switch
-                aria-labelledby="qc-tray-enabled-label"
-                checked={settings.trayEnabled}
-                disabled={controlsDisabled}
-                onCheckedChange={(trayEnabled) =>
-                  void persist({ ...settings, trayEnabled })
-                }
-              />
-            }
-          />
-          <SettingsRow
-            variant="top"
-            title="Keep running in tray when closing the window"
-            titleId="qc-keep-running-label"
-            description="Closing the window hides ticketd. Active work always stays in the tray."
-            trailing={
-              <Switch
-                aria-labelledby="qc-keep-running-label"
-                checked={settings.keepInTrayOnClose}
-                disabled={controlsDisabled}
-                onCheckedChange={(keepInTrayOnClose) =>
-                  void persist({ ...settings, keepInTrayOnClose })
-                }
-              />
-            }
-          />
         </SettingsList>
       </SettingsSection>
 

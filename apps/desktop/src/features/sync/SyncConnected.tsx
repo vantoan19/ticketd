@@ -593,7 +593,13 @@ function StopSyncing({ status }: { status: SyncStatus }) {
       state="done"
       icon={<StorageMark provider={status.provider} size={15} />}
       title={storageName(status.provider).full}
-      answer={<span className="wrap-anywhere">{status.account}</span>}
+      answer={
+        <span className="wrap-anywhere">
+          {status.s3
+            ? `profile “${status.s3.profile}” · ${status.account}`
+            : status.account}
+        </span>
+      }
       action={
         <Button
           variant="ghost"

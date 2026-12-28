@@ -377,7 +377,8 @@ test("a device list that cannot be read still shows this computer", async () => 
     await screen.findByText("New tickets here are T-KQ1, T-KQ2…"),
   ).toBeTruthy();
   expect(screen.queryByText("Mac mini")).toBeNull();
-  expect(await screen.findByText("Join from Settings there")).toBeTruthy();
+  expect(await screen.findByText("Couldn't read computers")).toBeTruthy();
+  expect(screen.queryByText("Join from Settings there")).toBeNull();
 });
 
 async function openRenameDialog() {
