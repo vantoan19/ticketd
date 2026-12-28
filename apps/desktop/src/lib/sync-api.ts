@@ -50,6 +50,7 @@ const reviewItemSchema = z.object({
     "workspace_instructions",
     "plan",
     "project",
+    "project_status",
     "automation_agent",
     "agent_memory",
     "automation",
