@@ -559,20 +559,34 @@ pub(crate) async fn write_bounded(
     child: &AsyncMutex<Box<dyn ChildProcess>>,
     bytes: &[u8],
     bound: Duration,
-) -> io::Result<()> {
-    let Some(writer) = stdin.as_mut() else {
-        return Err(io::ErrorKind::BrokenPipe.into());
-    };
+    admission: Option<&crate::advice::ChatPromptAdmission>,
+) -> Result<(), crate::connection::WriteFailure> {
+    use crate::connection::WriteFailure;
+    let writer = stdin.as_mut().ok_or(WriteFailure::Lost)?;
     let written = timeout(bound, async {
-        writer.write_all(bytes).await?;
-        writer.flush().await
+        let sent = if let Some(input) = admission {
+            input.write_first(writer, bytes).await?
+        } else {
+            0
+        };
+        writer
+            .write_all(&bytes[sent..])
+            .await
+            .map_err(|_| WriteFailure::Lost)?;
+        writer.flush().await.map_err(|_| WriteFailure::Lost)
     });
     match written.await {
+        Ok(Err(WriteFailure::Refused(reason))) => {
+            // Preparation can already have advanced the protocol's Turn and
+            // allocated a pending reply. Never reuse that session for a retry.
+            *stdin = None;
+            Err(WriteFailure::Refused(reason))
+        }
         Ok(result) => result,
         Err(_) => {
             *stdin = None;
             child.lock().await.kill().await;
-            Err(io::ErrorKind::TimedOut.into())
+            Err(WriteFailure::Lost)
         }
     }
 }

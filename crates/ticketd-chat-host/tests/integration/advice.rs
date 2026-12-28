@@ -211,6 +211,12 @@ impl Fixture {
     /// Makes the lead's Chat one of a Document discussion: the person invites Reviewer
     /// from a selected passage, and its turn is running.
     async fn invite_lead(&mut self, request_id: &str, turn: &str) -> AgentRequest {
+        let request = self.queue_invitation(request_id).await;
+        begin(&self.lead, turn).await;
+        request
+    }
+
+    async fn queue_invitation(&mut self, request_id: &str) -> AgentRequest {
         let mut core = self.core();
         let discussion = match &self.discussion {
             Some(discussion) => discussion.clone(),
@@ -264,7 +270,6 @@ impl Fixture {
             .await
             .unwrap();
         settle().await;
-        begin(&self.lead, turn).await;
         request
     }
 
@@ -796,6 +801,22 @@ async fn a_stop_just_before_publication_stops_the_helper_and_publishes_nothing()
 
     assert_eq!(f.state("a1"), AdviceState::Cancelled);
     assert!(f.replies().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_one_discussion_request_preserves_a_queued_sibling() {
+    let mut f = Fixture::new();
+    let active = f.invite_lead("r1", "turn-1").await;
+    let queued = f.queue_invitation("r2").await;
+    assert_eq!(active.chat_id, queued.chat_id);
+    f.advice.stop_agent_request("r1").await.unwrap();
+    end(&f.lead, "turn-1", TurnOutcome::Interrupted).await;
+    f.host.resume_queue(&f.chat).await.unwrap();
+    f.wait_for_lead_submissions(2).await;
+    begin(&f.lead, "turn-2").await;
+    f.lead_answers("turn-2", "Second answer.").await;
+    f.core().publish_agent_answers().unwrap();
+    assert_eq!(f.replies(), ["Second answer."]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use ticketd_chat_host::SendMode;
 use ticketd_core::{
-    AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
-    FileLocator, NewAgentRequest, NewChat, NewSelection,
+    AgentRequest, ChangeTarget, DiscussionSource, DiscussionSourceKind, FileLocator,
+    NewAgentRequest, NewChat, NewSelection,
 };
 
 use super::{
@@ -265,24 +265,10 @@ impl Chats {
 
     /// Stop one request: publication is revoked before anything is cancelled.
     pub async fn stop_agent_request(&self, request_id: &str) -> Outcome<AgentRequest> {
-        let request = self.workspace()?.stop_agent_request(request_id)?;
-        if request.state != AgentRequestState::Stopped {
-            return Ok(request);
-        }
-        if let Some(message) = &request.message_id {
-            let withdrawn = self
-                .workspace()?
-                .withdraw_chat_input(&request.chat_id, message)
-                .is_ok();
-            let host = self.host()?;
-            if withdrawn {
-                host.notify_changed(&request.chat_id).await?;
-            } else {
-                host.stop(&request.chat_id).await?;
-            }
-            self.advice(host).stop_abandoned(&request.chat_id).await?;
-        }
-        Ok(request)
+        Ok(self
+            .advice(self.host()?)
+            .stop_agent_request(request_id)
+            .await?)
     }
 
     /// Mark read the Chats whose latest outcome these discussions show.

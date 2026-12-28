@@ -43,6 +43,7 @@ struct ChatStop {
 pub(crate) struct AdviceStops {
     pending: HashMap<String, u64>,
     chats: HashMap<String, ChatStop>,
+    changed: Arc<tokio::sync::Notify>,
 }
 
 impl AdviceStops {
@@ -66,6 +67,7 @@ impl AdviceStops {
         let state = self.chats.entry(lead.to_owned()).or_default();
         state.epoch += 1;
         state.stopped = true;
+        self.changed.notify_waiters();
         self.pending.insert(lead.to_owned(), state.epoch);
         let chats = state
             .advisers
@@ -118,6 +120,16 @@ impl ChatPromptAdmission {
 
     pub(crate) fn check(&self) -> Result<(), crate::Refusal> {
         let mut stops = self.lifecycle.advice_stops();
+        self.validate(&stops)?;
+        self.started(&mut stops);
+        Ok(())
+    }
+
+    pub(crate) fn before_prepare(&self) -> Result<(), crate::Refusal> {
+        self.validate(&self.lifecycle.advice_stops())
+    }
+
+    fn validate(&self, stops: &AdviceStops) -> Result<(), crate::Refusal> {
         if stops.epoch(&self.chat) != self.epoch
             || self
                 .lead
@@ -126,12 +138,47 @@ impl ChatPromptAdmission {
         {
             return Err(crate::Refusal::UnknownRequest);
         }
+        Ok(())
+    }
+
+    fn started(&self, stops: &mut AdviceStops) {
         if self.starts_turn
             && let Some(state) = stops.chats.get_mut(&self.chat)
         {
             state.stopped = false;
         }
-        Ok(())
+    }
+
+    /// Serialize Stop with the first successful nonblocking write. Never hold
+    /// the mark across serialization, a wait for pipe capacity, or a flush.
+    pub(crate) async fn write_first(
+        &self,
+        writer: &mut crate::stdio::Writer,
+        bytes: &[u8],
+    ) -> Result<usize, crate::connection::WriteFailure> {
+        use crate::connection::WriteFailure;
+        use std::task::Poll;
+        use tokio::io::AsyncWrite;
+        let changed = self.lifecycle.advice_stops().changed.clone();
+        loop {
+            let stopped = changed.notified();
+            let attempt = std::future::poll_fn(|cx| {
+                let mut stops = self.lifecycle.advice_stops();
+                self.validate(&stops).map_err(WriteFailure::Refused)?;
+                match std::pin::Pin::new(&mut *writer).poll_write(cx, bytes) {
+                    Poll::Pending => Poll::Pending,
+                    Poll::Ready(Ok(0) | Err(_)) => Poll::Ready(Err(WriteFailure::Lost)),
+                    Poll::Ready(Ok(written)) => {
+                        self.started(&mut stops);
+                        Poll::Ready(Ok(written))
+                    }
+                }
+            });
+            tokio::select! {
+                _ = stopped => continue,
+                result = attempt => return result,
+            }
+        }
     }
 }
 
@@ -217,6 +264,34 @@ impl AdviceCoordinator {
         Ok(())
     }
 
+    /// A discussion Stop revokes one request, never its queued siblings.
+    pub async fn stop_agent_request(
+        &self,
+        request_id: &str,
+    ) -> Result<ticketd_core::AgentRequest, HostError> {
+        let id = request_id.to_owned();
+        let (request, withdrawn) = self
+            .core(move |core| {
+                let request = core.stop_agent_request(&id)?;
+                let withdrawn = request
+                    .message_id
+                    .as_ref()
+                    .filter(|_| request.state == ticketd_core::AgentRequestState::Stopped)
+                    .map(|message| core.withdraw_chat_input(&request.chat_id, message).is_ok());
+                Ok((request, withdrawn))
+            })
+            .await?;
+        if let Some(withdrawn) = withdrawn {
+            if withdrawn {
+                self.host.notify_changed(&request.chat_id).await?;
+            } else {
+                self.host.stop_one(&request.chat_id).await?;
+            }
+            self.stop_abandoned(&request.chat_id).await?;
+        }
+        Ok(request)
+    }
+
     /// Stop the advisers a lead's Chat no longer waits for.
     pub async fn stop_abandoned(&self, lead_chat_id: &str) -> Result<(), HostError> {
         let lead = lead_chat_id.to_owned();
@@ -293,4 +368,38 @@ impl ChatHost {
         })
         .await
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsent() {
+    use crate::{PromptAdmission, RuntimeGeneration, connection::Connection};
+    use tokio::io::AsyncWriteExt;
+
+    let lifecycle = Arc::new(HostLifecycle::default());
+    let admission =
+        ChatPromptAdmission::register(&lifecycle, "helper", Some("lead".into()), true).unwrap();
+    let (mut peer, mut io) = crate::scripted::pipes_with_input_capacity(2);
+    io.stdin.write_all(b"0\n").await.unwrap();
+    let (connection, _) =
+        Connection::new(io, RuntimeGeneration(1), &ticketd_core::harnesses::CODEX);
+    let write = connection.write_checked(
+        || Ok(([b"1\n".to_vec()], ())),
+        Some(PromptAdmission::Chat(admission)),
+    );
+    tokio::pin!(write);
+    tokio::select! {
+        biased;
+        _ = &mut write => panic!("input pipe was full"),
+        () = tokio::task::yield_now() => {}
+    }
+    lifecycle.advice_stops().mark("lead");
+    assert_eq!(peer.written().await, 0);
+    let outcome = write.await;
+    assert_eq!(peer.try_written().await.unwrap(), None);
+    assert!(matches!(
+        outcome,
+        Err(crate::connection::WriteFailure::Refused(
+            crate::Refusal::UnknownRequest
+        ))
+    ));
 }

@@ -80,16 +80,30 @@ impl Connection {
         admission: Option<PromptAdmission>,
     ) -> Result<T, WriteFailure> {
         let mut stdin = self.stdin.lock().await;
-        let _prompt = PromptAdmission::for_write(admission)
-            .await
-            .map_err(WriteFailure::Refused)?;
+        let (mut first, _prompt) = match admission {
+            Some(PromptAdmission::Chat(chat)) => {
+                chat.before_prepare().map_err(WriteFailure::Refused)?;
+                (Some(chat), None)
+            }
+            other => (
+                None,
+                PromptAdmission::for_write(other)
+                    .await
+                    .map_err(WriteFailure::Refused)?,
+            ),
+        };
         let (frames, prepared) = prepare().map_err(WriteFailure::Refused)?;
         let deadline = Instant::now() + WRITE_TIMEOUT;
         for frame in frames {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            write_bounded(&mut stdin, &self.child, &frame, remaining)
-                .await
-                .map_err(|_| WriteFailure::Lost)?;
+            write_bounded(
+                &mut stdin,
+                &self.child,
+                &frame,
+                remaining,
+                first.take().as_deref(),
+            )
+            .await?;
         }
         Ok(prepared)
     }
