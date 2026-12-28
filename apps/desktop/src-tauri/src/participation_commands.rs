@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection, Ticket,
+    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
+    Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, StartTicketInput, Created, FileAsk, LinkRef, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef,
+    StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -220,9 +222,7 @@ fn chat_assign_to_start(
     expected: Option<String>,
 ) -> Result<Ticket, BridgeFailure> {
     open_workspace()
-        .and_then(|mut workspace| {
-            workspace.assign_agent_to_start(&reference, &agent_id, expected)
-        })
+        .and_then(|mut workspace| workspace.assign_agent_to_start(&reference, &agent_id, expected))
         .map_err(BridgeFailure::from)
 }
 

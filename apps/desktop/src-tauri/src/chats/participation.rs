@@ -156,10 +156,7 @@ impl Chats {
     /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
     /// start is one Chat: while that Chat works, or while its first message has not
     /// gone out, starting again answers with it and sends what is missing.
-    pub async fn start_on_ticket(
-        self: &Arc<Self>,
-        input: StartTicketInput,
-    ) -> Outcome<Created> {
+    pub async fn start_on_ticket(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
         let _one_at_a_time = self.ticket_starts.lock().await;
         let host = self.host()?;
         let chats = Arc::clone(self);
@@ -237,9 +234,8 @@ impl Chats {
     ) -> Outcome<()> {
         let chat = self.workspace()?.chat(&last.chat_id)?;
         if chat.folder_managed {
-            std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
-                failed(format!("could not create the Chat's folder: {error}"))
-            })?;
+            std::fs::create_dir_all(&chat.execution_folder)
+                .map_err(|error| failed(format!("could not create the Chat's folder: {error}")))?;
         }
         let settings = StartSettings {
             model: now.model,
@@ -253,9 +249,14 @@ impl Chats {
                 .await
                 .map_err(ChatFailure::from)?;
         } else {
-            host.send(&chat.id, Some(&last.request_id), &now.message, SendMode::Auto)
-                .await
-                .map_err(ChatFailure::from)?;
+            host.send(
+                &chat.id,
+                Some(&last.request_id),
+                &now.message,
+                SendMode::Auto,
+            )
+            .await
+            .map_err(ChatFailure::from)?;
         }
         Ok(())
     }
