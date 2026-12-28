@@ -461,13 +461,14 @@ export function StatusFlow({
       : removal.target
         ? ` ${plural(count, "ticket")} moved to ${removal.target.name}.`
         : ` ${plural(count, "ticket")} now ${count === 1 ? "shows" : "show"} Canceled.`;
-    // Without a target there was no panel to say what pauses.
+    // Without a target there was no panel to say what pauses. That then takes the
+    // place of the tickets: the line has no room for both beside Undo.
     const off = removal.switched_off?.length;
     const paused = !to && off ? ` ${plural(off, "Automation")} paused.` : "";
     line.show({
       message:
         moved || paused
-          ? `Deleted ${item.name}.${moved}${paused}`
+          ? `Deleted ${item.name}.${paused || moved}`
           : `Deleted ${item.name}`,
       undo: async () => {
         const left = await client.undoRemoval(removal);
@@ -475,7 +476,7 @@ export function StatusFlow({
         await wrote();
         if (!left.length) return;
         line.show({
-          message: `Restored ${item.name}. ${plural(left.length, "ticket")} stayed where ${left.length === 1 ? "it was" : "they were"}, because somebody moved ${left.length === 1 ? "it" : "them"} since.`,
+          message: `Restored ${item.name}. ${plural(left.length, "ticket")} moved since and stayed.`,
         });
       },
     });

@@ -328,7 +328,7 @@ test("deleting a used status asks where its tickets go, and Undo says what staye
 
   expect(
     await screen.findByText(
-      "Restored Scheduled. 1 ticket stayed where it was, because somebody moved it since.",
+      "Restored Scheduled. 1 ticket moved since and stayed.",
     ),
   ).toBeTruthy();
   expect(writes()).toContainEqual(["undo_project_status_removal", { removal }]);
@@ -461,9 +461,7 @@ test("the last Canceled status is deleted at once, and its tickets show Canceled
   fireEvent.click(await card("Rejected"));
   fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
   expect(
-    await screen.findByText(
-      "Deleted Rejected. 3 tickets now show Canceled. 1 Automation paused.",
-    ),
+    await screen.findByText("Deleted Rejected. 1 Automation paused."),
   ).toBeTruthy();
   expect(writes()).toContainEqual([
     "delete_project_status",
@@ -537,4 +535,58 @@ test("a name typed while its save runs is saved when the person has left", async
     "edit_project_status",
     { name: "Writing copy" },
   ]);
+});
+
+test("Escape on a card drops the typed name, though the box still loses the focus", async () => {
+  open();
+  await card("Drafting");
+  const plus = () => plusBetween("Idea", "Drafting");
+  const typeOnCard = (name: string) => {
+    const box = screen.getByRole("textbox", { name: "Status name" });
+    box.focus();
+    fireEvent.change(box, { target: { value: name } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    return box;
+  };
+
+  fireEvent.click(plus());
+  const fresh = typeOnCard("Printing");
+  await waitFor(() => expect(fresh.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(writes()).toEqual([]);
+
+  fireEvent.keyDown(await card("Drafting"), { key: "F2" });
+  typeOnCard("Writing");
+  const drafting = await card("Drafting");
+  await waitFor(() => expect(document.activeElement).toBe(drafting));
+  expect(writes()).toEqual([]);
+});
+
+test("with no Automation to pause, a deletion says where its tickets went", async () => {
+  statuses = {
+    own: true,
+    statuses: [...marketing, status("Rejected", "Canceled", { tickets: 1 })],
+  };
+  bridge.answer = (command) => {
+    if (command === "project_status_removal")
+      return { tickets: 1, suggested: null };
+    if (command !== "delete_project_status") return statuses;
+    statuses = { own: true, statuses: marketing };
+    return {
+      project_id: "p1",
+      status: { id: "rejected", name: "Rejected", color: "neutral" },
+      target: null,
+      tickets: [{ reference: "T-1", history_number: 1 }],
+      previous_order: [],
+    };
+  };
+  open();
+  fireEvent.click(await card("Rejected"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
+  expect(
+    await screen.findByText("Deleted Rejected. 1 ticket now shows Canceled."),
+  ).toBeTruthy();
 });

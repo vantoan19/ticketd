@@ -5,7 +5,7 @@ use serde_json::json;
 use ticketd_core::{
     Automation, AutomationDefinition, BatchOperation, Error, ProjectStatusEdit, ProjectStatusRef,
     RecordKind, Status, StatusPlace, Step, StepAction, Ticket, TicketFilter, TicketPatch,
-    TicketTagColor, Trigger, Workspace, WriteRequest, WriteResult,
+    TicketTagColor, Trigger, Workspace, WorkspaceEventType, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -1043,4 +1043,61 @@ fn the_last_canceled_status_goes_without_a_target_and_its_tickets_show_canceled(
         .undo_project_status_removal(&removal)
         .unwrap();
     assert_eq!(world.shown(&reference), is(Status::Canceled, "Rejected"));
+}
+
+/// Its row never names the status it shows, so writing the next one down must still
+/// count as a change.
+#[test]
+fn deleting_a_default_is_a_version_and_an_event_of_a_ticket_that_names_only_its_kind() {
+    for (kind_shown, deleted, target) in [
+        (Status::InProgress, "In progress", Some("Drafting")),
+        (Status::InProgress, "In progress", Some("Editing")),
+        (Status::Canceled, "Rejected", None),
+    ] {
+        let mut world = world();
+        let reference = world.create("Older than the statuses");
+        world
+            .workspace
+            .change_ticket(&reference, kind(kind_shown))
+            .unwrap();
+        world.add("Drafting", Status::InProgress);
+        world.add("Editing", Status::InProgress);
+        if target.is_none() {
+            world.add("Rejected", Status::Canceled);
+        }
+        let old = world
+            .workspace
+            .project_statuses(&world.project)
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == deleted)
+            .and_then(|status| status.id)
+            .unwrap();
+        let versions = |world: &World| {
+            world
+                .workspace
+                .versions(RecordKind::Ticket, &reference)
+                .unwrap()
+        };
+        let before = versions(&world).len();
+        let cursor = world.workspace.workspace_event_head().unwrap();
+
+        world
+            .workspace
+            .delete_project_status(&world.project, deleted, target, None)
+            .unwrap();
+
+        let after = versions(&world);
+        assert_eq!(after.len(), before + 1, "{target:?}");
+        assert_eq!(after[0].changed, ["status"]);
+        let version = world.workspace.version(after[0].id).unwrap();
+        assert_eq!(version.project_status.unwrap().id, old, "{target:?}");
+        let events = world.workspace.workspace_events_after(cursor, 100).unwrap();
+        let [event] = &events[..] else {
+            panic!("one event: {events:?}");
+        };
+        assert_eq!(event.kind, WorkspaceEventType::TicketStatusChanged);
+        assert_eq!(event.previous.as_ref().unwrap()["project_status"], old);
+    }
 }

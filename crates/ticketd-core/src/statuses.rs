@@ -1182,7 +1182,11 @@ impl Workspace {
             for automation in &switched_off {
                 automations::switch_off(scope, automation)?;
             }
-            // Deleted first: a ticket that names only its kind must not show this status.
+            // A ticket that names only its kind shows the default. Write this one down, so
+            // that its move counts as a change, then delete, so that no other one shows it.
+            if default_of(scope, Some(project_id), row.kind)?.as_deref() == Some(row.id.as_str()) {
+                pin(scope, project_id, row.kind)?;
+            }
             scope.execute(
                 "UPDATE project_statuses SET trashed = 1 WHERE id = ?1",
                 [&row.id],

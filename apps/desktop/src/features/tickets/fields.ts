@@ -176,7 +176,7 @@ export function parseDay(text: string, locale?: string): string | null {
     `${typed.slice(0, at)} ${typed.slice(at + name.length)}`;
   const names = [...weekdays]
     .filter((name) => typed.includes(name))
-    .sort((a, b) => b.length - a.length);
+    .sort((a, b) => typed.indexOf(a) - typed.indexOf(b) || b.length - a.length);
   for (const words of [
     typed,
     ...names.map((name) => cut(name, typed.indexOf(name))),

@@ -17,6 +17,8 @@ export function NameInput({
   onEscape: () => void;
 }) {
   const field = useRef<HTMLInputElement>(null);
+  // Escape took the name back: the box loses the focus while its card still fades out.
+  const escaped = useRef(false);
   // After the click or key that opened it has finished moving focus.
   useLayoutEffect(() => {
     const id = setTimeout(() => {
@@ -35,7 +37,7 @@ export function NameInput({
       placeholder="Name"
       maxLength={80}
       onChange={(event) => onText(event.target.value)}
-      onBlur={onLeave}
+      onBlur={() => escaped.current || onLeave()}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -43,6 +45,7 @@ export function NameInput({
         }
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.stopPropagation();
+          escaped.current = true;
           onEscape();
         }
       }}

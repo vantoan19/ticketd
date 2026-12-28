@@ -81,6 +81,8 @@ describe("calendar days", () => {
     ["4/12/202", "de-DE", "4/12/202"],
     // "mar" is Tuesday as well as March.
     ["3 mar", "es-ES", "2026-03-03"],
+    // Albanian "sht" is Saturday and September: the weekday that comes first is cut first.
+    ["mar, 1 sht", "sq", "2026-09-01"],
     // What names the month counts, whatever weekday is written with it.
     ["12月5日周五", "zh-CN", "2026-12-05"],
   ])("reads %j in %s", (text, locale, day) => {
@@ -95,6 +97,7 @@ describe("calendar days", () => {
     // Weekdays inside other words or against the day, and months like weekdays.
     ...["es-ES", "it-IT", "hu-HU", "he-IL", "ca-ES", "et-EE"],
     ...["zh-CN", "zh-TW", "zh-HK"],
+    "sq",
   ])("the box's own text is read back in %s", (locale) => {
     vi.useFakeTimers({ now: new Date(2026, 11, 2) });
     for (const year of [2026, 2027])
