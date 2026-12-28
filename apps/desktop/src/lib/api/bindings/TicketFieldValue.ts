@@ -6,6 +6,6 @@ import type { FieldType } from "./FieldType";
  */
 export type TicketFieldValue = { id: string, name: string, type: FieldType,
 /**
- * Text, a number or `true`.
+ * Text, a number, `true`, or for a choice field a [`FieldOption`] or a list of them.
  */
-value: string | number | boolean, };
+value: string | number | boolean | { id: string, name: string, color: import("./TicketTagColor").TicketTagColor } | Array<{ id: string, name: string, color: import("./TicketTagColor").TicketTagColor }>, };

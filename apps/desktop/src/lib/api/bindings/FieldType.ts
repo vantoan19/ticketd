@@ -3,4 +3,4 @@
 /**
  * What a field holds. A field's type never changes.
  */
-export type FieldType = "text" | "number" | "date" | "link" | "checkbox";
+export type FieldType = "text" | "number" | "date" | "link" | "checkbox" | "single" | "multiple" | "agent";
