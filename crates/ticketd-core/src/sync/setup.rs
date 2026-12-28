@@ -52,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
+const RECORDS: &str = "('ticket', 'document', 'board', 'note', 'plan', 'project', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -971,6 +971,10 @@ named_pending_records! {
         "SELECT reference, title FROM tickets WHERE id = ?1",
     Document("document", "d.id IN (SELECT id FROM documents)") =>
         "SELECT NULL, COALESCE(title, '') FROM documents WHERE id = ?1",
+    Board("board", "d.id IN (SELECT id FROM boards)") =>
+        "SELECT NULL, name FROM boards WHERE id = ?1",
+    Note("note", "d.id IN (SELECT id FROM notes)") =>
+        "SELECT NULL, substr(body, 1, instr(body || char(10), char(10)) - 1) FROM notes WHERE id = ?1",
     Artifact("artifact", "d.id IN (SELECT id FROM artifacts UNION SELECT artifact_id FROM artifact_retired)") =>
         "SELECT NULL, title FROM artifacts WHERE id = ?1
          UNION ALL SELECT NULL, title FROM artifact_retired WHERE artifact_id = ?1",
@@ -1470,7 +1474,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?
@@ -1624,16 +1628,16 @@ impl Workspace {
 
     /// Replace this Workspace with the one in `folder_id` of the storage.
     ///
-    /// The two are never merged: the local Workspace is saved whole as a safety
-    /// backup (returned) and an empty one bound to the folder takes its place,
-    /// keeping this desktop's sign-in and sync settings. The next
-    /// [`Workspace::sync_now`] on the returned Workspace is the first download.
-    /// No other connection to this Workspace may be open.
+    /// The two are never merged: when a file exists at the local path, it is
+    /// saved whole as a safety backup (returned) and an empty one bound to the
+    /// folder takes its place, keeping this desktop's sign-in and sync
+    /// settings. The next [`Workspace::sync_now`] on the returned Workspace is
+    /// the first download. No other connection to this Workspace may be open.
     pub fn sync_download_workspace(
         self,
         remote: &dyn RemoteStorage,
         folder_id: &str,
-    ) -> Result<(Workspace, PathBuf), Error> {
+    ) -> Result<(Workspace, Option<PathBuf>), Error> {
         let (workspace, outcome) = self.sync_download_with_safety_copy(remote, folder_id, None)?;
         if let Some(error) = outcome.sync_error {
             tracing::warn!(

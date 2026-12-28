@@ -175,7 +175,7 @@ export function toFailure(reason: unknown): BridgeFailure {
       parsed.data.index ?? null,
       parsed.data.fields ?? [],
       parsed.data.cause ?? null,
-      parsed.data.safety_backup,
+      parsed.data.safety_backup ?? undefined,
     );
   return new BridgeFailure(
     "failed",

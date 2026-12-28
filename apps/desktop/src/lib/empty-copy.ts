@@ -121,7 +121,12 @@ const COPY = {
   },
   "documents-all": {
     title: "No Documents yet",
-    sentence: "Capture a thought to start a Document.",
+    sentence: "Documents you create appear here.",
+  },
+  "whiteboards-trash": {
+    title: "Trash is empty",
+    sentence:
+      "Notes and boards you move to Trash stay here until you restore them.",
   },
   "documents-trash": {
     title: "Trash is empty",

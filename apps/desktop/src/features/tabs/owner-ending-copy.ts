@@ -11,6 +11,8 @@ export function ownerKindNoun(kind: MainObjectOwner["kind"]): string {
       return "Plan";
     case "ticket":
       return "ticket";
+    case "board":
+      return "board";
   }
 }
 

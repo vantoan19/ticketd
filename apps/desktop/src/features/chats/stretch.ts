@@ -111,6 +111,11 @@ export function stretchWords(rows: TurnRow[]): string {
     else if (row.kind === "record") {
       const change = row.change;
       if (change.kind === "document") note(change.document_id);
+      else if (
+        change.kind === "notes_added" ||
+        change.kind === "notes_rewritten"
+      )
+        note(change.board_id);
       else note(change.reference, change.reference);
     } else if (row.kind === "step") {
       const step = row.step;

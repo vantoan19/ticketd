@@ -45,6 +45,7 @@ const DESTINATION_NAMES = {
   documents: "Documents",
   artifacts: "Artifacts",
   attachments: "Files",
+  whiteboards: "Whiteboards",
   chats: "Chats",
   agents: "Agents",
   automations: "Automations",

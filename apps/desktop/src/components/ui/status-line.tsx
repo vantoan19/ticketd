@@ -275,7 +275,9 @@ function FloatingLine({
     : shown.action;
   const lifetime = error
     ? null
-    : shown.undo || action?.label === "Undo"
+    : shown.undo ||
+        action?.label === "Undo" ||
+        shown.secondaryAction?.label === "Undo"
       ? STATUS_LINE_TIMINGS.undo
       : STATUS_LINE_TIMINGS.plain;
   const [hovered, setHovered] = useState(false);

@@ -101,6 +101,8 @@ The command's JSON result gives the bundle directory and export status.
 
 ## Workspace JSON snapshot
 
+Boards and notes are left out until Whiteboards export exists. A backup includes them.
+
 `ticketd export` writes a UTF-8 JSON document to stdout. `ticketd export --file PATH`
 writes a new file; the desktop's Settings › Backups & export page opens a native save dialog. File
 exports refuse to overwrite an existing path and are published only after the

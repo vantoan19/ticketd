@@ -77,7 +77,7 @@ fn a_replace_saves_this_computers_workspace_before_it_is_replaced() {
 
     let (joined, safety) = b.sync_download_workspace(&desks.remote, &folder).unwrap();
 
-    let saved = Workspace::open(&safety).unwrap();
+    let saved = Workspace::open(safety.unwrap()).unwrap();
     let titles = |workspace: &Workspace| -> Vec<String> {
         workspace
             .list_tickets()
@@ -137,7 +137,7 @@ fn setup_continues_the_download_when_the_replacement_was_installed_with_a_sync_w
             .unwrap()
             .contains("injected final restore sync failure")
     );
-    let saved = Workspace::open(outcome.safety_backup).unwrap();
+    let saved = Workspace::open(outcome.safety_backup.unwrap()).unwrap();
     assert_eq!(
         saved.show_ticket(&original.reference).unwrap().title,
         original.title
@@ -183,7 +183,7 @@ fn setup_keeps_the_installed_state_and_complete_safety_copy_when_reopen_fails() 
         panic!("setup cannot return a Workspace when recovering its installed files failed");
     };
     let ticketd_core::Error::InstalledWorkspaceUnavailable {
-        safety,
+        safety: Some(safety),
         sync_warning,
         source,
     } = &error

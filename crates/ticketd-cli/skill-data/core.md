@@ -29,7 +29,7 @@ Run `ticketd instructions` before ticketd work in your own terminal. In a
 ticketd Chat, use any workflow guide sent with the first message.
 
 Before a listed kind of work, run `ticketd instructions <topic>`. Use `updates`
-for Activities and `files` for Files. Plain-text reads infer an active
+for Activities, `files` for Files and `whiteboards` for boards and notes. Plain-text reads infer an active
 Project from a registered checkout or managed worktree. Pass
 `--project PROJECT_ID` to choose a Project explicitly, including an archived
 Project, or `--workspace` to read only the Workspace. Choose one of those flags
@@ -79,6 +79,7 @@ in a row, load that row's guide; load only the guides your task reaches.
 | ---------------------------------------------------------------------------------------------- | ------------------------------ |
 | Find, create, edit, or relate a ticket; register a project; attach evidence                    | `ticketd skills get tickets`   |
 | Retrieve context; read or write a Document, Activity, Plan, or Artifact; browse a graph        | `ticketd skills get context`   |
+| Read or change a Whiteboard or a note on it                                                    | `ticketd skills get boards`    |
 | Send a write that must survive a retry, replace shared text, or change several tickets at once | `ticketd skills get writes`    |
 | Touch a ticket an external source owns, change source settings, refresh, or publish            | `ticketd skills get sources`   |
 | Move, back up, restore, or export the workspace; use reminders or the personal inbox           | `ticketd skills get workspace` |

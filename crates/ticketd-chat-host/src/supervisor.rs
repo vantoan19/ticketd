@@ -3889,7 +3889,12 @@ impl Supervisor {
                     message_id,
                     native_session.as_ref().map(|id| id.0.as_str()),
                 )?;
-                let attachments = core.chat_message_attachment_contents(chat, message_id)?;
+                let mut attachments = core.chat_message_attachment_contents(chat, message_id)?;
+                let shared = core.chat_input_note_context(chat, message_id)?;
+                let shared = shared.map(|(text, pictures)| {
+                    attachments.extend(pictures);
+                    text
+                });
                 if !starts_turn
                     && !allows_images
                     && attachments.iter().any(ChatAttachmentContent::is_image)
@@ -4004,6 +4009,7 @@ impl Supervisor {
                 Ok(PreparedDispatch::Ready((
                     message,
                     attachments,
+                    shared,
                     guide,
                     agent,
                     address,
@@ -4011,7 +4017,7 @@ impl Supervisor {
                 )))
             })
             .await;
-        let (message, attachments, guide, agent, address, chat_admission) = match recorded {
+        let (message, attachments, shared, guide, agent, address, chat_admission) = match recorded {
             Ok(PreparedDispatch::Ready(recorded)) => recorded,
             Ok(PreparedDispatch::NeedsNewTurn) if self.stop_revision == stop_revision => {
                 return DispatchProgress::NeedsNewTurn;
@@ -4150,6 +4156,7 @@ impl Supervisor {
             preamble.as_deref(),
             note.as_ref().map(|note| note.text.as_str()),
             finished_note.as_deref(),
+            shared.as_deref(),
         ]
         .into_iter()
         .flatten()

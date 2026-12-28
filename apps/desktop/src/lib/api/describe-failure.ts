@@ -71,6 +71,7 @@ function plainCause(
   code: ReportedFailureCode,
   message: string,
   readable: boolean,
+  safetyBackup?: string,
 ): string {
   switch (code) {
     case "workspace_read_only":
@@ -82,7 +83,9 @@ function plainCause(
     case "workspace_unreadable":
       return "ticketd can't read the workspace file. Nothing changed.";
     case "installed_workspace_unavailable":
-      return "This Workspace was replaced. Its safety backup is available.";
+      return safetyBackup
+        ? "This Workspace was replaced. Its safety backup is available."
+        : "This Workspace was replaced.";
     case "not_found":
       // The S3 bucket check says which bucket is missing, in words for people.
       return readable && sentence(message)
@@ -236,7 +239,7 @@ export function describeFailure(
       // A read commits nothing, so an unclassified one can say so.
       code === "failed" && !readable && action.startsWith("load ")
         ? "Nothing was changed. Try again, or open Details to see why."
-        : plainCause(code, failure.message, readable),
+        : plainCause(code, failure.message, readable, failure.safetyBackup),
     action: nextStep(code),
     details: failure.message,
     ...(code === "installed_workspace_unavailable" &&

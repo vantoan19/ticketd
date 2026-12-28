@@ -24,6 +24,13 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::RemoteAttachmentRemoved(value) => serde_json::to_string(&value)?,
         WriteResult::Attachment(value) => serde_json::to_string(&value)?,
         WriteResult::Document(value) => serde_json::to_string(&value)?,
+        WriteResult::Note(value) => serde_json::to_string(&value)?,
+        WriteResult::Notes(value) => serde_json::to_string(&value)?,
+        WriteResult::Board(value) => serde_json::to_string(&value)?,
+        WriteResult::Group(value) => serde_json::to_string(&value)?,
+        WriteResult::BoardBatch(value) => serde_json::to_string(&value)?,
+        WriteResult::NotesMoved(value) => serde_json::to_string(&value)?,
+        WriteResult::BoardRenamed | WriteResult::GroupRenamed => serde_json::to_string(&())?,
         WriteResult::Ticket(value) => serde_json::to_string(&value)?,
         WriteResult::Tickets(value) => serde_json::to_string(&value)?,
         WriteResult::PlanTicketMove(value) => serde_json::to_string(&value)?,
@@ -39,9 +46,14 @@ pub fn bare(result: WriteResult) -> Result<String, Failure> {
         WriteResult::Project(value) => serde_json::to_string(&value)?,
         WriteResult::Plan(value) => serde_json::to_string(&value)?,
         WriteResult::Reminder(Some(value)) => serde_json::to_string(&value)?,
-        WriteResult::Following(value) | WriteResult::InboxRead(value) => {
-            serde_json::to_string(&value)?
-        }
+        WriteResult::Following(value)
+        | WriteResult::InboxRead(value)
+        | WriteResult::NoteWithdrawn(value)
+        | WriteResult::NotesTrashed(value)
+        | WriteResult::BoardTrashed(value)
+        | WriteResult::NotesConnected(value)
+        | WriteResult::NoteMoveSet(value)
+        | WriteResult::NoteLinked(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::ProjectWorkflowGuideChosen(value) => serde_json::to_string(&value)?,
         WriteResult::WorkflowGuideTrashed { was_active, .. } => serde_json::to_string(&was_active)?,
@@ -204,11 +216,12 @@ pub struct BackupSaved {
 }
 
 /// `ticketd restore-workspace`: the workspace file now holding the backup, and the
-/// complete copy of what it replaced.
+/// safety copy of what it replaced when a file existed there before.
 #[derive(Serialize)]
 pub struct Restored {
     pub restored: std::path::PathBuf,
-    pub safety_backup: std::path::PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safety_backup: Option<std::path::PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_warning: Option<String>,
 }

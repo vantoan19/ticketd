@@ -1217,6 +1217,9 @@ pub(crate) fn to_ipc_owner(owner: &MainObjectOwner) -> ticketd_core::terminal_ip
         MainObjectOwner::Plan { id } => {
             ticketd_core::terminal_ipc::TerminalOwner::Plan { id: id.clone() }
         }
+        MainObjectOwner::Board { id } => {
+            ticketd_core::terminal_ipc::TerminalOwner::Board { id: id.clone() }
+        }
     }
 }
 
@@ -1700,6 +1703,8 @@ pub fn resolve_terminal_folder(
                 });
             }
         }
+        // A board has no folder of its own.
+        MainObjectOwner::Board { .. } => {}
     }
 
     if let Some(raw_default) = configured_default {

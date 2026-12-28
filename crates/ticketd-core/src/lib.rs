@@ -111,9 +111,30 @@ pub use participation::{
     MessageReferences, NewAgentRequest,
 };
 mod documents;
+mod note_links;
+mod note_tags;
+mod whiteboard_arrangement;
+mod whiteboard_batch;
+mod whiteboard_chat;
+mod whiteboard_find;
+mod whiteboard_trash;
+mod whiteboards;
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
+};
+pub use note_links::{NoteLink, NoteLinkKind};
+pub use note_tags::{NoteTagChoice, TaggedNote};
+pub use whiteboard_arrangement::Group;
+pub use whiteboard_batch::{BoardOperation, BoardOperationResult, WrittenNote};
+pub use whiteboard_chat::{ChatBoard, ChatSharedNotes, SharedNote};
+pub use whiteboard_find::{
+    BoardMatch, Connector, MoveTarget, NoteMatch, NoteMove, NotePlace, WhiteboardMatches,
+};
+pub use whiteboard_trash::Trashed;
+pub use whiteboards::{
+    Board, BoardPreview, NOTE_WIDTH, NewNote, Note, NoteChange, NoteMark, NoteSource, Place,
+    PreviewNote, SCRATCHPAD_BOARD_ID,
 };
 mod duplicates;
 pub use duplicates::{
@@ -377,7 +398,7 @@ pub use chats::{
     ChatTurnStarter, ChatTurnState, ChatWorkflowGuide, ChatWorkflowGuideStatus,
     ChatWorkflowGuideView, ChatWriteCredit, CliChatLinkResult, CliChatLinksResult, CodexAccount,
     FolderChat, NewBranchChat, NewChat, PreparedChatInput, ReviewHandoff, ReviewHandoffUnavailable,
-    SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
+    RewrittenNote, SelectedChatFile, SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction,
     TicketWorkAttempt, TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits,
     TicketWritingAgent, sub_agent_title,
 };
@@ -450,7 +471,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence or plans"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans or whiteboards"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]
@@ -528,25 +549,31 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("backup or restore failed: restore failed: {source}; safety backup: {}", safety.display())]
+    #[error(
+        "backup or restore failed: restore failed: {source}{}",
+        safety.as_deref().map_or_else(String::new, |path| format!("; safety backup: {}", path.display()))
+    )]
     Restore {
-        safety: std::path::PathBuf,
-        #[source]
-        source: Box<Error>,
-    },
-    #[error("The restored workspace was installed. Its final directory sync failed ({source}). Safety backup at {}.", safety.display())]
-    RestoreInstalled {
-        safety: std::path::PathBuf,
+        safety: Option<std::path::PathBuf>,
         #[source]
         source: Box<Error>,
     },
     #[error(
-        "The replacement Workspace was installed. Accessing it failed ({source}). Safety backup at {}.{}",
-        safety.display(),
+        "The restored workspace was installed. Its final directory sync failed ({source}).{}",
+        safety_backup_sentence(safety.as_deref())
+    )]
+    RestoreInstalled {
+        safety: Option<std::path::PathBuf>,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "The replacement Workspace was installed. Accessing it failed ({source}).{}{}",
+        safety_backup_sentence(safety.as_deref()),
         .sync_warning.as_deref().map_or_else(String::new, |warning| format!(" {warning}"))
     )]
     InstalledWorkspaceUnavailable {
-        safety: std::path::PathBuf,
+        safety: Option<std::path::PathBuf>,
         sync_warning: Option<String>,
         #[source]
         source: Box<Error>,
@@ -785,6 +812,22 @@ pub enum Error {
     MissingRelatedTicket,
     #[error("ticket title must not be empty")]
     EmptyTitle,
+    #[error("a note needs text or a picture")]
+    EmptyNote,
+    #[error("this note changed while you were writing")]
+    NoteChanged,
+    #[error("{0} is not a note color")]
+    UnknownNoteColor(String),
+    #[error("Undo belongs to the desktop. Use `ticketd board trash` to take a note off its board")]
+    UndoRequiresDesktop,
+    #[error("choose notes of one board")]
+    NotesNotOnOneBoard,
+    #[error("note not found: {0}")]
+    NoteNotFound(String),
+    #[error("board not found: {0}")]
+    BoardNotFound(String),
+    #[error("Scratchpad is permanent and cannot be renamed or moved to Trash")]
+    ScratchpadPermanent,
     #[error("a ticket title must be one line; put the rest in the description")]
     TitleNotOneLine,
     #[error("a ticket title must be at most {0} characters; put the rest in the description")]
@@ -980,6 +1023,12 @@ pub(crate) fn deserialize_project_patch<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)
+}
+
+fn safety_backup_sentence(safety: Option<&std::path::Path>) -> String {
+    safety.map_or_else(String::new, |path| {
+        format!(" Safety backup at {}.", path.display())
+    })
 }
 
 fn upload_limit_message(limit: u64) -> String {
@@ -1190,6 +1239,12 @@ pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
     _lock: std::fs::File,
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        crate::write_scope::discard_deferred_restores(&self.connection);
+    }
 }
 
 impl Workspace {
