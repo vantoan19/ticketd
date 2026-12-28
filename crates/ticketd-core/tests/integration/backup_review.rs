@@ -149,6 +149,7 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
                  DROP TABLE project_fields;
                  DROP TABLE ticket_fields;
                  DROP TABLE chat_artifact_versions;
+                 DROP TABLE chat_ticket_starts;
                  DROP TABLE artifact_favorites;
                  DROP TABLE artifact_attempt_parts;
                  DROP TABLE artifact_attempt_files;

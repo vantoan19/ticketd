@@ -183,7 +183,7 @@ test("New Agent… in a ticket's own picker reaches the host", async () => {
     <TestReads>
       <StatusLineRegion>
         <AgentPicker
-          ticket={{ reference: "T-KQ1", project_id: "p1" }}
+          ticket={{ id: "t1", reference: "T-KQ1", project_id: "p1" }}
           refresh={async () => {}}
           open
           onOpenChange={() => {}}

@@ -15,6 +15,24 @@
 [data-agent-picker] [data-slot="command-separator"] {
   margin-inline: 0;
 }
+/* Start or Working stands beside the Agent, which takes the rest. */
+.field-agent {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.field-agent > .rail-row {
+  flex: 1;
+  min-width: 0;
+}
+.field-agent > .ui-button {
+  flex: none;
+}
+/* While it runs, the Agent loses the chevron that offers another one. */
+.field-agent:has(> [data-running]) .rail-row-trailing {
+  display: none;
+}
 .agent-picker-none {
   display: grid;
   place-items: center;
