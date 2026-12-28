@@ -3,7 +3,9 @@
 ## Portable Markdown with files
 
 `ticketd export-markdown --ticket T-KQ1 --output FOLDER` exports a ticket's title,
-description and direct attachments. Use `--document ID` for a saved Document, or
+description and direct attachments. A ticket with a Project status starts with a
+YAML header that names it (`project_status: "Drafting"`), without IDs; copying a
+ticket's text leaves the header out. Use `--document ID` for a saved Document, or
 `--markdown-file PATH` for selected/current Markdown (`-` reads stdin). Use
 `--instructions` for [saved instructions and frozen Chat guides](#portable-instructions).
 Exactly one source is required. The standalone CLI needs no desktop process.
@@ -130,7 +132,8 @@ kept so that history can name it). A ticket's `project_status_id` names one of
 them, of the kind in its `status`; null shows the default status of that kind.
 A `ticket_history` status row's `from_status_id` and `to_status_id` are the
 statuses it moved between, or null for built-in ones. A move within a kind has
-equal `from_value` and `to_value`.
+equal `from_value` and `to_value`. A status row in `record_origins` carries the
+same two IDs.
 
 A ticket's `assigned_agent_id` is the ID of its saved Agent, or null. The Agent
 may have been removed, or be on another desktop. An `assigned_agent`

@@ -256,6 +256,23 @@ fn display(workspace: &Workspace, value: Option<&SyncValue>) -> String {
     }
 }
 
+/// A status with a Project's status reads as that status's name, or as its kind while
+/// the status has not arrived.
+fn status_name(workspace: &Workspace, values: &std::collections::BTreeSet<String>) -> String {
+    let part = |prefix: &str| values.iter().find_map(|value| value.strip_prefix(prefix));
+    part("Project status ")
+        .and_then(|id| project_status_name(workspace, id))
+        .or_else(|| part("Status ").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn project_status_name(workspace: &Workspace, id: &str) -> Option<String> {
+    let record = workspace
+        .export_sync_record(SyncKind::ProjectStatus, id)
+        .ok()?;
+    Some(text(&record, "name"))
+}
+
 fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
     if let SyncValue::Text(text) = value
         && let Ok(icon) = serde_json::from_str::<TicketTagIcon>(text)
@@ -578,6 +595,9 @@ fn conflict(
                                 Some(SyncValue::Text(mode)),
                             ) if mode == "replace" => "Replace Workspace".into(),
                             (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
+                            (SyncKind::Ticket, "status", Some(SyncValue::Set(values))) => {
+                                status_name(workspace, values)
+                            }
                             _ => display(workspace, value),
                         },
                     };
@@ -746,12 +766,21 @@ fn remote_key(kind: RecordKind, id: &str) -> RemoteKey {
 }
 
 /// The content History compares and restores, in the order it is shown.
-#[derive(PartialEq, Eq)]
 struct Content {
     title: String,
-    /// Tickets only.
+    /// Tickets only: the kind.
     status: Option<String>,
+    /// The id of the Project's status, when the version names one.
+    project_status: Option<String>,
     body: String,
+}
+
+/// A version that names only its kind shows that kind's default, so it equals one
+/// that names a status.
+impl PartialEq for Content {
+    fn eq(&self, other: &Self) -> bool {
+        self.title == other.title && self.body == other.body && self.same_status(other)
+    }
 }
 
 impl Content {
@@ -759,8 +788,16 @@ impl Content {
         Self {
             title: text(record, "title"),
             status: (kind == RecordKind::Ticket).then(|| text(record, "status")),
+            project_status: Some(text(record, "project_status")).filter(|id| !id.is_empty()),
             body: text(record, "body"),
         }
+    }
+
+    fn same_status(&self, other: &Self) -> bool {
+        self.status == other.status
+            && (self.project_status.is_none()
+                || other.project_status.is_none()
+                || self.project_status == other.project_status)
     }
 
     fn fields(self) -> Vec<(&'static str, String)> {
@@ -774,20 +811,41 @@ impl Content {
         Self {
             title: version.title.unwrap_or_default(),
             status: version.status.map(|status| status.to_string()),
+            project_status: version.project_status.map(|status| status.id),
             body: version.body,
         }
     }
 
     /// The fields whose value is not the one `current` has, with both values.
-    fn differences(self, current: Self) -> Vec<VersionField> {
+    fn differences(self, current: Self, workspace: &Workspace) -> Vec<VersionField> {
+        let same_status = self.same_status(&current);
+        let name = |content: &Self| {
+            content
+                .project_status
+                .as_deref()
+                .and_then(|id| project_status_name(workspace, id))
+        };
+        let names = (name(&self), name(&current));
         self.fields()
             .into_iter()
             .zip(current.fields())
-            .filter(|(earlier, current)| earlier.1 != current.1)
-            .map(|((field, value), (_, current))| VersionField {
-                field,
-                value,
-                current,
+            .filter(|(earlier, current)| {
+                if earlier.0 == "status" {
+                    !same_status
+                } else {
+                    earlier.1 != current.1
+                }
+            })
+            .map(|((field, mut value), (_, mut current))| {
+                if field == "status" {
+                    value = names.0.clone().unwrap_or(value);
+                    current = names.1.clone().unwrap_or(current);
+                }
+                VersionField {
+                    field,
+                    value,
+                    current,
+                }
             })
             .collect()
     }
@@ -858,7 +916,7 @@ fn versions(
         .map(|(index, version)| {
             // A row names what selecting it shows: where the version differs from now.
             let changed = Content::saved(workspace.version(version.id)?)
-                .differences(Content::of(kind, &record))
+                .differences(Content::of(kind, &record), workspace)
                 .into_iter()
                 .map(|difference| difference.field.to_owned())
                 .collect();
@@ -1041,7 +1099,7 @@ fn version_detail(
     let current = Content::of(kind, &workspace.export_sync_record(sync_kind(kind), id)?);
     let earlier = version_content(workspace, bound, kind, id, source, version)?;
     Ok(VersionDetail {
-        fields: earlier.differences(current),
+        fields: earlier.differences(current, workspace),
     })
 }
 
@@ -1066,19 +1124,28 @@ fn restore(
             Ok(id) => WriteRequest::RestoreVersion { id },
             Err(_) => return rejected("This version is no longer available"),
         },
-        (Source::Drive | Source::S3, RecordKind::Ticket) => WriteRequest::ChangeTicket {
-            reference: text(&record, "ref"),
-            patch: TicketPatch {
-                title: Some(earlier.title),
-                body: Some(earlier.body),
-                // Duplicate needs its canonical ticket and is set by its own workflow.
-                status: earlier
-                    .status
-                    .and_then(|status| status.parse::<Status>().ok())
-                    .filter(|status| *status != Status::Duplicate),
-                ..Default::default()
-            },
-        },
+        (Source::Drive | Source::S3, RecordKind::Ticket) => {
+            let reference = text(&record, "ref");
+            // Duplicate needs its canonical ticket and is set by its own workflow.
+            let status = earlier
+                .status
+                .and_then(|status| status.parse::<Status>().ok())
+                .filter(|status| *status != Status::Duplicate);
+            let project_status = match (status, &earlier.project_status) {
+                (Some(kind), Some(id)) => workspace.carried_project_status(&reference, id, kind)?,
+                _ => None,
+            };
+            WriteRequest::ChangeTicket {
+                reference,
+                patch: TicketPatch {
+                    title: Some(earlier.title),
+                    body: Some(earlier.body),
+                    status: status.filter(|_| project_status.is_none()),
+                    project_status,
+                    ..Default::default()
+                },
+            }
+        }
         (Source::Drive | Source::S3, RecordKind::Document) => WriteRequest::ChangeDocument {
             id: id.to_owned(),
             patch: DocumentPatch {
@@ -2215,6 +2282,94 @@ mod tests {
         assert_eq!(
             desks.here.show_ticket(&ticket.reference).unwrap().title,
             "One"
+        );
+    }
+
+    #[test]
+    fn a_project_status_comes_back_from_an_earlier_file_and_is_named_in_review() {
+        let mut desks = desks();
+        let folder = desks._directory.path().to_str().unwrap().to_owned();
+        let project = desks.there.create_project("Web", &folder).unwrap().id;
+        for name in ["Drafting", "Editing"] {
+            desks
+                .there
+                .add_project_status(
+                    &project,
+                    name,
+                    Status::InProgress,
+                    ticketd_core::TicketTagColor::Teal,
+                    None,
+                )
+                .unwrap();
+        }
+        let ticket = desks
+            .there
+            .create_ticket_in_project("Fix login", Some(&project))
+            .unwrap();
+        let named = |status: &str| TicketPatch {
+            project_status: Some(status.into()),
+            ..Default::default()
+        };
+        let reference = ticket.reference.as_str();
+        desks
+            .there
+            .change_ticket(reference, named("Drafting"))
+            .unwrap();
+        desks.remote.set_now("2026-03-01T09:00:00Z");
+        desks.sync_there();
+        desks
+            .there
+            .change_ticket(reference, named("Editing"))
+            .unwrap();
+        desks.remote.set_now("2026-03-02T09:00:00Z");
+        desks.sync_there();
+        desks.sync_here();
+        let (kind, id) = (RecordKind::Ticket, ticket.id.as_str());
+
+        let bound = Some(&desks.bound);
+        let list = versions(&desks.here, bound, kind, id, Source::S3).unwrap();
+        let detail = version_detail(&desks.here, bound, kind, id, Source::S3, &list[0].id).unwrap();
+        assert_eq!(
+            detail.fields,
+            [VersionField {
+                field: "status",
+                value: "Drafting".into(),
+                current: "Editing".into()
+            }]
+        );
+        restore(
+            &mut desks.here,
+            bound,
+            kind,
+            id,
+            Source::S3,
+            &list[0].id,
+            "r",
+        )
+        .unwrap();
+        let restored = desks.here.show_ticket(reference).unwrap();
+        assert_eq!(restored.project_status.unwrap().name, "Drafting");
+
+        desks.sync_here();
+        desks.sync_there();
+        desks
+            .there
+            .change_ticket(reference, named("In progress"))
+            .unwrap();
+        desks
+            .here
+            .change_ticket(reference, named("Editing"))
+            .unwrap();
+        desks.sync_there();
+        desks.sync_here();
+        let shown = conflict(&desks.here, SyncKind::Ticket, id, Some(&desks.bound)).unwrap();
+        assert_eq!(shown.fields.len(), 1);
+        assert_eq!(
+            (
+                shown.fields[0].local.as_str(),
+                shown.fields[0].remote.as_str()
+            ),
+            ("Editing", "In progress")
         );
     }
 

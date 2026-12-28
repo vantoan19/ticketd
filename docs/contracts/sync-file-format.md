@@ -11,6 +11,7 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Workflow guide choice   | `workspace_instructions/` | `Workflow guide.md`                                   |
 | Plan                    | `plans/`                  | The name                                              |
 | Project                 | `projects/`               | The name                                              |
+| Project status          | `project_statuses/`       | The name                                              |
 | Ticket field            | `ticket_fields/`          | The name                                              |
 | Project field           | `project_fields/`         | The field's name                                      |
 | Automation              | `automations/`            | The name, or `Untitled.md`                            |
@@ -206,6 +207,8 @@ ticketd writes each field's name as a comment after its value, and reading ignor
 
 Each field merges on its own. Lists combine both desktops' changes. Any other value changed on two desktops goes to Needs review. `status` and `project_status` are one value: both come from the same desktop, or they go to Needs review together.
 
+A ticket can name a status it cannot show: one that has not arrived, is deleted, or belongs to another Project or kind. Its kind applies, and it shows the status it would take on a move to its Project: the one with the same name and kind, else the kind's default. The desktop keeps the named status and writes it back until the ticket's status changes, so the ticket shows it if it fits again. Nothing is uploaded for this: every desktop reads the same files the same way.
+
 A format-20 file writes `group_values` only when the ticket carries grouped tags, and `scoped_tags: true` when it uses a change to Tickets scope. So a ticket that drops its format-20 entries is written byte for byte as it was before them.
 
 An externally sourced ticket carries `source_provider`, `source_external_id`, `source_locator`, `source_display`, `source_url`, `source_origin` (imported or published), `source_linked_at`, `source_authority` (external or local), `source_authority_changed_at` and `source_state_category` (open, completed, not_planned, duplicate or unknown). The observed state can also carry `source_state_name` (the tracker’s display label), `source_updated_at` and `source_partition` (the provider-defined part, such as a GitHub repository). The identity and observation travel between devices. Connection settings, IDs and removal state stay on each device.
@@ -315,6 +318,10 @@ The item and the fact can arrive in either order.
 | `from_status`    | Previous status, required for a status origin                                                     |
 | `to_status`      | New status, required for a status origin                                                          |
 | `work_action`    | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
+| `from_status_id` | Format 20. GUID of the Project status the ticket left                                             |
+| `to_status_id`   | Format 20. GUID of the Project status it moved to                                                 |
+
+A status origin with a Project status uses format 20, so an older ticketd leaves it alone. A move between two statuses of one kind has equal `from_status` and `to_status`. An origin without the two IDs stays format 1.
 
 These files have no body. Labels have at most 80 characters, with no path separators or
 control characters. Older versions skip the separate record kind and ignore the status
@@ -393,6 +400,22 @@ recorded. This also converges if the `"trashed <GUID>"` choice arrives before
 the Document's Trash. The choice suppresses the guide immediately and enables
 Restore when the matching trashed Document arrives. A plain Restore makes the
 guide available to choose again.
+
+### Project status
+
+One file per status that a Project owns, in format 1. A desktop that does not know the kind never lists its folder.
+
+| Field         | Value                                                         |
+| ------------- | ------------------------------------------------------------- |
+| `project`     | GUID of the Project. A file without it is kept and not shown. |
+| `name`        | Required, not blank, at most 80 characters.                   |
+| `status_kind` | Required: Todo, In progress, In review, Done or Canceled.     |
+| `color`       | Required: a tag color.                                        |
+| `position`    | A whole number, in quotes. Statuses are listed by it.         |
+| `default`     | Whether it is the default status of its kind.                 |
+| `trashed`     | Whether it is deleted. A status file is never removed.        |
+
+Each field merges on its own. Any value changed on two desktops goes to Needs review. The four statuses a Project's first change creates have fixed IDs, made from the Project's ID and the kind, so two desktops that first change one Project apart merge them from how they started. Two desktops can each add a status of one name; both stay.
 
 ### Artifact
 

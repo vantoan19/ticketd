@@ -3,4 +3,4 @@
 /**
  * The kinds of record that are synced as a unit.
  */
-export type RecordKind = "ticket_tag_layout" | "ticket_tag_appearance" | "attachment_tags" | "artifact" | "ticket" | "document" | "workspace_instructions" | "plan" | "project" | "attachment" | "automation" | "automation_agent" | "agent_memory" | "ticket_field" | "project_field" | "record_origin" | "discussion";
+export type RecordKind = "ticket_tag_layout" | "ticket_tag_appearance" | "attachment_tags" | "artifact" | "ticket" | "document" | "workspace_instructions" | "plan" | "project" | "project_status" | "attachment" | "automation" | "automation_agent" | "agent_memory" | "ticket_field" | "project_field" | "record_origin" | "discussion";

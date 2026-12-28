@@ -13,11 +13,12 @@ use uuid::Uuid;
 
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::sync_files::{SyncRecord, SyncValue};
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, Status, TicketTagColor, Workspace, history, inbox, projects, source};
 
 /// The longest name a status may have.
-const MAX_NAME: usize = 80;
+pub(crate) const MAX_NAME: usize = 80;
 /// The space left between two positions, so that moving a status changes one row.
 const GAP: i64 = 1000;
 
@@ -33,24 +34,69 @@ const HISTORY: Table = Table::exported(
     Moves,
 )
 .legacy_export_order(31);
+const ORIGINS: Table = Table::exported(
+    "record_origins",
+    "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id",
+    Moves,
+)
+.legacy_export_order(33);
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "statuses.project-statuses",
-        requires: &[],
-        apply: migrate,
-        tables: &[
-            Table::exported(
-                "project_statuses",
-                "id, project_id, name, kind, color, position, is_default, trashed",
-                Moves,
-            ),
-            TICKETS,
-            HISTORY,
-        ],
-    }],
+    migrations: &[
+        Migration {
+            id: "statuses.project-statuses",
+            requires: &[],
+            apply: migrate,
+            tables: &[
+                Table::exported(
+                    "project_statuses",
+                    "id, project_id, name, kind, color, position, is_default, trashed",
+                    Moves,
+                ),
+                TICKETS,
+                HISTORY,
+            ],
+        },
+        Migration {
+            id: "statuses.sync",
+            requires: &["statuses.project-statuses"],
+            apply: |transaction| crate::sync::migrate_project_status_capture(transaction),
+            tables: &[],
+        },
+        Migration {
+            id: "statuses.record-origin-ids",
+            requires: &["statuses.project-statuses"],
+            apply: migrate_origin_ids,
+            tables: &[ORIGINS],
+        },
+    ],
 };
+
+/// A status origin names the Project statuses it moved between, so that a move within a
+/// kind reaches another desktop's history.
+fn migrate_origin_ids(connection: &Transaction<'_>) -> Result<(), Error> {
+    for column in ["from_status_id", "to_status_id"] {
+        crate::format::add_column_if_missing(connection, "record_origins", column, "TEXT")?;
+    }
+    connection.execute_batch(
+        "DROP VIEW IF EXISTS visible_ticket_history;
+         CREATE VIEW visible_ticket_history AS
+         SELECT h.number, h.ticket_id, h.kind, h.from_value, h.to_value, h.timestamp,
+                h.editing_agent, CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                h.from_status_id, h.to_status_id
+           FROM ticket_history h
+          WHERE h.sync_snapshot = 0 OR NOT EXISTS (
+                SELECT 1 FROM record_origins o WHERE o.id = h.origin_id AND o.kind = 'status'
+                 AND o.ticket_id = h.ticket_id AND o.to_status = h.to_value)
+         UNION ALL
+         SELECT -o.rowid, o.ticket_id, 'status', o.from_status, o.to_status, o.created_at,
+                NULL, o.id, o.from_status_id, o.to_status_id
+           FROM record_origins o WHERE o.kind = 'status'
+            AND NOT EXISTS (SELECT 1 FROM ticket_history h WHERE h.origin_id = o.id AND h.sync_snapshot = 0);",
+    )?;
+    Ok(())
+}
 
 /// The default status of `kind` in `project`, both SQL expressions: empty when the
 /// Project has none, so the built-in status applies.
@@ -420,6 +466,32 @@ pub(crate) fn set_project(
     Ok(())
 }
 
+/// The tickets that name `status_id` but cannot show it: it is deleted, or of another
+/// kind or Project.
+pub(crate) fn stranded(connection: &Connection, status_id: &str) -> Result<Vec<String>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT t.id FROM tickets t WHERE t.project_status_id = ?1 AND NOT EXISTS (
+               SELECT 1 FROM project_statuses s WHERE s.id = t.project_status_id
+                AND s.project_id IS t.project_id AND s.kind = t.status AND s.trashed = 0)",
+        )?
+        .query_map([status_id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Give a stranded ticket the status it would take on a move to its own Project. Its
+/// kind stays.
+pub(crate) fn reshow(connection: &Connection, ticket_id: &str) -> Result<(), Error> {
+    let (project, kind, stored): (Option<String>, String, Option<String>) = connection.query_row(
+        "SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1",
+        [ticket_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let kind: Status = kind.parse()?;
+    let status = carried(connection, stored.as_deref(), project.as_deref(), kind)?;
+    write(connection, ticket_id, kind, status.as_deref(), None, None)
+}
+
 /// What a caller's words name.
 pub(crate) enum Named {
     Status { id: String, kind: Status },
@@ -437,7 +509,7 @@ pub(crate) fn resolve(
         Some(project_id) => rows(connection, project_id)?,
         None => Vec::new(),
     };
-    if let Some(row) = find(&own, text) {
+    if let Some(row) = find(&own, text)? {
         return Ok(Named::Status {
             id: row.id.clone(),
             kind: row.kind,
@@ -470,7 +542,7 @@ pub(crate) fn named(
     let Some(project_id) = project_id else {
         return Ok(None);
     };
-    Ok(find(&rows(connection, project_id)?, name).map(|row| row.id.clone()))
+    Ok(find(&rows(connection, project_id)?, name)?.map(|row| row.id.clone()))
 }
 
 impl Row {
@@ -483,15 +555,27 @@ impl Row {
     }
 }
 
-fn find<'a>(rows: &'a [Row], text: &str) -> Option<&'a Row> {
+/// The status with this id or name. Two desktops can each add a status of one name; a
+/// name that fits two picks neither.
+fn find<'a>(rows: &'a [Row], text: &str) -> Result<Option<&'a Row>, Error> {
     let text = text.trim();
+    if let Some(row) = rows.iter().find(|row| row.id == text) {
+        return Ok(Some(row));
+    }
     let lower = text.to_lowercase();
-    rows.iter()
-        .find(|row| row.id == text || row.name.to_lowercase() == lower)
+    let mut named = rows.iter().filter(|row| row.name.to_lowercase() == lower);
+    let first = named.next();
+    if let (Some(first), Some(second)) = (first, named.next()) {
+        return Err(Error::ProjectStatus(format!(
+            "two statuses are named '{}'; use an id: {} or {}",
+            first.name, first.id, second.id
+        )));
+    }
+    Ok(first)
 }
 
 fn required<'a>(rows: &'a [Row], text: &str) -> Result<&'a Row, Error> {
-    find(rows, text).ok_or_else(|| {
+    find(rows, text)?.ok_or_else(|| {
         let choices: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         Error::ProjectStatus(format!(
             "'{text}' is not a status of this Project; choose one of: {}",
@@ -569,6 +653,36 @@ const BUILT_IN: [(Status, TicketTagColor); 5] = [
 fn first_id(project_id: &str, kind: Status) -> String {
     let name = format!("project_status:{project_id}:{kind}");
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
+}
+
+/// How a status that a first change made started out, as its file would say it: the
+/// common ancestor of two desktops that each made it.
+pub(crate) fn first_record(local: &SyncRecord) -> Option<SyncRecord> {
+    let text = |value: &str| SyncValue::Text(value.to_owned());
+    let project = match local.fields.get("project") {
+        Some(SyncValue::Text(project)) => project,
+        _ => return None,
+    };
+    let row = first_rows(project)
+        .into_iter()
+        .find(|row| row.id == local.id)?;
+    Some(SyncRecord {
+        kind: local.kind,
+        id: row.id,
+        fields: [
+            ("project", text(project)),
+            ("name", text(&row.name)),
+            ("status_kind", text(&row.kind.to_string())),
+            ("color", text(row.color.as_str())),
+            ("position", text(&row.position.to_string())),
+            ("default", SyncValue::Flag(true)),
+            ("trashed", SyncValue::Flag(false)),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect(),
+        parts: Vec::new(),
+    })
 }
 
 /// The four statuses a Project's first change gives it.
@@ -845,6 +959,18 @@ fn list(connection: &Connection, project_id: &str) -> Result<ProjectStatuses, Er
 }
 
 impl Workspace {
+    /// The status a ticket takes when it returns to an earlier one of `kind`: see
+    /// [`carried`]. Empty when its Project has none of that kind.
+    pub fn carried_project_status(
+        &self,
+        reference: &str,
+        earlier: &str,
+        kind: Status,
+    ) -> Result<Option<String>, Error> {
+        let project = self.show_ticket(reference)?.project_id;
+        carried(&self.connection, Some(earlier), project.as_deref(), kind)
+    }
+
     /// The statuses a Project uses, in order.
     pub fn project_statuses(&self, project_id: &str) -> Result<ProjectStatuses, Error> {
         crate::read_scope::run(&self.connection, |connection| list(connection, project_id))
@@ -896,12 +1022,13 @@ impl Workspace {
             let row = required(&existing, status)?;
             let kind = edit.kind.unwrap_or(row.kind);
             valid_kind(kind)?;
-            let name = valid_name(
-                &existing,
-                &row.id,
-                edit.name.as_deref().unwrap_or(&row.name),
-                kind,
-            )?;
+            // A status whose name another desktop also gave stays editable.
+            let name = if edit.name.is_none() && kind == row.kind {
+                row.name.clone()
+            } else {
+                let name = edit.name.as_deref().unwrap_or(&row.name);
+                valid_name(&existing, &row.id, name, kind)?
+            };
             scope.execute(
                 "UPDATE project_statuses SET name = ?1, color = ?2 WHERE id = ?3",
                 params![name, edit.color.unwrap_or(row.color).as_str(), row.id],

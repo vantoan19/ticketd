@@ -16,6 +16,7 @@ const recordKindSchema = z.enum([
   "workspace_instructions",
   "plan",
   "project",
+  "project_status",
   "automation_agent",
   "agent_memory",
   "ticket_field",
