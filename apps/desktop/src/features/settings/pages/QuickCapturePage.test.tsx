@@ -145,6 +145,26 @@ describe("QuickCapturePage", () => {
     expect(client.openScreenCaptureSettings).toHaveBeenCalledTimes(1);
   });
 
+  it("places Global shortcut before Menu bar and hides Screen capture when unsupported", async () => {
+    const client = makeClient({
+      screenCapturePermission: vi.fn(async () => ({
+        supported: false,
+        status: "unknown" as const,
+      })),
+    });
+    render(<QuickCapturePage client={client} />);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { level: 2, name: "Screen capture" }),
+      ).toBeNull();
+    });
+    expect(screen.queryByText("Screen Recording permission")).toBeNull();
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Global shortcut", "Menu bar"]);
+  });
+
   it("disables preference writes on settings load failure and lets the user retry", async () => {
     const user = userEvent.setup();
     let failOnce = true;

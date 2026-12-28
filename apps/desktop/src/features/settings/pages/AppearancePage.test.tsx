@@ -70,23 +70,38 @@ test("the two groups are labelled by their headings", () => {
   expect(screen.getByRole("radiogroup", { name: "Open tickets" })).toBeTruthy();
 });
 
-test("Open tickets explains each layout and stores the choice for the next ticket", () => {
+test("Open tickets explains each layout with small previews and stores the choice for the next ticket", () => {
   render(<AppearancePage />);
-  const beside = screen.getByRole("radio", {
+  const group = screen.getByRole("radiogroup", { name: "Open tickets" });
+  expect(group.getAttribute("data-variant")).toBe("preview");
+  expect(group.closest(".pic-choices")).toBeTruthy();
+  expect(group.closest(".layout-pictures")).toBeTruthy();
+
+  const beside = within(group).getByRole("radio", {
     name: /^Beside the list/,
   });
   expect(
-    within(beside).getByText(
-      "Move between tickets with J and K while you read.",
-    ),
+    within(beside).getByText("J and K move between tickets."),
   ).toBeTruthy();
   expect(beside.getAttribute("aria-checked")).toBe("true");
-  const full = screen.getByRole("radio", {
+  expect(
+    beside.querySelector(
+      '[data-slot="choice-tile-preview"] > .pic-stage > .mgmt-ticket-preview[data-layout="split"]',
+    ),
+  ).toBeTruthy();
+
+  const full = within(group).getByRole("radio", {
     name: /^Full width/,
   });
   expect(
     within(full).getByText("Press Esc to return to the list."),
   ).toBeTruthy();
+  expect(
+    full.querySelector(
+      '[data-slot="choice-tile-preview"] > .pic-stage > .mgmt-ticket-preview[data-layout="expanded"]',
+    ),
+  ).toBeTruthy();
+
   fireEvent.click(full);
   expect(loadPreferences().openTickets).toBe("expanded");
   fireEvent.click(beside);
