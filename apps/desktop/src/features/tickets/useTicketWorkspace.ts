@@ -1,4 +1,5 @@
 import { agentsRead } from "@/features/agents/reads";
+import { assignedName } from "./agent-picking";
 import {
   AGENT,
   appliedFilters,
@@ -786,7 +787,7 @@ export function useTicketWorkspace(
     [fieldChoices, missingField],
   );
   // Agents are read only where the list can filter by them.
-  const agents = useRead(
+  const savedAgents = useRead(
     agentsRead,
     fields.some(({ type }) => type === "agent") ||
       fieldChoices.some(({ field }) => field === AGENT)
@@ -1050,6 +1051,24 @@ export function useTicketWorkspace(
     [layout, board.columns],
   );
   const tickets = layout === "board" ? boardTickets : listTickets;
+  // Saved Agents, and each removed one that a loaded ticket still has.
+  // ponytail: loaded tickets only; listing every held Agent needs a core read.
+  const agents = useMemo(() => {
+    if (!savedAgents) return savedAgents;
+    const removed = new Map(
+      tickets.flatMap(({ assigned_agent: held }) =>
+        held && !held.available
+          ? [
+              [
+                held.id,
+                { ...held, name: `${assignedName(held)} (unavailable)` },
+              ],
+            ]
+          : [],
+      ),
+    );
+    return [...savedAgents, ...removed.values()];
+  }, [savedAgents, tickets]);
   // The counts describe the whole filtered result; they are null in Trash,
   // which lists tickets flat. On Board, column totals authoritatively sum counts.
   const boardCounts = useMemo<StatusCounts | null>(() => {

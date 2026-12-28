@@ -384,8 +384,10 @@ export function StatusFlow({
     if (item.key === draft?.key) return dropDraft();
     void change(async () => {
       const preview = await client.removal(project.id, refOf(item));
-      if (!preview.tickets) {
-        await remove(item, null);
+      // Without a suggestion nothing moves: the last Canceled status's tickets
+      // show the built-in one.
+      if (!preview.tickets || !preview.suggested) {
+        await remove(item, null, preview.tickets);
         return;
       }
       const suggested = preview.suggested;
@@ -402,7 +404,7 @@ export function StatusFlow({
     });
   }
   /** Runs inside a queued change. */
-  async function remove(item: Step, to: Step | null) {
+  async function remove(item: Step, to: Step | null, shown = 0) {
     setGlide((n) => n + 1);
     setOverride(base.filter(({ key }) => key !== item.key));
     // Focus goes to the step that takes this one's place.
@@ -426,9 +428,11 @@ export function StatusFlow({
       message:
         count && removal.target
           ? `Deleted ${item.name}. ${plural(count, "ticket")} moved to ${removal.target.name}.`
-          : paused
-            ? `Deleted ${item.name}. ${plural(paused, "Automation")} paused.`
-            : `Deleted ${item.name}`,
+          : shown
+            ? `Deleted ${item.name}. ${plural(shown, "ticket")} now ${shown === 1 ? "shows" : "show"} Canceled.`
+            : paused
+              ? `Deleted ${item.name}. ${plural(paused, "Automation")} paused.`
+              : `Deleted ${item.name}`,
       undo: async () => {
         const left = await client.undoRemoval(removal);
         setGlide((n) => n + 1);

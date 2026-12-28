@@ -17,6 +17,7 @@ import { FIELD_ICONS } from "./field-look";
 import { isDay, parseDay, parseNumber } from "./fields";
 import { conditionLabel, type TicketFieldCondition } from "./field-views";
 import { MonthGrid } from "./MonthGrid";
+import "./agent-picker.css";
 import "./fields.css";
 
 type Asked = "before" | "after" | "at_least" | "at_most" | "contains";
@@ -111,7 +112,17 @@ export function FieldFilterSub({
                 item(
                   { is: "equals", value: agent.id },
                   agent.name,
-                  <AgentFace agent={agent} size={18} />,
+                  "available" in agent && agent.available === false ? (
+                    <span
+                      className="agent-gone"
+                      data-size={18}
+                      aria-hidden="true"
+                    >
+                      <DesktopIcon name="Bot" size="inherit" />
+                    </span>
+                  ) : (
+                    <AgentFace agent={agent} size={18} />
+                  ),
                 ),
               )
             : [];

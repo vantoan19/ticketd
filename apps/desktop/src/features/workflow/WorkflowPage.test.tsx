@@ -436,3 +436,31 @@ test("arrow keys move between kinds and colors, and only a choice saves", async 
     await waitFor(() => expect(writes()).toHaveLength(before + 1));
   }
 });
+
+test("the last Canceled status is deleted at once, and its tickets show Canceled", async () => {
+  const rejected = status("Rejected", "Canceled", { tickets: 3 });
+  statuses = { own: true, statuses: [...marketing, rejected] };
+  bridge.answer = (command) => {
+    if (command === "project_status_removal")
+      return { tickets: 3, suggested: null };
+    if (command !== "delete_project_status") return statuses;
+    statuses = { own: true, statuses: marketing };
+    return {
+      project_id: "p1",
+      status: { id: "rejected", name: "Rejected", color: "neutral" },
+      target: null,
+      tickets: [],
+      previous_order: [],
+    };
+  };
+  open();
+  fireEvent.click(await card("Rejected"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
+  expect(
+    await screen.findByText("Deleted Rejected. 3 tickets now show Canceled."),
+  ).toBeTruthy();
+  expect(writes()).toContainEqual([
+    "delete_project_status",
+    { projectId: "p1", status: "rejected", to: null },
+  ]);
+});

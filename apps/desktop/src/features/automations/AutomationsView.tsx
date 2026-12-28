@@ -292,7 +292,6 @@ export function AutomationsView({
     );
   }, []);
   useEffect(() => void load(), [load]);
-  useOnWorkspaceChange(() => void load());
   /** The projects, read only when a trigger names a status, to say which. */
   const [projects, setProjects] = useState<Project[]>([]);
   const namesStatus =
@@ -300,12 +299,18 @@ export function AutomationsView({
       ({ trigger }) =>
         trigger?.kind === "status_changed" && trigger.to_project_status,
     ) ?? false;
-  useEffect(() => {
+  const readProjects = useCallback(() => {
     if (namesStatus)
       void client.listProjects().then(setProjects, () => {
         // The row then says "a Project status".
       });
   }, [namesStatus]);
+  useEffect(readProjects, [readProjects]);
+  // A status renamed elsewhere is named again, too.
+  useOnWorkspaceChange(() => {
+    void load();
+    readProjects();
+  });
   const asked = openRun?.id;
   const askedKey = openRun?.key;
   const opened = useEffectEvent(() => onRunOpened?.());

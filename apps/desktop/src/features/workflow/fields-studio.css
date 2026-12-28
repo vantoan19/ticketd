@@ -256,6 +256,10 @@
 .wf-chip:hover:not([aria-pressed="true"]) {
   outline: 1px solid var(--control-boundary);
 }
+/* A pressed chip's outline would otherwise hide where the keyboard is. */
+.wf-chip:focus-visible {
+  outline: 2px solid var(--ring);
+}
 .wf-chip-slot {
   display: inline-flex;
   align-items: center;

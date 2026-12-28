@@ -1665,6 +1665,10 @@ function RowTime({
 }) {
   const now = useNow();
   const sortedBy = useContext(SortedBy);
+  // A screen reader hears what the value is, too.
+  const value = sortedBy && sortedValue(sortedBy, ticket);
+  const heard =
+    sortedBy && `${sortedBy.name}: ${value === "—" ? "Empty" : value}`;
   return (
     <span className="ticket-row-time">
       {ticket.updated_at ? (
@@ -1673,8 +1677,8 @@ function RowTime({
         >
           <time dateTime={ticket.updated_at}>
             <span className="sr-only">
-              {ticket.trashed ? "Trashed" : "Updated"}{" "}
-              {ago(ticket.updated_at, now)}
+              {heard ??
+                `${ticket.trashed ? "Trashed" : "Updated"} ${ago(ticket.updated_at, now)}`}
             </span>
             <span aria-hidden>
               {visibleAge(ticket, now, navigator, trashView, sortedBy)}
@@ -1682,8 +1686,15 @@ function RowTime({
           </time>
         </Tooltip>
       ) : (
-        <span aria-label={sortedBy ? undefined : "Update time unknown"}>
-          {sortedBy ? sortedValue(sortedBy, ticket) : "—"}
+        <span aria-label={heard ? undefined : "Update time unknown"}>
+          {heard ? (
+            <>
+              <span className="sr-only">{heard}</span>
+              <span aria-hidden>{value}</span>
+            </>
+          ) : (
+            "—"
+          )}
         </span>
       )}
     </span>
