@@ -42,6 +42,14 @@ const provider = "scripted";
 const schema = {
   fields: [
     { key: "mode", label: "Mode", type: "text", required: true },
+    { key: "address", label: "Address", type: "text" },
+    {
+      key: "teams",
+      label: "Teams",
+      type: "multi_select",
+      max_items: 5,
+      options: { source: "dynamic", depends_on: ["address"] },
+    },
     { key: "port", label: "Fixture port", type: "text" },
     { key: "hold_page", label: "Discovery page to hold", type: "text" },
     {

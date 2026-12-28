@@ -378,6 +378,21 @@ fn an_extension_credential_is_resolved_for_each_cli_invocation() {
         "TICKETD_SOURCE_EXAMPLE_TRACKER_API_KEY_COMMAND",
         command.as_str(),
     )];
+    // A text setting can become an address even when its previous value wasn't one.
+    for (operation, credentials) in [
+        (&["options", "labels"][..], &from_env),
+        (&["preview"][..], &from_command),
+        (&["edit"][..], &from_env),
+    ] {
+        let mut args = vec!["source", "example-tracker"];
+        args.extend_from_slice(operation);
+        args.extend(["--set", "board=tracker.example"]);
+        let refused = run(&args, credentials);
+        assert!(!refused.status.success(), "{args:?}");
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(error.contains(credentials[0].0), "{args:?}: {error}");
+        assert!(!error.contains(synthetic));
+    }
     let refreshed = run(&refresh, &from_command);
     succeeded(&refreshed);
     assert!(!String::from_utf8_lossy(&refreshed.stdout).contains(synthetic));

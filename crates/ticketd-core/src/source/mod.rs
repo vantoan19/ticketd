@@ -898,7 +898,16 @@ impl Workspace {
                 None => Cow::Owned(next_connection_id(connection, provider)?),
             };
             check_credential_environment(connection, engine, provider, &id)?;
-            let references = credentials::references(connection, &id)?;
+            let references = if let Some(saved) = configured_source(connection, &id)? {
+                credentials::check_draft_address(
+                    &engine.descriptor(provider)?.schema,
+                    &saved,
+                    raw,
+                )?;
+                saved.credentials
+            } else {
+                credentials::References::new()
+            };
             Ok((id, references))
         })?;
         Ok(engine.for_connection_with_secret_refs(provider, &id, raw, &references, None))

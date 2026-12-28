@@ -96,9 +96,15 @@ pub(super) struct Staged {
 impl Staged {
     pub(super) fn save(&mut self, id: &str, field: &str, value: &str) -> Result<(), SourceError> {
         let reference = Uuid::new_v4();
-        match vault::set(reference, value) {
+        // Unit tests exercise the in-memory session path without touching a real keychain.
+        let result = if cfg!(test) {
+            Err(VaultError::Unavailable)
+        } else {
+            vault::set(reference, value)
+        };
+        match result {
             Ok(()) => (),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", test))]
             Err(VaultError::Unavailable) => {
                 SESSION
                     .lock()
@@ -153,6 +159,103 @@ pub(super) fn env_keys(schema: &ConfigSchema, id: &str) -> HashSet<String> {
             [format!("{key}_COMMAND"), key]
         })
         .collect()
+}
+
+// Contract 2 has no address field type. Compare every possible address before
+// resolving any credentials, including when a form is only asking for choices.
+pub(super) fn check_draft_address(
+    schema: &ConfigSchema,
+    current: &super::ConfiguredSource,
+    draft: &ConfigValues,
+) -> Result<(), SourceError> {
+    let mut overrides = Vec::new();
+    let mut effective = draft.clone();
+    for field in &schema.fields {
+        if !matches!(field.kind, FieldKind::Secret) {
+            continue;
+        }
+        let key = env_key(&current.saved.id, &field.key);
+        let name = [format!("{key}_COMMAND"), key]
+            .into_iter()
+            .find(|name| env::var_os(name).is_some());
+        // show_if can depend on a credential. Its presence is enough to tell
+        // which address fields the extension will receive.
+        if name.is_some() || current.credentials.contains_key(&field.key) {
+            effective.insert(field.key.clone(), "present".into());
+        }
+        if let Some(name) = name {
+            overrides.push((field, name));
+        }
+    }
+    let changed = schema.fields.iter().any(|field| {
+        if !matches!(field.kind, FieldKind::Text { .. }) {
+            return false;
+        }
+        let before = current.saved.config.get(&field.key).and_then(Value::as_str);
+        let after = draft
+            .get(&field.key)
+            .and_then(Value::as_str)
+            .filter(|_| schema.is_active(field, &effective))
+            .map(str::trim);
+        before != after && (before.is_some_and(is_address) || after.is_some_and(is_address))
+    });
+    if !changed {
+        return Ok(());
+    }
+    // Overrides would take precedence again on the next refresh, even if
+    // the person entered a new credential for this request.
+    for (field, name) in overrides {
+        if schema.is_active(field, &effective) {
+            return Err(invalid(
+                &field.key,
+                &format!(
+                    "uses {name}. Unset it and enter the credential again for the new address"
+                ),
+            ));
+        }
+    }
+    for key in current.credentials.keys() {
+        if !schema.field(key).is_some_and(|field| {
+            matches!(field.kind, FieldKind::Secret) && schema.is_active(field, &effective)
+        }) {
+            return Err(invalid(
+                key,
+                "is hidden. Add a new connection for the new address",
+            ));
+        }
+        if draft
+            .get(key)
+            .and_then(Value::as_str)
+            .is_none_or(|value| value.trim().is_empty())
+        {
+            return Err(invalid(
+                key,
+                "must be entered again because the address changed",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_address(text: &str) -> bool {
+    if text.contains("://") {
+        return true;
+    }
+    let host = text
+        .trim_start_matches("//")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    !host.contains(['@', ' '])
+        && (host.contains('.')
+            || host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok()
+            || host
+                .rsplit_once(':')
+                .is_some_and(|(_, port)| port.parse::<u16>().is_ok()))
 }
 
 pub(super) fn resolve(
