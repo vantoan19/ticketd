@@ -2,8 +2,8 @@
 
 /* Choice tiles of the Appearance page. */
 .settings-page .mgmt-theme-tiles [data-slot="choice-tile"] {
-  gap: 12px;
-  padding: 6px 6px 12px;
+  gap: 8px;
+  padding: 4px 4px 10px;
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -21,8 +21,8 @@
   box-shadow: inset 0 0 0 2px var(--primary);
 }
 .settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
-  gap: 12px;
-  padding-inline-start: 6px;
+  gap: 8px;
+  padding-inline: 6px;
 }
 .settings-page [data-slot="choice-tiles"][data-variant="rows"] {
   gap: 0;
@@ -60,16 +60,9 @@
   [data-slot="choice-tile"]:focus-visible {
   outline-offset: -2px;
 }
-.settings-page
-  .mgmt-layout-tiles
-  [data-slot="choice-tile"]
-  [data-slot="choice-tile-radio"] {
-  margin: 0;
-}
-
 /* The miniatures. */
 .mgmt-theme-preview {
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
   background: var(--recessed);
 }
 .mgmt-mini-window {
@@ -145,12 +138,6 @@
 .mgmt-mini-ticket-body::after {
   border-radius: var(--mini-bar-radius);
   background: var(--disabled-foreground);
-}
-.settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:first-child {
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-}
-.settings-page .mgmt-layout-tiles [data-slot="choice-tile"]:last-of-type {
-  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
 }
 
 .settings-page
