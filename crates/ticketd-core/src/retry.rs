@@ -1145,6 +1145,12 @@ impl Workspace {
             {
                 return match result {
                     WriteResult::Attachment(file) => {
+                        if matches!(request, WriteRequest::RestoreAttachment { .. }) {
+                            crate::attachment_cleanup::reconcile_replayed_restore(
+                                &workspace.connection,
+                                &file.id,
+                            )?;
+                        }
                         crate::attachments::replay_attachment(&workspace.connection, file)
                             .map(WriteResult::Attachment)
                     }

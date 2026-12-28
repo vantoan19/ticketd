@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { z } from "zod";
 import { invoke as bridge, structured } from "@/lib/api/bridge-failure";
 import type { DesktopSyncStatus as WireSyncStatus } from "@/lib/api/bindings/DesktopSyncStatus";
+import type { Downloaded as WireDownloaded } from "@/lib/api/bindings/Downloaded";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 /**
@@ -175,6 +176,15 @@ export type SyncStatus = ValidatedWire<
 /** The storage a Workspace syncs with. */
 export type SyncProvider = SyncStatus["provider"];
 
+const downloadedSchema = statusSchema.extend({
+  safety_backup: z.string().optional(),
+  sync_warning: z.string().optional(),
+});
+export type DownloadedWorkspace = ValidatedWire<
+  typeof downloadedSchema,
+  Omit<WireDownloaded, "needs_review"> & { needs_review: WireReviewItem[] }
+>;
+
 const countsSchema = z.object({
   tickets: z.number().int().nonnegative(),
   documents: z.number().int().nonnegative(),
@@ -282,21 +292,15 @@ export const syncApi = {
   uploadWorkspace: () => status(invoke("sync_upload_workspace")),
 
   /**
-   * `sync_download_workspace`: saves a safety backup, replaces this desktop's
-   * Workspace with the one in `folderId` and starts the first download. Answers
-   * with the new status, the path of the safety backup and any restore warning.
+   * `sync_download_workspace`: saves a safety backup when replacing an existing
+   * Workspace, replaces this desktop's Workspace with the one in `folderId`
+   * and starts the first download. Answers with the new status, the path of
+   * any safety backup and any restore warning.
    */
-  async downloadWorkspace(
-    folderId: string,
-  ): Promise<
-    SyncStatus & { safety_backup: string; sync_warning?: string | undefined }
-  > {
-    return statusSchema
-      .extend({
-        safety_backup: z.string(),
-        sync_warning: z.string().optional(),
-      })
-      .parse(await invoke("sync_download_workspace", { folderId }));
+  async downloadWorkspace(folderId: string): Promise<DownloadedWorkspace> {
+    return downloadedSchema.parse(
+      await invoke("sync_download_workspace", { folderId }),
+    );
   },
 
   /** `sync_now`: uploads and checks for changes now. */

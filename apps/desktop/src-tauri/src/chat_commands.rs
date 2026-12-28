@@ -1368,7 +1368,7 @@ pub(crate) fn replace_workspace(
     backup: &Path,
     previews: &crate::html_preview::PreviewHost,
     session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
-) -> Result<PathBuf, ticketd_core::Error> {
+) -> Result<Option<PathBuf>, ticketd_core::Error> {
     let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
     crate::attachment_commands::without_content_undo(|| {
         session()?.exclusive(|path| {
