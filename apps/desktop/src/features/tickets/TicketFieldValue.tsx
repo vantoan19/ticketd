@@ -143,7 +143,7 @@ function InlineValue(props: Props) {
   const busy = useRef(false);
   // Where focus goes when the box closes by key, and whether a click opened it.
   const returns = useRef(false);
-  const opened = useRef(false);
+  const [opened, setOpened] = useState(false);
 
   function keep(next: Edit | undefined) {
     if (next) unsaved.set(key, next);
@@ -185,7 +185,7 @@ function InlineValue(props: Props) {
         }}
       >
         <Input
-          autoFocus={opened.current}
+          autoFocus={opened}
           aria-label={field.name}
           aria-invalid={edit.failure ? true : undefined}
           inputMode={
@@ -242,7 +242,7 @@ function InlineValue(props: Props) {
             : typeof value === "string"
               ? value
               : "";
-        opened.current = true;
+        setOpened(true);
         keep({ draft, initial: draft, base: inputOf(held) });
       }}
     >
@@ -355,7 +355,7 @@ function DateValue(props: Props) {
       <PopoverContent
         align={rail ? "end" : "start"}
         variant="form-footer"
-        className="field-date"
+        className="w-61"
         aria-label={field.name}
         onEscapeKeyDown={() => {
           cancelled.current = true;
