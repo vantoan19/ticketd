@@ -575,3 +575,37 @@ fn an_exported_tickets_markdown_names_its_project_status() {
     let copied = workspace.ticket_export_markdown(&ticket).unwrap();
     assert!(copied.starts_with("# "), "{copied}");
 }
+
+#[test]
+fn a_kind_chosen_while_the_status_is_waiting_replaces_it() {
+    let mut two = two();
+    two.add(0, "Drafting", Status::InProgress);
+    let ticket = two.ticket(0, "Film the reel");
+    two.change(0, &ticket, named("Drafting"));
+    two.devices.sync(0);
+    let keys = status_keys(&two);
+    two.devices.remote.omit_from_next_listing(&keys);
+    two.devices.sync(1);
+    let shown = two.devices.workspaces[1].show_ticket(&ticket).unwrap();
+    two.change(
+        1,
+        &ticket,
+        TicketPatch {
+            status: Some(Status::InReview),
+            ..Default::default()
+        },
+    );
+    two.settle([1, 0]);
+    two.assert_same(&[(&ticket, is(Status::InReview, "In review"))]);
+    // The file no longer names the status that was waiting.
+    let drafting = two
+        .statuses(0)
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .and_then(|status| status.id)
+        .unwrap();
+    let key = RemoteKey::new(RemoteKind::Ticket, shown.id);
+    let file = String::from_utf8(two.devices.desks.file(&key).1).unwrap();
+    assert!(!file.contains(&drafting), "{file}");
+}
