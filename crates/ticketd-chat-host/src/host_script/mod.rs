@@ -1099,12 +1099,12 @@ impl HostScript {
             .collect()
     }
 
-    /// What the host holds in memory about the Chat now: activity, pending requests.
     /// The published live state, without reading the Chat (which a test may have locked).
     pub fn live_now(&self) -> Option<ChatLive> {
         self.host.live().get(&self.chat.id).cloned()
     }
 
+    /// What the host holds in memory about the Chat now: activity, pending requests.
     pub async fn live(&self) -> ChatLive {
         self.host
             .attach(&self.chat.id)
