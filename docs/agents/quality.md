@@ -46,7 +46,7 @@ Choose the smallest boundary that can expose the defect. For example, test exact
 
 Keep fixtures independent, synthetic and deterministic. Use events or controlled time unless elapsed time is the subject. Assert the result, error or durable state that rules out a plausible wrong outcome. Avoid private call sequences and broad snapshots. Use narrow CLI snapshots only for output contracts.
 
-On Tokio's paused clock a save runs on a blocking thread and, if the Workspace or journal is busy, is retried after a timer, so sleeping 1 ms can look too early. In Chat host tests use `settle` (`tests/integration/settle.rs`; `HostScript::settle` in scripted tests), which also waits out a save still pending. A pending queue-read retry (250 ms) is not in `saving`, so await the event it leads to. Do not use it where the test asserts what has not happened yet: it moves time by up to 250 ms. Await the event itself instead.
+On Tokio's paused clock a save runs on a blocking thread and, if the Workspace or journal is busy, is retried after a timer, so sleeping 1 ms can look too early. In Chat host tests use `settle` (`tests/integration/settle.rs`; `HostScript::settle` in scripted tests), which also waits out a save still pending, but not a queue read that is retried after 250 ms. Do not use `settle` for that, nor where the test asserts what has not happened yet, as it moves time by up to 250 ms: await the event itself.
 
 ### Run a focused check
 
