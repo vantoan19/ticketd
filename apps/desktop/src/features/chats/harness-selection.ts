@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import { z } from "zod";
 import type { HarnessOptions, SettingOption } from "@/features/chats/client";
 
@@ -107,6 +107,25 @@ export function rememberHarness(harnessId: string) {
     // A convenience only.
   }
 }
+
+let tabHarness: string | null = null;
+const tabHarnessListeners = new Set<() => void>();
+
+/** The New Chat on screen in a tab says which harness its message box will use. */
+export function showTabHarness(harnessId: string) {
+  if (harnessId === tabHarness) return;
+  tabHarness = harnessId;
+  for (const listener of tabHarnessListeners) listener();
+}
+
+const onTabHarness = (listener: () => void) => {
+  tabHarnessListeners.add(listener);
+  return () => void tabHarnessListeners.delete(listener);
+};
+
+/** The harness a New Chat tab stands for, or null before one is known. */
+export const useTabHarness = () =>
+  useSyncExternalStore(onTabHarness, () => tabHarness) ?? rememberedHarness();
 
 type Model = HarnessOptions["models"][number];
 

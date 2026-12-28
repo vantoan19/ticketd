@@ -298,6 +298,93 @@ describe("Chat tabs beside a board", () => {
     expect(await screen.findByText("Couldn't load the note")).toBeTruthy();
   });
 
+  test("a New Chat's tab shows the harness its message box will use", async () => {
+    const user = userEvent.setup();
+    // Nobody picked a harness yet: the message box takes the first usable one.
+    setup();
+    const mark = (within: Element) =>
+      within.querySelector(".harness-mark svg")?.getAttribute("viewBox");
+    await user.click(screen.getByRole("button", { name: "Show Tabs" }));
+    await newChat(user);
+    const picker = await screen.findByRole("button", {
+      name: /^Claude Code, model/,
+    });
+    const tab = screen.getByRole("tab", { name: /New Chat/ });
+    await waitFor(() => expect(mark(tab)).toBe(mark(picker)));
+    const claude = mark(tab);
+    expect(claude).toBeTruthy();
+
+    await user.click(picker);
+    await user.click(await screen.findByRole("tab", { name: "Codex" }));
+    const switched = await screen.findByRole("button", {
+      name: /^Codex, model/,
+      hidden: true,
+    });
+    await waitFor(() => expect(mark(tab)).toBe(mark(switched)));
+    expect(mark(tab)).not.toBe(claude);
+  });
+
+  test("an edited message's new Chat opens beside the board, with its notes", async () => {
+    const user = userEvent.setup();
+    const source = chatState({ id: "c1", title: "Launch order" });
+    const client = createMockChatClient({
+      chats: [
+        {
+          chat: { ...source, editable_message_ids: ["u1"] },
+          items: [
+            {
+              id: "u1",
+              at: "2026-12-28T10:00:00Z",
+              kind: "user",
+              text: "Photos first?",
+              delivery: "delivered",
+              turn_id: "t1",
+            },
+          ],
+        },
+      ],
+    });
+    client.sharedNotes = async () => [
+      {
+        message_id: "u1",
+        notes: [
+          {
+            note_id: "n1",
+            board_id: "b1",
+            color: null,
+            body: "Paper close-ups",
+            changed: false,
+            gone: false,
+          },
+        ],
+      },
+    ];
+    const branch = vi.spyOn(client, "branchFromMessage");
+    const { store } = setup(client);
+    store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Edit message" }),
+    );
+    const box = screen.getByRole("textbox", { name: /message/i });
+    await user.clear(box);
+    await user.type(box, "Prices first?");
+    await user.click(screen.getByRole("button", { name: "Send in new Chat" }));
+
+    await waitFor(() => expect(branch).toHaveBeenCalledTimes(1));
+    expect(branch.mock.calls[0]![0]).toMatchObject({ notes: ["n1"] });
+    const { chat_id } = await branch.mock.results[0]!.value;
+    await waitFor(() =>
+      expect(store.snapshot()).toMatchObject({
+        open: [{ chatId: "c1" }, { chatId: chat_id }],
+        active: store.snapshot().open[1]?.key,
+      }),
+    );
+    expect(
+      await screen.findByRole("tab", { name: /Prices first/, selected: true }),
+    ).toBeTruthy();
+  });
+
   test("a ticket's + offers no Chat", async () => {
     const user = userEvent.setup();
     setup(existing(), { kind: "ticket", id: "T-14" });

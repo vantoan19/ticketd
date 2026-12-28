@@ -129,6 +129,7 @@ import {
   rememberHarness,
   rememberPick,
   rememberedHarness,
+  showTabHarness,
   rememberedPick,
   rememberStart,
   resolveNewChatSelection,
@@ -555,6 +556,9 @@ export function NewChat({
       found.find((item) => item.usable) ??
       found[0]);
   const pickedHarness = selectedHarness || harness?.id;
+  useEffect(() => {
+    if (inTab && pickedHarness) showTabHarness(pickedHarness);
+  }, [inTab, pickedHarness]);
   const codex = pickedHarness === "codex";
   const goToSettings = useContext(SettingsNavigation);
   const [accountPick, setAccountPick] = useState<string | null>();

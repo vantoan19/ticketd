@@ -860,6 +860,7 @@ function Conversation({
   composerBridge,
   onNewChat,
   onOpenChat,
+  onBranched,
   visible,
   chatAgents,
   homeAgentId,
@@ -900,6 +901,7 @@ function Conversation({
         retention?: "active" | "archived" | "trashed",
       ) => void)
     | undefined;
+  onBranched?: ((chatId: string) => void) | undefined;
   visible: boolean;
 }) {
   const client = useChatClient();
@@ -2085,7 +2087,7 @@ function Conversation({
         });
       }
       setEditingBranch(null);
-      onOpenChat?.(created.chat_id);
+      (onBranched ?? onOpenChat)?.(created.chat_id);
       return;
     } catch (reason: unknown) {
       if (!draft.belongsToWorkspace()) return "keep_draft";
@@ -3117,6 +3119,7 @@ export const ChatDetail = memo(function ChatDetail({
   besideTicket,
   onInspectingChange,
   onNewChat,
+  onBranched,
   tabBar,
 }: {
   id: string;
@@ -3149,6 +3152,8 @@ export const ChatDetail = memo(function ChatDetail({
   onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
   onNewChat?: () => void;
+  /** Shows the Chat an edited message started; Chats opens it otherwise. */
+  onBranched?: (chatId: string) => void;
   /** Takes the mark and title's place: an Agent's Home names the Agent. */
   heading?: ReactNode;
   headerActions?: ReactNode;
@@ -4473,6 +4478,7 @@ export const ChatDetail = memo(function ChatDetail({
               openResultTicket={openTicketFromChat}
               composerBridge={composerBridge}
               onNewChat={onNewChat ?? (() => requestChat({ kind: "new" }))}
+              onBranched={onBranched}
               onOpenChat={(chatId, messageId, retention) =>
                 requestChat({
                   kind: "open",
