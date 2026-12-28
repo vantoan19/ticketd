@@ -42,6 +42,7 @@ export function bridgeDefault(
   switch (command) {
     case "plugin:webview|set_webview_zoom":
     case "set_active_project_context":
+    case "source_extension_pending":
       return null;
     case "proposal_list":
     case "revision_list":
