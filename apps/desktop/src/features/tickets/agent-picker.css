@@ -63,7 +63,8 @@
 .ticket-rail-property .rail-row :is(.agent-face, .agent-gone) {
   margin-inline: -2px;
 }
-.ticket-rail-property .rail-row .agent-face svg {
+.ticket-rail-property .rail-row .agent-face svg,
+.ticket-context-line .rail-row .agent-face svg {
   width: 100%;
   height: 100%;
 }

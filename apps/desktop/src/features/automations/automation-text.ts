@@ -28,7 +28,7 @@ export function sourceName(
 export function statusText(
   kind: TicketStatus,
   id: string | undefined,
-  projects?: Project[],
+  projects?: readonly Project[],
 ): string {
   if (!id) return kind;
   const found = projects

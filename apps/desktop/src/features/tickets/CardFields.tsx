@@ -24,7 +24,7 @@ export function CardValue({ field }: { field: FieldValue }) {
     <>
       <DesktopIcon
         name={type === "checkbox" ? "SquareCheck" : FIELD_ICONS[type]}
-        size={13}
+        size={type === "checkbox" ? 13 : 14}
       />
       <span>{type === "checkbox" ? name : fieldWords(field)}</span>
     </>

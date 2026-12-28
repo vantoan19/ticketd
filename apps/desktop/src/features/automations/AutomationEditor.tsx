@@ -724,6 +724,7 @@ export function AutomationEditor({
             names={{
               agent: (id) =>
                 agents.find((agent) => agent.id === id)?.name ?? id,
+              projects,
             }}
           />
           {left > 0 && (
