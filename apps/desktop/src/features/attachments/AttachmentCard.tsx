@@ -98,7 +98,7 @@ export function AttachmentCard({
   const visible = useVisible();
   // A report's still is a live page of several MB: it goes when the card is far away.
   const [ref, near] = useNearViewport<HTMLDivElement>(
-    stillKind(file) === "html",
+    stillKind(file) === "html" && "screen",
   );
   const here =
     storageKnown && (storage === undefined || storage.state === "downloaded");

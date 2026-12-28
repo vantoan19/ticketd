@@ -163,6 +163,7 @@ export function useHistoricalPreview(
     downloadVersion,
     file,
     info: info ?? null,
+    known: undefined,
     error: (info ? null : read.failure) ?? actionFailure,
     refreshFailure:
       info && read.failure

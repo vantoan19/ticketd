@@ -73,9 +73,10 @@ export type Still =
   | { kind: "pdf"; url: string; pages: number }
   | { kind: "text"; text: string };
 
-// The native media protocol accepts two simultaneous reads. Keep the slot until
-// the passive image answers, including when the image is outside browser lazy-loading range.
-const CONCURRENT = 2;
+// The app reads four files at once (`READS` in attachment_media.rs), and an opened file
+// waits behind the stills already asked for. Keep the slot until the passive image
+// answers, including when the image is outside browser lazy-loading range.
+const CONCURRENT = 4;
 const IMAGE_ANSWER_MS = 10_000;
 const RETRY_MS = [50, 150, 400, 1000];
 let retryNumber = 0;
@@ -271,8 +272,8 @@ function loadPicture(
     );
     if (!active || loaded !== false) return;
 
-    // A passive <img> can't distinguish a 503 from a decode error. Retry a
-    // bounded number of times, releasing the slot during each backoff.
+    // A passive <img> can't tell a workspace that is briefly closed from a decode
+    // error. Retry a bounded number of times, releasing the slot during each backoff.
     const delay = RETRY_MS[attempt++];
     if (delay !== undefined) retryTimer = window.setTimeout(start, delay);
   }
@@ -283,27 +284,25 @@ function loadPicture(
 
   start();
   return () => {
+    // While still active, so the unanswered image goes: it may have loaded already and
+    // would not say so to the next try.
+    cancelImage?.();
     active = false;
     window.clearTimeout(retryTimer);
-    cancelImage?.();
   };
 }
+
+const isDrawn = (still: Still | null) =>
+  still?.kind === "image" || still?.kind === "video"
+    ? still.loaded
+    : still !== null;
 
 /** `cover` stands for an Artifact: a picture, a first page or a film's first picture. */
 type StillFormats =
   "all" | "all-with-text" | "picture" | "picture-or-pdf" | "cover";
 
-/**
- * The still for a card or thumbnail, asked for only when it is near the
- * viewport and the file is here. During a storage recheck, retain the existing
- * still and wait for confirmation before asking for bytes again.
- */
-export function useStill(
-  file: Attachment | undefined,
-  wanted: boolean,
-  formats: StillFormats = "all",
-  confirmed = true,
-): Still | null {
+/** What a file's still is made from where these formats are shown, if it has one. */
+function stillSource(file: Attachment | undefined, formats: StillFormats) {
   const candidate = file ? stillKind(file) : null;
   const canReadExcerpt =
     formats === "all-with-text" &&
@@ -317,7 +316,7 @@ export function useStill(
     ["text", "code", "table", "file"].includes(
       fileType(file.original_filename).family,
     );
-  const kind =
+  return (
     (candidate === "image" ||
     candidate === "svg" ||
     formats === "all" ||
@@ -330,7 +329,22 @@ export function useStill(
       ? "video"
       : canReadExcerpt
         ? "text"
-        : null);
+        : null)
+  );
+}
+
+/**
+ * The still for a card or thumbnail, asked for only when it is near the
+ * viewport and the file is here. During a storage recheck, retain the existing
+ * still and wait for confirmation before asking for bytes again.
+ */
+export function useStill(
+  file: Attachment | undefined,
+  wanted: boolean,
+  formats: StillFormats = "all",
+  confirmed = true,
+): Still | null {
+  const kind = stillSource(file, formats);
   const id = wanted && kind ? file?.id : null;
   const locator = file?.locator ?? "";
   const scope = useWorkspaceScope();
@@ -345,10 +359,7 @@ export function useStill(
     setRequest({ scope, id, kind, locator });
     setStill(null);
   }
-  const painted =
-    still?.kind === "image" || still?.kind === "video"
-      ? still.loaded
-      : Boolean(still);
+  const painted = isDrawn(still);
   // Asked only while it waits: a still on screen is not drawn again for a check.
   const checking = id && kind && !painted ? use(StorageChecks).has(id) : false;
   const current = confirmed && !checking;
@@ -411,7 +422,11 @@ export function useStill(
   return still;
 }
 
-/** Share the thumbnail's viewport gate with consumers of its still metadata. */
+/**
+ * Share the thumbnail's viewport gate with consumers of its still metadata. A row that
+ * leaves the view before its still is drawn stops waiting for it, so after a quick scroll
+ * the rows in view do not wait behind every row passed.
+ */
 export function useNearStill(
   file: Attachment | undefined,
   formats: "picture" | "picture-or-pdf" | "cover",
@@ -420,7 +435,10 @@ export function useNearStill(
     current: true,
   },
 ) {
-  const [ref, near] = useNearViewport<HTMLSpanElement>();
+  const [drawn, setDrawn] = useState(false);
+  const waits = available && !drawn && stillSource(file, formats) !== null;
+  const [ref, near] = useNearViewport<HTMLSpanElement>(waits && "pane");
   const still = useStill(file, near && available, formats, current);
-  return { ref, still };
+  if (drawn !== isDrawn(still)) setDrawn(!drawn);
+  return { ref, near, still };
 }
