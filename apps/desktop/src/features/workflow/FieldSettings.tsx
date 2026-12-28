@@ -1,0 +1,469 @@
+/** The panel of one field: its name, options, cards, ticket types, Projects and deletion. */
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { RadioGroup } from "radix-ui";
+import { Button } from "@/components/ui/button";
+import { ConfirmPopover } from "@/components/ui/confirm-popover";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
+import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
+import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import type { Project } from "@/lib/api/client";
+import type {
+  FieldEdit,
+  OptionEdit,
+  ProjectFieldDetail,
+} from "@/lib/api/project-fields";
+import {
+  ticketTagColors,
+  type TicketTag,
+  type TicketTagColor,
+} from "@/lib/api/ticket-tag-groups";
+import { plural } from "@/lib/format";
+import { isChoice } from "./field-types";
+import { TypeNames } from "./FieldLooks";
+
+/** A save that the core refused answers with its words. */
+export type Saved = Promise<string | null>;
+
+export function FieldSettings({
+  field,
+  project,
+  projects,
+  types,
+  keptSample,
+  isNew,
+  confirming,
+  onConfirming,
+  onEdit,
+  onDelete,
+  onAddOption,
+  onEditOption,
+  onRemoveOption,
+  onUse,
+}: {
+  field: ProjectFieldDetail;
+  project: Project;
+  projects: readonly Project[];
+  types: readonly TicketTag[];
+  /** The sample ticket's reference, when it is one that keeps a value. */
+  keptSample: string | null;
+  isNew: boolean;
+  confirming: boolean;
+  onConfirming: (open: boolean) => void;
+  onEdit: (edit: FieldEdit) => Saved;
+  onDelete: () => void;
+  onAddOption: (name: string, color: TicketTagColor) => Saved;
+  onEditOption: (option: string, edit: OptionEdit) => Saved;
+  onRemoveOption: (option: string) => void;
+  /** Whether another Project uses this field too. */
+  onUse: (other: Project, used: boolean) => void;
+}) {
+  const name = useRef<HTMLInputElement>(null);
+  const trash = useRef<HTMLButtonElement>(null);
+  const uses = (other: Project) =>
+    other.id === project.id ||
+    !!other.fields?.some(({ id }) => id === field.id);
+  const users = projects.filter(uses);
+  const others = users.filter(({ id }) => id !== project.id);
+  // After the panel itself has taken focus.
+  useEffect(() => {
+    if (!isNew) return;
+    const id = setTimeout(() => {
+      name.current?.focus();
+      name.current?.select();
+    });
+    return () => clearTimeout(id);
+  }, [isNew]);
+  const rest = field.kept - (keptSample ? 1 : 0);
+  const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
+    .filter(Boolean)
+    .join(" and ");
+  const only = field.types;
+
+  return (
+    <>
+      <label className="flow-panel-section">
+        <span>Name</span>
+        <NameBox
+          ref={name}
+          value={field.name}
+          onSave={(next) => onEdit({ name: next })}
+        />
+      </label>
+      {isChoice(field.type) && (
+        <Options
+          field={field}
+          shared={others.map((other) => other.name)}
+          onAdd={onAddOption}
+          onEdit={onEditOption}
+          onRemove={onRemoveOption}
+        />
+      )}
+      <label className="flow-panel-section wf-switch">
+        <span>Show on cards</span>
+        <Switch
+          size="compact"
+          checked={field.on_cards}
+          aria-label="Show on cards"
+          onCheckedChange={(onCards) => void onEdit({ onCards })}
+        />
+      </label>
+      {types.length > 0 && (
+        <div className="flow-panel-section wf-switch">
+          <span>Shows on</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                data-wf-used=""
+                aria-label={`Shows on: ${only.join(", ") || "All tickets"}`}
+              >
+                {only.length ? (
+                  <TypeNames names={only} types={types} />
+                ) : (
+                  "All tickets"
+                )}
+                <DesktopIcon name="ChevronDown" size={12} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" aria-label="Shows on">
+              <DropdownMenuCheckboxItem
+                checked={!only.length}
+                onCheckedChange={() => void onEdit({ types: [] })}
+              >
+                <DesktopIcon name="ListTodo" size={14} />
+                All tickets
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Only on</DropdownMenuLabel>
+              {types.map((type) => (
+                <DropdownMenuCheckboxItem
+                  key={type.name}
+                  checked={only.includes(type.name)}
+                  onCheckedChange={(checked) =>
+                    void onEdit({
+                      types: checked
+                        ? [...only, type.name]
+                        : only.filter((other) => other !== type.name),
+                    })
+                  }
+                >
+                  <TagChoiceIcon
+                    color={type.color}
+                    icon={type.icon}
+                    size="small"
+                  />
+                  <span className="truncate">{type.name}</span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {who && (
+            <small>{`${who} ${field.kept === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
+          )}
+        </div>
+      )}
+      {isChoice(field.type) && (
+        <div className="flow-panel-section wf-switch">
+          <span>Used in</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" data-wf-used="">
+                {users.length === 1
+                  ? project.name
+                  : plural(users.length, "Project")}
+                <DesktopIcon name="ChevronDown" size={12} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" aria-label="Used in">
+              {projects
+                .filter((other) => !other.archived || uses(other))
+                .map((other) => (
+                  <DropdownMenuCheckboxItem
+                    key={other.id}
+                    checked={uses(other)}
+                    disabled={other.id === project.id || !!other.archived}
+                    onSelect={(event) => event.preventDefault()}
+                    onCheckedChange={(checked) => onUse(other, !!checked)}
+                  >
+                    <ProjectIcon
+                      project={{ id: other.id, title: other.name }}
+                      size={16}
+                    />
+                    {other.name}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+      <div className="flow-panel-section wf-panel-end">
+        <ConfirmPopover
+          open={confirming}
+          onOpenChange={onConfirming}
+          returnFocus={trash}
+          title={`Delete ${field.name}?`}
+          description={`${plural(field.tickets, "ticket")} ${field.tickets === 1 ? "has" : "have"} a value. Undo brings the field and its values back.`}
+          icon={<DesktopIcon name="Trash2" size={14} />}
+          confirmLabel="Delete field"
+          confirmVariant="destructive"
+          onConfirm={onDelete}
+          anchor={
+            <Button
+              ref={trash}
+              variant="ghost"
+              size="sm"
+              onClick={() => (field.tickets ? onConfirming(true) : onDelete())}
+            >
+              <DesktopIcon name="Trash2" data-icon="inline-start" />
+              Delete field{field.tickets > 0 && "…"}
+            </Button>
+          }
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * A name saved on Enter or on leaving. An outside change leaves what is being typed
+ * alone, an empty box brings the old name back, and a refusal is said under it.
+ */
+function NameBox({
+  ref,
+  label,
+  value,
+  placeholder,
+  onSave,
+  onEnter,
+  onEmpty,
+}: {
+  ref?: RefObject<HTMLInputElement | null>;
+  /** Names an option's box, which has no visible label. */
+  label?: string;
+  value: string;
+  placeholder?: string;
+  onSave: (name: string) => Saved;
+  onEnter?: () => void;
+  onEmpty?: () => void;
+}) {
+  const id = useId();
+  const [typed, setTyped] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const saving = useRef<string | null>(null);
+  async function commit() {
+    const name = typed?.trim();
+    if (name === undefined || saving.current === name) return;
+    if (!name || name === value) {
+      setTyped(null);
+      setRefused(null);
+      if (!name) onEmpty?.();
+      return;
+    }
+    saving.current = name;
+    const why = await onSave(name);
+    saving.current = null;
+    setRefused(why);
+    if (!why) setTyped((now) => (now?.trim() === name ? null : now));
+  }
+  const input = (
+    <Input
+      ref={ref}
+      {...(label && { variant: "inline" as const, "aria-label": label })}
+      placeholder={placeholder}
+      maxLength={80}
+      value={typed ?? value}
+      aria-invalid={refused ? true : undefined}
+      aria-describedby={refused ? `${id}-why` : undefined}
+      onChange={(event) => {
+        setTyped(event.currentTarget.value);
+        setRefused(null);
+      }}
+      onBlur={() => void commit()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void commit();
+          onEnter?.();
+        }
+        if (event.key === "Escape" && typed !== null) {
+          event.stopPropagation();
+          setTyped(null);
+          setRefused(null);
+          onEmpty?.();
+        }
+      }}
+    />
+  );
+  return (
+    <>
+      {input}
+      {refused && (
+        <span id={`${id}-why`} className="wf-refused" role="alert">
+          {refused}
+        </span>
+      )}
+    </>
+  );
+}
+
+function Options({
+  field,
+  shared,
+  onAdd,
+  onEdit,
+  onRemove,
+}: {
+  field: ProjectFieldDetail;
+  /** The names of the other Projects that use these options. */
+  shared: string[];
+  onAdd: (name: string, color: TicketTagColor) => Saved;
+  onEdit: (option: string, edit: OptionEdit) => Saved;
+  onRemove: (option: string) => void;
+}) {
+  /** An option that has no name yet; it is not saved. */
+  const [draft, setDraft] = useState<{
+    key: number;
+    color: TicketTagColor;
+  } | null>(null);
+  const made = useRef(0);
+  const next = () =>
+    ticketTagColors[(field.options.length + 1) % ticketTagColors.length]!;
+  const last = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (draft) last.current?.focus();
+  }, [draft]);
+  const open = () => setDraft({ key: (made.current += 1), color: next() });
+  return (
+    <div className="flow-panel-section">
+      <span>Options</span>
+      {shared.length > 0 && (
+        <p className="flow-panel-note">
+          Shared with {new Intl.ListFormat("en").format(shared)}. Changes to its
+          options apply there too.
+        </p>
+      )}
+      <div className="wf-options">
+        {field.options.map((option, index) => (
+          <div key={option.id} className="wf-option">
+            <Swatch
+              color={option.color}
+              name={option.name}
+              onColor={(color) => void onEdit(option.id, { color })}
+            />
+            <NameBox
+              label={`Option ${index + 1}`}
+              value={option.name}
+              onSave={(name) => onEdit(option.id, { name })}
+              onEnter={open}
+            />
+            <IconButton
+              label={`Remove ${option.name}`}
+              size="icon-compact"
+              onClick={() => onRemove(option.id)}
+            >
+              <DesktopIcon name="X" size={14} />
+            </IconButton>
+          </div>
+        ))}
+        {draft && (
+          <div key={`new-${draft.key}`} className="wf-option">
+            <Swatch
+              color={draft.color}
+              name=""
+              onColor={(color) => setDraft({ ...draft, color })}
+            />
+            <NameBox
+              ref={last}
+              label={`Option ${field.options.length + 1}`}
+              placeholder="Name this option"
+              value=""
+              onSave={async (name) => {
+                const why = await onAdd(name, draft.color);
+                if (!why)
+                  setDraft((now) => (now?.key === draft.key ? null : now));
+                return why;
+              }}
+              onEmpty={() => setDraft(null)}
+            />
+            <IconButton
+              label="Remove option"
+              size="icon-compact"
+              onClick={() => setDraft(null)}
+            >
+              <DesktopIcon name="X" size={14} />
+            </IconButton>
+          </div>
+        )}
+        <button type="button" className="wf-option-add" onClick={open}>
+          <DesktopIcon name="Plus" size={14} />
+          Add option
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Swatch({
+  color,
+  name,
+  onColor,
+}: {
+  color: TicketTagColor;
+  name: string;
+  onColor: (color: TicketTagColor) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="wf-option-color"
+          aria-label={`Color of ${name || "option"}`}
+        >
+          <TagChoiceIcon color={color} size="swatch" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" variant="list" aria-label="Color">
+        <RadioGroup.Root
+          aria-label="Color"
+          value={color}
+          onValueChange={(next) => {
+            onColor(next as TicketTagColor);
+            setOpen(false);
+          }}
+          className="wf-swatches"
+        >
+          {ticketTagColors.map((item) => (
+            <RadioGroup.Item
+              key={item}
+              value={item}
+              aria-label={item}
+              title={item[0]!.toUpperCase() + item.slice(1)}
+              className="wf-swatch"
+            >
+              <TagChoiceIcon color={item} size="swatch" />
+            </RadioGroup.Item>
+          ))}
+        </RadioGroup.Root>
+      </PopoverContent>
+    </Popover>
+  );
+}

@@ -1,10 +1,11 @@
 /** A Project's workflow, shaped directly: its statuses as steps on a line, and its tickets under them. */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import "@/features/automations/automations.css";
 import type { Project } from "@/lib/api/client";
+import { FieldsStudio } from "./FieldsStudio";
 import { StatusFlow } from "./StatusFlow";
 import "./workflow.css";
 
@@ -26,6 +27,7 @@ export function WorkflowPage({
 }) {
   const project = projects.find(({ id }) => id === projectId);
   const gone = known && !project;
+  const [tab, setTab] = useState<"statuses" | "fields">("statuses");
   useEffect(() => {
     if (gone) onTickets();
   }, [gone, onTickets]);
@@ -49,13 +51,20 @@ export function WorkflowPage({
           </h2>
           <SegmentedControl
             aria-label="Show"
-            value="statuses"
-            onValueChange={() => {}}
-            options={[{ value: "statuses", label: "Statuses" }]}
+            value={tab}
+            onValueChange={setTab}
+            options={[
+              { value: "statuses", label: "Statuses" },
+              { value: "fields", label: "Fields" },
+            ]}
           />
         </div>
       </div>
-      <StatusFlow key={project.id} project={project} opened={opened} />
+      {tab === "statuses" ? (
+        <StatusFlow key={project.id} project={project} opened={opened} />
+      ) : (
+        <FieldsStudio key={project.id} project={project} projects={projects} />
+      )}
     </section>
   );
 }

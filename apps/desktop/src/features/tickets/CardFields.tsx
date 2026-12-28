@@ -6,7 +6,7 @@ import { cardFields, fieldWords, formatDay } from "./fields";
 import { TicketTagPill } from "./TicketTagPill";
 import "./fields.css";
 
-function CardValue({ field }: { field: FieldValue }) {
+export function CardValue({ field }: { field: FieldValue }) {
   const { type, value, name } = field;
   if (Array.isArray(value))
     return value[0] && <TicketTagPill tag={optionPill(value[0])} />;
