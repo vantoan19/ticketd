@@ -66,7 +66,7 @@ pub use agent_memory::{
     NewAgentMemory, memory_offering_chat, memory_recall_isolated, owner_memory_access,
 };
 pub use fields::{
-    FieldOption, FieldOptionRemoval, FieldType, ProjectField, ProjectFieldEdit,
+    FieldOption, FieldOptionRemoval, FieldType, ProjectField, ProjectFieldColumn, ProjectFieldEdit,
     ProjectFieldRemoval, TicketFieldRef, TicketFieldValue,
 };
 mod backlinks;

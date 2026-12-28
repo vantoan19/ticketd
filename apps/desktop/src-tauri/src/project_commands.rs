@@ -1,13 +1,17 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
-use ticketd_core::{Project, ProjectArchiveOutcome, ProjectRemoteChange, ProjectStatusColumn};
+use ticketd_core::{
+    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectRemoteChange, ProjectStatusColumn,
+};
 
-/// A Project with its own statuses, which the Board shows as columns.
+/// A Project with its own statuses, which the Board shows as columns, and its fields.
 #[derive(serde::Serialize)]
 struct ListedProject {
     #[serde(flatten)]
     project: Project,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     statuses: Vec<ProjectStatusColumn>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<ProjectFieldColumn>,
 }
 
 #[tauri::command]
@@ -16,10 +20,12 @@ fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
         .and_then(|w| {
             w.read(|w| {
                 let mut statuses = w.project_status_columns()?;
+                let mut fields = w.project_field_columns()?;
                 Ok(w.list_projects()?
                     .into_iter()
                     .map(|project| ListedProject {
                         statuses: statuses.remove(&project.id).unwrap_or_default(),
+                        fields: fields.remove(&project.id).unwrap_or_default(),
                         project,
                     })
                     .collect())

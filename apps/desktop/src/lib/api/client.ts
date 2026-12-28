@@ -402,6 +402,30 @@ const projectStatusSchema = lazySchema(() =>
   }),
 );
 export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
+const projectFieldSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    type: z.enum([
+      "text",
+      "number",
+      "date",
+      "link",
+      "checkbox",
+      "single",
+      "multiple",
+      "agent",
+    ]),
+    on_cards: z.boolean(),
+    /** The ticket types it shows on; empty means all. */
+    types: z.array(z.string()),
+    /** A choice field's options in order. */
+    options: z.array(
+      z.object({ id: z.string(), name: z.string(), color: colorSchema }),
+    ),
+  }),
+);
+export type ProjectFieldColumn = z.infer<typeof projectFieldSchema>;
 export const projectSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -412,6 +436,8 @@ export const projectSchema = lazySchema(() =>
     archived: z.boolean().optional(),
     /** Its own statuses in order; absent while it uses the built-in ones. */
     statuses: z.array(projectStatusSchema).optional(),
+    /** Its fields in order; absent while it has none. */
+    fields: z.array(projectFieldSchema).optional(),
   }),
 );
 export type Project = z.infer<typeof projectSchema>;

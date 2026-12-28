@@ -58,6 +58,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::FieldTest,
         core::TicketSort,
         core::ProjectStatusColumn,
+        core::ProjectFieldColumn,
+        core::FieldOption,
         core::ProjectStatuses,
         core::ProjectStatusRemovalPreview,
         core::RemovedProjectStatus,

@@ -165,7 +165,7 @@ pub struct TicketFieldValue {
     #[cfg_attr(
         feature = "desktop-bindings",
         ts(
-            type = "string | number | boolean | { id: string, name: string, color: import(\"./TicketTagColor\").TicketTagColor } | Array<{ id: string, name: string, color: import(\"./TicketTagColor\").TicketTagColor }>"
+            type = "string | number | boolean | import(\"./FieldOption\").FieldOption | Array<import(\"./FieldOption\").FieldOption>"
         )
     )]
     pub value: Value,
@@ -173,6 +173,7 @@ pub struct TicketFieldValue {
 
 /// One option of a choice field, as output shows it. Every Project using the field
 /// shares it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldOption {
     pub id: String,
@@ -228,6 +229,21 @@ pub struct ProjectField {
     pub options: Vec<FieldOption>,
 }
 
+/// One field of a Project, as the app's list of Projects carries it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectFieldColumn {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: FieldType,
+    pub on_cards: bool,
+    /// The ticket types it shows on; empty means all.
+    pub types: Vec<String>,
+    /// A choice field's options in order.
+    pub options: Vec<FieldOption>,
+}
+
 /// A field removed from a Project; [`Workspace::restore_project_field`] takes it back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFieldRemoval {
@@ -254,6 +270,16 @@ struct Choice {
     color: TicketTagColor,
     position: i64,
     trashed: u8,
+}
+
+impl Choice {
+    fn shown(&self) -> FieldOption {
+        FieldOption {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            color: self.color,
+        }
+    }
 }
 
 /// The options of the field `field`, an SQL expression, as JSON for [`def_at`].
@@ -834,6 +860,38 @@ pub(crate) fn of_tickets(
     Ok(values)
 }
 
+/// The fields of every Project that has any, without their counts of tickets.
+fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
+           FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE p.trashed = 0 AND f.trashed = 0 AND p.project_id IS NOT NULL
+          ORDER BY p.project_id, p.position, f.id",
+        options_sql("f.id")
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut projects: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let Some(def) = def_at(row, 1)? else {
+            continue;
+        };
+        let options = def.live().map(Choice::shown).collect();
+        let types: String = row.get(6)?;
+        projects
+            .entry(row.get(0)?)
+            .or_default()
+            .push(ProjectFieldColumn {
+                options,
+                id: def.id,
+                name: def.name,
+                kind: def.kind,
+                on_cards: row.get(5)?,
+                types: serde_json::from_str(&types)?,
+            });
+    }
+    Ok(projects)
+}
+
 /// The Project's fields in order, or the removed ones.
 fn list(
     connection: &Connection,
@@ -885,13 +943,9 @@ fn list(
             kind,
             on_cards,
             options: options
-                .into_iter()
+                .iter()
                 .filter(|option| option.trashed == 0)
-                .map(|option| FieldOption {
-                    id: option.id,
-                    name: option.name,
-                    color: option.color,
-                })
+                .map(Choice::shown)
                 .collect(),
         });
     }
@@ -1192,6 +1246,13 @@ fn set_removed(
 }
 
 impl Workspace {
+    /// The fields of every Project that has any, for screens that show many tickets.
+    pub fn project_field_columns(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
+        crate::read_scope::run(&self.connection, columns)
+    }
+
     /// The fields of a Project, in order.
     pub fn project_fields(&self, project_id: &str) -> Result<Vec<ProjectField>, Error> {
         crate::read_scope::run(&self.connection, |connection| {
