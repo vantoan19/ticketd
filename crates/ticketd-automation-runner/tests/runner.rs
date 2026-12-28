@@ -1656,11 +1656,8 @@ async fn a_queued_reply_takes_the_run_over_and_waits_for_explicit_dispatch() {
     assert_eq!(written(&f).last().unwrap(), "submit: And again");
 }
 
-/// Replying in the Chat of a step that has finished takes the run over while a
-/// later step's agent is working: that agent is stopped too.
-#[tokio::test(start_paused = true)]
-async fn taking_a_run_over_stops_the_agent_of_the_step_it_was_on() {
-    let f = Fixture::new();
+#[allow(clippy::unwrap_used)] // Test setup requires both agent Chats.
+async fn working_on_second_step(f: &Fixture) -> (String, String) {
     let mut definition = f.automation.definition.clone();
     let mut second = definition.steps[0].clone();
     second.id = "second".into();
@@ -1671,14 +1668,41 @@ async fn taking_a_run_over_stops_the_agent_of_the_step_it_was_on() {
     f.agent_working().await;
     f.end_turn(TurnOutcome::Completed).await;
     let run = f.runs().remove(0);
-    let [first, second] = &run.steps[..] else {
-        panic!("the run is on its second step, got {:?}", run.steps);
-    };
-    assert_eq!(second.status, AutomationStepStatus::Running);
-    let (first, second) = (
-        first.chat_id.clone().unwrap(),
-        second.chat_id.clone().unwrap(),
-    );
+    assert_eq!(run.steps.len(), 2);
+    assert_eq!(run.steps[1].status, AutomationStepStatus::Running);
+    (
+        run.steps[0].chat_id.clone().unwrap(),
+        run.steps[1].chat_id.clone().unwrap(),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn trashing_a_finished_steps_chat_leaves_the_next_agent_working() {
+    let f = Fixture::new();
+    let (first, _) = working_on_second_step(&f).await;
+    let before = written(&f);
+
+    f.host.trash(&first).await.unwrap();
+
+    assert!(f.core().chat(&first).unwrap().trashed);
+    assert_eq!(f.runs()[0].status, AutomationRunStatus::Running);
+    assert_eq!(written(&f), before);
+    f.fake
+        .emit(EventKind::TurnEnded {
+            turn: NativeTurnId::new("turn-2"),
+            outcome: TurnOutcome::Completed,
+            submissions: Vec::new(),
+        })
+        .await;
+    eventually(|| f.runs()[0].status == AutomationRunStatus::Completed).await;
+}
+
+/// Replying in the Chat of a step that has finished takes the run over while a
+/// later step's agent is working: that agent is stopped too.
+#[tokio::test(start_paused = true)]
+async fn taking_a_run_over_stops_the_agent_of_the_step_it_was_on() {
+    let f = Fixture::new();
+    let (first, second) = working_on_second_step(&f).await;
     let before = written(&f).len();
 
     f.reply(&first, "I will take it from here").await;
@@ -2057,6 +2081,10 @@ async fn trashing_a_working_agents_chat_fails_the_step_and_runs_its_failure_path
     assert_eq!(run.status, AutomationRunStatus::Completed, "{run:?}");
     assert_eq!(run.steps[0].status, AutomationStepStatus::Failed);
     assert_eq!(*told.lock().unwrap(), 1);
+    assert_eq!(
+        f.first_turn_ending(),
+        Some(TurnEnding::StoppedByTicketd(StopReason::Trashed))
+    );
 }
 
 /// The host source says why there is no host when the run's agent is about to start:

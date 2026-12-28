@@ -1533,7 +1533,10 @@ impl ChatHost {
     /// Moves the Chat to the trash and stops its work. Returns why cleanup could not be
     /// confirmed, if it could not.
     pub async fn trash(&self, chat_id: &str) -> Result<Option<String>, HostError> {
-        self.stop(chat_id).await?;
+        // Trash interrupts this Chat without taking over its Automation or
+        // stopping another step of the run. Keep the interrupt ahead of storage.
+        self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
+            .await?;
         self.ask(chat_id, Command::Trash).await
     }
 

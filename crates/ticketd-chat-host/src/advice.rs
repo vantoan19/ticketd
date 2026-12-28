@@ -313,12 +313,21 @@ impl AdviceCoordinator {
 }
 
 impl ChatHost {
+    /// The person's Stop also takes over a running Automation.
+    pub async fn stop(&self, lead: &str) -> Result<(), HostError> {
+        self.stop_with_advisers(lead, self.stop_one(lead)).await
+    }
+
     /// Mark every question before routing any Stop. A busy or unresponsive Chat
     /// cannot hold up its siblings. Persist only after all interrupts are underway.
-    pub async fn stop(&self, lead: &str) -> Result<(), HostError> {
+    pub(crate) async fn stop_with_advisers(
+        &self,
+        lead: &str,
+        stop_lead: impl Future<Output = Result<(), HostError>>,
+    ) -> Result<(), HostError> {
         self.serving()?;
         if !self.has_addressing() {
-            return self.stop_one(lead).await;
+            return stop_lead.await;
         }
         let (generation, advisers) = self.advice_stops().mark(lead);
         let mut pending = tokio::task::JoinSet::new();
@@ -326,7 +335,7 @@ impl ChatHost {
             let host = self.clone();
             pending.spawn(async move { host.stop_one(&chat).await });
         }
-        let mut result = self.stop_one(lead).await;
+        let mut result = stop_lead.await;
         while let Some(stopped) = pending.join_next().await {
             result = result.and(stopped.unwrap_or(Err(HostError::Quitting)));
         }
