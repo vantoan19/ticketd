@@ -214,7 +214,7 @@ impl Workspace {
              ORDER BY {order}"
         ))?;
         Ok(statement
-            .query_map(params_from_iter(values), |row| self.browse_row(row))?
+            .query_map(params_from_iter(values), Self::browse_row)?
             .collect::<Result<_, _>>()?)
     }
 }

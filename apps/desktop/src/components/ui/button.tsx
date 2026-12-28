@@ -68,6 +68,36 @@ const buttonVariants = cva(
   },
 );
 
+/**
+ * Keeps a busy button as wide as it was. The width is read only as `busy`
+ * starts, before the label changes: reading it lays out the whole page.
+ */
+class KeepIdleWidth extends React.Component<{
+  busy: boolean;
+  button: React.RefObject<HTMLElement | null>;
+}> {
+  getSnapshotBeforeUpdate(previous: { busy: boolean }): number | null {
+    const node = this.props.button.current;
+    if (!node || previous.busy || !this.props.busy) return null;
+    // Not getBoundingClientRect(): a dialog's opening animation scales the
+    // button, and the width to keep is the layout one, with its fraction.
+    const layout = parseFloat(getComputedStyle(node).width);
+    return Number.isFinite(layout) ? layout : node.offsetWidth;
+  }
+  componentDidUpdate(
+    previous: { busy: boolean },
+    _state: unknown,
+    width: number | null,
+  ) {
+    const node = this.props.button.current;
+    if (!node || previous.busy === this.props.busy) return;
+    node.style.minWidth = width ? `${width}px` : "";
+  }
+  render() {
+    return null;
+  }
+}
+
 function Button({
   className,
   variant = "default",
@@ -92,21 +122,6 @@ function Button({
   }) {
   const Comp = asChild ? Slot.Root : "button";
   const own = React.useRef<HTMLElement | null>(null);
-  const idleWidth = React.useRef(0);
-  React.useLayoutEffect(() => {
-    const node = own.current;
-    // Reading the width lays out the page: only a button that can become busy does.
-    if (!node || busy === undefined) return;
-    if (busy) {
-      if (idleWidth.current) node.style.minWidth = `${idleWidth.current}px`;
-    } else {
-      node.style.minWidth = "";
-      // Not getBoundingClientRect(): a dialog's opening animation scales the
-      // button, and the width to keep is the layout one, with its fraction.
-      const layout = parseFloat(getComputedStyle(node).width);
-      idleWidth.current = Number.isFinite(layout) ? layout : node.offsetWidth;
-    }
-  });
   const setRef = React.useCallback(
     (node: HTMLButtonElement | null) => {
       own.current = node;
@@ -126,24 +141,28 @@ function Button({
   );
 
   return (
-    <Comp
-      ref={setRef}
-      data-slot="button"
-      data-variant={variant}
-      data-size={size}
-      data-readonly={readOnly || undefined}
-      data-busy={busy || undefined}
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...(busy && { "aria-disabled": true, "aria-busy": true })}
-      {...((onClick || busy) && {
-        onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-          // Also stops a busy submit button from submitting its form again.
-          if (busy) event.preventDefault();
-          else onClick?.(event);
-        },
-      })}
-      {...props}
-    />
+    <>
+      <Comp
+        ref={setRef}
+        data-slot="button"
+        data-variant={variant}
+        data-size={size}
+        data-readonly={readOnly || undefined}
+        data-busy={busy || undefined}
+        className={cn(buttonVariants({ variant, size, className }))}
+        {...(busy && { "aria-disabled": true, "aria-busy": true })}
+        {...((onClick || busy) && {
+          onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+            // Also stops a busy submit button from submitting its form again.
+            if (busy) event.preventDefault();
+            else onClick?.(event);
+          },
+        })}
+        {...props}
+      />
+      {/* After the button, so its ref is set again before the width is. */}
+      {busy !== undefined && <KeepIdleWidth busy={busy} button={own} />}
+    </>
   );
 }
 

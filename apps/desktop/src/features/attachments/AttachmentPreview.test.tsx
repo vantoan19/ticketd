@@ -16,10 +16,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { HtmlStage } from "./HtmlStage";
 import { ShellSlotProvider } from "@/components/ui/list-header";
-import type {
-  Attachment,
-  AttachmentHome,
-  HtmlPreviewSession,
+import {
+  attachments,
+  type Attachment,
+  type AttachmentHome,
+  type HtmlPreviewSession,
 } from "@/lib/api/attachments";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -214,14 +215,21 @@ test("closing pending inspection ignores its late response and media close relea
           usage: { total: 0, entries: [], legacy_drafts_pending: false },
         },
   );
+  const set = vi.spyOn(HTMLVideoElement.prototype, "setAttribute");
   const playing = render(
     <AttachmentPreview target={{ id: file.id }} onClose={() => {}} />,
   );
   const video = await screen.findByLabelText("Screenshot", {
     selector: "video",
   });
+  // Setting the same source a second time would load the file again.
+  expect(set.mock.calls.filter(([name]) => name === "src")).toHaveLength(1);
   expect(video.getAttribute("autoplay")).toBeNull();
   expect(video.getAttribute("preload")).toBe("metadata");
+  // The browser draws a film as a small box until it knows its size.
+  expect(video.hasAttribute("data-unsized")).toBe(true);
+  fireEvent.loadedMetadata(video);
+  expect(video.hasAttribute("data-unsized")).toBe(false);
   playing.unmount();
   expect(video.hasAttribute("src")).toBe(false);
   expect(pause).toHaveBeenCalledOnce();
@@ -2139,7 +2147,6 @@ test("a home walk keeps the opening reference's actions on its own file", async 
         attachment,
         family: "image",
         pdf_pages: null,
-        missing: false,
         home: renamedHome,
         used_in: 1,
         opened: false,
@@ -2263,7 +2270,6 @@ test("the viewer returns from a home sheet to the PDF's reading position and bre
         attachment,
         family: "pdf",
         pdf_pages: 8,
-        missing: false,
         home,
         used_in: 1,
         opened: true,
@@ -2627,6 +2633,28 @@ test("read-ahead waits for the current preview and the neighbors' storage states
     ]),
   );
   expect(readAhead()).toEqual([shot.id]);
+});
+
+// A picture's address names its Workspace. Asked for without it, a healthy picture is
+// refused, and the step ended on "Couldn't show this image".
+test("a step to a picture read ahead asks for it in its Workspace", async () => {
+  serveWalk();
+  render(<Walk start={1} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByLabelText("Report: E2E report");
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+      workspace: "workspace",
+      id: shot.id,
+    }),
+  );
+  await act(async () => {});
+  const address = vi.spyOn(attachments, "mediaUrl");
+  fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+  await screen.findByRole("img", { name: "refund.png" });
+  expect(address).toHaveBeenCalled();
+  for (const [workspace] of address.mock.calls)
+    expect(workspace).toBe("workspace");
 });
 
 test("a neighbor whose preview fails to read does not stop the read-ahead of the next one", async () => {

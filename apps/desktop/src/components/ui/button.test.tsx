@@ -3,7 +3,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("a busy button does nothing, but stays focusable and announces itself", () => {
   const onClick = vi.fn();
@@ -21,6 +24,31 @@ test("a busy button does nothing, but stays focusable and announces itself", () 
   expect(document.activeElement).toBe(button);
   fireEvent.click(button);
   expect(onClick).not.toHaveBeenCalled();
+});
+
+test("a button keeps its idle width while busy, and is measured only as that starts", () => {
+  const measure = vi.spyOn(window, "getComputedStyle").mockImplementation(
+    (node) =>
+      ({
+        width: `${(node.textContent ?? "").length}.5px`,
+      }) as CSSStyleDeclaration,
+  );
+  const label = (busy: boolean, text: string) => (
+    <Button ref={() => {}} busy={busy}>
+      {text}
+    </Button>
+  );
+  const { container, rerender } = render(label(false, "Load more"));
+  const button = container.querySelector("button");
+  rerender(label(false, "Load 100 more"));
+  expect(measure).not.toHaveBeenCalled();
+  rerender(label(true, "Loading…"));
+  rerender(label(true, "Loading"));
+  expect(measure).toHaveBeenCalledTimes(1);
+  expect(button?.style.minWidth).toBe("13.5px");
+  rerender(label(false, "Load more"));
+  expect(button?.style.minWidth).toBe("");
+  expect(container.querySelector("button")).toBe(button);
 });
 
 test("a busy submit button does not submit its form", () => {
