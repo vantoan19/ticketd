@@ -335,7 +335,6 @@ describe("Retry", () => {
     },
   );
 
-
   it("re-reads the loaded pages after a failed refresh", async () => {
     const signal = fakeChangeSignal();
     const list = slowList("retry-refresh");
