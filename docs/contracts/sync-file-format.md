@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Project status, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 

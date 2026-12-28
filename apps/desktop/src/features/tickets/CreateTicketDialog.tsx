@@ -74,6 +74,7 @@ const print = (draft: Draft) =>
     draft.body,
     draft.tags,
     draft.status,
+    draft.projectStatus,
     draft.project,
     draft.plan,
     draft.blockers ?? [],
