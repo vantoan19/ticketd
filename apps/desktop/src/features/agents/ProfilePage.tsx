@@ -66,6 +66,7 @@ export function ProfilePage({
     agent: (id: string) => agents.find((item) => item.id === id)?.name ?? id,
     harness: (id: string) =>
       catalog.find((entry) => entry.id === id)?.name ?? id,
+    projects,
   };
   /** Unsaved edits are only left behind when the person says so. */
   const leave = (then: () => void) =>

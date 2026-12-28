@@ -21,7 +21,11 @@ import {
 } from "@/features/automations/flow-cards";
 import { RunCanvas } from "@/features/automations/RunCanvas";
 import { RunMark } from "@/features/automations/RunsList";
-import { everyStep, runStatusText } from "@/features/automations/runs-model";
+import {
+  everyStep,
+  namesProject,
+  runStatusText,
+} from "@/features/automations/runs-model";
 import { RunTimeline } from "@/features/automations/RunTimeline";
 import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
@@ -63,6 +67,7 @@ function stepsEnded(
   before: AutomationRunDetail,
   after: AutomationRunDetail,
   agents: AutomationAgent[],
+  projects?: Project[],
 ): string {
   const running = new Set(
     before.steps
@@ -76,7 +81,7 @@ function stepsEnded(
       if (!step || !running.has(record.step_id) || record.status === "running")
         return [];
       const ended = record.status === "failed" ? "failed" : "finished";
-      return `${cardName(stepCard(step, agents))} ${ended}`;
+      return `${cardName(stepCard(step, agents, projects))} ${ended}`;
     })
     .join(". ");
 }
@@ -134,6 +139,8 @@ export function RunView({
   const [ended, setEnded] = useState("");
   const last = useRef<AutomationRunDetail | null>(null);
   const reads = useRef({ started: 0, applied: 0 });
+  /** The projects, read only when the run names one or its status, to say which. */
+  const [projects, setProjects] = useState<Project[]>();
   const showRun = useCallback(
     (loaded: AutomationRunDetail) => {
       // Commands can reach the Workspace in a different order than they were sent.
@@ -143,7 +150,8 @@ export function RunView({
       )
         return;
       // Said once: it changes only when a step that was running has ended.
-      const said = last.current && stepsEnded(last.current, loaded, agents);
+      const said =
+        last.current && stepsEnded(last.current, loaded, agents, projects);
       if (said) setEnded(said);
       last.current = loaded;
       setRun(loaded);
@@ -158,7 +166,7 @@ export function RunView({
         return opens?.step_id ?? (going ? undefined : null);
       });
     },
-    [agents],
+    [agents, projects],
   );
   const load = useCallback(
     (signal?: AbortSignal, reportFailure = true) => {
@@ -208,14 +216,11 @@ export function RunView({
       window.clearInterval(interval);
     };
   }, [chat, load, running, visible]);
-  /** The projects, read only when a condition names one, to say which. */
-  const [projects, setProjects] = useState<Project[]>([]);
-  const namesProject =
-    run?.definition.conditions.some((item) => item.kind === "project") ?? false;
+  const needsProjects = !!run && namesProject(run.definition);
   useEffect(() => {
-    if (namesProject)
+    if (needsProjects)
       void reported("projects", client.listProjects(), onRead, setProjects);
-  }, [namesProject, onRead]);
+  }, [needsProjects, onRead]);
   const ownedStep = run?.steps.find(
     (step) => step.chat_id === chat && step.chat_owned,
   );
@@ -475,7 +480,12 @@ export function RunView({
           <RunCanvas
             run={run}
             agents={agents}
-            only={conditionsLine(run.definition.conditions, projects, sources)}
+            projects={projects}
+            only={conditionsLine(
+              run.definition.conditions,
+              projects ?? [],
+              sources,
+            )}
             selected={(timeline && selected) || null}
             onSelect={select}
           />
@@ -483,6 +493,7 @@ export function RunView({
             <RunTimeline
               run={run}
               agents={agents}
+              projects={projects}
               selected={selected ?? null}
               onSelect={(id) => {
                 setSelected(id);
