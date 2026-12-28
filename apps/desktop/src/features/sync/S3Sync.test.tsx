@@ -124,7 +124,7 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
   api.uploadWorkspace.mockResolvedValue(
     connected({ first_sync: { direction: "upload", done: 3, total: 23 } }),
   );
-  show();
+  const { container } = show();
   const join = await screen.findByRole("radio", {
     name: /Join “ticketd · web-app”/,
   });
@@ -133,6 +133,13 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
   expect(screen.getByText("Signed in")).toBeTruthy();
   expect(screen.getByText(`${ARN} · team-ticketd`)).toBeTruthy();
   expect(screen.queryByText(/Drive/)).toBeNull();
+  // Replacement warning is shown once beside Join, not repeated in the tile.
+  expect(join.textContent).not.toContain("Replaces");
+  expect(
+    screen.getByText(
+      "Replaces the 17 tickets and 2 Documents on this computer. Backed up first.",
+    ),
+  ).toBeTruthy();
   // Starting a separate one is the person's choice, and says what it costs in the bucket.
   const separate = screen.getByRole("radio", {
     name: /Start a separate Workspace/,
@@ -151,6 +158,12 @@ test("choosing a Workspace in a bucket joins the one there by default, in the bu
   expect(
     screen.getByText("To “ticketd Workspace” in bucket team-ticketd"),
   ).toBeTruthy();
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("S3")).toBeTruthy();
+  expect(within(map).getByText("13%")).toBeTruthy();
+  expect(map.querySelector(".map-link")?.getAttribute("data-state")).toBe(
+    "out",
+  );
 });
 
 test("a bucket the check turns down says why, and is checked again once it is fixed", async () => {
