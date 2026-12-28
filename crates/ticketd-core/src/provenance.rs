@@ -296,13 +296,23 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
         ));
     }
     if matches!(kind, Kind::Status) {
-        if field("record_id") != Some(&record.id) || from.is_none() || to.is_none() || from == to {
+        // A move within a kind is between two statuses of one kind.
+        let within = field("from_status_id") != field("to_status_id");
+        if field("record_id") != Some(&record.id)
+            || from.is_none()
+            || to.is_none()
+            || (from == to && !within)
+        {
             return Err(Error::SyncFile(
                 "a status origin must identify its own transition between different statuses"
                     .into(),
             ));
         }
-    } else if from.is_some() || to.is_some() {
+    } else if from.is_some()
+        || to.is_some()
+        || field("from_status_id").is_some()
+        || field("to_status_id").is_some()
+    {
         return Err(Error::SyncFile(
             "only a status origin can carry a status transition".into(),
         ));
@@ -341,7 +351,12 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         field("ticket_id"),
         &origin,
         field("from_status").zip(field("to_status")),
-    )
+    )?;
+    connection.execute(
+        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3 WHERE id = ?1",
+        params![record.id, field("from_status_id"), field("to_status_id")],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn projected(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<RecordOrigin>> {

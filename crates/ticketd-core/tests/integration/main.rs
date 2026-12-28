@@ -112,6 +112,7 @@ mod plan_work;
 mod portable_export;
 mod project_remotes;
 mod project_statuses;
+mod status_sync;
 mod proposals;
 mod provenance;
 mod publication;

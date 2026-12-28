@@ -32,8 +32,16 @@ Output keeps `status` as the kind and adds `project_status` only for a Project
 with its own statuses. Existing scripts and unchanged Projects keep their
 results.
 
-Project statuses stay on one computer until Workspace sync carries them. A kind
-or Project that arrives through sync takes the default of the kind.
+Workspace sync carries each status as one small file, and a ticket's file
+carries its status's ID. A ticket can name a status it cannot show: not
+arrived, deleted, or of another Project or kind. The kind stays, the ticket
+shows the status a move would give it, and the named status waits. Every
+desktop derives the same from the same files, so nothing is uploaded for it
+and a status that returns or fits again takes effect. The alternative, writing
+the substitute back, was rejected: a desktop that has only part of another's
+changes would overwrite them. A status that changed kind therefore does not
+pull along a ticket that another desktop moved into it meanwhile; that ticket
+keeps the kind its desktop gave it.
 
 A deleted status stays as a row so that history can still name it. Deleting
 moves every ticket showing it in one transaction, Trash included, as ordinary

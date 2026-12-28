@@ -119,6 +119,18 @@ fn ticket_markdown(ticket: &crate::Ticket) -> String {
     )
 }
 
+/// The header of an exported ticket's Markdown file, by name and without IDs. Empty
+/// when the ticket has nothing for it.
+fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
+    Ok(match &ticket.project_status {
+        Some(status) => format!(
+            "---\nproject_status: {}\n---\n\n",
+            serde_json::to_string(&status.name)?
+        ),
+        None => String::new(),
+    })
+}
+
 impl Workspace {
     /// The saved ticket's export Markdown, with its original file references.
     pub fn ticket_export_markdown(&self, reference: &str) -> Result<String, Error> {
@@ -173,7 +185,11 @@ impl Workspace {
                 let ids = query
                     .query_map([&ticket.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
-                (ticket_markdown(&ticket), ids, None)
+                (
+                    export_header(&ticket)? + &ticket_markdown(&ticket),
+                    ids,
+                    None,
+                )
             }
             MarkdownExportSource::Instructions => {
                 let export = InstructionExport::read(&tx)?;

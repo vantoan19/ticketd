@@ -216,7 +216,6 @@ pub(crate) fn record_at(
     // change other desktops or the Inbox are told about.
     let moved_within = kind == "status" && from == to;
     if kind == "status"
-        && !moved_within
         && !matches!(
             crate::events::actor(transaction)?,
             Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
@@ -251,7 +250,8 @@ pub(crate) fn record_at(
     Ok(())
 }
 
-/// Name the Project statuses on the ticket's latest status change.
+/// Name the Project statuses on the ticket's latest status change, and on the record
+/// of its origin that other desktops receive.
 pub(crate) fn set_status_ids(
     connection: &Connection,
     ticket_id: &str,
@@ -264,6 +264,14 @@ pub(crate) fn set_status_ids(
                 "UPDATE ticket_history SET from_status_id = ?2, to_status_id = ?3
                   WHERE number = (SELECT MAX(number) FROM ticket_history
                     WHERE ticket_id = ?1 AND kind = 'status')",
+            )?
+            .execute(params![ticket_id, from, to])?;
+        connection
+            .prepare_cached(
+                "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3
+                  WHERE id = (SELECT CASE WHEN sync_snapshot = 0 THEN origin_id END
+                    FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
+                    ORDER BY number DESC LIMIT 1)",
             )?
             .execute(params![ticket_id, from, to])?;
     }
