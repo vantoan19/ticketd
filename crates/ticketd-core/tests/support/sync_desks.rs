@@ -10,7 +10,10 @@ use ticketd_core::{
     TicketPatch, Workspace,
     sync::{
         AttachmentDownload, SyncFolder, SyncStatus,
-        remote::{FakeRemote, RemoteKey, RemoteKind, RemoteStorage},
+        remote::{
+            FakeRemote, RemoteCapabilities, RemoteContent, RemoteError, RemoteFile, RemoteFolder,
+            RemoteKey, RemoteKind, RemoteOp, RemoteRevision, RemoteStorage,
+        },
     },
 };
 
@@ -157,6 +160,72 @@ impl Desks {
             .download(&folder, key, &file.version, &mut bytes)
             .unwrap();
         (file.version, bytes)
+    }
+}
+
+struct Intercepted<'a, F> {
+    remote: &'a FakeRemote,
+    before: F,
+}
+
+/// The fake storage with `before` called ahead of each download and write, on
+/// the thread that makes it. An error from it is the answer to that call.
+pub fn intercepted<'a>(
+    remote: &'a FakeRemote,
+    before: impl Fn(RemoteOp, &RemoteKey) -> Result<(), RemoteError> + Send + Sync + 'a,
+) -> impl RemoteStorage + 'a {
+    Intercepted { remote, before }
+}
+
+impl<F> RemoteStorage for Intercepted<'_, F>
+where
+    F: Fn(RemoteOp, &RemoteKey) -> Result<(), RemoteError> + Send + Sync,
+{
+    fn capabilities(&self) -> RemoteCapabilities {
+        self.remote.capabilities()
+    }
+
+    fn folders(&self) -> Result<Vec<RemoteFolder>, RemoteError> {
+        self.remote.folders()
+    }
+
+    fn ensure_folder(&self, folder: &str, name: &str) -> Result<(), RemoteError> {
+        self.remote.ensure_folder(folder, name)
+    }
+
+    fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.remote.list(folder)
+    }
+
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.remote.list_records(folder)
+    }
+
+    fn download(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        version: &str,
+        output: &mut dyn std::io::Write,
+    ) -> Result<(), RemoteError> {
+        (self.before)(RemoteOp::Download, key)?;
+        self.remote.download(folder, key, version, output)
+    }
+
+    fn write(
+        &self,
+        folder: &str,
+        key: &RemoteKey,
+        name: &str,
+        expected: Option<&str>,
+        content: &mut dyn RemoteContent,
+    ) -> Result<RemoteFile, RemoteError> {
+        (self.before)(RemoteOp::Write, key)?;
+        self.remote.write(folder, key, name, expected, content)
+    }
+
+    fn revisions(&self, folder: &str, key: &RemoteKey) -> Result<Vec<RemoteRevision>, RemoteError> {
+        self.remote.revisions(folder, key)
     }
 }
 
