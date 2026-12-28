@@ -167,28 +167,22 @@ const extensionConsentSchema = lazySchema(() =>
     extension: registeredExtensionSchema,
     executable: z.string(),
     args: z.array(z.string()),
+    saved_keys: z.array(z.string()),
   }),
 );
 export type ExtensionConsent = z.infer<typeof extensionConsentSchema>;
 
-const extensionCommandConsentSchema = lazySchema(() =>
-  extensionConsentSchema.extend({ saved_keys: z.array(z.string()) }).nullable(),
-);
-export type ExtensionCommandConsent = NonNullable<
-  z.infer<typeof extensionCommandConsentSchema>
->;
-
 /** Re-read after subscribing so a request made during window startup survives. */
 export async function onExtensionRequest(
-  show: (request: ExtensionCommandConsent | null) => void,
+  show: (request: ExtensionConsent | null) => void,
 ) {
   if (!("__TAURI_INTERNALS__" in window)) return () => {};
   let generation = 0;
   async function refresh() {
     const current = ++generation;
-    const request = extensionCommandConsentSchema.parse(
-      await invoke("source_extension_pending"),
-    );
+    const request = extensionConsentSchema
+      .nullable()
+      .parse(await invoke("source_extension_pending"));
     if (current === generation) show(request);
   }
   const changed = () => {

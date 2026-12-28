@@ -391,6 +391,7 @@ test.for(["installed", "development", "project setup"])(
         token: "approved-b",
         extension: replacement.extension,
         executable: "/fixture/b/beacon",
+        saved_keys: [],
         args: [],
       },
       source_extension_add: () => {

@@ -7,7 +7,6 @@ import {
   onExtensionRequest,
   sourcesClient,
   type ExtensionConsent,
-  type ExtensionCommandConsent,
 } from "@/lib/api/sources";
 import { ProgramFacts } from "./custom-source";
 import { recoverRegistrationChange } from "./registration-recovery";
@@ -15,7 +14,7 @@ import { nameOfId } from "./source-rows";
 
 /** Command requests arrive even when Settings is closed. Only this window can answer. */
 export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
-  const [request, setRequest] = useState<ExtensionCommandConsent | null>(null);
+  const [request, setRequest] = useState<ExtensionConsent | null>(null);
   useEffect(() => {
     let current = true;
     const dispose = onExtensionRequest((next) => {
@@ -36,6 +35,7 @@ export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
     );
   return (
     <ExtensionApproval
+      command
       key={request.token}
       consent={request}
       onClose={close}
@@ -49,10 +49,12 @@ export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
 
 export function ExtensionApproval({
   consent,
+  command = false,
   onClose,
   onAdded,
 }: {
-  consent: ExtensionConsent | ExtensionCommandConsent;
+  consent: ExtensionConsent;
+  command?: boolean;
   onClose: () => void;
   onAdded: (id: string) => void;
 }) {
@@ -60,7 +62,11 @@ export function ExtensionApproval({
   const [failure, setFailure] = useState<string | null>(null);
   const statusLine = useStatusLine();
   const { extension, token } = consent;
-  const command = "saved_keys" in consent;
+  const program = [consent.executable, ...consent.args]
+    .map((part) =>
+      /^[a-zA-Z0-9_./:-]+$/.test(part) ? part : JSON.stringify(part),
+    )
+    .join(" ");
   const verb = extension.development ? "Link" : "Add";
   const busy = extension.development ? "Linking…" : "Adding…";
   const name = command
@@ -109,29 +115,33 @@ export function ExtensionApproval({
     >
       <SettingsList className="shrink-0">
         <ProgramFacts
-          extension={
-            extension.development
-              ? { ...extension, origin: extension.path }
-              : extension
-          }
+          extension={{
+            ...extension,
+            command: program,
+            origin: extension.origin ?? extension.path,
+          }}
           fromLabel="From"
         >
-          {command && (
+          {extension.origin && extension.origin !== extension.path && (
             <>
-              <dt>Saved key</dt>
+              <dt>Runs in</dt>
               <dd>
-                {consent.saved_keys.length === 0
-                  ? `None saved for ${name}`
-                  : consent.saved_keys.length === 1
-                    ? `Gets the one you saved for ${consent.saved_keys[0]}`
-                    : `Gets the keys you saved for ${consent.saved_keys.join(", ")}`}
+                <span className="cli-code">{extension.path}</span>
               </dd>
-              {extension.development && (
-                <>
-                  <dt>Changes</dt>
-                  <dd>Later ones run without asking you</dd>
-                </>
-              )}
+            </>
+          )}
+          <dt>Saved key</dt>
+          <dd>
+            {consent.saved_keys.length === 0
+              ? `None saved for ${name}`
+              : consent.saved_keys.length === 1
+                ? `Gets the one you saved for ${consent.saved_keys[0]}`
+                : `Gets the keys you saved for ${consent.saved_keys.join(", ")}`}
+          </dd>
+          {extension.development && (
+            <>
+              <dt>Changes</dt>
+              <dd>Later ones run without asking you</dd>
             </>
           )}
         </ProgramFacts>

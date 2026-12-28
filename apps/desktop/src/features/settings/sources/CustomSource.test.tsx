@@ -61,7 +61,8 @@ const consent: ExtensionConsent = {
   token: "token-1",
   extension,
   executable: "/usr/local/bin/node",
-  args: ["dist/index.js"],
+  args: ["dist/index.js", "two words", ""],
+  saved_keys: ["Work Jira"],
 };
 const jira: SourceEntry = {
   source: {
@@ -173,10 +174,25 @@ test("the consent says what it costs first, then the facts, and adds nothing unt
   const facts = within(dialog)
     .getAllByRole("term")
     .map((term) => term.textContent);
-  expect(facts).toEqual(["Source", "Runs", "Connects to", "From"]);
+  expect(facts).toEqual([
+    "Source",
+    "Runs",
+    "Connects to",
+    "From",
+    "Runs in",
+    "Saved key",
+  ]);
   expect(text.indexOf("Source")).toBeGreaterThan(consequence);
   expect(within(dialog).getByText("jira 0.3.1")).toBeTruthy();
-  expect(within(dialog).getByText("node dist/index.js")).toBeTruthy();
+  expect(
+    within(dialog).getByText(
+      '/usr/local/bin/node dist/index.js "two words" ""',
+    ),
+  ).toBeTruthy();
+  expect(within(dialog).getByText(extension.path)).toBeTruthy();
+  expect(
+    within(dialog).getByText("Gets the one you saved for Work Jira"),
+  ).toBeTruthy();
   expect(
     within(dialog).getByText("sam-team.atlassian.net, api.atlassian.com"),
   ).toBeTruthy();
