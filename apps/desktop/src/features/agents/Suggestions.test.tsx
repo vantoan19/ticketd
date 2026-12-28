@@ -12,6 +12,7 @@ import { ChangeHistory } from "@/features/agents/ChangeHistory";
 import { useRevisions } from "@/features/agents/revisions";
 import { Suggestions } from "@/features/agents/Suggestions";
 import type { Proposal } from "@/features/agents/proposals-client";
+import type { Project } from "@/lib/api/client";
 
 const bridge = vi.hoisted(() => ({
   review: {} as unknown,
@@ -137,6 +138,57 @@ test("a suggested schedule says it arrives switched off", async () => {
   expect(await screen.findByText("Every 2 hours")).toBeTruthy();
   expect(screen.getByText("Run Scout in /work")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add switched off" })).toBeTruthy();
+});
+
+test("a suggestion names a Project's own status, not only its kind", async () => {
+  const change = {
+    kind: "automation" as const,
+    automation_id: null,
+    definition: {
+      name: "Edit drafts",
+      trigger: {
+        kind: "status_changed" as const,
+        from: null,
+        to: "In progress" as const,
+        to_project_status: "status-Drafting",
+      },
+      conditions: [],
+      steps: [],
+    },
+  };
+  const item = { ...proposal, change };
+  bridge.review = {
+    proposal: item,
+    current: null,
+    automations: [],
+    switches_off: false,
+    changed_since: false,
+    seen: "seen-3",
+  };
+  const suggestion = (projects?: Project[]) => (
+    <Suggestions
+      proposals={[item]}
+      names={{ ...names, projects }}
+      onDecided={onDecided}
+    />
+  );
+  const view = render(suggestion());
+  expect(
+    await screen.findByText("Status changes to a Project status"),
+  ).toBeTruthy();
+
+  view.rerender(
+    suggestion([
+      {
+        id: "p1",
+        name: "web-app",
+        statuses: [
+          { id: "status-Drafting", name: "Drafting", kind: "In progress" },
+        ],
+      } as Project,
+    ]),
+  );
+  expect(screen.getByText("Status changes to Drafting")).toBeTruthy();
 });
 
 function History({
