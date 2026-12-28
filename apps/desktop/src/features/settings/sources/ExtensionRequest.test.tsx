@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { sourcesClient, onExtensionRequest } from "@/lib/api/sources";
+import { StatusLineRegion } from "@/components/ui/status-line";
 import { ExtensionRequest } from "./ExtensionRequest";
 
 vi.mock("@/lib/api/sources", async (original) => ({
@@ -68,6 +69,13 @@ test.each([false, true])(
     ).toBe(development);
     expect(sourcesClient.addExtension).not.toHaveBeenCalled();
     if (development) {
+      vi.mocked(sourcesClient.cancelExtension).mockRejectedValueOnce(
+        new Error("bridge failed"),
+      );
+      fireEvent.click(cancel);
+      expect((await within(dialog).findByRole("alert")).textContent).toMatch(
+        /cancel/i,
+      );
       fireEvent.click(cancel);
       expect(sourcesClient.cancelExtension).toHaveBeenCalledWith("held");
       expect(sourcesClient.addExtension).not.toHaveBeenCalled();
@@ -81,3 +89,16 @@ test.each([false, true])(
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   },
 );
+
+test("a failed approval listener can be retried from the status line", async () => {
+  vi.mocked(onExtensionRequest)
+    .mockRejectedValueOnce(new Error("listener failed"))
+    .mockResolvedValueOnce(() => {});
+  render(
+    <StatusLineRegion inside>
+      <ExtensionRequest onAdded={vi.fn()} />
+    </StatusLineRegion>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(onExtensionRequest).toHaveBeenCalledTimes(2));
+});

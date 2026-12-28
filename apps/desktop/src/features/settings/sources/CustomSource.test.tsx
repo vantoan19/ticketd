@@ -504,6 +504,24 @@ test("adding again refuses the folder of another source", async () => {
   expect(sourcesClient.cancelExtension).toHaveBeenCalledWith("token-1");
 });
 
+test("an undismissed wrong folder can be canceled again from the source page", async () => {
+  vi.mocked(sourcesClient.prepareExtension).mockResolvedValue({
+    ...consent,
+    extension: { ...extension, id: "other" },
+  });
+  vi.mocked(sourcesClient.cancelExtension).mockRejectedValueOnce(
+    new Error("bridge failed"),
+  );
+  showSource(stopped);
+  fireEvent.click(screen.getByRole("button", { name: "Add again…" }));
+  await screen.findByText(/This folder is other/);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(sourcesClient.cancelExtension).toHaveBeenCalledTimes(2),
+  );
+  expect(sourcesClient.addExtension).not.toHaveBeenCalled();
+});
+
 test("removing a source asks first and returns to the table", async () => {
   vi.mocked(sourcesClient.removeExtension).mockResolvedValue(undefined);
   const { onBack, onChanged } = showSource(jira);

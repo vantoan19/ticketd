@@ -1,3 +1,7 @@
+import {
+  useStatusLine,
+  type StatusLine,
+} from "@/components/ui/use-status-line";
 import { ExtensionApproval } from "./ExtensionRequest";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { nameOfId } from "@/features/settings/sources/source-rows";
@@ -16,6 +20,19 @@ const REFUSALS: readonly string[] = [
   "needs_newer_ticketd",
   "invalid_manifest",
 ];
+
+// A rejected folder or a closed page has no dialog left to retry from.
+function cancelUnused(token: string, line: StatusLine) {
+  void sourcesClient.cancelExtension(token).catch((reason: unknown) => {
+    const failure = describeFailure(reason, "cancel the ticket source request");
+    line.show({
+      tone: "error",
+      message: failure.title,
+      details: failure.details,
+      action: { label: "Retry", run: () => cancelUnused(token, line) },
+    });
+  });
+}
 
 /**
  * Picks a folder, reads it without running it, and asks once. Adding approves
@@ -39,16 +56,16 @@ export function useAddCustomSource({
   const [refusal, setRefusal] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
 
+  const statusLine = useStatusLine();
   const mounted = useRef(false);
   const active = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (active.current)
-        void sourcesClient.cancelExtension(active.current).catch(() => {});
+      if (active.current) cancelUnused(active.current, statusLine);
     };
-  }, []);
+  }, [statusLine]);
 
   async function choose() {
     setRefusal(null);
@@ -62,11 +79,11 @@ export function useAddCustomSource({
       if (path === null) return;
       const prepared = await sourcesClient.prepareExtension(path);
       if (!mounted.current) {
-        void sourcesClient.cancelExtension(prepared.token).catch(() => {});
+        cancelUnused(prepared.token, statusLine);
         return;
       }
       if (expectId && prepared.extension.id !== expectId) {
-        void sourcesClient.cancelExtension(prepared.token).catch(() => {});
+        cancelUnused(prepared.token, statusLine);
         setRefusal(
           `This folder is ${prepared.extension.id}, not ${expectId}. Choose the folder of ${nameOfId(expectId)}.`,
         );

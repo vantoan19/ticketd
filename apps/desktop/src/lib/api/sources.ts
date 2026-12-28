@@ -175,21 +175,23 @@ export type ExtensionConsent = z.infer<typeof extensionConsentSchema>;
 /** Re-read after subscribing so a request made during window startup survives. */
 export async function onExtensionRequest(
   show: (request: ExtensionConsent | null) => void,
+  failed: (reason: unknown) => void,
 ) {
   if (!("__TAURI_INTERNALS__" in window)) return () => {};
   let generation = 0;
   async function refresh() {
     const current = ++generation;
-    const request = extensionConsentSchema
-      .nullable()
-      .parse(await invoke("source_extension_pending"));
-    if (current === generation) show(request);
+    try {
+      const request = extensionConsentSchema
+        .nullable()
+        .parse(await invoke("source_extension_pending"));
+      if (current === generation) show(request);
+    } catch (reason) {
+      if (current === generation) failed(reason);
+    }
   }
-  const changed = () => {
-    void refresh().catch(() => {});
-  };
-  const stop = await listen("source-extension-request", changed);
-  changed();
+  const stop = await listen("source-extension-request", () => void refresh());
+  void refresh();
   return stop;
 }
 

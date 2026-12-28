@@ -8,6 +8,7 @@ import {
   sourcesClient,
   type ExtensionConsent,
 } from "@/lib/api/sources";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { ProgramFacts } from "./custom-source";
 import { recoverRegistrationChange } from "./registration-recovery";
 import { nameOfId } from "./source-rows";
@@ -15,19 +16,32 @@ import { nameOfId } from "./source-rows";
 /** Command requests arrive even when Settings is closed. Only this window can answer. */
 export function ExtensionRequest({ onAdded }: { onAdded: () => void }) {
   const [request, setRequest] = useState<ExtensionConsent | null>(null);
+  const statusLine = useStatusLine();
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let current = true;
+    let dismiss: (() => void) | void;
+    function failed(reason: unknown) {
+      if (!current) return;
+      const failure = describeFailure(reason, "load ticket source requests");
+      dismiss = statusLine.show({
+        tone: "error",
+        message: failure.title,
+        details: failure.details,
+        action: { label: "Retry", run: () => setRetry((value) => value + 1) },
+      });
+    }
     const dispose = onExtensionRequest((next) => {
-      if (current) setRequest(next);
-    });
+      if (!current) return;
+      dismiss?.();
+      setRequest(next);
+    }, failed).catch(failed);
     return () => {
       current = false;
-      void dispose.then(
-        (stop) => stop(),
-        () => {},
-      );
+      dismiss?.();
+      void dispose.then((stop) => stop?.());
     };
-  }, []);
+  }, [retry, statusLine]);
   if (!request) return null;
   const close = () =>
     setRequest((current) =>
@@ -59,6 +73,7 @@ export function ExtensionApproval({
   onAdded: (id: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [canceling, setCanceling] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const statusLine = useStatusLine();
   const { extension, token } = consent;
@@ -72,6 +87,18 @@ export function ExtensionApproval({
   const name = command
     ? extension.id.split("-").map(nameOfId).join(" ")
     : nameOfId(extension.id);
+
+  async function cancel() {
+    setCanceling(true);
+    try {
+      await sourcesClient.cancelExtension(token);
+      onClose();
+    } catch (reason) {
+      const failure = describeFailure(reason, "cancel this request");
+      setFailure(`${failure.title}. Try Cancel again.`);
+      setCanceling(false);
+    }
+  }
 
   async function approve() {
     setAdding(true);
@@ -92,10 +119,7 @@ export function ExtensionApproval({
     <DialogShell
       open
       onOpenChange={(open) => {
-        if (!open && !adding) {
-          void sourcesClient.cancelExtension(token).catch(() => {});
-          onClose();
-        }
+        if (!open && !adding && !canceling) void cancel();
       }}
       title={`${verb} ${name} as a ticket source?`}
       description={
@@ -107,9 +131,9 @@ export function ExtensionApproval({
       initialFocus="cancel"
       primaryLabel={adding ? busy : `${verb} source`}
       primaryIcon={<Plug size={14} />}
-      blockedReason={adding ? busy : null}
+      blockedReason={adding ? busy : canceling ? "Canceling…" : null}
       footerNote={`${verb} only programs you trust.`}
-      busy={adding}
+      busy={adding || canceling}
       error={failure}
       onSubmit={() => void approve()}
     >
