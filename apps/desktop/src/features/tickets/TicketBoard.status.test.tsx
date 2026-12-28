@@ -298,6 +298,41 @@ test("a mixed Board says each ticket's status and where a drop lands", async () 
   });
 });
 
+test.each([
+  ["several Projects", false],
+  ["one Project", true],
+])(
+  "S and a number move a card within its kind on the Board of %s",
+  async (_, one) => {
+    await import("@/app/CommandPalette"); // loaded before S, as the app's warm-up does
+    await openBoard();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await settle(500);
+    if (one) {
+      fireEvent.click(screen.getByRole("button", { name: /^Press kit/ }));
+      await settle(20);
+    }
+    const card = screen.getByRole("button", { name: /T-KQ1\b.*Ticket 1/ });
+    card.focus();
+    fireEvent.keyDown(card, { key: "s" });
+    await settle(20);
+    const choices = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent ?? "");
+    const number =
+      choices.findIndex((name) => name.startsWith("Scheduled")) + 1;
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: String(number) });
+    await settle(20);
+    expect(changes()).toEqual([
+      {
+        status: "In progress",
+        project_status: "scheduled",
+        expected_project_status: "drafting",
+      },
+    ]);
+  },
+);
+
 test("a kept draft of another Project sends no status of the column's", async () => {
   saved.push({ ...ticket(4, "Todo"), project_id: "vault" });
   await openBoard();

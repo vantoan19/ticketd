@@ -16,6 +16,7 @@ import { compactFixture } from "@/test/ticket-row-fixtures";
 import { openMenu, openNewTicket } from "@/app/app-test-harness";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { changeLine } from "@/features/chats/model";
+import { summarize } from "./inboxModel";
 
 // The rules of one Project's own statuses outside its Board.
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -397,4 +398,25 @@ test("a Chat's list of changes says the Project's words", () => {
     "Moved T-KQ1 to Scheduled",
   );
   expect(screen.getByText("Drafting → Scheduled")).toBeTruthy();
+});
+
+test("an Inbox update says the Project's words", () => {
+  const update = {
+    id: 1,
+    reference: "T-KQ1",
+    title: "Ticket 1",
+    kind: "status",
+    from_value: "Todo",
+    to_value: "In progress",
+    timestamp: "2026-12-28T06:00:00.000Z",
+    read: false,
+    editing_agent: null,
+  };
+  expect(summarize(update)).toBe("Status Todo → In progress");
+  expect(
+    summarize({
+      ...update,
+      to_project_status: { id: "drafting", name: "Drafting", color: "teal" },
+    }),
+  ).toBe("Status Todo → Drafting");
 });

@@ -33,6 +33,12 @@ pub struct InboxEntry {
     pub kind: String,
     pub from_value: String,
     pub to_value: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_project_status: Option<crate::ProjectStatusRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_project_status: Option<crate::ProjectStatusRef>,
     pub timestamp: String,
     pub read: bool,
     pub editing_agent: Option<String>,
@@ -81,8 +87,19 @@ pub struct ReminderState {
     pub due_at: String,
 }
 
-/// The columns of an `InboxEntry`, for `inbox_entries i JOIN tickets t`.
-const ENTRY_COLUMNS: &str = "i.id, t.reference, t.title, i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent, (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value))";
+/// The read of each `InboxEntry`, up to its `WHERE`. A status update is written right after
+/// the history row `h` it announces, which names the Project statuses of the change.
+const ENTRIES: &str = "SELECT i.id, t.reference, t.title, i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
+        (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
+        (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
+        (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
+   FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id
+   LEFT JOIN ticket_history h ON h.number =
+        CASE WHEN i.kind = 'status' AND EXISTS (SELECT 1 FROM project_statuses) THEN (
+             SELECT c.number FROM ticket_history c
+              WHERE c.ticket_id = i.ticket_id AND c.kind = 'status' AND c.timestamp <= i.timestamp
+                AND c.from_value = i.from_value AND c.to_value = i.to_value
+              ORDER BY c.timestamp DESC, c.number DESC LIMIT 1) END";
 
 fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
     Ok(InboxEntry {
@@ -96,6 +113,8 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
         read: row.get(7)?,
         editing_agent: row.get(8)?,
         deleted: row.get(9)?,
+        from_project_status: row.get(10)?,
+        to_project_status: row.get(11)?,
     })
 }
 
@@ -542,7 +561,7 @@ impl Workspace {
         offset: u32,
         unread_only: bool,
     ) -> Result<Vec<InboxEntry>, Error> {
-        let mut stmt = self.connection.prepare_cached(&format!("SELECT {ENTRY_COLUMNS} FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id WHERE i.person = ?1 AND (?4 = 0 OR i.read = 0) ORDER BY i.id DESC LIMIT ?2 OFFSET ?3"))?;
+        let mut stmt = self.connection.prepare_cached(&format!("{ENTRIES} WHERE i.person = ?1 AND (?4 = 0 OR i.read = 0) ORDER BY i.id DESC LIMIT ?2 OFFSET ?3"))?;
         let entries = stmt
             .query_map(
                 params![LOCAL_PERSON, limit.min(100), offset, unread_only],
@@ -556,9 +575,8 @@ impl Workspace {
     /// A fixed number of queries, however long the Inbox is.
     pub fn inbox_attention(&self) -> Result<InboxAttention, Error> {
         crate::read_scope::run(&self.connection, |connection| {
-            let mut statement = connection.prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS} FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id WHERE i.person = ?1 ORDER BY i.id DESC"
-            ))?;
+            let mut statement = connection
+                .prepare_cached(&format!("{ENTRIES} WHERE i.person = ?1 ORDER BY i.id DESC"))?;
             let entries = statement
                 .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;

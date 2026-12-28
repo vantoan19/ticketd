@@ -359,6 +359,37 @@ fn defaults_kind_changes_and_other_writers_keep_the_pair_valid() {
 }
 
 #[test]
+fn an_inbox_update_names_the_statuses_the_ticket_moved_between() {
+    let mut world = world();
+    world.add("Drafting", Status::InProgress);
+    world.add("Editing", Status::InProgress);
+    let reference = world.create("Film the reel");
+    world.workspace.set_following(&reference, true).unwrap();
+    // The same two kinds twice: each update keeps the names of its own change.
+    for status in ["Drafting", "Todo", "Editing"] {
+        world.to(&reference, status);
+    }
+
+    let name = |own: &Option<ProjectStatusRef>| own.as_ref().map(|own| own.name.clone());
+    let updates = world.workspace.inbox(100, 0).unwrap();
+    assert_eq!(
+        updates
+            .iter()
+            .map(|entry| (
+                name(&entry.from_project_status),
+                name(&entry.to_project_status)
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (None, Some("Editing".into())),
+            (Some("Drafting".into()), None),
+            (None, Some("Drafting".into())),
+        ]
+    );
+    assert_eq!(world.workspace.inbox_attention().unwrap().entries, updates);
+}
+
+#[test]
 fn a_move_within_a_kind_is_history_and_a_version_but_starts_nothing_that_waits_for_the_kind() {
     let mut world = world();
     world.add("Client approval", Status::InReview);
