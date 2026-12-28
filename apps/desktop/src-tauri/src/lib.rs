@@ -600,6 +600,23 @@ fn install_bundled_sources(registry: &ExtensionRegistry) {
     }
 }
 
+/// Gives another ticketd window the main window's browser options. WebView2 refuses a window
+/// whose options differ from those already running on the same profile.
+///
+/// `tauri.windows.conf.json` repeats Wry's default options, since setting any replaces them,
+/// and keeps one spare browser process ready: a report runs in a process of its own, and
+/// starting it was most of the wait for the first page.
+pub(crate) fn with_main_browser_args<'a>(
+    app: &tauri::AppHandle,
+    window: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    let main = app.config().app.windows.first();
+    match main.and_then(|main| main.additional_browser_args.as_deref()) {
+        Some(args) => window.additional_browser_args(args),
+        None => window,
+    }
+}
+
 pub fn run() -> Result<(), tauri::Error> {
     let started = std::time::Instant::now();
     let sync = std::sync::Arc::new(sync_scheduler::Scheduler::new(
@@ -918,6 +935,24 @@ mod tests {
         assert!(!holds_exit(Some(0), false));
         assert!(!holds_exit(None, false));
         assert!(!holds_exit(Some(tauri::RESTART_EXIT_CODE), true));
+    }
+
+    #[test]
+    fn the_windows_browser_options_keep_wrys_defaults_and_a_spare_process() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
+        let args = config["app"]["windows"][0]["additionalBrowserArgs"]
+            .as_str()
+            .unwrap();
+        let (added, defaults): (Vec<_>, Vec<_>) = args
+            .split(' ')
+            .partition(|arg| arg.starts_with("--enable-features="));
+        assert_eq!(added, ["--enable-features=SpareRendererForSitePerProcess"]);
+        assert_eq!(defaults.len(), 2);
+        let wry = include_str!("../../../../vendor/wry-0.57.1/src/webview2/mod.rs");
+        for default in defaults {
+            assert!(wry.contains(&format!("{default}\"")), "{default}");
+        }
     }
 
     #[test]

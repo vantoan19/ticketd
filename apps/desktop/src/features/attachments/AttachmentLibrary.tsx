@@ -798,7 +798,7 @@ function Library({
   } else if (showCurrent) {
     availabilityIds = attachmentEntryAvailabilityIds(
       [
-        ...current.groups.flatMap(({ open, entries }) => (open ? entries : [])),
+        ...current.groups.flatMap(({ open, shown }) => (open ? shown : [])),
         ...(current.finished.open ? current.finishedEntries : []),
         ...(current.unused.open ? current.unused.rows : []),
       ],

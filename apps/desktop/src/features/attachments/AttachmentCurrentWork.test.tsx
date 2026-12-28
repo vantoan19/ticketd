@@ -57,7 +57,6 @@ function row(name: string, id = name): AttachmentBrowseRow {
     used_in: 1,
     legacy_drafts_pending: false,
     pdf_pages: null,
-    missing: false,
     opened: true,
     last_opened_at: "2026-11-28T00:00:00.000Z",
   };
@@ -91,7 +90,6 @@ test("the Files pane clears the opened file's dot and leaves other rows unread",
   const files = [first, second].map((file) => ({
     ...file,
     pdf_pages: null,
-    missing: false,
     opened: false,
     last_opened_at: null,
   }));
@@ -601,11 +599,73 @@ test("the stack folds by chevron and arrow keys and remembers its open state", a
   expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
 });
 
+test("rows in view ask once, together, which stored copies are gone", async () => {
+  const files = ["Here", "Gone", "Away"].map((name) => row(name));
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: id === "Away" ? "not_downloaded" : "downloaded",
+        progress: null,
+      }));
+    if (command === "current_work_attachments")
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    if (command === "missing_attachments") return ["Gone"];
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  await screen.findByRole("button", { name: "Gone", description: /Missing/ });
+  expect(screen.getAllByText("Missing")).toHaveLength(1);
+  // A copy that is only in the sync storage is not lost, so nothing is asked about it.
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "missing_attachments")
+      .map(([, args]) => args),
+  ).toEqual([{ ids: ["Here", "Gone"] }]);
+});
+
+test("a long group checks where only the files it shows are stored", async () => {
+  const files = Array.from({ length: 12 }, (_, index) => ({
+    ...row(`File ${index + 1}`),
+    home: { ...home, id: `ticket-${index}` },
+  }));
+  const asked: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "attachment_availability") {
+      const { ids } = args as { ids: string[] };
+      asked.push(...ids);
+      return ids.map((id) => ({ id, state: "downloaded", progress: null }));
+    }
+    if (command === "current_work_attachments")
+      return {
+        current: files.length,
+        groups: [{ plan, files }],
+        finished: 0,
+        unused: 0,
+        unused_size_bytes: 0,
+      };
+    return bridgeDefault(command);
+  });
+  render(<AttachmentLibrary />, { wrapper: TestReads });
+  const more = await screen.findByRole("button", { name: "Show 4 more" });
+  await waitFor(() => expect(asked).toHaveLength(8));
+  fireEvent.click(more);
+  await waitFor(() =>
+    expect(asked).toEqual(files.map(({ attachment }) => attachment.id)),
+  );
+});
+
 test("a stack stays unread until its final file opens in the viewer", async () => {
   const last = {
     ...row("Light"),
     pdf_pages: null,
-    missing: false,
     opened: false,
     last_opened_at: null,
   };

@@ -1067,9 +1067,25 @@
   display: block;
   max-width: none;
 }
+/* The checkerboard and the edge come with the picture. One whose size is not known
+   yet takes no room, so it is never drawn at full size first and then shrunk. */
+.attachment-preview-image[data-loading] {
+  background: none;
+  box-shadow: none;
+}
+.attachment-preview-image[data-unsized] {
+  width: 0;
+  height: 0;
+}
 .attachment-preview-canvas video {
   max-width: 100%;
   max-height: 60dvh;
+}
+/* Like a skeleton, the box of a film without its size shows only after 300ms, so an
+   opened film does not start small and jump. */
+.attachment-preview-canvas video[data-unsized] {
+  animation: skeleton-appear var(--dur-instant) linear var(--dur-loading-delay)
+    both;
 }
 .attachment-preview-canvas audio {
   width: 100%;
