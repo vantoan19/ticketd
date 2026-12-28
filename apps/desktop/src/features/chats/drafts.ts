@@ -1,6 +1,7 @@
 import type {
   ChatClient,
   HarnessOptions,
+  SharedNote,
   LinkedRecord,
   PreparedWorktree,
   QueueEditSave,
@@ -37,6 +38,10 @@ type Snapshot = {
   recipient: AgentChoice | null;
   /** Context sections the next message leaves out. */
   skipped: string[];
+  /** Whiteboard notes that go with the next message. */
+  notes: string[];
+  /** Those an edited message already shared, kept as they were then. */
+  held: SharedNote[];
 };
 export type PendingCreate = {
   request: Parameters<ChatClient["createChat"]>[0];
@@ -56,6 +61,8 @@ type QueuedDraft = {
   recipient?: AgentChoice | null;
   /** What the queued message leaves out. */
   excluded?: string[] | undefined;
+  /** The notes the queued message shares, as they were when it was queued. */
+  held?: SharedNote[] | undefined;
 };
 
 type QueueSave = {
@@ -66,6 +73,19 @@ type QueueSave = {
   attachmentIds: Set<number>;
   quotes: Quote[];
 };
+
+const union = (first: string[], then: string[] = []) => {
+  const added = then.filter((each) => !first.includes(each));
+  return added.length ? [...first, ...added] : first;
+};
+
+const holding = (first: SharedNote[], then: SharedNote[] = []) => {
+  const added = then.filter(
+    (each) => !first.some((note) => note.note_id === each.note_id),
+  );
+  return added.length ? [...first, ...added] : first;
+};
+const noteIds = (notes: SharedNote[] = []) => notes.map((note) => note.note_id);
 
 /** One draft and its in-flight operations, independent of the mounted pane. */
 export class ComposerDraft {
@@ -105,6 +125,8 @@ export class ComposerDraft {
       queueEdits: [],
       recipient: null,
       skipped: [],
+      notes: [],
+      held: [],
     };
     this.view = this.state;
     if (attachments !== NO_ATTACHMENTS)
@@ -128,6 +150,8 @@ export class ComposerDraft {
           ...this.state,
           ...this.appendedText(staged.payload.text),
           items: [...this.state.items, ...staged.cards],
+          notes: union(this.state.notes, noteIds(staged.payload.held)),
+          held: holding(this.state.held, staged.payload.held),
         }
       : this.state;
     for (const listener of this.listeners) listener();
@@ -173,6 +197,26 @@ export class ComposerDraft {
     if (!this.locked()) this.update({ skipped });
   }
 
+  /** False while a message is going: it takes no more notes. */
+  addNotes(ids: string[]) {
+    if (this.locked()) return false;
+    this.update({ notes: union(this.state.notes, ids) });
+    return true;
+  }
+
+  /** A sent message's notes, for the draft that edits it. */
+  hold(notes: SharedNote[]) {
+    this.update({
+      notes: union(this.state.notes, noteIds(notes)),
+      held: holding(this.state.held, notes),
+    });
+  }
+
+  removeNote = (id: string) => {
+    if (!this.locked() && this.state.notes.includes(id))
+      this.update({ notes: this.state.notes.filter((each) => each !== id) });
+  };
+
   setPendingCreate(pendingCreate: PendingCreate | null) {
     this.update({ pendingCreate });
   }
@@ -194,6 +238,7 @@ export class ComposerDraft {
       current.tokens !== submitted.tokens ||
       current.items !== submitted.items ||
       current.skipped !== submitted.skipped ||
+      current.notes !== submitted.notes ||
       current.queueEdits !== submitted.queueEdits
     );
   }
@@ -218,6 +263,8 @@ export class ComposerDraft {
           failedAction: null,
           queueEdits: [],
           skipped: [],
+          notes: [],
+          held: [],
           ...(result === "continued" && { recipient: null }),
         };
         this.removeAttachmentCards(this.state.items);
@@ -232,7 +279,7 @@ export class ComposerDraft {
   settleCreateInput({ text, tokens, items }: PendingCreate["submitted"]) {
     this.clearAcceptedCaption(text.trim(), JSON.stringify(linksOf(tokens)));
     this.removeAttachmentCards(items);
-    this.update({ skipped: [] });
+    this.update({ skipped: [], notes: [], held: [] });
   }
 
   private removeAttachmentCards(items: Snapshot["items"]) {
@@ -246,12 +293,14 @@ export class ComposerDraft {
     if (this.current) this.append(payload);
   }
 
-  private append({ text, attachments, excluded = [] }: QueuedDraft) {
+  private append({ text, attachments, excluded = [], held }: QueuedDraft) {
     this.state = {
       ...this.state,
       ...this.appendedText(text),
       // Merged drafts leave out what either of them did.
-      skipped: [...new Set([...this.state.skipped, ...excluded])],
+      skipped: union(this.state.skipped, excluded),
+      notes: union(this.state.notes, noteIds(held)),
+      held: holding(this.state.held, held),
     };
     this.attachments.addCaptured(attachments);
   }
@@ -301,7 +350,14 @@ export class ComposerDraft {
       JSON.stringify(linksOf(this.state.tokens)) === linkKey
     ) {
       this.prefilled = null;
-      this.update({ text: "", tokens: [], restored: false, skipped: [] });
+      this.update({
+        text: "",
+        tokens: [],
+        restored: false,
+        skipped: [],
+        notes: [],
+        held: [],
+      });
     }
   }
 
@@ -440,7 +496,12 @@ export function draftOf(client: ChatClient, id: string): ComposerDraft {
 /** Whether a Chat's composer holds unsent words or files; never makes a draft. */
 export function hasDraft(client: ChatClient, id: string): boolean {
   const state = drafts.get(client)?.get(id)?.snapshot();
-  return !!state && (state.text.trim() !== "" || state.items.length > 0);
+  return (
+    !!state &&
+    (state.text.trim() !== "" ||
+      state.items.length > 0 ||
+      state.notes.length > 0)
+  );
 }
 
 /** Why a first message was carried into a Chat, shown once when it opens. */

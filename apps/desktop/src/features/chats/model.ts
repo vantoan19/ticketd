@@ -1355,8 +1355,26 @@ export function unseenFrom(items: TranscriptItem[]) {
 export const goneWords = (gone: Gone | null | undefined) =>
   gone === "trashed" ? " (in Trash)" : gone === "deleted" ? " (deleted)" : "";
 
+/** "Added 3 notes beside yours", in the parts a row links. */
+export function noteWords(
+  change: Extract<RecordChange, { kind: "notes_added" | "notes_rewritten" }>,
+) {
+  const added = change.kind === "notes_added";
+  const ids = added ? change.note_ids : change.notes.map((note) => note.id);
+  return {
+    ids,
+    verb: added ? "Added" : "Rewrote",
+    count: ids.length === 1 ? "1 note" : `${ids.length} notes`,
+    tail: added && change.beside ? " beside yours" : "",
+  };
+}
+
 /** What the agent did to a record, as the list row says it. */
 export function changeLine(change: RecordChange) {
+  if (change.kind === "notes_added" || change.kind === "notes_rewritten") {
+    const { verb, count, tail } = noteWords(change);
+    return `${verb} ${count}${tail}`;
+  }
   if (change.kind === "status")
     return `Moved ${change.reference} to ${change.to}`;
   if (change.kind === "update")

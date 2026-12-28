@@ -91,6 +91,7 @@ export function ChoiceList({
   label,
   groups,
   selected,
+  mixed,
   onSelect,
   clear,
   searchPlaceholder,
@@ -111,6 +112,8 @@ export function ChoiceList({
   label: string;
   groups: ChoiceGroup[] | Choice[];
   selected?: string | readonly string[];
+  /** Values that hold for only part of what is chosen for: a trailing dash. */
+  mixed?: readonly string[];
   onSelect: (value: string) => void;
   clear?: Choice;
   /** Shows the search row: "Search {things} by title or reference". */
@@ -160,7 +163,11 @@ export function ChoiceList({
       size={size}
       disabled={choice.disabled ?? false}
       onSelect={() => onSelect(choice.value)}
-      {...(marks && { "aria-checked": chosen(choice.value) })}
+      {...(marks && {
+        "aria-checked": mixed?.includes(choice.value)
+          ? ("mixed" as const)
+          : chosen(choice.value),
+      })}
     >
       {choice.icon}
       {choice.reference && <Reference>{choice.reference}</Reference>}
@@ -180,9 +187,16 @@ export function ChoiceList({
       {marks && (
         <span
           data-slot="choice-check"
-          className={chosen(choice.value) ? undefined : "invisible"}
+          className={
+            chosen(choice.value) || mixed?.includes(choice.value)
+              ? undefined
+              : "invisible"
+          }
         >
-          <DesktopIcon name="Check" size={14} />
+          <DesktopIcon
+            name={mixed?.includes(choice.value) ? "Minus" : "Check"}
+            size={14}
+          />
         </span>
       )}
     </CommandItem>

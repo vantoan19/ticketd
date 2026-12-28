@@ -1,0 +1,150 @@
+/* Whiteboards' Trash, a board in it, and the gallery's way there. */
+.wb-trash,
+.wb-trashed {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.wb-trash-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 24px;
+}
+.wb-trash-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 16px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.wb-trash-row::before {
+  content: "";
+  position: absolute;
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  height: 1px;
+  background: var(--group-hairline);
+}
+.wb-trash-row:hover {
+  background: var(--hover);
+}
+.wb-trash-row > .ui-button {
+  margin-left: 8px;
+  padding: 0 13px;
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.wb-trash-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  min-width: 0;
+  font: inherit;
+  text-align: left;
+}
+.wb-trash-open > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.wb-trash-main,
+.wb-trash-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-trash-main {
+  flex: 1;
+  min-width: 0;
+}
+.wb-trash-where,
+.wb-trash-when {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-trash-where {
+  width: 148px;
+  margin-left: 16px;
+}
+.wb-trash-when {
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wb-trash[data-size="slim"] .wb-trash-row {
+  padding-inline: 12px;
+}
+.wb-trash[data-size="slim"] .wb-trash-row::before {
+  right: 12px;
+  left: 12px;
+}
+.wb-trash[data-size="slim"] .wb-trash-where {
+  width: auto;
+  max-width: 120px;
+  margin-left: 8px;
+}
+.wb-trash[data-size="slim"] .wb-trash-when {
+  width: 28px;
+}
+.wb-trash-none {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 96px;
+}
+
+/* A board in Trash says so where a ticket and a Document do. */
+.wb-gone {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(560px, calc(100% - 32px));
+  height: 44px;
+  padding: 0 8px 0 16px;
+  transform: translateX(-50%);
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-gone::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border);
+  pointer-events: none;
+}
+.wb-gone > span {
+  flex: 1;
+}
+.wb-gone > .ui-button {
+  gap: 8px;
+  padding: 0 12px;
+  font-weight: 400;
+}
+
+.wb-menu-name {
+  flex: 1;
+}
+.wb-menu-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}

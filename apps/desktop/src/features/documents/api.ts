@@ -12,6 +12,7 @@ export const instructionTopicSchema = z.enum([
   "files",
   "evidence",
   "plans",
+  "whiteboards",
 ]);
 export type InstructionTopic = z.infer<typeof instructionTopicSchema>;
 

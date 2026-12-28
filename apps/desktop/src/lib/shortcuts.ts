@@ -20,6 +20,7 @@ export const SHORTCUT_SCOPES = [
   "Ticket",
   "Plans",
   "Graphs",
+  "Whiteboards",
   "Chat",
   "Dialogs and menus",
 ] as const;
@@ -58,11 +59,171 @@ export const SCOPE_CAPTIONS: Record<ShortcutScope, string> = {
   Plans: "On a Plan or the Plans page, as noted.",
   Graphs:
     "In a graph canvas (dependencies, connections, Documents), while it has focus. ⌘+ and ⌘− stay the app’s zoom.",
+  Whiteboards: "On an open board. A works in the gallery too.",
   Chat: "In a Chat's message box and its requests.",
   "Dialogs and menus": "In any dialog, menu or sheet.",
 };
 
 export const SHORTCUTS = [
+  {
+    id: "whiteboard-write",
+    keys: [["A"]],
+    scope: "Whiteboards",
+    label: "Write a note",
+  },
+  {
+    id: "whiteboard-place",
+    keys: [["N"]],
+    scope: "Whiteboards",
+    label: "Place a note on the canvas",
+  },
+  {
+    id: "whiteboard-connect",
+    keys: [["L"]],
+    scope: "Whiteboards",
+    label: "Connect two notes",
+  },
+  {
+    id: "whiteboard-group",
+    keys: [["Mod", "G"]],
+    scope: "Whiteboards",
+    label: "Group the selected notes",
+  },
+  {
+    id: "whiteboard-notes",
+    keys: [["Tab"], ["Shift", "Tab"]],
+    scope: "Whiteboards",
+    label: "Move between notes",
+  },
+  {
+    id: "whiteboard-select",
+    keys: [["Space"]],
+    scope: "Whiteboards",
+    label: "Select the focused note",
+  },
+  {
+    id: "whiteboard-edit",
+    keys: [["Enter"]],
+    scope: "Whiteboards",
+    label: "Edit the note",
+  },
+  {
+    id: "whiteboard-move",
+    keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
+    shown: [["←", "↑", "↓", "→"]],
+    scope: "Whiteboards",
+    label: "Move the selected notes",
+  },
+  {
+    id: "whiteboard-width",
+    keys: [
+      ["Mod", "ArrowLeft"],
+      ["Mod", "ArrowRight"],
+    ],
+    shown: [["Mod", "←", "→"]],
+    scope: "Whiteboards",
+    label: "Make the selected notes narrower or wider",
+  },
+  {
+    id: "whiteboard-tags",
+    keys: [["T"]],
+    scope: "Whiteboards",
+    label: "Tag the selected notes",
+  },
+  {
+    id: "whiteboard-chat",
+    keys: [["Mod", "L"]],
+    scope: "Whiteboards",
+    label: "Add the selected notes to a Chat",
+  },
+  {
+    id: "whiteboard-trash",
+    keys: [["Backspace"], ["Delete"]],
+    shown: [["⌫"]],
+    scope: "Whiteboards",
+    label: "Move the selected notes to Trash",
+  },
+  {
+    id: "whiteboard-fit",
+    keys: [["0"]],
+    scope: "Whiteboards",
+    label: "Fit the board to the window",
+  },
+  {
+    id: "whiteboard-find",
+    keys: [["Mod", "F"]],
+    scope: "Whiteboards",
+    label: "Search boards and notes, or find a note on a board",
+  },
+  {
+    id: "whiteboard-duplicate",
+    keys: [["Mod", "D"]],
+    scope: "Whiteboards",
+    label: "Duplicate the selected notes",
+  },
+  {
+    id: "whiteboard-rename",
+    keys: [["F2"]],
+    scope: "Whiteboards",
+    label: "Rename the board",
+  },
+  {
+    id: "whiteboard-menu",
+    keys: [["Shift", "F10"]],
+    scope: "Whiteboards",
+    label: "Open the note menu",
+  },
+  {
+    id: "whiteboard-select-all",
+    keys: [["Mod", "A"]],
+    scope: "Whiteboards",
+    label: "Select all notes",
+  },
+  {
+    id: "whiteboard-pointer",
+    keys: [["V"]],
+    scope: "Whiteboards",
+    label: "Select tool",
+  },
+  {
+    id: "whiteboard-hand",
+    keys: [["H"]],
+    scope: "Whiteboards",
+    label: "Pan tool",
+  },
+  {
+    id: "whiteboard-pan",
+    keys: [["ArrowLeft"], ["ArrowUp"], ["ArrowDown"], ["ArrowRight"]],
+    shown: [["←", "↑", "↓", "→"]],
+    scope: "Whiteboards",
+    label: "Move the canvas when nothing is selected",
+  },
+  {
+    id: "whiteboard-zoom-in",
+    keys: [["+"], ["="]],
+    shown: [["+"]],
+    scope: "Whiteboards",
+    label: "Zoom the board in",
+  },
+  {
+    id: "whiteboard-zoom-out",
+    keys: [["-"]],
+    shown: [["−"]],
+    scope: "Whiteboards",
+    label: "Zoom the board out",
+  },
+  {
+    id: "whiteboard-undo",
+    keys: [["Mod", "Z"]],
+    scope: "Whiteboards",
+    label: "Undo your last step on a board",
+  },
+  {
+    id: "whiteboard-redo",
+    keys: [["Mod", "Shift", "Z"]],
+    scope: "Whiteboards",
+    label: "Redo",
+  },
   {
     id: "page-zoom-in",
     keys: [
@@ -149,6 +310,7 @@ export const SHORTCUTS = [
       ["go-ready", "R", "Go to Ready"],
       ["go-chats", "C", "Go to Chats"],
       ["go-documents", "D", "Go to Documents"],
+      ["go-whiteboards", "W", "Go to Whiteboards"],
       ["go-settings", "S", "Go to Settings"],
       ["go-trash", "X", "Go to Trash"],
     ] as const
@@ -169,7 +331,17 @@ export const SHORTCUTS = [
     id: "capture",
     keys: [["Mod", "Shift", "N"]],
     scope: "Everywhere",
-    label: "Capture a thought",
+    label: "New Document",
+  },
+  {
+    id: "quick-capture-type",
+    keys: [
+      ["Mod", "1"],
+      ["Mod", "2"],
+      ["Mod", "3"],
+    ],
+    scope: "Everywhere",
+    label: "In Quick Capture, switch to Note, Ticket or Document",
   },
   {
     id: "add-to-chat",

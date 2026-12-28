@@ -11,6 +11,7 @@ export type GoTo =
   | "documents"
   | "artifacts"
   | "attachments"
+  | "whiteboards"
   | "projects"
   | "plans"
   | "settings"
@@ -21,6 +22,7 @@ const destinations: Record<string, GoTo> = {
   "go-ready": "ready",
   "go-chats": "chats",
   "go-documents": "documents",
+  "go-whiteboards": "whiteboards",
   "go-settings": "settings",
   "go-trash": "trash",
 };

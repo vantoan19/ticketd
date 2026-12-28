@@ -204,6 +204,7 @@ impl Fixture {
 
     fn input(&self, message: &str) -> NewChatInput {
         NewChatInput {
+            board: None,
             home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: self.fake.harness().key.as_str().to_owned(),
@@ -214,6 +215,7 @@ impl Fixture {
             links: Vec::new(),
             message: message.to_owned(),
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: None,
             permission: None,
@@ -9874,6 +9876,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
 
     let created = chats
         .create(NewChatInput {
+            board: None,
             home: None,
             command_id: uuid::Uuid::new_v4().to_string(),
             harness_id: fake.harness().key.as_str().to_owned(),
@@ -9884,6 +9887,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
             links: Vec::new(),
             message: "first".to_owned(),
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: None,
             permission: None,
@@ -10989,22 +10993,23 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         id: ticket.id.clone(),
     }];
     let source_id = f.chats.create(first_input).await.unwrap().chat_id;
-    settle().await;
-    f.core()
-        .record_chat_session(
-            &source_id,
-            "codex-source-sess",
-            ticketd_core::ChatSessionOrigin::New,
-        )
-        .unwrap();
-    f.core()
-        .set_chat_effective_settings(
-            &source_id,
-            r#"{"model":"gpt-5","reasoningEffort":"medium","reopen_with":{"permission":"own"}}"#,
-        )
-        .unwrap();
-    settle().await;
-    // Complete turn 1 with native_turn_id "codex-turn-1".
+    // The Chat runs its own turns to their end: the fake has one live session, so a
+    // source still opening its own would take the branch's away.
+    f.fake.wait_for_submissions(1).await;
+    wait_for_turn(&f.core(), &source_id, ChatTurnState::Active).await;
+    f.emit(EventKind::MessageCompleted {
+        turn: NativeTurnId::new("turn-1"),
+        item: NativeItemId::new("reply-1"),
+        text: "First answer".to_owned(),
+    })
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    wait_for_turn(&f.core(), &source_id, ChatTurnState::Completed).await;
     let u1 = f
         .core()
         .chat_snapshot(&source_id, 20)
@@ -11017,50 +11022,6 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         })
         .unwrap();
     let u1_id = u1.id.clone();
-    let u1_att = if let Some(attempt) = u1.attempts.first() {
-        attempt.id.clone()
-    } else {
-        f.core()
-            .record_chat_submission(
-                &source_id,
-                &u1_id,
-                "att-u1",
-                ticketd_core::ChatSubmissionIntent::NewTurn,
-            )
-            .unwrap();
-        "att-u1".to_owned()
-    };
-    f.core()
-        .record_chat_observations(
-            &source_id,
-            vec![
-                ChatObservation::TurnStarted {
-                    turn_id: "turn-1".into(),
-                    native_turn_id: Some("codex-turn-1".into()),
-                    origin: None,
-                },
-                ChatObservation::SubmissionProcessing {
-                    attempt_id: u1_att,
-                    turn_id: "turn-1".into(),
-                },
-                ChatObservation::AssistantText {
-                    message_id: "reply-1".into(),
-                    turn_id: Some("turn-1".into()),
-                    owner: ChatOwner::Main,
-                    text: "First answer".into(),
-                    complete: true,
-                },
-                ChatObservation::TurnEnded {
-                    turn_id: "turn-1".into(),
-                    state: ChatTurnState::Completed,
-                    detail: None,
-                    problem: None,
-                    problem_resets_at: None,
-                    ending: Some("completed".into()),
-                },
-            ],
-        )
-        .unwrap();
     let att_data = "data:text/plain;base64,aGVsbG8=";
     f.chats
         .send_linking_to(
@@ -11078,7 +11039,15 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         )
         .await
         .unwrap();
-    settle().await;
+    f.fake.wait_for_submissions(2).await;
+    wait_for_turn(&f.core(), &source_id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-2"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    wait_for_turn(&f.core(), &source_id, ChatTurnState::Completed).await;
     let u2 = f
         .core()
         .chat_snapshot(&source_id, 20)
@@ -11091,33 +11060,17 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         })
         .unwrap();
     let kept_att_id = u2.attachments[0].id.clone();
-    let attempt_id = if let Some(attempt) = u2.attempts.first() {
-        attempt.id.clone()
-    } else {
-        f.core()
-            .record_chat_submission(
-                &source_id,
-                &u2.id,
-                "att-u2",
-                ticketd_core::ChatSubmissionIntent::NewTurn,
-            )
-            .unwrap();
-        "att-u2".to_owned()
-    };
     f.core()
-        .record_chat_observations(
+        .record_chat_session(
             &source_id,
-            vec![
-                ChatObservation::TurnStarted {
-                    turn_id: "turn-2".into(),
-                    native_turn_id: Some("codex-turn-2".into()),
-                    origin: None,
-                },
-                ChatObservation::SubmissionProcessing {
-                    attempt_id,
-                    turn_id: "turn-2".into(),
-                },
-            ],
+            "codex-source-sess",
+            ticketd_core::ChatSessionOrigin::New,
+        )
+        .unwrap();
+    f.core()
+        .set_chat_effective_settings(
+            &source_id,
+            r#"{"model":"gpt-5","reasoningEffort":"medium","reopen_with":{"permission":"own"}}"#,
         )
         .unwrap();
 
@@ -11136,6 +11089,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             links: Vec::new(),
             source_attachment_ids: vec![kept_att_id.clone()],
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: Some("high".into()),
             permission: None,
@@ -11151,7 +11105,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
         before_count
     );
 
-    // 2. Successful branch for T_2 forks inclusively at T_1 ("codex-turn-1").
+    // 2. Successful branch for T_2 forks inclusively at T_1 ("turn-1").
     let branched = f
         .chats
         .branch_from_message(BranchChatInput {
@@ -11162,13 +11116,17 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             links: Vec::new(),
             source_attachment_ids: vec![kept_att_id],
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: Some("high".into()),
             permission: None,
         })
         .await
         .unwrap();
-    settle().await;
+    wait_until("the edited message leaves the queue", || {
+        f.core().chat_queue(&branched.chat_id).unwrap().is_empty()
+    })
+    .await;
     let branch_open = f
         .fake
         .opens()
@@ -11177,7 +11135,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             matches!(
                 &open.session,
                 ticketd_chat_host::SessionStart::Branch { session, up_to }
-                    if session.0 == "codex-source-sess" && up_to == "codex-turn-1"
+                    if session.0 == "codex-source-sess" && up_to == "turn-1"
             )
         })
         .expect("branch open recorded");
@@ -11245,6 +11203,7 @@ async fn branch_from_message_copies_setup_links_and_attachments_without_copying_
             links: Vec::new(),
             source_attachment_ids: Vec::new(),
             attachments: Vec::new(),
+            notes: Vec::new(),
             model: None,
             effort: None,
             permission: None,
@@ -11287,6 +11246,8 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         })
         .unwrap()
         .agent;
+    let board = f.core().create_board("Spring").unwrap().id;
+    f.core().set_chat_board(&earlier, &board).unwrap();
     let send = ContinueChatInput {
         command_id: uuid::Uuid::new_v4().to_string(),
         chat_id: earlier.clone(),
@@ -11295,6 +11256,7 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         links: Vec::new(),
         attachments: Vec::new(),
         excluded: Vec::new(),
+        notes: Vec::new(),
     };
 
     let created = f.chats.continue_with(send.clone()).await.unwrap();
@@ -11312,6 +11274,11 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
     );
     assert_eq!(new.harness, "claude-code");
     assert_eq!(new.execution_folder, old.execution_folder);
+    assert_eq!(
+        core.chat_board(&new.id).unwrap().map(|b| b.id),
+        Some(board),
+        "the new Chat stays beside the board"
+    );
     let sent = format!("{:?}", claude.written());
     assert_eq!(sent.matches("Word it for me").count(), 1, "{sent}");
     assert!(sent.contains("Write plainly."), "{sent}");

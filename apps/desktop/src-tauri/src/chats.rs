@@ -343,6 +343,14 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub attachments: Vec<AttachmentInput>,
+    /// The Whiteboard notes that go with the first message.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub notes: Vec<String>,
+    /// The Whiteboard board the Chat is started beside.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub board: Option<String>,
     /// New Chat's picks: option ids the harness listed. Unset keeps its own setting.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -372,6 +380,10 @@ pub struct BranchChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub attachments: Vec<AttachmentInput>,
+    /// The Whiteboard notes that go with the message.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub notes: Vec<String>,
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub model: Option<String>,
@@ -870,12 +882,17 @@ fn with_gone(workspace: &Workspace, item: Item) -> Item {
         changes
             .iter()
             .map(|change| {
-                let trashed = match change {
+                let reference = match change {
                     ChatAgentChange::Status { reference, .. }
-                    | ChatAgentChange::Update { reference, .. } => workspace
-                        .show_ticket(reference)
-                        .map(|ticket| ticket.trashed),
+                    | ChatAgentChange::Update { reference, .. } => reference,
+                    // A note says where it went when it is asked for.
+                    ChatAgentChange::NotesAdded { .. } | ChatAgentChange::NotesRewritten { .. } => {
+                        return None;
+                    }
                 };
+                let trashed = workspace
+                    .show_ticket(reference)
+                    .map(|ticket| ticket.trashed);
                 match trashed {
                     Ok(true) => Some("trashed"),
                     Ok(false) => None,
@@ -2916,6 +2933,13 @@ impl Chats {
                 workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
             }
         }
+        if !input.notes.is_empty() {
+            self.workspace()?
+                .prepare_chat_input_notes(&first, &chat.id, &input.notes)?;
+        }
+        if let Some(board) = &input.board {
+            self.workspace()?.set_chat_board(&chat.id, board)?;
+        }
         if let Some(follows) = follows {
             self.workspace()?.begin_chat_follow_up(
                 &first,
@@ -3118,6 +3142,16 @@ impl Chats {
             host.start_with(&chat.id, picks)
                 .await
                 .map_err(ChatFailure::from)?;
+        }
+        if !input.notes.is_empty() {
+            // A note the edited message shared stays as it was then.
+            self.workspace()?.prepare_edited_input_notes(
+                &first,
+                &chat.id,
+                &input.notes,
+                &source.id,
+                std::slice::from_ref(&input.message_id),
+            )?;
         }
         let note = ticketd_core::ChatMessageNote {
             kind: ticketd_core::ChatMessageNoteKind::BranchedFilesChanged,
@@ -4074,6 +4108,7 @@ impl Chats {
     /// for, and the context it leaves out, are recorded with the input's ID before
     /// the input exists, so it cannot be sent otherwise.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub async fn send_linking_to(
         &self,
         chat_id: &str,
@@ -4085,8 +4120,37 @@ impl Chats {
         recipient: Option<&str>,
         excluded: &[String],
     ) -> Outcome<()> {
+        self.send_sharing(
+            chat_id,
+            text,
+            mode,
+            links,
+            files,
+            queue_edit,
+            recipient,
+            excluded,
+            &[],
+        )
+        .await
+    }
+
+    /// [`Chats::send_linking_to`] with the Whiteboard notes the message shares,
+    /// kept as they are now.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_sharing(
+        &self,
+        chat_id: &str,
+        text: &str,
+        mode: SendMode,
+        links: &[LinkRef],
+        files: Vec<AttachmentInput>,
+        queue_edit: Option<QueueEditSave>,
+        recipient: Option<&str>,
+        excluded: &[String],
+        notes: &[String],
+    ) -> Outcome<()> {
         let host = self.host()?;
-        let prepared = recipient.is_some() || !excluded.is_empty();
+        let prepared = recipient.is_some() || !excluded.is_empty() || !notes.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
             if edit.message_ids.is_empty() {
@@ -4094,8 +4158,17 @@ impl Chats {
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
             if prepared {
-                self.workspace()?
-                    .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
+                self.prepare_input(&command_id, chat_id, recipient, excluded, &[])?;
+            }
+            if !notes.is_empty() {
+                // A note the queued message shared stays as it was queued.
+                self.workspace()?.prepare_edited_input_notes(
+                    &command_id,
+                    chat_id,
+                    notes,
+                    chat_id,
+                    &edit.message_ids,
+                )?;
             }
             let edit = ChatQueueEdit {
                 replaces: edit.message_ids,
@@ -4142,8 +4215,7 @@ impl Chats {
         let attachments = Self::decode_message_attachments(text, files, limit)?;
         if prepared {
             let command_id = uuid::Uuid::new_v4().to_string();
-            self.workspace()?
-                .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
+            self.prepare_input(&command_id, chat_id, recipient, excluded, notes)?;
             host.send_identified(chat_id, &command_id, text, mode, attachments, links)
                 .await?;
             return Ok(());
@@ -4153,6 +4225,23 @@ impl Chats {
         }
         host.send_linking(chat_id, text, mode, attachments, links)
             .await?;
+        Ok(())
+    }
+
+    /// What an input carries besides its words, recorded before it is saved.
+    fn prepare_input(
+        &self,
+        command_id: &str,
+        chat_id: &str,
+        recipient: Option<&str>,
+        excluded: &[String],
+        notes: &[String],
+    ) -> Outcome<()> {
+        let mut workspace = self.workspace()?;
+        workspace.prepare_chat_input(command_id, chat_id, recipient, excluded)?;
+        if !notes.is_empty() {
+            workspace.prepare_chat_input_notes(command_id, chat_id, notes)?;
+        }
         Ok(())
     }
 
