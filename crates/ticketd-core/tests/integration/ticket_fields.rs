@@ -1088,3 +1088,53 @@ fn a_text_value_holding_a_hash_is_read_back_from_its_file_as_written() {
         SyncValue::Text("Call # 5 now".into())
     );
 }
+
+#[test]
+fn a_row_shows_what_its_ticket_shows_and_projects_list_their_fields() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    add(workspace, &project, "Budget", FieldType::Number);
+    add(workspace, &project, "Gone", FieldType::Text);
+    let channel = add(workspace, &project, "Channel", FieldType::Multiple);
+    let video = option(workspace, &project, "Channel", "Video");
+    let blog = option(workspace, &project, "Channel", "Blog");
+    let reference = workspace
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap()
+        .reference;
+    workspace
+        .change_ticket(
+            &reference,
+            set(&[
+                ("Channel", json!([blog, video])),
+                ("Budget", json!("12.50")),
+                ("Gone", json!("x")),
+            ]),
+        )
+        .unwrap();
+    workspace.delete_project_field(&project, "Gone").unwrap();
+
+    let rows = workspace.find_ticket_rows(&Default::default()).unwrap();
+    let ticket = workspace.show_ticket(&reference).unwrap();
+    assert_eq!(rows[0].fields, ticket.fields);
+    // In the Project's order, and the options in theirs.
+    assert_eq!(
+        shown(&ticket),
+        is(&[
+            ("Budget", json!(12.5)),
+            (
+                "Channel",
+                json!([
+                    {"id": video, "name": "Video", "color": "neutral"},
+                    {"id": blog, "name": "Blog", "color": "neutral"},
+                ])
+            ),
+        ])
+    );
+
+    let listed = workspace.project_field_columns().unwrap();
+    let names: Vec<_> = listed[&project].iter().map(|field| &field.name).collect();
+    assert_eq!(names, ["Budget", "Channel"]);
+    assert_eq!(listed[&project][1].id, channel);
+    assert_eq!(listed[&project][1].options.len(), 2);
+}

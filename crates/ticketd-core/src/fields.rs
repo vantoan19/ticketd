@@ -165,7 +165,7 @@ pub struct TicketFieldValue {
     #[cfg_attr(
         feature = "desktop-bindings",
         ts(
-            type = "string | number | boolean | { id: string, name: string, color: import(\"./TicketTagColor\").TicketTagColor } | Array<{ id: string, name: string, color: import(\"./TicketTagColor\").TicketTagColor }>"
+            type = "string | number | boolean | import(\"./FieldOption\").FieldOption | Array<import(\"./FieldOption\").FieldOption>"
         )
     )]
     pub value: Value,
@@ -173,6 +173,7 @@ pub struct TicketFieldValue {
 
 /// One option of a choice field, as output shows it. Every Project using the field
 /// shares it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldOption {
     pub id: String,
@@ -228,6 +229,21 @@ pub struct ProjectField {
     pub options: Vec<FieldOption>,
 }
 
+/// One field of a Project, as the app's list of Projects carries it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectFieldColumn {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: FieldType,
+    pub on_cards: bool,
+    /// The ticket types it shows on; empty means all.
+    pub types: Vec<String>,
+    /// A choice field's options in order.
+    pub options: Vec<FieldOption>,
+}
+
 /// A field removed from a Project; [`Workspace::restore_project_field`] takes it back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFieldRemoval {
@@ -254,6 +270,16 @@ struct Choice {
     color: TicketTagColor,
     position: i64,
     trashed: u8,
+}
+
+impl Choice {
+    fn shown(&self) -> FieldOption {
+        FieldOption {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            color: self.color,
+        }
+    }
 }
 
 /// The options of the field `field`, an SQL expression, as JSON for [`def_at`].
@@ -577,8 +603,12 @@ fn options_at(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Vec<Ch
             Box::new(error),
         )
     })?;
-    options.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    in_order(&mut options);
     Ok(options)
+}
+
+fn in_order(options: &mut [Choice]) {
+    options.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
 }
 
 fn defs(
@@ -805,42 +835,121 @@ pub(crate) fn apply_file_value(
     store(connection, ticket_id, field_id, value.as_ref())
 }
 
-/// The values each ticket of a page shows, in its Project's order. A field removed from
-/// the ticket's Project is left out; one the Project never had still shows.
+/// The values the ticket row `row` shows, read as [`RowFields`] with the row's own query.
+/// A field removed from the ticket's Project is left out; one the Project never had
+/// still shows.
+pub(crate) fn row_sql(row: &str) -> String {
+    format!(
+        "(SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type,
+             'position', p.position, 'options', json({}), 'value', v.value))
+            FROM ticket_field_values v
+            JOIN ticket_fields f ON f.id = v.field_id AND f.trashed = 0
+            LEFT JOIN project_fields p ON p.project_id = {row}.project_id AND p.field_id = f.id
+           WHERE v.ticket_id = {row}.id AND COALESCE(p.trashed, 0) = 0)",
+        options_sql("f.id")
+    )
+}
+
+/// The values of one ticket, in its Project's order.
+pub(crate) struct RowFields(pub Vec<TicketFieldValue>);
+
+impl FromSql for RowFields {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        #[derive(Deserialize)]
+        struct Held {
+            id: String,
+            name: String,
+            #[serde(rename = "type")]
+            kind: String,
+            position: Option<i64>,
+            options: Vec<Choice>,
+            value: String,
+        }
+        let parse = |error| FromSqlError::Other(Box::new(error));
+        let mut held: Vec<Held> = serde_json::from_str(value.as_str()?).map_err(parse)?;
+        // Fields the Project lists first, in its order.
+        held.sort_by(|a, b| {
+            (a.position.is_none(), a.position, &a.name, &a.id).cmp(&(
+                b.position.is_none(),
+                b.position,
+                &b.name,
+                &b.id,
+            ))
+        });
+        let mut values = Vec::new();
+        for mut field in held {
+            // A type a later ticketd added is left alone.
+            let Some(kind) = FieldType::parse(&field.kind) else {
+                continue;
+            };
+            in_order(&mut field.options);
+            let def = Def {
+                id: field.id,
+                name: field.name,
+                kind,
+                options: field.options,
+            };
+            let stored: SyncValue = serde_json::from_str(&field.value).map_err(parse)?;
+            if let Some(value) = def.shown(&stored) {
+                values.push(TicketFieldValue {
+                    id: def.id,
+                    name: def.name,
+                    kind,
+                    value,
+                });
+            }
+        }
+        Ok(Self(values))
+    }
+}
+
+/// The values each ticket of a page shows.
 pub(crate) fn of_tickets(
     connection: &Connection,
     ids: &str,
 ) -> Result<HashMap<String, Vec<TicketFieldValue>>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT v.ticket_id, f.id, f.name, f.type, {}, v.value
-           FROM ticket_field_values v
-           JOIN ticket_fields f ON f.id = v.field_id AND f.trashed = 0
-           JOIN tickets t ON t.id = v.ticket_id
-           LEFT JOIN project_fields p ON p.project_id = t.project_id AND p.field_id = f.id
-          WHERE v.ticket_id IN (SELECT value FROM json_each(?1)) AND COALESCE(p.trashed, 0) = 0
-          ORDER BY p.position IS NULL, p.position, f.name, f.id",
+        "SELECT t.id, {} FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))",
+        row_sql("t")
+    ))?;
+    let values = statement
+        .query_map([ids], |row| {
+            Ok((row.get(0)?, row.get::<_, RowFields>(1)?.0))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(values)
+}
+
+/// The fields of every Project that has any, without their counts of tickets.
+fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
+           FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE p.trashed = 0 AND f.trashed = 0 AND p.project_id IS NOT NULL
+          ORDER BY p.project_id, p.position, f.id",
         options_sql("f.id")
     ))?;
-    let mut rows = statement.query([ids])?;
-    let mut values: HashMap<String, Vec<TicketFieldValue>> = HashMap::new();
+    let mut rows = statement.query([])?;
+    let mut projects: BTreeMap<String, Vec<_>> = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let Some(def) = def_at(row, 1)? else {
             continue;
         };
-        let stored: SyncValue = serde_json::from_str(&row.get::<_, String>(5)?)?;
-        if let Some(value) = def.shown(&stored) {
-            values
-                .entry(row.get(0)?)
-                .or_default()
-                .push(TicketFieldValue {
-                    id: def.id,
-                    name: def.name,
-                    kind: def.kind,
-                    value,
-                });
-        }
+        let options = def.live().map(Choice::shown).collect();
+        let types: String = row.get(6)?;
+        projects
+            .entry(row.get(0)?)
+            .or_default()
+            .push(ProjectFieldColumn {
+                options,
+                id: def.id,
+                name: def.name,
+                kind: def.kind,
+                on_cards: row.get(5)?,
+                types: serde_json::from_str(&types)?,
+            });
     }
-    Ok(values)
+    Ok(projects)
 }
 
 /// The Project's fields in order, or the removed ones.
@@ -894,13 +1003,9 @@ fn list(
             kind,
             on_cards,
             options: options
-                .into_iter()
+                .iter()
                 .filter(|option| option.trashed == 0)
-                .map(|option| FieldOption {
-                    id: option.id,
-                    name: option.name,
-                    color: option.color,
-                })
+                .map(Choice::shown)
                 .collect(),
         });
     }
@@ -1201,6 +1306,13 @@ fn set_removed(
 }
 
 impl Workspace {
+    /// The fields of every Project that has any, for screens that show many tickets.
+    pub fn project_field_columns(
+        &self,
+    ) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
+        crate::read_scope::run(&self.connection, columns)
+    }
+
     /// The fields of a Project, in order.
     pub fn project_fields(&self, project_id: &str) -> Result<Vec<ProjectField>, Error> {
         crate::read_scope::run(&self.connection, |connection| {

@@ -897,6 +897,10 @@ function RecoveredActivity({
     project: (id: string) =>
       projects.find((project) => project.id === id)?.name,
     plan: (id: string) => plans.find((plan) => plan.id === id)?.name,
+    fieldType: (id: string) =>
+      projects
+        .flatMap((project) => project.fields ?? [])
+        .find((f) => f.id === id)?.type,
   };
   const hasText = hasVisibleText(draft);
   const postHintId = `post-hint-${ticketId}`;

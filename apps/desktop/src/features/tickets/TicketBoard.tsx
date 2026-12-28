@@ -91,6 +91,7 @@ import { StatusIcon } from "./StatusIcon";
 import { AssignedFace } from "./AgentPicker";
 import { assignedName } from "./agent-picking";
 import { SourcePill } from "./TicketList";
+import { CardFields } from "./CardFields";
 import { PullRequestAttentionFlag } from "./PullRequestAttentionFlag";
 import {
   usePullRequestAttention,
@@ -1646,6 +1647,13 @@ const BoardCard = memo(function BoardCard({
                 </span>
               )}
             </span>
+            <CardFields
+              fields={
+                projects.find(({ id }) => id === ticket.project_id)?.fields ??
+                []
+              }
+              ticket={ticket}
+            />
             {cover && <BoardCardMedia image={cover} />}
             {cover && copy && (
               <span className="board-card-look" aria-hidden="true">
