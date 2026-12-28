@@ -2,6 +2,7 @@
 pub mod agent_skills;
 pub mod harnesses;
 mod office;
+mod ordered_names;
 pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
@@ -63,8 +64,8 @@ pub use agent_memory::{
     NewAgentMemory, memory_offering_chat, memory_recall_isolated, owner_memory_access,
 };
 pub use fields::{
-    FieldType, ProjectField, ProjectFieldEdit, ProjectFieldRemoval, TicketFieldRef,
-    TicketFieldValue,
+    FieldOption, FieldOptionRemoval, FieldType, ProjectField, ProjectFieldEdit,
+    ProjectFieldRemoval, TicketFieldRef, TicketFieldValue,
 };
 mod backlinks;
 pub use backlinks::{
@@ -114,8 +115,8 @@ pub use discussions::{
 };
 pub use participation::{
     AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
-    ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, MessageReference,
-    MessageReferences, NewAgentRequest,
+    ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
+    MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
 mod documents;
 pub use documents::{

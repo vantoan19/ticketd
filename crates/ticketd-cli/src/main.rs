@@ -1019,7 +1019,8 @@ enum Command {
         /// Add the new ticket to this Plan ID
         #[arg(long)]
         plan: Option<String>,
-        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable
+        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
+        /// choice field once per option
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
         fields: Vec<String>,
     },
@@ -1047,7 +1048,8 @@ enum Command {
         assigned_agent: Option<String>,
         #[arg(long)]
         clear_assigned_agent: bool,
-        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable
+        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
+        /// choice field once per option
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
         fields: Vec<String>,
         /// Empty a field; repeatable
@@ -1987,16 +1989,80 @@ enum ProjectCommand {
     },
 }
 
+/// The options of a choice field, shared by every project that uses it.
+#[derive(Subcommand)]
+enum OptionCommand {
+    /// Add an option, at the end unless placed
+    Add {
+        project: String,
+        /// The field's name or ID
+        field: String,
+        name: String,
+        #[arg(long, value_parser = parse_color, default_value = "neutral")]
+        color: TicketTagColor,
+        /// Put it before this option
+        #[arg(long, conflicts_with = "after")]
+        before: Option<String>,
+        /// Put it after this option
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Rename or color an option. No ticket changes
+    Edit {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, value_parser = parse_color)]
+        color: Option<TicketTagColor>,
+    },
+    /// Put an option before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Delete an option and print how many tickets use it. Their values stay
+    Delete {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+    },
+    /// Bring a deleted option back, on the tickets that had it
+    Restore {
+        project: String,
+        field: String,
+        /// The option's name or ID
+        option: String,
+    },
+}
+
 /// Each change prints the fields of the project as they are afterwards.
 #[derive(Subcommand)]
 enum FieldCommand {
-    /// Add a field, at the end unless placed. Its type never changes
+    /// Add or change a choice field's options
+    Option {
+        #[command(subcommand)]
+        command: OptionCommand,
+    },
+    /// Add a new field or one another project uses, at the end unless placed. A field's
+    /// type never changes
     Add {
         project: String,
         name: String,
-        /// text, number, date, link or checkbox
+        /// text, number, date, link, checkbox, single, multiple or agent, which shows the
+        /// assigned Agent. Leave it out to add a field another project already uses
         #[arg(long = "type", value_parser = parse_field_type)]
-        kind: FieldType,
+        kind: Option<FieldType>,
         /// Show it on the project's cards
         #[arg(long)]
         on_cards: bool,
@@ -2438,21 +2504,27 @@ fn field_values(
     set: Vec<String>,
     clear: Vec<String>,
 ) -> Result<std::collections::BTreeMap<String, serde_json::Value>, String> {
+    use serde_json::Value;
+    use std::collections::btree_map::Entry;
+
     let mut values = std::collections::BTreeMap::new();
-    let set = set
-        .iter()
-        .map(|given| {
-            let (name, value) = given
-                .split_once('=')
-                .ok_or_else(|| format!("--field takes NAME=VALUE, not '{given}'"))?;
-            Ok((name.to_owned(), serde_json::Value::from(value)))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let clear = clear
-        .into_iter()
-        .map(|name| (name, serde_json::Value::Null));
-    for (name, value) in set.into_iter().chain(clear) {
-        if values.insert(name.clone(), value).is_some() {
+    for given in &set {
+        let (name, value) = given
+            .split_once('=')
+            .ok_or_else(|| format!("--field takes NAME=VALUE, not '{given}'"))?;
+        // A name given again makes a list, which only multiple choice takes.
+        match values.entry(name.to_owned()) {
+            Entry::Vacant(entry) => {
+                entry.insert(Value::from(value));
+            }
+            Entry::Occupied(mut entry) => match entry.get_mut() {
+                Value::Array(list) => list.push(value.into()),
+                first => *first = Value::Array(vec![first.take(), value.into()]),
+            },
+        }
+    }
+    for name in clear {
+        if values.insert(name.clone(), Value::Null).is_some() {
             return Err(format!("the field '{name}' is given twice"));
         }
     }
@@ -3469,14 +3541,71 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     types,
                     before,
                     after,
-                } => serde_json::to_string(&workspace.add_project_field(
-                    &project,
-                    &name,
-                    kind,
-                    on_cards,
-                    &types,
-                    status_place(&before, &after),
-                )?)?,
+                } => {
+                    let place = status_place(&before, &after);
+                    serde_json::to_string(&match kind {
+                        Some(kind) => workspace
+                            .add_project_field(&project, &name, kind, on_cards, &types, place)?,
+                        None => workspace.add_existing_project_field(
+                            &project, &name, on_cards, &types, place,
+                        )?,
+                    })?
+                }
+                FieldCommand::Option { command } => match command {
+                    OptionCommand::Add {
+                        project,
+                        field,
+                        name,
+                        color,
+                        before,
+                        after,
+                    } => serde_json::to_string(&workspace.add_field_option(
+                        &project,
+                        &field,
+                        &name,
+                        color,
+                        status_place(&before, &after),
+                    )?)?,
+                    OptionCommand::Edit {
+                        project,
+                        field,
+                        option,
+                        name,
+                        color,
+                    } => serde_json::to_string(&workspace.edit_field_option(
+                        &project,
+                        &field,
+                        &option,
+                        name.as_deref(),
+                        color,
+                    )?)?,
+                    OptionCommand::Move {
+                        project,
+                        field,
+                        option,
+                        before,
+                        after,
+                    } => {
+                        let place = status_place(&before, &after).ok_or("name a place")?;
+                        serde_json::to_string(
+                            &workspace.move_field_option(&project, &field, &option, place)?,
+                        )?
+                    }
+                    OptionCommand::Delete {
+                        project,
+                        field,
+                        option,
+                    } => serde_json::to_string(
+                        &workspace.delete_field_option(&project, &field, &option)?,
+                    )?,
+                    OptionCommand::Restore {
+                        project,
+                        field,
+                        option,
+                    } => serde_json::to_string(
+                        &workspace.restore_field_option(&project, &field, &option)?,
+                    )?,
+                },
                 FieldCommand::Edit {
                     project,
                     field,

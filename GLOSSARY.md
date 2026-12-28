@@ -36,7 +36,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Project status**: A named, colored status that a Project owns, with one status kind other than `Duplicate`.
 
-**Field**: A named, typed piece of information that a Project adds to its tickets: text, number, date, link or checkbox. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
+**Field**: A named, typed piece of information that a Project adds to its tickets: text, number, date, link, checkbox, single choice or multiple choice. An **option** is one choice of a choice field, with a name and a color; it is not a tag. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
 
 **Default status**: The Project status a ticket gets when something names only its kind.
 
@@ -196,7 +196,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Agent** (also **saved Agent**) means a reusable personal identity with a stable ID, instructions and preferences. An Agent uses a Harness and can participate in different Chats. An ordinary Chat requires no saved Agent.
 
-**Assigned Agent** is the saved **Agent** a Ticket names. Assigning starts no work, and the choice stays, shown as unavailable, when that Agent is removed.
+**Assigned Agent** is the saved **Agent** a Ticket names. Assigning starts no work, and the choice stays, shown as unavailable, when that Agent is removed. **Start** is the separate action that opens a Chat for that Agent.
 
 **Agent memory** is a fact or preference a person saves for one **Agent** in a single **Project** or across Projects. It belongs to that Agent across the person's synced desktops.
 

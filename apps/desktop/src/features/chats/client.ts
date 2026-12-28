@@ -1,4 +1,5 @@
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
+import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
 import type { ContextSection } from "@/lib/api/agent-requests";
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
@@ -1729,6 +1730,11 @@ export interface ChatClient {
    * `command_id` works as it does for {@link ChatClient.createChat}.
    */
   continueChat?(input: ContinueChatInput): Promise<CreatedChat>;
+  /**
+   * Starts the Agent assigned to a ticket, in a Chat of its own with the ticket
+   * linked. One start is one Chat, so a repeat answers with it.
+   */
+  startTicketAgent?(input: StartTicketInput): Promise<CreatedChat>;
   /** Give each open request its own signal to cancel and claim its feed. */
   openChat(
     id: string,

@@ -159,6 +159,8 @@ export type BridgeCommand =
   | "chat_confirm_queue_edit"
   | "chat_context_preview"
   | "chat_continue"
+  | "chat_start_on_ticket"
+  | "chat_assign_to_start"
   | "chat_create"
   | "chat_dismiss_ticket_work"
   | "chat_earlier"

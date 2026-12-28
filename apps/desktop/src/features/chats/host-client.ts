@@ -508,6 +508,8 @@ export function createHostChatClient(
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input) =>
       createdChatSchema.parse(await call("chat_continue", { input })),
+    startTicketAgent: async (input) =>
+      createdChatSchema.parse(await call("chat_start_on_ticket", { input })),
     previewContext: async ({
       chatId,
       home,

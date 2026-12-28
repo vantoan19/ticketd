@@ -20,6 +20,18 @@ date is `YYYY-MM-DD` text and never passes through a time zone.
 
 Ticket types limit where the app offers a field. They never refuse a value.
 
+A choice field's options (`ticket_field_options`) belong to the field, not to
+tags, so every Project that uses the field shares them. A value holds option
+IDs, one for single choice and a set for multiple choice. Renaming an option
+changes no ticket. Deleting one marks it: values keep its ID, output leaves it
+out, and a change of a multiple choice keeps what a person can't see. So Undo
+brings every value back. On the command line a multiple choice repeats
+`--field`, because an option's name may hold a comma.
+
+A Project that shows the assigned Agent among its fields has a field of type
+`agent`, at most one, with an ID made from the Project's ID so that two
+desktops make the same one. It holds no values.
+
 ## Consequences
 
 A ticket keeps its values when its type or Project changes, also in a Project

@@ -11,7 +11,9 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Workflow guide choice   | `workspace_instructions/` | `Workflow guide.md`                                   |
 | Plan                    | `plans/`                  | The name                                              |
 | Project                 | `projects/`               | The name                                              |
+| Project status          | `project_statuses/`       | The name                                              |
 | Ticket field            | `ticket_fields/`          | The name                                              |
+| Field option            | `ticket_field_options/`   | The name                                              |
 | Project field           | `project_fields/`         | The field's name                                      |
 | Automation              | `automations/`            | The name, or `Untitled.md`                            |
 | Automation agent        | `automation_agents/`      | The name, or `Untitled.md`                            |
@@ -202,9 +204,11 @@ A value under `fields` takes one of these forms. The type is checked only by a d
 | Single choice   | The option's GUID, in quotes                                      |
 | Multiple choice | A list of option GUIDs                                            |
 
-ticketd writes each field's name as a comment after its value, and reading ignores it. A desktop stores a value as soon as it arrives, with or without its field. One that knows the field rejects a file whose value has the wrong form; a link is `http`, `https` or `ticketd://`, a date is a real day, a number is at most 10^18 either way, and text is one line. Each field's value merges on its own.
+ticketd writes each field's name as a comment after its value, and reading ignores it. For a choice the comment also names the option (`# Channel: Newsletter`), or each option of a list has its own. A desktop stores a value as soon as it arrives, with or without its field. One that knows the field rejects a file whose value has the wrong form; a link is `http`, `https` or `ticketd://`, a date is a real day, a number is at most 10^18 either way, and text is one line. An option GUID is kept even when its option is deleted or has not arrived; a name that the field doesn't offer rejects the file. A field of type `agent` takes no value: the Agent travels as `assigned_agent`. Each field's value merges on its own.
 
 Each field merges on its own. Lists combine both desktops' changes. Any other value changed on two desktops goes to Needs review. `status` and `project_status` are one value: both come from the same desktop, or they go to Needs review together.
+
+A ticket can name a status it cannot show: one that has not arrived, is deleted, or belongs to another Project or kind. Its kind applies, and it shows the status it would take on a move to its Project: the one with the same name and kind, else the kind's default. The desktop keeps the named status and writes it back until the ticket's status changes, so the ticket shows it if it fits again. Nothing is uploaded for this: every desktop reads the same files the same way.
 
 A format-20 file writes `group_values` only when the ticket carries grouped tags, and `scoped_tags: true` when it uses a change to Tickets scope. So a ticket that drops its format-20 entries is written byte for byte as it was before them.
 
@@ -315,6 +319,10 @@ The item and the fact can arrive in either order.
 | `from_status`    | Previous status, required for a status origin                                                     |
 | `to_status`      | New status, required for a status origin                                                          |
 | `work_action`    | `start`, `progress`, or `finish` for an Activity recorded by a work command                       |
+| `from_status_id` | Format 20. GUID of the Project status the ticket left                                             |
+| `to_status_id`   | Format 20. GUID of the Project status it moved to                                                 |
+
+A status origin with a Project status uses format 20, so an older ticketd leaves it alone. A move between two statuses of one kind has equal `from_status` and `to_status`. An origin without the two IDs stays format 1.
 
 These files have no body. Labels have at most 80 characters, with no path separators or
 control characters. Older versions skip the separate record kind and ignore the status
@@ -394,6 +402,22 @@ the Document's Trash. The choice suppresses the guide immediately and enables
 Restore when the matching trashed Document arrives. A plain Restore makes the
 guide available to choose again.
 
+### Project status
+
+One file per status that a Project owns, in format 1. A desktop that does not know the kind never lists its folder.
+
+| Field         | Value                                                         |
+| ------------- | ------------------------------------------------------------- |
+| `project`     | GUID of the Project. A file without it is kept and not shown. |
+| `name`        | Required, not blank, at most 80 characters.                   |
+| `status_kind` | Required: Todo, In progress, In review, Done or Canceled.     |
+| `color`       | Required: a tag color.                                        |
+| `position`    | A whole number, in quotes. Statuses are listed by it.         |
+| `default`     | Whether it is the default status of its kind.                 |
+| `trashed`     | Whether it is deleted. A status file is never removed.        |
+
+Each field merges on its own. Any value changed on two desktops goes to Needs review. The four statuses a Project's first change creates have fixed IDs, made from the Project's ID and the kind, so two desktops that first change one Project apart merge them from how they started. Two desktops can each add a status of one name; both stay.
+
 ### Artifact
 
 An Artifact file is format 17. Its header carries `title`, `summary`, `type`, `origin`, `alternative_of`, `tags`, `links`, `archived` and `favorite`. The last two are written only when set. `links` is a set of JSON strings, one for each explicit link: the owner's kind and GUID, the pinned version GUID (empty follows current) and the link's origin. Links written in text travel with that text.
@@ -420,13 +444,27 @@ Every payload a version names is stored in `attachments/` under its payload ID b
 
 ### Ticket field
 
-| Field     | Value                                                                       |
-| --------- | --------------------------------------------------------------------------- |
-| `name`    | Required, not blank.                                                        |
-| `type`    | Required: `text`, `number`, `date`, `link` or `checkbox`; it never changes. |
-| `trashed` | Whether every Project has removed the field.                                |
+| Field     | Value                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| `name`    | Required, not blank.                                                                                       |
+| `type`    | Required: `text`, `number`, `date`, `link`, `checkbox`, `single`, `multiple` or `agent`; it never changes. |
+| `trashed` | Whether every Project has removed the field.                                                               |
 
 A new record kind has its own folder, so these files and Project field files say format 1. There is no text after the header.
+
+### Field option
+
+One option of a choice field. Every Project that uses the field shares it.
+
+| Field      | Value                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------- |
+| `field`    | Required. GUID of the ticket field.                                                   |
+| `name`     | Required, not blank.                                                                  |
+| `color`    | Required: `neutral`, `red`, `orange`, `yellow`, `green`, `teal` or `purple`.          |
+| `position` | A whole number in quotes; lower comes first.                                          |
+| `trashed`  | Whether it was deleted. Tickets keep its GUID, so restoring it brings the value back. |
+
+An option may arrive after a ticket that uses it; the value waits. There is no text after the header, and these files say format 1.
 
 ### Project field
 

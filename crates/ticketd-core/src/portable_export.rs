@@ -119,10 +119,14 @@ fn ticket_markdown(ticket: &crate::Ticket) -> String {
     )
 }
 
-/// The entries an export with files starts with, using names, when the ticket has
-/// any. Copying a ticket's text leaves them out.
+/// The entries an exported ticket's Markdown file starts with, by name and without
+/// IDs, when the ticket has any. Copying a ticket's text leaves them out.
 fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
     let mut entries = String::new();
+    if let Some(status) = &ticket.project_status {
+        let name = serde_json::to_string(&status.name)?;
+        entries.push_str(&format!("project_status: {name}\n"));
+    }
     if let Some(agent) = &ticket.assigned_agent
         && !agent.name.is_empty()
     {
@@ -133,7 +137,16 @@ fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
         entries.push_str("fields:\n");
         for field in &ticket.fields {
             let name = serde_json::to_string(&field.name)?;
-            entries.push_str(&format!("  {name}: {}\n", field.value));
+            // A choice by its option names.
+            let value = match &field.value {
+                serde_json::Value::Object(option) => option["name"].clone(),
+                serde_json::Value::Array(options) => options
+                    .iter()
+                    .map(|option| option["name"].clone())
+                    .collect(),
+                value => value.clone(),
+            };
+            entries.push_str(&format!("  {name}: {value}\n"));
         }
     }
     Ok(if entries.is_empty() {

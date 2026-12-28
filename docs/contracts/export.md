@@ -3,7 +3,9 @@
 ## Portable Markdown with files
 
 `ticketd export-markdown --ticket T-KQ1 --output FOLDER` exports a ticket's title,
-description and direct attachments. Use `--document ID` for a saved Document, or
+description and direct attachments. A ticket with a Project status starts with a
+YAML header that names it (`project_status: "Drafting"`), without IDs; copying a
+ticket's text leaves the header out. Use `--document ID` for a saved Document, or
 `--markdown-file PATH` for selected/current Markdown (`-` reads stdin). Use
 `--instructions` for [saved instructions and frozen Chat guides](#portable-instructions).
 Exactly one source is required. The standalone CLI needs no desktop process.
@@ -119,7 +121,7 @@ Managed file history is included in `attachment_revisions`. Entries carry the st
 Saved Artifacts are in `artifacts`, `artifact_versions` and `artifact_members`; `artifacts.archived` marks the ones set aside, `artifact_versions.note` holds each version's change note, and `artifact_favorites` lists the person's favorites. Each member names the File and the revision, immutable payload ID, filename, size and SHA-256 that its version opens. `origin` columns hold the JSON origin of the Artifact or version.
 
 The root object has integer `format_version` 3 and arrays named `projects`,
-`project_statuses`, `ticket_fields`, `project_fields`, `ticket_field_values`, `project_checkouts`, `plans`, `plan_documents`, `ticket_documents`, `tickets`, `documents`, `workspace_instructions`, `document_opens`, `document_pins`, `document_tags`, `entities`, `context_mentions`, `numeric_mentions`, `activity_mentions`, `activities`, `evidence`, `ticket_history`, `record_origins`,
+`project_statuses`, `ticket_fields`, `ticket_field_options`, `project_fields`, `ticket_field_values`, `project_checkouts`, `plans`, `plan_documents`, `ticket_documents`, `tickets`, `documents`, `workspace_instructions`, `document_opens`, `document_pins`, `document_tags`, `entities`, `context_mentions`, `numeric_mentions`, `activity_mentions`, `activities`, `evidence`, `ticket_history`, `record_origins`,
 `ticket_follows`, `inbox_entries`, `tags`, `ticket_tags`, `dependencies`,
 `duplicate_tickets`, `ticket_parents`, `external_identities`, `external_ownership`, `source_sync`, `external_duplicate_targets`, `source_conversation`, `source_status`, `publication_attempts`, `discussions`, `discussion_entries`, `discussion_outcomes`, and the attachment, reminder, relationship, Chat and Automation arrays described below. Each array contains objects
 with the corresponding record fields.
@@ -130,7 +132,8 @@ kept so that history can name it). A ticket's `project_status_id` names one of
 them, of the kind in its `status`; null shows the default status of that kind.
 A `ticket_history` status row's `from_status_id` and `to_status_id` are the
 statuses it moved between, or null for built-in ones. A move within a kind has
-equal `from_value` and `to_value`.
+equal `from_value` and `to_value`. A status row in `record_origins` carries the
+same two IDs.
 
 A ticket's `assigned_agent_id` is the ID of its saved Agent, or null. The Agent
 may have been removed, or be on another desktop. An `assigned_agent`
@@ -138,6 +141,8 @@ may have been removed, or be on another desktop. An `assigned_agent`
 `to_value`, empty for nobody.
 
 `ticket_fields` holds the fields: `id`, `name`, `type` and `trashed`.
+`ticket_field_options` holds the options of choice fields: `id`, `field_id`,
+`name`, `color`, `position` and `trashed`. A choice value names them by `id`.
 `project_fields` holds each Project's use of one: `id`, `project_id`,
 `field_id`, `position`, `on_cards`, `types` (a JSON list of ticket type names,
 empty for all) and `trashed`. `ticket_field_values` holds `ticket_id`,
@@ -146,7 +151,8 @@ empty for all) and `trashed`. `ticket_field_values` holds `ticket_id`,
 one change of a value, empty for none.
 
 **Export Markdown with files** of a ticket with field values starts the file
-with a YAML header that lists them by field name under `fields`, after
+with a YAML header that lists them by field name under `fields`, a choice by its
+option names, after
 `assigned_agent` when there is one. Copying a ticket's text leaves the header
 out.
 

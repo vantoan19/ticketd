@@ -65,6 +65,7 @@ import {
   useAgentPicking,
 } from "./agent-picking";
 import { AgentPicker, AssignedFace } from "./AgentPicker";
+import { AgentStart } from "./AgentStart";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import {
   isPromoteClick,
@@ -557,8 +558,7 @@ export function TicketContextLine({
     picking.anchor.dataset.agentRoot === propertiesId;
   if (assigned || pickingAgent) {
     const gone = assigned && !assigned.available;
-    addRow(
-      "Agent",
+    const agentPicker = (
       <AgentPicker
         ticket={ticket}
         refresh={changed}
@@ -587,7 +587,18 @@ export function TicketContextLine({
             {gone && <span className="agent-unavailable"> · Unavailable</span>}
           </RailRow>
         }
-      />,
+      />
+    );
+    addRow(
+      "Agent",
+      assigned && !gone && !readOnly ? (
+        <span className="field-agent">
+          {agentPicker}
+          <AgentStart ticket={ticket} agent={assigned} rail={rail} />
+        </span>
+      ) : (
+        agentPicker
+      ),
     );
   }
   const chatsRow = (
