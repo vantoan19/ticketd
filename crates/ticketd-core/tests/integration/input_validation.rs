@@ -323,6 +323,24 @@ fn unregistering_a_folder_that_is_not_registered_is_an_error() {
 
 #[test]
 #[allow(clippy::unwrap_used)]
+fn removing_a_checkout_from_an_archived_project_preserves_its_checkouts() {
+    let (dir, mut workspace) = open();
+    let checkout = folder(&dir, "repo");
+    let project = workspace.create_project("P", &checkout).unwrap();
+
+    workspace.set_project_archived(&project.id, true).unwrap();
+    assert!(matches!(
+        workspace.remove_checkout(&project.id, &checkout),
+        Err(Error::ProjectArchived(name)) if name == "P"
+    ));
+    assert_eq!(
+        workspace.show_project(&project.id).unwrap().paths,
+        vec![checkout]
+    );
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
 fn a_ticket_title_is_one_line_of_at_most_a_thousand_characters() {
     let (_dir, mut workspace) = open();
     let ticket = workspace.create_ticket("Fine").unwrap().reference;

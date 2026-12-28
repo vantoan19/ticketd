@@ -71,7 +71,6 @@ const rows = [
   home: ticket,
   used_in: 1,
   pdf_pages: null,
-  missing: false,
   opened: false,
   last_opened_at: null,
   legacy_drafts_pending: false,
