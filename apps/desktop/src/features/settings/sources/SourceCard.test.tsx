@@ -1221,7 +1221,13 @@ test("credential replacement stays signed in through an unavailable health read"
                   ],
                 },
               },
-              saved,
+              saved:
+                revision === "displayed"
+                  ? saved
+                  : {
+                      ...saved,
+                      config: { ...saved.config, address: "changed.example" },
+                    },
               connection_revision: revision,
               extension: {
                 id: "github",
@@ -1242,6 +1248,7 @@ test("credential replacement stays signed in through an unavailable health read"
   }
   const { rerender } = render(<Fixture revision="displayed" />);
   await screen.findByText("Needs sign-in");
+  rerender(<Fixture revision="refreshed" />);
   fireEvent.click(screen.getByRole("button", { name: "Re-enter credentials" }));
   const dialog = within(
     screen.getByRole("dialog", { name: "Re-enter credentials" }),

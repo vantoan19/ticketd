@@ -270,7 +270,10 @@ export function SourceCard({
   const { presentation, provider } = source;
   const programMissing = missingProgramRecovery !== undefined;
   const approvalRevision = entry.extension?.approval_revision;
-  const [saved, setSaved] = useState<SavedSource | null>(entry.saved);
+  // The card retains its saved configuration across catalog refreshes. Keep
+  // the corresponding approval and connection revisions with that snapshot.
+  const [savedEntry, setSavedEntry] = useState(entry);
+  const saved = savedEntry.saved;
   const [name, setName] = useState(source.name);
   const firstConnectionId = !saved ? entry.next_id : undefined;
   const connectionId = adding?.id ?? saved?.id;
@@ -632,7 +635,7 @@ export function SourceCard({
                 approvalRevision,
               ),
       (outcome) => {
-        setSaved(outcome.source);
+        setSavedEntry({ ...entry, saved: outcome.source });
         if (adding) adding.onAdded(outcome.source);
         else if (firstConnectionId) onCreated?.(outcome.source);
         setDraft(draftFromConfig(fields, outcome.source.config));
@@ -1030,12 +1033,18 @@ export function SourceCard({
       </SettingsSection>
       {signIn && saved?.id && (
         <CredentialDialog
-          entry={entry}
+          entry={
+            entry.saved?.id === saved.id &&
+            entry.saved.provider === saved.provider &&
+            configKey(entry.saved.config) === configKey(saved.config)
+              ? entry
+              : savedEntry
+          }
           saved={{ ...saved, id: saved.id }}
           onClose={() => setSignIn(false)}
           onSaved={(updated) => {
             setSignIn(false);
-            setSaved(updated);
+            setSavedEntry({ ...savedEntry, saved: updated });
             checks.current += 1;
             setAccount({ status: "signed_in", account: updated.account });
             if (updated.id)
