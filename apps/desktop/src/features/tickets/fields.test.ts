@@ -84,19 +84,20 @@ describe("calendar days", () => {
     expect(parseDay(text, locale)).toBe(day);
   });
 
-  test.each(["en-US", "en-GB", "de-DE", "fr-FR", "vi", "ja", "pt-BR"])(
-    "the box's own text is read back in %s",
-    (locale) => {
-      vi.useFakeTimers({ now: new Date(2026, 11, 2) });
-      for (const year of [2026, 2027])
-        for (let month = 1; month <= 12; month++)
-          for (const date of [1, 4, 12, 28]) {
-            const day = `${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
-            const text = formatDay(day, { locale, weekday: true });
-            expect([text, parseDay(text, locale)]).toEqual([text, day]);
-          }
-    },
-  );
+  test.each([
+    ...["en-US", "en-GB", "de-DE", "fr-FR", "vi", "ja", "pt-BR"],
+    // Languages whose own calendar or digits are not the ones a day is stored in.
+    ...["th-TH", "fa-IR", "ar-EG"],
+  ])("the box's own text is read back in %s", (locale) => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 2) });
+    for (const year of [2026, 2027])
+      for (let month = 1; month <= 12; month++)
+        for (const date of [1, 4, 12, 28]) {
+          const day = `${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
+          const text = formatDay(day, { locale, weekday: true });
+          expect([text, parseDay(text, locale)]).toEqual([text, day]);
+        }
+  });
 
   test.each(["en-US", "de-DE", "vi", "pt-BR", "ja"])(
     "the weekday heads of %s tell the days apart",
@@ -125,6 +126,14 @@ test.each([
 ])("the number %j typed in %s is saved as %j", (text, locale, saved) => {
   expect(parseNumber(text, locale)).toBe(saved);
 });
+
+test.each(["de-DE", "fa-IR", "ar-EG"])(
+  "a number box's own text is read back in %s",
+  (locale) => {
+    const text = formatNumber(1200.5, locale, { grouping: false });
+    expect(parseNumber(text, locale)).toBe("1200.5");
+  },
+);
 
 test("a number shows in the person's format", () => {
   expect(formatNumber(1200.5, "de-DE")).toBe("1.200,5");

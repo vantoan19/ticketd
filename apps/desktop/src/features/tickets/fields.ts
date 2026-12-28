@@ -6,6 +6,11 @@ import type { FieldValue, ProjectField } from "@/lib/api/client";
 const atUtc = (day: string) => new Date(`${day}T00:00:00Z`);
 const isoDay = (date: Date) => date.toISOString().slice(0, 10);
 const pad = (n: number) => String(n).padStart(2, "0");
+/** How a day is stored, whatever the language counts in: the box reads back what it shows. */
+export const STORED_DAYS = {
+  calendar: "gregory",
+  numberingSystem: "latn",
+} as const;
 
 /** The person's calendar day. */
 export function localToday(): string {
@@ -21,6 +26,7 @@ export function formatDay(
   const date = atUtc(day);
   if (Number.isNaN(date.getTime())) return day;
   return new Intl.DateTimeFormat(locale, {
+    ...STORED_DAYS,
     timeZone: "UTC",
     month: "short",
     day: "numeric",
@@ -54,14 +60,23 @@ export function monthDays(month: string, firstDay: number): string[] {
 
 // Dots go: they end short names ("janv.") and part the numbers of a date.
 const plain = (text: string) =>
-  text.toLowerCase().replaceAll(".", " ").replace(/\s+/g, " ").trim();
+  text
+    .toLowerCase()
+    // A dot inside a name ("ม.ค.") keeps it one word.
+    .replace(/(?<=\p{L}\p{M}*)\.(?=\p{L})/gu, "")
+    .replaceAll(".", " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// A letter carries its marks: Thai vowels are marks.
+const WORD = /\p{L}[\p{L}\p{M}]*/gu;
 
 /** A language's own words around a day: month names, weekday names and the rest. */
 function dayWords(locale: string | undefined) {
   const months = new Map<string, number>();
   const weekdays = new Set<string>();
   const fillers = new Set<string>();
-  const tokens = (text: string) => plain(text).match(/\p{L}+/gu) ?? [];
+  const tokens = (text: string) => plain(text).match(WORD) ?? [];
   for (const where of ["en-US", locale])
     for (const style of ["short", "long"] as const)
       // Twelve month starts name every month; January's first twelve every weekday.
@@ -70,6 +85,7 @@ function dayWords(locale: string | undefined) {
         new Date(Date.UTC(2026, 0, 1 + index)),
       ]).flat()) {
         const parts = new Intl.DateTimeFormat(where, {
+          ...STORED_DAYS,
           timeZone: "UTC",
           year: "numeric",
           month: style,
@@ -113,7 +129,7 @@ export function parseDay(text: string, locale?: string): string | null {
   }
   let month: number | undefined;
   const numbers: string[] = [];
-  for (const word of rest.match(/\p{L}+|\d+/gu) ?? []) {
+  for (const word of rest.match(/\p{L}[\p{L}\p{M}]*|\d+/gu) ?? []) {
     if (DIGITS.test(word)) numbers.push(word);
     else if (fillers.has(word)) continue;
     else if (month === undefined && months.has(word)) month = months.get(word);
@@ -135,7 +151,7 @@ export function parseDay(text: string, locale?: string): string | null {
   } else {
     if (numbers.length < 2 || numbers.length > 3) return text;
     // The order of day and month is the person's.
-    const order = new Intl.DateTimeFormat(locale)
+    const order = new Intl.DateTimeFormat(locale, STORED_DAYS)
       .formatToParts(new Date(2026, 0, 2))
       .find(({ type }) => type === "day" || type === "month")?.type;
     const [first, second] = [Number(numbers[0]), Number(numbers[1])];
@@ -173,6 +189,7 @@ export function formatNumber(
   { grouping = true }: { grouping?: boolean } = {},
 ): string {
   return new Intl.NumberFormat(locale, {
+    numberingSystem: STORED_DAYS.numberingSystem,
     maximumFractionDigits: 20,
     useGrouping: grouping,
   }).format(value);
@@ -182,7 +199,9 @@ export function formatNumber(
 export function parseNumber(text: string, locale?: string): string | null {
   const typed = text.trim();
   if (!typed) return null;
-  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+  const parts = new Intl.NumberFormat(locale, {
+    numberingSystem: STORED_DAYS.numberingSystem,
+  }).formatToParts(12345.6);
   const part = (type: string) =>
     parts.find((found) => found.type === type)?.value ?? "";
   const group = `[${part("group").replace(/\s/g, "\\s")}]`;

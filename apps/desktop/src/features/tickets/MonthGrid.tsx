@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { PopoverFooter } from "@/components/ui/popover-footer";
 import {
   formatDay,
+  STORED_DAYS,
   localToday,
   monthDays,
   weekdayHeads,
@@ -73,6 +74,7 @@ export function MonthGrid({
         <div className="month-head">
           <span>
             {new Intl.DateTimeFormat(undefined, {
+              ...STORED_DAYS,
               month: "long",
               year: "numeric",
               timeZone: "UTC",
