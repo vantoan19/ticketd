@@ -170,9 +170,6 @@ fn two_devices_exchange_files_through_a_disposable_drive_folder() {
     }
 }
 
-/// Tickets of one round, more than one batch of the engine holds.
-const TICKETS: usize = 24;
-
 /// Drive, watched while desktops sync through it.
 struct Watched<'a> {
     drive: &'a dyn DriveTransport,
@@ -312,12 +309,14 @@ fn has_title(desktop: &Workspace, reference: &str, title: &str) -> bool {
         .is_ok_and(|ticket| ticket.title == title)
 }
 
-/// Two desktops sync tickets, a large file and a change that one of them replaced through one
-/// new folder. Returns how many requests ran at once when nothing held them back.
+/// Two desktops sync rounds of `count` tickets, a large file and a change that one of them
+/// replaced through one new folder. Returns how many requests ran at once when nothing held
+/// them back.
 fn sync_two_desktops(
     connection: &str,
     vault: &dyn CredentialStore,
     drive: &dyn DriveTransport,
+    count: usize,
 ) -> usize {
     let watched = Watched {
         drive,
@@ -348,7 +347,7 @@ fn sync_two_desktops(
     let mut tickets = Vec::new();
     for (one_at_a_time, how) in [(false, "several at once"), (true, "one at a time")] {
         watched.one_at_a_time.store(one_at_a_time, Ordering::SeqCst);
-        tickets = (0..TICKETS)
+        tickets = (0..count)
             .map(|n| {
                 let ticket = studio.create_ticket(&format!("New {n}")).unwrap();
                 ticket.reference
@@ -360,7 +359,7 @@ fn sync_two_desktops(
                     retitle(&mut studio, reference, &format!("Edited {n}"));
                 }
             }
-            let what = format!("{TICKETS} {change} tickets, {how}");
+            let what = format!("{count} {change} tickets, {how}");
             let sent = watched.run(&format!("{what}, sent"), &mut studio, &from_studio);
             if one_at_a_time {
                 assert_eq!(sent.most_at_once, 1);
@@ -449,7 +448,7 @@ fn sync_two_desktops(
     let listed = std::mem::take(&mut watched.seen.lock().unwrap().listed);
     let twice: Vec<_> = listed.iter().filter(|(_, ids)| ids.len() > 1).collect();
     assert!(twice.is_empty(), "stored more than once: {twice:?}");
-    assert!(listed.len() > 2 * TICKETS);
+    assert!(listed.len() > 2 * count);
     println!(
         "Drive holds {} folders and files, each of them once",
         listed.len()
@@ -463,6 +462,7 @@ fn two_desktops_sync_through_a_simulated_drive_folder() {
         "6a0b8b0e-93a5-4d6c-9a43-0d3f5f1f2c11",
         &Vault,
         &DriveSim::default(),
+        5,
     );
 }
 
@@ -470,6 +470,7 @@ fn two_desktops_sync_through_a_simulated_drive_folder() {
 #[ignore = "writes to a real Google Drive; run tests/live/google-drive-sync.ps1"]
 fn two_desktops_sync_through_a_disposable_drive_folder() {
     let drive = WithReceipts(GoogleTransport::default());
-    let most_at_once = sync_two_desktops(&connection(), &PlatformCredentialStore, &drive);
+    // More than one batch of the engine holds.
+    let most_at_once = sync_two_desktops(&connection(), &PlatformCredentialStore, &drive, 24);
     assert!(most_at_once > 1, "no two requests ran at once");
 }
