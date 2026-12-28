@@ -6,10 +6,13 @@ use std::io::Cursor;
 use ticketd_core::{
     AutomationAgentSettings, MemoryRecall, MemoryScope, MemoryStatus, NewAgentMemory, SyncKind,
     SyncValue, Workspace,
-    sync::remote::{RemoteKey, RemoteKind, RemoteStorage},
+    sync::{
+        SyncRecovery,
+        remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp, RemoteStorage},
+    },
 };
 
-use crate::support::sync_desks::Devices;
+use crate::support::sync_desks::{Devices, intercepted};
 
 trait Desk {
     fn settle(&mut self);
@@ -173,6 +176,90 @@ fn a_forget_wins_over_an_offline_edit_and_over_a_replay() {
     }
     let tombstone = stored_file(&devices, &memory);
     assert!(!tombstone.contains("Zanzibar"), "{tombstone}");
+}
+
+/// How many of the copies that sync keeps on Desk A hold this text.
+fn copies_with(devices: &Devices, text: &str) -> i64 {
+    rusqlite::Connection::open(devices.desks.directory.path().join("Desk A"))
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM sync_files WHERE instr(concat_ws(' ', content, wanted, applied), ?1)",
+            [text],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_memory_forgotten_during_its_upload_leaves_no_copy_behind() {
+    let mut devices = devices();
+    let (_, memory) = devices.taught("The codename is Zanzibar.");
+    // A Project that has not arrived makes sync keep the waiting copies too.
+    let key = RemoteKey::new(RemoteKind::AgentMemory, &memory);
+    let (version, _) = devices.desks.file(&key);
+    let everywhere = stored_file(&devices, &memory);
+    let project = format!("project: \"{}\"", uuid::Uuid::new_v4());
+    let waiting = everywhere.replace("all_projects: true", &project);
+    assert_ne!(waiting, everywhere);
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "waiting",
+            Some(&version),
+            &mut Cursor::new(waiting.into_bytes()),
+        )
+        .unwrap();
+    devices.sync(0);
+    let edited = "The codename is Zanzibar II.";
+    devices.workspaces[0]
+        .edit_agent_memory(&memory, edited, MemoryScope::AllProjects)
+        .unwrap();
+    assert_eq!(copies_with(&devices, "Zanzibar"), 1);
+
+    let path = devices.desks.directory.path().join("Desk A");
+    let remote = intercepted(&devices.remote, |op, key| {
+        if op == RemoteOp::Write && key.id == memory {
+            Workspace::open(&path)
+                .unwrap()
+                .forget_agent_memory(&memory)
+                .unwrap();
+        }
+        Ok(())
+    });
+    devices.workspaces[0].sync_now(&remote).unwrap();
+    drop(remote);
+
+    assert_eq!(copies_with(&devices, "Zanzibar"), 0);
+    devices.settle();
+    assert!(!stored_file(&devices, &memory).contains("Zanzibar"));
+}
+
+#[test]
+fn a_memory_forgotten_while_its_update_is_unchecked_leaves_no_copy_behind() {
+    let mut devices = devices();
+    let (_, memory) = devices.taught("The codename is Zanzibar.");
+    devices.workspaces[0]
+        .edit_agent_memory(
+            &memory,
+            "The codename is Zanzibar II.",
+            MemoryScope::AllProjects,
+        )
+        .unwrap();
+    // The update is stored, but not whether it replaced another desktop's.
+    devices
+        .remote
+        .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
+    let failed = devices.try_sync(0);
+    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
+    assert_ne!(copies_with(&devices, "Zanzibar II"), 0);
+
+    devices.workspaces[0].forget_agent_memory(&memory).unwrap();
+
+    assert_eq!(copies_with(&devices, "Zanzibar"), 0);
+    devices.settle();
+    assert!(!stored_file(&devices, &memory).contains("Zanzibar"));
 }
 
 #[test]
