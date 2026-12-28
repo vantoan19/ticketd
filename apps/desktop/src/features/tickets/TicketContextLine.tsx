@@ -58,6 +58,13 @@ import { useLinkedChats } from "@/features/chats/use-chats";
 import type { AddableKind } from "./linked-work";
 import { useOpenTicket } from "./open-ticket";
 import { reminderSummary } from "./reminder-summary";
+import {
+  assignedName,
+  openAgentPicker,
+  stopPickingAgent,
+  useAgentPicking,
+} from "./agent-picking";
+import { AgentPicker, AssignedFace } from "./AgentPicker";
 import { orderBlockers, type LinkedWorkState } from "./useLinkedWork";
 import {
   isPromoteClick,
@@ -341,6 +348,7 @@ export function TicketContextLine({
   const propertiesId = useId();
   const readOnly = ticket.trashed;
   const picker = { ticket, projects, plans, refresh: changed };
+  const picking = useAgentPicking();
   const project = projects.find(({ id }) => id === ticket.project_id);
   const plan = plans.find(({ id }) => id === ticket.plan_id);
   const projectName = project
@@ -534,6 +542,52 @@ export function TicketContextLine({
       ) : (
         <TicketCommandPicker {...picker} scope={scope} trigger={trigger} />
       ),
+    );
+  }
+  // The Agent stands where a Project's own fields do, under Project and Plan.
+  // Unassigned, it shows only while one is being picked.
+  const assigned = ticket.assigned_agent;
+  const openProperties = () => {
+    if (rootRef.current) openAgentPicker(ticket.reference, rootRef.current);
+  };
+  const pickingAgent =
+    !readOnly &&
+    !!picking &&
+    picking.reference === ticket.reference &&
+    picking.anchor.dataset.agentRoot === propertiesId;
+  if (assigned || pickingAgent) {
+    const gone = assigned && !assigned.available;
+    addRow(
+      "Agent",
+      <AgentPicker
+        ticket={ticket}
+        refresh={changed}
+        open={pickingAgent}
+        onOpenChange={(open) => (open ? openProperties() : stopPickingAgent())}
+        trigger={
+          <RailRow
+            className={rail ? "ticket-rail-field" : undefined}
+            muted={!assigned || !!gone}
+            icon={
+              assigned ? (
+                <AssignedFace agent={assigned} />
+              ) : (
+                <DesktopIcon name="Bot" size={14} />
+              )
+            }
+            aria-label={`Agent: ${assigned ? assignedName(assigned) + (gone ? ", unavailable" : "") : "Empty"}`}
+            aria-keyshortcuts={ariaKeyShortcuts("ticket-assign")}
+            disabled={readOnly}
+            readOnly={readOnly}
+            trailing={
+              rail && !readOnly && <DesktopIcon name="ChevronDown" size={12} />
+            }
+          >
+            {assigned ? assignedName(assigned) : "Empty"}
+            {gone && <span className="agent-unavailable"> · Unavailable</span>}
+          </RailRow>
+        }
+      />,
     );
   }
   const chatsRow = (
@@ -743,7 +797,17 @@ export function TicketContextLine({
           </DropdownMenuItem>
         );
       })}
-      {missing.length > 0 && <DropdownMenuSeparator />}
+      {!assigned && (
+        // After the menu has closed, so that the picker keeps the focus.
+        <DropdownMenuItem onSelect={() => setTimeout(openProperties)}>
+          <DesktopIcon name="Bot" size={14} />
+          Agent
+          <DropdownMenuShortcut aria-hidden="true">
+            {shortcutLabel("ticket-assign")}
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+      )}
+      {(missing.length > 0 || !assigned) && <DropdownMenuSeparator />}
       {linkActions.map(({ kind, label }) => {
         const icon =
           kind === "blocked_by"
@@ -783,6 +847,8 @@ export function TicketContextLine({
     <div
       ref={rootRef}
       className={rail ? "ticket-rail-properties" : "ticket-context-line"}
+      data-agent-properties={readOnly ? undefined : ticket.reference}
+      data-agent-root={propertiesId}
       role="group"
       aria-label="Ticket properties"
     >

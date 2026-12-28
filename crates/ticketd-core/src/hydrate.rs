@@ -220,9 +220,9 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
         connection,
         &format!("SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
                 (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
-                {}
+                {}, {}
            FROM json_each(?1) j JOIN tickets t ON t.id = j.value
-           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)", crate::statuses::ref_sql("t")),
+           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)", crate::statuses::ref_sql("t"), crate::assigned_agent::ref_sql("t")),
         &ids,
         |row| {
             let update = match row.get::<_, Option<String>>(2)? {
@@ -238,6 +238,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
                 update,
                 row.get::<_, Option<i64>>(5)?,
                 row.get::<_, Option<crate::ProjectStatusRef>>(6)?,
+                row.get::<_, Option<crate::AssignedAgent>>(7)?,
             ))
         },
     )?;
@@ -266,6 +267,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             ticket.latest_update,
             ticket.status_history_number,
             ticket.project_status,
+            ticket.assigned_agent,
         ) = first(&mut latest, id).unwrap_or_default();
         ticket.source = None;
         if sourced.iter().any(|sourced| sourced == id) {
@@ -276,7 +278,12 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             crate::source::populate_publication(connection, ticket)?;
         }
     }
-    Ok(())
+    crate::assigned_agent::derive_handles(
+        connection,
+        tickets
+            .iter_mut()
+            .filter_map(|ticket| ticket.assigned_agent.as_mut()),
+    )
 }
 
 struct RowSource {
@@ -453,7 +460,11 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             None
         };
     }
-    Ok(())
+    crate::assigned_agent::derive_handles(
+        connection,
+        rows.iter_mut()
+            .filter_map(|row| row.assigned_agent.as_mut()),
+    )
 }
 
 /// The one ticket `reference`, with everything shown about it.

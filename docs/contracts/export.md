@@ -10,6 +10,9 @@ ticket's text leaves the header out. Use `--document ID` for a saved Document, o
 `--instructions` for [saved instructions and frozen Chat guides](#portable-instructions).
 Exactly one source is required. The standalone CLI needs no desktop process.
 
+A ticket with an assigned Agent starts `content.md` with a YAML header,
+`assigned_agent: "<name>"`.
+
 `FOLDER` must already exist. Each invocation creates a fresh `ticketd-export-*`
 subfolder containing `content.md`, `files/` and `manifest.json`; it never
 overwrites earlier exports. A failed write removes its temporary bundle. Copy
@@ -131,6 +134,11 @@ A `ticket_history` status row's `from_status_id` and `to_status_id` are the
 statuses it moved between, or null for built-in ones. A move within a kind has
 equal `from_value` and `to_value`. A status row in `record_origins` carries the
 same two IDs.
+
+A ticket's `assigned_agent_id` is the ID of its saved Agent, or null. The Agent
+may have been removed, or be on another desktop. An `assigned_agent`
+`ticket_history` row holds the IDs before and after in `from_value` and
+`to_value`, empty for nobody.
 
 IDs are strings; `ticket_id`, `project_id`,
 `plan_id`, `child_id`, `parent_id`, `blocker_id`, and `dependent_id` refer to

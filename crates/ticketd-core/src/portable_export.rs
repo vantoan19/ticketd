@@ -119,15 +119,24 @@ fn ticket_markdown(ticket: &crate::Ticket) -> String {
     )
 }
 
-/// The header of an exported ticket's Markdown file, by name and without IDs. Empty
-/// when the ticket has nothing for it.
+/// The entries an exported ticket's Markdown file starts with, by name and without
+/// IDs, when the ticket has any. Copying a ticket's text leaves them out.
 fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
-    Ok(match &ticket.project_status {
-        Some(status) => format!(
-            "---\nproject_status: {}\n---\n\n",
-            serde_json::to_string(&status.name)?
-        ),
-        None => String::new(),
+    let mut entries = String::new();
+    if let Some(status) = &ticket.project_status {
+        let name = serde_json::to_string(&status.name)?;
+        entries.push_str(&format!("project_status: {name}\n"));
+    }
+    if let Some(agent) = &ticket.assigned_agent
+        && !agent.name.is_empty()
+    {
+        let name = serde_json::to_string(&agent.name)?;
+        entries.push_str(&format!("assigned_agent: {name}\n"));
+    }
+    Ok(if entries.is_empty() {
+        entries
+    } else {
+        format!("---\n{entries}---\n\n")
     })
 }
 

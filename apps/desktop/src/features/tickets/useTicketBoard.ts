@@ -48,6 +48,7 @@ export type BoardColumn = {
   id?: string;
   name?: string;
   color?: TicketTagColor | undefined;
+  hideWhenEmpty?: boolean | undefined;
   tickets: BrowseTicket[];
   total: number | null;
   hasNextPage: boolean;
@@ -131,9 +132,11 @@ function createBoardCounts() {
         moves.map(([, id]) => id),
       );
       if (!counts.counted) return counts;
-      const observed: Record<string, TicketStatus | null> = {};
+      // The column each pending card was counted in.
+      const observed: Record<string, string | null> = {};
       for (const [token, id] of moves)
-        observed[token] = counts.counted[id] ?? null;
+        observed[token] =
+          counts.counted_statuses?.[id] ?? counts.counted[id] ?? null;
       return { ...counts, counted: observed };
     },
   };
@@ -360,6 +363,7 @@ function readColumn(
     status: column.kind,
     name: column.name,
     color: column.color,
+    hideWhenEmpty: column.hideWhenEmpty,
   };
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
@@ -447,6 +451,7 @@ function shownColumn(column: ColumnRead): BoardColumn {
     status: column.status,
     name: column.name,
     color: column.color,
+    hideWhenEmpty: column.hideWhenEmpty,
     tickets: column.tickets,
     total: column.total,
     hasNextPage: column.hasNextPage,

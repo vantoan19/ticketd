@@ -1,4 +1,9 @@
-import type { BrowseTicket, FindFilter, StatusCounts } from "@/lib/api/client";
+import type {
+  BrowseTicket,
+  FindFilter,
+  ProjectStatusColumn,
+  StatusCounts,
+} from "@/lib/api/client";
 import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 import {
   statusCountKey,
@@ -13,6 +18,8 @@ export type BoardColumnSpec = {
   kind: TicketStatus;
   name: string;
   color?: TicketTagColor;
+  /** A kind without a status of the Project: shown only while it has tickets. */
+  hideWhenEmpty?: boolean;
 };
 
 /**
@@ -37,6 +44,11 @@ export type BoardColumnSource = {
     from: string | null,
     to: string | null,
   ): StatusCounts;
+  /**
+   * On a Project's own columns: where naming only a kind lands. Absent when
+   * the columns are the kinds.
+   */
+  defaultColumn?(kind: TicketStatus): string;
 };
 
 const countKey = (id: string) => statusCountKey[id as TicketStatus];
@@ -96,5 +108,86 @@ export function columnSpec(column: {
     kind: column.status,
     name: column.name ?? column.status,
     ...(column.color && { color: column.color }),
+  };
+}
+
+/**
+ * A Project's own statuses in its order. A kind with none of them keeps its
+ * built-in column: before Done while it has tickets, and Canceled and Duplicate
+ * at the end as always.
+ */
+export function projectBoardColumns(
+  statuses: readonly ProjectStatusColumn[],
+): BoardColumnSource {
+  const own = new Map(statuses.map((status) => [status.id, status]));
+  const columns: BoardColumnSpec[] = statuses.map(
+    ({ id, kind, name, color }) => ({ id, kind, name, color }),
+  );
+  const missing = (kind: TicketStatus) =>
+    !statuses.some((status) => status.kind === kind);
+  const builtIn = (kind: TicketStatus) => ({ id: kind, kind, name: kind });
+  const done = columns.findIndex((column) => column.kind === "Done");
+  columns.splice(
+    done < 0 ? columns.length : done,
+    0,
+    ...(["Todo", "In progress", "In review"] as const)
+      .filter(missing)
+      .map((kind) => ({ ...builtIn(kind), hideWhenEmpty: true })),
+  );
+  columns.push(
+    ...(["Done", "Canceled", "Duplicate"] as const)
+      .filter(missing)
+      .map(builtIn),
+  );
+  const total = (counts: StatusCounts, id: string) =>
+    own.has(id) ? (counts.project_statuses?.[id] ?? 0) : counts[countKey(id)];
+  return {
+    columns,
+    columnOf: (ticket) => {
+      const id = ticket.project_status?.id;
+      return id && own.has(id) ? id : ticket.status;
+    },
+    move(ticket, column) {
+      const rest = { ...ticket };
+      delete rest.project_status;
+      const status = own.get(column.id);
+      return {
+        ...rest,
+        status: column.kind,
+        ...(status && {
+          project_status: {
+            id: status.id,
+            name: status.name,
+            color: status.color,
+          },
+        }),
+      };
+    },
+    filterFor: (column, filter) =>
+      own.has(column.id)
+        ? { ...filter, status: null, project_statuses: [column.id] }
+        : { ...filter, status: column.kind },
+    total: (counts, column) => total(counts, column.id),
+    recount(counts, from, to) {
+      if (from && !total(counts, from)) return counts;
+      const next = {
+        ...counts,
+        project_statuses: { ...counts.project_statuses },
+      };
+      for (const [id, by] of [
+        [from, -1],
+        [to, 1],
+      ] as const) {
+        if (!id) continue;
+        if (own.has(id))
+          next.project_statuses[id] = (next.project_statuses[id] ?? 0) + by;
+        else next[countKey(id)] += by;
+        next.total += by;
+      }
+      return next;
+    },
+    defaultColumn: (kind) =>
+      statuses.find((status) => status.kind === kind && status.default)?.id ??
+      kind,
   };
 }

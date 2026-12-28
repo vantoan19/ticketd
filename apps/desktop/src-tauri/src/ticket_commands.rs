@@ -89,6 +89,11 @@ struct CountedTickets {
     counts: StatusCounts,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     counted: std::collections::BTreeMap<String, Option<Status>>,
+    /// The same tickets by the Project status they show, on a Board of them.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    counted_statuses: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    project_statuses: std::collections::BTreeMap<String, u64>,
 }
 
 // A refresh may see some pending writes and miss others. Read just those
@@ -99,9 +104,10 @@ fn count_snapshot(
     moving: &[String],
 ) -> Result<CountedTickets, ticketd_core::Error> {
     workspace.read(|w| {
-        let counts = w.count_tickets(&filter)?;
+        let (counts, project_statuses) = w.count_board(&filter)?;
         let mut counted: std::collections::BTreeMap<_, _> =
             moving.iter().map(|id| (id.clone(), None)).collect();
+        let mut counted_statuses = std::collections::BTreeMap::new();
         filter.limit = 100;
         filter.offset = 0;
         for ids in moving.chunks(100) {
@@ -109,10 +115,20 @@ fn count_snapshot(
                 .find_ticket_metadata(&filter, Some(MetadataSelection::Ids(ids)), false)?
                 .items
             {
+                if !project_statuses.is_empty()
+                    && let Some(shown) = ticket.project_status
+                {
+                    counted_statuses.insert(ticket.id.clone(), shown.id);
+                }
                 counted.insert(ticket.id, Some(ticket.status));
             }
         }
-        Ok(CountedTickets { counts, counted })
+        Ok(CountedTickets {
+            counts,
+            counted,
+            counted_statuses,
+            project_statuses,
+        })
     })
 }
 
@@ -165,6 +181,7 @@ fn create_ticket(
     follow: bool,
     request_id: Option<String>,
     blockers: Option<Vec<String>>,
+    project_status: Option<String>,
 ) -> Result<Ticket, BridgeFailure> {
     match open_workspace()
         .and_then(|mut workspace| {
@@ -179,6 +196,7 @@ fn create_ticket(
                     tags,
                     follow,
                     blockers: blockers.unwrap_or_default(),
+                    project_status,
                 },
             )
         })

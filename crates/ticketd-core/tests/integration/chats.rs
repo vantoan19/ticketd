@@ -5011,6 +5011,7 @@ fn main_agent_cli_writes_auto_link_qualifying_plans_and_tickets_with_suppression
                 tags: Vec::new(),
                 follow: false,
                 blockers: Vec::new(),
+                project_status: None,
             },
         )
         .unwrap()

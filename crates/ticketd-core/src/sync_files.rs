@@ -193,7 +193,7 @@ fn field_id(name: &str) -> Option<&str> {
     name.strip_prefix(FIELD_PREFIX).filter(|id| is_guid(id))
 }
 
-/// The entries of a ticket's file that the Workspace does not store yet.
+/// The entries a ticket's file says format 20 for.
 fn is_ticket_entry(name: &str) -> bool {
     matches!(
         name,
@@ -2459,6 +2459,10 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
                     "SELECT restore_project_status_id FROM duplicate_tickets WHERE source_id = ?1",
                     DUPLICATE_RESTORE_PROJECT_STATUS,
                 ),
+                (
+                    "SELECT assigned_agent_id FROM tickets WHERE id = ?1",
+                    ASSIGNED_AGENT,
+                ),
             ] {
                 for values in rows(c, sql, id, &[name])? {
                     record.fields.extend(values);
@@ -3436,12 +3440,13 @@ impl Apply<'_> {
             return Ok(());
         }
         match (record.kind, field) {
+            // Stored as it is, whether or not the Agent has arrived: no foreign key.
+            (SyncKind::Ticket, ASSIGNED_AGENT) => {
+                put(c, table, "assigned_agent_id", id, &value)?;
+            }
             // Nothing stores these yet, so each one waits, as a relationship to a
             // missing record does: sync keeps it and writes it back. The ticket
             // that stores an entry reads it in `read_record` and writes it here.
-            // T-UB964:
-            // T-UB971:
-            (SyncKind::Ticket, ASSIGNED_AGENT) => self.wait(field),
             // T-UB968 and T-UB969:
             (SyncKind::Ticket, name) if field_id(name).is_some() => self.wait(field),
             (SyncKind::Ticket, "blocked_since") => self.write_edge_times()?,
@@ -4146,6 +4151,19 @@ impl Workspace {
             {
                 labels.insert(id.to_owned(), status.replace(['\n', '\r'], " "));
             }
+        }
+        // The Agent's name too. A comment ends with its line, so the name may not.
+        if let Some(id) = text(&record.fields, ASSIGNED_AGENT)
+            && let Some(name) = self
+                .connection
+                .query_row(
+                    "SELECT name FROM automation_agents WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+        {
+            labels.insert(id.to_owned(), name.replace(['\n', '\r'], " "));
         }
         Ok(record.to_text(&labels))
     }

@@ -110,6 +110,14 @@ Evidence kinds include `branch`, `worktree`, `pull-request`, `commit`, and
 `verification`; values are recorded text, not execution or verification by ticketd.
 Use evidence IDs returned by `evidence list` for edit/delete operations.
 
+## Assigned Agent
+
+`ticketd change T-KQ1 --assigned-agent Folio` assigns a saved Agent by name,
+handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
+`assigned_agent`, where `null` clears it. Ticket output adds `assigned_agent`
+with the Agent's name and whether it is still available. Assigning starts no
+work: `--agent` still names who makes the change.
+
 ## Project statuses
 
 A Project can have its own statuses, each with one of the kinds above except
@@ -129,7 +137,9 @@ Wherever a status is accepted by `change`, `write` and `batch`, an exact name
 in the ticket's Project wins, then a kind. An unknown name lists the choices.
 Naming only a kind leaves a ticket of that kind unchanged. A new ticket gets the
 default Todo status. Changing a status's kind moves its tickets with it. These
-statuses stay on this computer for now, and `list` and `search` filter by kind.
+statuses stay on this computer for now. `list --status` and `search --status` take a
+name too: a kind covers all its statuses, and any other name finds the tickets that
+show it, in the `--project` or in every project.
 
 Deleting a status that has tickets needs `--to`. They all move in one step,
 those in Trash too, and the command prints which. A Project keeps at least one

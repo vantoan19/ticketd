@@ -173,6 +173,7 @@ impl Error {
             Self::InvalidReminderTime(_) => "invalid_reminder_time",
             Self::InvalidTag { .. } => "invalid_tag",
             Self::ProjectStatus(_) => "invalid_project_status",
+            Self::AssignedAgent(_) => "invalid_assigned_agent",
             Self::InvalidTicketTagDescription { .. } => "invalid_ticket_tag_description",
             Self::InvalidTicketTagGlyph => "invalid_ticket_tag_glyph",
             Self::InvalidTicketTagGroupName { .. } => "invalid_ticket_tag_group_name",
@@ -432,6 +433,7 @@ impl Error {
             | Self::EmptyTag
             | Self::InvalidTag { .. }
             | Self::ProjectStatus(_)
+            | Self::AssignedAgent(_)
             | Self::InvalidTicketTagGroupName { .. }
             | Self::InvalidTicketTagDescription { .. }
             | Self::InvalidTicketTagGlyph
