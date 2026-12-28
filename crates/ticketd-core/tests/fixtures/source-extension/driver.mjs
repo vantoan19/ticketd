@@ -43,6 +43,8 @@ const schema = {
   fields: [
     { key: "mode", label: "Mode", type: "text", required: true },
     { key: "address", label: "Address", type: "text" },
+    { key: "baseUrl", label: "Instance", type: "text" },
+    { key: "site_name", label: "Site name", type: "text" },
     {
       key: "teams",
       label: "Teams",

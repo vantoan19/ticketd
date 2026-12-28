@@ -241,13 +241,22 @@ pub(super) fn check_draft_address(
 // A single-label intranet host looks just like a team or board name. Use
 // the field's own description to distinguish them without invalidating every edit.
 fn names_address(name: &str) -> bool {
-    name.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| {
-            matches!(
-                word.to_ascii_lowercase().as_str(),
-                "address" | "host" | "hostname" | "url" | "endpoint" | "server" | "domain" | "site"
-            )
-        })
+    // "Site name" is a display label, while "Site" alone can be a host.
+    // Recognize camel-case suffixes such as baseUrl and apiURL as well.
+    const ADDRESS_WORDS: [&str; 7] = [
+        "address", "host", "hostname", "url", "endpoint", "server", "domain",
+    ];
+    name.eq_ignore_ascii_case("site")
+        || name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| {
+                word.char_indices().any(|(index, c)| {
+                    (index == 0 || c.is_ascii_uppercase())
+                        && ADDRESS_WORDS
+                            .iter()
+                            .any(|suffix| word[index..].eq_ignore_ascii_case(suffix))
+                })
+            })
 }
 
 fn is_address(text: &str) -> bool {

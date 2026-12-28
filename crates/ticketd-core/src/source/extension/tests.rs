@@ -1183,7 +1183,7 @@ fn an_unsaved_address_change_requires_the_key_again() {
     assert_eq!(saved.account, "octo");
     let id = saved.id.as_str();
     let mut draft = saved.config.clone();
-    draft.insert("address".into(), "https://changed.example".into());
+    draft.insert("site_name".into(), "West".into());
     let refused = |error: crate::Error| {
         let message = error.to_string();
         assert!(
@@ -1191,6 +1191,18 @@ fn an_unsaved_address_change_requires_the_key_again() {
             "{message}"
         );
     };
+    workspace
+        .check_source_connection(&engine, "scripted", Some(id), &draft)
+        .unwrap();
+    draft.remove("site_name");
+    draft.insert("baseUrl".into(), "intranet".into());
+    refused(
+        workspace
+            .check_source_connection(&engine, "scripted", Some(id), &draft)
+            .unwrap_err(),
+    );
+    draft.remove("baseUrl");
+    draft.insert("address".into(), "https://changed.example".into());
     refused(
         workspace
             .check_source_connection(&engine, "scripted", Some(id), &draft)
