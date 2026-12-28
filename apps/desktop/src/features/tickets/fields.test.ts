@@ -10,6 +10,7 @@ import {
   monthDays,
   parseDay,
   parseNumber,
+  weekdayHeads,
   weekStart,
 } from "./fields";
 
@@ -33,25 +34,27 @@ const ids = (fields: { id: string }[]) => fields.map(({ id }) => id);
 describe("calendar days", () => {
   const zone = process.env.TZ;
   afterEach(() => {
-    process.env.TZ = zone;
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
     vi.useRealTimers();
   });
 
   // West and east of UTC, on the last day of a month.
-  test.each(["Pacific/Pago_Pago", "Pacific/Kiritimati"])(
-    "a day is the same day in %s",
-    (timeZone) => {
-      process.env.TZ = timeZone;
-      vi.useFakeTimers({ now: new Date(2026, 10, 30, 23, 59) });
-      expect(localToday()).toBe("2026-11-30");
-      expect(formatDay("2026-11-30", { locale: "en-US" })).toBe("Nov 30");
-      const month = monthDays("2026-11", 0);
-      expect(month[0]).toBe("2026-11-01");
-      expect(month).toContain("2026-11-30");
-      expect(month).toHaveLength(35);
-      expect(parseDay("Nov 30", "en-US")).toBe("2026-11-30");
-    },
-  );
+  test.each([
+    ["Pacific/Pago_Pago", 660],
+    ["Pacific/Kiritimati", -840],
+  ])("a day is the same day in %s", (timeZone, offset) => {
+    process.env.TZ = timeZone;
+    expect(new Date(2026, 10, 30).getTimezoneOffset()).toBe(offset);
+    vi.useFakeTimers({ now: new Date(2026, 10, 30, 23, 59) });
+    expect(localToday()).toBe("2026-11-30");
+    expect(formatDay("2026-11-30", { locale: "en-US" })).toBe("Nov 30");
+    const month = monthDays("2026-11", 0);
+    expect(month[0]).toBe("2026-11-01");
+    expect(month).toContain("2026-11-30");
+    expect(month).toHaveLength(35);
+    expect(parseDay("Nov 30", "en-US")).toBe("2026-11-30");
+  });
 
   test("a month starts its weeks where the locale does", () => {
     expect(weekStart("en-US")).toBe(0);
@@ -70,10 +73,40 @@ describe("calendar days", () => {
     // Never rolled over into another day: the core refuses these in its words.
     ["Feb 30", "en-US", "2026-02-30"],
     ["soon", "en-US", "soon"],
+    ["2026/12/4", "en-US", "2026-12-04"],
+    ["12/4/27", "en-US", "2027-12-04"],
+    // Never half a date: what isn't understood goes on as typed.
+    ["Dec 4 or 5", "en-US", "Dec 4 or 5"],
+    ["13/45", "en-US", "13/45"],
+    ["4/12/202", "de-DE", "4/12/202"],
   ])("reads %j in %s", (text, locale, day) => {
     vi.useFakeTimers({ now: new Date(2026, 11, 2) });
     expect(parseDay(text, locale)).toBe(day);
   });
+
+  test.each(["en-US", "en-GB", "de-DE", "fr-FR", "vi", "ja", "pt-BR"])(
+    "the box's own text is read back in %s",
+    (locale) => {
+      vi.useFakeTimers({ now: new Date(2026, 11, 2) });
+      for (const year of [2026, 2027])
+        for (let month = 1; month <= 12; month++)
+          for (const date of [1, 4, 12, 28]) {
+            const day = `${year}-${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
+            const text = formatDay(day, { locale, weekday: true });
+            expect([text, parseDay(text, locale)]).toEqual([text, day]);
+          }
+    },
+  );
+
+  test.each(["en-US", "de-DE", "vi", "pt-BR", "ja"])(
+    "the weekday heads of %s tell the days apart",
+    (locale) => {
+      const heads = weekdayHeads(monthDays("2026-12", 0), locale);
+      // Portuguese has no narrow names that differ; the short ones are as usual.
+      if (locale !== "pt-BR") expect(new Set(heads).size).toBe(7);
+      expect(heads).toHaveLength(7);
+    },
+  );
 
   test("another year is named", () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 2) });
@@ -174,3 +207,15 @@ test("a card takes the values of the fields on cards, never the Agent", () => {
     ),
   ).toEqual(["a", "b"]);
 });
+
+test.each(["en-US", "en-IN", "de-DE", "fr-FR", "vi"])(
+  "what the number box shows in %s is read back",
+  (locale) => {
+    for (const number of [0.5, 1234.5, 1234567.25, -1234.5]) {
+      for (const grouping of [false, true]) {
+        const shown = formatNumber(number, locale, { grouping });
+        expect(Number(parseNumber(shown, locale))).toBe(number);
+      }
+    }
+  },
+);

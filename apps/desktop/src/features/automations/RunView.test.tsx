@@ -130,9 +130,11 @@ const reached = (
 
 /** The fake Workspace's runs, newest first, changed by the commands the page sends. */
 let runs: AutomationRunDetail[] = [];
+let projects: unknown[] = [];
 let runReadFailure: string | undefined;
 let nextRunRead: Promise<AutomationRunDetail> | undefined;
 beforeEach(() => {
+  projects = [];
   runReadFailure = undefined;
   nextRunRead = undefined;
   vi.mocked(invoke).mockClear();
@@ -143,8 +145,9 @@ beforeEach(() => {
       case "automation_list":
         return [VERIFY];
       case "automation_run_list_all":
-      case "list_projects":
         return [];
+      case "list_projects":
+        return projects;
       case "automation_agent_list":
         return [VERIFIER];
       case "automation_run_list":
@@ -803,4 +806,61 @@ test("a working run opens on its running step and counts the rounds still to com
     .find((button) => button.textContent?.includes("Running"));
   expect(entry?.getAttribute("aria-current")).toBe("step");
   expect(entry?.textContent).toContain("2 of 3");
+});
+
+test("a run says a Project's own statuses by name", async () => {
+  projects = [
+    {
+      id: "p1",
+      name: "web-app",
+      path: "C:\\code\\web-app",
+      paths: ["C:\\code\\web-app"],
+      statuses: ["Ready to publish", "Editing"].map((name) => ({
+        id: `status-${name}`,
+        name,
+        kind: "In progress",
+        color: "purple",
+        default: false,
+      })),
+    },
+  ];
+  runs = [
+    run({
+      status: "completed",
+      definition: {
+        name: VERIFY.name,
+        trigger: {
+          kind: "status_changed",
+          from: "In progress",
+          to: "In progress",
+          from_project_status: "status-Editing",
+          to_project_status: "status-Ready to publish",
+        },
+        conditions: [],
+        steps: [
+          {
+            id: "move",
+            kind: "change_ticket",
+            change: {
+              action: "set_status",
+              status: "In progress",
+              project_status: "status-Editing",
+            },
+          },
+        ],
+      },
+      steps: [reached("move", "completed")],
+    }),
+  ];
+  await openRun();
+
+  const reachedSteps = screen.getByRole("list", { name: "Steps reached" });
+  expect(
+    await within(reachedSteps).findByText("Moved to Ready to publish"),
+  ).toBeTruthy();
+  expect(within(reachedSteps).getByText("Set status to Editing")).toBeTruthy();
+  const canvas = within(screen.getByRole("application", { name: "Steps" }));
+  expect(canvas.getByText("From Editing")).toBeTruthy();
+  expect(canvas.getByText("To Ready to publish")).toBeTruthy();
+  expect(canvas.getByText("Set status to Editing")).toBeTruthy();
 });

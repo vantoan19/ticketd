@@ -656,24 +656,30 @@ export function TicketContextLine({
   const agentShown = rows.shown.some(({ type }) => type === "agent");
   if (!agentShown && (pickingAgent || (assigned && !hasAgentField)))
     agentRow("Agent");
-  if (rail && (rows.hidden > 0 || allFields) && rows.shown.length + rows.hidden)
+  // The lines that fold and unfold stand in rows of their own, like the fields.
+  const foldRow =
+    (key: string, open: boolean, toggle: () => void) =>
+    (words: ReactNode, below?: ReactNode) => (
+      <div key={key} className="ticket-rail-property" data-field="">
+        <button
+          type="button"
+          className="field-more"
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          <DesktopIcon name={open ? "ChevronDown" : "ChevronRight"} size={12} />
+          {words}
+        </button>
+        {below}
+      </div>
+    );
+  if (rail && (rows.hidden > 0 || allFields))
     chips.push(
-      <button
-        key="empty-fields"
-        type="button"
-        className="field-more"
-        data-field=""
-        aria-expanded={allFields}
-        onClick={() => setAllFields(!allFields)}
-      >
-        <DesktopIcon
-          name={allFields ? "ChevronDown" : "ChevronRight"}
-          size={12}
-        />
-        {allFields
+      foldRow("empty-fields", allFields, () => setAllFields(!allFields))(
+        allFields
           ? "Hide empty fields"
-          : `${rows.hidden} empty ${rows.hidden === 1 ? "field" : "fields"}`}
-      </button>,
+          : `${rows.hidden} empty ${rows.hidden === 1 ? "field" : "fields"}`,
+      ),
     );
   if (!rail && rows.hidden > 0)
     addRow(
@@ -691,28 +697,16 @@ export function TicketContextLine({
   const kept = keptFields(projects, ticket);
   if (rail && kept.values.length > 0)
     chips.push(
-      <button
-        key="kept"
-        type="button"
-        className="field-more"
-        data-field=""
-        aria-expanded={keptOpen}
-        onClick={() => setKeptOpen(!keptOpen)}
-      >
-        <DesktopIcon
-          name={keptOpen ? "ChevronDown" : "ChevronRight"}
-          size={12}
-        />
-        Kept from {kept.from ?? "another Project"} · {kept.values.length}
-      </button>,
-      ...(keptOpen
-        ? kept.values.map((value) => (
-            <span key={`kept:${value.id}`} className="field-kept">
+      foldRow("kept", keptOpen, () => setKeptOpen(!keptOpen))(
+        `Kept from ${kept.from ?? "another Project"} · ${kept.values.length}`,
+        keptOpen &&
+          kept.values.map((value) => (
+            <span key={value.id} className="field-kept">
               <span>{value.name}</span>
               <span>{fieldWords(value)}</span>
             </span>
-          ))
-        : []),
+          )),
+      ),
     );
   const chatsRow = (
     <ChatsRow key="Chats" ticket={ticket} folder={projectFolder} rail={rail} />

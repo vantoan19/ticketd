@@ -143,7 +143,7 @@ function InlineValue(props: Props) {
   const busy = useRef(false);
   // Where focus goes when the box closes by key, and whether a click opened it.
   const returns = useRef(false);
-  const opened = useRef(false);
+  const [opened, setOpened] = useState(false);
 
   function keep(next: Edit | undefined) {
     if (next) unsaved.set(key, next);
@@ -185,7 +185,7 @@ function InlineValue(props: Props) {
         }}
       >
         <Input
-          autoFocus={opened.current}
+          autoFocus={opened}
           aria-label={field.name}
           aria-invalid={edit.failure ? true : undefined}
           inputMode={
@@ -242,7 +242,7 @@ function InlineValue(props: Props) {
             : typeof value === "string"
               ? value
               : "";
-        opened.current = true;
+        setOpened(true);
         keep({ draft, initial: draft, base: inputOf(held) });
       }}
     >
@@ -355,7 +355,7 @@ function DateValue(props: Props) {
       <PopoverContent
         align={rail ? "end" : "start"}
         variant="form-footer"
-        className="field-date"
+        className="w-61"
         aria-label={field.name}
         onEscapeKeyDown={() => {
           cancelled.current = true;
@@ -367,7 +367,12 @@ function DateValue(props: Props) {
           text={edit.draft}
           onText={(draft) => setEdit({ ...edit, draft })}
           onSubmit={() => submit()}
-          onPick={(picked) => void commit(picked)}
+          onPick={(picked) => {
+            // The box says what is being saved, so that Retry sends it.
+            const draft = picked ? formatDay(picked, { weekday: true }) : "";
+            setEdit((current) => ({ ...current, draft }));
+            void commit(picked);
+          }}
         />
         {edit.failure && (
           <PopoverBody>
@@ -494,6 +499,15 @@ function CheckboxValue(props: Props) {
   const { ticket, field, rail } = props;
   const ticked = !!ticket.fields?.some(({ id }) => id === field.id);
   const { save, report } = useSave(props);
+  // A second click before the save returns would be refused as stale.
+  const busy = useRef(false);
+  function toggle() {
+    if (busy.current) return;
+    busy.current = true;
+    save(ticked ? null : true, ticked ? true : null)
+      .catch(report)
+      .finally(() => (busy.current = false));
+  }
   return (
     <RailRow
       role="checkbox"
@@ -507,9 +521,7 @@ function CheckboxValue(props: Props) {
           {ticked && <DesktopIcon name="Check" size={12} />}
         </span>
       }
-      onClick={() =>
-        save(ticked ? null : true, ticked ? true : null).catch(report)
-      }
+      onClick={toggle}
     >
       {rail ? (ticked ? "Yes" : "No") : field.name}
     </RailRow>

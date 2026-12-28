@@ -17,6 +17,7 @@ import { Picker } from "@/components/ui/picker";
 import type { ProjectField } from "@/lib/api/client";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import type { ListSort } from "./field-views";
+import { OnCards } from "./OnCards";
 import "./display-menu.css";
 
 /**
@@ -28,6 +29,7 @@ export function DisplayMenu({
   rowsOnly = false,
   project,
   sorting,
+  fields,
 }: {
   onError: (message: string) => void;
   /** Plans and Trash take their layout elsewhere; only Rows applies there. */
@@ -36,6 +38,8 @@ export function DisplayMenu({
   project?: string | undefined;
   /** "Sort by", for a list or Board that can be ordered. */
   sorting?: SortChoice | undefined;
+  /** Its fields, for the Board's cards to choose from. */
+  fields?: readonly ProjectField[] | undefined;
 }) {
   const { ticketLayout, ticketRows } = usePreferences();
   const openWorkflow = useContext(WorkflowNavigation);
@@ -88,6 +92,12 @@ export function DisplayMenu({
               />
             </>
           )}
+          {!rowsOnly &&
+            ticketLayout === "board" &&
+            project &&
+            !!fields?.length && (
+              <OnCards project={project} fields={fields} onError={onError} />
+            )}
           {!rowsOnly && sorting && <SortBy {...sorting} />}
           <span id="display-rows">Rows</span>
           <SegmentedControl

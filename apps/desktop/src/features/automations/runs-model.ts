@@ -2,6 +2,7 @@ import { duration } from "@/features/chats/model";
 import type { FlowStep } from "@/features/automations/canvas-layout";
 import {
   stepPaths,
+  type AutomationDefinition,
   type AutomationRun,
   type AutomationRunDetail,
   type AutomationStep,
@@ -71,6 +72,29 @@ export function everyStep(steps: AutomationStep[]): AutomationStep[] {
       ...everyStep([...(on_failure ?? []), ...(yes ?? []), ...(no ?? [])]),
     ];
   });
+}
+
+/** Whether the words for a definition name a Project, or a status of one. */
+export function namesProject({
+  trigger,
+  conditions,
+  steps,
+}: AutomationDefinition): boolean {
+  return (
+    conditions.some((condition) => condition.kind === "project") ||
+    (trigger?.kind === "status_changed" &&
+      !!(trigger.to_project_status || trigger.from_project_status)) ||
+    everyStep(steps).some((step) =>
+      step.kind === "change_ticket"
+        ? step.change?.action === "set_status" && !!step.change.project_status
+        : step.kind === "if" &&
+          step.checks.some(
+            (check) =>
+              check.kind === "project" ||
+              (check.kind === "status" && !!check.project_status),
+          ),
+    )
+  );
 }
 
 /**

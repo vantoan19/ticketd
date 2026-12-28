@@ -6,10 +6,12 @@ import {
 import {
   conditionsLine,
   scheduleText,
+  statusText,
   textInWords,
 } from "@/features/automations/automation-text";
 import { FACE_CHOICES } from "@/features/agents/faces";
 import type { ProposedChange } from "@/features/agents/proposals-client";
+import type { Project } from "@/lib/api/client";
 
 /** One setting in words. */
 export type Line = { label: string; text: string };
@@ -18,6 +20,8 @@ export type Line = { label: string; text: string };
 export type Names = {
   agent: (id: string) => string;
   harness?: (id: string) => string;
+  /** To name a Project's own status. */
+  projects?: readonly Project[] | undefined;
 };
 
 const PROFILE = [
@@ -29,13 +33,20 @@ const PROFILE = [
   ["preferences", "Preferences"],
 ] as const;
 
-function trigger({ trigger }: AutomationDefinition): string {
+function trigger(
+  { trigger }: AutomationDefinition,
+  { projects }: Names,
+): string {
   if (!trigger) return "Not chosen";
   switch (trigger.kind) {
     case "schedule":
       return scheduleText(trigger.schedule);
-    case "status_changed":
-      return `Status changes${trigger.from ? ` from ${trigger.from}` : ""} to ${trigger.to ?? "…"}`;
+    case "status_changed": {
+      const { from, from_project_status, to, to_project_status } = trigger;
+      const was = from && statusText(from, from_project_status, projects);
+      const now = to ? statusText(to, to_project_status, projects) : "…";
+      return `Status changes${was ? ` from ${was}` : ""} to ${now}`;
+    }
     case "tag_added":
       return `Tag ${trigger.tag} is added`;
     case "tag_removed":
@@ -62,7 +73,8 @@ function stepText(step: AutomationStep, names: Names): string {
     case "change_ticket": {
       const change = step.change;
       if (!change) return "Change the ticket";
-      if (change.action === "set_status") return `Set status ${change.status}`;
+      if (change.action === "set_status")
+        return `Set status ${statusText(change.status, change.project_status, names.projects)}`;
       if (change.action === "post_update")
         return `Post update “${textInWords(change.text)}”`;
       return `${change.action === "add_tag" ? "Add" : "Remove"} tag ${change.tag}`;
@@ -75,7 +87,7 @@ function stepText(step: AutomationStep, names: Names): string {
           check.kind === "tag"
             ? `${check.has ? "has" : "lacks"} tag ${check.tag}`
             : check.kind === "status"
-              ? `status ${check.is ? "is" : "is not"} ${check.status ?? "…"}`
+              ? `status ${check.is ? "is" : "is not"} ${check.status ? statusText(check.status, check.project_status, names.projects) : "…"}`
               : `project ${check.is ? "is" : "is not"} ${check.project_id ?? "none"}`,
         )
         .join(" and ")}`;
@@ -129,7 +141,7 @@ export function changeLines(change: ProposedChange, names: Names): Line[] {
   const definition = change.definition;
   return [
     { label: "Name", text: definition.name },
-    { label: "Starts", text: trigger(definition) },
+    { label: "Starts", text: trigger(definition, names) },
     {
       label: "Conditions",
       text: conditionsLine(definition.conditions, []) ?? "None",

@@ -60,6 +60,11 @@ export type Card = {
     | "change"
     | "notify"
     | "if";
+  /**
+   * The two lines of a status trigger, which read on from one to the other:
+   * "Status changes to" / "In review", or "From In progress" / "To In review".
+   */
+  words?: { kind: string; title: string };
   /** Nothing chosen yet: the card is a prompt. */
   unset: boolean;
   /** Which menu the card carries. */
@@ -100,6 +105,11 @@ export function triggerCard(
         : from
           ? `From ${from} to ${to}`
           : `To ${to}`,
+      ...(to && {
+        words: from
+          ? { kind: `From ${from}`, title: `To ${to}` }
+          : { kind: "Status changes to", title: to },
+      }),
       ...detail,
       icon: "trigger",
       unset: !to,
@@ -285,21 +295,14 @@ export const PATH_LABEL_SHAPE = {
 };
 
 export const cardName = (card: Card) => `${card.kind}: ${card.title}`;
-/**
- * The two lines a card shows. A status trigger reads on from one to the other:
- * "Status changes to" / "In review", or "From In progress" / "To In review".
- */
-export function cardWords(card: Card): { kind: string; title: ReactNode } {
-  const { kind, title } = card;
-  if (kind === TRIGGER_KINDS.status_changed) {
-    const [from, to] = title.split(" to ");
-    if (title.startsWith("From ") && to !== undefined)
-      return { kind: from ?? kind, title: `To ${to}` };
-    if (title.startsWith("To "))
-      return { kind: "Status changes to", title: title.slice(3) };
-  }
-  return { kind, title: card.shown ?? title };
-}
+/** The two lines a card shows. */
+export const cardWords = ({
+  kind,
+  title,
+  shown,
+  words,
+}: Card): { kind: string; title: ReactNode } =>
+  words ?? { kind, title: shown ?? title };
 /**
  * What a click or Enter on a card does: opens its panel, which takes focus as
  * it opens. A panel that is already open is given focus again.

@@ -11,6 +11,8 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { client, type Project, type Ticket } from "@/lib/api/client";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { CardFields } from "./CardFields";
+import { OnCards } from "./OnCards";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketContextLine } from "./TicketContextLine";
 import { TicketFieldValue } from "./TicketFieldValue";
 import { historySentence } from "./history-sentence";
@@ -101,7 +103,7 @@ const line = (ticket: Ticket) => (
 const saves = () =>
   vi.spyOn(client, "changeTicket").mockImplementation(async () => ticketWith());
 
-const row = (name: string) => screen.getByRole("button", { name });
+const row = (name: string | RegExp) => screen.getByRole("button", { name });
 
 test("filled, on-card and this type's fields show, and the rest wait", () => {
   render(line(ticketWith()));
@@ -268,4 +270,64 @@ test("Activity words a field's change by its type", () => {
   expect(historySentence(entry(`${year}-12-04`, ""), lookups)).toBe(
     "Publish date cleared",
   );
+});
+
+test("On cards shows or hides a field on the Project's cards", async () => {
+  const set = vi.spyOn(client, "setProjectFieldOnCards").mockResolvedValue();
+  render(
+    <TestReads>
+      <OnCards project="p1" fields={fields} onError={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.click(row("On cards: Headline, Cleared, Publish date"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: /Words/ }));
+  });
+  expect(set).toHaveBeenLastCalledWith("p1", "w", true);
+});
+
+test("a day picked in the month is what Retry sends", async () => {
+  const change = saves().mockRejectedValueOnce({
+    code: "conflict",
+    message: "changed",
+  });
+  const value = (ticket: Ticket) => (
+    <StatusLineRegion>
+      <TicketFieldValue
+        rail
+        ticket={ticket}
+        field={fields[3]!}
+        refresh={async () => {}}
+      />
+    </StatusLineRegion>
+  );
+  const publish = (day: string) =>
+    ticketWith({
+      id: "t2",
+      fields: [{ id: "p", name: "Publish date", type: "date", value: day }],
+    });
+  const { rerender } = render(value(publish("2026-12-04")));
+  fireEvent.click(row(/^Publish date/));
+  await act(async () => {
+    fireEvent.click(row(/Dec 11/));
+  });
+  rerender(value(publish("2026-12-07")));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Retry/ }));
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { p: "2026-12-11" },
+    expected_fields: { p: "2026-12-07" },
+  });
+});
+
+test("a second click waits for the first save", async () => {
+  const change = vi
+    .spyOn(client, "changeTicket")
+    .mockReturnValue(new Promise(() => {}));
+  render(line(ticketWith({ id: "t3" })));
+  const box = screen.getByRole("checkbox", { name: "Cleared" });
+  fireEvent.click(box);
+  fireEvent.click(box);
+  expect(change).toHaveBeenCalledTimes(1);
 });
