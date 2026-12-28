@@ -155,6 +155,8 @@ fn a_status_change_starts_the_automation_for_its_to_status_and_its_from_status_w
         Trigger::StatusChanged {
             to: Some(Status::InReview),
             from: None,
+            to_project_status: None,
+            from_project_status: None,
         },
         Vec::new(),
     );
@@ -163,6 +165,8 @@ fn a_status_change_starts_the_automation_for_its_to_status_and_its_from_status_w
         Trigger::StatusChanged {
             to: Some(Status::InReview),
             from: Some(Status::InProgress),
+            to_project_status: None,
+            from_project_status: None,
         },
         Vec::new(),
     );

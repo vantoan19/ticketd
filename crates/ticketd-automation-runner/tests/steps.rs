@@ -144,6 +144,7 @@ async fn steps_run_in_order_each_on_the_ticket_the_one_before_left() {
                 "done",
                 StepChange::SetStatus {
                     status: Status::Done,
+                    project_status: None,
                 },
             ),
             change(
@@ -260,6 +261,7 @@ async fn a_step_that_fails_with_a_failure_path_runs_the_path_and_the_run_complet
                     "done",
                     StepChange::SetStatus {
                         status: Status::Done,
+                        project_status: None,
                     },
                 ),
                 vec![

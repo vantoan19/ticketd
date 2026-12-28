@@ -49,6 +49,7 @@ mod automation_endings;
 mod automation_export;
 mod automation_runs;
 mod automation_schedule;
+mod automation_statuses;
 mod automation_steps;
 mod automation_sync;
 mod automation_triggers;

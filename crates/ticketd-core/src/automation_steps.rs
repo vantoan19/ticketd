@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::automation_runs::AutomationRun;
 use crate::automations::{Check, NotifyTarget, Step, StepAction, StepChange};
 use crate::events::{Acting, WorkspaceEventType};
-use crate::{Error, TicketPatch, Workspace};
+use crate::{Error, Status, TicketPatch, Workspace, statuses};
 
 /// What the field references in a step's text stand for when it runs.
 #[derive(Default)]
@@ -82,7 +82,8 @@ impl Workspace {
             WorkspaceEventType::TicketCreated
             | WorkspaceEventType::TicketUpdated
             | WorkspaceEventType::TicketStatusChanged
-            | WorkspaceEventType::ActivityCreated => None,
+            | WorkspaceEventType::ActivityCreated
+            | WorkspaceEventType::TicketAssigned => None,
         });
         Ok(Fields {
             reference: ticket.reference,
@@ -118,15 +119,20 @@ impl Workspace {
         let changed = match change {
             StepChange::AddTag { tag } => self.add_tag(reference, tag).map(drop),
             StepChange::RemoveTag { tag } => self.remove_tag(reference, tag).map(drop),
-            StepChange::SetStatus { status } => self
-                .change_ticket(
-                    reference,
-                    TicketPatch {
-                        status: Some(*status),
-                        editing_agent: Some(name.to_owned()),
-                        ..TicketPatch::default()
-                    },
-                )
+            StepChange::SetStatus {
+                status,
+                project_status,
+            } => self
+                .status_patch(reference, *status, project_status.as_deref())
+                .and_then(|patch| {
+                    self.change_ticket(
+                        reference,
+                        TicketPatch {
+                            editing_agent: Some(name.to_owned()),
+                            ..patch
+                        },
+                    )
+                })
                 .map(drop),
             StepChange::PostUpdate { text } => self
                 .run_fields(run)
@@ -137,6 +143,36 @@ impl Workspace {
         };
         crate::events::set_actor(&self.connection, own_actor)?;
         changed
+    }
+
+    /// The change that gives a ticket a kind, or a Project's status. A status of
+    /// another Project is followed as a move between Projects follows it.
+    fn status_patch(
+        &self,
+        reference: &str,
+        kind: Status,
+        status: Option<&str>,
+    ) -> Result<TicketPatch, Error> {
+        let (kind, id) = match status {
+            Some(id) => {
+                let kind = statuses::kind_of(&self.connection, id)?.unwrap_or(kind);
+                let project = self.show_ticket(reference)?.project_id;
+                let carried =
+                    statuses::carried(&self.connection, Some(id), project.as_deref(), kind)?;
+                (kind, carried)
+            }
+            None => (kind, None),
+        };
+        Ok(match id {
+            Some(id) => TicketPatch {
+                project_status: Some(id),
+                ..TicketPatch::default()
+            },
+            None => TicketPatch {
+                status: Some(kind),
+                ..TicketPatch::default()
+            },
+        })
     }
 
     /// Whether the run's ticket, as it is now, passes every check of the If `step`:
@@ -153,9 +189,16 @@ impl Workspace {
             Check::Tag { tag, has } => ticket.tags.contains(tag) == *has,
             // A check with nothing chosen passes nothing; such an If cannot be
             // switched on, so this is only what a definition from elsewhere gets.
-            Check::Status { status, is } => {
-                status.is_some_and(|status| (ticket.status == status) == *is)
-            }
+            Check::Status {
+                status,
+                project_status,
+                is,
+            } => match project_status {
+                Some(id) => {
+                    (ticket.project_status.as_ref().map(|shown| &shown.id) == Some(id)) == *is
+                }
+                None => status.is_some_and(|status| (ticket.status == status) == *is),
+            },
             Check::Project { project_id, is } => project_id
                 .as_ref()
                 .is_some_and(|project| (ticket.project_id == *project) == *is),

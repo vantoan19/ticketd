@@ -226,7 +226,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`).
 
-**Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync); distinct from Ticket history.
+**Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync, or tickets moved by deleting a status or its Undo); distinct from Ticket history.
 
 **Destination / Place / Way back**: A sidebar entry (`Destination`), the session-scoped view state preserved when leaving it (`Place`), and the top-left control returning to the replaced Place by name (`Way back`).
 

@@ -13,4 +13,8 @@ target: ProjectStatusRef | null, tickets: Array<RemovedStatusTicket>,
 /**
  * The order before the deletion, as status ids.
  */
-previous_order: Array<string>, };
+previous_order: Array<string>,
+/**
+ * The Automations the deletion switched off on this computer.
+ */
+switched_off: Array<string>, };
