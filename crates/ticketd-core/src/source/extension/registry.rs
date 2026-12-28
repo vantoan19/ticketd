@@ -349,6 +349,10 @@ pub(super) struct Launch {
     folder: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     development_generation: Option<uuid::Uuid>,
+    /// New links retain the runtime reviewed in the window. Older links
+    /// continue resolving the manifest command as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linked_executable: Option<PathBuf>,
     #[serde(default)]
     mode: LaunchMode,
 }
@@ -375,6 +379,7 @@ impl Launch {
             manifest: Manifest::read(&folder)?,
             folder,
             development_generation: Some(uuid::Uuid::new_v4()),
+            linked_executable: None,
             mode: LaunchMode::Development,
         })
     }
@@ -401,12 +406,21 @@ impl Launch {
         })
     }
 
-    pub(super) fn link_consent(&self) -> ExtensionConsent {
-        ExtensionConsent {
-            extension: self.registration(),
-            executable: self.manifest.executable.clone(),
-            args: self.manifest.args.clone(),
-        }
+    pub(super) fn prepare_link(path: &Path) -> Result<(Self, ExtensionConsent), SourceError> {
+        let mut launch = Self::load(path)?;
+        let name = &launch.manifest.executable;
+        let executable = if name.file_name() == Some(name.as_os_str()) {
+            runtime_executable(name)?
+        } else {
+            launch.folder.join(name)
+        };
+        launch.linked_executable = Some(executable.clone());
+        let consent = ExtensionConsent {
+            extension: launch.registration(),
+            executable,
+            args: launch.manifest.args.clone(),
+        };
+        Ok((launch, consent))
     }
 
     fn registration(&self) -> RegisteredExtension {
@@ -452,7 +466,9 @@ impl Launch {
             LaunchMode::Installed { executable, .. } => executable.clone(),
             LaunchMode::Development => {
                 let executable = &self.manifest.executable;
-                if executable.file_name() == Some(executable.as_os_str()) {
+                if let Some(runtime) = &self.linked_executable {
+                    runtime.clone()
+                } else if executable.file_name() == Some(executable.as_os_str()) {
                     executable.clone()
                 } else {
                     self.folder.join(executable)
@@ -829,6 +845,7 @@ impl ExtensionRegistry {
             manifest,
             folder,
             development_generation: None,
+            linked_executable: None,
             mode: LaunchMode::Installed {
                 hash: folder_digest(&package).map_err(storage_error)?,
                 executable: executable.clone(),
@@ -1423,6 +1440,17 @@ fn installed_executable(
         return Err(missing());
     }
 
+    let executable = runtime_executable(name)?;
+    if executable.starts_with(source) || executable.starts_with(registry) {
+        return Err(SourceError::Protocol(
+            "a PATH executable inside an extension folder must be included in the copied package"
+                .into(),
+        ));
+    }
+    Ok(executable)
+}
+
+fn runtime_executable(name: &Path) -> Result<PathBuf, SourceError> {
     // A PATH executable is an external runtime such as Node. Resolve it now
     // so neither a later PATH change nor a file outside the copied package
     // added to its original folder can change the program we approved.
@@ -1441,14 +1469,12 @@ fn installed_executable(
             .map(OsStr::new)
             .and_then(search)
     });
-    let executable = executable.ok_or_else(missing)?;
-    if executable.starts_with(source) || executable.starts_with(registry) {
-        return Err(SourceError::Protocol(
-            "a PATH executable inside an extension folder must be included in the copied package"
-                .into(),
-        ));
-    }
-    Ok(executable)
+    executable.ok_or_else(|| {
+        SourceError::NotSent(format!(
+            "could not find the extension executable {:?} on PATH",
+            name
+        ))
+    })
 }
 
 fn executable_file(path: &Path) -> Option<PathBuf> {

@@ -2541,6 +2541,7 @@ fn command_link_waits_for_this_dialog_and_refuses_a_changed_manifest() {
     let shown = pending.command().unwrap();
     assert_eq!(shown.token, first);
     assert!(shown.consent.extension.development);
+    assert!(shown.consent.executable.is_absolute());
     assert_eq!(shown.saved_keys, Vec::<String>::new());
     assert!(pending.approve(&registry, "stale", &[]).is_err());
 

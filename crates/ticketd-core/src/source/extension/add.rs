@@ -204,8 +204,8 @@ impl PendingExtensions {
                 (Prepared::Add(Box::new(package)), consent)
             }
             ExtensionAction::Link => {
-                let launch = super::registry::Launch::load(path).map_err(AddError::Source)?;
-                let consent = launch.link_consent();
+                let (launch, consent) =
+                    super::registry::Launch::prepare_link(path).map_err(AddError::Source)?;
                 (Prepared::Link(Box::new(launch)), consent)
             }
         };
