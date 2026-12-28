@@ -58,6 +58,8 @@ pub use office::{
 mod assigned_agent;
 pub use assigned_agent::AssignedAgent;
 mod agent_memory;
+mod field_views;
+pub use field_views::{FieldTest, TicketFieldCondition, TicketFieldFilter, TicketSort};
 mod fields;
 pub use agent_memory::{
     AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,

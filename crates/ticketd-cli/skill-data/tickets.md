@@ -19,6 +19,20 @@ Normal results exclude trash. Use `--limit` from 1 to 100 (default 50). Values
 outside that range fail argument validation. For the next page, advance
 `--offset` by the number returned. Stop when a page is empty.
 
+`--field NAME=VALUE` filters by a Project's field and `--no-field-value NAME`
+includes tickets without a value; `--assigned-agent AGENT` and
+`--no-assigned-agent` do the same for the Agent. Repeating a field finds any of
+the values, and different fields must all match. A date also takes `this week`,
+`next week`, `this month`, `before YYYY-MM-DD` and `after YYYY-MM-DD` (weeks
+start on Monday); a number `at least N` and `at most N`; text `contains TEXT`;
+a checkbox `yes` or `no`. `--sort NAME` orders by `updated`, `created` or a
+field, latest times and first values first, tickets without a value last;
+`--reverse` turns it round.
+
+```sh
+ticketd list --project PROJECT_ID --field "Publish date=this week" --sort Budget
+```
+
 Repeat `--tag NAME` to require every named tag. Use `--tag-group GROUP TAG` to
 match a value in a group and `--no-tag-in-group GROUP` to include tickets with
 no value in that group. Choices within one group match any selected value.

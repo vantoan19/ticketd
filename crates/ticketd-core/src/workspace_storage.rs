@@ -15,6 +15,7 @@ pub(crate) fn configure(connection: &Connection) -> Result<(), Error> {
     crate::document_links::register_heading_function(connection)?;
     crate::attachment_browse::register_attachment_type(connection)?;
     crate::chats::register_receipt_timestamp(connection)?;
+    crate::field_views::register_fold(connection)?;
     session::configure(connection)
 }
 

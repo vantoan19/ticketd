@@ -410,6 +410,32 @@ fn a_project_field_is_managed_and_filled_from_the_command_line() {
     ]);
     let reference = created["reference"].as_str().unwrap().to_owned();
     assert_eq!(created["fields"][0]["value"], "2026-12-04");
+    // Lists take the same names to filter and sort.
+    json(&["create", "Plan the sale", "--project", p]);
+    let titles = |args: &[&str]| -> Vec<String> {
+        let mut all = vec!["list", "--project", p];
+        all.extend(args);
+        json(&all)
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|ticket| ticket["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        titles(&["--field", "publish date=before 2027-01-01"]),
+        ["Film the reel"]
+    );
+    assert_eq!(
+        titles(&["--no-field-value", "Publish date"]),
+        ["Plan the sale"]
+    );
+    assert_eq!(
+        titles(&["--sort", "Publish date", "--reverse"]),
+        ["Film the reel", "Plan the sale"]
+    );
+    refused(&["list", "--field", "Reach=1"], "Publish date");
+
     let changed = json(&[
         "change",
         &reference,

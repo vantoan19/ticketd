@@ -29,4 +29,9 @@ publication_pending: boolean,
 /**
  * First local raster image attachment and total attached raster image count.
  */
-cover_image?: BoardCardImage, };
+cover_image?: BoardCardImage,
+/**
+ * What the list is sorted by, where the row ends with it in place of the age.
+ * Choices and the Agent are named; a day is `YYYY-MM-DD`.
+ */
+sort_value?: string, };

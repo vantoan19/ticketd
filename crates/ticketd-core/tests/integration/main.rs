@@ -90,6 +90,7 @@ mod drive_uploads;
 mod drive_vault;
 mod duplicate_attachments;
 mod embedded_attachments;
+mod field_filters;
 mod file_discussions;
 mod format_fixtures;
 mod github_integration;
