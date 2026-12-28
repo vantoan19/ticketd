@@ -37,6 +37,7 @@ export function ImageStage({
   narrow = false,
   file,
   url,
+  size,
   onError,
   onNaturalSize,
   scrollerRef,
@@ -47,7 +48,10 @@ export function ImageStage({
   narrow?: boolean;
   file: StageFile;
   url: string;
+  /** The size the file's header states, so the picture has its place before it loads. */
+  size?: Size | undefined;
   onError: () => void;
+  /** The size of the loaded picture, when `size` did not already say it. */
   onNaturalSize?: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
@@ -58,8 +62,12 @@ export function ImageStage({
   const inset = docked ? DOCKED_INSET : FLOATING_INSET;
   const sideInset = narrow ? 18 : inset.side;
   const image = useRef<HTMLImageElement>(null);
-  const [natural, setNatural] = useState<Size | null>(null);
-  const [room, setRoom] = useState<Size>({ width: 0, height: 0 });
+  const [loaded, setLoaded] = useState<Size | null>(null);
+  const [room, setRoom] = useState<Size | null>(null);
+  // The loaded picture has the last word: only a JPEG's header is read for how it is turned.
+  // No size before the room is known: at its full size the picture would bring scrollbars,
+  // which take some of the room being measured.
+  const natural = room && (loaded ?? size ?? null);
   // The width the stage shows, which the bar spans so it stays centered while it scrolls.
   const [shown, setShown] = useState(0);
   const [zoom, setZoom] = useState<number | "fit">("fit");
@@ -69,41 +77,52 @@ export function ImageStage({
 
   useEffect(() => {
     const picture = image.current;
-    // Strict Mode rehearses cleanup/setup; restore the source on each setup too.
-    picture?.setAttribute("src", url);
+    // Strict Mode rehearses cleanup/setup; restore the source it removed. Setting a
+    // source that is already there would load the picture again.
+    if (picture && picture.getAttribute("src") !== url)
+      picture.setAttribute("src", url);
     return () => picture?.removeAttribute("src");
   }, [url]);
 
   // The space the picture has: the stage inside its own padding and the picture's.
-  useEffect(() => {
+  // Read before the first paint, so the picture is never drawn at another size first.
+  // A stage that appears together with its picture is not in its ref yet on the first
+  // pass; the second, still before the paint, finds it.
+  const [passed, setPassed] = useState(false);
+  useLayoutEffect(() => {
     const stage = scrollerRef.current;
-    if (!stage) return;
+    if (!stage) {
+      setPassed(true);
+      return;
+    }
     const measure = () => {
       const style = getComputedStyle(stage);
       const padding = (side: "Left" | "Right" | "Top" | "Bottom") =>
         Number.parseFloat(style[`padding${side}`]) || 0;
       const visible = stage.clientWidth - padding("Left") - padding("Right");
+      const width = visible - 2 * sideInset;
+      const height =
+        stage.clientHeight -
+        padding("Top") -
+        padding("Bottom") -
+        inset.top -
+        inset.bottom;
       setShown(visible);
-      setRoom({
-        width: visible - 2 * sideInset,
-        height:
-          stage.clientHeight -
-          padding("Top") -
-          padding("Bottom") -
-          inset.top -
-          inset.bottom,
-      });
+      setRoom((room) =>
+        room?.width === width && room.height === height
+          ? room
+          : { width, height },
+      );
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [scrollerRef, sideInset, inset]);
+  }, [scrollerRef, sideInset, inset, passed]);
 
-  const fit = natural
-    ? fitScale(natural, room, docked ? DOCKED_FIT_MAX : 1)
-    : 1;
+  const fit =
+    room && natural ? fitScale(natural, room, docked ? DOCKED_FIT_MAX : 1) : 1;
   const scale = zoom === "fit" ? fit : zoom;
 
   function changeZoom(next: number | "fit") {
@@ -151,6 +170,7 @@ export function ImageStage({
 
   const fitted = zoom === "fit";
   const pannable =
+    room &&
     natural &&
     (Math.round(natural.width * scale) > room.width ||
       Math.round(natural.height * scale) > room.height);
@@ -173,6 +193,8 @@ export function ImageStage({
             src={url}
             alt={file.display_name}
             draggable={false}
+            data-loading={loaded ? undefined : ""}
+            data-unsized={natural ? undefined : ""}
             // A click toggles between the picture fitted and at its own size.
             data-zoom={fitted ? "in" : "out"}
             data-pannable={pannable ? "" : undefined}
@@ -185,6 +207,7 @@ export function ImageStage({
                       ? natural.width * scale
                       : Math.round(natural.width * scale),
                     height: "auto",
+                    aspectRatio: `${natural.width} / ${natural.height}`,
                   }
                 : undefined
             }
@@ -192,9 +215,9 @@ export function ImageStage({
               const { naturalWidth: width, naturalHeight: height } =
                 event.currentTarget;
               if (width > 0 && height > 0) {
-                const size = { width, height };
-                setNatural(size);
-                onNaturalSize?.(size);
+                setLoaded({ width, height });
+                if (width !== size?.width || height !== size.height)
+                  onNaturalSize?.({ width, height });
               }
             }}
             onPointerDown={startPan}

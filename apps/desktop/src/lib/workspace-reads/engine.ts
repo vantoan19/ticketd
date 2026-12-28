@@ -253,10 +253,12 @@ export function createReads(
 
   // Marks everything stale and re-reads what is visible (active). A re-read that
   // started after the last `supersede` is reused rather than restarted. A page
-  // that was being added is read once the loaded ones are back (`readWanted`).
+  // that was being added is read once the loaded ones are back (`readWanted`): the
+  // person asked for it, so its read is never held back.
   const deferred = (query: Query) =>
     query.state.data !== undefined &&
     shown(query) &&
+    !wanted.has(query.queryHash) &&
     !query.observers.some(
       ({ options }) => options.meta?.visible && !options.meta.defer,
     );
