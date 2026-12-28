@@ -12,6 +12,7 @@ import { colorSchema } from "./ticket-tag-groups";
 import type { TicketFieldFilter } from "./bindings/TicketFieldFilter";
 import type { TicketSort } from "./bindings/TicketSort";
 import { creditedSubAgentSchema } from "@/lib/api/credit";
+import { historyEntrySchema } from "@/lib/api/history";
 
 export type { PublicationAttempt } from "@/lib/api/publication";
 
@@ -499,15 +500,7 @@ const activityFeedSchema = lazySchema(() =>
     z.object({
       type: z.literal("automatic"),
       id: z.number(),
-      event: z.object({
-        kind: z.string(),
-        from_value: z.string(),
-        to_value: z.string(),
-        timestamp: z.string(),
-        editing_agent: z.string().nullable(),
-        credited_to: creditedSubAgentSchema.nullish(),
-        origin: recordOriginSchema.nullish(),
-      }),
+      event: historyEntrySchema,
     }),
   ]),
 );
