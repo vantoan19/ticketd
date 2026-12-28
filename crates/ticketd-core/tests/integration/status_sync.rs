@@ -325,11 +325,11 @@ fn a_status_of_the_project_a_ticket_left_follows_the_rule_for_moving_it() {
             },
         );
         two.change(1, reference, named("Drafting"));
+        two.settle([1, 0]);
+        // The move gave the ticket its new Project's Todo, so the two values compete.
+        two.take_theirs(0);
+        two.settle(FIRST);
     }
-    two.settle([1, 0]);
-    // The move took the shop's own Todo, so for that ticket the two values compete.
-    two.take_theirs(0);
-    two.settle(FIRST);
     two.assert_same(&[
         (&tickets[0], (Status::InProgress, None)),
         (&tickets[1], is(Status::InProgress, "Drafting")),

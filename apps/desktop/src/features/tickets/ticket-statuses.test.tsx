@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -12,7 +13,7 @@ import { App } from "@/app/App";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
-import { openMenu } from "@/app/app-test-harness";
+import { openMenu, openNewTicket } from "@/app/app-test-harness";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { changeLine } from "@/features/chats/model";
 
@@ -165,6 +166,8 @@ beforeEach(() => {
         saved = saved.map((item) => (item === found ? next : item));
         return next;
       }
+      if (command === "create_ticket")
+        return ticket(6, "In progress", "Scheduled");
       if (command === "find_tickets_with_updates") return [];
       if (command === "bulk_status")
         return saved.filter((item) =>
@@ -270,6 +273,52 @@ test("several tickets of one Project are offered its statuses", async () => {
       status: "In progress",
       projectStatus: "scheduled",
       expected: { "T-KQ1": "drafting", "T-KQ4": "idea" },
+    }),
+  );
+});
+
+test("tickets of several Projects are offered the kinds", async () => {
+  saved.push({ ...ticket(5, "Todo"), project_id: "vault" });
+  await open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ5" }));
+  openMenu("Status of selected tickets");
+  expect(screen.queryByRole("menuitem", { name: "Scheduled" })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "In review" }));
+  await settle(20);
+  const [, args] = bridge.invoke.mock.calls.find(
+    ([command]) => command === "bulk_status",
+  )!;
+  expect(args).toMatchObject({
+    references: ["T-KQ1", "T-KQ5"],
+    status: "In review",
+    expected: { "T-KQ1": "drafting" },
+  });
+  expect(args).not.toHaveProperty("projectStatus");
+});
+
+test("a new ticket is offered its Project's statuses and starts in the chosen one", async () => {
+  await open(/^Press kit/);
+  await openNewTicket();
+  const dialog = within(screen.getByRole("dialog", { name: "New ticket" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Status: Idea" }));
+  await settle(20);
+  expect(
+    screen.getAllByRole("option").map((option) => option.textContent),
+  ).toEqual(["Idea", "Drafting", "Scheduled", "Published", "Canceled"]);
+  fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
+  await settle(20);
+  fireEvent.change(dialog.getByRole("textbox", { name: "Title" }), {
+    target: { value: "Film the reel" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Create ticket" }));
+  await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "create_ticket",
+    expect.objectContaining({
+      title: "Film the reel",
+      status: "In progress",
+      projectStatus: "scheduled",
     }),
   );
 });

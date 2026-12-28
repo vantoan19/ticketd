@@ -42,6 +42,9 @@ pub struct TicketStart {
     /// The ID its first message is saved and addressed under.
     pub request_id: String,
     pub first_message: FirstMessage,
+    /// A message went out and its turn has not ended. The records say so before the
+    /// Chat's live state does.
+    pub working: bool,
 }
 
 /// How far a start's first message got.
@@ -114,7 +117,7 @@ impl Workspace {
     ) -> Result<Option<TicketStart>, Error> {
         self.read(|workspace| {
             let harness = workspace.agent(agent_id)?.runs_with.harness;
-            let found: Option<(String, String, bool, bool)> = workspace
+            let found: Option<(String, String, bool, bool, bool)> = workspace
                 .connection
                 .query_row(
                     &format!(
@@ -123,7 +126,12 @@ impl Workspace {
                            EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
                              AND m.position = (SELECT MIN(position) FROM chat_messages
                                                WHERE chat_id = s.chat_id)
-                             AND {QUEUED_CHAT_INPUT})
+                             AND {QUEUED_CHAT_INPUT}),
+                           EXISTS (SELECT 1 FROM chat_turns t
+                             WHERE t.chat_id = s.chat_id AND t.state = 'active')
+                           OR EXISTS (SELECT 1 FROM chat_submission_attempts a
+                             WHERE a.chat_id = s.chat_id AND a.delivery = 'possible'
+                             AND a.turn_id IS NULL)
                          FROM chat_ticket_starts s JOIN chats c ON c.id = s.chat_id
                          WHERE s.ticket_id = ?1 AND s.agent_id = ?2 AND s.generation = ?3
                            AND c.trashed = 0 AND c.harness = ?4
@@ -135,10 +143,18 @@ impl Workspace {
                         workspace_generation(&workspace.connection)?,
                         harness.as_str()
                     ],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            let Some((chat_id, request_id, any, queued)) = found else {
+            let Some((chat_id, request_id, any, queued, working)) = found else {
                 return Ok(None);
             };
             let first_message = if queued {
@@ -152,6 +168,7 @@ impl Workspace {
                 chat_id,
                 request_id,
                 first_message,
+                working,
             }))
         })
     }

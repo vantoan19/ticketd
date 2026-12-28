@@ -4,8 +4,9 @@
 //! assignment made with a start logs no event an Automation could start from.
 
 use ticketd_core::{
-    Addressing, AgentChanges, AgentHarness, ChatLink, ChatLinkKind, FirstMessage, NewChat,
-    RunsWith, TicketPatch, Workspace, WorkspaceActor, WriteRequest,
+    Addressing, AgentChanges, AgentHarness, ChatLink, ChatLinkKind, ChatObservation,
+    ChatSubmissionIntent, ChatTurnState, FirstMessage, NewChat, RunsWith, TicketPatch, Workspace,
+    WorkspaceActor, WriteRequest,
 };
 
 struct Fixture {
@@ -116,6 +117,57 @@ fn a_started_chat_stays_the_agents_until_it_is_in_trash() {
 
     f.workspace.set_chat_trashed(&chat, true).unwrap();
     assert_eq!(f.last(), None);
+}
+
+#[test]
+fn a_start_works_from_its_first_message_until_the_turn_ends() {
+    let mut f = fixture();
+    let chat = f.started();
+    let state = |f: &Fixture| {
+        let last = f.last().unwrap();
+        (last.first_message, last.working)
+    };
+    assert_eq!(state(&f), (FirstMessage::Queued, false));
+
+    // Handed to the Agent's app, which has not answered yet.
+    let message = f.workspace.chat_queue(&chat).unwrap().remove(0);
+    f.workspace
+        .record_chat_submission(&chat, &message.id, "attempt", ChatSubmissionIntent::NewTurn)
+        .unwrap();
+    assert_eq!(state(&f), (FirstMessage::Sent, true));
+
+    f.workspace
+        .record_chat_observations(
+            &chat,
+            vec![
+                ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+                ChatObservation::SubmissionProcessing {
+                    attempt_id: "attempt".into(),
+                    turn_id: "turn".into(),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(state(&f), (FirstMessage::Sent, true));
+
+    f.workspace
+        .record_chat_observations(
+            &chat,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "turn".into(),
+                state: ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
+    assert_eq!(state(&f), (FirstMessage::Sent, false));
 }
 
 #[test]
