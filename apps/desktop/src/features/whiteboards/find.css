@@ -1,0 +1,211 @@
+/* Search in the gallery, Find on a board, and Move to board. */
+.wb-pane .ui-pane-header-title:has(> .wb-search) {
+  flex: 1 1 auto;
+}
+.wb-pane .ui-pane-header-title > .wb-search {
+  flex: 1 1 360px;
+}
+.wb-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 360px;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-search:focus-within {
+  background: var(--background);
+  outline: var(--focus-field-outline-width) solid var(--ring);
+  outline-offset: 0;
+}
+.wb-search > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.wb-search input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+}
+.wb-search input::placeholder {
+  color: var(--placeholder);
+}
+.wb-pane .wb-search > .ui-button[data-icon-action] {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-segment);
+  color: var(--muted-foreground);
+}
+.wb-search-count {
+  padding-right: 4px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-mk {
+  padding: 0 1px;
+  border-radius: var(--radius-segment);
+  background: var(--accent);
+  box-shadow: inset 0 -1.5px 0 var(--foreground);
+  color: var(--foreground);
+}
+
+/* The results lie over the gallery, which keeps its place. */
+.wb-results {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: auto;
+  background: var(--background);
+}
+.wb-body[data-size="slim"] .wb-rows h2,
+.wb-body[data-size="slim"] .wb-row {
+  padding-inline: 12px;
+}
+.wb-body[data-size="slim"] .wb-row::before {
+  right: 12px;
+  left: 12px;
+}
+.wb-body[data-size="slim"] .wb-row-board {
+  width: auto;
+  max-width: 120px;
+  margin-left: 8px;
+}
+.wb-body[data-size="slim"] .wb-row time {
+  width: 28px;
+}
+
+/* At 480 px the design's field takes the empty notice slot's room. */
+@media (max-width: 600px) {
+  .wb-pane .ui-pane-header:has(.wb-search) .ui-shell-notice-slot:empty {
+    display: none;
+  }
+  .wb-pane[data-view="gallery"] .ui-pane-header-title:has(.wb-search) {
+    margin-left: 0;
+  }
+  .wb-pane .ui-pane-header-title > .wb-search {
+    margin-right: 4px;
+  }
+}
+
+/* Find on this board. */
+.ui-popover[data-variant="list"]:has(> .wb-look) {
+  width: 388px;
+  padding: 8px;
+}
+.wb-look [data-slot="command-input-wrapper"] {
+  height: 32px;
+  margin: 0 0 8px;
+  outline: var(--focus-field-outline-width) solid var(--ring);
+  outline-offset: 1px;
+}
+.wb-look [data-slot="command-input"]::placeholder,
+.wb-move-list [data-slot="command-input"]::placeholder {
+  color: var(--placeholder);
+}
+.wb-look [data-slot="command-list"] {
+  max-height: 336px;
+}
+.wb-look [data-slot="command-item"],
+.wb-move-list [data-slot="command-item"] {
+  gap: 8px;
+  padding: 5px 8px;
+}
+.wb-look [data-slot="command-item"] > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-look [data-slot="command-empty"] {
+  padding: 4px 8px;
+}
+.wb-pin {
+  display: flex;
+  flex: none;
+  color: var(--icon-foreground);
+}
+.wb-pin svg {
+  color: inherit;
+}
+.wb-pin svg path:first-child {
+  fill: var(--wb-pin-fill, var(--card));
+  fill-opacity: 1;
+}
+.wb-pin[data-color="red"] {
+  color: var(--tag-red-mark);
+  --wb-pin-fill: var(--tag-red-tint);
+}
+.wb-pin[data-color="orange"] {
+  color: var(--tag-orange-mark);
+  --wb-pin-fill: var(--tag-orange-tint);
+}
+.wb-pin[data-color="yellow"] {
+  color: var(--tag-yellow-mark);
+  --wb-pin-fill: var(--tag-yellow-tint);
+}
+.wb-pin[data-color="green"] {
+  color: var(--tag-green-mark);
+  --wb-pin-fill: var(--tag-green-tint);
+}
+.wb-pin[data-color="teal"] {
+  color: var(--tag-teal-mark);
+  --wb-pin-fill: var(--tag-teal-tint);
+}
+.wb-pin[data-color="purple"] {
+  color: var(--tag-purple-mark);
+  --wb-pin-fill: var(--tag-purple-tint);
+}
+
+/* Move to board, 250px wide with the design's rows. */
+.ui-popover[data-variant="list"]:has(> .wb-move-list) {
+  width: 250px;
+  padding: 4px;
+}
+.wb-move-list :is([data-slot="command-list"], [cmdk-group]),
+.wb-look [data-slot="command-list"] {
+  padding: 0;
+}
+.wb-move-list [data-slot="command-input-wrapper"] {
+  margin: 0 0 4px;
+}
+.wb-results .ui-empty-sentence {
+  text-wrap: balance;
+}
+.wb-results.wb-rows-none {
+  padding-bottom: 72px;
+}
+.wb-look [cmdk-label],
+.wb-move-list [cmdk-label] {
+  display: none;
+}
+.wb-look [data-slot="command-input-wrapper"] {
+  padding: 0 4px 0 10px;
+}
+.wb-look [data-slot="command-input"],
+.wb-move-list [data-slot="command-input"] {
+  border-radius: 0;
+}
+.wb-move-list [data-slot="command-input-wrapper"] {
+  padding: 0 4px 0 8px;
+}
+.wb-move-list [data-slot="command-item"] > span.shrink-0 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wb-look > [cmdk-root] {
+  overflow: visible;
+}

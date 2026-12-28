@@ -30,7 +30,8 @@ use crate::{
     proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
     review_commands, s3_commands, screen_capture, source_commands, sync_commands,
     tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands, updates,
-    upgrade_progress, webview_report, workspace_commands, worktree_storage_commands,
+    upgrade_progress, webview_report, whiteboard_commands, workspace_commands,
+    worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -81,6 +82,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     updates::COMMAND_FAMILY,
     upgrade_progress::COMMAND_FAMILY,
     webview_report::COMMAND_FAMILY,
+    whiteboard_commands::COMMAND_FAMILY,
     workspace_commands::COMMAND_FAMILY,
     worktree_storage_commands::COMMAND_FAMILY,
 ];

@@ -1,6 +1,6 @@
 ---
 name: ticketd
-description: Use the ticketd CLI to read or change tickets, Documents, Activities, Plans, and their relationships, or inspect a ticketd workspace and its sources.
+description: Use the ticketd CLI to read or change tickets, Documents, Activities, Plans, Whiteboards, and their relationships, or inspect a ticketd workspace and its sources.
 ---
 
 # ticketd

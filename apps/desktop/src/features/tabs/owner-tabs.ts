@@ -13,6 +13,7 @@ import {
   type RecordTabFields,
   type TerminalTabTarget,
 } from "./tab-targets";
+import { isNewChat, rememberClosedChats } from "./closed-chats";
 import {
   MIN_TABS_PANEL_WIDTH,
   mainObjectKey,
@@ -58,6 +59,8 @@ export type TabTarget = { title: string } & (
   | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
   | { kind: "background-task"; taskId: string }
   | { kind: "document"; id: string }
+  /** A Chat beside a board; `chatId` starts with `new:` until the first message makes the Chat. */
+  | { kind: "chat"; chatId: string }
   | {
       kind: "file";
       path: string;
@@ -135,6 +138,8 @@ function targetIdentity(target: TabTarget): string {
     case "output":
     case "document":
       return JSON.stringify([target.kind, target.id]);
+    case "chat":
+      return JSON.stringify([target.kind, target.chatId]);
     case "background-task":
       return JSON.stringify([target.kind, target.taskId]);
     case "record":
@@ -197,6 +202,12 @@ const documentTabSchema = z.object({
   id: z.string().min(1),
 });
 
+const chatTabSchema = z.object({
+  kind: z.literal("chat"),
+  title: z.string(),
+  chatId: z.string().min(1),
+});
+
 const fileTabSchema = z.object({
   kind: z.literal("file"),
   title: z.string(),
@@ -213,6 +224,7 @@ const tabTargetSchema = z.discriminatedUnion("kind", [
   outputTabSchema,
   backgroundTaskTabSchema,
   documentTabSchema,
+  chatTabSchema,
   fileTabSchema,
   recordTabSchema,
   terminalTabSchema,
@@ -406,13 +418,22 @@ function createOwnerTabs(
   }
   const messageFilesByKey = new Map<string, readonly TabTarget[]>();
   const listeners = new Set<() => void>();
+  // New Chats closed in these Tabs, latest last: their drafts are still held.
+  let closedNew: string[] = [];
+  const newChats = (tabs: readonly OwnerTab[]) =>
+    tabs.flatMap((tab) =>
+      tab.kind === "chat" && isNewChat(tab.chatId) ? [tab.chatId] : [],
+    );
 
   function persist(next: OwnerTabsSnapshot) {
     writeMainObjectTabs(
       objectKey,
       {
-        // A Chat remembers its own panel; ticket and Plan panels follow the shared flag.
-        open: owner.kind === "chat" ? next.panelOpen : next.open.length > 0,
+        // A Chat and a board remember their own panel; ticket and Plan panels follow the shared flag.
+        open:
+          owner.kind === "chat" || owner.kind === "board"
+            ? next.panelOpen
+            : next.open.length > 0,
         active: next.active,
         tabs: next.open.map((tab) => ({
           key: tab.key,
@@ -437,6 +458,13 @@ function createOwnerTabs(
   }
 
   function publish(next: OwnerTabsSnapshot) {
+    if (owner.kind === "board") {
+      rememberClosedChats(owner.id, state.open, next.open, storage);
+    }
+    const open = newChats(next.open);
+    closedNew = [...closedNew, ...newChats(state.open)].filter(
+      (id) => !open.includes(id),
+    );
     state = next;
     persist(next);
     notify();
@@ -471,6 +499,7 @@ function createOwnerTabs(
   return {
     owner,
     snapshot: () => state,
+    closedNewChats: (): readonly string[] => closedNew,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -606,6 +635,20 @@ function createOwnerTabs(
     },
     togglePanel() {
       publish({ ...state, panelOpen: !state.panelOpen });
+    },
+    /** Puts `target` where the tab `key` is, without selecting or opening anything. */
+    replace(key: string, target: TabTarget) {
+      const next = tabKey(target);
+      if (!state.open.some((tab) => tab.key === key)) return;
+      publish({
+        ...state,
+        open: state.open.map((tab) =>
+          tab.key === key
+            ? { ...target, key: next, preview: tab.preview }
+            : tab,
+        ),
+        active: state.active === key ? next : state.active,
+      });
     },
     /**
      * Hands out the Terminal tabs saved by an earlier session, once. Whoever

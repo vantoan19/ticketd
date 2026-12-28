@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,10 +8,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QuickCaptureApp } from "./QuickCaptureApp";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
 import type {
   QuickCaptureClient,
   QuickCaptureSubmitInput,
@@ -55,6 +61,7 @@ function makeClient(
       },
     ]),
     tags: vi.fn(async () => ["bug", "ui"]),
+    noteTags: vi.fn(async () => []),
     submit: vi.fn(
       async (
         input: QuickCaptureSubmitInput,
@@ -98,10 +105,37 @@ function makeClient(
 }
 
 describe("QuickCaptureApp", () => {
+  it("offers tags under # in a note and sends the chosen one", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      noteTags: vi.fn(async () => [
+        { name: "paper", color: "teal" as const, grouped: false, used: true },
+      ]),
+    });
+    render(<QuickCaptureApp client={client} />);
+    await waitFor(() => expect(client.noteTags).toHaveBeenCalled());
+    const body = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Note",
+    });
+    await user.type(body, "Kraft #pa");
+    await screen.findByRole("option", { name: "paper" });
+    await user.keyboard("{Enter}");
+    expect(body.value).toBe("Kraft");
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    await waitFor(() =>
+      expect(client.submit).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ["paper"] }),
+      ),
+    );
+  });
+
   it("defaults Ticket Project from main window active project and hides Project in Document mode", async () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     await waitFor(() => {
       expect(
@@ -142,6 +176,9 @@ describe("QuickCaptureApp", () => {
       const client = makeClient();
       const user = userEvent.setup();
       const { container } = render(<QuickCaptureApp client={client} />);
+      await userEvent
+        .setup()
+        .click(screen.getByRole("radio", { name: "Ticket" }));
       expect(client.resize).toHaveBeenLastCalledWith(248);
 
       await user.click(
@@ -173,6 +210,9 @@ describe("QuickCaptureApp", () => {
       }),
     });
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Screenshot" })).toBeTruthy();
@@ -254,6 +294,9 @@ describe("QuickCaptureApp", () => {
       }),
     });
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     const title = screen.getByLabelText("Ticket title");
     await user.type(title, "Keep draft on error");
@@ -291,6 +334,9 @@ describe("QuickCaptureApp", () => {
       })),
     });
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
     const notes = screen.getByRole("textbox", { name: "Notes" });
     await user.type(notes, "Keep this note");
 
@@ -323,6 +369,9 @@ describe("QuickCaptureApp", () => {
       status: "cancelled",
     });
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
     const notes = screen.getByRole("textbox", { name: "Notes" });
     await user.type(notes, "Keep these notes");
     await user.click(await screen.findByRole("button", { name: "Screenshot" }));
@@ -339,6 +388,9 @@ describe("QuickCaptureApp", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
     await user.click(await screen.findByRole("button", { name: "Screenshot" }));
     const preview = await screen.findByRole("button", {
       name: "Preview screenshot-1.png",
@@ -357,11 +409,100 @@ describe("QuickCaptureApp", () => {
     const user = userEvent.setup();
     const client = makeClient();
     render(<QuickCaptureApp client={client} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("radio", { name: "Ticket" }));
 
     await user.type(screen.getByLabelText("Ticket title"), "Temporary note");
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    // Closing keeps the draft, which the window then offers to discard.
+    await user.keyboard("{Escape}");
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(
       (screen.getByLabelText("Ticket title") as HTMLInputElement).value,
     ).toBe("");
   });
+
+  it("opens on Note, where the first line becomes the title and comes back", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    render(<QuickCaptureApp client={client} />);
+    const note = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+    expect(document.activeElement).toBe(note());
+    expect(screen.queryByRole("textbox", { name: /title/ })).toBeNull();
+
+    await user.type(note(), "Ask Kozo Mill{Enter}{Enter}The 80 g sheet");
+    await user.keyboard("{Meta>}2{/Meta}");
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", { name: "Ticket title" })
+        .value,
+    ).toBe("Ask Kozo Mill");
+    await user.keyboard("{Meta>}1{/Meta}");
+    expect(note().value).toBe("Ask Kozo Mill\n\nThe 80 g sheet");
+  });
+
+  it("saves a note to Scratchpad with Cmd+Enter and leaves the notification to the desktop", async () => {
+    const user = userEvent.setup();
+    const client = makeClient();
+    render(<QuickCaptureApp client={client} />);
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save to Scratchpad",
+    });
+    expect(save.disabled).toBe(true);
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Note" }),
+      "A quieter shop page{Meta>}{Enter}{/Meta}",
+    );
+    await waitFor(() => expect(client.submit).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(client.submit).mock.calls[0]![0]).toMatchObject({
+      kind: "note",
+      title: "",
+      body: "A quieter shop page",
+      projectId: null,
+      planId: null,
+      tags: [],
+      openAfter: false,
+    });
+    expect(client.notifyCreated).not.toHaveBeenCalled();
+  });
+
+  it.each(["is closed", "is saved"])(
+    "focuses the note when reopened after a Ticket that %s",
+    async (how) => {
+      mockIPC(() => null, { shouldMockEvents: true });
+      const user = userEvent.setup();
+      const client = makeClient();
+      render(<QuickCaptureApp client={client} />);
+      await act(() => new Promise((done) => setTimeout(done, 50)));
+      await user.click(screen.getByRole("radio", { name: "Ticket" }));
+      if (how === "is saved") {
+        await user.type(
+          screen.getByRole("textbox", { name: "Ticket title" }),
+          "Print samples{Meta>}{Enter}{/Meta}",
+        );
+        await waitFor(() => expect(client.submit).toHaveBeenCalled());
+      } else await user.keyboard("{Escape}");
+
+      // The desktop's open event: the timers run before the next render, as
+      // they can in the window.
+      vi.useFakeTimers();
+      await act(async () => {
+        await emit("ticketd://quick-capture-open", {
+          seq: 1,
+          mode: null,
+          startScreenshot: false,
+          activeProjectId: null,
+        });
+        vi.runOnlyPendingTimers();
+      });
+      act(() => void vi.runOnlyPendingTimers());
+      vi.useRealTimers();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Note" }),
+      );
+    },
+  );
 });
