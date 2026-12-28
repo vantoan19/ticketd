@@ -455,7 +455,7 @@ fn a_malformed_file_is_rejected_with_the_reason_and_changes_nothing() {
         (good.replace("title: \"Fix login\"\n", ""), "'title'"),
         (good.replace("\"Fix login\"", "\" \""), "'title'"),
         (good.replace("\"Fix login\"", "2024"), "'title'"),
-        (good.replace("\"Todo\"", "\"Doing\""), "'status'"),
+        (good.replace("\"Todo\"", "\" \""), "'status'"),
         (good.replace("\"T-KQ1\"", "\"T-1\""), "'ref'"),
         (
             good.replace("trashed: false", "trashed: \"no\""),

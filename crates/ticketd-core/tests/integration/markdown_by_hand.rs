@@ -82,6 +82,13 @@ fn configure(world: &mut World) {
     agent(world, "Folio");
 }
 
+fn moved_to(status: &str) -> TicketPatch {
+    TicketPatch {
+        project_status: Some(status.into()),
+        ..Default::default()
+    }
+}
+
 fn agent(world: &mut World, name: &str) {
     world.devices.workspaces[0]
         .create_agent(AgentChanges {
@@ -169,14 +176,12 @@ impl World {
         (ticket.status, ticket.project_status.unwrap().name)
     }
 
-    /// Why the laptop could not read the ticket's file.
+    /// Why the laptop could not read the ticket's file, as last edited.
     fn reason(&self) -> String {
-        match &self.devices.workspaces[1].sync_notices().unwrap()[..] {
-            [notice] => match &notice.notice {
-                SyncNoticeKind::UnreadableFile { reason, .. } => reason.clone(),
-                other => panic!("{other:?}"),
-            },
-            notices => panic!("{notices:?}"),
+        // Each refused version of the file has its notice, the newest first.
+        match &self.devices.workspaces[1].sync_notices().unwrap()[0].notice {
+            SyncNoticeKind::UnreadableFile { reason, .. } => reason.clone(),
+            other => format!("{other:?}"),
         }
     }
 }
@@ -253,6 +258,9 @@ fn a_ticket_with_every_field_type_reads_back_as_the_same_ticket() {
 fn one_status_line_carries_the_other_and_two_that_disagree_leave_the_ticket() {
     let mut world = world();
     configure(&mut world);
+    world.devices.workspaces[0]
+        .change_ticket(&world.reference, moved_to("Drafting"))
+        .unwrap();
     world.settle();
 
     world.hand_edit(&with_line(&world.file(), "project_status", "published"));
@@ -343,6 +351,12 @@ fn a_wrong_name_or_value_leaves_the_whole_ticket_and_says_what_to_fix() {
             "Film the reel"
         );
     }
+
+    // The corrected file is taken, and the notices go.
+    world.hand_edit(&adding(&synced, "fields:\n  Budget: 7\n"));
+    world.devices.sync(1);
+    assert_eq!(world.shown(1)["fields"], json!({ "Budget": 7 }));
+    assert_eq!(world.devices.workspaces[1].sync_notices().unwrap(), []);
 }
 
 #[test]
@@ -351,13 +365,7 @@ fn a_status_whose_kind_changed_elsewhere_is_not_repaired() {
     configure(&mut world);
     world.settle();
     world.devices.workspaces[0]
-        .change_ticket(
-            &world.reference,
-            TicketPatch {
-                project_status: Some("Drafting".into()),
-                ..Default::default()
-            },
-        )
+        .change_ticket(&world.reference, moved_to("Drafting"))
         .unwrap();
     world.settle();
     // As another desktop writes it after moving Drafting to In review, before the

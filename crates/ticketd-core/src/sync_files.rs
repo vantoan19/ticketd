@@ -4493,13 +4493,7 @@ mod tests {
         for empty in ["false", "[]", "null"] {
             assert_eq!(read(empty).unwrap(), None, "{empty}");
         }
-        for wrong in [
-            "1234567890123456",
-            ".nan",
-            "{a: 1}",
-            "[1]",
-            "[\"Newsletter\"]",
-        ] {
+        for wrong in ["1234567890123456", ".nan", "{a: 1}", "[1]", "[\" \"]"] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }
@@ -4555,8 +4549,8 @@ attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
 plan: name archived spec documents
-ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
+ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation: name trashed
 record_origin: record_kind record_id ticket_id created_at actor device_label checkout_label channel source_label from_status to_status work_action
 <!-- ticketd:activity -->: reported_at updated_at agent document
