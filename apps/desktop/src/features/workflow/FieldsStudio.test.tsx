@@ -101,7 +101,10 @@ beforeEach(() => {
       };
     if (/^delete_/.test(command))
       return { id: "w", name: "Word count", tickets: 5 };
-    return fields;
+    // As the core sends it: a field without options leaves them out.
+    return fields.map(({ options, ...field }) =>
+      options.length ? { ...field, options } : field,
+    );
   };
 });
 afterEach(cleanup);

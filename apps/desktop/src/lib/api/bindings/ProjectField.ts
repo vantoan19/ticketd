@@ -21,4 +21,4 @@ kept: number,
 /**
  * A choice field's options in order.
  */
-options: Array<FieldOption>, };
+options?: Array<FieldOption>, };

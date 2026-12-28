@@ -28,9 +28,11 @@ const fieldsSchema = lazySchema(() =>
       tickets: z.number(),
       /** Those of them whose type the field is not shown on. */
       kept: z.number(),
-      options: z.array(
-        z.object({ id: z.string(), name: z.string(), color: colorSchema }),
-      ),
+      options: z
+        .array(
+          z.object({ id: z.string(), name: z.string(), color: colorSchema }),
+        )
+        .default([]),
     }),
   ),
 );

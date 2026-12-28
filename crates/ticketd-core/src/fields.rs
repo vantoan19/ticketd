@@ -233,6 +233,7 @@ pub struct ProjectField {
     #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub kept: u64,
     /// A choice field's options in order.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<FieldOption>,
 }
