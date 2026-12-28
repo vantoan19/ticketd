@@ -67,10 +67,7 @@ impl Fixture {
                 .unwrap();
         }
         // Nothing is saved until the Agent's app has opened.
-        assert_eq!(
-            self.last().unwrap().first_message,
-            FirstMessage::Unsaved
-        );
+        assert_eq!(self.last().unwrap().first_message, FirstMessage::Unsaved);
         assert!(self.workspace.chat_participant(&chat).unwrap().is_some());
         self.workspace
             .save_chat_input(Some("first"), &chat, "Work on it")
@@ -90,18 +87,23 @@ fn a_started_chat_stays_the_agents_until_it_is_in_trash() {
     let mut f = fixture();
     let chat = f.started();
 
-    let later = f
-        .workspace
-        .save_chat_input(None, &chat, "Shorter")
-        .unwrap();
+    let later = f.workspace.save_chat_input(None, &chat, "Shorter").unwrap();
     let Addressing::Addressed(input) = f.workspace.address_chat_input(&chat, &later.id).unwrap()
     else {
         panic!("a later message goes to the Agent")
     };
-    assert!(input.sections.iter().any(|s| s.body.contains("Write plainly.")));
+    assert!(
+        input
+            .sections
+            .iter()
+            .any(|s| s.body.contains("Write plainly."))
+    );
     let answering = f.workspace.chat_agents(&chat).unwrap().answering.unwrap();
     assert_eq!(answering.name, "Folio");
-    assert_eq!(f.workspace.agent_chats().unwrap()[0].chat_ids, [chat.clone()]);
+    assert_eq!(
+        f.workspace.agent_chats().unwrap()[0].chat_ids,
+        [chat.clone()]
+    );
     assert_eq!(
         f.workspace.ticket_start_agent(&chat, &f.ticket).unwrap(),
         Some(f.folio.clone())

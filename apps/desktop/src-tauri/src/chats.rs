@@ -1677,7 +1677,11 @@ impl Chats {
     /// Refuses an Agent whose app can't run here, in the words the app's status says.
     /// It reads what an earlier check found, so a start waits for no probe.
     fn check_agent_app(&self, harness: &str) -> Outcome<()> {
-        if !self.adapters.iter().any(|a| a.harness().key.as_str() == harness) {
+        if !self
+            .adapters
+            .iter()
+            .any(|a| a.harness().key.as_str() == harness)
+        {
             return Err(failed(self.unavailable(harness)));
         }
         let (descriptor, host, target) =
@@ -2951,16 +2955,15 @@ impl Chats {
                 chat_id,
                 agent_id,
                 excluded,
-            }) => self.workspace()?.begin_chat_follow_up(
-                &first, &chat.id, &chat_id, &agent_id, &excluded,
-            )?,
+            }) => self
+                .workspace()?
+                .begin_chat_follow_up(&first, &chat.id, &chat_id, &agent_id, &excluded)?,
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
-            }) => {
-                self.workspace()?
-                    .begin_ticket_start(&first, &chat.id, &ticket_id, &agent_id)?
-            }
+            }) => self
+                .workspace()?
+                .begin_ticket_start(&first, &chat.id, &ticket_id, &agent_id)?,
             None => {}
         }
         let created = |send_error| Created {

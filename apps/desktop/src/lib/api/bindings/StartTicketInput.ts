@@ -3,5 +3,4 @@
 /**
  * Starts the Agent assigned to a ticket.
  */
-export type StartTicketInput = { 
-reference: string, agent_id: string, };
+export type StartTicketInput = { reference: string, agent_id: string, };

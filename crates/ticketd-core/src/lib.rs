@@ -114,8 +114,8 @@ pub use discussions::{
 };
 pub use participation::{
     AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
-    ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, MessageReference,
-    MessageReferences, NewAgentRequest, FirstMessage, TicketStart,
+    ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
+    MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
 mod documents;
 pub use documents::{

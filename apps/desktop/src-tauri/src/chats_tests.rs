@@ -11367,7 +11367,10 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(f.fake.opens().len(), 1, "the first session is the Agent's");
     assert!(
-        sent[0].contains(&format!("Work on {}: Interview the artist", ticket.reference)),
+        sent[0].contains(&format!(
+            "Work on {}: Interview the artist",
+            ticket.reference
+        )),
         "{sent:?}"
     );
     let working = f.chats.ticket_agents(&ticket.id).unwrap();
