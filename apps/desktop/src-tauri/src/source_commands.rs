@@ -279,8 +279,9 @@ fn source_extension_prepare(
     sources: tauri::State<'_, SourceRegistry>,
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::PendingConsent, SourceFailure> {
+    let saved = open_workspace()?.saved_sources_with_revisions()?;
     pending
-        .prepare(&sources, std::path::Path::new(&path))
+        .prepare(&sources, std::path::Path::new(&path), &saved)
         .map_err(SourceFailure::from)
 }
 
@@ -298,7 +299,7 @@ fn source_extension_add(
     sources: tauri::State<'_, SourceRegistry>,
     pending: tauri::State<'_, std::sync::Arc<ticketd_core::source::PendingExtensions>>,
 ) -> Result<ticketd_core::source::RegisteredExtension, SourceFailure> {
-    let saved = open_workspace()?.saved_sources()?;
+    let saved = open_workspace()?.saved_sources_with_revisions()?;
     pending
         .approve(&sources, &token, &saved)
         .map_err(SourceFailure::from)

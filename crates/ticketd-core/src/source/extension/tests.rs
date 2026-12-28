@@ -2299,7 +2299,7 @@ fn adding_from_the_app_registers_what_adding_from_the_cli_does() {
 
     let app = ExtensionRegistry::new(scratch.path().join("app"));
     let pending = PendingExtensions::default();
-    let shown = pending.prepare(&app, &fixture).unwrap();
+    let shown = pending.prepare(&app, &fixture, &[]).unwrap();
     let app_consent = serde_json::to_value(&shown.consent).unwrap();
     let app_added = pending.approve(&app, &shown.token, &[]).unwrap();
 
@@ -2338,7 +2338,7 @@ fn a_changed_source_stays_stopped_until_it_is_added_again_in_the_app_or_the_cli(
     let pending = PendingExtensions::default();
     let add = |name: &str, registry: &ExtensionRegistry| {
         if name == "app" {
-            let shown = pending.prepare(registry, &fixture).unwrap();
+            let shown = pending.prepare(registry, &fixture, &[]).unwrap();
             pending.approve(registry, &shown.token, &[]).unwrap()
         } else {
             registry
@@ -2386,16 +2386,16 @@ fn another_request_cannot_replace_the_extension_under_review() {
     let scratch = tempfile::tempdir().unwrap();
     let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
     let pending = PendingExtensions::default();
-    let first = pending.prepare(&registry, &fixture_folder()).unwrap();
+    let first = pending.prepare(&registry, &fixture_folder(), &[]).unwrap();
     let second = scratch.path().join("second");
     package_for(&second, "other");
-    assert!(pending.prepare(&registry, &second).is_err());
+    assert!(pending.prepare(&registry, &second, &[]).is_err());
     pending.cancel("stale");
     assert_eq!(
         pending.approve(&registry, &first.token, &[]).unwrap().id,
         "scripted"
     );
-    let next = pending.prepare(&registry, &second).unwrap();
+    let next = pending.prepare(&registry, &second, &[]).unwrap();
     pending.cancel(&next.token);
     assert!(matches!(
         pending.approve(&registry, &next.token, &[]),
@@ -2414,7 +2414,7 @@ fn a_folder_that_cannot_be_added_says_why_before_anything_is_shown() {
         std::fs::write(folder.join("ticketd-source.json"), text).unwrap();
         folder
     };
-    let refusal = |path: &Path| match pending.prepare(&registry, path) {
+    let refusal = |path: &Path| match pending.prepare(&registry, path, &[]) {
         Err(AddError::Refused(refusal)) => refusal,
         other => panic!("expected a refusal, got {:?}", other.err()),
     };
@@ -2525,7 +2525,7 @@ fn command_link_waits_for_this_dialog_and_refuses_a_changed_manifest() {
         .request(&registry, &package, ExtensionAction::Link, &[])
         .unwrap();
     assert!(registry.list().unwrap().is_empty());
-    assert!(pending.prepare(&registry, &package).is_err());
+    assert!(pending.prepare(&registry, &package, &[]).is_err());
     let shown = pending.command().unwrap();
     assert_eq!(shown.token, first);
     assert!(shown.consent.extension.development);
@@ -2543,6 +2543,64 @@ fn command_link_waits_for_this_dialog_and_refuses_a_changed_manifest() {
     pending.approve(&registry, &second, &[]).unwrap();
     assert!(reply.blocking_recv().unwrap().unwrap().development);
     assert_eq!(registry.list().unwrap()[0].id, "paper-trail");
+}
+
+#[test]
+fn replacing_only_a_saved_key_retires_an_open_approval() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &fixture_folder());
+    let engine = registry.engine().unwrap();
+    let mut workspace = crate::Workspace::open(scratch.path().join("workspace.sqlite3")).unwrap();
+    let mut config = configuration("valid");
+    config.insert("fixture_key".into(), "private-first".into());
+    let saved = workspace
+        .add_source_connection(&engine, "scripted", None, Some("Team"), &config)
+        .unwrap()
+        .source;
+    let pending = PendingExtensions::default();
+    let settings = PendingExtensions::default();
+    let shown = settings
+        .prepare(
+            &registry,
+            &fixture_folder(),
+            &workspace.saved_sources_with_revisions().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(shown.saved_keys, ["Team"]);
+    let (token, reply) = pending
+        .request(
+            &registry,
+            &fixture_folder(),
+            ExtensionAction::Add,
+            &workspace.saved_sources_with_revisions().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(pending.command().unwrap().saved_keys, ["Team"]);
+    let mut secrets = crate::source::ConfigValues::new();
+    secrets.insert("fixture_key".into(), "private-second".into());
+    let replaced = workspace
+        .update_source_credentials(&engine, &saved.id, &secrets)
+        .unwrap();
+    assert_eq!(replaced.saved_at, saved.saved_at);
+    assert!(matches!(
+        pending.approve(
+            &registry,
+            &token,
+            &workspace.saved_sources_with_revisions().unwrap()
+        ),
+        Err(AddError::Expired)
+    ));
+    assert!(reply.blocking_recv().unwrap().is_err());
+    assert!(matches!(
+        settings.approve(
+            &registry,
+            &shown.token,
+            &workspace.saved_sources_with_revisions().unwrap()
+        ),
+        Err(AddError::Expired)
+    ));
+    workspace.remove_source_connection(&saved.id).unwrap();
 }
 
 #[test]
@@ -2565,12 +2623,16 @@ fn command_add_discloses_saved_keys_and_never_accepts_a_different_connection() {
             &registry,
             &fixture_folder(),
             ExtensionAction::Add,
-            std::slice::from_ref(&saved),
+            &[(saved.clone(), "first".into())],
         )
         .unwrap();
     assert_eq!(pending.command().unwrap().saved_keys, ["Team"]);
     saved.id = "replacement".into();
-    assert!(pending.approve(&registry, &token, &[saved]).is_err());
+    assert!(
+        pending
+            .approve(&registry, &token, &[(saved, "first".into())])
+            .is_err()
+    );
     assert!(reply.blocking_recv().unwrap().is_err());
     assert!(registry.list().unwrap().is_empty());
     let (token, reply) = pending

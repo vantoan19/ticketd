@@ -46,7 +46,7 @@ impl ExtensionDialogs {
         let pending = self.pending.clone();
         let (token, result) = tokio::task::spawn_blocking(move || {
             let saved = open()
-                .and_then(|workspace| workspace.saved_sources())
+                .and_then(|workspace| workspace.saved_sources_with_revisions())
                 .map_err(|_| "Could not check the saved connections.".to_owned())?;
             pending
                 .request(&sources, &request.folder, request.action, &saved)

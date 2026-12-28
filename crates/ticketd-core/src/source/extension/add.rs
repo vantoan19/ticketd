@@ -127,18 +127,18 @@ struct Review {
 struct SavedKey {
     id: String,
     name: String,
-    saved_at: String,
+    revision: String,
     fields: Vec<String>,
 }
 
-fn keys_for(provider: &str, saved: &[SavedSource]) -> Vec<SavedKey> {
+fn keys_for(provider: &str, saved: &[(SavedSource, String)]) -> Vec<SavedKey> {
     saved
         .iter()
-        .filter(|source| source.provider == provider && !source.secret_fields.is_empty())
-        .map(|source| SavedKey {
+        .filter(|(source, _)| source.provider == provider && !source.secret_fields.is_empty())
+        .map(|(source, revision)| SavedKey {
             id: source.id.clone(),
             name: source.name.clone(),
-            saved_at: source.saved_at.clone(),
+            revision: revision.clone(),
             fields: source.secret_fields.clone(),
         })
         .collect()
@@ -155,8 +155,9 @@ impl PendingExtensions {
         &self,
         registry: &ExtensionRegistry,
         path: &Path,
+        saved: &[(SavedSource, String)],
     ) -> Result<PendingConsent, AddError> {
-        self.hold(registry, path, ExtensionAction::Add, &[], None)
+        self.hold(registry, path, ExtensionAction::Add, saved, None)
     }
 
     pub fn request(
@@ -164,7 +165,7 @@ impl PendingExtensions {
         registry: &ExtensionRegistry,
         path: &Path,
         action: ExtensionAction,
-        saved: &[SavedSource],
+        saved: &[(SavedSource, String)],
     ) -> Result<(String, tokio::sync::oneshot::Receiver<Outcome>), AddError> {
         let (reply, outcome) = tokio::sync::oneshot::channel();
         let shown = self.hold(registry, path, action, saved, Some(reply))?;
@@ -183,7 +184,7 @@ impl PendingExtensions {
         registry: &ExtensionRegistry,
         path: &Path,
         action: ExtensionAction,
-        saved: &[SavedSource],
+        saved: &[(SavedSource, String)],
         reply: Option<tokio::sync::oneshot::Sender<Outcome>>,
     ) -> Result<PendingConsent, AddError> {
         let busy = || {
@@ -227,16 +228,14 @@ impl PendingExtensions {
         &self,
         registry: &ExtensionRegistry,
         token: &str,
-        saved: &[SavedSource],
+        saved: &[(SavedSource, String)],
     ) -> Result<RegisteredExtension, AddError> {
         // Keep rejecting competing requests until this handshake is complete.
         let mut slot = self.slot();
         let review = slot
             .take_if(|review| review.shown.token == token)
             .ok_or(AddError::Expired)?;
-        let result = if review.reply.is_some()
-            && review.keys != keys_for(&review.shown.consent.extension.id, saved)
-        {
+        let result = if review.keys != keys_for(&review.shown.consent.extension.id, saved) {
             Err(AddError::Expired)
         } else {
             match review.prepared {

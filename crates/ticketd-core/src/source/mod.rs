@@ -744,6 +744,15 @@ impl Workspace {
             .collect())
     }
 
+    /// The connection revision changes even when only a credential is replaced.
+    /// Approval must describe the same keys when it is confirmed.
+    pub fn saved_sources_with_revisions(&self) -> Result<Vec<(SavedSource, String)>, Error> {
+        Ok(configured_sources(&self.connection)?
+            .into_iter()
+            .map(|source| (source.saved, source.revision))
+            .collect())
+    }
+
     /// Uses the saved check result to label discovery targets without contacting the tracker.
     pub fn source_connections_with_presentation(
         &self,
