@@ -110,6 +110,7 @@ const meta = {
       description: {
         component: [
           "Use a PageHeader and a single Card for a bounded task. Put the count in SectionHeader, instructions in CardBody and a quiet summary in CardFooter. Avoid framing every step separately.",
+          "Use the tray-sized CardFooter below an inset sheet when its edge already divides the report from the actions. Keep leading utilities and trailing decisions in their slots so both groups wrap naturally.",
           "Use Steps for ordered work. Label the current step in words. Keep prerequisites behind one Disclosure, with Clamp for text that wraps beyond the chosen lines. Enter or Space opens it. Escape returns focus to the trigger.",
           "[Page header](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/page-header.tsx) · [Card](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/card.tsx) · [Steps](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/steps.tsx) · [Disclosure](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/disclosure.tsx)",
         ].join("\n\n"),

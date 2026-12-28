@@ -1,4 +1,3 @@
-import { instructionModeCopy } from "@/features/instructions/mode-copy";
 import { emptyCopy } from "@/lib/empty-copy";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { Count } from "@/components/ui/count";
@@ -7,10 +6,9 @@ import { GroupHeader, PagedGroupBody } from "@/components/ui/grouped-list";
 import {
   useGroupFolds,
   useGroupedListFocus,
-  usePagedGroup,
 } from "@/components/ui/use-grouped-list";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { DocumentRowMenu } from "./DocumentRowMenu";
+import { DocumentRow } from "./DocumentRow";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -27,11 +25,9 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { Pager } from "@/components/ui/pager";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { StatusDot } from "@/components/ui/status-dot";
-import { documentRowContext, groupRowContext } from "./row-context";
-import { highlight, matchesTitle } from "./search-match";
-import { Item } from "@/components/ui/item";
-import { formatDateTime, listTime } from "@/lib/format";
+import { matchesTitle } from "./search-match";
+import { formatCount, startOfLocalDay } from "@/lib/format";
+import { useSteady } from "@/lib/steady";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -48,11 +44,9 @@ import {
 } from "@/features/tags/library-tag-sections";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import {
-  handleLibraryRowTagNavigation,
   isLibraryRowTagEscape,
   useLibraryTagDisplay,
 } from "@/features/tags/library-tags";
-import { LibraryRowTags } from "@/features/tags/LibraryRowTags";
 import { ContextGraphNavigation } from "./navigation";
 import {
   useCallback,
@@ -63,62 +57,46 @@ import {
   useRef,
   useState,
 } from "react";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
-import {
-  ArrowDownAZ,
-  ArrowLeft,
-  Clock,
-  FileText,
-  History,
-  MoreHorizontal,
-  Pin,
-  Plus,
-  Search,
-  SearchX,
-  Trash2,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { WaitingGate } from "@/components/ui/waiting";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import {
-  documents,
-  type CurrentWork,
-  type Document,
-  type DocumentSummary,
-  type DocumentSearchResult,
-} from "./api";
+import { documents, type Document, type DocumentSummary } from "./api";
 import { DocumentEditor, type DocumentReading } from "./DocumentEditor";
-import { useWorkspaceChange } from "@/lib/workspace-change";
 import { skip, updateRead, useRead, useWrote } from "@/lib/workspace-reads";
+import { useWaiting, useWaitingDelay } from "@/lib/waiting";
+import {
+  useDocumentAll,
+  useDocumentPins,
+  useDocumentRecent,
+  useDocumentSearch,
+  useDocumentSearchHidden,
+  useDocumentTrash,
+  useDocumentWork,
+  useDocumentWorkGroup,
+} from "./document-reads";
 import { documentRowRead } from "./document-row-read";
 import { toFailure } from "@/lib/api/bridge-failure";
 import type { PlaceStore } from "@/app/navigation";
 import { DOCUMENTS_PLACE_KEY } from "./documents-place";
 import { WorkflowGuideReader } from "@/features/instructions/WorkflowGuideDocument";
 
-/**
- * Every page from the first up to `offset`, in order: "Show 50 more" appends
- * a page instead of replacing the list (P17).
- */
-async function upTo<T>(offset: number, page: (at: number) => Promise<T[]>) {
-  const offsets = Array.from({ length: offset / 50 + 1 }, (_, i) => i * 50);
-  return (await Promise.all(offsets.map(page))).flat();
-}
-/** A one-line thought is its own heading and snippet; show it once. */
-function sameText(a: string, b: string) {
-  const norm = (text: string) =>
-    text.replace(/\s+/g, " ").replace(/…$/, "").trim().toLowerCase();
-  return norm(a) === norm(b);
-}
 export type DocumentCommands = {
   search: () => void;
   pin: (() => void) | null;
   pinned: boolean;
 };
+
+const EMPTY_DOCUMENTS: DocumentSummary[] = [];
+/** How many rows of a group or a result part are drawn before "Show N more". */
+const FIRST_ROWS = 8;
 
 export function Documents({
   capture,
@@ -176,35 +154,9 @@ export function Documents({
       searchTrigger.current?.focus();
     }
   }, [searchOpen]);
-  const [groupPins, setGroupPins] = useState<DocumentSummary[]>([]);
-  const engaged = useRef(false);
-  const pendingBrowse = useRef<{
-    recent: DocumentSummary[];
-    pins: DocumentSummary[];
-    /** Absent when Current work could not be read: the last one stays. */
-    work: CurrentWork | null;
-  } | null>(null);
-  const releaseBrowse = (
-    nextFocus: EventTarget | null = document.activeElement,
-  ) => {
-    if (
-      engaged.current ||
-      (nextFocus instanceof Node && navigator.current?.contains(nextFocus))
-    )
-      return;
-    const pending = pendingBrowse.current;
-    if (pending) {
-      setRecent(pending.recent);
-      setGroupPins(pending.pins);
-      if (pending.work) setWork(pending.work);
-      pendingBrowse.current = null;
-    }
-  };
+  const [hovered, setHovered] = useState(false);
+  const [listFocused, setListFocused] = useState(false);
   const tagDisplay = useLibraryTagDisplay("documents", active);
-  const [recent, setRecent] = useState<DocumentSummary[]>([]);
-  const [pins, setPins] = useState<DocumentSummary[]>([]);
-  const [trash, setTrash] = useState<DocumentSummary[]>([]);
-  const [trashOffset, setTrashOffset] = useState(0);
   // What Documents opens on, and the order of Recent, are kept on this computer.
   const {
     documentsView: view,
@@ -214,40 +166,39 @@ export function Documents({
   const expanded = openDocuments === "expanded";
   const [showTrash, setShowTrash] = useState(false);
   const sorted = view === "recent" && sort !== "opened";
-  const [work, setWork] = useState<CurrentWork | null>(null);
-  // The badge can move while the navigator holds the existing row order.
-  const [currentGuideId, setCurrentGuideId] = useState<string | null>();
   // Plan groups, Open tickets and Instructions start open. The two folds of old work start closed.
   const { isOpen: groupOpen, setOpen: setGroupOpen } =
     useGroupFolds("documentGroups");
   const finishedOpen = groupOpen("finished", false);
   const unlinkedOpen = groupOpen("unlinked", false);
-  const [all, setAll] = useState<DocumentSummary[]>([]);
-  const [allOffset, setAllOffset] = useState(0);
-  const [allLoaded, setAllLoaded] = useState(false);
   const [selected, setSelected] = useState<Document | null>(null);
   // Documents stays mounted while hidden, but a hidden reader loses its scroll.
   // The place says which Document is open and how far it is scrolled.
   const openNow = useRef(selected);
+  const followedLink = useRef<HTMLElement | null>(null);
   openNow.current = selected;
   useLayoutEffect(() => {
     if (!active) return;
+    const link = followedLink.current;
+    followedLink.current = null;
     const open = openNow.current;
     const place = places?.recall("documents", DOCUMENTS_PLACE_KEY);
     if (!open) {
       if (place?.open) places?.forget("documents", DOCUMENTS_PLACE_KEY);
       return;
     }
-    if (place?.open !== open.id) {
+    if (place?.open === open.id) {
+      const reader = page.current?.querySelector(".document-main");
+      if (reader) reader.scrollTop = place.scroll;
+    } else {
       places?.remember("documents", DOCUMENTS_PLACE_KEY, {
         open: open.id,
         title: open.title,
         scroll: 0,
       });
-      return;
     }
-    const reader = page.current?.querySelector(".document-main");
-    if (reader) reader.scrollTop = place.scroll;
+    if (link && page.current?.contains(link))
+      link.focus({ preventScroll: true });
   }, [active, selected?.id, places]);
   // A Document that no longer exists when Documents is shown again closes
   // without a word.
@@ -290,6 +241,10 @@ export function Documents({
     id: string;
     failure: FailureDescription | null;
   } | null>(null);
+  const slowOpening = useWaitingDelay(
+    opening !== null && !opening.failure,
+    opening?.id ?? null,
+  );
   const openGeneration = useRef(0);
   const onOpenedNow = useRef(onOpened);
   useEffect(() => {
@@ -358,29 +313,14 @@ export function Documents({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [active, selected, opening, onDocumentClose]);
-  const [browseLoaded, setBrowseLoaded] = useState(false);
-  const [searchKey, setSearchKey] = useState("");
-  const [trashLoaded, setTrashLoaded] = useState(false);
   const [includeSupport, setIncludeSupport] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<LibraryTagFilter>();
   const [groupedByTag, setGroupedByTag] = useState(false);
   const searching = query.trim() !== "";
-  const [results, setResults] = useState<DocumentSearchResult[]>([]);
-  const changeVersion = useWorkspaceChange();
-  const [offset, setOffset] = useState(0);
-  const desiredSearchKey = JSON.stringify([
-    query,
-    filter,
-    offset,
-    includeSupport,
-  ]);
-  const [recentOffset, setRecentOffset] = useState(0);
-  const [pinOffset, setPinOffset] = useState(0);
-  // The list's failure: a load replaces the list, an action shows beside it.
-  const [listError, setListError] = useState<{
+  // Action failures (restore, pin, menu mutations) stay independent of each list's read failure.
+  const [actionError, setActionError] = useState<{
     failure: FailureDescription;
-    kind: "load" | "action";
     retry: () => void;
   } | null>(null);
   // The reader's failure (pin, keep, tags), shown in the reader only.
@@ -388,17 +328,6 @@ export function Documents({
     failure: FailureDescription;
     retry: () => void;
   } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const retryLoad = useCallback(() => setAttempt((value) => value + 1), []);
-  const failLoad = useCallback(
-    (reason: unknown, things: string) =>
-      setListError({
-        failure: describeFailure(reason, `load ${things}`),
-        kind: "load",
-        retry: retryLoad,
-      }),
-    [retryLoad],
-  );
   const [keptId, setKeptId] = useState<string | null>(null);
   // The Document last restored from Trash, said where the Include toggle sits
   // outside Trash, so nothing moves.
@@ -406,132 +335,172 @@ export function Documents({
   // The Trash row whose Restore takes focus once the list reloads.
   const focusAfterRestore = useRef<{
     index: number;
-    request: number;
+    before: DocumentSummary[] | undefined;
     origin: Element | null;
   } | null>(null);
-  const trashGeneration = useRef(0);
-  const appliedTrashGeneration = useRef(0);
+  const focusAfterClose = useRef<string | null>(null);
   const trashList = useRef<HTMLElement>(null);
   const restoredOpen = useRef<HTMLButtonElement>(null);
-  // Only mention hidden Activity details when including them would actually find something.
-  const [hiddenProbe, setHiddenProbe] = useState({ key: "", found: false });
-  const refreshRequest = useRef(0);
-  const browseInputs = useMemo(
-    () => ({ active, recentOffset, pinOffset, includeSupport, filter }),
-    [active, recentOffset, pinOffset, includeSupport, filter],
+
+  const holdLiveChanges = active && (hovered || listFocused);
+  const browsing = active && !showTrash && !searching;
+  const workRead = useDocumentWork(
+    includeSupport,
+    filter,
+    browsing,
+    holdLiveChanges,
   );
-  const trashInputs = useMemo(
-    () => ({ active: active && showTrash, trashOffset, filter }),
-    [active, showTrash, trashOffset, filter],
+  const pinsRead = useDocumentPins(filter, browsing, holdLiveChanges);
+  const recentRead = useDocumentRecent(
+    includeSupport,
+    filter,
+    browsing && view === "recent" && !sorted,
+    holdLiveChanges,
   );
-  const currentBrowse = useRef(browseInputs);
-  const currentTrash = useRef(trashInputs);
-  // An open or write may finish after the navigator's inputs have changed.
-  useLayoutEffect(() => {
-    currentBrowse.current = browseInputs;
-    currentTrash.current = trashInputs;
-  }, [browseInputs, trashInputs]);
-  const shownBrowse = useRef<typeof browseInputs | null>(null);
-  const refresh = useCallback(() => {
-    const inputs = currentBrowse.current;
-    const { active, recentOffset, pinOffset, includeSupport, filter } = inputs;
-    if (!active) return Promise.resolve();
-    const request = ++refreshRequest.current;
-    const isCurrent = () =>
-      request === refreshRequest.current && inputs === currentBrowse.current;
-    // Current work is read on its own: its failure must not hide Recent and Pinned.
-    const workRead = documents.currentWork(includeSupport, filter).then(
-      (value) => ({ value }),
-      (reason: unknown) => ({ reason }),
-    );
-    return Promise.all([
-      upTo(recentOffset, (at) => documents.recent(at, includeSupport, filter)),
-      upTo(pinOffset, (at) => documents.pins(at, filter)),
-      workRead,
-    ])
-      .then(([r, p, read]) => {
-        // A newer refresh owns the answer, whether this one succeeded or failed.
-        if (!isCurrent()) return;
-        const w = "value" in read ? read.value : null;
-        if (w)
-          setCurrentGuideId(
-            w.instructions?.find((doc) => doc.active_workflow_guide)?.id ??
-              null,
-          );
-        setPins(p);
-        // Rows hold still while the person is on the list, but only for a background
-        // refresh. Filters, Show update details and Show more apply at once.
-        const shown = shownBrowse.current;
-        const background =
-          shown?.includeSupport === includeSupport &&
-          shown.filter === filter &&
-          shown.recentOffset === recentOffset &&
-          shown.pinOffset === pinOffset;
-        if (
-          background &&
-          navigator.current?.querySelector("[data-document-row]") &&
-          (engaged.current ||
-            navigator.current?.contains(document.activeElement))
-        ) {
-          pendingBrowse.current = { recent: r, pins: p, work: w };
-        } else {
-          shownBrowse.current = inputs;
-          pendingBrowse.current = null;
-          setRecent(r);
-          setGroupPins(p);
-          if (w) setWork(w);
-        }
-        setBrowseLoaded(true);
-        if ("reason" in read) failLoad(read.reason, "Documents");
-        else setListError(null);
-      })
-      .catch((reason: unknown) => {
-        if (isCurrent()) failLoad(reason, "Documents");
+  const allRead = useDocumentAll(
+    sort === "title" ? "title" : "updated",
+    includeSupport,
+    filter,
+    browsing && sorted,
+    holdLiveChanges,
+  );
+  const trashRead = useDocumentTrash(
+    filter,
+    active && showTrash,
+    holdLiveChanges,
+  );
+  const searchRead = useDocumentSearch(
+    searching ? { query, includeSupport, tagFilter: filter } : skip,
+    active && searching,
+    holdLiveChanges,
+  );
+
+  const workWait = useWaiting(workRead, {
+    isEmpty: (w) =>
+      w.groups.length === 0 &&
+      (w.instructions?.length ?? 0) === 0 &&
+      w.finished === 0 &&
+      w.unlinked === 0,
+    resetKey: filter,
+  });
+  const pinsWait = useWaiting(pinsRead, { resetKey: filter });
+  const recentWait = useWaiting(recentRead, { resetKey: filter });
+  const allWait = useWaiting(allRead, {
+    resetKey: `${sort}:${JSON.stringify(filter)}`,
+  });
+  const trashWait = useWaiting(trashRead, { resetKey: filter });
+  const hasKeptSearchResults = (searchRead.value?.length ?? 0) > 0;
+  const searchWait = useWaiting(searchRead, {
+    isEmpty: (rows) => rows.length === 0,
+    keepPreviousPastDelay: hasKeptSearchResults,
+    resetKey: JSON.stringify([query, filter, includeSupport]),
+  });
+
+  const [answeredQuery, setAnsweredQuery] = useState("");
+  if (searching && searchRead.current && answeredQuery !== query) {
+    setAnsweredQuery(query);
+  } else if (!searching && answeredQuery !== "") {
+    setAnsweredQuery("");
+  }
+  const markQuery = searching
+    ? searchRead.current
+      ? query
+      : answeredQuery
+    : query;
+
+  const work = workRead.value ?? null;
+  const pins = pinsRead.value ?? EMPTY_DOCUMENTS;
+  const pinsLoaded = pinsRead.value !== undefined;
+  // Own pin toggles rewrite `pinsRead` immediately so the row's Pin button
+  // reflects its new state right away, while Pinned/Recent section grouping
+  // stays put until focus and pointer leave the list body.
+  const [pinGroupState, setPinGroupState] = useState<{
+    filter: LibraryTagFilter | undefined;
+    browsing: boolean;
+    loaded: boolean;
+    pins: DocumentSummary[];
+    syncNow: boolean;
+  }>({
+    filter,
+    browsing,
+    loaded: pinsLoaded,
+    pins,
+    syncNow: false,
+  });
+  if (
+    pinGroupState.filter !== filter ||
+    pinGroupState.browsing !== browsing ||
+    (!pinGroupState.loaded && pinsLoaded) ||
+    !holdLiveChanges
+  ) {
+    if (
+      pinGroupState.filter !== filter ||
+      pinGroupState.browsing !== browsing ||
+      pinGroupState.loaded !== pinsLoaded ||
+      pinGroupState.pins !== pins ||
+      pinGroupState.syncNow
+    ) {
+      setPinGroupState({
+        filter,
+        browsing,
+        loaded: pinsLoaded,
+        pins,
+        syncNow: false,
       });
-  }, [failLoad]);
-  const loadTrash = useCallback(
-    (focus?: { index: number; origin: Element | null }) => {
-      const inputs = currentTrash.current;
-      const { active, trashOffset, filter } = inputs;
-      if (!active) return;
-      const request = ++trashGeneration.current;
-      const isCurrent = () =>
-        request === trashGeneration.current && inputs === currentTrash.current;
-      // A newer post-Restore read may supersede this one; only the latest read
-      // can apply the list and complete that action's pending focus.
-      if (focus) focusAfterRestore.current = { ...focus, request };
-      else if (focusAfterRestore.current)
-        focusAfterRestore.current.request = request;
-      void upTo(trashOffset, (at) => documents.trash(at, filter))
-        .then((items) => {
-          if (!isCurrent()) return;
-          appliedTrashGeneration.current = request;
-          setTrash(items);
-          setTrashLoaded(true);
-          setListError(null);
-        })
-        .catch((reason: unknown) => {
-          if (isCurrent()) failLoad(reason, "Trash");
-        });
-    },
-    [failLoad],
-  );
-  useEffect(() => {
-    if (!active || !showTrash) return;
-    const readGeneration = trashGeneration;
-    loadTrash();
-    return () => {
-      readGeneration.current++;
-    };
-    // `attempt` reloads after Retry.
-  }, [active, showTrash, loadTrash, trashInputs, changeVersion, attempt]);
+    }
+  } else if (pinGroupState.syncNow && pinGroupState.pins !== pins) {
+    setPinGroupState({
+      filter,
+      browsing,
+      loaded: pinsLoaded,
+      pins,
+      syncNow: false,
+    });
+  } else if (
+    pinGroupState.syncNow &&
+    !pinsRead.loadingMore &&
+    pinsRead.failedMore
+  ) {
+    setPinGroupState({ ...pinGroupState, syncNow: false });
+  }
+  const groupPins = pinGroupState.pins;
+  const showMorePins = () => {
+    setPinGroupState((prev) => ({ ...prev, syncNow: true }));
+    void pinsRead.showMore();
+  };
+  const retryPins = () => {
+    setPinGroupState((prev) => ({ ...prev, syncNow: true }));
+    void pinsWait.retry().finally(() => {
+      setPinGroupState((prev) =>
+        prev.syncNow ? { ...prev, syncNow: false } : prev,
+      );
+    });
+  };
+  const recent = recentRead.value ?? [];
+  const all = allRead.value ?? [];
+  const trash = trashRead.value ?? [];
+  const results = searchRead.value ?? [];
+  const currentGuideId = work
+    ? (work.instructions?.find((doc) => doc.active_workflow_guide)?.id ?? null)
+    : undefined;
+
+  const trashSnapshotRef = useRef({
+    filter,
+    value: trashRead.value,
+  });
+  useLayoutEffect(() => {
+    trashSnapshotRef.current = { filter, value: trashRead.value };
+  }, [filter, trashRead.value]);
+
+  const trashCurrent = trashRead.current;
+  const trashValue = trashRead.value;
   useEffect(() => {
     const focus = focusAfterRestore.current;
     if (!active || !showTrash) {
       focusAfterRestore.current = null;
       return;
     }
-    if (!focus || focus.request !== appliedTrashGeneration.current) return;
+    if (!focus || !trashCurrent || trashValue === focus.before) return;
     focusAfterRestore.current = null;
     // A deliberate focus move while the read was pending wins. Removing the
     // original row naturally sends focus to body and still needs recovery.
@@ -548,83 +517,30 @@ export function Documents({
     (
       buttons[Math.min(focus.index, buttons.length - 1)] ?? restoredOpen.current
     )?.focus();
-  }, [trash, active, showTrash]);
-  useEffect(() => {
-    if (!active || !sorted) return;
-    let current = true;
-    const read = sort === "title" ? documents.byTitle : documents.all;
-    void upTo(allOffset, (at) => read(at, includeSupport, filter))
-      .then((items) => {
-        if (!current) return;
-        setAll(items);
-        setAllLoaded(true);
-        setListError(null);
-      })
-      .catch((reason: unknown) => {
-        if (current) failLoad(reason, "Documents");
-      });
-    return () => {
-      current = false;
-    };
-  }, [
-    active,
-    sorted,
-    sort,
-    allOffset,
-    includeSupport,
-    filter,
-    changeVersion,
-    attempt,
-    failLoad,
-  ]);
-  const foldOpen = active && view === "current" && !showTrash;
-  const readFinished = useCallback(
-    (offset: number) => documents.finished(offset, includeSupport, filter),
-    [includeSupport, filter],
+  }, [trashCurrent, trashValue, active, showTrash]);
+
+  const foldOpen = active && view === "current" && !showTrash && !searching;
+  const finished = useDocumentWorkGroup(
+    { group: "finished", includeSupport, tagFilter: filter },
+    foldOpen && (groupedByTag ? Boolean(work?.finished) : finishedOpen),
+    holdLiveChanges,
+    workRead.current && work ? work.finished : undefined,
   );
-  const readUnlinked = useCallback(
-    (offset: number) => documents.unlinked(offset, includeSupport, filter),
-    [includeSupport, filter],
+  const unlinked = useDocumentWorkGroup(
+    { group: "unlinked", includeSupport, tagFilter: filter },
+    foldOpen && (groupedByTag ? Boolean(work?.unlinked) : unlinkedOpen),
+    holdLiveChanges,
+    workRead.current && work ? work.unlinked : undefined,
   );
-  const finished = usePagedGroup({
-    open: foldOpen && (groupedByTag ? Boolean(work?.finished) : finishedOpen),
-    readPage: readFinished,
-    revision: changeVersion,
-    loadAction: "load Finished work",
-    ...(groupedByTag && work && { total: work.finished }),
-  });
-  const unlinked = usePagedGroup({
-    open: foldOpen && (groupedByTag ? Boolean(work?.unlinked) : unlinkedOpen),
-    readPage: readUnlinked,
-    revision: changeVersion,
-    loadAction: "load Documents with no Plan or ticket",
-    ...(groupedByTag && work && { total: work.unlinked }),
-  });
+
   const chooseFilter = (next: LibraryTagFilter | undefined) => {
     if (next === filter) return;
-    refreshRequest.current++;
-    trashGeneration.current++;
     focusAfterRestore.current = null;
     setFilter(next);
-    setOffset(0);
-    setRecentOffset(0);
-    setPinOffset(0);
-    setAllOffset(0);
-    setTrashOffset(0);
-    setWork(null);
-    setRecent([]);
-    setGroupPins([]);
-    setAll([]);
-    setTrash([]);
-    setBrowseLoaded(false);
-    setAllLoaded(false);
-    setTrashLoaded(false);
-    setListError(null);
-    pendingBrowse.current = null;
-    finished.resetPaging();
-    unlinked.resetPaging();
+    setActionError(null);
   };
-  const filterByTag = (name: string) => {
+  // What a row calls stays the same function: a row draws again only when it changes.
+  const filterByTag = useSteady((name: string) => {
     const tag = tagDisplay.vocabulary?.tags.find((tag) => tag.name === name);
     const groupId = tag?.group_id;
     if (groupId && tag) {
@@ -654,7 +570,7 @@ export function Documents({
     } else if (!filter?.tags?.includes(name)) {
       chooseFilter({ ...filter, tags: [...(filter?.tags ?? []), name] });
     }
-  };
+  });
   useEffect(() => {
     openGeneration.current++;
     setOpening(null);
@@ -676,80 +592,47 @@ export function Documents({
       generation.current++;
     };
   }, [target, loadReader, places]);
+  const noVisible = searching && searchWait.empty;
+  const hiddenProbeRead = useDocumentSearchHidden(
+    !includeSupport && noVisible ? { query, tagFilter: filter } : skip,
+    active && searching && !includeSupport && noVisible,
+    holdLiveChanges,
+  );
+  const hiddenMatches = Boolean(hiddenProbeRead.value);
   useEffect(() => {
-    if (!active) return;
-    refresh();
-    // `attempt` reloads after Retry.
-  }, [active, capture, refresh, browseInputs, changeVersion, attempt]);
-  useEffect(() => {
-    let current = true;
-    if (!active || !query.trim()) return;
-    const search = () => {
-      void upTo(offset, (at) =>
-        documents.search(query, null, at, includeSupport, filter),
-      )
-        .then((r) => {
-          if (current) {
-            setResults(r);
-            setListError(null);
-            setSearchKey(desiredSearchKey);
-          }
-        })
-        .catch((reason: unknown) => {
-          if (current)
-            setListError({
-              failure: describeFailure(reason, "search Documents"),
-              kind: "load",
-              retry: retryLoad,
-            });
-        });
-    };
-    search();
-    return () => {
-      current = false;
-    };
-  }, [
-    active,
-    query,
-    filter,
-    offset,
-    includeSupport,
-    desiredSearchKey,
-    changeVersion,
-    attempt,
-    retryLoad,
-  ]);
-  const noVisible = searchKey === desiredSearchKey && results.length === 0;
-  const probeKey = JSON.stringify([query, filter]);
-  useEffect(() => {
-    let current = true;
-    if (!active || includeSupport || !noVisible) return;
-    void documents
-      .search(query, null, 0, true, filter)
-      .then(
-        (r) =>
-          current && setHiddenProbe({ key: probeKey, found: r.length > 0 }),
-      )
-      .catch(() => current && setHiddenProbe({ key: probeKey, found: false }));
-    return () => {
-      current = false;
-    };
-  }, [active, includeSupport, noVisible, query, filter, probeKey]);
-  const hiddenMatches = hiddenProbe.key === probeKey && hiddenProbe.found;
-  const open = (id: string) => {
+    if (selected !== null) return;
+    const closedId = focusAfterClose.current;
+    if (!closedId) return;
+    focusAfterClose.current = null;
+    if (navigator.current?.closest("[hidden]")) return;
+    const row = [
+      ...(navigator.current?.querySelectorAll<HTMLButtonElement>(
+        "[data-document-row]",
+      ) ?? []),
+    ].find((button) => button.dataset.documentRow === closedId);
+    (row ?? searchTrigger.current)?.focus();
+  }, [selected]);
+  const open = useSteady((id: string) => {
     void loadReader(id).then((opened) => {
-      if (opened) void refresh();
+      if (opened && view === "recent" && sort === "opened" && !holdLiveChanges)
+        void recentRead.refresh();
     });
+  });
+  const followLink = (openLinkedRecord: () => void) => {
+    const focused = page.current?.ownerDocument.activeElement;
+    followedLink.current = focused instanceof HTMLElement ? focused : null;
+    openLinkedRecord();
   };
   /** Runs a list action; a failure shows beside the list with Retry. */
-  const listAction = (action: string, change: () => Promise<unknown>) =>
+  const listAction = (action: string, change: () => Promise<unknown>) => {
+    setActionError(null);
     void change().catch((reason: unknown) =>
-      setListError({
+      setActionError({
         failure: describeFailure(reason, action),
-        kind: "action",
         retry: () => listAction(action, change),
       }),
     );
+  };
   /** Runs a reader action; a failure shows in the reader with Retry. */
   const readerAction = (action: string, change: () => Promise<unknown>) => {
     setReaderError(null);
@@ -760,40 +643,47 @@ export function Documents({
       }),
     );
   };
-  const restore = (doc: DocumentSummary, index: number, occurrence: string) => {
+  const restore = useSteady((doc: DocumentSummary, occurrence: string) => {
     const origin = document.activeElement;
     // A grouped Document can occur earlier under another tag. Those copies
     // disappear too, so only surviving rows count before the activated one.
-    if (tagRows) {
-      const position = tagRows.findIndex(({ id }) => id === occurrence);
-      index = tagRows
-        .slice(0, position)
-        .filter(({ doc: row }) => row.id !== doc.id).length;
-    }
+    const rows = tagRows ?? trash.map((row) => ({ doc: row, id: row.id }));
+    const index = rows
+      .slice(
+        0,
+        rows.findIndex(({ id }) => id === occurrence),
+      )
+      .filter(({ doc: row }) => row.id !== doc.id).length;
     listAction(`restore ${doc.heading}`, () =>
       documents.setTrashed(doc.id, false, crypto.randomUUID()).then(() => {
         setRestored(doc);
-        loadTrash(
-          currentTrash.current.filter === filter
-            ? { index, origin }
-            : undefined,
-        );
-        void refresh();
+        if (trashSnapshotRef.current.filter === filter) {
+          focusAfterRestore.current = {
+            index,
+            before: trashSnapshotRef.current.value,
+            origin,
+          };
+        }
+        void wrote();
       }),
     );
-  };
+  });
+  const openTicket = useSteady(onOpenTicket);
+  const actionFailed = useSteady(
+    (action: string, retry: () => void, reason: unknown) =>
+      setActionError({ failure: describeFailure(reason, action), retry }),
+  );
   // Results always start at the top ("Titles"), wherever the list had been scrolled to.
   useLayoutEffect(() => {
     if (searching && listBody.current) listBody.current.scrollTop = 0;
   }, [searching]);
   // A word search lists title matches before Documents that match only inside.
   const titleHits = searching
-    ? results.filter((doc) => matchesTitle(doc.heading, query))
+    ? results.filter((doc) => matchesTitle(doc.heading, markQuery))
     : [];
   const bodyHits = searching
-    ? results.filter((doc) => !matchesTitle(doc.heading, query))
+    ? results.filter((doc) => !matchesTitle(doc.heading, markQuery))
     : [];
-  const ranked = [...titleHits, ...bodyHits];
   // Current work: Plan groups, Open tickets, then Instructions, with the two folds last.
   const groups = (work?.groups ?? []).map(({ plan, documents }) => ({
     key: plan?.id ?? "open-tickets",
@@ -806,6 +696,41 @@ export function Documents({
       label: "Instructions",
       documents: work.instructions,
     });
+  /** Groups and result parts the person has asked to see in full. */
+  const [wholeLists, setWholeLists] = useState<ReadonlySet<string>>(new Set());
+  /** Stays listed after closing, so its row is there to take the focus. */
+  const [lastClosed, setLastClosed] = useState<string | null>(null);
+  const kept = selected?.id ?? lastClosed;
+  /** A long list shows its first rows; the open Document is never left out. */
+  const firstRows = (key: string, items: DocumentSummary[]) =>
+    items.length <= FIRST_ROWS + 1 ||
+    wholeLists.has(key) ||
+    items.slice(FIRST_ROWS).some((doc) => doc.id === kept)
+      ? items
+      : items.slice(0, FIRST_ROWS);
+  const showMore = (key: string, items: DocumentSummary[]) => {
+    const hidden = items.length - firstRows(key, items).length;
+    const whole = wholeLists.has(key);
+    if (!hidden && !whole) return null;
+    return (
+      <div className="documents-more">
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-expanded={whole}
+          onClick={() =>
+            setWholeLists((keys) => {
+              const next = new Set(keys);
+              if (!next.delete(key)) next.add(key);
+              return next;
+            })
+          }
+        >
+          {whole ? "Show fewer" : `Show ${formatCount(hidden)} more`}
+        </Button>
+      </div>
+    );
+  };
   const currentCount = groups.reduce(
     (sum, group) => sum + group.documents.length,
     0,
@@ -817,7 +742,7 @@ export function Documents({
   const recentHeading = (items: DocumentSummary[]) =>
     groupPins.length > 0 && (
       <h2 className="documents-group">
-        <Clock aria-hidden="true" />
+        <DesktopIcon name="Clock" size={14} />
         Recent
         <Count>{unpinned(items).length}</Count>
       </h2>
@@ -830,13 +755,15 @@ export function Documents({
   const scopeRows = showTrash
     ? trash
     : searching
-      ? ranked
+      ? [...titleHits, ...bodyHits]
       : view === "current"
         ? [...groupPins, ...currentRows, ...finished.rows, ...unlinked.rows]
         : [...groupPins, ...unpinned(sorted ? all : recent)];
   const tagSections = groupedByTag
     ? groupLibraryRows(
-        searching && searchKey !== desiredSearchKey ? [] : scopeRows,
+        searching && !searchWait.ready && !hasKeptSearchResults
+          ? []
+          : scopeRows,
         (doc) => doc.id,
         tagDisplay.vocabulary?.tags.map(({ name }) => name) ?? [],
       )
@@ -851,14 +778,17 @@ export function Documents({
     for (const { key, items } of tagSections.groups) {
       rovingItems.push(`group:${key}`);
       if (groupOpen(key))
-        rovingItems.push(...items.map((doc) => tagOccurrence(key, doc.id)));
+        rovingItems.push(
+          ...firstRows(key, items).map((doc) => tagOccurrence(key, doc.id)),
+        );
     }
   } else if (!showTrash && !searching && view === "current") {
     rovingItems.push(...groupPins.map((doc) => doc.id));
     for (const group of groups) {
       const key = group.key;
       rovingItems.push(`group:${key}`);
-      if (groupOpen(key)) rovingItems.push(...group.documents.map((d) => d.id));
+      if (groupOpen(key))
+        rovingItems.push(...firstRows(key, group.documents).map((d) => d.id));
     }
     if (work && work.finished > 0) {
       rovingItems.push("group:finished");
@@ -868,7 +798,19 @@ export function Documents({
       rovingItems.push("group:unlinked");
       rovingItems.push(...unlinked.rows.map((doc) => doc.id));
     }
-  } else rovingItems.push(...visibleRows.map((doc) => doc.id));
+  } else {
+    // The arrow keys skip the title matches that are still folded away.
+    const folded = new Set(
+      searching && !showTrash
+        ? titleHits
+            .slice(firstRows("titles", titleHits).length)
+            .map((d) => d.id)
+        : [],
+    );
+    rovingItems.push(
+      ...visibleRows.filter((doc) => !folded.has(doc.id)).map((doc) => doc.id),
+    );
+  }
   const roving = useGroupedListFocus(
     navigator,
     rovingItems,
@@ -921,6 +863,11 @@ export function Documents({
     },
     [wrote],
   );
+  const pinRow = useSteady((doc: DocumentSummary, pinned: boolean) =>
+    listAction(`${pinned ? "pin" : "unpin"} ${doc.heading}`, () =>
+      setPin(doc.id, pinned),
+    ),
+  );
   const searchCommand = useCallback(() => {
     setSearchOpen(true);
     setShowTrash(false);
@@ -934,9 +881,8 @@ export function Documents({
     function pinDocument() {
       if (!commandId) return;
       void setPin(commandId, !commandPinned).catch((reason: unknown) =>
-        setListError({
+        setActionError({
           failure: describeFailure(reason, "pin the Document"),
-          kind: "action",
           retry: pinDocument,
         }),
       );
@@ -971,8 +917,7 @@ export function Documents({
     onCommandsChange?.(active ? commands : null);
     return () => onCommandsChange?.(null);
   }, [active, commands, onCommandsChange]);
-  /** The dot between the parts of a row's meta line. */
-  const separator = <span aria-hidden="true">·</span>;
+  const today = startOfLocalDay(new Date());
   const renderedDocumentIds = new Set<string>();
   /** `grouped` rows sit under a header that names their Plan, so they do not repeat it. */
   const list = (
@@ -994,255 +939,71 @@ export function Documents({
     } = {},
   ) => (
     <ul className="document-list">
-      {items.map((doc, index) => {
-        const pinned = pins.some((p) => p.id === doc.id);
-        const date = doc.updated_at ? listTime(doc.updated_at) : "";
-        const activeGuide =
-          !inTrash &&
-          (currentGuideId === undefined
-            ? doc.active_workflow_guide
-            : currentGuideId === doc.id);
-        const context =
-          doc.role?.kind === "workflow_guide"
-            ? activeGuide
-              ? "Active workflow guide"
-              : "Workflow guide"
-            : doc.role?.kind === "instructions"
-              ? doc.instruction_project
-                ? `${doc.instruction_project.name}${doc.instruction_project.archived ? " (archived)" : ""} · ${instructionModeCopy(doc.instruction_mode ?? "append").state}`
-                : "Workspace"
-              : grouped
-                ? groupRowContext(doc)
-                : documentRowContext(doc);
+      {items.map((doc) => {
         const occurrence = sectionKey
           ? tagOccurrence(sectionKey, doc.id)
           : doc.id;
         const duplicate = renderedDocumentIds.has(occurrence);
         renderedDocumentIds.add(occurrence);
-        const row = roving.item(occurrence, duplicate);
-        const snippet =
-          (passages ||
-            (sectionKey && searching && !matchesTitle(doc.heading, query))) &&
-          doc.snippet &&
-          !sameText(doc.snippet, doc.heading)
-            ? doc.snippet
-            : "";
-        const unread = doc.opened === false && !openedHere.has(doc.id);
-        // A row with a passage hides its meta line; the button describes itself with it instead,
-        // and the unread dot moves in front of the passage.
-        const metaId = snippet
-          ? `document-meta-${encodeURIComponent(occurrence)}`
-          : undefined;
-        const tags = tagDisplay
-          .tagsFor(doc.tags ?? [])
-          .filter(({ name }) => name !== sectionTag);
-        const archivedInstruction = Boolean(doc.instruction_project?.archived);
-        const dot = unread && (
-          <span role="img" aria-label="Not opened yet">
-            <StatusDot tone="unread" size={6} />
-          </span>
-        );
         return (
-          // A row at ticket density (DL-06): the title, then one meta line
-          // (origin, tags, date); the snippet only in search results.
-          <DocumentRowMenu
+          <DocumentRow
             key={doc.id}
-            id={doc.id}
-            heading={doc.heading}
-            trashed={inTrash}
-            pinned={pinned}
-            canTrash={
-              doc.role?.kind !== "workflow_guide" && !archivedInstruction
-            }
-            canPin={!archivedInstruction}
+            doc={doc}
+            occurrence={occurrence}
+            roving={roving.item(occurrence, duplicate)}
+            today={today}
             selected={selected?.id === doc.id}
-            onOpen={() => open(doc.id)}
-            onOpenGraph={openGraph ? () => openGraph(doc.id) : undefined}
-            onTogglePin={() =>
-              listAction(`${pinned ? "unpin" : "pin"} ${doc.heading}`, () =>
-                setPin(doc.id, !pinned),
-              )
+            pinned={pins.some((p) => p.id === doc.id)}
+            unread={doc.opened === false && !openedHere.has(doc.id)}
+            activeGuide={
+              !inTrash &&
+              (currentGuideId === undefined
+                ? doc.active_workflow_guide === true
+                : currentGuideId === doc.id)
             }
-            onOpenTicket={onOpenTicket}
-            onChanged={() => {
-              void wrote();
-              void refresh();
-              if (inTrash) loadTrash();
-            }}
-            onFailure={(action, retry, reason) =>
-              setListError({
-                failure: describeFailure(reason, action),
-                kind: "action",
-                retry,
-              })
+            inTrash={inTrash}
+            grouped={grouped}
+            passage={
+              passages ||
+              (sectionKey !== undefined &&
+                searching &&
+                !matchesTitle(doc.heading, markQuery))
             }
-          >
-            <Item asChild variant="navigator">
-              <li
-                data-open={selected?.id === doc.id || undefined}
-                data-pinned={pinned || undefined}
-                data-library-tag-row
-                data-has-tag-preview={
-                  (tags.length > 0 && !snippet) || undefined
-                }
-                onKeyDown={handleLibraryRowTagNavigation}
-              >
-                <div className="document-list-content">
-                  <button
-                    type="button"
-                    className="document-list-open"
-                    aria-current={selected?.id === doc.id || undefined}
-                    aria-describedby={metaId}
-                    data-document-row={doc.id}
-                    data-library-row-start
-                    {...row}
-                    aria-keyshortcuts={
-                      row["aria-keyshortcuts"] +
-                      (snippet ? " Enter" : " ArrowRight Enter")
-                    }
-                    onKeyDown={(event) => {
-                      row.onKeyDown(event);
-                      if (event.defaultPrevented) return;
-                      if (
-                        matchesShortcut(event, "documents-pin") &&
-                        !inTrash &&
-                        !archivedInstruction
-                      ) {
-                        event.preventDefault();
-                        listAction(
-                          `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                          () => setPin(doc.id, !pinned),
-                        );
-                      } else if (event.key === "Enter") {
-                        event.preventDefault();
-                        open(doc.id);
-                      }
-                    }}
-                    onClick={() => open(doc.id)}
-                  >
-                    <span className="document-list-title">
-                      {highlight(doc.heading, mark)}
-                    </span>
-                  </button>
-                  <p className="document-list-meta" id={metaId}>
-                    <span className="document-list-context">
-                      {!snippet && dot}
-                      {date && doc.updated_at && (
-                        <Tooltip content={formatDateTime(doc.updated_at)}>
-                          <time
-                            className="document-list-date"
-                            dateTime={doc.updated_at}
-                            {...(!snippet && {
-                              tabIndex: -1,
-                              "data-library-row-time": "",
-                            })}
-                          >
-                            {date}
-                          </time>
-                        </Tooltip>
-                      )}
-                      {date && context && separator}
-                      {context && <span className="truncate">{context}</span>}
-                      {doc.origin_ticket && (
-                        <>
-                          {(date || context) && separator}
-                          <span className="document-origin">
-                            Update details
-                          </span>
-                          {separator}
-                          <span className="document-origin">
-                            {doc.origin_ticket}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    {snippet ? (
-                      tags.length > 0 && (
-                        <span>{tags.map((tag) => tag.name).join(", ")}</span>
-                      )
-                    ) : (
-                      <LibraryRowTags
-                        tags={tags}
-                        tagActionLabel={(name) =>
-                          `Show Documents tagged ${name}`
-                        }
-                        onTagClick={filterByTag}
-                      />
-                    )}
-                  </p>
-                  {snippet && (
-                    <p className="document-snippet">
-                      {dot}
-                      {highlight(snippet, mark)}
-                    </p>
-                  )}
-                </div>
-                {inTrash ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    data-restore
-                    tabIndex={-1}
-                    disabled={archivedInstruction}
-                    aria-label={`Restore ${doc.heading}`}
-                    onClick={() => restore(doc, index, occurrence)}
-                  >
-                    Restore
-                  </Button>
-                ) : (
-                  <span className="document-list-pin">
-                    <IconButton
-                      tabIndex={-1}
-                      disabled={archivedInstruction}
-                      label={`${pinned ? "Unpin" : "Pin"} ${doc.heading}`}
-                      shortcut={shortcutLabel("documents-pin")}
-                      aria-pressed={pinned}
-                      onClick={() =>
-                        listAction(
-                          `${pinned ? "unpin" : "pin"} ${doc.heading}`,
-                          () => setPin(doc.id, !pinned),
-                        )
-                      }
-                    >
-                      <Pin fill={pinned ? "currentColor" : "none"} />
-                    </IconButton>
-                  </span>
-                )}
-              </li>
-            </Item>
-          </DocumentRowMenu>
+            mark={mark}
+            sectionTag={sectionTag}
+            tagsFor={tagDisplay.tagsFor}
+            onOpen={open}
+            onOpenGraph={openGraph}
+            onOpenTicket={openTicket}
+            onPin={pinRow}
+            onRestore={restore}
+            onTagClick={filterByTag}
+            onFailure={actionFailed}
+          />
         );
       })}
     </ul>
   );
   // The field says how many Documents match once that is known; "50+" while more can follow.
   const searchTotal =
-    searching && searchKey === desiredSearchKey && results.length > 0
-      ? `${results.length}${results.length >= offset + 50 ? "+" : ""}`
+    searching && searchWait.ready && results.length > 0
+      ? `${results.length}${searchRead.more ? "+" : ""}`
       : undefined;
-  const countKnown = showTrash
-    ? trashLoaded
+  const activeBrowseWait = showTrash
+    ? trashWait
     : searching
-      ? searchKey === desiredSearchKey
+      ? searchWait
       : view === "current"
-        ? work !== null
+        ? workWait
         : sorted
-          ? allLoaded
-          : browseLoaded;
+          ? allWait
+          : recentWait;
   const chooseSupport = (checked: boolean) => {
     setIncludeSupport(checked);
-    setOffset(0);
-    setRecentOffset(0);
-    setAllOffset(0);
-    finished.resetPaging();
-    unlinked.resetPaging();
   };
   const chooseSort = (value: string) => {
     if (value !== "opened" && value !== "updated" && value !== "title") return;
     if (value === sort) return;
-    setAll([]);
-    setAllLoaded(false);
-    setAllOffset(0);
     setPreference("documentsSort", value);
   };
   const groupHeader = (
@@ -1252,7 +1013,11 @@ export function Documents({
     open: boolean,
   ) => (
     <GroupHeader
-      label={<span className="documents-group-name">{label}</span>}
+      label={
+        <Tooltip content={label} overflowOnly>
+          <span className="documents-group-name">{label}</span>
+        </Tooltip>
+      }
       count={count}
       open={open}
       onOpenChange={(next) => setGroupOpen(key, next)}
@@ -1270,7 +1035,11 @@ export function Documents({
         <h2 className="documents-search-heading">
           {label} <Count>{items.length}</Count>
         </h2>
-        {list(items, { mark: query, passages: !titles })}
+        {list(titles ? firstRows("titles", items) : items, {
+          mark: markQuery,
+          passages: !titles,
+        })}
+        {titles && showMore("titles", items)}
       </section>
     );
   const pagedWorkRows = (page: typeof finished, noun: string) => {
@@ -1285,18 +1054,26 @@ export function Documents({
   const pinnedSection = !groupedByTag &&
     !showTrash &&
     !searching &&
-    groupPins.length > 0 && (
+    (groupPins.length > 0 || pinsWait.failure !== null) && (
       <section aria-label="Pinned">
         <h2 className="documents-group">
-          <Pin aria-hidden="true" />
+          <DesktopIcon name="Pin" size={14} />
           Pinned
-          <Count>{groupPins.length}</Count>
+          {groupPins.length > 0 && <Count>{groupPins.length}</Count>}
         </h2>
+        {pinsWait.failure && (
+          <FailureAlert
+            size="compact"
+            failure={pinsWait.failure}
+            onRetry={retryPins}
+          />
+        )}
         {list(groupPins)}
-        {pins.length >= pinOffset + 50 && (
+        {pinsRead.more && (
           <Pager
             noun="pinned Documents"
-            onMore={() => setPinOffset(pinOffset + 50)}
+            loading={pinsRead.loadingMore}
+            onMore={showMorePins}
           />
         )}
       </section>
@@ -1307,35 +1084,51 @@ export function Documents({
     !showTrash &&
     !searching && (
       <section aria-label="Current work">
-        {work === null ? (
-          <EmptyState
-            size="inline"
-            role="status"
-            description="Loading Documents…"
+        {workWait.failure && work === null ? (
+          <FailureState
+            failure={workWait.failure}
+            onRetry={() => void workWait.retry()}
           />
         ) : (
-          currentCount + work.finished + work.unlinked === 0 && (
-            <EmptyState
-              icon={<FileText />}
-              title={
-                filter
-                  ? "No matching Documents"
-                  : emptyCopy("documents-all").title
-              }
-              description={
-                filter
-                  ? "Change or clear a filter."
-                  : emptyCopy("documents-all").sentence
-              }
-            />
-          )
+          <>
+            {workWait.failure && (
+              <FailureAlert
+                size="compact"
+                failure={workWait.failure}
+                onRetry={() => void workWait.retry()}
+              />
+            )}
+            {work === null
+              ? workWait.placeholder && (
+                  <LoadingRows kind="side" label="Loading Documents…" />
+                )
+              : workWait.empty && (
+                  <EmptyState
+                    icon={<DesktopIcon name="FileText" size="inherit" />}
+                    title={
+                      filter
+                        ? "No matching Documents"
+                        : emptyCopy("documents-all").title
+                    }
+                    description={
+                      filter
+                        ? "Change or clear a filter."
+                        : emptyCopy("documents-all").sentence
+                    }
+                  />
+                )}
+          </>
         )}
         {groups.map(({ key, label, documents }) => {
           const open = groupOpen(key);
           return (
             <div key={key} className="documents-group-block">
               {groupHeader(key, label, documents.length, open)}
-              {open && list(documents, { grouped: key !== "instructions" })}
+              {open &&
+                list(firstRows(key, documents), {
+                  grouped: key !== "instructions",
+                })}
+              {open && showMore(key, documents)}
             </div>
           );
         })}
@@ -1367,16 +1160,18 @@ export function Documents({
         )}
       </section>
     );
-  const tagPinsMore = !showTrash && !searching && pins.length >= pinOffset + 50;
-  const tagPageMore = showTrash
-    ? trash.length >= trashOffset + 50
+  const tagPinsMore = !showTrash && !searching && pinsRead.more;
+  const tagPageRead = showTrash
+    ? trashRead
     : searching
-      ? results.length >= offset + 50
+      ? searchRead
       : view === "recent"
         ? sorted
-          ? all.length >= allOffset + 50
-          : recent.length >= recentOffset + 50
-        : false;
+          ? allRead
+          : recentRead
+        : null;
+  const tagPageMore = tagPageRead?.more ?? false;
+  const tagPageLoadingMore = tagPageRead?.loadingMore ?? false;
   const tagCurrent = !showTrash && !searching && view === "current";
   const tagTotalPartial =
     tagPageMore ||
@@ -1387,18 +1182,45 @@ export function Documents({
         (finished.rows.length < work.finished ||
           unlinked.rows.length < work.unlinked),
       ));
-  const tagSectionList = tagSections && countKnown && (
+  const tagReady =
+    activeBrowseWait.value !== undefined ||
+    (!showTrash && !searching && pinsWait.value !== undefined);
+  const groupedFailures = [
+    ...(showTrash
+      ? [trashWait]
+      : searching
+        ? [searchWait]
+        : [
+            pinsWait,
+            view === "current" ? workWait : sorted ? allWait : recentWait,
+            ...(view === "recent" ? [workWait] : []),
+          ]),
+  ].filter(
+    (
+      wait,
+    ): wait is typeof wait & { failure: NonNullable<typeof wait.failure> } =>
+      wait.failure !== null,
+  );
+  const tagSectionList = tagSections && tagReady && (
     <section
       aria-label={showTrash ? "Trash" : "Documents grouped by tag"}
       ref={showTrash ? trashList : undefined}
     >
+      {groupedFailures.map((wait, index) => (
+        <FailureAlert
+          key={index}
+          size="compact"
+          failure={wait.failure}
+          onRetry={() => (wait === pinsWait ? retryPins() : void wait.retry())}
+        />
+      ))}
       <p className="px-4 py-2 text-xs text-muted-foreground" role="status">
         {tagSections.total} {tagSections.total === 1 ? "Document" : "Documents"}
         {tagTotalPartial ? " shown" : ""}
       </p>
       {tagSections.total === 0 && !tagTotalPartial && (
         <EmptyState
-          icon={<SearchX />}
+          icon={<DesktopIcon name="SearchX" size="inherit" />}
           title="No matching Documents"
           {...(searching &&
             !includeSupport &&
@@ -1420,29 +1242,27 @@ export function Documents({
         <div key={key} className="documents-group-block">
           {groupHeader(key, label, items.length, groupOpen(key))}
           {groupOpen(key) &&
-            list(items, {
+            list(firstRows(key, items), {
               sectionKey: key,
               sectionTag: tag,
-              mark: query,
+              mark: markQuery,
               inTrash: showTrash,
             })}
+          {groupOpen(key) && showMore(key, items)}
         </div>
       ))}
       {tagPinsMore && (
         <Pager
           noun="pinned Documents"
-          onMore={() => setPinOffset(pinOffset + 50)}
+          loading={pinsRead.loadingMore}
+          onMore={showMorePins}
         />
       )}
-      {tagPageMore && (
+      {tagPageMore && tagPageRead && (
         <Pager
           noun="Documents"
-          onMore={() => {
-            if (showTrash) setTrashOffset(trashOffset + 50);
-            else if (searching) setOffset(offset + 50);
-            else if (sorted) setAllOffset(allOffset + 50);
-            else setRecentOffset(recentOffset + 50);
-          }}
+          loading={tagPageLoadingMore}
+          onMore={() => void tagPageRead.showMore()}
         />
       )}
       {tagCurrent && work && work.finished > 0 && (
@@ -1469,7 +1289,7 @@ export function Documents({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="Display">
-          <MoreHorizontal />
+          <DesktopIcon name="MoreHorizontal" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={4} data-library-overlay>
@@ -1494,15 +1314,15 @@ export function Documents({
                     onValueChange={chooseSort}
                   >
                     <DropdownMenuRadioItem value="opened">
-                      <Clock aria-hidden="true" />
+                      <DesktopIcon name="Clock" />
                       Recently opened
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="updated">
-                      <History aria-hidden="true" />
+                      <DesktopIcon name="History" />
                       Recently updated
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem value="title">
-                      <ArrowDownAZ aria-hidden="true" />
+                      <DesktopIcon name="ArrowDownAZ" />
                       Title
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
@@ -1515,7 +1335,7 @@ export function Documents({
               checked={includeSupport}
               onCheckedChange={chooseSupport}
             >
-              <FileText aria-hidden="true" />
+              <DesktopIcon name="FileText" />
               Show update details
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
@@ -1527,7 +1347,7 @@ export function Documents({
                 setShowTrash(true);
               }}
             >
-              <Trash2 aria-hidden="true" />
+              <DesktopIcon name="Trash2" />
               Trash
               {work && <Count className="ml-auto">{work.trashed}</Count>}
             </DropdownMenuItem>
@@ -1535,6 +1355,59 @@ export function Documents({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  const renderDocumentsBucket = (
+    sectionLabel: string,
+    emptyKey: "documents-all" | "documents-recent",
+    pagerNoun: string,
+    read: typeof allRead,
+    wait: typeof allWait,
+    items: DocumentSummary[],
+  ) => (
+    <section aria-label={sectionLabel}>
+      {recentHeading(items)}
+      {wait.failure && wait.value === undefined ? (
+        <FailureState
+          failure={wait.failure}
+          onRetry={() => void wait.retry()}
+        />
+      ) : (
+        <>
+          {wait.failure && (
+            <FailureAlert
+              size="compact"
+              failure={wait.failure}
+              onRetry={() => void wait.retry()}
+            />
+          )}
+          {wait.placeholder ? (
+            <LoadingRows kind="side" label="Loading Documents…" />
+          ) : (
+            wait.empty && (
+              <EmptyState
+                icon={<DesktopIcon name="FileText" size="inherit" />}
+                title={
+                  filter ? "No matching Documents" : emptyCopy(emptyKey).title
+                }
+                description={
+                  filter
+                    ? "Change or clear a filter."
+                    : emptyCopy(emptyKey).sentence
+                }
+              />
+            )
+          )}
+          {list(unpinned(items))}
+          {read.more && (
+            <Pager
+              noun={pagerNoun}
+              loading={read.loadingMore}
+              onMore={() => void read.showMore()}
+            />
+          )}
+        </>
+      )}
+    </section>
   );
   return (
     // The page stays mounted while another is shown; its entrance (enter.ts)
@@ -1565,17 +1438,6 @@ export function Documents({
       <div
         className="documents-list-view"
         ref={navigator}
-        onPointerEnter={() => {
-          engaged.current = true;
-        }}
-        onPointerLeave={() => {
-          engaged.current = false;
-          releaseBrowse();
-        }}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget))
-            releaseBrowse(event.relatedTarget);
-        }}
         onKeyDown={(event) => {
           if (
             matchesShortcut(event, "documents-search") &&
@@ -1593,13 +1455,14 @@ export function Documents({
           if (
             event.key === "Escape" &&
             searchOpen &&
+            ((!selected && !opening) ||
+              event.target instanceof HTMLInputElement) &&
             !isLibraryRowTagEscape(event.target)
           ) {
             event.preventDefault();
             event.stopPropagation();
             setSearchOpen(false);
             setQuery("");
-            setOffset(0);
             restoreSearchFocus.current = true;
           }
         }}
@@ -1607,7 +1470,6 @@ export function Documents({
         <div className="documents-list-head" {...enter(0)}>
           <PaneHeader
             title={showTrash ? "Trash" : "Documents"}
-            hideTitle={!showTrash && !searchOpen}
             leading={
               showTrash ? (
                 <ReturnCrumb
@@ -1622,16 +1484,36 @@ export function Documents({
             titleEditor={
               searchOpen ? (
                 <NavigatorSearch
+                  clearIconSize={16}
                   aria-label="Search Documents"
                   placeholder="Search Documents…"
                   value={query}
                   count={searchTotal}
                   onValueChange={(value) => {
                     setQuery(value);
-                    setOffset(0);
                   }}
                 />
-              ) : undefined
+              ) : showTrash ? undefined : (
+                <>
+                  <h1 className="sr-only">Documents</h1>
+                  <SegmentedControl
+                    aria-label="Documents view"
+                    value={view}
+                    onValueChange={(value) => {
+                      setPreference("documentsView", value);
+                      setRestored(null);
+                    }}
+                    options={[
+                      {
+                        value: "current",
+                        label: "Current work",
+                        ...(work ? { count: currentCount } : {}),
+                      },
+                      { value: "recent", label: "Recent" },
+                    ]}
+                  />
+                </>
+              )
             }
             // While searching, the field takes the whole header (the board's L2).
             actions={
@@ -1648,7 +1530,7 @@ export function Documents({
                         setShowTrash(false);
                       }}
                     >
-                      <Search />
+                      <DesktopIcon name="Search" />
                     </IconButton>
                     {onCapture && (
                       <IconButton
@@ -1657,7 +1539,7 @@ export function Documents({
                         aria-keyshortcuts={ariaKeyShortcuts("capture")}
                         onClick={onCapture}
                       >
-                        <Plus />
+                        <DesktopIcon name="Plus" />
                       </IconButton>
                     )}
                   </>
@@ -1670,27 +1552,7 @@ export function Documents({
                 {optionsMenu}
               </>
             }
-          >
-            {!showTrash && !searchOpen && (
-              <SegmentedControl
-                aria-label="Documents view"
-                className="auto-cols-auto"
-                value={view}
-                onValueChange={(value) => {
-                  setPreference("documentsView", value);
-                  setRestored(null);
-                }}
-                options={[
-                  {
-                    value: "current",
-                    label: "Current work",
-                    ...(work ? { count: currentCount } : {}),
-                  },
-                  { value: "recent", label: "Recent" },
-                ]}
-              />
-            )}
-          </PaneHeader>
+          ></PaneHeader>
         </div>
         {filter && (
           <div
@@ -1717,113 +1579,161 @@ export function Documents({
             </Button>
           </p>
         )}
-        {listError && (listError.kind === "action" || countKnown) && (
+        {actionError && (
           <FailureAlert
             size="compact"
-            failure={listError.failure}
-            onRetry={listError.retry}
+            failure={actionError.failure}
+            onRetry={actionError.retry}
           />
         )}
-        <div className="documents-list-body" ref={listBody} {...enter(1)}>
-          {listError?.kind === "load" && !countKnown ? (
-            <FailureState
-              failure={listError.failure}
-              onRetry={listError.retry}
-            />
-          ) : groupedByTag ? (
-            (tagSectionList ?? (
-              <EmptyState
-                size="inline"
-                role="status"
-                description="Loading Documents…"
+        <div
+          className="documents-list-body"
+          ref={listBody}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
+          onFocusCapture={() => setListFocused(true)}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              setListFocused(false);
+          }}
+          {...enter(1)}
+        >
+          {groupedByTag ? (
+            activeBrowseWait.failure &&
+            activeBrowseWait.value === undefined &&
+            !tagReady ? (
+              <FailureState
+                failure={activeBrowseWait.failure}
+                onRetry={() => void activeBrowseWait.retry()}
               />
-            ))
+            ) : (
+              (tagSectionList ??
+              (activeBrowseWait.placeholder ? (
+                <LoadingRows kind="side" label="Loading Documents…" />
+              ) : null))
+            )
           ) : showTrash ? (
             <section ref={trashList} aria-label="Trash">
-              {!trashLoaded ? (
-                <EmptyState
-                  size="inline"
-                  role="status"
-                  description="Loading Trash…"
+              {trashWait.failure && trashWait.value === undefined ? (
+                <FailureState
+                  failure={trashWait.failure}
+                  onRetry={() => void trashWait.retry()}
                 />
               ) : (
-                trash.length === 0 && (
-                  <EmptyState
-                    icon={<Trash2 />}
-                    title={emptyCopy("documents-trash").title}
-                    description={emptyCopy("documents-trash").sentence}
-                    action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setShowTrash(false)}
-                      >
-                        Browse Documents
-                      </Button>
-                    }
-                  />
-                )
-              )}
-              {list(trash, { inTrash: true })}
-              {trash.length >= trashOffset + 50 && (
-                <Pager
-                  noun="Documents in Trash"
-                  onMore={() => setTrashOffset(trashOffset + 50)}
-                />
+                <>
+                  {trashWait.failure && (
+                    <FailureAlert
+                      size="compact"
+                      failure={trashWait.failure}
+                      onRetry={() => void trashWait.retry()}
+                    />
+                  )}
+                  {trashWait.placeholder ? (
+                    <LoadingRows kind="side" label="Loading Trash…" />
+                  ) : (
+                    trashWait.empty && (
+                      <EmptyState
+                        icon={<DesktopIcon name="Trash2" size="inherit" />}
+                        title={emptyCopy("documents-trash").title}
+                        description={emptyCopy("documents-trash").sentence}
+                        action={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setShowTrash(false)}
+                          >
+                            Browse Documents
+                          </Button>
+                        }
+                      />
+                    )
+                  )}
+                  {list(trash, { inTrash: true })}
+                  {trashRead.more && (
+                    <Pager
+                      noun="Documents in Trash"
+                      loading={trashRead.loadingMore}
+                      onMore={() => void trashRead.showMore()}
+                    />
+                  )}
+                </>
               )}
             </section>
           ) : searching ? (
             <section aria-label="Search results">
-              {searchKey !== desiredSearchKey ? (
-                <p
-                  role="status"
-                  className="px-4 py-2 text-xs text-muted-foreground"
-                >
-                  Searching Documents…
-                </p>
-              ) : results.length === 0 ? (
-                <EmptyState
-                  icon={<SearchX />}
-                  title={`No Documents match “${query.trim()}”`}
-                  description={
-                    !includeSupport && hiddenMatches
-                      ? "Update details are hidden, and some match."
-                      : filter
-                        ? "Try another word or change the filters."
-                        : "Try another word, or clear the search."
-                  }
-                  action={
-                    !includeSupport && hiddenMatches ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => chooseSupport(true)}
-                      >
-                        Show update details
-                      </Button>
-                    ) : undefined
-                  }
+              {searchWait.failure && searchRead.value === undefined ? (
+                <FailureState
+                  failure={searchWait.failure}
+                  onRetry={() => void searchWait.retry()}
                 />
               ) : (
                 <>
-                  <p role="status" className="sr-only">
-                    {results.length === 1
-                      ? "1 result"
-                      : `${results.length} results`}
-                    {`: ${[
-                      titleHits.length > 0 && `${titleHits.length} in titles`,
-                      bodyHits.length > 0 &&
-                        `${bodyHits.length} inside Documents`,
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}`}
-                  </p>
-                  {searchGroup("Titles", titleHits, true)}
-                  {searchGroup("Inside Documents", bodyHits, false)}
+                  {searchWait.failure && (
+                    <FailureAlert
+                      size="compact"
+                      failure={searchWait.failure}
+                      onRetry={() => void searchWait.retry()}
+                    />
+                  )}
+                  {searchWait.placeholder ? (
+                    <p
+                      role="status"
+                      className="px-4 py-2 text-xs text-muted-foreground"
+                    >
+                      Searching Documents…
+                    </p>
+                  ) : searchWait.empty ? (
+                    <EmptyState
+                      icon={<DesktopIcon name="SearchX" size="inherit" />}
+                      title={`No Documents match “${query.trim()}”`}
+                      description={
+                        !includeSupport && hiddenMatches
+                          ? "Update details are hidden, and some match."
+                          : filter
+                            ? "Try another word or change the filters."
+                            : "Try another word, or clear the search."
+                      }
+                      action={
+                        !includeSupport && hiddenMatches ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => chooseSupport(true)}
+                          >
+                            Show update details
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ) : (
+                    results.length > 0 && (
+                      <>
+                        <p role="status" className="sr-only">
+                          {results.length === 1
+                            ? "1 result"
+                            : `${results.length} results`}
+                          {`: ${[
+                            titleHits.length > 0 &&
+                              `${titleHits.length} in titles`,
+                            bodyHits.length > 0 &&
+                              `${bodyHits.length} inside Documents`,
+                          ]
+                            .filter(Boolean)
+                            .join(", ")}`}
+                        </p>
+                        {searchGroup("Titles", titleHits, true)}
+                        {searchGroup("Inside Documents", bodyHits, false)}
+                      </>
+                    )
+                  )}
+                  {searchRead.more && (
+                    <Pager
+                      noun="results"
+                      loading={searchRead.loadingMore}
+                      onMore={() => void searchRead.showMore()}
+                    />
+                  )}
                 </>
-              )}
-              {results.length >= offset + 50 && (
-                <Pager noun="results" onMore={() => setOffset(offset + 50)} />
               )}
             </section>
           ) : (
@@ -1832,73 +1742,41 @@ export function Documents({
               {view === "current" ? (
                 currentWorkSection
               ) : sorted ? (
-                <section aria-label="All Documents">
-                  {recentHeading(all)}
-                  {!allLoaded ? (
-                    <EmptyState
-                      size="inline"
-                      role="status"
-                      description="Loading Documents…"
-                    />
-                  ) : (
-                    all.length === 0 && (
-                      <EmptyState
-                        icon={<FileText />}
-                        title={
-                          filter
-                            ? "No matching Documents"
-                            : emptyCopy("documents-all").title
-                        }
-                        description={
-                          filter
-                            ? "Change or clear a filter."
-                            : emptyCopy("documents-all").sentence
-                        }
-                      />
-                    )
-                  )}
-                  {list(unpinned(all))}
-                  {all.length >= allOffset + 50 && (
-                    <Pager
-                      noun="Documents"
-                      onMore={() => setAllOffset(allOffset + 50)}
+                <>
+                  {workWait.failure && (
+                    <FailureAlert
+                      size="compact"
+                      failure={workWait.failure}
+                      onRetry={() => void workWait.retry()}
                     />
                   )}
-                </section>
+                  {renderDocumentsBucket(
+                    "All Documents",
+                    "documents-all",
+                    "Documents",
+                    allRead,
+                    allWait,
+                    all,
+                  )}
+                </>
               ) : (
-                <section aria-label="Recently opened">
-                  {recentHeading(recent)}
-                  {!browseLoaded ? (
-                    <EmptyState
-                      size="inline"
-                      role="status"
-                      description="Loading Documents…"
-                    />
-                  ) : (
-                    recent.length === 0 && (
-                      <EmptyState
-                        icon={<FileText />}
-                        title={
-                          filter
-                            ? "No matching Documents"
-                            : emptyCopy("documents-recent").title
-                        }
-                        description={
-                          filter
-                            ? "Change or clear a filter."
-                            : emptyCopy("documents-recent").sentence
-                        }
-                      />
-                    )
-                  )}
-                  {list(unpinned(recent))}
-                  {recent.length >= recentOffset + 50 && (
-                    <Pager
-                      noun="recent Documents"
-                      onMore={() => setRecentOffset(recentOffset + 50)}
+                <>
+                  {workWait.failure && (
+                    <FailureAlert
+                      size="compact"
+                      failure={workWait.failure}
+                      onRetry={() => void workWait.retry()}
                     />
                   )}
-                </section>
+                  {renderDocumentsBucket(
+                    "Recently opened",
+                    "documents-recent",
+                    "recent Documents",
+                    recentRead,
+                    recentWait,
+                    recent,
+                  )}
+                </>
               )}
             </>
           )}
@@ -1918,7 +1796,7 @@ export function Documents({
                   onDocumentClose?.();
                 }}
               >
-                <ArrowLeft aria-hidden="true" />
+                <DesktopIcon name="ArrowLeft" size="inherit" />
                 {backLabel.replace(/^Back to /, "")}
               </Button>
             </span>
@@ -1930,7 +1808,9 @@ export function Documents({
               onRetry={() => open(opening.id)}
             />
           ) : (
-            <EmptyState role="status" description="Opening Document…" />
+            <WaitingGate when={slowOpening}>
+              <EmptyState role="status" description="Opening Document…" />
+            </WaitingGate>
           )}
         </article>
       )}
@@ -1963,28 +1843,14 @@ export function Documents({
           backLabel={backLabel}
           preferReturnCrumb={preferReturnCrumb}
           {...(openGraph ? { onOpenGraph: openGraph } : {})}
-          onOpenPlan={(id) => {
-            setSelected(null);
-            places?.forget("documents", DOCUMENTS_PLACE_KEY);
-            onOpenPlan(id);
-          }}
-          onOpenTicket={(reference) => {
-            setSelected(null);
-            places?.forget("documents", DOCUMENTS_PLACE_KEY);
-            onOpenTicket(reference);
-          }}
+          onOpenPlan={(id) => followLink(() => onOpenPlan(id))}
+          onOpenTicket={(reference) =>
+            followLink(() => onOpenTicket(reference))
+          }
           onClose={() => {
-            const closedId = selected.id;
+            focusAfterClose.current = selected.id;
+            setLastClosed(selected.id);
             setSelected(null);
-            void refresh().then(() => {
-              if (navigator.current?.closest("[hidden]")) return;
-              const row = [
-                ...(navigator.current?.querySelectorAll<HTMLButtonElement>(
-                  "[data-document-row]",
-                ) ?? []),
-              ].find((button) => button.dataset.documentRow === closedId);
-              (row ?? searchTrigger.current)?.focus();
-            });
             onDocumentClose?.();
           }}
         >
@@ -2006,7 +1872,7 @@ export function Documents({
                         .then((doc) => {
                           setSelected(doc);
                           setKeptId(doc.id);
-                          refresh();
+                          void wrote();
                         }),
                     )
                   }
@@ -2024,14 +1890,28 @@ export function Documents({
           )}
         </Reader>
       )}
+      {!selected && !opening && !activeBrowseWait.empty && (
+        <div className="knowledge-document-home">
+          <EmptyState
+            anchor="center"
+            icon={<DesktopIcon name="FileText" size="inherit" />}
+            title="Choose a Document"
+            action={
+              onCapture && (
+                <Button variant="outline" size="compact" onClick={onCapture}>
+                  <DesktopIcon name="Plus" size={14} />
+                  New Document
+                </Button>
+              )
+            }
+          />
+        </div>
+      )}
       {capture && (
         <DocumentEditor
           initial={null}
           currentTicket={currentTicket}
-          onClose={() => {
-            onCaptureClose();
-            refresh();
-          }}
+          onClose={onCaptureClose}
         />
       )}
     </div>

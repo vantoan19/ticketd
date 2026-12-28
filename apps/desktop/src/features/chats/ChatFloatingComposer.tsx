@@ -8,10 +8,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { UserRound } from "lucide-react";
+import { UserRound } from "@/lib/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { ContextCount } from "@/features/chats/ChatContext";
 import { Composer } from "@/features/chats/Composer";
+import type { ComposerContext } from "@/features/chats/recipient";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
 import { ComposerControls } from "@/features/chats/ComposerControls";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
@@ -27,6 +28,7 @@ import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { draftOf, type SaveResult } from "@/features/chats/drafts";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  effectiveChat,
   composerControls,
   composerPlaceholder,
   isLive,
@@ -40,24 +42,31 @@ import {
   quotedMessage,
   useQuotes,
 } from "@/features/chats/quotes";
-import { lastAsk } from "@/features/chats/reports";
+import { lastAsk, lastUserMessageText } from "@/features/chats/reports";
 
 export type InspectorComposerBridge = {
   onSend: (
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
+    excluded?: string[],
   ) => Promise<SaveResult>;
   onQueue: (
     text: string,
     links: LinkRef[],
     attachments?: ChatAttachmentInput[],
+    recipient?: string,
+    excluded?: string[],
   ) => Promise<SaveResult>;
   onStop?: (() => Promise<void> | void) | undefined;
   onChangeSetting: (
     setting: "model" | "effort" | "permission",
     value: string,
   ) => Promise<void> | void;
+  /** The saved Agents and context list of the composer this one stands in for. */
+  agents?: Pick<ComposerMentions, "agents" | "elsewhere">;
+  context?: ComposerContext | undefined;
   answering: boolean;
   answeringQuestion?: string | undefined;
   questionPending?: boolean | undefined;
@@ -83,12 +92,20 @@ const nullSnapshot = (): InspectorComposerBridge | null => null;
 export function FloatingComposerPill({
   snapshot,
   bridgeStore,
+  shortcutActive = true,
 }: {
   snapshot: ChatSnapshot;
   bridgeStore?: InspectorComposerBridgeStore | undefined;
+  shortcutActive?: boolean | undefined;
 }) {
   const client = useChatClient();
-  const { chat, items } = snapshot;
+  const { items } = snapshot;
+  // The same effective Turn state the inline composer uses: a saved message
+  // still sending means the Turn is starting, so Enter queues in both layouts.
+  const chat = useMemo(
+    () => effectiveChat(snapshot.chat, items),
+    [snapshot.chat, items],
+  );
   const bridge = useSyncExternalStore(
     bridgeStore?.subscribe ?? noopSubscribe,
     bridgeStore?.snapshot ?? nullSnapshot,
@@ -202,6 +219,7 @@ export function FloatingComposerPill({
   const questionPending = bridge?.questionPending ?? false;
   const denied = bridge?.denied ?? false;
   const stopping = bridge?.stopping ?? chat.stopping;
+  const recalledMessage = lastUserMessageText(items);
   const showStop =
     Boolean(bridge?.onStop) ||
     (!bridge &&
@@ -254,7 +272,8 @@ export function FloatingComposerPill({
           above: <ComposerQuotes quotes={quotes} onRemove={removeQuote} />,
         })}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
-        mentions={fallbackMentions}
+        mentions={{ ...fallbackMentions, ...bridge?.agents }}
+        context={bridge?.context}
         controls={(text, currentAttachments) => {
           const next = composerControls(
             chat,
@@ -269,22 +288,32 @@ export function FloatingComposerPill({
             ? { ...next, enabled: false }
             : next;
         }}
-        onSend={(text, linksToSend, attachmentsToSend) =>
+        onSend={(text, linksToSend, attachmentsToSend, ...addressed) =>
           runWithFailure(
             answering ? "send your answer" : "send the message",
             () =>
               bridge
-                ? bridge.onSend(text, linksToSend, attachmentsToSend)
+                ? bridge.onSend(
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    ...addressed,
+                  )
                 : submitDirect("send", text, linksToSend, attachmentsToSend),
             () => retryRef.current?.(),
           )
         }
-        onQueue={(text, linksToSend, attachmentsToSend) =>
+        onQueue={(text, linksToSend, attachmentsToSend, ...addressed) =>
           runWithFailure(
             "queue the message",
             () =>
               bridge
-                ? bridge.onQueue(text, linksToSend, attachmentsToSend)
+                ? bridge.onQueue(
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    ...addressed,
+                  )
                 : submitDirect("queue", text, linksToSend, attachmentsToSend),
             () => retryRef.current?.(),
           )
@@ -296,6 +325,11 @@ export function FloatingComposerPill({
             client.sendQueuedNow(chat.id, head.id),
           ).catch(() => {});
         }}
+        {...(!answering &&
+          draftFiles.length === 0 &&
+          recalledMessage !== undefined && {
+            onArrowUpFromEmpty: () => draft.setText(recalledMessage, []),
+          })}
         {...(showStop && { onStop: handleStop })}
         stopLabel={stopWords(chat)}
         stopKey={false}
@@ -305,6 +339,7 @@ export function FloatingComposerPill({
             chat={chat}
             inputRef={inputRef}
             openers={openers}
+            shortcutActive={shortcutActive}
             onChange={handleChangeSetting}
           />
         }
@@ -319,11 +354,11 @@ export function FloatingComposerPill({
           ),
         })}
       />
-      {codex && (
+      {codex && chat.codex_account?.name && (
         <span className="chat-fine inline-flex min-w-0 items-center gap-2 px-1">
           <UserRound size={14} aria-hidden className="shrink-0" />
           <span className="wrap-anywhere">
-            Account: {chat.codex_account?.name ?? "System login"}
+            Account: {chat.codex_account.name}
           </span>
         </span>
       )}

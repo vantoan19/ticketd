@@ -4,7 +4,11 @@
 //! binding, so none of it needs a clock or a network to be exercised.
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, mpsc},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -77,6 +81,7 @@ pub struct Scheduler {
     running: Mutex<()>,
     /// The lock also guards Workspace replacement and ticks that have nothing to run.
     active_pass: Mutex<PassStatus>,
+    pass_count: AtomicU64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -143,6 +148,19 @@ fn failure(tick: &Result<Option<SyncStatus>, Error>) -> Option<Failure> {
     }
 }
 
+fn recovery_code(recovery: SyncRecovery) -> &'static str {
+    match recovery {
+        SyncRecovery::FolderMissing => "folder_missing",
+        SyncRecovery::AuthorizationExpired => "authorization_expired",
+        SyncRecovery::StorageFull => "storage_full",
+        SyncRecovery::Offline => "offline",
+        SyncRecovery::RateLimited => "rate_limited",
+        SyncRecovery::ServiceChanged => "service_changed",
+        SyncRecovery::CliUnavailable => "cli_unavailable",
+        SyncRecovery::Error => "error",
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -157,6 +175,7 @@ impl Scheduler {
             watch: Mutex::default(),
             running: Mutex::default(),
             active_pass: Mutex::default(),
+            pass_count: AtomicU64::new(0),
         }
     }
 
@@ -301,18 +320,40 @@ impl Scheduler {
         run: Run,
     ) -> Result<SyncStatus, Error> {
         lock(&self.active_pass).running = true;
-        let pass = ActivePass(&self.active_pass);
+        let active_pass = ActivePass(&self.active_pass);
         crate::wake::CHANGED.notify();
+        let pass = self.pass_count.fetch_add(1, Ordering::Relaxed) + 1;
+        let first_pass = pass == 1;
+        let started = Instant::now();
         // What this run takes with it needs no upload of its own afterwards.
         let mut taken = None;
-        let result = tracing::info_span!("workspace_sync_pass").in_scope(|| {
+        let result = tracing::info_span!("workspace_sync_pass", pass, first_pass).in_scope(|| {
+            tracing::info!(pass, first_pass, "Workspace sync pass started");
             workspace.and_then(|mut workspace| {
                 taken = Some(workspace.change_mark()?);
                 run(&mut workspace, binding.remote.as_ref(), &mut |progress| {
-                    pass.observe_upload(progress);
+                    active_pass.observe_upload(progress);
                 })
             })
         });
+        let elapsed_ms = crate::elapsed_ms(started);
+        match &result {
+            Ok(status) => tracing::info!(
+                pass,
+                first_pass,
+                elapsed_ms,
+                pending_uploads = status.pending_total,
+                recovery = status.recovery.map(recovery_code),
+                "Workspace sync pass finished"
+            ),
+            Err(error) => tracing::warn!(
+                pass,
+                first_pass,
+                elapsed_ms,
+                error_kind = error.kind().code(),
+                "Workspace sync pass failed"
+            ),
+        }
         let mut watch = lock(&self.watch);
         if let Some(taken) = taken {
             watch.seen_mark = watch.seen_mark.max(taken);
@@ -972,5 +1013,70 @@ mod tests {
         assert_eq!(desk.pending(), 1);
         let status = desk.scheduler.tick(5 * SECOND).unwrap().unwrap();
         assert_eq!(status.pending_uploads, []);
+    }
+
+    #[test]
+    fn first_and_subsequent_sync_passes_log_pass_number_and_elapsed_ms_without_sensitive_data() {
+        let desk = desk();
+        desk.workspace()
+            .create_ticket("Secret Scheduled Ticket")
+            .unwrap();
+        let logs_dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(logs_dir.path(), Default::default());
+
+        logs.with_default(|| {
+            assert!(desk.scheduler.tick(Duration::ZERO).unwrap().is_some());
+            desk.workspace().create_ticket("Second Ticket").unwrap();
+            assert_eq!(desk.scheduler.tick(2 * SECOND).unwrap(), None);
+            assert!(desk.scheduler.tick(5 * SECOND).unwrap().is_some());
+            desk.remote.fail(RemoteOp::List, 1, RemoteError::Offline);
+            assert!(desk.scheduler.tick(2 * MINUTE).unwrap().is_some());
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(logs_dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+        assert!(!lines.is_empty());
+        for line in &lines {
+            let text = line.to_string();
+            for secret in ["Secret Scheduled Ticket", "Second Ticket", "Desk A"] {
+                assert!(!text.contains(secret), "leaked {secret} in {text}");
+            }
+        }
+
+        let started_1 = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync pass started" && l["pass"] == 1)
+            .expect("pass 1 started");
+        assert_eq!(started_1["first_pass"], true);
+
+        let finished_1 = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync pass finished" && l["pass"] == 1)
+            .expect("pass 1 finished");
+        assert_eq!(finished_1["first_pass"], true);
+        assert!(finished_1["elapsed_ms"].is_u64());
+        assert_eq!(finished_1["pending_uploads"], 0);
+
+        let finished_2 = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync pass finished" && l["pass"] == 2)
+            .expect("pass 2 finished");
+        assert_eq!(finished_2["first_pass"], false);
+        assert!(finished_2["elapsed_ms"].is_u64());
+
+        let finished_3 = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync pass finished" && l["pass"] == 3)
+            .expect("pass 3 finished");
+        assert_eq!(finished_3["first_pass"], false);
+        assert_eq!(finished_3["recovery"], "offline");
+        assert!(finished_3["elapsed_ms"].is_u64());
     }
 }

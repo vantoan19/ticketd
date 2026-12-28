@@ -4,13 +4,13 @@ import {
   ArchiveRestore,
   ArrowUpRight,
   Copy,
-  FolderOpen,
   FileText,
+  FolderOpen,
   FolderPlus,
   MessageSquarePlus,
   Pencil,
   SquarePen,
-} from "lucide-react";
+} from "@/lib/icons";
 import { menuGroupSeparators, useMenuParts } from "@/components/ui/menu-parts";
 import { fileManagerName } from "@/lib/platform";
 

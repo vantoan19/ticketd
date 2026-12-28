@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { Bot, ExternalLink, UserRound } from "lucide-react";
+import { Bot, ExternalLink, UserRound } from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { PathText } from "@/components/ui/path-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingGate } from "@/components/ui/waiting";
 import {
-  useChatClient,
   type CodexAccount,
   type HarnessOptions,
   type HarnessStatus,
@@ -17,10 +17,13 @@ import {
   rememberedPick,
   rememberHarness,
   startPick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatFeature } from "@/features/chats/use-chats";
-import { useAgentChecks } from "@/features/settings/agent-checks";
+import { useChatRequests } from "@/features/chats/use-chats";
+import {
+  useAgentChecks,
+  useHarnessOptions,
+} from "@/features/chats/harness-store";
 import { UsageButton } from "@/features/sync-status/UsageDialog";
 import { useAgentUsage } from "@/features/sync-status/agent-usage";
 import {
@@ -44,6 +47,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
+import { useWaitingDelay } from "@/lib/waiting";
 import "./agent-settings.css";
 
 /**
@@ -69,6 +73,7 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
   const name = agent?.name ?? info?.name ?? id;
   const markId = agent?.mark_id ?? info?.mark_id;
   const summary = agent && <UsageButton agent={agent} usage={usage} />;
+  const waiting = useWaitingDelay(!agent, id);
   if (id === "codex") {
     return <CodexPage agent={agent} onBack={onBack} checkAgain={checkAgain} />;
   }
@@ -86,16 +91,18 @@ export function AgentPage({ id, onBack }: { id: string; onBack: () => void }) {
       {agent ? (
         <AgentFacts agent={agent} checkAgain={checkAgain} usage={summary} />
       ) : (
-        <div role="status" aria-label={`Checking ${name}`}>
-          <SettingsSection title="Sign-in">
-            <SettingsList>
-              <SettingsRow>
-                <Skeleton className="h-2.5 w-30" />
-                <Skeleton className="mt-2 h-2 w-50" />
-              </SettingsRow>
-            </SettingsList>
-          </SettingsSection>
-        </div>
+        <WaitingGate when={waiting}>
+          <div role="status" aria-label={`Checking ${name}`}>
+            <SettingsSection title="Sign-in">
+              <SettingsList>
+                <SettingsRow>
+                  <Skeleton className="h-2.5 w-30" />
+                  <Skeleton className="mt-2 h-2 w-50" />
+                </SettingsRow>
+              </SettingsList>
+            </SettingsSection>
+          </div>
+        </WaitingGate>
       )}
     </SettingsDrillIn>
   );
@@ -108,13 +115,14 @@ function CodexPage({
 }: {
   agent: HarnessStatus | undefined;
   onBack: () => void;
-  checkAgain: () => void;
+  checkAgain: () => void | Promise<void>;
 }) {
   const [defaultAccount, setDefaultAccount] = useState<CodexAccount | null>();
   const ready = Boolean(agent?.usable);
   const canStart =
     ready || Boolean(defaultAccount && agent?.status === "not_signed_in");
   const line = agent ? agentLine(agent) : null;
+  const waiting = useWaitingDelay(!agent);
   return (
     <SettingsDrillIn
       parent="agents"
@@ -159,7 +167,9 @@ function CodexPage({
       {agent ? (
         <CodexInstallation agent={agent} checkAgain={checkAgain} />
       ) : (
-        <p role="status">Checking Codex…</p>
+        <WaitingGate when={waiting}>
+          <p role="status">Checking Codex…</p>
+        </WaitingGate>
       )}
     </SettingsDrillIn>
   );
@@ -226,7 +236,7 @@ function AgentSignIn({
         <SettingsRow
           leading={
             <SettingsRowTile>
-              <UserRound />
+              <UserRound size={18} />
             </SettingsRowTile>
           }
           title={
@@ -359,25 +369,13 @@ function NotFound({ agent }: { agent: HarnessStatus }) {
  * What New Chat last used for this agent, as a fact with the way to change it:
  * a remembered pick, named as New Chat names it. It is not a second picker.
  */
-function useNewChatStart(
-  { id, path, version }: HarnessStatus,
-  accountId?: string,
-) {
-  const client = useChatClient();
-  const [options, setOptions] = useState<HarnessOptions | null | undefined>(
-    undefined,
-  );
-  useEffect(() => {
-    let current = true;
-    client.harnessOptions(id, accountId).then(
-      (offered) => current && setOptions(offered),
-      () => current && setOptions(null),
-    );
-    return () => {
-      current = false;
-    };
-  }, [client, id, accountId, path, version]);
-  return options;
+function useNewChatStart({ id }: HarnessStatus, accountId?: string) {
+  const catalog = useHarnessOptions(id, accountId, { enabled: true });
+  if (!catalog) return undefined;
+  if (catalog.phase === "done") {
+    return catalog.error ? null : catalog.options;
+  }
+  return catalog.options ?? undefined;
 }
 
 function CodexChatStart({
@@ -388,7 +386,7 @@ function CodexChatStart({
   account: CodexAccount | null;
 }) {
   const options = useNewChatStart(agent, account?.id);
-  const start = options && startLine(options);
+  const start = options && startLine(options, account?.id);
   return (
     <span className="codex-chat-start wrap-anywhere">
       New Chats use {account?.name ?? "System login"}
@@ -398,7 +396,7 @@ function CodexChatStart({
 }
 
 function OpenNewChat({ harnessId }: { harnessId: string }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   return (
     <Button
       type="button"
@@ -417,16 +415,19 @@ function OpenNewChat({ harnessId }: { harnessId: string }) {
 function NewChatStart({ agent }: { agent: HarnessStatus }) {
   const options = useNewChatStart(agent);
   const line = options ? startLine(options) : options;
+  const waiting = useWaitingDelay(line === undefined, agent.id);
   return (
     <SettingsSection title="New Chat starts with">
       <SettingsList>
         <SettingsRow
           title={
-            line === undefined ? (
-              <Skeleton className="h-2.5 w-50" />
-            ) : (
-              (line ?? `${agent.name}’s own settings`)
-            )
+            line === undefined
+              ? waiting && (
+                  <WaitingGate when={waiting}>
+                    <Skeleton className="h-2.5 w-50" />
+                  </WaitingGate>
+                )
+              : (line ?? `${agent.name}’s own settings`)
           }
           description={`What you last chose for ${agent.name}. Change it in New Chat.`}
           trailing={<OpenNewChat harnessId={agent.id} />}
@@ -437,8 +438,11 @@ function NewChatStart({ agent }: { agent: HarnessStatus }) {
 }
 
 /** "Opus 5.5 · High · Ask before edits": the remembered pick, in the picker's own words. */
-function startLine(options: HarnessOptions) {
-  const pick = startPick(options, rememberedPick(options.harness_id));
+function startLine(options: HarnessOptions, accountId?: string | null) {
+  const pick = startPick(
+    options,
+    rememberedPick(options.harness_id, accountId),
+  );
   const model = modelOf(options, pick);
   const effort = model?.efforts.find(
     (effort) => effort.id === pick.effort,

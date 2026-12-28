@@ -94,6 +94,18 @@ async function openPlan(
       switch (command) {
         case "list_plans":
           return [plan];
+        case "plan_dependency_graph":
+          return {
+            nodes: members.map((ticket) => ({ ...ticket, boundary: false })),
+            edges: [],
+            max_nodes: 50,
+            max_depth: 1,
+            max_edges: 300,
+            max_work: 3000,
+            omitted_neighbors: false,
+            omitted_edges: false,
+            truncated: false,
+          };
         case "show_plan":
           return {
             plan,

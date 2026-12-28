@@ -4,12 +4,12 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 import { ticketStatusChoices } from "./ticket-source";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 
 type Gesture = {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   element: HTMLButtonElement;
   pointer: number;
   startX: number;
@@ -222,7 +222,7 @@ export function useBoardDrag(workspace: TicketWorkspace) {
     board,
     preview,
     drag,
-    start(event: ReactPointerEvent<HTMLButtonElement>, ticket: Ticket) {
+    start(event: ReactPointerEvent<HTMLButtonElement>, ticket: BrowseTicket) {
       suppressedClick.current = null;
       if (
         event.button !== 0 ||

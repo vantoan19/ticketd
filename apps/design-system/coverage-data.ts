@@ -13,6 +13,10 @@ type Row = {
 };
 export type Report = {
   rows: Row[];
+  stories: (Pick<Entry, "id" | "title" | "name" | "tags"> & {
+    source: string;
+    approved: boolean;
+  })[];
   errors: string[];
   other: Pick<Entry, "name" | "title" | "id" | "tags">[];
 };

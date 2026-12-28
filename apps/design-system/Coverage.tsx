@@ -26,7 +26,7 @@ export function Coverage({ report = generated }: { report?: Report }) {
         Storybook to generate the inventory.
       </p>
     );
-  const { rows, errors, other } = report;
+  const { rows, stories, errors, other } = report;
   const search = coverageKey(query);
   const shown = rows.filter(
     (row) =>
@@ -51,6 +51,10 @@ export function Coverage({ report = generated }: { report?: Report }) {
       <section aria-label="Catalog checks" className="coverage-checks">
         <div>
           <strong>{rows.length}</strong> entries
+        </div>
+        <div>
+          <strong>{stories.filter((story) => story.approved).length}</strong> of{" "}
+          <strong>{stories.length}</strong> stories approved as references
         </div>
         <div>
           <strong>{errors.length}</strong> blocking issues

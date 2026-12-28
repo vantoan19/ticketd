@@ -9,6 +9,11 @@
   overflow: hidden;
 }
 
+:root[data-theme="dark"] .ui-popover[data-variant="confirm"],
+[data-theme-preview="dark"] .ui-popover[data-variant="confirm"] {
+  border: 1px solid var(--border);
+}
+
 .ui-popover[data-variant="confirm"] > [data-slot="popover-body"] {
   min-height: 0;
   overflow-y: auto;
@@ -22,7 +27,7 @@
 .ui-confirm-popover-content {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .ui-confirm-popover-header {

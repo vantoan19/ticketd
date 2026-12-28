@@ -100,7 +100,12 @@ it("opens local review evidence with theme-preserving story links and explicit e
     checks: ["Button tests passed"],
     exceptions: ["Temporary spacing exception"],
     changes: [
-      { source: "button.tsx", stories: [story], tests: ["button.test.tsx"] },
+      {
+        source: "button.tsx",
+        consumers: ["apps/desktop/src/App.tsx"],
+        stories: [story],
+        tests: ["button.test.tsx"],
+      },
     ],
   };
   const file = new File([JSON.stringify(report)], "review.json", {
@@ -111,6 +116,7 @@ it("opens local review evidence with theme-preserving story links and explicit e
   });
   expect(await screen.findByText("Temporary spacing exception")).toBeDefined();
   expect(screen.getByText("Button tests passed")).toBeDefined();
+  expect(screen.getByText("apps/desktop/src/App.tsx")).toBeDefined();
   expect(
     screen.getByRole("link", { name: /Button.*Primary/ }).getAttribute("href"),
   ).toBe("./?path=/story/components-button--primary&globals=theme:light");

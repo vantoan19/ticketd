@@ -5,10 +5,12 @@ import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
+import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
+  attentionChatsSchema,
   backgroundTaskOutputSchema,
   chatAttachmentPreviewSchema,
   chatChangeSchema,
@@ -26,6 +28,7 @@ import {
   harnessInfoSchema,
   harnessOptionsSchema,
   harnessSkillSchema,
+  harnessSnapshotSchema,
   harnessStatusSchema,
   harnessReadinessSchema,
   linkedRecordSchema,
@@ -92,6 +95,38 @@ export type HostBridge = {
   pickFolder(): Promise<string | null>;
   saveFile(name: string): Promise<string | null>;
 };
+
+const agentChoiceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  handle: z.string(),
+});
+
+const followedChatSchema = z.object({
+  chat_id: z.string(),
+  title: z.string(),
+  agent_name: z.string(),
+});
+
+const chatAgentsSchema = z.object({
+  follows: followedChatSchema.nullish(),
+  followed_by: z.array(followedChatSchema).optional(),
+  choices: z.array(agentChoiceSchema),
+  elsewhere: z
+    .array(agentChoiceSchema.extend({ reason: z.string() }))
+    .optional(),
+  answering: agentChoiceSchema.nullish(),
+  skipped: z
+    .array(z.object({ message_id: z.string(), excluded: z.array(z.string()) }))
+    .optional(),
+  inputs: z.array(
+    z.object({
+      message_id: z.string(),
+      agent_id: z.string(),
+      agent_name: z.string(),
+    }),
+  ),
+});
 
 export function tauriBridge(): HostBridge {
   return {
@@ -208,11 +243,11 @@ export function createHostChatClient(
     };
   }
 
-  /** Feeds awaiting their view. Readers without a signal use the Chat ID. */
-  const unclaimed = new Map<Feed["key"], Feed>();
+  /** Each open view has its own feed. Readers without a signal use the Chat ID. */
+  const feeds = new Map<Feed["key"], Feed>();
   function close(feed: Feed) {
     if (feed.closed) return;
-    if (unclaimed.get(feed.key) === feed) unclaimed.delete(feed.key);
+    if (feeds.get(feed.key) === feed) feeds.delete(feed.key);
     feed.closed = true;
     feed.waiting = [];
     feed.removeAbortListener?.();
@@ -251,6 +286,8 @@ export function createHostChatClient(
       subscribeTo("chat-overview", chatOverviewSchema, listener),
     listChats: async (scope) =>
       z.array(chatSummarySchema).parse(await call("chat_list", { scope })),
+    listAttentionChats: async () =>
+      attentionChatsSchema.parse(await call("chat_list_attention")),
     harnesses: async (force, readinessOnly) =>
       z
         .array(harnessStatusSchema)
@@ -260,6 +297,23 @@ export function createHostChatClient(
             force ? { force } : readinessOnly ? { readinessOnly } : undefined,
           ),
         ),
+    harnessSnapshots: async () =>
+      z
+        .array(harnessSnapshotSchema)
+        .parse(await call("chat_harness_snapshots")),
+    onHarnessSnapshot: (listener) =>
+      subscribeTo("chat-harness-snapshot", harnessSnapshotSchema, listener),
+    refreshHarnessTarget: async (harnessId, options) =>
+      harnessSnapshotSchema.parse(
+        await call("chat_refresh_harness_target", {
+          harnessId,
+          ...(options?.accountId && { accountId: options.accountId }),
+          ...(options?.force !== undefined && { force: options.force }),
+          ...(options?.withUsage !== undefined && {
+            withUsage: options.withUsage,
+          }),
+        }),
+      ),
     onHarnessReadiness: (listener) =>
       subscribeTo("chat-harness-readiness", harnessReadinessSchema, listener),
     trackCodexAccounts: async (accountIds) =>
@@ -316,11 +370,12 @@ export function createHostChatClient(
     },
     harnessCatalog: async () =>
       z.array(harnessInfoSchema).parse(await call("chat_harness_catalog")),
-    harnessOptions: async (harnessId, codexAccountId) =>
+    harnessOptions: async (harnessId, codexAccountId, force) =>
       harnessOptionsSchema.parse(
         await call("chat_harness_options", {
           harnessId,
           ...(codexAccountId && { codexAccountId }),
+          ...(force && { force }),
         }),
       ),
     harnessSkills: async (harnessId, folder, codexAccountId) =>
@@ -361,6 +416,10 @@ export function createHostChatClient(
         .parse(await call("chat_folder_use", { path })),
     createChat: async (input) =>
       createdChatSchema.parse(await call("chat_create", { input })),
+    branchFromMessage: async (input) =>
+      createdChatSchema.parse(
+        await call("chat_branch_from_message", { input }),
+      ),
     async openChat(id, signal, history) {
       const key = signal ?? id;
       const feed: Feed = { key, waiting: [], last: 0, closed: false };
@@ -371,7 +430,6 @@ export function createHostChatClient(
           await call("chat_open", {
             chatId: id,
             ...(history && { historyStart: history.start }),
-            ...(history?.loadEarlier && { loadEarlier: true }),
             changes,
           }),
         );
@@ -389,9 +447,9 @@ export function createHostChatClient(
       } else if (signal?.aborted) {
         close(feed);
       } else {
-        const earlier = unclaimed.get(key);
+        const earlier = feeds.get(key);
         if (earlier) close(earlier);
-        unclaimed.set(key, feed);
+        feeds.set(key, feed);
         if (signal) {
           const cancel = () => close(feed);
           signal.addEventListener("abort", cancel, { once: true });
@@ -401,10 +459,20 @@ export function createHostChatClient(
       }
       return opened.snapshot;
     },
+    async loadEarlier(id, before, signal) {
+      const feed = feeds.get(signal);
+      if (feed?.subscription === undefined || feed.closed || !feed.listener)
+        throw new Error("This Chat view has closed.");
+      await run("chat_earlier", {
+        chatId: id,
+        before,
+        subscription: feed.subscription,
+      });
+    },
     subscribe(id, cursor, listener, signal) {
       const key = signal ?? id;
-      const feed = unclaimed.get(key);
-      if (!feed || feed.closed || feed.last !== cursor) {
+      const feed = feeds.get(key);
+      if (!feed || feed.closed || feed.listener || feed.last !== cursor) {
         // No feed follows that snapshot: the view opens the Chat again.
         let current = true;
         queueMicrotask(() => {
@@ -414,7 +482,6 @@ export function createHostChatClient(
           current = false;
         };
       }
-      unclaimed.delete(key);
       feed.listener = listener;
       for (const change of feed.waiting.splice(0)) {
         if (feed.closed) break;
@@ -426,7 +493,7 @@ export function createHostChatClient(
         close(feed);
       };
     },
-    send: (id, text, links = [], attachments, queueEdit) =>
+    send: (id, text, links = [], attachments, queueEdit, recipient, excluded) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -434,7 +501,31 @@ export function createHostChatClient(
         links,
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
+        ...(recipient && { recipient }),
+        ...(excluded?.length && { excluded }),
       }),
+    agents: async (chatId) =>
+      chatAgentsSchema.parse(await call("chat_agents", { chatId })),
+    continueChat: async (input) =>
+      createdChatSchema.parse(await call("chat_continue", { input })),
+    previewContext: async ({
+      chatId,
+      home,
+      recipient,
+      continues,
+      text,
+      links,
+    }) =>
+      z.array(sectionSchema).parse(
+        await call("chat_context_preview", {
+          ...(chatId && { chatId }),
+          ...(home && { home }),
+          ...(recipient && { recipient }),
+          ...(continues && { continues }),
+          text,
+          links,
+        }),
+      ),
     async captureAttachment(file) {
       const limit = z
         .number()
@@ -492,7 +583,15 @@ export function createHostChatClient(
           destination,
         });
     },
-    queue: (id, text, links = [], attachments, queueEdit) =>
+    queue: (
+      id,
+      text,
+      links = [],
+      attachments,
+      queueEdit,
+      recipient,
+      excluded,
+    ) =>
       run("chat_send", {
         chatId: id,
         text,
@@ -500,6 +599,8 @@ export function createHostChatClient(
         links,
         ...(attachments && { attachments }),
         ...(queueEdit && { queueEdit }),
+        ...(recipient && { recipient }),
+        ...(excluded?.length && { excluded }),
       }),
     linkedTo: async (link) =>
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),
@@ -566,6 +667,9 @@ export function createHostChatClient(
     resolveUncertain: (id, messageId, decision) =>
       run("chat_resolve_uncertain", { chatId: id, messageId, decision }),
     checkAgain: (id) => run("chat_check_again", { chatId: id }),
+    scheduleContinue: (id, continueAt) =>
+      run("chat_schedule_continue", { chatId: id, continueAt }),
+    cancelContinue: (id) => run("chat_cancel_continue", { chatId: id }),
     setFolder: (id, path) => run("chat_set_folder", { chatId: id, path }),
     rename: (id, title) => run("chat_rename", { chatId: id, title }),
     archive: (id) =>

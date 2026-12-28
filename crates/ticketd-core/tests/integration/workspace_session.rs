@@ -184,6 +184,23 @@ fn a_reader_and_a_writer_do_not_wait_for_each_other() {
     assert_eq!(titles(&session.workspace().unwrap()), ["First", "Second"]);
 }
 
+/// Two of SQLite's build options each put one lock around what every connection of the
+/// process does: counting memory, and sharing it between page caches. Overlapping uses
+/// then wait for each other whatever they read. `.cargo/config.toml` builds without both.
+#[test]
+fn sqlite_is_built_without_its_two_memory_locks() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    let built_with = |option: &str| -> bool {
+        connection
+            .query_row("SELECT sqlite_compileoption_used(?1)", [option], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    assert!(built_with("DEFAULT_MEMSTATUS=0"));
+    assert!(!built_with("ENABLE_MEMORY_MANAGEMENT"));
+}
+
 /// A newer ticketd that migrated the file meanwhile is found on the next use, which
 /// refuses it as newer like any open.
 #[test]

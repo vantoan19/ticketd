@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { Pin } from "lucide-react";
+import { DesktopIcon } from "./desktop-icon";
 import { IconButton } from "./icon-button";
 import { CopyButton } from "./copy-button";
 import { RevealButton } from "./reveal-button";
@@ -33,7 +33,7 @@ function ReportActions({
         aria-pressed={pinned}
         onClick={() => setPinned(!pinned)}
       >
-        <Pin aria-hidden fill={pinned ? "currentColor" : "none"} />
+        <DesktopIcon name="Pin" />
       </IconButton>
       <CopyButton
         label="Copy filename"
@@ -64,7 +64,7 @@ const meta = {
       },
     },
   },
-  args: { disabled: false, size: "icon-sm", caption: false },
+  args: { disabled: false, size: "icon-compact", caption: false },
   argTypes: {
     size: {
       control: "select",

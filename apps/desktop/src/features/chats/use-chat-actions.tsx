@@ -5,6 +5,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient, type Retention } from "@/features/chats/client";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { validateChatTitle } from "./chat-title";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 
@@ -59,18 +60,19 @@ export function useChatActions({
 }): ChatActions {
   const client = useChatClient();
   const statusLine = useStatusLine();
+  const ownerEnding = useOwnerEndingGuard();
   const act = (
     name: string,
     action: () => Promise<void>,
     done?: () => void,
-  ): void =>
-    void action().then(
+  ): Promise<void> =>
+    action().then(
       () => {
         onResult(null);
         done?.();
       },
       (reason: unknown) =>
-        onResult(chatFailure(reason, name, () => act(name, action, done))),
+        onResult(chatFailure(reason, name, () => void act(name, action, done))),
     );
   const titleId = useId();
   const titleErrorId = `${titleId}-error`;
@@ -106,17 +108,17 @@ export function useChatActions({
       movingFocus.current = false;
     },
     markRead: () =>
-      act(
+      void act(
         chat.unseen ? "mark the Chat as read" : "mark the Chat as unread",
         () =>
           chat.unseen ? client.markRead(chat.id) : client.markUnread(chat.id),
       ),
     mute: () =>
-      act(chat.muted ? "unmute the Chat" : "mute the Chat", () =>
+      void act(chat.muted ? "unmute the Chat" : "mute the Chat", () =>
         client.setMuted(chat.id, !chat.muted),
       ),
     pin: () =>
-      act(chat.pinned ? "unpin the Chat" : "pin the Chat", () =>
+      void act(chat.pinned ? "unpin the Chat" : "pin the Chat", () =>
         client.setPinned(chat.id, !chat.pinned),
       ),
     rename: () => {
@@ -132,59 +134,80 @@ export function useChatActions({
         onLink();
       }),
     archive: () =>
-      act(
-        "archive the Chat",
-        () => client.archive(chat.id),
+      void ownerEnding.guard(
+        {
+          owner: { kind: "chat", id: chat.id },
+          name: chat.title,
+          action: "archive",
+          returnFocus,
+        },
         () =>
-          statusLine.show({
-            message: "Archived the Chat",
-            undo: () => client.unarchive(chat.id),
-          }),
+          act(
+            "archive the Chat",
+            () => client.archive(chat.id),
+            () =>
+              statusLine.show({
+                message: "Archived the Chat",
+                undo: () => client.unarchive(chat.id),
+              }),
+          ),
       ),
     trash: () =>
-      act(
-        "move the Chat to Trash",
-        () => client.trash(chat.id),
+      void ownerEnding.guard(
+        {
+          owner: { kind: "chat", id: chat.id },
+          name: chat.title,
+          action: "trash",
+          returnFocus,
+        },
         () =>
-          statusLine.show({
-            message: "Moved the Chat to Trash",
-            undo: () => client.restore(chat.id),
-          }),
+          act(
+            "move the Chat to Trash",
+            () => client.trash(chat.id),
+            () =>
+              statusLine.show({
+                message: "Moved the Chat to Trash",
+                undo: () => client.restore(chat.id),
+              }),
+          ),
       ),
     dialog: (
-      <DialogShell
-        open={renameOpen}
-        onOpenChange={setRenameOpen}
-        title="Rename Chat"
-        size="sm"
-        primaryLabel="Save name"
-        blockedReason={saving ? "Saving…" : blockedReason}
-        blockedReasonId={titleErrorId}
-        busy={saving}
-        onSubmit={() => void saveTitle()}
-        returnFocus={returnFocus}
-        error={
-          renameFailure && <FailureAlert failure={renameFailure.failure} />
-        }
-      >
-        <FieldGroup>
-          <Field data-invalid={blockedReason ? true : undefined}>
-            <FieldLabel htmlFor={titleId}>Chat title</FieldLabel>
-            <Input
-              id={titleId}
-              aria-invalid={blockedReason ? true : undefined}
-              aria-describedby={blockedReason ? titleErrorId : undefined}
-              value={draftTitle}
-              readOnly={saving}
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => {
-                setDraftTitle(event.target.value);
-                setRenameFailure(null);
-              }}
-            />
-          </Field>
-        </FieldGroup>
-      </DialogShell>
+      <>
+        <DialogShell
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+          title="Rename Chat"
+          size="sm"
+          primaryLabel="Save name"
+          blockedReason={saving ? "Saving…" : blockedReason}
+          blockedReasonId={titleErrorId}
+          busy={saving}
+          onSubmit={() => void saveTitle()}
+          returnFocus={returnFocus}
+          error={
+            renameFailure && <FailureAlert failure={renameFailure.failure} />
+          }
+        >
+          <FieldGroup>
+            <Field data-invalid={blockedReason ? true : undefined}>
+              <FieldLabel htmlFor={titleId}>Chat title</FieldLabel>
+              <Input
+                id={titleId}
+                aria-invalid={blockedReason ? true : undefined}
+                aria-describedby={blockedReason ? titleErrorId : undefined}
+                value={draftTitle}
+                readOnly={saving}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => {
+                  setDraftTitle(event.target.value);
+                  setRenameFailure(null);
+                }}
+              />
+            </Field>
+          </FieldGroup>
+        </DialogShell>
+        {ownerEnding.dialog}
+      </>
     ),
   };
 }

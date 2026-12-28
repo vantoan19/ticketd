@@ -66,7 +66,6 @@ test("File Details edits a saved missing file and reflects later Workspace tag e
                   tags: names,
                   family: "text",
                   pdf_pages: null,
-                  missing: true,
                   home: null,
                   used_in: 0,
                   legacy_drafts_pending: false,
@@ -82,8 +81,11 @@ test("File Details edits a saved missing file and reflects later Workspace tag e
           unused_size_bytes: 0,
         };
       case "attachment_availability":
+        return [{ id: file.id, state: "downloaded", progress: null }];
       case "attachment_home_set":
         return [];
+      case "missing_attachments":
+        return [file.id];
       case "attachment_workspace_id":
         return "workspace";
       case "record_attachment_open":

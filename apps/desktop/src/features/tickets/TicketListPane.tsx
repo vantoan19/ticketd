@@ -1,26 +1,24 @@
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type RefObject,
   type ReactNode,
 } from "react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
-import {
-  ArchiveRestore,
-  Layers,
-  SearchX,
-  Ticket as TicketIcon,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "@/lib/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { FailureDetails, FailureState } from "@/components/ui/failure-alert";
+import { WaitingGate } from "@/components/ui/waiting";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/ui/pager";
 import { Count } from "@/components/ui/count";
@@ -33,8 +31,9 @@ import {
   useStatusLine,
   useStatusLineInset,
 } from "@/components/ui/use-status-line";
+import { HiddenContext } from "@/lib/workspace-reads";
 import { emptyCopy } from "@/lib/empty-copy";
-import { noun, ofTotal } from "@/lib/format";
+import { noun } from "@/lib/format";
 import {
   usePlanAction,
   type PlanViewState,
@@ -53,15 +52,24 @@ import {
 import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
 import { TicketBoard } from "./TicketBoard";
+import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
+import { BoardUnlocks } from "./BoardUnlocks";
+import {
+  markProgrammaticScroll,
+  watchManualScroll,
+} from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
+import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
 import type { BulkEdit } from "@/features/tickets/useBulkEdit";
-import type { Ticket } from "@/lib/api/client";
+import type { BrowseTicket } from "@/lib/api/client";
 import {
   PAGE_SIZE,
   type TicketWorkspace,
 } from "@/features/tickets/useTicketWorkspace";
+
+const EMPTY_SELECTION: string[] = [];
 
 type Props = Parameters<typeof TicketListBody>[0];
 
@@ -87,24 +95,39 @@ function TicketListBody({
   onCreate,
   filtersMenu: sharedFiltersMenu,
   planHeader,
+  selectedOverride,
+  navigator,
   hidden,
   visible = true,
+  coldStartSkeleton = false,
+  holdColdSkeleton = false,
+  onColdStartSkeletonDone,
   projectNotice,
 }: {
   workspace: TicketWorkspace;
   bulk: BulkEdit;
   listRef: RefObject<HTMLElement | null>;
   planState: PlanViewState;
-  onOpen: (reference: string) => void;
+  onOpen: (reference: string, options?: RecordClickOptions) => void;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
   filtersMenu?: FiltersMenuState;
   /** The Plan's header, when it sits over this pane beside an open ticket. */
   planHeader?: ReactNode;
+  /** Active ticket tab highlight when a Plan shows tickets in its Tabs panel. */
+  selectedOverride?: string | null;
+  /** The List shares the window with the selected ticket. */
+  navigator?: boolean;
   /** The Plan's Flow is shown in its place; the list stays mounted. */
   hidden?: boolean;
   /** False when covered by another view, expanded detail, or stacked narrow detail. */
   visible?: boolean;
+  /** True when booted from a static Frame 1 skeleton shell before initial tickets settle. */
+  coldStartSkeleton?: boolean;
+  /** Keeps cold-start skeletons waiting while initial workspace-info classification settles. */
+  holdColdSkeleton?: boolean;
+  /** Clears the one-shot cold-start skeleton flag once initial load or navigation settles. */
+  onColdStartSkeletonDone?: () => void;
   projectNotice?: ReactNode;
 }) {
   const { ticketRows, planListDone } = usePreferences();
@@ -157,19 +180,103 @@ function TicketListBody({
       : null;
   const headerTotal = boardTotal ?? total;
   const boardEmpty =
+    workspace.layout === "board" &&
     boardTotal === 0 &&
-    !loading &&
-    !queryError &&
-    !refreshFailed &&
-    tickets.length === 0 &&
     workspace.board.columns.every(
       (column) =>
         !column.loading && !column.error && column.tickets.length === 0,
     );
-  // Back from the Board, or in place of the placeholders, the rows fade up top
-  // first, once.
-  const waiting = loading && tickets.length === 0;
-  const { cascade, done: cascaded } = useListCascade(workspace.layout, waiting);
+  // A selection belongs to the view it was made in. Another scope, search,
+  // filter or layout drops it, so the bar never acts on tickets that are no
+  // longer listed; the board has no bar, so a selection never waits hidden
+  // there (list B-08). Showing more keeps it.
+  const viewKey = JSON.stringify([
+    workspace.layout,
+    filter,
+    query,
+    plan,
+    status,
+    tags,
+    workspace.tagGroups,
+    availability,
+    family,
+    source,
+    trash,
+    navigation,
+  ]);
+  const listScopeKey = JSON.stringify([
+    filter,
+    plan,
+    status,
+    tags,
+    workspace.tagGroups,
+    availability,
+    family,
+    source,
+    query,
+    trash,
+  ]);
+  // Wait for placeholders only once the current list has been replaced: kept
+  // rows stay visible without filtering during the 300 ms grace period, then
+  // placeholders take their place. An occluded cold start (document hidden
+  // while listKnown === false) also keeps waiting rather than clearing into empty.
+  const waiting =
+    (loading ||
+      holdColdSkeleton ||
+      (coldStartSkeleton && workspace.listKnown === false)) &&
+    !queryError;
+  const initialViewKey = useRef(viewKey);
+  useEffect(() => {
+    if (coldStartSkeleton && (!waiting || viewKey !== initialViewKey.current)) {
+      onColdStartSkeletonDone?.();
+    }
+  }, [coldStartSkeleton, waiting, viewKey, onColdStartSkeletonDone]);
+  const listFailed = queryError || (refreshFailed && tickets.length === 0);
+  const listReadyForEmpty =
+    !waiting && !listFailed && !refreshFailed && workspace.listKnown !== false;
+  const {
+    cascade,
+    done: cascaded,
+    showPlaceholders,
+    continuousPlaceholders,
+  } = useListCascade(workspace.layout, waiting, viewKey, {
+    immediateInitial: coldStartSkeleton,
+  });
+  const [settledList, setSettledList] = useState({
+    scopeKey: listScopeKey,
+    grouped,
+    counts,
+    trash,
+    project: navigation.project,
+    plan: navigation.plan,
+    readyView: navigation.kind === "ready",
+    singleStatus: navigation.kind === "ready" || navigation.kind === "progress",
+  });
+  if (
+    !waiting &&
+    (settledList.scopeKey !== listScopeKey ||
+      settledList.grouped !== grouped ||
+      settledList.counts !== counts ||
+      settledList.trash !== trash ||
+      settledList.project !== navigation.project ||
+      settledList.plan !== navigation.plan ||
+      settledList.readyView !== (navigation.kind === "ready") ||
+      settledList.singleStatus !==
+        (navigation.kind === "ready" || navigation.kind === "progress"))
+  ) {
+    setSettledList({
+      scopeKey: listScopeKey,
+      grouped,
+      counts,
+      trash,
+      project: navigation.project,
+      plan: navigation.plan,
+      readyView: navigation.kind === "ready",
+      singleStatus:
+        navigation.kind === "ready" || navigation.kind === "progress",
+    });
+  }
+  const tabNavigator = navigator ? (selectedOverride ?? null) : null;
   // A Plan scope shows the Plan's own header instead of a plain title.
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
   const planAction = usePlanAction(planState);
@@ -182,6 +289,37 @@ function TicketListBody({
   const scopedPlan = plans.find((item) => item.id === planScope);
   // An archived Plan is read-only: no new tickets into it, no removing from it.
   const planWritable = scopedPlan !== undefined && !scopedPlan.archived;
+  const removePlanTicket = useCallback(
+    (ticket: BrowseTicket) => {
+      if (!scopedPlan) return null;
+      return (
+        <IconButton
+          disabled={planState.pending}
+          label={`Remove ${ticket.reference} from ${scopedPlan.name}`}
+          tooltipSide="top"
+          onClick={() => {
+            // A second click lands on the row that moved up:
+            // ignore clicks for 400ms after a removal (P7).
+            if (!allowRemoval(lastRemoval)) return;
+            const { reference } = ticket;
+            const { id, name } = scopedPlan;
+            void planAction(
+              () => plansClient.setMember(reference, null),
+              `remove ${reference} from ${name}`,
+              {
+                message: `Removed ${reference} from ${name}`,
+                undo: () =>
+                  planState.apply(() => plansClient.setMember(reference, id)),
+              },
+            );
+          }}
+        >
+          <X />
+        </IconButton>
+      );
+    },
+    [scopedPlan, planState, planAction],
+  );
   const scopedProject =
     !trash && !scopedPlan
       ? projects.find((project) => project.id === navigation.project)
@@ -247,36 +385,20 @@ function TicketListBody({
     total === 0 &&
     tickets.length === 0 &&
     !filtered;
-  const visibleTickets = tickets.filter(
-    (item) =>
-      filter === "all" ||
-      (filter === "unlinked"
-        ? item.project_id === null
-        : item.project_id === filter),
-  );
+  const visibleTickets = waiting
+    ? tickets
+    : tickets.filter(
+        (item) =>
+          filter === "all" ||
+          (filter === "unlinked"
+            ? item.project_id === null
+            : item.project_id === filter),
+      );
   const visibleTicketsRef = useRef(visibleTickets);
   useEffect(() => {
     visibleTicketsRef.current = visibleTickets;
   });
-  // A selection belongs to the view it was made in. Another scope, search,
-  // filter or layout drops it, so the bar never acts on tickets that are no
-  // longer listed; the board has no bar, so a selection never waits hidden
-  // there (list B-08). Showing more keeps it.
-  const viewKey = JSON.stringify([
-    workspace.layout,
-    filter,
-    query,
-    plan,
-    status,
-    tags,
-    workspace.tagGroups,
-    availability,
-    family,
-    source,
-    trash,
-    navigation,
-  ]);
-  const previousView = useRef(viewKey);
+  const { bindView } = bulk;
   // "Show 50 more" (P17): the next rows arrive where the button was. For a
   // moment a click there is ignored, so a double click never opens a ticket
   // that slid under the pointer, and keyboard focus moves to the first new
@@ -303,24 +425,74 @@ function TicketListBody({
     }
     list.focus();
   }, [shownCount, listRef]);
-  const { clearSelection } = bulk;
-  useEffect(() => {
-    if (previousView.current === viewKey) return;
-    previousView.current = viewKey;
-    clearSelection();
-  }, [viewKey, clearSelection]);
-  // Failures and confirmations stay mounted so the bar can post them to the
-  // status line; the bar itself shows only while tickets are selected.
+  useLayoutEffect(() => {
+    bindView(viewKey);
+  }, [viewKey, bindView]);
+  const viewMatches = bulk.isCurrentView(viewKey);
+  // Show bulk affordances (skip link, checked rows, floating bar) only when any
+  // active bulk state belongs to this view, preventing a first-commit flash on switch.
   const showBulk =
     !trash &&
+    viewMatches &&
     (bulk.selection.length > 0 || bulk.failure || bulk.notice || bulk.pending);
-  const filterProps = { ...filterPropsOf(workspace), menu: filtersMenu };
+  const filterProps = {
+    ...filterPropsOf(workspace),
+    menu: filtersMenu,
+  };
+  const anchorReference = selected ?? selectedOverride;
+  const availabilityShortcuts = !trash &&
+    navigation.kind === "all" &&
+    !navigation.plan &&
+    !bare && (
+      <div
+        role="group"
+        aria-label="Availability"
+        className="ticket-availability"
+      >
+        {(
+          [
+            { name: "Ready", icon: "CirclePlay", count: workspace.readyCount },
+            {
+              name: "Blocked",
+              icon: "LockKeyhole",
+              count: workspace.blockedCount,
+            },
+          ] as const
+        ).map(({ name, icon, count }) => {
+          const pressed = availability === name;
+          return (
+            <Button
+              key={name}
+              variant={pressed ? "secondary" : "ghost"}
+              size="compact"
+              aria-label={
+                count === undefined
+                  ? `Filter by ${name}`
+                  : `Filter by ${name}, ${count} ${noun(count, "ticket")}`
+              }
+              aria-pressed={pressed}
+              onClick={() => {
+                workspace.setAvailability(pressed ? "" : name);
+                resetPaging();
+              }}
+            >
+              <DesktopIcon name={pressed ? "Check" : icon} />
+              {name} {count !== undefined && <Count>{count}</Count>}
+            </Button>
+          );
+        })}
+      </div>
+    );
   // What an empty list or board says (P9): one state for the whole view.
   const emptyView = trash ? (
-    <EmptyState icon={<Trash2 />} {...copyProps(emptyCopy("tickets-trash"))} />
+    <EmptyState
+      icon={<DesktopIcon name="Trash2" size="inherit" />}
+      {...copyProps(emptyCopy("tickets-trash"))}
+    />
   ) : filtered ? (
     <EmptyState
-      icon={<SearchX />}
+      icon={<DesktopIcon name="SearchX" size="inherit" />}
+      role="status"
       {...copyProps(
         emptyCopy(
           query
@@ -347,7 +519,19 @@ function TicketListBody({
               </Button>
             )}
             {filterCount > 0 && (
-              <Button variant="outline" size="sm" onClick={clearFilters}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const pane = listRef.current;
+                  (
+                    pane?.querySelector<HTMLButtonElement>(
+                      "[data-ticket-filters-trigger]",
+                    ) ?? pane
+                  )?.focus({ preventScroll: true });
+                  clearFilters();
+                }}
+              >
                 Clear filters
               </Button>
             )}
@@ -442,6 +626,7 @@ function TicketListBody({
   return (
     <section
       className="ticket-list"
+      data-view={workspace.layout}
       hidden={hidden}
       ref={listRef}
       tabIndex={-1}
@@ -457,16 +642,17 @@ function TicketListBody({
         <PaneHeader
           title={scopeName}
           titleId="tickets-heading"
+          variant={availabilityShortcuts ? "responsive" : "default"}
+          leadingActions={availabilityShortcuts}
           count={
-            // First run (S20): the title alone over an empty workspace.
-            (workspace.listKnown || boardTotal !== null) &&
+            // First run (S20): the title alone over an empty workspace, and while
+            // switching scopes the outgoing scope's count stays hidden.
+            ((!waiting && workspace.listKnown) || boardTotal !== null) &&
             !bare && (
               // The noun sits outside Count so the number alone crossfades.
               <>
-                <Count>
-                  {filtered && scopeTotal != null
-                    ? ofTotal(headerTotal, scopeTotal)
-                    : headerTotal}
+                <Count of={(filtered ? scopeTotal : null) ?? undefined}>
+                  {headerTotal}
                 </Count>
                 {!(filtered && scopeTotal != null) && (
                   <span className="sr-only">
@@ -502,6 +688,24 @@ function TicketListBody({
                   tickets={tickets}
                 />
               )}
+              {!trash && (
+                <BoardUnlocks
+                  columns={
+                    workspace.layout === "board"
+                      ? workspace.board.columns
+                      : undefined
+                  }
+                  tickets={workspace.layout === "list" ? tickets : undefined}
+                  onOpen={onOpen}
+                  unknown={
+                    workspace.layout === "board"
+                      ? workspace.board.columns.some(
+                          (column) => column.total === null,
+                        )
+                      : waiting || listFailed || workspace.listKnown === false
+                  }
+                />
+              )}
               {!trash && (!bare || scopedProject) && (
                 <TicketFilters part="controls" {...filterProps} />
               )}
@@ -517,8 +721,19 @@ function TicketListBody({
           {archivedProject && <Badge size="sm">Archived</Badge>}
         </PaneHeader>
       )}
+      {scopedPlan && availabilityShortcuts}
       {!trash && !scopedPlan && projectNotice}
       {!trash && <TicketFilters part="chips" {...filterProps} />}
+      <TicketLayoutAnchor
+        pane={listRef}
+        layout={workspace.layout}
+        visible={visible && !hidden}
+        scope={listScopeKey}
+        reference={anchorReference}
+        title={
+          tickets.find((ticket) => ticket.reference === anchorReference)?.title
+        }
+      />
       {
         <>
           {!trash && (configuredSources.length > 0 || source !== "all") && (
@@ -532,14 +747,18 @@ function TicketListBody({
             </>
           )}
 
-          {refreshFailed && !queryError && (
+          {refreshFailed && !queryError && tickets.length > 0 && (
             <div role="status" className="refresh-failed">
               Can’t refresh. Showing the last{" "}
               {workspace.layout === "board" ? "board" : "list"}.{" "}
               <Button
                 variant="link"
                 size="sm"
-                onClick={() => void refresh({ reportFailure: true })}
+                onClick={() =>
+                  void (
+                    workspace.retryList?.() ?? refresh({ reportFailure: true })
+                  )
+                }
               >
                 Retry
               </Button>
@@ -556,10 +775,12 @@ function TicketListBody({
                 key="board"
                 workspace={workspace}
                 visible={visible && !hidden}
-                reveal={workspace.reveal}
+                reveal={workspace.revealReady ? workspace.reveal : null}
                 onRevealed={workspace.clearReveal}
                 empty={
-                  !boardEmpty ? null : planState.view?.members.length === 0 ? (
+                  !boardEmpty ? null : scopedPlan &&
+                    !filtered &&
+                    planState.view?.members.length === 0 ? (
                     <PlanEmptyState
                       view={planState.view}
                       onAdd={() => planState.setAdding(true)}
@@ -576,12 +797,16 @@ function TicketListBody({
                   })}
               />
             ) : (
-              <m.div
+              <ListScroller
                 key="list"
+                reveal={visible && !hidden ? workspace.reveal : null}
+                onManualScroll={workspace.clearReveal}
+                tabNavigator={tabNavigator}
+                viewKey={viewKey}
+                visible={visible}
+                hidden={Boolean(hidden)}
+                rememberScroll={workspace.rememberScroll}
                 className="ticket-scroll"
-                onScroll={(event) =>
-                  workspace.rememberScroll(event.currentTarget.scrollTop)
-                }
                 // The rows glide from where they were on screen, not from
                 // where they sat before the list scrolled.
                 layoutScroll
@@ -591,22 +816,34 @@ function TicketListBody({
                   transition: exitTransition(),
                 }}
               >
-                {queryError ? (
+                {listFailed ? (
                   <FailureState
-                    failure={
-                      listFailure ?? {
+                    failure={{
+                      ...(listFailure ?? {
                         code: "failed",
                         title: "Couldn't load tickets",
                         sentence:
-                          "ticketd couldn't read the list. Nothing changed.",
+                          "Nothing was changed. Try again, or open Details to see why.",
                         action: "retry",
                         details: "",
-                      }
+                      }),
+                      ...(trash && { title: "Couldn’t load Trash" }),
+                    }}
+                    onRetry={() =>
+                      void (
+                        workspace.retryList?.() ??
+                        refresh({ reportFailure: true })
+                      )
                     }
-                    onRetry={() => void refresh({ reportFailure: true })}
                   />
-                ) : waiting ? (
-                  <TicketRowsSkeleton detailed={ticketRows === "detailed"} />
+                ) : waiting && (showPlaceholders || tickets.length === 0) ? (
+                  <WaitingGate when={showPlaceholders}>
+                    <TicketRowsSkeleton
+                      count={continuousPlaceholders ? 7 : 6}
+                      continuous={continuousPlaceholders}
+                      detailed={ticketRows === "detailed"}
+                    />
+                  </WaitingGate>
                 ) : (
                   <>
                     {showBulk && bulk.selection.length > 0 && (
@@ -623,46 +860,37 @@ function TicketListBody({
                       </a>
                     )}
                     <TicketList
-                      scopeKey={JSON.stringify([
-                        filter,
-                        plan,
-                        status,
-                        tags,
-                        workspace.tagGroups,
-                        availability,
-                        family,
-                        source,
-                        query,
-                        trash,
-                      ])}
+                      scopeKey={settledList.scopeKey}
                       cascade={cascade}
                       onCascaded={cascaded}
                       visible={visible && !hidden}
-                      reveal={workspace.reveal}
+                      reveal={
+                        workspace.revealReady && !waiting
+                          ? workspace.reveal
+                          : null
+                      }
                       onRevealed={workspace.clearReveal}
                       tickets={visibleTickets}
                       hideSharedContext={Boolean(scopedPlan)}
-                      empty={emptyView}
+                      empty={listReadyForEmpty ? emptyView : null}
                       scope={{
-                        showPlan: !navigation.plan,
-                        showProject: navigation.project === "all",
+                        showPlan: !settledList.plan,
+                        showProject: settledList.project === "all",
                         plans,
                         projects,
                       }}
-                      selected={selected}
-                      readyView={navigation.kind === "ready"}
-                      trashView={trash}
+                      selected={selected ?? selectedOverride ?? null}
+                      {...(navigator !== undefined && { navigator })}
+                      readyView={settledList.readyView}
+                      trashView={settledList.trash}
                       simple={ticketRows === "simple"}
                       // A status filter keeps its group header (board C); only the
                       // dedicated Ready and In progress views drop it.
-                      singleStatus={
-                        navigation.kind === "ready" ||
-                        navigation.kind === "progress"
-                      }
-                      {...(grouped &&
-                        counts && {
+                      singleStatus={settledList.singleStatus}
+                      {...(settledList.grouped &&
+                        settledList.counts && {
                           grouping: {
-                            counts,
+                            counts: settledList.counts,
                             ...(scopedPlan && {
                               done: {
                                 open: planListDone[scopedPlan.id] ?? false,
@@ -688,57 +916,41 @@ function TicketListBody({
                             }),
                           },
                         })}
-                      selectable={!trash}
-                      selectionDisabled={bulk.pending}
-                      bulkSelection={bulk.selection}
+                      selectable={!settledList.trash}
+                      // Rows kept from the last view while this one loads
+                      // belong to that view, so they cannot be selected.
+                      selectionDisabled={
+                        (bulk.pending && viewMatches) || waiting
+                      }
+                      bulkSelection={
+                        viewMatches ? bulk.selection : EMPTY_SELECTION
+                      }
                       onToggle={bulk.toggle}
                       onSelectMany={bulk.selectAll}
                       menu={{ projects, plans, bulk }}
-                      onOpen={(reference) => {
+                      onOpen={(reference, options) => {
                         if (Date.now() < guardUntil.current) return;
-                        onOpen(reference);
+                        onOpen(reference, options);
                       }}
                       {...(scopedPlan &&
                         planWritable && {
-                          rowAction: (ticket: Ticket) => (
-                            <IconButton
-                              disabled={planState.pending}
-                              label={`Remove ${ticket.reference} from ${scopedPlan.name}`}
-                              tooltipSide="top"
-                              onClick={() => {
-                                // A second click lands on the row that moved up:
-                                // ignore clicks for 400ms after a removal (P7).
-                                if (!allowRemoval(lastRemoval)) return;
-                                const { reference } = ticket;
-                                const { id, name } = scopedPlan;
-                                void planAction(
-                                  () => plansClient.setMember(reference, null),
-                                  `remove ${reference} from ${name}`,
-                                  {
-                                    message: `Removed ${reference} from ${name}`,
-                                    undo: () =>
-                                      planState.apply(() =>
-                                        plansClient.setMember(reference, id),
-                                      ),
-                                  },
-                                );
-                              }}
-                            >
-                              <X />
-                            </IconButton>
-                          ),
+                          rowAction: removePlanTicket,
                         })}
                     />
                   </>
                 )}
                 {!trash &&
-                  !queryError &&
+                  !listFailed &&
+                  !waiting &&
                   tickets.length > 0 &&
                   tickets.length < total && (
                     <Pager
                       more={Math.min(PAGE_SIZE, total - tickets.length)}
                       noun="tickets"
-                      loading={loading && pages * PAGE_SIZE > tickets.length}
+                      loading={
+                        workspace.loadingMore ??
+                        (loading && pages * PAGE_SIZE > tickets.length)
+                      }
                       onMore={() => {
                         arriving.current = {
                           from: visibleTickets.length,
@@ -751,7 +963,7 @@ function TicketListBody({
                       }}
                     />
                   )}
-              </m.div>
+              </ListScroller>
             )}
           </Presence>
         </>
@@ -761,8 +973,8 @@ function TicketListBody({
         onOpenChange={setMarkingDuplicate}
       />
       <ListOverlays>
-        {/* Always mounted in the list so the bar can sink away when cleared. */}
-        {!trash && workspace.layout === "list" && (
+        {/* Mounted while the list owns or has no active bulk state so exit animation stays smooth. */}
+        {!trash && workspace.layout === "list" && viewMatches && (
           <BulkControls
             bulk={bulk}
             visible={visibleTickets}
@@ -777,17 +989,94 @@ function TicketListBody({
   );
 }
 
+/** The rows' scroller, which ends a reveal once the person scrolls and keeps
+    Plan ledger offsets across tab splits. It keeps its own element, so having
+    one does not draw the rows a second time. */
+function ListScroller({
+  reveal,
+  onManualScroll,
+  tabNavigator,
+  viewKey,
+  visible,
+  hidden,
+  rememberScroll,
+  ...props
+}: Omit<ComponentProps<typeof m.div>, "onScroll"> & {
+  reveal: TicketWorkspace["reveal"];
+  onManualScroll: () => void;
+  tabNavigator: string | null;
+  viewKey: string;
+  visible: boolean;
+  hidden: boolean;
+  rememberScroll: (scrollTop: number) => void;
+}) {
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const planListOffset = useRef<{ view: string; top: number | null } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (!scroller || !visible || hidden) {
+      planListOffset.current = null;
+      return;
+    }
+    const offset = planListOffset.current;
+    if (!tabNavigator) {
+      planListOffset.current = null;
+      if (offset?.view === viewKey && offset.top !== null) {
+        scroller.scrollTo?.({ top: offset.top, behavior: "instant" });
+        markProgrammaticScroll(scroller);
+        rememberScroll(scroller.scrollTop);
+      }
+      return;
+    }
+    // Navigator rows are taller than ledger rows. Reveal the selected ticket
+    // in the split and keep the ledger's offset for the way back.
+    if (offset?.view !== viewKey)
+      planListOffset.current = { view: viewKey, top: scroller.scrollTop };
+    scroller
+      .querySelector<HTMLElement>(`[data-ticket-reference="${tabNavigator}"]`)
+      ?.scrollIntoView?.({ block: "nearest" });
+    markProgrammaticScroll(scroller);
+    return watchManualScroll(
+      [scroller],
+      () => {
+        planListOffset.current = { view: viewKey, top: null };
+      },
+      { scrollKeys: ["PageUp", "PageDown"] },
+    );
+  }, [hidden, rememberScroll, scroller, tabNavigator, viewKey, visible]);
+  useEffect(() => {
+    if (!reveal || !scroller) return;
+    return watchManualScroll([scroller], onManualScroll);
+  }, [reveal, scroller, onManualScroll]);
+  return (
+    <m.div
+      ref={setScroller}
+      onScroll={(event) => {
+        if (visible && !hidden && planListOffset.current?.top == null)
+          rememberScroll(event.currentTarget.scrollTop);
+      }}
+      {...props}
+    />
+  );
+}
+
 /** Bulk actions float at the bottom; outcomes clear their reserved stack. */
 function ListOverlays({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const reserved = useRef(0);
   const [height, setHeight] = useState(0);
-  useStatusLineInset(height > 0 ? height + 8 : 0);
+  const hidden = useContext(HiddenContext);
+  useStatusLineInset(!hidden && height > 0 ? height + 8 : 0);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    // Every row inherits the reserve, so a hidden list keeps it until it is back.
+    if (!element || hidden) return;
     const measure = () => {
       const next = element.getBoundingClientRect().height;
       setHeight(next);
+      if (next === reserved.current) return;
+      reserved.current = next;
       element
         .closest<HTMLElement>(".ticket-list")
         ?.style.setProperty("--list-overlays-height", `${next}px`);
@@ -799,8 +1088,8 @@ function ListOverlays({ children }: { children: ReactNode }) {
         : new ResizeObserver(measure);
     observer?.observe(element);
     return () => observer?.disconnect();
-    // Measured once on mount; the observer follows every later size change.
-  }, []);
+    // Measured once as it shows; the observer follows every later size change.
+  }, [hidden]);
   return (
     <div className="ticket-list-overlays" ref={ref}>
       {children}
@@ -849,7 +1138,9 @@ function filterPropsOf(w: TicketWorkspace) {
 export function PlanListControls({
   workspace,
   filtersMenu,
+  onOpen,
 }: {
+  onOpen: (reference: string) => void;
   workspace: TicketWorkspace;
   /** Shared with the list's chip row, so a chip reopens this menu. */
   filtersMenu: FiltersMenuState;
@@ -861,6 +1152,9 @@ export function PlanListControls({
         {...filterPropsOf(workspace)}
         menu={filtersMenu}
       />
+      {workspace.layout === "board" && (
+        <BoardUnlocks columns={workspace.board.columns} onOpen={onOpen} />
+      )}
       <DisplayMenu onError={workspace.setError} rowsOnly />
     </>
   );

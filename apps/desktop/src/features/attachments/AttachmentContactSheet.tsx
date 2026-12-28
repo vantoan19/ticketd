@@ -1,15 +1,5 @@
 import { useContext, useId, useLayoutEffect, useRef } from "react";
-import {
-  ArrowLeft,
-  Ellipsis,
-  ExternalLink,
-  FileText,
-  GalleryHorizontalEnd,
-  Layers,
-  Link,
-  List,
-  X,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,7 +21,10 @@ import {
   DocumentNavigation,
   PlanNavigation,
 } from "@/features/documents/navigation";
-import { useAvailability } from "@/features/sync-review/availability";
+import {
+  useAvailability,
+  type ThumbnailAvailability,
+} from "@/features/sync-review/availability";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Attachment, AttachmentBrowseRow } from "@/lib/api/attachments";
@@ -123,7 +116,7 @@ function ContactSheet({
         titleLevel={2}
         leading={
           <IconButton label={backLabel} size="icon-compact" onClick={onBack}>
-            <ArrowLeft />
+            <DesktopIcon name="ArrowLeft" />
           </IconButton>
         }
         titleEditor={
@@ -134,9 +127,9 @@ function ContactSheet({
                 <Reference>{source.reference}</Reference>
               </>
             ) : source.kind === "plan" ? (
-              <Layers aria-hidden="true" />
+              <DesktopIcon name="Layers" />
             ) : (
-              <FileText aria-hidden="true" />
+              <DesktopIcon name="FileText" />
             )}
             <Tooltip content={source.title} overflowOnly>
               <h2 id={titleId} ref={heading} tabIndex={-1}>
@@ -153,7 +146,7 @@ function ContactSheet({
               </span>
             )}
             <PaneHeaderButton
-              icon={<GalleryHorizontalEnd aria-hidden="true" />}
+              icon={<DesktopIcon name="GalleryHorizontalEnd" />}
               label="Go through all"
               variant="default"
               disabled={!first}
@@ -161,7 +154,7 @@ function ContactSheet({
             />
             {navigate && (
               <PaneHeaderButton
-                icon={<ExternalLink aria-hidden="true" />}
+                icon={<DesktopIcon name="ExternalLink" />}
                 label={openLabel}
                 variant="outline"
                 size="compact"
@@ -174,7 +167,7 @@ function ContactSheet({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton label="More actions" size="icon-compact">
-                  <Ellipsis />
+                  <DesktopIcon name="Ellipsis" />
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -184,7 +177,7 @@ function ContactSheet({
                       void copy("link", `ticketd://${source.kind}/${target}`)
                     }
                   >
-                    <Link aria-hidden="true" /> Copy link
+                    <DesktopIcon name="Link" /> Copy link
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={!first}
@@ -197,14 +190,14 @@ function ContactSheet({
                       )
                     }
                   >
-                    <List aria-hidden="true" /> Copy file names
+                    <DesktopIcon name="List" /> Copy file names
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
             {onClose && (
               <IconButton label="Close" size="icon-compact" onClick={onClose}>
-                <X />
+                <DesktopIcon name="X" />
               </IconButton>
             )}
           </>
@@ -251,24 +244,21 @@ function ContactSheetTiles({
       .filter(({ attachment }) => attachment.kind === "local_snapshot")
       .map(({ attachment }) => attachment.id),
   );
+  const storageFailure = availability.failedRead();
   return (
     <div className="attachment-contact-scroll">
+      {storageFailure && <FailureAlert size="compact" {...storageFailure} />}
       <ul
         className="attachment-contact-grid"
         data-many={rows.length > 4 || undefined}
         aria-label="Contact sheet files"
       >
         {rows.map((row) => {
-          const state = availability.of(row.attachment.id)?.state;
           return (
             <li key={row.attachment.id}>
               <ContactSheetTile
                 row={row}
-                available={
-                  availability.known &&
-                  state !== "not_downloaded" &&
-                  state !== "downloading"
-                }
+                storage={availability.thumbnailFor(row.attachment.id)}
                 onSelect={onSelect}
               />
             </li>
@@ -281,16 +271,16 @@ function ContactSheetTiles({
 
 function ContactSheetTile({
   row,
-  available,
+  storage,
   onSelect,
 }: {
   row: AttachmentBrowseRow;
-  available: boolean;
+  storage: ThumbnailAvailability;
   onSelect: (file: Attachment) => void;
 }) {
   const { attachment: file, family } = row;
   const captionId = useId();
-  const thumbnail = useNearStill(file, available, "picture-or-pdf");
+  const thumbnail = useNearStill(file, "picture-or-pdf", storage);
   const pages =
     row.pdf_pages ??
     (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);

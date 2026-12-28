@@ -10,14 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  ListChecks,
-  Undo2,
-} from "lucide-react";
+import { ChevronDown, ChevronUp } from "@/lib/icons";
 import {
   ariaKeyShortcuts,
   matchesShortcut,
@@ -37,8 +30,6 @@ import { TicketReply } from "./TicketReply";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import { DraftRecoveryGate } from "@/lib/draft-recovery-context";
 import {
-  reviewDoneButtonVariant,
-  unresolvedPrerequisiteBlockers,
   type NextReview,
   type TicketReviewDecision,
 } from "./use-ticket-review-decision";
@@ -46,6 +37,7 @@ import { SourceLink } from "./SourceLink";
 import { StatusIcon } from "./StatusIcon";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Card, CardFooter } from "@/components/ui/card";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
@@ -57,12 +49,14 @@ import { withoutBom } from "./mention-passage";
 import { useOpenTicket } from "./open-ticket";
 import { InspectingChatId } from "./navigation";
 import { AgentContext } from "./ticket-agent-context";
+import { useInboxTriage } from "./inbox-triage-context";
 import { TicketAgentCard } from "./TicketAgentCard";
 import {
   agentCardName,
   isSolelyInspectingChat,
   showsTrackedWork,
 } from "./ticket-agent-state";
+import { splitReportLead } from "./report-lead";
 import { DecisionCardContent } from "./decision-card-motion";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
@@ -76,12 +70,12 @@ export type DecisionFocus = { element: Element | null; moved: boolean };
 
 export function TicketDecisionCard({
   active,
+  peeking,
   seenTime,
   onAcceptance,
   onEvidence,
   onOpenUpdate,
   onRepresentedUpdate,
-  blockerCount,
   blockers,
   doneFallback,
   select,
@@ -89,12 +83,12 @@ export function TicketDecisionCard({
   decisionFocusRef,
 }: {
   active: boolean;
+  peeking: boolean;
   seenTime: number | null;
   onAcceptance: (offset: number) => void;
   onEvidence: () => void;
   onOpenUpdate: (id: string) => void;
   onRepresentedUpdate: (update: LatestUpdate | null) => void;
-  blockerCount: number;
   blockers: ReactNode;
   doneFallback?: ReactNode;
   select: (reference: string) => void;
@@ -141,10 +135,6 @@ export function TicketDecisionCard({
     () => (review ? acceptanceSection(withoutBom(ticket.body)) : null),
     [review, ticket.body],
   );
-  const effectiveBlockerCount = Math.max(
-    blockerCount,
-    review ? unresolvedPrerequisiteBlockers(ticket).length : 0,
-  );
   const criteria = ((acceptance?.total ?? 0) > 0 || blockers) && (
     <div className="ticket-decision-row ticket-report-meta">
       {acceptance && acceptance.total > 0 && (
@@ -154,8 +144,9 @@ export function TicketDecisionCard({
           size="compact"
           aria-label={`Acceptance ${acceptance.done} of ${acceptance.total}`}
           onClick={() => onAcceptance(acceptance.start)}
+          data-complete={acceptance.done === acceptance.total || undefined}
         >
-          <ListChecks aria-hidden="true" data-icon="inline-start" />
+          <DesktopIcon name="ListChecks" size={14} />
           <span className="ticket-acceptance-long">
             Acceptance {acceptance.done} of {acceptance.total}
           </span>
@@ -182,7 +173,6 @@ export function TicketDecisionCard({
     isSolelyInspectingChat(rawAgentState, inspectingChatId)
       ? null
       : rawAgentState;
-  const alongsideReview = review && agentState?.kind !== "request";
   const decided =
     !ticket.trashed &&
     ((ticket.status === "Done" && decision?.kind === "done") ||
@@ -269,12 +259,29 @@ export function TicketDecisionCard({
 
   const hasLatestContent =
     latestReport !== null || Boolean(latestUpdate.failure);
+  const selection = useInboxTriage()?.selection;
+  const inboxEntry = selection?.kind === "entry" ? selection.entry : null;
+  const alreadyPreviewed =
+    inboxEntry?.reference === reference &&
+    inboxEntry.kind === "activity" &&
+    !inboxEntry.deleted &&
+    latestReport?.activity_id === inboxEntry.from_value &&
+    !latestReport.brief.truncated &&
+    !latestUpdate.failure;
   const latest =
     !ticket.trashed &&
     !review &&
-    (ticket.status === "In progress" || agent?.dismissedWork) &&
+    // A duplicate's updates are read in Activity; the work moved elsewhere.
+    ticket.status !== "Duplicate" &&
+    !alreadyPreviewed &&
+    (!peeking || ticket.status === "In progress" || agent?.dismissedWork) &&
     (agent?.reference !== reference || agent.ready) &&
     hasLatestContent;
+  // Who is at work sits above the newest update, not in its place.
+  const alongside =
+    agentState !== null &&
+    agentState.kind !== "request" &&
+    (Boolean(review) || (agentState.kind === "working" && Boolean(latest)));
   useLayoutEffect(() => {
     if (!restoreWorkFocus.current || !active) return;
     restoreWorkFocus.current = false;
@@ -284,7 +291,12 @@ export function TicketDecisionCard({
   }, [active, agentState, latest]);
   let panel: ReactNode = null;
   const representedUpdate =
-    !decided && (alongsideReview || (latest && !agentState)) ? update : null;
+    !decided &&
+    (review
+      ? agentState?.kind !== "request"
+      : alongside || (latest && !agentState))
+      ? update
+      : null;
   useLayoutEffect(() => {
     onRepresentedUpdate(representedUpdate);
   }, [onRepresentedUpdate, representedUpdate]);
@@ -293,9 +305,9 @@ export function TicketDecisionCard({
       state={agentState}
       reference={reference}
       active={active}
-      compact={alongsideReview}
+      compact={alongside}
       report={
-        (!alongsideReview && review) || agentState.kind === "interrupted"
+        (!alongside && review) || agentState.kind === "interrupted"
           ? update
           : null
       }
@@ -341,7 +353,7 @@ export function TicketDecisionCard({
         </div>
       </DecisionPanel>
     );
-  } else if (agentState && !alongsideReview) {
+  } else if (agentState && !alongside) {
     panel = (
       <DecisionPanel
         state={agentCardName(agentState)}
@@ -357,10 +369,12 @@ export function TicketDecisionCard({
       <DecisionPanel
         state={review ? "Ready for review" : "Latest update"}
         variant={review ? "summary" : "well"}
+        latest={!review}
+        working={alongside && agentState?.kind === "working"}
         cardRef={card}
       >
         <div className="ticket-decision-sheet">
-          {alongsideReview && agentState && (
+          {alongside && (
             <div
               className="ticket-review-ribbon"
               role="region"
@@ -384,15 +398,19 @@ export function TicketDecisionCard({
             }
             newUpdate={update !== null && isNewUpdate(update, seenTime)}
             onEvidence={onEvidence}
+            reply={
+              latest && (
+                <DraftRecoveryGate>
+                  <TicketReply
+                    active={active}
+                    disabled={opening || blocked}
+                    plain={alongside}
+                  />
+                </DraftRecoveryGate>
+              )
+            }
           />
         </div>
-        {latest && (
-          <div className="ticket-decision-lip">
-            <DraftRecoveryGate>
-              <TicketReply active={active} disabled={opening || blocked} />
-            </DraftRecoveryGate>
-          </div>
-        )}
         {review && draft && (
           <div className="ticket-decision-lip" data-form="">
             <TicketSendBackForm
@@ -414,11 +432,11 @@ export function TicketDecisionCard({
         {review && !draft && (
           <div className="ticket-decision-lip">
             <CardFooter
-              size="wide"
+              size="tray"
               leading={
                 owner ? (
                   <>
-                    <Button asChild variant="ghost" size="compact">
+                    <Button asChild variant="ghost" size="compact-wrap">
                       <SourceLink url={owner.url}>
                         Open on {owner.provider_name}
                       </SourceLink>
@@ -442,7 +460,7 @@ export function TicketDecisionCard({
                       "ticket-review-send-back",
                     )}
                   >
-                    <Undo2 aria-hidden="true" data-icon="inline-start" />
+                    <DesktopIcon name="Undo2" size={14} />
                     Send back
                     <ButtonKeyHint>
                       {shortcutLabel("ticket-review-send-back")}
@@ -452,13 +470,12 @@ export function TicketDecisionCard({
                     <Button
                       type="button"
                       size="compact"
-                      variant={reviewDoneButtonVariant(effectiveBlockerCount)}
                       disabled={!canMove}
                       busy={pending}
                       onClick={startMove}
                       aria-keyshortcuts={ariaKeyShortcuts("ticket-review-done")}
                     >
-                      <Check aria-hidden="true" data-icon="inline-start" />
+                      <DesktopIcon name="Check" size={14} />
                       Move to Done
                       <ButtonKeyHint>
                         {shortcutLabel("ticket-review-done")}
@@ -598,7 +615,7 @@ function NextReviewAction({
             }}
           >
             Next to review
-            <ArrowRight aria-hidden="true" />
+            <DesktopIcon name="ArrowRight" size={14} />
           </a>
         </Button>
       </div>
@@ -720,6 +737,7 @@ export function DecisionPanel({
   stateKey = state,
   working = false,
   variant = "well",
+  latest = false,
   cardRef,
   children,
 }: {
@@ -727,6 +745,7 @@ export function DecisionPanel({
   stateKey?: string;
   working?: boolean;
   variant?: "summary" | "well";
+  latest?: boolean;
   cardRef?: React.Ref<HTMLElement>;
   children: ReactNode;
 }) {
@@ -734,6 +753,7 @@ export function DecisionPanel({
     <Card asChild variant={variant}>
       <section
         className="ticket-decision-card"
+        data-latest={latest || undefined}
         data-working={working ? "" : undefined}
         ref={cardRef}
         tabIndex={-1}
@@ -823,6 +843,25 @@ function ReportClamp({
   );
 }
 
+function ReportProse({
+  source,
+  select,
+}: {
+  source: string;
+  select: (reference: string) => void;
+}) {
+  const split = splitReportLead(source);
+  if (!split) return <MarkdownDocument source={source} select={select} />;
+  return (
+    <>
+      <div className="ticket-report-lead">
+        <MarkdownDocument source={split.lead} select={select} />
+      </div>
+      {split.rest && <MarkdownDocument source={split.rest} select={select} />}
+    </>
+  );
+}
+
 function TicketReport({
   ticketReference,
   review,
@@ -833,6 +872,7 @@ function TicketReport({
   retry,
   newUpdate,
   onEvidence,
+  reply,
 }: {
   ticketReference: string;
   review: boolean;
@@ -843,6 +883,7 @@ function TicketReport({
   retry: () => void;
   newUpdate: boolean;
   onEvidence: () => void;
+  reply: ReactNode;
 }) {
   const full = useOpenTicket(
     "activityNote",
@@ -864,12 +905,22 @@ function TicketReport({
       ? "Update"
       : "You");
   const state = review ? "Ready for review" : "Latest update";
+  // An update that opens with a question is waiting for you.
+  const asks = !review && /^[^.!?\n]*\?/.test(source ?? "");
   const reviewWithoutReport = review && !update;
   const reportNotice = loading
     ? "Loading update…"
     : review
       ? "No report yet"
       : "No update yet";
+  const proof = (
+    <TicketReviewProof
+      key={update?.activity_id ?? ticketReference}
+      onEvidence={onEvidence}
+      review={review}
+      openChecks={reviewChecks?.checks ?? []}
+    />
+  );
   return (
     <>
       <div className="ticket-decision-byline ticket-report-byline">
@@ -881,7 +932,6 @@ function TicketReport({
               decorative
             />
             <span className="font-medium text-foreground">{name}</span>
-            <span aria-hidden="true">·</span>
             <Time value={update.reported_at} />
             {newUpdate && <NewUpdateDot />}
           </>
@@ -892,11 +942,17 @@ function TicketReport({
               ? "ticket-report-review-heading"
               : "ticket-report-state ms-auto"
           }
+          data-asks={asks || undefined}
         >
           {reviewWithoutReport ? (
             <StatusDot tone="attention" />
+          ) : review ? (
+            <StatusIcon status="In review" decorative />
           ) : (
-            review && <StatusIcon status="In review" decorative />
+            update &&
+            !failure && (
+              <StatusDot tone={asks ? "attention" : "positive"} size={6} />
+            )
           )}
           {state}
         </h3>
@@ -911,7 +967,7 @@ function TicketReport({
         <div className="ticket-decision-report">
           {source?.trim() && (
             <ReportClamp reportKey={`${ticketReference}:${update.activity_id}`}>
-              <MarkdownDocument source={source} select={select} />
+              <ReportProse source={source} select={select} />
             </ReportClamp>
           )}
           {full.failure && (
@@ -929,12 +985,14 @@ function TicketReport({
         !reviewWithoutReport &&
         !failure && <p className="ticket-decision-byline">{reportNotice}</p>
       )}
-      <TicketReviewProof
-        key={update?.activity_id ?? ticketReference}
-        onEvidence={onEvidence}
-        review={review}
-        openChecks={reviewChecks?.checks ?? []}
-      />
+      {review ? (
+        proof
+      ) : (
+        <div className="ticket-latest-actions">
+          {proof}
+          {reply}
+        </div>
+      )}
     </>
   );
 }

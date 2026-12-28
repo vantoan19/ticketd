@@ -59,6 +59,10 @@ test-restore-sync = []
 # Reads and populates the cross-process empty Workspace template from TICKETD_TEST_TEMPLATE_DB.
 # For tests only; never enabled in production builds.
 test-template-db = []
+# Opt-in local speed-scene harness hooks: strictly isolates Workspace, home, and lock paths
+# to TICKETD_TEST_WORKSPACE / TICKETD_PERF_HOME. Blocked in release builds unless explicitly
+# opted in with `--cfg ticketd_perf_lab`.
+perf-lab = []
 
 [dev-dependencies]
 ticketd-test-support = { workspace = true, features = ["source", "workspace"] }
@@ -73,6 +77,7 @@ rustix = { version = "1.1.6", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 file-id = "0.2.3"
+fs-id = "1.0.0"
 sysinfo = { version = "=0.40.4", default-features = false, features = ["system"] }
 windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
 keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }

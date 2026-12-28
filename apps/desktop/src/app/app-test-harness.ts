@@ -67,13 +67,29 @@ class ResizeObserverStub {
         ],
         this as unknown as ResizeObserver,
       );
+    if (target.classList.contains("chat-layout")) {
+      this.callback(
+        [
+          {
+            contentRect: {
+              width: viewportState.narrowViewport
+                ? 500
+                : (viewportState.workspaceWidth ?? 1200),
+            },
+          } as ResizeObserverEntry,
+        ],
+        this as unknown as ResizeObserver,
+      );
+    }
   }
   unobserve() {}
   disconnect() {}
 }
 
 /** Installs jsdom stubs and per-test lifecycle hooks shared by all App integration test suites. */
-export function setupAppTestLifecycle() {
+export function setupAppTestLifecycle({
+  preload = true,
+}: { preload?: boolean } = {}) {
   window.ResizeObserver = ResizeObserverStub;
   Element.prototype.scrollIntoView = () => {};
   Object.defineProperty(window, "matchMedia", {
@@ -90,7 +106,11 @@ export function setupAppTestLifecycle() {
   });
 
   beforeAll(async () => {
-    await preloadAllLazyViews();
+    if (preload) {
+      await preloadAllLazyViews();
+      const editor = await import("@/features/markdown/MarkdownEditor");
+      await editor.LazySourceEditor.preload();
+    }
   });
 
   beforeEach(() => {
@@ -174,6 +194,28 @@ export const bulkTicket = (index: number, overrides = {}) => ({
 
 export function openMenu(name: string) {
   fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" });
+}
+
+export async function chooseTicketAction(name: string, scope?: HTMLElement) {
+  const trigger = scope
+    ? within(scope).getByRole("button", { name: "Ticket actions" })
+    : screen.getByRole("button", { name: "Ticket actions" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  if (vi.isFakeTimers()) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+  const item =
+    screen.queryByRole("menuitem", { name }) ??
+    (await screen.findByRole("menuitem", { name }));
+  fireEvent.click(item);
+  if (vi.isFakeTimers()) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
 }
 
 export async function renderBulk(handlers: Record<string, unknown>) {
@@ -312,11 +354,11 @@ export async function findChatContextTrigger(
   return waitFor(() => {
     const candidates = [
       ...(scope ?? document).querySelectorAll<HTMLElement>(
-        "[data-header-context]",
+        "[data-details-toggle]",
       ),
     ];
     const trigger = candidates.find((element) => !element.closest("[hidden]"));
-    if (!trigger) throw new Error("Missing [data-header-context] trigger");
+    if (!trigger) throw new Error("Missing [data-details-toggle] trigger");
     return trigger;
   });
 }
@@ -324,8 +366,24 @@ export async function findChatContextTrigger(
 export async function openChatContext(
   scope?: HTMLElement,
 ): Promise<HTMLElement> {
-  fireEvent.click(await findChatContextTrigger(scope));
-  return screen.findByRole("dialog", { name: "Chat context" });
+  const trigger = await findChatContextTrigger(scope);
+  if (trigger.getAttribute("aria-pressed") !== "true") {
+    fireEvent.click(trigger);
+  }
+  const details = await waitFor(() => {
+    const element =
+      screen.queryByRole("dialog", { name: "Details" }) ??
+      screen.queryByRole("complementary", { name: "Chat details" });
+    if (!element) throw new Error("Missing Details container");
+    return element;
+  });
+  const contextToggle = within(details).queryByRole("button", {
+    name: "Context",
+  });
+  if (contextToggle && contextToggle.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(contextToggle);
+  }
+  return details;
 }
 
 export async function openLinkedTicketFromHeader(
@@ -334,10 +392,34 @@ export async function openLinkedTicketFromHeader(
   scope?: HTMLElement,
 ): Promise<HTMLElement> {
   const trigger = await findChatContextTrigger(scope);
-  fireEvent.click(trigger);
-  const dialog = await screen.findByRole("dialog", { name: "Chat context" });
+  const details = await openChatContext(scope);
   fireEvent.click(
-    within(dialog).getByRole("button", { name: `Open ${reference} ${title}` }),
+    within(details).getByRole("button", { name: `Open ${reference} ${title}` }),
   );
   return trigger;
+}
+
+/** Files has no sidebar row: a person opens it from the command palette. */
+export async function openFiles() {
+  // Wait for WorkspaceReads to finish the initial token check before opening the palette.
+  // Skip findByRole when already mounted: RTL's asyncWrapper awaits setTimeout(0),
+  // which stalls under vi.useFakeTimers().
+  if (!screen.queryByRole("link", { name: "Skip to content" })) {
+    await screen.findByRole("link", { name: "Skip to content" });
+  }
+  const mac = window.navigator.platform.startsWith("Mac");
+  await act(async () => {
+    fireEvent.keyDown(document.body, {
+      key: "k",
+      ...(mac ? { metaKey: true } : { ctrlKey: true }),
+    });
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Files" }));
+  });
+}
+
+/** The Files page is the one on screen. A hidden page is not counted. */
+export function filesShown() {
+  return screen.queryByRole("heading", { name: "Files" }) !== null;
 }

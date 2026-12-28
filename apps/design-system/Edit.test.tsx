@@ -8,7 +8,7 @@ afterEach(cleanup);
 const { Recover } = composeStories(stories);
 
 it(
-  "retains the edited report on failure and returns focus after a keyboard retry",
+  "retains the edited report through a failed retry and returns focus after saving",
   { timeout: 30000 },
   async () => {
     const user = userEvent.setup();
@@ -52,8 +52,30 @@ it(
     );
     expect(screen.getAllByRole("switch", { checked: true })).toHaveLength(2);
     const retry = screen.getByRole("button", { name: "Retry" });
+    const details = screen.getByRole("button", { name: "Details" });
+    const diagnostic = "Synthetic report store timed out";
+    expect(screen.queryByText(diagnostic)).toBeNull();
     await user.tab({ shift: true });
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Cancel" }),
+    );
     await user.tab({ shift: true });
+    expect(document.activeElement).toBe(details);
+    await user.keyboard("{Enter}");
+    expect(details.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(diagnostic)).toBeTruthy();
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Copy details" }),
+    );
+    await user.tab({ shift: true });
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText(diagnostic)).toBeNull();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(retry);
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByDisplayValue("Release notes")).toBe(title);
     expect(document.activeElement).toBe(retry);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(document.activeElement).toBe(opener));

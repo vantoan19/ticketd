@@ -91,6 +91,7 @@ impl AttachmentBrowseSort {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentBrowseCounts {
     pub all: u32,
@@ -117,7 +118,7 @@ impl Workspace {
         quarantined: bool,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentBrowseCounts, Error> {
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         let mut values = Vec::new();
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
         let mut statement = self.connection.prepare(&format!(
@@ -185,7 +186,7 @@ impl Workspace {
             offset.into(),
         ];
         let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         let order = sort.order();
         let homes = home_ctes();
         let usage = usage();
@@ -213,7 +214,7 @@ impl Workspace {
              ORDER BY {order}"
         ))?;
         Ok(statement
-            .query_map(params_from_iter(values), |row| self.browse_row(row))?
+            .query_map(params_from_iter(values), Self::browse_row)?
             .collect::<Result<_, _>>()?)
     }
 }

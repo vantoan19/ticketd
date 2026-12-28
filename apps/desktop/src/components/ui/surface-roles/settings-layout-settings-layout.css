@@ -2,8 +2,22 @@
 
 .settings-panel-bar {
   background: var(--surface);
-  box-shadow: inset 0 -1px 0 var(--group-hairline);
   color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* The seam under the panel bar, over the scrollbar too. */
+.workspace.settings-open > .content-panel {
+  position: relative;
+}
+.workspace.settings-open > .content-panel::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--pane-header-height) - 1px) 0 auto;
+  height: 1px;
+  z-index: 4;
+  background: var(--border);
+  pointer-events: none;
 }
 .settings-panel-bar ol {
   list-style: none;
@@ -12,7 +26,7 @@
   color: var(--disabled-foreground);
 }
 .settings-panel-bar li[aria-current="page"] {
-  font-weight: 500;
+  font-weight: 400;
   color: var(--foreground);
 }
 .settings-crumb-link {
@@ -36,31 +50,69 @@
 }
 .settings-page-title-line h1 {
   font-size: var(--text-title);
-  font-weight: 600;
+  font-weight: 400;
   line-height: var(--text-title-line);
-  letter-spacing: -0.48px;
+  letter-spacing: -0.02em;
   color: var(--foreground);
 }
 .settings-page-title-line h1:focus {
   outline: none;
 }
+/* About: the pinwheel, then the name with the wordmark's cursor. */
 .settings-page-header[data-wordmark] .settings-page-title-line h1 {
-  font-size: var(--text-section);
-  line-height: 40px;
-  letter-spacing: -1.28px;
+  padding-left: 38px;
+  background: url("/wordmark/pinwheel.svg") left center / contain no-repeat;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+}
+:root[data-theme="dark"]
+  .settings-page-header[data-wordmark]
+  .settings-page-title-line
+  h1 {
+  background-image: url("/wordmark/pinwheel-dark.svg");
+}
+.settings-page-header[data-wordmark] .settings-page-title-line h1::after {
+  content: "_";
+  color: var(--muted-foreground);
+}
+.settings-page-header [data-slot="icon-tile"] {
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--foreground);
+  box-shadow: none;
 }
 .settings-page-lede {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  color: var(--muted-foreground);
+}
+.ui-section-header[data-variant="settings"] > :is(h2, h3, h4) {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+  letter-spacing: normal;
+  color: var(--foreground);
+}
+.ui-section-header[data-variant="settings"] > small {
   font-size: var(--text-ui);
+  font-weight: 400;
   line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 .settings-list {
   border-radius: var(--radius-panel);
   background: var(--surface);
-  box-shadow: var(--shadow-border-base);
+  box-shadow: 0 0 0 1px var(--border);
 }
 .settings-list-row + .settings-list-row {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+.settings-list-row > [data-slot="icon-tile"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--icon-foreground);
 }
 .settings-list-row-title {
   font-size: var(--text-ui);
@@ -69,21 +121,18 @@
   color: var(--foreground);
 }
 .settings-list-row-description {
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
 .settings-list-footer {
-  background: transparent;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   color: var(--muted-foreground);
 }
-.settings-list[data-footer="recessed"] > .settings-list-footer {
-  background: var(--recessed);
-}
 .settings-list-footer:not(:first-child) {
-  box-shadow: inset 0 1px 0 var(--group-hairline);
+  box-shadow: inset 0 1px 0 var(--hairline);
 }
 .settings-link {
   border: 0;
@@ -115,4 +164,164 @@
 .settings-row-open:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+.settings-page {
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+/* Buttons, fields and switches on a Settings page. */
+.settings-page .ui-button:where(:not(.project-instructions-editor *)) {
+  height: var(--control-height);
+  min-height: var(--control-height);
+  gap: 8px;
+  border-radius: var(--radius);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.settings-page
+  .ui-button:where(
+    :not(.project-instructions-editor *)
+  )[data-variant="default"] {
+  font-weight: 500;
+}
+.settings-page
+  .ui-button:where(:not(.project-instructions-editor *))[data-size^="icon-"] {
+  width: var(--control-height);
+  padding: 0;
+}
+.settings-page
+  .ui-button:where(:not(.project-instructions-editor *)):not(
+    [data-size^="icon-"]
+  ) {
+  padding: 0 12px;
+}
+.settings-page .ui-button:where(:not(.project-instructions-editor *)) svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: var(--icon-stroke);
+}
+.settings-page
+  .ui-button:where(
+    :not(.project-instructions-editor *)
+  )[data-variant="outline"] {
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.settings-page
+  .ui-button:where(
+    :not(.project-instructions-editor *)
+  )[data-variant="outline"]:hover {
+  background: var(--hover);
+}
+/* A quiet button under a name starts on the same edge as the name. */
+.settings-page
+  .ui-badge:where(
+    :not(.ui-badge-filled, .settings-page-lede *, .settings-page-title-line *)
+  ) {
+  --badge-radius: 4px;
+  border-radius: var(--badge-radius);
+}
+.settings-page
+  :is(.settings-list-row-main, .settings-list-footer-text)
+  .ui-button[data-variant="ghost"] {
+  margin-inline-start: -12px;
+}
+.settings-page .ui-input:where(:not(.project-instructions-editor *)) {
+  height: 32px;
+  padding-block: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-page [role="switch"] {
+  height: var(--control-height);
+  border-radius: var(--radius);
+}
+.settings-page [role="switch"] [data-slot="switch-track"] {
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--control-boundary);
+}
+.settings-page [role="switch"][aria-checked="true"] [data-slot="switch-track"] {
+  background: var(--primary);
+  box-shadow: none;
+}
+.settings-page [role="switch"] [data-slot="switch-thumb"] {
+  background: var(--muted-foreground);
+  box-shadow: none;
+}
+.settings-page [role="switch"][aria-checked="true"] [data-slot="switch-thumb"] {
+  background: var(--primary-foreground);
+}
+.settings-page [role="switch"]:disabled {
+  background: transparent;
+  box-shadow: none;
+  opacity: 0.5;
+}
+.settings-page :is(.shortcut-keys, .quick-capture-shortcut-controls) kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  --kbd-radius: 4px;
+  border-radius: var(--kbd-radius);
+  background: var(--recessed);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--icon-foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--text-caption-line);
+}
+.settings-page [data-slot="status-label"] {
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.settings-page .ui-badge:where(:not(.project-instructions-editor *)) {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+}
+.settings-page
+  :is(
+    .settings-page-lede,
+    .settings-list-row-title,
+    .settings-list-row-description
+  )
+  .font-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.settings-page :is(.cli-path, .cli-code, .ui-path-text) {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  font-weight: 400;
+  line-height: var(--text-code-line);
+}
+.settings-page .settings-list-footer .font-mono {
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--foreground);
+}
+.settings-page .settings-row-open {
+  color: var(--muted-foreground);
+}
+.settings-page .settings-list-row > .agent-mark-frameless {
+  color: var(--icon-foreground);
+}
+/* Desktop 73 draws an 8px dot beside a word. */
+.settings-page [data-slot="status-label"] > [data-slot="status-dot"] {
+  --status-dot-size: 8px;
 }

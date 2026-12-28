@@ -1,4 +1,5 @@
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   createContext,
   use,
@@ -8,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Background,
   BaseEdge,
   getSmoothStepPath,
   getStraightPath,
@@ -28,17 +28,14 @@ import {
   CircleDot,
   CircleMinus,
   CirclePlus,
-  Ellipsis,
   GitBranchPlus,
   MessageSquare,
   Pencil,
   Play,
-  Plus,
   Split,
   SquarePen,
   Tag,
-  Trash2,
-} from "lucide-react";
+} from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import {
   DropdownMenu,
@@ -69,6 +66,7 @@ import {
 import {
   CARD_ICONS,
   cardColor,
+  cardWords,
   cardName,
   openCard,
   PATH_LABEL_SHAPE,
@@ -77,6 +75,7 @@ import {
   triggerCard,
   type Card,
 } from "@/features/automations/flow-cards";
+import { useCardSize } from "./use-card-size";
 import { FlowView } from "@/features/automations/FlowView";
 import {
   everyStep,
@@ -269,7 +268,7 @@ function StepRows({
         aria-label="Delete step…"
         onSelect={() => onDeleteStep(id)}
       >
-        <Trash2 aria-hidden="true" />
+        <DesktopIcon name="Trash" size="inherit" />
         Delete step…
         {kind === "context" && <Shortcut>⌫</Shortcut>}
       </Item>
@@ -372,14 +371,15 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
   const needs = data.needs === card.title ? undefined : data.needs;
   const { onSelect, onDeleteStep } = useActions();
   const Icon = CARD_ICONS[card.icon];
+  const words = cardWords(card);
   const face = (
     <>
       <span className="flow-card-icon">
         <Icon size={16} aria-hidden />
       </span>
       <span className="flow-card-text">
-        <span className="flow-card-kind">{card.kind}</span>
-        <span className="flow-card-title">{card.shown ?? card.title}</span>
+        <span className="flow-card-kind">{words.kind}</span>
+        <span className="flow-card-title">{words.title}</span>
         {needs ? (
           <span className="flow-card-status">
             <StatusDot tone="attention" />
@@ -451,7 +451,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
             <span className="flow-card-menu nodrag nopan">
               <TriggerMenu>
                 <IconButton label="Change what starts it">
-                  <Ellipsis aria-hidden />
+                  <DesktopIcon name="Ellipsis" size="inherit" />
                 </IconButton>
               </TriggerMenu>
             </span>
@@ -460,10 +460,10 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
             <span className="flow-card-menu nodrag nopan">
               <IconButton
                 label="Delete step…"
-                variant="destructive"
+                variant="ghost"
                 onClick={() => onDeleteStep(card.id)}
               >
-                <Trash2 aria-hidden="true" />
+                <DesktopIcon name="Trash" size="inherit" />
               </IconButton>
             </span>
           )}
@@ -472,7 +472,7 @@ function CardNode({ data }: NodeProps<Node<CardData>>) {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton label={`Actions for ${cardName(card)}`}>
-                    <Ellipsis aria-hidden />
+                    <DesktopIcon name="Ellipsis" size="inherit" />
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" aria-label="Step actions">
@@ -530,7 +530,7 @@ function AddNode({ data }: NodeProps<Node<AddData>>) {
           <DropdownMenuTrigger asChild>
             {/* Its own button: a round + that hides on a line until wanted. */}
             <button type="button" className="flow-add" aria-label={data.name}>
-              <Plus size={data.end ? 16 : 14} aria-hidden />
+              <DesktopIcon name="Plus" size={data.end ? 16 : 14} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -639,6 +639,10 @@ export function FlowCanvas({
   const { trigger, steps } = definition;
   // Every step and every path, so that a path added with nothing on it counts.
   const shape = JSON.stringify(flowSteps(steps));
+  const canvas = useRef<HTMLDivElement>(null);
+  const size = useCardSize(canvas, steps);
+  // Cards narrow with a narrow canvas; full width until it is measured.
+  const across = size.measured ? size.across : 1;
   // The steps present when the flow opened do not animate; each one added
   // after that arrives (and keeps its entrance mounted, so it never replays).
   const [tracker, setTracker] = useState(() => ({
@@ -675,13 +679,15 @@ export function FlowCanvas({
     const layout = layoutFlow(flowSteps(steps));
     const places = stepPlaces(steps);
     const nodes: Node[] = layout.items.map((item) => {
-      const position = { x: item.x, y: item.y };
+      // The + at a path's end keeps its size, so its middle moves with the cards.
+      const half = item.kind === "end" ? END_SIZE / 2 : 0;
+      const position = { x: (item.x + half) * across - half, y: item.y };
       if (item.kind === "card")
         return {
           id: item.id,
           type: "card",
           position,
-          width: CARD_WIDTH,
+          width: CARD_WIDTH * across,
           height: CARD_HEIGHT,
           data: {
             card: cardOf(item.id),
@@ -700,7 +706,7 @@ export function FlowCanvas({
         id: item.id,
         type: "add",
         position,
-        width: end ? END_SIZE : CARD_WIDTH,
+        width: end ? END_SIZE : CARD_WIDTH * across,
         height: end ? END_SIZE : GAP,
         data: {
           index: item.index,
@@ -744,6 +750,7 @@ export function FlowCanvas({
     selected,
     arrived,
     catalog,
+    across,
   ]);
   const {
     onSelect,
@@ -772,7 +779,11 @@ export function FlowCanvas({
     ],
   );
   return (
-    <div className="flow-canvas">
+    <div
+      className="flow-canvas"
+      ref={canvas}
+      data-slim={(size.measured && size.slim) || undefined}
+    >
       {notice && <div className="flow-notice">{notice}</div>}
       <ActionsContext value={context}>
         <ReactFlowProvider>
@@ -794,9 +805,7 @@ export function FlowCanvas({
             zoomOnDoubleClick={false}
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
-          >
-            <Background />
-          </ReactFlow>
+          />
           {/* After the steps in the Tab order. */}
           <FlowView shape={shape} selected={selected} />
         </ReactFlowProvider>

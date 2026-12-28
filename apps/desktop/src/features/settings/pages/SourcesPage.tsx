@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/features/settings/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusLabel } from "@/components/ui/status-label";
 import { IconTile } from "@/components/ui/icon-tile";
+import { WaitingGate } from "@/components/ui/waiting";
 import type { StatusDotTone } from "@/components/ui/status-dot";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
-import { sectionMeta } from "@/features/settings/settings-sections";
+import {
+  sectionMeta,
+  type SettingsPageId,
+} from "@/features/settings/settings-sections";
 import { AddCustomSourceRow } from "@/features/settings/sources/custom-source";
 import { SourceCard } from "@/features/settings/sources/SourceCard";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
+  sourcePageId,
   sourceRows,
   type SourceRow,
   type SourceRowStatus,
@@ -21,6 +26,7 @@ import {
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useSourceActivity } from "@/features/tickets/source-activity";
 import { useNow } from "@/lib/use-now";
+import { useWaitingDelay } from "@/lib/waiting";
 import type { SavedSource, SourceEntry } from "@/lib/api/sources";
 import "@/features/settings/pages/sources-table.css";
 
@@ -41,7 +47,7 @@ export function SourcesPage({
   onChanged,
   projectSetup,
 }: {
-  onOpen: (id: string) => void;
+  onOpen: (id: SettingsPageId) => void;
   onChanged?: ((added?: SourceEntry) => Promise<void>) | undefined;
   projectSetup?: {
     setup: ProjectSourceSetup;
@@ -55,7 +61,9 @@ export function SourcesPage({
     loading,
     catalogFailure,
     githubFailure,
+    githubReadinessFailure,
     readCatalog,
+    checkGithubReadiness,
   } = useSources();
   // A source just added opens once the catalog lists it.
   const [opening, setOpening] = useState<string | null>(null);
@@ -66,10 +74,11 @@ export function SourcesPage({
     );
     if (!entry) return;
     // The page leaves with the navigation, so there is nothing to reset.
-    onOpen(entry.saved?.id ?? opening);
+    onOpen(sourcePageId(entry));
   }, [opening, entries, onOpen]);
   const { sources: health } = useSourceActivity();
   const now = useNow();
+  const waiting = useWaitingDelay(loading);
   const projectEntry = projectSetup
     ? entries.find(
         ({ connector, next_id }) =>
@@ -106,8 +115,17 @@ export function SourcesPage({
           {...(readCatalog && { onRetry: readCatalog })}
         />
       )}
+      {githubReadinessFailure && (
+        <FailureAlert
+          size="compact"
+          failure={githubReadinessFailure}
+          {...(checkGithubReadiness && { onRetry: checkGithubReadiness })}
+        />
+      )}
       {loading ? (
-        <p role="status">Loading sources…</p>
+        <WaitingGate when={waiting}>
+          <p role="status">Loading sources…</p>
+        </WaitingGate>
       ) : (
         <>
           {projectSetup && (
@@ -146,8 +164,8 @@ export function SourcesPage({
               <tfoot>
                 <tr>
                   <td colSpan={5}>
-                    Connected on this computer only. Connect them again on your
-                    other computers.
+                    Connections stay on this computer. Set them up separately on
+                    other devices.
                   </td>
                 </tr>
               </tfoot>
@@ -170,7 +188,7 @@ function SourceTableRow({
   onOpen,
 }: {
   row: SourceRow;
-  onOpen: (id: string) => void;
+  onOpen: (id: SettingsPageId) => void;
 }) {
   return (
     <tr onClick={() => onOpen(row.id)}>
@@ -185,7 +203,10 @@ function SourceTableRow({
         >
           <IconTile>
             {row.entry ? (
-              <SourceIcon svg={row.entry.connector.presentation?.icon_svg} />
+              <SourceIcon
+                svg={row.entry.connector.presentation?.icon_svg}
+                size={18}
+              />
             ) : (
               <GithubMark />
             )}

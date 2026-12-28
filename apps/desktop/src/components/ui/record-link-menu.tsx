@@ -1,11 +1,5 @@
 import type { ReactElement } from "react";
-import {
-  ArrowUpRight,
-  Columns2,
-  Copy,
-  ExternalLink,
-  Link2,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -44,25 +38,25 @@ export function RecordChipMenu({
       menu={() => (
         <>
           <ContextMenuItem onSelect={onOpen}>
-            <ArrowUpRight aria-hidden />
+            <DesktopIcon name="ArrowUpRight" size={14} />
             Open
             <ContextMenuShortcut>↵</ContextMenuShortcut>
           </ContextMenuItem>
           {onOpenBeside && (
             <ContextMenuItem onSelect={onOpenBeside}>
-              <Columns2 aria-hidden />
+              <DesktopIcon name="Columns2" size={14} />
               Open beside
             </ContextMenuItem>
           )}
           <ContextMenuSeparator />
           {reference && (
             <ContextMenuItem onSelect={() => copy("reference", reference)}>
-              <Copy aria-hidden />
+              <DesktopIcon name="Copy" size={14} />
               Copy reference
             </ContextMenuItem>
           )}
           <ContextMenuItem onSelect={() => copy("Markdown link", markdown)}>
-            <Link2 aria-hidden />
+            <DesktopIcon name="Link2" size={14} />
             Copy Markdown link
           </ContextMenuItem>
         </>
@@ -73,30 +67,58 @@ export function RecordChipMenu({
   );
 }
 
-/** The right-click menu of a link to a web page in prose: Open link, Copy link address. */
+/**
+ * The right-click menu of a link to a web page in prose. Inside a main object
+ * on platforms with embedded Browser support (`onOpenInApp` provided), offers
+ * Open in ticketd and Open in your browser before Copy link address; otherwise
+ * offers Open link and Copy link address.
+ */
 export function ExternalLinkMenu({
   children,
   href,
   onOpen,
+  onOpenInApp,
+  onOpenExternal,
 }: {
   children: ReactElement;
   href: string;
-  onOpen: () => void;
+  onOpen?: (() => void) | undefined;
+  onOpenInApp?: (() => void) | undefined;
+  onOpenExternal?: (() => void) | undefined;
 }) {
   const copy = useCopyText();
+  const externalAction = onOpenExternal ?? onOpen;
   return (
     <ContextMenuTarget
       label="Link actions"
       ring="chip"
       menu={() => (
         <>
-          <ContextMenuItem onSelect={onOpen}>
-            <ExternalLink aria-hidden />
-            Open link
-            <ContextMenuShortcut>↵</ContextMenuShortcut>
-          </ContextMenuItem>
+          {onOpenInApp ? (
+            <>
+              <ContextMenuItem onSelect={onOpenInApp}>
+                <DesktopIcon name="Globe" size={14} />
+                Open in ticketd
+              </ContextMenuItem>
+              {externalAction && (
+                <ContextMenuItem onSelect={externalAction}>
+                  <DesktopIcon name="ArrowUpRight" size={14} />
+                  Open in your browser
+                </ContextMenuItem>
+              )}
+              <ContextMenuSeparator />
+            </>
+          ) : (
+            externalAction && (
+              <ContextMenuItem onSelect={externalAction}>
+                <DesktopIcon name="ExternalLink" size={14} />
+                Open link
+                <ContextMenuShortcut>↵</ContextMenuShortcut>
+              </ContextMenuItem>
+            )
+          )}
           <ContextMenuItem onSelect={() => copy("link address", href)}>
-            <Link2 aria-hidden />
+            <DesktopIcon name="Link2" size={14} />
             Copy link address
           </ContextMenuItem>
         </>

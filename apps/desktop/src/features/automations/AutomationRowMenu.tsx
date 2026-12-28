@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ArrowUpRight, CopyPlus, Pencil, Power, Trash2 } from "lucide-react";
+import { ArrowUpRight, CopyPlus, Pencil, Power, Trash2 } from "@/lib/icons";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Field, FieldLabel } from "@/components/ui/field";

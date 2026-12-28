@@ -1,6 +1,13 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, ListChecks, X, type LucideIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  ListChecks,
+  X,
+  type SettingsIcon,
+} from "@/features/settings/icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { Kbd } from "@/components/ui/kbd";
+import { modifierKeyLabel } from "@/lib/platform";
 import { SearchInput } from "@/components/ui/search-input";
 import { Glide } from "@/components/ui/motion";
 import {
@@ -15,11 +22,13 @@ import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { browserClient, useBrowserSupported } from "@/lib/api/browser";
 import {
   SEARCH_INPUT_ID,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   agentPageId,
+  isSettingsSectionAvailable,
   navSectionOf,
   resolveSettingsPage,
   type LegacySettingsPageId,
@@ -27,6 +36,7 @@ import {
   type SettingsPageId,
 } from "@/features/settings/settings-sections";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import { SettingsSearchResults } from "@/features/settings/pages/SearchPage";
 import { SetupRing } from "@/features/setup/SetupRing";
 import { useNeeds } from "@/features/settings/use-needs";
 import "@/features/settings/settings.css";
@@ -35,7 +45,7 @@ interface NavItem {
   id: SettingsPageId;
   label: string;
   group: SettingsGroup;
-  icon?: LucideIcon;
+  icon?: SettingsIcon;
   harness?: { id: string; markId?: string };
 }
 
@@ -49,7 +59,7 @@ interface NavIndicator {
  * person (the one `useNeeds` model the sidebar's status line reads too), and
  * the page says the same words in its own StatusLabel. Healthy pages carry none.
  */
-function useSettingsNavItems() {
+function useSettingsNavItems(browserSupported: boolean) {
   const needs = useNeeds();
   const harnesses = useHarnessCatalog();
   // Set up ticketd has a row of its own above the groups (see SettingsNav).
@@ -60,7 +70,9 @@ function useSettingsNavItems() {
     harness: { id: harness.id, markId: harness.mark_id },
   }));
   const items: NavItem[] = SETTINGS_SECTIONS.filter(
-    (section) => section.id !== "setup",
+    (section) =>
+      section.id !== "setup" &&
+      isSettingsSectionAvailable(section.id, { browserSupported }),
   ).flatMap<NavItem>((section) =>
     section.id === "agents" ? [section, ...agentPages] : [section],
   );
@@ -69,7 +81,12 @@ function useSettingsNavItems() {
     if (!need) return null;
     return {
       label: need.mark,
-      tone: need.kind === "update" ? "unread" : "attention",
+      tone:
+        need.kind === "update"
+          ? "unread"
+          : need.kind === "logging"
+            ? "neutral"
+            : "attention",
     };
   };
   return { items, indicator };
@@ -95,7 +112,6 @@ export function SettingsNav({
   selected?: SettingsPageId | LegacySettingsPageId;
   onSelect?: (page: SettingsPageId) => void;
 }) {
-  const { items, indicator } = useSettingsNavItems();
   const {
     query,
     setQuery,
@@ -103,8 +119,15 @@ export function SettingsNav({
     setNavOpen = () => {},
     setup,
     setupRow,
+    browserSupported: contextBrowserSupported,
   } = useSettingsState();
-  const page = resolveSettingsPage(chosen);
+  const detectedBrowserSupported = useBrowserSupported(
+    browserClient,
+    contextBrowserSupported === undefined,
+  );
+  const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
+  const { items, indicator } = useSettingsNavItems(browserSupported);
+  const page = resolveSettingsPage(chosen, { browserSupported });
   const selected = items.some((item) => item.id === page)
     ? page
     : navSectionOf(page);
@@ -121,6 +144,26 @@ export function SettingsNav({
     setNavOpen(false);
     onSelect?.(page);
   };
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    if (value.trim() && page !== "search") onSelect?.("search");
+    else if (!value.trim() && page === "search") onSelect?.(cameFrom.current);
+  };
+  // A short window scrolls the list: keep the open page's row in sight.
+  const list = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = list.current;
+    const row = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !row) return;
+    // Only a row out of sight moves the list: one near the edge stays put.
+    const box = nav.getBoundingClientRect();
+    const { top, bottom } = row.getBoundingClientRect();
+    if (top < box.top || bottom > box.bottom)
+      row.scrollIntoView?.({ block: "nearest" });
+  }, [selected]);
+  // The chord SettingsView listens for.
+  const shortcutLabel = modifierKeyLabel() === "⌘" ? "⌘F" : "Ctrl+F";
+  const sheetSearch = mobile && page === "search" && !!query.trim();
   const content = (
     <>
       <div className="settings-nav-heading">
@@ -146,28 +189,25 @@ export function SettingsNav({
           </SheetClose>
         )}
       </div>
-      <nav aria-label="Settings sections">
-        {/* A field above the groups: typing shows the results in the page. */}
-        <div className="settings-nav-search">
-          <SearchInput
-            id={SEARCH_INPUT_ID}
-            data-responsive-navigation="settings-search"
-            fill
-            clearable={false}
-            aria-label="Search settings"
-            placeholder="Search settings"
-            value={query}
-            onValueChange={(value) => {
-              setQuery(value);
-              if (value.trim() && selected !== null) onSelect?.("search");
-              else if (!value.trim() && page === "search")
-                onSelect?.(cameFrom.current);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") setNavOpen(false);
-            }}
-          />
-        </div>
+      <div className="settings-nav-search">
+        <SearchInput
+          id={SEARCH_INPUT_ID}
+          data-responsive-navigation="settings-search"
+          fill
+          clearIconSize={16}
+          aria-label="Search settings"
+          placeholder="Search settings"
+          value={query}
+          onValueChange={changeQuery}
+        />
+        {!query && !mobile && (
+          <span aria-hidden="true" className="settings-nav-search-key">
+            <Kbd>{shortcutLabel}</Kbd>
+          </span>
+        )}
+      </div>
+      {sheetSearch && <SettingsSearchResults />}
+      <nav ref={list} aria-label="Settings sections" hidden={sheetSearch}>
         {setup && setupRow && (
           <div role="group" aria-label="Setup">
             <ul>
@@ -259,6 +299,12 @@ export function SettingsNav({
           size="nav"
           aria-label="Settings"
           data-settings-nav-sheet=""
+          onEscapeKeyDown={(event) => {
+            if (!sheetSearch) return;
+            event.preventDefault();
+            event.stopPropagation();
+            changeQuery("");
+          }}
         >
           <SheetTitle className="sr-only">Settings</SheetTitle>
           <SheetDescription className="sr-only">

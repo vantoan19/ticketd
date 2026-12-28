@@ -1,6 +1,7 @@
-import { BookOpenText, ChevronDown, Layers, X } from "lucide-react";
+import { BookOpenText, Layers, X } from "@/lib/icons";
 import type { Ref } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,7 +65,7 @@ export function ProjectGuideRow({
         className="project-instructions-guide"
         leading={
           <SettingsRowTile>
-            <BookOpenText aria-hidden />
+            <DesktopIcon name="BookOpenText" />
           </SettingsRowTile>
         }
         title={guide?.heading ?? "No guide"}
@@ -104,7 +105,11 @@ export function ProjectGuideRow({
                     aria-label="Change Workflow guide"
                   >
                     Change
-                    <ChevronDown data-icon="inline-end" aria-hidden />
+                    <DesktopIcon
+                      name="ChevronDown"
+                      size={14}
+                      data-icon="inline-end"
+                    />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent

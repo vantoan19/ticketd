@@ -16,6 +16,9 @@ export function fakePdf(count: number, size = { width: 612, height: 792 }) {
       canvas.height = Math.floor(size.height * scale);
       return { done: Promise.resolve(), cancel() {} };
     },
+    text: async (index) => [
+      { text: `Words on page ${index + 1}`, top: 2000, bottom: 2200 },
+    ],
     destroy,
   };
   return { document, renders, destroy };

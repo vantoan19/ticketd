@@ -1,9 +1,9 @@
-use rusqlite::{Row, params, params_from_iter, types::Value};
+use rusqlite::{Connection, Row, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Attachment, AttachmentBrowseType, AttachmentUsage, Error, LibraryTagFilter, TagCollection,
-    Workspace, attachment_retention, attachments, relationships,
+    Attachment, AttachmentBrowseType, AttachmentProtectionSummary, AttachmentUsage, Error,
+    LibraryTagFilter, TagCollection, Workspace, attachment_retention, attachments, relationships,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,12 +39,16 @@ impl Default for AttachmentQuery {
     }
 }
 
+/// The core's search API defaults to the full usage report.
+pub type AttachmentSearchResult<Usage = AttachmentUsage> = AttachmentSearchMatch<Usage>;
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AttachmentSearchResult {
+pub struct AttachmentSearchMatch<Usage> {
     pub attachment: Attachment,
     #[serde(default)]
     pub tags: Vec<String>,
-    pub usage: AttachmentUsage,
+    pub usage: Usage,
     pub related: bool,
     /// The last visit recorded on this computer.
     pub last_opened_at: Option<String>,
@@ -67,12 +71,18 @@ pub(crate) fn attachment_tags_from_row(row: &Row<'_>) -> rusqlite::Result<Vec<St
     })
 }
 
-pub(crate) const USED_ATTACHMENTS: &str = "used AS (
+pub(crate) const USED_ATTACHMENTS: &str = concat!(
+    "used AS (
     SELECT attachment_id FROM ticket_attachments
     UNION SELECT attachment_id FROM plan_attachments
+    UNION SELECT attachment_id FROM artifact_members WHERE version_id NOT IN (",
+    crate::artifacts::release::released_versions!(),
+    ")
+    UNION SELECT attachment_id FROM artifact_attempt_files
     UNION SELECT attachment_id FROM embedded_attachments WHERE attachment_id IS NOT NULL
     UNION SELECT attachment_id FROM attachment_draft_references WHERE attachment_id IS NOT NULL
-)";
+)"
+);
 
 impl Workspace {
     /// Changes metadata only. Authored Markdown, upload replay outcomes and bytes stay literal.
@@ -111,29 +121,61 @@ impl Workspace {
         file_type: AttachmentBrowseType,
         filter: &LibraryTagFilter,
     ) -> Result<Vec<AttachmentSearchResult>, Error> {
-        self.recover_uploads()?;
-        let tx = crate::read_scope::begin_snapshot(&self.connection)?;
-        let ticket = query
-            .ticket
-            .as_deref()
-            .map(|reference| relationships::id(&tx, reference))
-            .transpose()?;
-        let mut values: Vec<Value> = vec![
-            ticket.into(),
-            query.search.trim().to_owned().into(),
-            match query.state {
-                AttachmentState::All => 0,
-                AttachmentState::InUse => 1,
-                AttachmentState::Unused => 2,
-                AttachmentState::Quarantined => 3,
-            }
-            .into(),
-            query.limit.min(1000).into(),
-            query.offset.into(),
-            file_type.key().to_owned().into(),
-        ];
-        let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
-        let mut statement = tx.prepare(
+        self.search_attachment_rows(
+            query,
+            file_type,
+            filter,
+            attachment_retention::read_usage_for,
+        )
+    }
+
+    /// Desktop results include the protection reasons and active File state without
+    /// calculating disk usage for historical payloads.
+    pub fn search_attachments_with_protections(
+        &self,
+        query: &AttachmentQuery,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+    ) -> Result<Vec<AttachmentSearchResult<AttachmentProtectionSummary>>, Error> {
+        self.search_attachment_rows(
+            query,
+            file_type,
+            filter,
+            attachment_retention::read_protection_summary,
+        )
+    }
+
+    fn search_attachment_rows<Usage>(
+        &self,
+        query: &AttachmentQuery,
+        file_type: AttachmentBrowseType,
+        filter: &LibraryTagFilter,
+        read_usage: impl Fn(&Connection, &Attachment) -> Result<Usage, Error>,
+    ) -> Result<Vec<AttachmentSearchResult<Usage>>, Error> {
+        self.prepare_discovery()?;
+        // `run` joins an enclosing read snapshot instead of opening a second transaction.
+        crate::read_scope::run(&self.connection, |tx| {
+            let ticket = query
+                .ticket
+                .as_deref()
+                .map(|reference| relationships::id(tx, reference))
+                .transpose()?;
+            let mut values: Vec<Value> = vec![
+                ticket.into(),
+                query.search.trim().to_owned().into(),
+                match query.state {
+                    AttachmentState::All => 0,
+                    AttachmentState::InUse => 1,
+                    AttachmentState::Unused => 2,
+                    AttachmentState::Quarantined => 3,
+                }
+                .into(),
+                query.limit.min(1000).into(),
+                query.offset.into(),
+                file_type.key().to_owned().into(),
+            ];
+            let tags = filter.conditions(TagCollection::Files, "a", &mut values)?;
+            let mut statement = tx.prepare(
             &format!("WITH {USED_ATTACHMENTS}, related_sources AS (
                 SELECT ?1 AS id WHERE ?1 IS NOT NULL
                 UNION SELECT id FROM activities WHERE ticket_id=?1
@@ -159,32 +201,32 @@ impl Workspace {
              AND (?6 = 'all' OR attachment_browse_type(a.original_filename) = ?6){tags}
              ORDER BY is_related DESC, a.rowid DESC LIMIT ?4 OFFSET ?5"),
         )?;
-        let ids = statement
-            .query_map(params_from_iter(values), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get("last_opened_at")?,
-                    attachment_tags_from_row(row)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(statement);
-        let results = ids
-            .into_iter()
-            .map(|(id, related, last_opened_at, tags)| {
-                let attachment = attachments::read_attachment(&tx, &id)?;
-                Ok(AttachmentSearchResult {
-                    missing: self.snapshot_missing(&attachment),
-                    usage: attachment_retention::read_usage(&tx, &id)?,
-                    attachment,
-                    tags,
-                    related,
-                    last_opened_at,
+            let ids = statement
+                .query_map(params_from_iter(values), |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get("last_opened_at")?,
+                        attachment_tags_from_row(row)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
+            let results = ids
+                .into_iter()
+                .map(|(id, related, last_opened_at, tags)| {
+                    let attachment = attachments::read_attachment(tx, &id)?;
+                    Ok(AttachmentSearchResult {
+                        missing: self.snapshot_missing(&attachment),
+                        usage: read_usage(tx, &attachment)?,
+                        attachment,
+                        tags,
+                        related,
+                        last_opened_at,
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        tx.commit()?;
-        Ok(results)
+                .collect::<Result<Vec<_>, Error>>()?;
+            Ok(results)
+        })
     }
 }

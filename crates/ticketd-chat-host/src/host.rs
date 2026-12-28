@@ -11,21 +11,25 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
 use std::time::Duration;
 
 use ticketd_core::{
-    ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage, ChatQueueEdit,
-    ChatSnapshot, Error, FailureKind, ManagedWorktreeUse, WorkspaceGuard,
+    ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage,
+    ChatMessageNote, ChatQueueEdit, ChatSnapshot, Error, FailureKind, ManagedWorktreeUse,
+    WorkspaceGuard,
 };
-use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
+use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
+use crate::AddressSource;
 use crate::StopReason;
-use crate::supervisor::{Command, CommandSender, Reply, Supervisor, bounded_close};
+use crate::monitor::HarnessMonitor;
+use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
-use crate::usage_cache::{HarnessUsageUpdate, UsageCache};
 use crate::{
-    ContextUsage, HarnessAdapter, HarnessCommand, HarnessOptions, HarnessRuntime, HarnessSettings,
-    HarnessUsage, Inspection, InteractionAnswer, InteractionKind, Problem, ProblemKind, SettingKey,
-    SettingOutcome, StartSettings, SteeringBehavior, Subscription,
+    ContextUsage, EventKind, HarnessAdapter, HarnessCommand, HarnessRuntime, HarnessSettings,
+    InteractionAnswer, InteractionKind, NativeSessionId, OpenRequest, Problem, ProblemKind,
+    RuntimeGeneration, SessionStart, SettingKey, SettingOutcome, StartSettings, SteeringBehavior,
+    Subscription,
 };
+use ticketd_core::Addressing;
 
 /// Provisional bounds, to be measured in #267.
 pub const TEXT_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
@@ -144,6 +148,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::DocumentNotFound(_)
             | Error::ProjectNotFound(_)
             | Error::ProjectArchived(_)
+            | Error::AutomationAgentNotFound(_)
     )
 }
 
@@ -331,6 +336,8 @@ pub enum SettingChangeState {
 pub struct ChatView {
     pub snapshot: ChatSnapshot,
     pub live: ChatLive,
+    /// Tools whose displayed output differs from the saved snapshot.
+    pub preview_tool_ids: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,9 +456,12 @@ struct Inner {
     open_workspace: WorkspaceOpener,
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
+    addressing: std::sync::OnceLock<AddressSource>,
+    /// Chats the person stopped whose revocation the Workspace has not saved yet.
+    unsaved_stops: Arc<Mutex<HashSet<String>>>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
-    usage_cache: Arc<UsageCache>,
+    monitor: Arc<HarnessMonitor>,
     chats: Mutex<HashMap<String, CommandSender>>,
     journal_rebind: RwLock<()>,
     /// The settings of each Chat that is running unattended, read when its
@@ -667,6 +677,28 @@ impl HostLifecycle {
     }
 }
 
+/// Inputs for non-destructively forking a harness session through an inclusive turn/message boundary.
+#[derive(Debug, Clone)]
+pub struct BranchSessionRequest {
+    pub harness: String,
+    pub codex_account: Option<ticketd_core::CodexAccount>,
+    pub working_directory: std::path::PathBuf,
+    pub source_session: NativeSessionId,
+    pub up_to: String,
+    pub settings: StartSettings,
+    pub recorded_settings: Option<String>,
+}
+
+struct SendWithChange<'a> {
+    chat_id: &'a str,
+    command_id: Option<&'a str>,
+    text: &'a str,
+    mode: SendMode,
+    attachments: Vec<ChatAttachmentContent>,
+    change: Option<ChatInputChange>,
+    note: Option<ChatMessageNote>,
+}
+
 impl ChatHost {
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
@@ -683,20 +715,59 @@ impl ChatHost {
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
     ) -> Result<Self, HostError> {
-        Self::with_durable_store(
+        Self::with_context_and_locator(
             open_workspace,
             adapters,
             context,
+            crate::cli::Locator::shared(),
+        )
+    }
+
+    /// As `with_context`, sharing the supplied [`crate::cli::Locator`] with
+    /// [`HarnessMonitor`].
+    pub fn with_context_and_locator(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        locator: Arc<crate::cli::Locator>,
+    ) -> Result<Self, HostError> {
+        Self::with_durable_store_and_locator(
+            open_workspace,
+            adapters,
+            context,
+            locator,
             crate::persistence::MAX_PENDING_BYTES,
             #[cfg(any(test, feature = "test-support"))]
             None,
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn with_durable_store(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
+        max_bytes: usize,
+        #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<
+            crate::persistence::BeforeCleanup,
+        >,
+    ) -> Result<Self, HostError> {
+        Self::with_durable_store_and_locator(
+            open_workspace,
+            adapters,
+            context,
+            crate::cli::Locator::shared(),
+            max_bytes,
+            #[cfg(any(test, feature = "test-support"))]
+            before_cleanup,
+        )
+    }
+
+    pub(crate) fn with_durable_store_and_locator(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        context: Option<ContextSource>,
+        locator: Arc<crate::cli::Locator>,
         max_bytes: usize,
         #[cfg(any(test, feature = "test-support"))] before_cleanup: Option<
             crate::persistence::BeforeCleanup,
@@ -709,7 +780,14 @@ impl ChatHost {
             #[cfg(any(test, feature = "test-support"))]
             before_cleanup,
         )?);
-        Self::start(open_workspace, adapters, context, &mut workspace, store)
+        Self::start(
+            open_workspace,
+            adapters,
+            context,
+            locator,
+            &mut workspace,
+            store,
+        )
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -720,13 +798,21 @@ impl ChatHost {
         store: Box<dyn crate::persistence::PendingStore>,
     ) -> Result<Self, HostError> {
         let mut workspace = open_workspace()?;
-        Self::start(open_workspace, adapters, context, &mut workspace, store)
+        Self::start(
+            open_workspace,
+            adapters,
+            context,
+            crate::cli::Locator::shared(),
+            &mut workspace,
+            store,
+        )
     }
 
     fn start(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         context: Option<ContextSource>,
+        locator: Arc<crate::cli::Locator>,
         workspace: &mut WorkspaceGuard,
         mut store: Box<dyn crate::persistence::PendingStore>,
     ) -> Result<Self, HostError> {
@@ -738,17 +824,20 @@ impl ChatHost {
             workspace.chat_receipt_reader(),
             store,
         );
+        let monitor = Arc::new(HarnessMonitor::new(adapters.clone(), locator));
         Ok(Self {
             inner: Arc::new(Inner {
                 open_workspace,
                 persistence,
                 context,
+                addressing: std::sync::OnceLock::new(),
+                unsaved_stops: Arc::default(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
                     .map(|adapter| (adapter.harness().key.as_str(), adapter))
                     .collect(),
-                usage_cache: Arc::new(UsageCache::default()),
+                monitor,
                 chats: Mutex::new(HashMap::new()),
                 journal_rebind: RwLock::new(()),
                 unattended: Mutex::new(HashMap::new()),
@@ -757,6 +846,53 @@ impl ChatHost {
                 lifecycle,
             }),
         })
+    }
+
+    /// Deep device-local monitor owning readiness, usage, coalesced options/skills
+    /// caching, cold-paint hydration, and live mid-turn usage ingestion.
+    pub fn monitor(&self) -> &Arc<HarnessMonitor> {
+        &self.inner.monitor
+    }
+
+    /// Asks `source` about each ordinary-or-addressed input before it is sent. Set it
+    /// right after starting the host: a Chat already open keeps what it started with,
+    /// and a second call changes nothing.
+    pub fn set_addressing(&self, source: AddressSource) {
+        let stops = Arc::clone(&self.inner.unsaved_stops);
+        let _ = self
+            .inner
+            .addressing
+            .set(Arc::new(move |core, chat, message| {
+                let stopped = stops.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                for lead in stopped {
+                    // A request's input, or anything for an adviser of the stopped Chat.
+                    let covered = if lead == chat {
+                        core.is_agent_request_input(chat, message)
+                    } else {
+                        core.advice_lead_chat(chat)
+                            .map(|of| of.is_some_and(|of| of == lead))
+                    }
+                    .map_err(|error| error.to_string())?;
+                    if covered {
+                        return Ok(Addressing::Held {
+                            reason: "you stopped this request".to_owned(),
+                        });
+                    }
+                }
+                source(core, chat, message)
+            }));
+    }
+
+    /// Whether a Stop still waits to be saved. Nothing publishes until it is.
+    pub fn stops_unsaved(&self) -> bool {
+        !self.unsaved_stops().is_empty()
+    }
+
+    pub(crate) fn unsaved_stops(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.inner
+            .unsaved_stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Live state of every Chat that has a supervisor. A Chat that is absent is idle
@@ -789,218 +925,6 @@ impl ChatHost {
 
     pub(crate) fn stop_listening(&self, chat_id: &str) {
         self.inner.board.stop_listening(chat_id);
-    }
-
-    pub async fn inspect(&self, harness: &str) -> Result<Inspection, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.inspect().await)
-    }
-
-    pub fn usage_profiles(
-        &self,
-        harness: &str,
-    ) -> std::io::Result<(Vec<uuid::Uuid>, Option<uuid::Uuid>)> {
-        self.inner.adapters.get(harness).map_or_else(
-            || Ok((Vec::new(), None)),
-            |adapter| adapter.usage_profiles(),
-        )
-    }
-
-    /// Gives the desktop shared installation facts for account-specific checks.
-    pub async fn inspect_installation(&self, harness: &str) -> Option<crate::Installations> {
-        self.inner
-            .adapters
-            .get(harness)?
-            .inspect_installation()
-            .await
-    }
-
-    pub fn installation_fingerprint(&self, harness: &str) -> Option<u64> {
-        self.inner.adapters.get(harness)?.installation_fingerprint()
-    }
-
-    pub fn bind_usage_executable(
-        &self,
-        target: crate::UsageTarget,
-        path: std::path::PathBuf,
-        fingerprint: u64,
-    ) {
-        self.inner
-            .usage_cache
-            .bind_executable(target, path, fingerprint);
-    }
-
-    pub async fn inspect_login(
-        &self,
-        target: crate::UsageTarget,
-        path: &std::path::Path,
-    ) -> crate::LoginState {
-        match self.inner.adapters.get(target.harness_id) {
-            Some(adapter) => adapter.inspect_login(path, target.account_id).await,
-            None => crate::LoginState::Unknown,
-        }
-    }
-
-    pub async fn read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
-        self.read_usage_with(harness, false).await
-    }
-
-    pub async fn force_read_usage(&self, harness: &str) -> Result<HarnessUsage, HostError> {
-        self.read_usage_with(harness, true).await
-    }
-
-    pub async fn read_usage_with(
-        &self,
-        harness: &str,
-        force: bool,
-    ) -> Result<HarnessUsage, HostError> {
-        let (&key, _) = self
-            .inner
-            .adapters
-            .get_key_value(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        self.read_target_usage(crate::UsageTarget::system(key), force)
-            .await
-    }
-
-    pub async fn read_target_usage(
-        &self,
-        target: crate::UsageTarget,
-        force: bool,
-    ) -> Result<HarnessUsage, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(target.harness_id)
-            .ok_or_else(|| HostError::HarnessUnavailable(target.harness_id.to_owned()))?;
-        Ok(self
-            .inner
-            .usage_cache
-            .read(target, adapter.clone(), force)
-            .await)
-    }
-
-    pub fn trigger_usage_refresh(&self, harness: &str) {
-        if let Some((&key, _)) = self.inner.adapters.get_key_value(harness) {
-            self.trigger_target_usage(crate::UsageTarget::system(key));
-        }
-    }
-
-    pub fn trigger_target_usage(&self, target: crate::UsageTarget) {
-        if let Some(adapter) = self.inner.adapters.get(target.harness_id) {
-            self.inner
-                .usage_cache
-                .trigger_refresh(target, adapter.clone());
-        }
-    }
-
-    pub fn cached_usage(&self, harness: &str) -> Option<HarnessUsage> {
-        let (&key, _) = self.inner.adapters.get_key_value(harness)?;
-        self.inner
-            .usage_cache
-            .cached(crate::UsageTarget::system(key))
-    }
-
-    pub fn usage_generation(&self, harness: &str) -> u64 {
-        self.inner
-            .adapters
-            .get_key_value(harness)
-            .map_or(0, |(&key, _)| {
-                self.target_usage_generation(crate::UsageTarget::system(key))
-            })
-    }
-
-    pub fn target_usage_generation(&self, target: crate::UsageTarget) -> u64 {
-        self.inner.usage_cache.generation(target)
-    }
-
-    pub fn cached_usages(&self) -> Vec<HarnessUsageUpdate> {
-        self.inner.usage_cache.cached_all()
-    }
-
-    pub fn usage_due_harnesses(&self, keys: &[&'static str], now: Instant) -> Vec<&'static str> {
-        let targets: Vec<_> = keys
-            .iter()
-            .copied()
-            .map(crate::UsageTarget::system)
-            .collect();
-        self.due_usage_targets(&targets, now)
-            .into_iter()
-            .map(|target| target.harness_id)
-            .collect()
-    }
-
-    pub fn due_usage_targets(
-        &self,
-        targets: &[crate::UsageTarget],
-        now: Instant,
-    ) -> Vec<crate::UsageTarget> {
-        self.inner.usage_cache.due_harnesses(targets, now)
-    }
-
-    pub fn next_usage_refresh_at(&self, keys: &[&'static str], now: Instant) -> Option<Instant> {
-        let targets: Vec<_> = keys
-            .iter()
-            .copied()
-            .map(crate::UsageTarget::system)
-            .collect();
-        self.next_target_usage_at(&targets, now)
-    }
-
-    pub fn next_target_usage_at(
-        &self,
-        targets: &[crate::UsageTarget],
-        now: Instant,
-    ) -> Option<Instant> {
-        self.inner.usage_cache.next_refresh_at(targets, now)
-    }
-
-    pub fn invalidate_usage(&self, harness: &str) {
-        if let Some((&key, _)) = self.inner.adapters.get_key_value(harness) {
-            self.invalidate_target_usage(crate::UsageTarget::system(key));
-        }
-    }
-
-    pub fn invalidate_target_usage(&self, target: crate::UsageTarget) {
-        self.inner.usage_cache.invalidate(target);
-    }
-
-    /// Clears all cached usage readings.
-    pub fn invalidate_all_usage(&self) {
-        self.inner.usage_cache.invalidate_all();
-    }
-
-    /// Subscribes to settled harness usage updates published by the host cache.
-    pub fn subscribe_usage(&self) -> broadcast::Receiver<HarnessUsageUpdate> {
-        self.inner.usage_cache.subscribe()
-    }
-
-    /// Takes a cache snapshot and subscribes only to updates following it.
-    pub fn usage_snapshot_and_updates(
-        &self,
-    ) -> (
-        Vec<HarnessUsageUpdate>,
-        broadcast::Receiver<HarnessUsageUpdate>,
-    ) {
-        self.inner.usage_cache.snapshot_and_updates()
-    }
-
-    /// Records that a login check finished successfully without changing the executable binding.
-    pub fn confirm_usage_login(&self, target: crate::UsageTarget) {
-        self.inner.usage_cache.confirm_login(target);
-    }
-
-    pub fn usage_login_is_current(&self, update: &HarnessUsageUpdate) -> bool {
-        self.inner.usage_cache.login_is_current(update)
-    }
-
-    /// Invalidates usage only if this sign-in failure is still the latest observation.
-    pub fn invalidate_current_usage_login(&self, update: &HarnessUsageUpdate) -> Option<u64> {
-        self.inner.usage_cache.invalidate_current_login(update)
     }
 
     /// A snapshot and the updates that follow it. Attaching never starts a harness.
@@ -1097,15 +1021,41 @@ impl ChatHost {
         attachments: Vec<ChatAttachmentContent>,
         edit: Option<ChatQueueEdit>,
     ) -> Result<ChatInputReceipt, HostError> {
-        self.send_with_change(
+        self.send_with_change(SendWithChange {
             chat_id,
             command_id,
             text,
             mode,
             attachments,
-            edit.map(ChatInputChange::Edit),
-        )
+            change: edit.map(ChatInputChange::Edit),
+            note: None,
+        })
         .await
+    }
+
+    /// As [`Self::send_linking`], under an ID the caller chose, so that what it recorded
+    /// under that ID beforehand, such as a recipient, belongs to this input.
+    pub async fn send_identified(
+        &self,
+        chat_id: &str,
+        command_id: &str,
+        text: &str,
+        mode: SendMode,
+        attachments: Vec<ChatAttachmentContent>,
+        links: Vec<ChatLink>,
+    ) -> Result<ChatMessage, HostError> {
+        self.send_with_change(SendWithChange {
+            chat_id,
+            command_id: Some(command_id),
+            text,
+            mode,
+            attachments,
+            change: (!links.is_empty()).then_some(ChatInputChange::Link(links)),
+            note: None,
+        })
+        .await?
+        .into_message()
+        .map_err(HostError::from)
     }
 
     /// Saves a person's links with their input before updating the harness context.
@@ -1117,28 +1067,152 @@ impl ChatHost {
         attachments: Vec<ChatAttachmentContent>,
         links: Vec<ChatLink>,
     ) -> Result<ChatMessage, HostError> {
-        self.send_with_change(
+        self.send_with_change(SendWithChange {
             chat_id,
-            None,
+            command_id: None,
             text,
             mode,
             attachments,
-            Some(ChatInputChange::Link(links)),
-        )
+            change: Some(ChatInputChange::Link(links)),
+            note: None,
+        })
         .await?
         .into_message()
         .map_err(HostError::from)
     }
 
-    async fn send_with_change(
+    /// Saves the first message of a branched Chat along with its ticketd note before dispatch.
+    pub async fn send_branched(
         &self,
         chat_id: &str,
         command_id: Option<&str>,
         text: &str,
-        mode: SendMode,
         attachments: Vec<ChatAttachmentContent>,
-        change: Option<ChatInputChange>,
+        links: Vec<ChatLink>,
+        note: Option<ChatMessageNote>,
+    ) -> Result<ChatMessage, HostError> {
+        let change = (!links.is_empty()).then_some(ChatInputChange::Link(links));
+        self.send_with_change(SendWithChange {
+            chat_id,
+            command_id,
+            text,
+            mode: SendMode::Auto,
+            attachments,
+            change,
+            note,
+        })
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
+    /// Non-destructively forks `source_session` inclusively through `up_to` via the
+    /// harness adapter before creating the new Chat row. Never leaves a Chat on failure.
+    pub async fn branch_session(
+        &self,
+        branch: BranchSessionRequest,
+    ) -> Result<NativeSessionId, HostError> {
+        let BranchSessionRequest {
+            harness,
+            codex_account,
+            working_directory,
+            source_session,
+            up_to,
+            settings,
+            recorded_settings,
+        } = branch;
+        self.serving()?;
+        let adapter = self
+            .inner
+            .adapters
+            .get(harness.as_str())
+            .cloned()
+            .ok_or(HostError::HarnessUnavailable(harness))?;
+        if !adapter.harness().can_branch {
+            return Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} does not support branching from an earlier message yet.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }));
+        }
+        let request = OpenRequest {
+            generation: RuntimeGeneration(0),
+            chat_id: String::new(),
+            codex_account,
+            working_directory,
+            session: SessionStart::Branch {
+                session: source_session.clone(),
+                up_to,
+            },
+            unattended: None,
+            settings,
+            recorded_settings,
+            isolate_memory: false,
+            ticketd_cli: None,
+            taken_over: false,
+        };
+        let mut opened = adapter.open(request).await.map_err(HostError::Harness)?;
+        let result = timeout(Duration::from_secs(30), async {
+            while let Some(event) = opened.events.recv().await {
+                if let EventKind::SessionIdentified { native_session } = event.kind {
+                    return Ok(native_session);
+                }
+            }
+            Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} did not report the branched session ID.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }))
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} timed out while branching the session.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }))
+        });
+        let _ = bounded_close(opened.runtime.as_ref()).await;
+        let forked = result?;
+        if forked == source_session {
+            return Err(HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: format!(
+                    "{} returned the original session instead of a branched session.",
+                    adapter.harness().name
+                ),
+                detail: None,
+                resets_at: None,
+            }));
+        }
+        Ok(forked)
+    }
+
+    async fn send_with_change(
+        &self,
+        send: SendWithChange<'_>,
     ) -> Result<ChatInputReceipt, HostError> {
+        let SendWithChange {
+            chat_id,
+            command_id,
+            text,
+            mode,
+            attachments,
+            change,
+            note,
+        } = send;
         self.serving()?;
         // Warm routes preserve mailbox and takeover admission order.
         if (!self.has_live_route(chat_id) && self.settings(chat_id).is_none())
@@ -1202,6 +1276,7 @@ impl ChatHost {
             mode,
             attachments,
             change,
+            note,
             reply,
         })
         .await
@@ -1297,6 +1372,12 @@ impl ChatHost {
     /// Lets queued input dispatch again after Stop or a problem.
     pub async fn resume_queue(&self, chat_id: &str) -> Result<(), HostError> {
         self.ask(chat_id, Command::ResumeQueue).await
+    }
+
+    /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if
+    /// any wait, or sends one short continuation prompt without saving a user message.
+    pub async fn continue_after_limit(&self, chat_id: &str) -> Result<(), HostError> {
+        self.ask(chat_id, Command::ContinueAfterLimit).await
     }
 
     /// Sends one queued input now, alone: it steers the turn in progress or starts one,
@@ -1428,32 +1509,6 @@ impl ChatHost {
             reply,
         })
         .await
-    }
-
-    /// What the harness offers before any session: models, efforts, permissions.
-    pub async fn options(
-        &self,
-        harness: &str,
-    ) -> Result<Result<HarnessOptions, String>, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.options().await)
-    }
-
-    pub async fn skills(
-        &self,
-        harness: &str,
-        folder: &std::path::Path,
-    ) -> Result<Result<Vec<crate::HarnessSkill>, String>, HostError> {
-        let adapter = self
-            .inner
-            .adapters
-            .get(harness)
-            .ok_or_else(|| HostError::HarnessUnavailable(harness.to_owned()))?;
-        Ok(adapter.skills(folder).await)
     }
 
     /// Sends input again although its first delivery is uncertain, because the person
@@ -1619,7 +1674,6 @@ impl ChatHost {
     }
 
     /// Accept new work again when an installer handoff fails to close the app.
-    #[cfg(windows)]
     pub fn cancel_quit(&self) {
         self.inner.persistence.resume_drain();
         self.inner.lifecycle.quitting.store(false, Ordering::SeqCst);
@@ -1936,8 +1990,12 @@ impl ChatHost {
             chat,
             self.inner.persistence.clone(),
             adapter,
-            self.inner.context.clone(),
+            Sources {
+                context: self.inner.context.clone(),
+                addressing: self.inner.addressing.get().cloned(),
+            },
             self.inner.board.clone(),
+            self.inner.monitor.clone(),
             unattended,
             self.inner.lifecycle.clone(),
         )

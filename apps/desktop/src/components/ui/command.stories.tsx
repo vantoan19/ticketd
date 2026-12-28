@@ -27,6 +27,7 @@ function ReportCommands({
       <span role="status">{selection}</span>
       <CommandDialog
         title="Report commands"
+        showCloseButton={false}
         description="Find an action for this report."
         open={open}
         onOpenChange={setOpen}
@@ -66,7 +67,7 @@ const meta = {
     docs: {
       description: {
         component: [
-          "Pair a named search input with a list of commands when a menu would be hard to scan. Give the empty state a clear message.",
+          "Use CommandDialog for a centered Search surface with independently scrolling results. Provide a named search input and a clear empty message.",
           "Type to filter, move with arrow keys and press Enter to run the active option. Escape dismisses the palette and restores the opener. Use a DropdownMenu for a few related actions.",
           "[Command source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/command.tsx) · [Production example](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/app/CommandPalette.tsx)",
         ].join("\n\n"),

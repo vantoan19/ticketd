@@ -6,16 +6,21 @@
 // on every row (`indicators`), so keys and meta end at the same x and chevrons
 // and checks share the last column.
 import * as React from "react";
-import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useClosingOverlayRef } from "@/components/ui/use-closing-overlay-ref";
 import { cn } from "cn";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { useOverlayBoundary } from "@/components/ui/overlay-boundary";
 import { scrollHost } from "@/components/ui/scroll-host";
 import { HighlightGroup } from "@/components/ui/highlight-group";
 import { RowHighlight } from "@/components/ui/row-highlight";
+import {
+  PageHideCloseContext,
+  useCloseOnPageHide,
+  usePageHideCloseAutoFocus,
+} from "./page-leave";
 import "./context-menu.css";
+import "./menu.css";
 
 const ScrollingContent = scrollHost(ContextMenuPrimitive.Content);
 const ScrollingSubContent = scrollHost(ContextMenuPrimitive.SubContent);
@@ -89,26 +94,35 @@ function useLevel<T extends HTMLElement>(
 /**
  * The right-click menu root. While open it sets `body[data-ctx-open]` (the
  * floating Add to chat bar steps aside), cleared on close and on unmount.
+ * Closes immediately if its enclosing kept page hides or switches away.
  */
 function ContextMenu({
+  open: controlled,
   onOpenChange,
+  children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Root>) {
-  const [open, setOpen] = React.useState(false);
+  const {
+    open,
+    onOpenChange: change,
+    consumePageHideClose,
+  } = useCloseOnPageHide({ open: controlled, onOpenChange });
   React.useEffect(() => {
     if (!open) return;
     markBodyOpen(true);
     return () => markBodyOpen(false);
   }, [open]);
   return (
-    <ContextMenuPrimitive.Root
-      data-slot="context-menu"
-      onOpenChange={(next) => {
-        setOpen(next);
-        onOpenChange?.(next);
-      }}
-      {...props}
-    />
+    <PageHideCloseContext value={consumePageHideClose}>
+      <ContextMenuPrimitive.Root
+        data-slot="context-menu"
+        open={open}
+        onOpenChange={change}
+        {...props}
+      >
+        {children}
+      </ContextMenuPrimitive.Root>
+    </PageHideCloseContext>
   );
 }
 
@@ -149,6 +163,7 @@ function MenuLevel({
 }: ContentProps) {
   const { level, ref: contentRef, covered } = useLevel(ref);
   const boundary = useOverlayBoundary();
+  const handleCloseAutoFocus = usePageHideCloseAutoFocus(onCloseAutoFocus);
   const group = React.useId();
   return (
     <ScrollingContent
@@ -163,10 +178,7 @@ function MenuLevel({
         className,
       )}
       {...props}
-      onCloseAutoFocus={(event) => {
-        onCloseAutoFocus?.(event);
-        if (!event.defaultPrevented) preserveNewerFocus(event);
-      }}
+      onCloseAutoFocus={handleCloseAutoFocus}
     >
       <LevelContext value={level}>
         <IndicatorColumn value={indicators}>
@@ -244,7 +256,7 @@ function ContextMenuCheckboxItem({
       {children}
       <span data-slot="dropdown-menu-check" className={indicator}>
         <ContextMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} />
         </ContextMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -273,7 +285,7 @@ function ContextMenuRadioItem({
       {children}
       <span data-slot="dropdown-menu-check" className={indicator}>
         <ContextMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-3.5 text-foreground" />
+          <DesktopIcon name="Check" size={14} />
         </ContextMenuPrimitive.ItemIndicator>
       </span>
       <RowHighlight />
@@ -311,7 +323,7 @@ function ContextMenuSeparator({
   );
 }
 
-/** A registered key: quiet mono, right-aligned in the key column. */
+/** A registered key: quiet, medium weight, right-aligned in the key column. */
 function ContextMenuShortcut({
   className,
   ...props
@@ -321,7 +333,7 @@ function ContextMenuShortcut({
       data-slot="dropdown-menu-shortcut"
       aria-hidden
       className={cn(
-        "ml-auto shrink-0 pl-3 font-mono text-xs tracking-normal tabular-nums text-(--disabled-foreground)",
+        "ml-auto shrink-0 pl-3 text-xs font-medium tracking-normal tabular-nums text-(--disabled-foreground)",
         className,
       )}
       {...props}
@@ -474,7 +486,7 @@ function ContextMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className={cn(indicator, "size-3.5")} />
+      <DesktopIcon name="ChevronRight" size={14} className={indicator} />
       <RowHighlight />
     </ContextMenuPrimitive.SubTrigger>
   );
@@ -535,6 +547,7 @@ function SubMenuLevel({
   indicators = false,
   backLabel,
   children,
+  onEscapeKeyDown,
   ...props
 }: SubContentProps) {
   const sub = React.use(SubContext);
@@ -548,6 +561,13 @@ function SubMenuLevel({
       layoutScroll
       ref={contentRef}
       data-slot="context-menu-sub-content"
+      onEscapeKeyDown={(event) => {
+        onEscapeKeyDown?.(event);
+        if (!sub || event.defaultPrevented) return;
+        // Match the Back row: dismiss this level and return to its opener.
+        event.preventDefault();
+        sub.close();
+      }}
       data-narrow={narrow ? "" : undefined}
       data-covered={covered ? "" : undefined}
       // Never past the window edge: when there is no room beside its row,
@@ -577,7 +597,7 @@ function SubMenuLevel({
                     sub.close();
                   }}
                 >
-                  <ChevronLeftIcon aria-hidden="true" />
+                  <DesktopIcon name="ChevronLeft" size={14} />
                   {label}
                   <RowHighlight />
                 </ContextMenuPrimitive.Item>

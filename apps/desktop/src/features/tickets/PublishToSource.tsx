@@ -5,7 +5,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { Button } from "@/components/ui/button";
-import { Upload } from "lucide-react";
+import { Upload } from "@/lib/icons";
 import { RailRow } from "./RailSection";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/select";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { StatusDot } from "@/components/ui/status-dot";
-import { client, type Ticket } from "@/lib/api/client";
+import { client, type BrowseTicket, type Ticket } from "@/lib/api/client";
 import {
   providerName,
   sourcesClient,
@@ -38,6 +38,7 @@ import {
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
 import { useSourceActivity } from "./source-activity";
 import { formatDateTime } from "@/lib/format";
+import { unsavedSourceSettingsTarget } from "@/features/settings/sources/source-rows";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { ExportMarkdownButton } from "@/features/attachments/ExportMarkdown";
@@ -108,7 +109,9 @@ export function LocalPublication({
         <Button
           variant="link"
           size="inline"
-          onClick={() => activity.openSettings(preview.provider)}
+          onClick={() =>
+            activity.openSettings(unsavedSourceSettingsTarget(preview.provider))
+          }
         >
           Connect {preview.provider_name}
         </Button>{" "}
@@ -220,7 +223,7 @@ export function PublishDialog({
   returnFocus,
   refresh,
 }: {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   provider: string;
   initialDestination?: string;
   open?: boolean;
@@ -288,6 +291,9 @@ export function PublishDialog({
   }, [ticket.reference, provider, destination, reloads]);
 
   const preview = "preview" in phase ? (phase.preview ?? null) : null;
+  const subtickets =
+    preview?.local?.subtickets ??
+    ("body" in ticket ? ticket.children.map((child) => child.reference) : []);
   const publishing = phase.kind === "publishing";
   const chosen = destination ?? preview?.destination ?? "";
 
@@ -376,7 +382,7 @@ export function PublishDialog({
       }}
       {...(onExitComplete && { onExitComplete })}
       {...(returnFocus && { returnFocus })}
-      size="lg"
+      size="md"
       busy={publishing}
       title={
         blocked
@@ -623,14 +629,8 @@ export function PublishDialog({
                   : "Notes, "}
                 Plan, tags and relationships — never sent to {name}
               </li>
-              {(preview.local?.subtickets.length
-                ? preview.local.subtickets
-                : ticket.children.map((child) => child.reference)
-              ).length > 0 ? (
-                (
-                  preview.local?.subtickets ??
-                  ticket.children.map((child) => child.reference)
-                ).map((reference) => (
+              {subtickets.length > 0 ? (
+                subtickets.map((reference) => (
                   <li key={reference}>
                     Subticket <span className="source-number">{reference}</span>{" "}
                     stays local unless you publish it separately

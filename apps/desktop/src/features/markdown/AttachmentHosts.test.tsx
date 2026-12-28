@@ -2,10 +2,10 @@ import { revealFailureDetails } from "@/test/failure-details";
 // @vitest-environment jsdom
 import { IDBFactory } from "fake-indexeddb";
 import { createRef } from "react";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -138,6 +138,8 @@ test("reader replacement follows description autosave and retains the chosen occ
     if (command === "attachment_workspace_id") return "workspace-1";
     if (command === "attachment_upload_limit") return 104857600;
     if (command === "resolve_attachment_uri") return file;
+    if (command === "attachment_availability")
+      return [{ id: file.id, state: "downloaded", progress: null }];
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -215,6 +217,8 @@ test.each(["reader", "rich"])(
       if (command === "attachment_workspace_id") return "workspace-1";
       if (command === "attachment_upload_limit") return 104857600;
       if (command === "resolve_attachment_uri") return file;
+      if (command === "attachment_availability")
+        return [{ id: file.id, state: "downloaded", progress: null }];
       if (command === "attachment_preview")
         return {
           attachment: file,

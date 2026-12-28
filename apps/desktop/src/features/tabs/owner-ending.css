@@ -1,0 +1,48 @@
+/* The confirmation that ends an owner's sessions: heading type, a quiet callout,
+   13px actions. */
+.ui-dialog:has([data-tools-ending]) {
+  top: min(12vh, 104px);
+
+  [data-slot="dialog-title"] {
+    font-size: var(--text-reading);
+    line-height: var(--text-reading-line);
+  }
+
+  [data-slot="dialog-description"] {
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+  }
+
+  .dialog-shell-body {
+    padding: 16px;
+  }
+
+  .dialog-shell-note:empty {
+    display: none;
+  }
+
+  .ui-notice[data-tools-ending] {
+    gap: 4px;
+    padding: 12px;
+    border-radius: var(--radius-card);
+
+    [data-slot="alert-title"] {
+      font-size: var(--text-ui);
+      line-height: var(--text-ui-line);
+      font-weight: 500;
+    }
+
+    [data-slot="alert-description"] {
+      margin: 0;
+      color: var(--muted-foreground);
+      font-size: var(--text-ui);
+      line-height: var(--text-ui-line);
+    }
+  }
+}
+
+@media (max-height: 560px) {
+  .ui-dialog:has([data-tools-ending]) {
+    top: 16px;
+  }
+}

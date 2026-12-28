@@ -271,7 +271,7 @@ test("a saved source can still take a second connection, for another account", a
   fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
   await screen.findByRole("region", { name: "Preview" });
   fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
-  await waitFor(() => expect(onOpen).toHaveBeenCalledWith("github-3"));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith("source-github-3"));
   expect(sourcesClient.add).toHaveBeenCalledWith(
     "github",
     "github-3",

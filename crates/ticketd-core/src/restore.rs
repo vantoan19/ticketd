@@ -159,6 +159,24 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn clear_restored_chat_continuations(staged: &Connection) -> Result<(), Error> {
+    if !backup::table_exists(staged, "chats")? {
+        return Ok(());
+    }
+    let has_continue_at: bool = staged.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name = 'continue_at')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_continue_at {
+        staged.execute(
+            "UPDATE chats SET continue_at = NULL WHERE continue_at IS NOT NULL",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// Called under the exclusive workspace lock, before opening any connection.
 pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let marker = sibling(workspace, ".restore.json");
@@ -176,6 +194,7 @@ pub(crate) fn recover(workspace: &Path) -> Result<(), Error> {
     let committed = workspace.is_file()
         && backup_archive::digest(&mut File::open(workspace)?)? == journal.database_sha256;
     if committed {
+        crate::attachment_previews::authorization::clear_after_restore(workspace);
         if retired.exists() {
             fs::remove_dir_all(&retired)?;
         }
@@ -333,6 +352,8 @@ impl Workspace {
         if backup::table_exists(&restored, "device")? {
             crate::device::renew_code(&restored)?;
         }
+        // Whoever was writing an attempt is not writing into this copy.
+        crate::artifacts::attempts::end_restored(&restored)?;
         // For the same reason it joins its sync folder as a device of its own.
         if backup::table_exists(&restored, "sync_state")? {
             restored.execute("UPDATE sync_state SET device_id = NULL", [])?;
@@ -407,7 +428,9 @@ impl Workspace {
         // A failed pause leaves the live Workspace alone, and an installed copy is
         // safe even if the desktop is interrupted before reconciling its Chats.
         pause_restored_chat_queues(&restored)?;
+        clear_restored_chat_continuations(&restored)?;
         crate::chats::journal::renew_generation(&restored)?;
+        crate::chats::addressing::forget_restored_sessions(&restored)?;
         drop(restored);
         staged.as_file().sync_all()?;
         let root = backup_archive::attachment_root(&workspace);

@@ -1,19 +1,27 @@
 import { linksOf } from "@/features/chats/composer-mentions";
-import type { LinkRef } from "@/features/chats/client";
+import type { HarnessStatus, LinkRef } from "@/features/chats/client";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { describeFailure, sentence } from "@/lib/api/describe-failure";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
+  harnessTargetKey,
   namedAccountAgent,
   useAgentChecks,
+  useHarnessOptions,
+  useHarnessStore,
+  useHarnessTargets,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
+import { pickerUsageSummary } from "@/features/chats/picker-usage";
 import {
   AgentUsageSummary,
   CodexAccountUsage,
 } from "@/features/sync-status/AgentUsageSummary";
 import { UsageDialog, UsageButton } from "@/features/sync-status/UsageDialog";
-import { useAgentUsage } from "@/features/sync-status/agent-usage";
+import {
+  useAgentUsage,
+  useUsageOnline,
+} from "@/features/sync-status/agent-usage";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import {
@@ -27,24 +35,24 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
   Folder,
   GitBranch,
-  LoaderCircle,
-  Maximize2,
   UserRound,
-  Minimize2,
   RefreshCw,
-  X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -57,7 +65,6 @@ import {
   ChatError,
   useChatClient,
   type CodexAccount,
-  type HarnessOptions,
   type LinkedRecord,
   type NewWorktree,
   type WorktreeBranchChoices,
@@ -67,11 +74,17 @@ import {
 } from "@/features/chats/client";
 import { ProblemNotice } from "@/features/chats/ChatDetail";
 import {
+  AgentHomeIntro,
+  type HomeProfile,
+} from "@/features/chats/AgentHomeIntro";
+import {
   ChatFolderChoices,
   SCRATCH_FOLDER,
 } from "@/features/chats/ChatFolderChoices";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { AgentChatContext } from "@/features/chats/agent-chat-context";
 import { Composer } from "@/features/chats/Composer";
+import { useWaitingDelay } from "@/lib/waiting";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import type { Token } from "@/features/chats/composer-mentions";
 import {
@@ -80,6 +93,7 @@ import {
 } from "@/features/chats/composer-settings";
 import { codexSkillSearch } from "@/features/chats/composer-skills";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
+import type { ComposerContext } from "@/features/chats/recipient";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { arrivals, draftOf, type PendingCreate } from "@/features/chats/drafts";
 import {
@@ -106,6 +120,7 @@ import {
 import { NewChatControls } from "@/features/chats/ComposerControls";
 import {
   NO_PICK,
+  pickTargetKey,
   recentFolders,
   rememberFolder,
   rememberFolderChoice,
@@ -115,9 +130,10 @@ import {
   rememberedHarness,
   rememberedPick,
   rememberStart,
-  startPick,
+  resolveNewChatSelection,
+  withModel,
   type Pick,
-} from "@/features/chats/harness-pick";
+} from "@/features/chats/harness-selection";
 import type { Project } from "@/lib/api/client";
 import { askForNotifications } from "@/lib/notification-permission";
 import { withoutVerbatim } from "@/lib/paths";
@@ -152,8 +168,27 @@ export function NewChat({
   resting = false,
   focusRequest = 0,
   projects,
+  home,
+  compose,
 }: {
   projects?: readonly Project[] | undefined;
+  /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
+  home?: HomeProfile & {
+    /** The header's Agent name and its controls. */
+    heading?: ReactNode;
+    actions?: ReactNode;
+    agentId: string;
+    name: string;
+    replaces: string | null;
+    harness: string;
+    model: string | null;
+  };
+  /** A first message another screen words from what the person types here. */
+  compose?: {
+    draftKey: string;
+    heading: string;
+    message: (typed: string) => string;
+  };
   /**
    * Shown because no Chat is open (U1): nothing to close, and it waits for
    * the person instead of taking focus.
@@ -178,8 +213,12 @@ export function NewChat({
   const accountButton = useRef<HTMLButtonElement>(null);
   const [usageView, setUsageView] = useState<string | null>(null);
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [linking, setLinking] = useState(false);
   const beside = useContext(BesideTicket) !== null;
-  const draft = draftOf(client, NEW_CHAT);
+  // An Agent's unsent Home message is its own, apart from New Chat's.
+  const draftKey =
+    compose?.draftKey ?? (home ? `agent:${home.agentId}` : NEW_CHAT);
+  const draft = draftOf(client, draftKey);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
   const [prompt] = useState(() => {
@@ -199,14 +238,17 @@ export function NewChat({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [folderMissing, setFolderMissing] = useState(false);
   const [recent] = useState(recentFolders);
-  const { quotes, remove: removeQuote } = useQuotes(NEW_CHAT);
+  const { quotes, remove: removeQuote } = useQuotes(draftKey);
   const { checks, refresh, checkAgain } = useAgentChecks();
   const usage = useAgentUsage(checks.harnesses, false);
   const harnesses =
     checks.harnesses.length || checks.phase === "done"
       ? checks.harnesses
       : null;
-  const [harnessId, setHarnessId] = useState("");
+  const waitingHarnesses = useWaitingDelay(!harnesses);
+  const [harnessId, setHarnessId] = useState(() =>
+    pendingCreate ? "" : (home?.harness ?? ""),
+  );
   const [initialFolder] = useState(() => ({
     path: start
       ? start.folder
@@ -271,7 +313,6 @@ export function NewChat({
     start ? [chatStartRecord(start)] : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
-  const [probe, setProbe] = useState(0);
   // Suggestions show only while the box is empty. Choosing one refills the box
   // (remounting the composer with the prompt) and links its records; both are
   // one undo step, kept in `before`.
@@ -340,12 +381,12 @@ export function NewChat({
     setLinkedNote("");
     return true;
   };
+  const store = useHarnessStore();
+  const targets = useHarnessTargets();
+  const online = useUsageOnline();
   useEffect(() => {
     void refresh();
   }, [refresh, seenFocus]);
-  const recheckHarnesses = () => {
-    void checkAgain().then(() => setProbe((count) => count + 1));
-  };
   const workspaceChange = useWorkspaceChange();
   const [worktreeFolders, setWorktreeFolders] = useState<WorktreeFolder[]>([]);
   const [folderMenuOpenings, setFolderMenuOpenings] = useState(0);
@@ -445,7 +486,34 @@ export function NewChat({
       current = false;
     };
   }, [client, folder, initialFolder]);
-  const found = harnesses ?? [];
+  const coldPendingHarnesses: HarnessStatus[] = !harnesses
+    ? Array.from(targets.values())
+        .filter(
+          (target) =>
+            !target.accountId &&
+            target.catalog.phase === "done" &&
+            target.catalog.stale &&
+            Boolean(target.catalog.options),
+        )
+        .map((target) => ({
+          id: target.harnessId,
+          name:
+            target.harnessId === "claude-code"
+              ? "Claude Code"
+              : target.harnessId === "codex"
+                ? "Codex"
+                : target.harnessId === "antigravity"
+                  ? "Antigravity"
+                  : target.harnessId,
+          status: "unknown" as const,
+          usable: false,
+          problem: null,
+          supports_usage: false,
+          word: { word: "Checking", dot: false },
+        }))
+    : [];
+  const isColdPending = !harnesses && coldPendingHarnesses.length > 0;
+  const found = harnesses ?? coldPendingHarnesses;
   const [accountCatalog, setAccountCatalog] = useState<{
     accounts: CodexAccount[];
     defaultAccount: string | null;
@@ -455,7 +523,7 @@ export function NewChat({
     useState<ChatFailureNotice | null>(null);
   const accounts = accountCatalog?.accounts ?? [];
   const defaultAccount = accountCatalog?.defaultAccount;
-  const hasCodex = found.some((item) => item.id === "codex");
+  const hasCodex = (harnesses ?? []).some((item) => item.id === "codex");
   // An automatic probe keeps the pending request's harness until a choice is made.
   const selectedHarness = harnessId || pendingCreate?.request.harness_id;
   const remembered = rememberedHarness();
@@ -464,7 +532,8 @@ export function NewChat({
     : (found.find(
         (item) =>
           item.id === remembered &&
-          (item.usable ||
+          (isColdPending ||
+            item.usable ||
             (item.id === "codex" &&
               item.status === "not_signed_in" &&
               defaultAccount)),
@@ -475,16 +544,16 @@ export function NewChat({
   const codex = pickedHarness === "codex";
   const goToSettings = useContext(SettingsNavigation);
   const [accountPick, setAccountPick] = useState<string | null>();
-  const accountId = codex
-    ? accountPick === undefined
+  const codexAccountId =
+    accountPick === undefined
       ? pendingCreate
-        ? pendingCreate.request.codex_account_id
+        ? (pendingCreate.request.codex_account_id ?? null)
         : defaultAccount
-      : accountPick
-    : null;
+      : accountPick;
+  const accountId = codex ? codexAccountId : null;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const profileReadiness = useTrackedCodexAccounts(
-    accountsOpen || usageView
+    codex && (accountsOpen || usageView)
       ? accounts.map(({ id }) => id)
       : accountId
         ? [accountId]
@@ -552,75 +621,123 @@ export function NewChat({
       },
       (reason: unknown) => {
         if (current)
-          setCatalogFailure(chatFailure(reason, "list Codex accounts"));
+          setCatalogFailure(
+            chatFailure(reason, "list Codex accounts", undefined, {
+              readable: true,
+            }),
+          );
       },
     );
     return () => {
       current = false;
     };
   }, [client, hasCodex, seenFocus, accountCatalogRequest]);
-  // What each usable harness offers, asked once per harness version by the host.
-  const [options, setOptions] = useState<Record<string, HarnessOptions>>({});
   const usableHarness = ready ? harness?.id : undefined;
-  const harnessKey = accountId ?? pickedHarness;
-  useEffect(() => {
-    if (!harnessKey || !usableHarness) return;
-    let current = true;
-    client.harnessOptions(usableHarness, accountId ?? undefined).then(
-      (found) =>
-        current && setOptions((known) => ({ ...known, [harnessKey]: found })),
-      (reason: unknown) =>
-        current &&
-        setOptions((known) => ({
-          ...known,
-          [harnessKey]: {
-            harness_id: usableHarness,
-            models: [],
-            unavailable: describeFailure(reason, "list models").sentence,
-          },
-        })),
-    );
-    return () => {
-      current = false;
-    };
-  }, [
-    client,
-    harnessKey,
-    usableHarness,
-    accountId,
-    harness?.path,
-    harness?.version,
-    seenFocus,
-    probe,
-  ]);
-  const offered = harnessKey ? options[harnessKey] : undefined;
-  // The last pick for this harness while the harness still offers it, else
-  // its listed defaults: what the picker shows is what the first turn runs on.
+  const catalog = useHarnessOptions(pickedHarness, accountId ?? undefined, {
+    enabled: Boolean(usableHarness),
+    focusKey: seenFocus,
+  });
+  const recheckHarnesses = () => {
+    const targetHarness = pickedHarness;
+    const targetAccount = accountId ?? undefined;
+    void checkAgain().then(() => {
+      if (!targetHarness) return;
+      const latest = store.getTarget(targetHarness, targetAccount);
+      if (latest?.status?.usable) {
+        void store.ensureOptions(targetHarness, targetAccount, {
+          force: true,
+        });
+      }
+    });
+  };
+  // The last pick for this harness target while it still offers it, else its
+  // listed defaults: what the picker shows is what the first turn runs on.
+  const targetKey = pickedHarness
+    ? pickTargetKey(pickedHarness, accountId)
+    : null;
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   // A pending create keeps its pick through automatic harness probes and reopening.
-  const [restoredPick, setRestoredPick] = useState(
-    () =>
-      pendingCreate && {
-        harnessId: pendingCreate.request.harness_id,
-        pick: pendingCreate.pick,
-      },
+  const [restoredPick, setRestoredPick] = useState(() =>
+    pendingCreate
+      ? {
+          targetKey: pickTargetKey(
+            pendingCreate.request.harness_id,
+            pendingCreate.request.codex_account_id,
+          ),
+          pick: pendingCreate.pick,
+        }
+      : home?.model
+        ? {
+            targetKey: pickTargetKey(home.harness, null),
+            pick: { ...NO_PICK, model: home.model },
+          }
+        : null,
   );
   const restored =
-    restoredPick?.harnessId === pickedHarness ? restoredPick?.pick : undefined;
-  const pick = pickedHarness
-    ? startPick(
-        offered,
-        restored ?? picks[pickedHarness] ?? rememberedPick(pickedHarness),
-      )
-    : NO_PICK;
+    restoredPick?.targetKey === targetKey ? restoredPick?.pick : undefined;
+  const { offered, optionsReady, stale, pick } = resolveNewChatSelection({
+    catalog,
+    pick:
+      targetKey && pickedHarness
+        ? (restored ??
+          picks[targetKey] ??
+          rememberedPick(pickedHarness, accountId))
+        : NO_PICK,
+    usable: Boolean(usableHarness),
+    coldPending: isColdPending,
+  });
   const usageModel = resolvedModel(offered?.models, pick.model);
+  const activeTarget = pickedHarness
+    ? targets.get(harnessTargetKey(pickedHarness, accountId))
+    : undefined;
+  const catalogsByHarness = new Map<
+    string,
+    NonNullable<typeof offered> | null
+  >();
+  for (const item of pickerHarnesses) {
+    if (item.id === pickedHarness) {
+      catalogsByHarness.set(item.id, offered ?? null);
+      continue;
+    }
+    const key =
+      item.id === "codex" ? harnessTargetKey("codex", codexAccountId) : item.id;
+    catalogsByHarness.set(item.id, targets.get(key)?.catalog.options ?? null);
+  }
+  const pickerUsage = accountAgent
+    ? pickerUsageSummary({
+        reading: usage.reading(accountAgent),
+        now: usage.now,
+        online,
+        model: usageModel,
+        supportsUsage: accountAgent.supports_usage,
+      })
+    : null;
   const choosePick = (next: Pick) => {
-    if (!pickedHarness) return;
+    if (!pickedHarness || !targetKey) return;
     setHarnessId(pickedHarness);
     if (codex && accountId !== undefined) setAccountPick(accountId);
     setRestoredPick(null);
-    setPicks((known) => ({ ...known, [pickedHarness]: next }));
-    rememberPick(pickedHarness, next);
+    setPicks((known) => ({ ...known, [targetKey]: next }));
+    rememberPick(pickedHarness, next, accountId);
+  };
+  const chooseHarnessModel = (nextHarnessId: string, nextModelId: string) => {
+    const nextAccountId = nextHarnessId === "codex" ? codexAccountId : null;
+    const nextOptions =
+      nextHarnessId === pickedHarness
+        ? offered
+        : (targets.get(harnessTargetKey(nextHarnessId, nextAccountId))?.catalog
+            .options ?? undefined);
+    const nextTargetKey = pickTargetKey(nextHarnessId, nextAccountId);
+    const basePick =
+      picks[nextTargetKey] ?? rememberedPick(nextHarnessId, nextAccountId);
+    const nextPick = nextOptions
+      ? withModel(nextOptions, basePick, nextModelId)
+      : { ...basePick, model: nextModelId };
+    setHarnessId(nextHarnessId);
+    rememberHarness(nextHarnessId);
+    setRestoredPick(null);
+    setPicks((known) => ({ ...known, [nextTargetKey]: nextPick }));
+    rememberPick(nextHarnessId, nextPick, nextAccountId);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
@@ -666,6 +783,23 @@ export function NewChat({
       ({ kind }) => kind === "project" || kind === "ticket",
     ),
   };
+  const homeContext: ComposerContext | undefined =
+    home && client.previewContext
+      ? {
+          answering: { id: home.agentId, name: home.name, handle: "" },
+          load: (_, text, mentioned) =>
+            client.previewContext?.({
+              home: {
+                agent_id: home.agentId,
+                harness_id: harness?.id ?? home.harness,
+                folder: selectedWorktree?.path ?? folder,
+                ...(selectedWorktree && { worktree_id: selectedWorktree.id }),
+              },
+              text: quotedMessage(quotes, text),
+              links: firstMessageLinks(mentioned),
+            }) ?? Promise.resolve([]),
+        }
+      : undefined;
   const mentions = useMemo<ComposerMentions>(
     () => ({
       records: (query) => client.searchRecords(query),
@@ -702,12 +836,13 @@ export function NewChat({
       if (!draft.belongsToWorkspace()) return;
       if (options) rememberStart(created.chat_id, options, pick);
       if (request.folder) rememberFolder(request.folder);
-      clearQuotes(NEW_CHAT, quotes);
+      clearQuotes(draftKey, quotes);
       // The Chat exists but holds no message. Open it with the captured draft.
       if (created.send_error) {
         await draftOf(client, created.chat_id).recover({
           text: request.message,
           attachments: request.attachments ?? [],
+          excluded: request.home?.excluded,
         });
         if (!draft.belongsToWorkspace()) return;
         arrivals.set(
@@ -757,44 +892,186 @@ export function NewChat({
       failure?.failure ??
       catalogFailure?.failure ??
       (checks.phase === "failed" ? checks.failure : undefined));
+  const folderChoices = () => (
+    <ChatFolderChoices
+      draft={{
+        folder: displayFolder,
+        recent,
+        onScratch: () => chooseFolder(null),
+        worktrees: worktreeFolders,
+        tickets: currentLinks.filter((record) => record.kind === "ticket"),
+        onWorktree: (worktree) => chooseFolder(worktree.path, worktree),
+      }}
+      onPick={chooseFolder}
+      onBrowseError={(reason) =>
+        setFailure(chatFailure(reason, "choose the folder"))
+      }
+    />
+  );
+  const accountChoices = () => (
+    <>
+      <DropdownMenuLabel className="flex justify-between">
+        Codex account <span>Remaining</span>
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={accountId ?? "system"}
+        onValueChange={(id) => {
+          setHarnessId("codex");
+          setAccountPick(id === "system" ? null : id);
+        }}
+      >
+        {[null, ...accounts].map((account) => {
+          const key = account?.id ?? "system";
+          const name = account?.name ?? "System login";
+          const isDefault = defaultAccount === (account?.id ?? null);
+          const usageId = `${accountUsageId}-${key}`;
+          return (
+            <DropdownMenuRadioItem
+              key={key}
+              value={key}
+              textValue={name}
+              aria-label={name}
+              aria-describedby={
+                isDefault ? `${usageId}-default ${usageId}` : usageId
+              }
+            >
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 wrap-anywhere">{name}</span>
+                  {isDefault && (
+                    <Badge variant="filled" size="sm" id={`${usageId}-default`}>
+                      Default
+                    </Badge>
+                  )}
+                </span>
+                <span className="chat-fine contents wrap-anywhere" id={usageId}>
+                  <CodexAccountUsage
+                    meter="picker"
+                    agent={
+                      account
+                        ? namedAccountAgent(account.id, profileReadiness)
+                        : harness
+                    }
+                    usage={usage}
+                    model={usageModel}
+                  />
+                </span>
+              </div>
+            </DropdownMenuRadioItem>
+          );
+        })}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onSelect={() => {
+          detailsOpener.current = null;
+          setUsageView("all");
+        }}
+      >
+        View usage
+      </DropdownMenuItem>
+      {goToSettings && (
+        <DropdownMenuItem onSelect={() => goToSettings(agentPageId("codex"))}>
+          Manage accounts
+        </DropdownMenuItem>
+      )}
+    </>
+  );
+  // A new Home Chat draws only the plus: what a Chat can be given beside files
+  // is offered there, and shows under the box once it is chosen.
+  const homeMenu = home
+    ? (handoff: () => void) => (
+        <>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              {folderName ? `Folder: ${folderName}` : SCRATCH_FOLDER}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-72">
+              {folderChoices()}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {codex && (
+            <DropdownMenuSub
+              onOpenChange={(open) => {
+                if (open) setAccountCatalogRequest((previous) => previous + 1);
+              }}
+            >
+              <DropdownMenuSubTrigger>
+                Account: {accountName}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-80 min-w-0">
+                {accountChoices()}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          <DropdownMenuItem
+            onSelect={() => {
+              handoff();
+              setLinking(true);
+            }}
+          >
+            Link a record
+          </DropdownMenuItem>
+        </>
+      )
+    : undefined;
   return (
     <section className="ticket-detail chat-pane" aria-labelledby="chat-heading">
       <div className="detail-header" data-chat-header="">
         <div className="detail-title-group">
           {!crumb && single && !expanded && !beside && (
             <IconButton label="Back to Chats" onClick={onReturn}>
-              <ArrowLeft aria-hidden />
+              <DesktopIcon name="ArrowLeft" />
             </IconButton>
           )}
           {crumb}
-          <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
-            New Chat
-          </h2>
+          {home?.heading}
+          {!home && (
+            <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
+              New Chat
+            </h2>
+          )}
         </div>
         <div className="detail-actions">
+          {home?.actions}
           {!beside &&
+            !home &&
             (expanded ? (
               <IconButton label="Show beside the list" onClick={onReturn}>
-                <Minimize2 aria-hidden />
+                <DesktopIcon name="Minimize2" />
               </IconButton>
             ) : (
               !single && (
                 <IconButton label="Expand Chat" onClick={onExpand}>
-                  <Maximize2 aria-hidden />
+                  <DesktopIcon name="Maximize2" />
                 </IconButton>
               )
             ))}
-          {!resting && !beside && (
+          {!resting && !beside && !home && (
             <IconButton label="Close New Chat" onClick={onClose}>
-              <X aria-hidden />
+              <DesktopIcon name="X" />
             </IconButton>
           )}
         </div>
       </div>
       <OverlayBoundary element={body}>
-        <div ref={setBody} className="chat-new">
+        <div
+          ref={setBody}
+          className="chat-new"
+          data-home={home ? "" : undefined}
+        >
           <div>
-            <h2>What should we work on?</h2>
+            {home ? (
+              <AgentHomeIntro
+                home={home}
+                onStart={(prompt) => {
+                  draft.setText(prompt, []);
+                  input.current?.focus();
+                }}
+              />
+            ) : (
+              <h2>{compose?.heading ?? "What should we work on?"}</h2>
+            )}
             <div
               className="chat-new-composer"
               onKeyDown={(event) => {
@@ -811,254 +1088,288 @@ export function NewChat({
                   event.preventDefault();
               }}
             >
-              <Composer
-                key={composerKey}
-                autoFocus={!resting}
-                inputRef={input}
-                placeholder="Describe a task or ask a question"
-                draft={draft}
-                onText={(text) => {
-                  if (before && text !== before.prompt) setBefore(null);
-                  if (text.trim() && pickedHarness && !selectedHarness) {
-                    setHarnessId(pickedHarness);
-                    if (codex && accountId !== undefined)
-                      setAccountPick(accountId);
+              <AgentChatContext
+                value={{ homeAgentId: home?.agentId, homeMenu }}
+              >
+                <Composer
+                  key={composerKey}
+                  autoFocus={!resting}
+                  inputRef={input}
+                  placeholder={
+                    home
+                      ? `Message ${home.name}…`
+                      : "Describe a task or ask a question"
                   }
-                }}
-                mentions={mentions}
-                above={
-                  <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
-                }
-                controls={(text, hasAttachments) => ({
-                  send: "start",
-                  enabled:
-                    ready &&
-                    (!worktreeEnabled ||
-                      Boolean(worktreeOptions?.branch.trim())) &&
-                    (text.trim() !== "" || hasAttachments),
-                })}
-                leading={
-                  <NewChatControls
-                    harnesses={pickerHarnesses}
-                    harnessId={pickedHarness ?? null}
-                    onHarness={(id) => {
-                      if (id !== harness?.id) setRestoredPick(null);
-                      setHarnessId(id);
-                      rememberHarness(id);
-                    }}
-                    options={offered}
-                    pick={pick}
-                    onPick={choosePick}
-                    notice={(id, selectHarness) => {
-                      const other = pickerHarnesses.find(
-                        (item) => item.id === id,
-                      );
-                      const fallback = pickerHarnesses.find(
-                        (item) => item.usable,
-                      );
-                      return (
-                        other?.problem && (
-                          <ProblemNotice
-                            flat
-                            inPicker
-                            problem={other.problem}
-                            harness={other.name}
-                            alternativeAction={
-                              fallback && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="compact"
-                                  onClick={() => selectHarness(fallback.id)}
-                                >
-                                  Use {fallback.name}
-                                </Button>
-                              )
-                            }
-                            onAction={recheckHarnesses}
-                          />
-                        )
-                      );
-                    }}
-                    onOpenChange={setPickerOpen}
-                    inputRef={input}
-                    openers={openers}
-                  />
-                }
-                beforeStop={
-                  !preparedWorktree &&
-                  folder &&
-                  (branchChoices || worktreeEnabled) &&
-                  worktreeOptions && (
-                    <WorktreeToggle
-                      options={worktreeOptions}
-                      enabled={worktreeEnabled}
-                      disabled={saving}
-                      onToggle={(enabled) =>
-                        setWorktreeDraft({
-                          folder,
-                          enabled,
-                          options: worktreeOptions,
-                        })
+                  draft={draft}
+                  onText={(text) => {
+                    if (before && text !== before.prompt) setBefore(null);
+                    if (text.trim() && pickedHarness && !selectedHarness) {
+                      setHarnessId(pickedHarness);
+                      if (codex && accountId !== undefined)
+                        setAccountPick(accountId);
+                    }
+                  }}
+                  mentions={mentions}
+                  context={homeContext}
+                  above={
+                    <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+                  }
+                  controls={(text, hasAttachments) => ({
+                    send: home ? "send" : "start",
+                    enabled:
+                      ready &&
+                      optionsReady &&
+                      (!worktreeEnabled ||
+                        Boolean(worktreeOptions?.branch.trim())) &&
+                      (text.trim() !== "" || hasAttachments),
+                  })}
+                  leading={
+                    <NewChatControls
+                      harnesses={pickerHarnesses}
+                      harnessId={pickedHarness ?? null}
+                      shortcutActive
+                      onHarness={(id) => {
+                        if (id !== harness?.id) setRestoredPick(null);
+                        setHarnessId(id);
+                        rememberHarness(id);
+                      }}
+                      options={offered}
+                      pick={pick}
+                      onPick={choosePick}
+                      catalogsByHarness={catalogsByHarness}
+                      onSelectHarnessModel={chooseHarnessModel}
+                      stale={stale}
+                      catalogVersion={catalog?.version ?? null}
+                      onRefresh={recheckHarnesses}
+                      refreshing={
+                        checks.forcing || Boolean(activeTarget?.refreshing)
                       }
+                      usageSummary={pickerUsage}
+                      {...(accountAgent?.supports_usage !== false && {
+                        onViewUsage: () => {
+                          detailsOpener.current = null;
+                          setUsageView(
+                            codex ? (accountId ?? "system") : "system",
+                          );
+                        },
+                      })}
+                      notice={(id, selectHarness) => {
+                        const other = pickerHarnesses.find(
+                          (item) => item.id === id,
+                        );
+                        const fallback = pickerHarnesses.find(
+                          (item) => item.usable,
+                        );
+                        return (
+                          other?.problem && (
+                            <ProblemNotice
+                              flat
+                              inPicker
+                              problem={other.problem}
+                              harness={other.name}
+                              alternativeAction={
+                                fallback && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="compact"
+                                    onClick={() => selectHarness(fallback.id)}
+                                  >
+                                    Use {fallback.name}
+                                  </Button>
+                                )
+                              }
+                              onAction={recheckHarnesses}
+                            />
+                          )
+                        );
+                      }}
+                      onOpenChange={setPickerOpen}
+                      inputRef={input}
+                      openers={openers}
                     />
-                  )
-                }
-                onSend={async (typed, mentioned, attachments) => {
-                  if (!ready || !harness) return;
-                  const message = quotedMessage(quotes, typed);
-                  const target = {
-                    folder: selectedWorktree?.path ?? folder,
-                    ...(selectedWorktree && {
-                      worktree_id: selectedWorktree.id,
-                    }),
-                    ...(worktreeEnabled &&
-                      worktreeOptions && {
-                        new_worktree: {
-                          base_ref: worktreeOptions.base_ref,
-                          branch: worktreeOptions.branch.trim(),
+                  }
+                  beforeStop={
+                    !preparedWorktree &&
+                    folder &&
+                    (branchChoices || worktreeEnabled) &&
+                    worktreeOptions && (
+                      <WorktreeToggle
+                        options={worktreeOptions}
+                        enabled={worktreeEnabled}
+                        disabled={saving}
+                        onToggle={(enabled) =>
+                          setWorktreeDraft({
+                            folder,
+                            enabled,
+                            options: worktreeOptions,
+                          })
+                        }
+                      />
+                    )
+                  }
+                  onSend={async (
+                    typed,
+                    mentioned,
+                    attachments,
+                    _,
+                    excluded,
+                  ) => {
+                    if (!ready || !harness || !optionsReady) return;
+                    const quoted = quotedMessage(quotes, typed);
+                    const message = compose?.message(quoted) ?? quoted;
+                    const target = {
+                      folder: selectedWorktree?.path ?? folder,
+                      ...(selectedWorktree && {
+                        worktree_id: selectedWorktree.id,
+                      }),
+                      ...(worktreeEnabled &&
+                        worktreeOptions && {
+                          new_worktree: {
+                            base_ref: worktreeOptions.base_ref,
+                            branch: worktreeOptions.branch.trim(),
+                          },
+                        }),
+                    };
+                    const requestInput = {
+                      harness_id: harness.id,
+                      ...(accountId && { codex_account_id: accountId }),
+                      // Mentioned and quoted records link with the first message (21.4).
+                      links: firstMessageLinks(mentioned),
+                      message,
+                      ...(attachments && { attachments }),
+                      ...(home && {
+                        home: {
+                          agent_id: home.agentId,
+                          replaces: home.replaces,
+                          ...(excluded && { excluded }),
                         },
                       }),
-                  };
-                  const requestInput = {
-                    harness_id: harness.id,
-                    ...(accountId && { codex_account_id: accountId }),
-                    // Mentioned and quoted records link with the first message (21.4).
-                    links: firstMessageLinks(mentioned),
-                    message,
-                    ...(attachments && { attachments }),
-                  };
-                  const previous = draft.snapshot().pendingCreate;
-                  // An unchanged request can reconcile its original create after
-                  // a probe changes the choices. Edited requests use today's pick.
-                  if (
-                    previous &&
-                    restored &&
-                    draft.repeatsRequest(
-                      JSON.stringify({
-                        ...requestInput,
-                        ...target,
-                        ...pickParameters(restored),
-                      }),
-                    )
-                  ) {
-                    await create(previous);
-                    return;
-                  }
-                  // The first turn runs on what the picker shows (LIVE-7).
-                  const selectedInput = {
-                    ...requestInput,
-                    // An edit is a new command. Reuse the prepared checkout instead
-                    // of requesting a second checkout on the branch it already owns.
-                    ...(preparedWorktree
-                      ? {
-                          folder: preparedWorktree.path,
-                          worktree_id: preparedWorktree.id,
-                        }
-                      : target),
-                    ...pickParameters(pick),
-                  };
-                  const request = {
-                    command_id: draft.requestId(JSON.stringify(selectedInput)),
-                    ...selectedInput,
-                  };
-                  const { text, tokens, items } = draft.snapshot();
-                  const pending: PendingCreate = {
-                    request,
-                    links,
-                    quotes,
-                    options: offered,
-                    pick,
-                    submitted: { text, tokens, items },
-                    failure: null,
-                  };
-                  if (preparedWorktree) {
-                    setFolderChoice({
-                      path: preparedWorktree.path,
-                      worktree: preparedWorktree,
+                    };
+                    const previous = draft.snapshot().pendingCreate;
+                    // An unchanged request can reconcile its original create after
+                    // a probe changes the choices. Edited requests use today's pick.
+                    if (
+                      previous &&
+                      restored &&
+                      draft.repeatsRequest(
+                        JSON.stringify({
+                          ...requestInput,
+                          ...target,
+                          ...pickParameters(restored),
+                        }),
+                      )
+                    ) {
+                      await create(previous);
+                      return;
+                    }
+                    // The first turn runs on what the picker shows (LIVE-7).
+                    const selectedInput = {
+                      ...requestInput,
+                      // An edit is a new command. Reuse the prepared checkout instead
+                      // of requesting a second checkout on the branch it already owns.
+                      ...(preparedWorktree
+                        ? {
+                            folder: preparedWorktree.path,
+                            worktree_id: preparedWorktree.id,
+                          }
+                        : target),
+                      ...pickParameters(pick),
+                    };
+                    const request = {
+                      command_id: draft.requestId(
+                        JSON.stringify(selectedInput),
+                      ),
+                      ...selectedInput,
+                    };
+                    const { text, tokens, items } = draft.snapshot();
+                    const pending: PendingCreate = {
+                      request,
+                      links,
+                      quotes,
+                      options: offered,
+                      pick,
+                      submitted: { text, tokens, items },
+                      failure: null,
+                    };
+                    if (preparedWorktree) {
+                      setFolderChoice({
+                        path: preparedWorktree.path,
+                        worktree: preparedWorktree,
+                      });
+                      setWorktreeDraft(null);
+                    }
+                    draft.setPendingCreate(pending);
+                    setRestoredPick({
+                      targetKey: pickTargetKey(harness.id, accountId),
+                      pick,
                     });
-                    setWorktreeDraft(null);
-                  }
-                  draft.setPendingCreate(pending);
-                  setRestoredPick({ harnessId: harness.id, pick });
-                  setFailure(null);
-                  await create(pending);
-                }}
-              />
+                    setFailure(null);
+                    await create(pending);
+                  }}
+                />
+              </AgentChatContext>
             </div>
             <div className="chat-chips">
               <div className="flex min-w-0 max-w-full items-center gap-1">
-                <DropdownMenu
-                  onOpenChange={(open) => {
-                    if (open) setFolderMenuOpenings((openings) => openings + 1);
-                  }}
-                >
-                  <Tooltip
-                    content={
-                      displayFolder
-                        ? selectedWorktree?.branch
-                          ? `${selectedWorktree.branch} · ${withoutVerbatim(displayFolder)}`
-                          : project && !preparedWorktree
-                            ? `${project.title} · ${withoutVerbatim(displayFolder)}`
-                            : withoutVerbatim(displayFolder)
-                        : "A new empty folder kept by ticketd"
-                    }
+                {(!home || displayFolder) && (
+                  <DropdownMenu
+                    onOpenChange={(open) => {
+                      if (open)
+                        setFolderMenuOpenings((openings) => openings + 1);
+                    }}
                   >
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="min-w-0 shrink"
-                        disabled={saving}
-                        aria-label={
-                          displayFolder
-                            ? `Folder: ${withoutVerbatim(displayFolder)}`
-                            : SCRATCH_FOLDER
-                        }
-                      >
-                        {selectedWorktree || preparedWorktree ? (
-                          <GitBranch aria-hidden />
-                        ) : project ? (
-                          <ProjectIcon project={project} />
-                        ) : (
-                          <Folder aria-hidden />
-                        )}
-                        <span className="chat-folder-label truncate">
-                          {folderName ? (
-                            <>
-                              <span className="chat-folder-prefix">
-                                Folder:
-                              </span>{" "}
-                              {folderName}
-                            </>
-                          ) : (
-                            SCRATCH_FOLDER
-                          )}
-                        </span>
-                        <ChevronDown aria-hidden />
-                      </Button>
-                    </DropdownMenuTrigger>
-                  </Tooltip>
-                  <DropdownMenuContent align="start" className="w-72">
-                    <ChatFolderChoices
-                      draft={{
-                        folder: displayFolder,
-                        recent,
-                        onScratch: () => chooseFolder(null),
-                        worktrees: worktreeFolders,
-                        tickets: currentLinks.filter(
-                          (record) => record.kind === "ticket",
-                        ),
-                        onWorktree: (worktree) =>
-                          chooseFolder(worktree.path, worktree),
-                      }}
-                      onPick={chooseFolder}
-                      onBrowseError={(reason) =>
-                        setFailure(chatFailure(reason, "choose the folder"))
+                    <Tooltip
+                      content={
+                        displayFolder
+                          ? selectedWorktree?.branch
+                            ? `${selectedWorktree.branch} · ${withoutVerbatim(displayFolder)}`
+                            : project && !preparedWorktree
+                              ? `${project.title} · ${withoutVerbatim(displayFolder)}`
+                              : withoutVerbatim(displayFolder)
+                          : "A new empty folder kept by ticketd"
                       }
-                    />
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                    >
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className="min-w-0 shrink"
+                          disabled={saving}
+                          aria-label={
+                            displayFolder
+                              ? `Folder: ${withoutVerbatim(displayFolder)}`
+                              : SCRATCH_FOLDER
+                          }
+                        >
+                          {selectedWorktree || preparedWorktree ? (
+                            <GitBranch aria-hidden />
+                          ) : project ? (
+                            <ProjectIcon project={project} />
+                          ) : (
+                            <Folder aria-hidden />
+                          )}
+                          <span className="chat-folder-label truncate">
+                            {folderName ? (
+                              <>
+                                <span className="chat-folder-prefix">
+                                  Folder:
+                                </span>{" "}
+                                {folderName}
+                              </>
+                            ) : (
+                              SCRATCH_FOLDER
+                            )}
+                          </span>
+                          <ChevronDown aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                    </Tooltip>
+                    <DropdownMenuContent align="start" className="w-72">
+                      {folderChoices()}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 {!preparedWorktree &&
                   folder &&
                   worktreeEnabled &&
@@ -1073,7 +1384,7 @@ export function NewChat({
                     />
                   )}
               </div>
-              {codex && (
+              {codex && (!home || (accountId ?? null) !== defaultAccount) && (
                 <DropdownMenu
                   open={accountsOpen}
                   onOpenChange={(open) => {
@@ -1124,107 +1435,38 @@ export function NewChat({
                     align="start"
                     className="w-80 min-w-0 max-w-(--radix-dropdown-menu-content-available-width)"
                   >
-                    <DropdownMenuLabel className="flex justify-between">
-                      Codex account <span>Remaining</span>
-                    </DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={accountId ?? "system"}
-                      onValueChange={(id) => {
-                        setHarnessId("codex");
-                        setAccountPick(id === "system" ? null : id);
-                      }}
-                    >
-                      {[null, ...accounts].map((account) => {
-                        const key = account?.id ?? "system";
-                        const name = account?.name ?? "System login";
-                        const isDefault =
-                          defaultAccount === (account?.id ?? null);
-                        const usageId = `${accountUsageId}-${key}`;
-                        return (
-                          <DropdownMenuRadioItem
-                            key={key}
-                            value={key}
-                            textValue={name}
-                            aria-label={name}
-                            aria-describedby={
-                              isDefault
-                                ? `${usageId}-default ${usageId}`
-                                : usageId
-                            }
-                          >
-                            <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="min-w-0 wrap-anywhere">
-                                  {name}
-                                </span>
-                                {isDefault && (
-                                  <Badge
-                                    variant="filled"
-                                    size="sm"
-                                    id={`${usageId}-default`}
-                                  >
-                                    Default
-                                  </Badge>
-                                )}
-                              </span>
-                              <span
-                                className="chat-fine contents wrap-anywhere"
-                                id={usageId}
-                              >
-                                <CodexAccountUsage
-                                  meter="picker"
-                                  agent={
-                                    account
-                                      ? namedAccountAgent(
-                                          account.id,
-                                          profileReadiness,
-                                        )
-                                      : harness
-                                  }
-                                  usage={usage}
-                                  model={usageModel}
-                                />
-                              </span>
-                            </div>
-                          </DropdownMenuRadioItem>
-                        );
-                      })}
-                    </DropdownMenuRadioGroup>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        detailsOpener.current = null;
-                        setUsageView("all");
-                      }}
-                    >
-                      View usage
-                    </DropdownMenuItem>
-                    {goToSettings && (
-                      <DropdownMenuItem
-                        onSelect={() => goToSettings(agentPageId("codex"))}
-                      >
-                        Manage accounts
-                      </DropdownMenuItem>
-                    )}
+                    {accountChoices()}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              {codex && usageView && (
-                <UsageDialog
-                  system={harness}
-                  accounts={accounts}
-                  usage={usage}
-                  model={usageModel}
-                  view={usageView}
-                  onView={setUsageView}
-                  returnFocus={accountButton}
-                  resolveReturnFocus={() =>
-                    detailsOpener.current?.isConnected
-                      ? detailsOpener.current
-                      : null
-                  }
-                />
-              )}
+              {usageView &&
+                (codex ? (
+                  <UsageDialog
+                    system={harness}
+                    accounts={accounts}
+                    usage={usage}
+                    model={usageModel}
+                    view={usageView}
+                    onView={setUsageView}
+                    returnFocus={accountButton}
+                    resolveReturnFocus={() =>
+                      detailsOpener.current?.isConnected
+                        ? detailsOpener.current
+                        : null
+                    }
+                  />
+                ) : (
+                  harness && (
+                    <UsageDialog
+                      system={harness}
+                      usage={usage}
+                      model={usageModel}
+                      view={usageView}
+                      onView={setUsageView}
+                      returnFocus={input}
+                    />
+                  )
+                ))}
               {currentLinks.map((record) => (
                 <RecordChip
                   key={`${record.kind}:${record.id}`}
@@ -1241,6 +1483,11 @@ export function NewChat({
               ))}
               <LinkPicker
                 withLabel
+                {...(home && {
+                  open: linking,
+                  onOpenChange: setLinking,
+                  anchorClassName: "agent-link-anchor",
+                })}
                 linked={currentLinks}
                 onPick={(record) => {
                   setLinks([...links, record]);
@@ -1300,9 +1547,11 @@ export function NewChat({
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
             {found.length > 0 &&
-              (!codex || accountAgent?.status !== "ready") && (
+              (!codex || accountAgent?.status !== "ready") &&
+              (Boolean(accountId) ||
+                Boolean(harness && !codex && harness.usable)) && (
                 <div
-                  className="chat-fine flex items-center gap-2 aria-hidden:invisible"
+                  className="chat-fine chat-new-usage-row flex items-center gap-2 aria-hidden:invisible"
                   aria-hidden={accountsOpen}
                 >
                   {accountId && (
@@ -1336,13 +1585,10 @@ export function NewChat({
                     label={checks.forcing ? "Refreshing…" : "Force refresh"}
                     size="icon-compact"
                     disabled={checks.forcing}
-                    onClick={checkAgain}
+                    onClick={recheckHarnesses}
                   >
                     {checks.forcing ? (
-                      <LoaderCircle
-                        aria-hidden
-                        className="motion-safe:animate-spin"
-                      />
+                      <Spinner aria-hidden />
                     ) : (
                       <RefreshCw aria-hidden />
                     )}
@@ -1383,7 +1629,7 @@ export function NewChat({
             >
               {startingWorktree ? (
                 <>
-                  <LoaderCircle size={12} className="chat-spin" aria-hidden />
+                  <Spinner size={12} aria-hidden />
                   {preparedWorktree || pendingCreate?.request.worktree_id
                     ? "Starting the Chat…"
                     : "Creating worktree…"}
@@ -1391,8 +1637,10 @@ export function NewChat({
               ) : // Announce the harness check without moving the picker (LIVE-11).
               harnesses ? (
                 linkedNote
-              ) : (
+              ) : waitingHarnesses ? (
                 "Checking which harnesses are installed…"
+              ) : (
+                ""
               )}
             </p>
             {shownFailure && (
@@ -1413,7 +1661,9 @@ export function NewChat({
                     ? { onRetry: failure.retry }
                     : !failure &&
                       !catalogFailure &&
-                      checks.phase === "failed" && { onRetry: checkAgain })}
+                      checks.phase === "failed" && {
+                        onRetry: recheckHarnesses,
+                      })}
               />
             )}
           </div>

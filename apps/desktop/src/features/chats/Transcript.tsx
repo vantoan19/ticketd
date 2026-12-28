@@ -1,3 +1,17 @@
+import {
+  useAskedAgent,
+  useCanSendQueued,
+} from "@/features/chats/recipient-context";
+import { useAgentChat } from "@/features/chats/agent-chat-context";
+import { AgentResults } from "@/features/chats/AgentResults";
+import { AgentReplyMenu } from "@/features/chats/AgentReplyMenu";
+import { AdviceFold } from "@/features/chats/AdviceFold";
+import {
+  AgentAuthor,
+  MessageRecipient,
+  MessageReferenceList,
+} from "@/features/chats/AgentParts";
+import { TurnArtifactCards } from "@/features/artifacts/chat/TurnArtifactCards";
 import { renderedLines } from "@/components/ui/rendered-lines";
 import { failureText } from "@/lib/api/describe-failure";
 import {
@@ -28,6 +42,7 @@ import {
 } from "@/components/ui/context-menu";
 import { useCopyText } from "@/components/ui/use-copy-text";
 import { addQuote, chatSource, NEW_CHAT } from "@/features/chats/quotes";
+import type { LucideIcon } from "lucide-react";
 import {
   AlertCircle,
   ArrowDown,
@@ -43,7 +58,6 @@ import {
   FileText,
   Globe,
   Info,
-  LoaderCircle,
   MessageSquare,
   MessageSquarePlus,
   MessageSquareText,
@@ -56,13 +70,18 @@ import {
   Terminal,
   Trash2,
   Wrench,
-  type LucideIcon,
-} from "lucide-react";
-import { workspaceClient } from "@/lib/api/workspace";
+} from "@/lib/icons";
+import {
+  isHttpWebUrl,
+  useWebLinkNavigation,
+} from "@/features/tabs/web-link-routing";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Spinner } from "@/components/ui/spinner";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
+import { CROWD, TranscriptCrowd } from "./TranscriptCrowd";
 import { BackgroundTasksContext, useStepTask } from "./background-task-context";
 import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
@@ -70,6 +89,7 @@ import { RecordChipMenu } from "@/components/ui/record-link-menu";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
 import { CopyButton } from "@/components/ui/copy-button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   ChatSendToChatProvider,
   TranscriptMarkdown,
@@ -81,11 +101,8 @@ import {
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
 import { draftOf } from "./drafts";
-import {
-  openFileLineTarget,
-  type ChatFileTarget,
-  type OpenChatFile,
-} from "./chat-file-tabs";
+import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
+import { type TabTarget } from "@/features/tabs/owner-tabs";
 import {
   DocumentNavigation,
   PlanNavigation,
@@ -142,6 +159,7 @@ import { FileName, PathCode } from "@/features/chats/FileName";
 import {
   ChatFilesContext,
   SentLinksContext,
+  linkedMessageFiles,
   scopeIsPath,
   splitStepPath,
 } from "@/features/chats/files";
@@ -159,6 +177,7 @@ import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { Arrives } from "@/features/chats/arrivals";
 import {
   ArrivalsContext,
+  ChatPresentationVisible,
   useArrivals,
   useChunkStarts,
 } from "@/features/chats/use-arrivals";
@@ -203,7 +222,13 @@ export type TranscriptActions = {
   showSubAgent?: ShowSubAgent;
   exportAttachment: (file: ChatAttachment) => Promise<void>;
   openPreview?: OpenChatFile;
+  /** Offered under a text message that was never sent; absent where the Chat
+   * takes no new messages. */
+  sendAgain?: (queuedId: string) => void;
+  editAgain?: (queuedId: string) => void;
 };
+
+const noop = () => {};
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -225,6 +250,10 @@ const UserMessageContext = createContext<{
   waiting: ReadonlySet<string>;
   harness: string;
   interruptsTools: boolean;
+  /** What an unsent message's actions depend on. */
+  chat?: Pick<ChatState, "queue" | "activity" | "steering">;
+  editable?: ReadonlySet<string>;
+  onEditMessage?: (item: ItemOf<"user">) => void;
 }>({
   opening: false,
   waiting: new Set(),
@@ -402,15 +431,35 @@ export function SentAttachment({
  */
 function UserMessage({
   item,
-  exportAttachment,
+  actions: { exportAttachment, sendAgain, editAgain },
 }: {
   item: ItemOf<"user">;
-  exportAttachment: TranscriptActions["exportAttachment"];
+  actions: TranscriptActions;
 }) {
-  const { opening, waiting, harness, interruptsTools } =
-    useContext(UserMessageContext);
+  const {
+    opening,
+    waiting,
+    harness,
+    interruptsTools,
+    chat,
+    editable,
+    onEditMessage,
+  } = useContext(UserMessageContext);
+  const canEdit = Boolean(
+    !item.steer && editable?.has(item.id) && onEditMessage,
+  );
+  const asked = useAskedAgent(item.id);
+  const { homeAgentId, paused } = useAgentChat();
+  const named = asked && asked.id !== homeAgentId ? asked : undefined;
+  const canSendNow = useCanSendQueued(chat);
+  // An unsent message is still in the queue: its actions act on it there, so
+  // nothing is ever sent twice.
+  const queued =
+    item.delivery === "not_sent"
+      ? chat?.queue.find((each) => each.id === item.id)
+      : undefined;
   const { chatId, preview } = useContext(ChatFilesContext);
-  const messageFiles: ChatFileTarget[] = [
+  const messageFiles: TabTarget[] = [
     ...(item.images ?? []).map(
       (image) =>
         ({
@@ -425,8 +474,9 @@ function UserMessage({
   ];
   const openFile: OpenChatFile = (target, opener) =>
     preview?.(target, opener, messageFiles);
+  // A paused discussion's card says what became of the message.
   const caption =
-    opening && item.delivery === "sending"
+    paused || (opening && item.delivery === "sending")
       ? ""
       : waiting.has(item.id)
         ? steerCaption(harness, interruptsTools)
@@ -442,7 +492,7 @@ function UserMessage({
   useLayoutEffect(() => {
     const box = text.current;
     if (!box || more) return;
-    const measure = () => setLong(renderedLines(box) > 3);
+    const measure = () => setLong(renderedLines(box) > 8);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -459,9 +509,11 @@ function UserMessage({
           ) : (
             <ImageTiles images={item.images} />
           ))}
+        {named && !item.text && <MessageRecipient agent={named} />}
         {item.text && (
           <div className="chat-you-box">
             <div className="chat-you">
+              {named && <MessageRecipient agent={named} />}
               <div
                 ref={text}
                 data-chat-search={item.id}
@@ -470,11 +522,36 @@ function UserMessage({
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
+              {asked && <MessageReferenceList messageId={item.id} />}
             </div>
             <div className="chat-you-actions">
+              {canEdit && onEditMessage && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Edit message"
+                  onClick={() => onEditMessage(item)}
+                >
+                  <Pencil aria-hidden />
+                </IconButton>
+              )}
               {/* One copy confirmation everywhere: the shared CopyButton (CH-51). */}
               <CopyButton text={item.text} label="Copy message" />
             </div>
+          </div>
+        )}
+        {!item.text && canEdit && onEditMessage && (
+          <div className="chat-you-actions chat-you-actions-alone">
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-compact"
+              label="Edit message"
+              onClick={() => onEditMessage(item)}
+            >
+              <Pencil aria-hidden />
+            </IconButton>
           </div>
         )}
         {!!item.attachments?.length &&
@@ -499,17 +576,39 @@ function UserMessage({
             </ul>
           ))}
         {long && (
-          <Button
-            variant="ghost"
-            size="inline"
+          <button
+            type="button"
             data-chat-you-more=""
             aria-expanded={more}
             onClick={() => setMore(!more)}
           >
             {more ? "Show less" : "Show more"}
-          </Button>
+          </button>
         )}
-        {caption && <div className="chat-caption">{caption}</div>}
+        {caption && (
+          <div className="chat-caption">
+            {caption}
+            {chat &&
+              queued &&
+              !queued.editing &&
+              sendAgain &&
+              editAgain &&
+              !item.images?.length &&
+              !item.attachments?.length && (
+                <span className="chat-caption-actions">
+                  <span aria-hidden>·</span>
+                  {canSendNow(queued) && (
+                    <button type="button" onClick={() => sendAgain(queued.id)}>
+                      Send again
+                    </button>
+                  )}
+                  <button type="button" onClick={() => editAgain(queued.id)}>
+                    Edit
+                  </button>
+                </span>
+              )}
+          </div>
+        )}
         {item.note && <NoteCaption note={item.note} />}
       </Arrives>
     </div>
@@ -521,20 +620,37 @@ const Response = memo(function Response({
   item,
   harness,
   save,
+  showAuthor = true,
+  artifactCards,
 }: {
   item: ItemOf<"response">;
   harness: string;
   /** Set on a turn's final response: its menu offers Save as Document. */
   save?: () => void;
+  /** False when the turn's summary line already displays the harness/agent name. */
+  showAuthor?: boolean;
+  artifactCards?: boolean;
 }) {
   // Streamed text fades in chunk by chunk as it arrives; no typewriter.
-  const chunkStarts = useChunkStarts(item.text, item.state === "streaming");
+  const visible = useContext(ChatPresentationVisible);
+  const subAgent = useContext(InSubAgent);
+  const chunkStarts = useChunkStarts(
+    item.text,
+    item.state === "streaming",
+    visible,
+  );
   return (
     <div className="chat-turn">
       <Arrives id={item.id} className="flex flex-col">
         <ResponseMenu item={item} save={save}>
-          <span className="sr-only">{harness}: </span>
-          <TranscriptMarkdown source={item.text} chunkStarts={chunkStarts} />
+          {showAuthor && !subAgent && (
+            <span className="chat-reply-author">{harness}</span>
+          )}
+          <TranscriptMarkdown
+            source={item.text}
+            chunkStarts={chunkStarts}
+            artifactCards={artifactCards}
+          />
         </ResponseMenu>
         {item.state === "partial" && (
           <p className="chat-fine">
@@ -638,16 +754,59 @@ function ReplyActions({
   item,
   readOnly,
   actions,
+  latest = true,
 }: {
   item: ViewResponse;
   readOnly: boolean;
   actions: TranscriptActions;
+  /** Only the newest answer keeps actions always visible; older ones reveal on hover, focus, or touch. */
+  latest?: boolean;
 }) {
   const quoteTarget = useContext(ChatQuoteContext);
-  if (item.state !== "complete") return null;
+  const subAgent = useContext(InSubAgent);
+  const agent = useAgentChat();
+  if (subAgent || item.state !== "complete") return null;
+  const quote =
+    !readOnly && quoteTarget
+      ? () =>
+          addQuote(quoteTarget.chatId, {
+            source: quoteTarget.source,
+            text: item.text.trim(),
+            record: null,
+          })
+      : undefined;
+  // An Agent's own Chat keeps an answer's actions behind one control.
+  if (agent.discussion || agent.homeAgentId) {
+    const { results } = agent;
+    const menu = (
+      <AgentReplyMenu
+        text={item.text}
+        onSave={readOnly ? undefined : () => actions.saveAsDocument(item)}
+        onQuote={quote}
+      />
+    );
+    return results?.answerId === item.id ? (
+      <AgentResults
+        discussionId={results.discussionId}
+        conclusion={item.text}
+        readOnly={readOnly}
+        onReview={results.open}
+        onOpenTicket={results.openTicket}
+      >
+        {menu}
+      </AgentResults>
+    ) : (
+      menu
+    );
+  }
   return (
-    <div className="turn-actions-bar">
-      <CopyButton text={item.text} label="Copy response" caption="Copy" />
+    <div className="turn-actions-bar" data-quiet={latest ? undefined : ""}>
+      <CopyButton
+        text={item.text}
+        label="Copy response"
+        caption="Copy"
+        icon={<DesktopIcon name="Copy" size={12} />}
+      />
       {!readOnly && (
         <Button
           variant="ghost"
@@ -660,18 +819,8 @@ function ReplyActions({
           <span className="chat-turn-save-compact">Save Document</span>
         </Button>
       )}
-      {!readOnly && quoteTarget && (
-        <Button
-          variant="ghost"
-          size="compact-caption"
-          onClick={() =>
-            addQuote(quoteTarget.chatId, {
-              source: quoteTarget.source,
-              text: item.text.trim(),
-              record: null,
-            })
-          }
-        >
+      {quote && (
+        <Button variant="ghost" size="compact-caption" onClick={quote}>
           <MessageSquare aria-hidden /> Quote
         </Button>
       )}
@@ -746,6 +895,7 @@ function StepDetail({
   harness: string;
 }) {
   const client = useChatClient();
+  const webLink = useWebLinkNavigation();
   const targets = step.targets ?? [];
   const words = stepWords(step);
   // Opened, a command shows exactly what ran.
@@ -857,11 +1007,12 @@ function StepDetail({
                   type="button"
                   role="listitem"
                   className="web-source-pill"
-                  onClick={() => {
-                    if (target.text.startsWith("https://")) {
-                      void workspaceClient
-                        .openLink(target.text)
-                        .catch(() => {});
+                  onClick={(event) => {
+                    if (isHttpWebUrl(target.text)) {
+                      webLink.openWebLink(target.text, {
+                        event,
+                        isAgentMessage: true,
+                      });
                     }
                   }}
                 >
@@ -927,7 +1078,7 @@ function StepDetail({
                       toolId={step.toolId}
                     />
                   ) : (
-                    <PathCode path={target.text} />
+                    <PathCode path={target.text} nameOnly />
                   )}
                   {target.lines && <small>{targetLines(target)}</small>}
                 </li>
@@ -964,7 +1115,12 @@ function StepDetail({
                         toolId={step.toolId}
                       />
                     ) : pathKind ? (
-                      <PathCode path={target.text} />
+                      <PathCode
+                        path={target.text}
+                        nameOnly={
+                          step.kind !== "read" || step.variant !== "list"
+                        }
+                      />
                     ) : (
                       <code>{target.text}</code>
                     )}
@@ -1117,13 +1273,7 @@ export const StepRow = memo(function StepRow({
         // names give way before the verb and the outcome do.
         (!step.ticketd?.length && words.parts.some((part) => part.code))
       }
-      icon={
-        running ? (
-          <LoaderCircle size={12} className="chat-spin" />
-        ) : (
-          <Icon size={16} />
-        )
-      }
+      icon={running ? <Spinner size={12} /> : <Icon size={16} />}
     >
       {words.parts.map((part, index) => {
         const file = part.code
@@ -1464,12 +1614,14 @@ function Row({
   readOnly,
   actions,
   live,
+  hideAuthor = false,
 }: {
   row: TurnRow;
   harness: string;
   readOnly: boolean;
   actions: TranscriptActions;
   live: boolean;
+  hideAuthor?: boolean;
 }) {
   const density = useTranscriptDetail();
   switch (row.kind) {
@@ -1492,7 +1644,11 @@ function Row({
         // Keyed by the item: the fold remounts the answer outside the rows, and
         // the reading position finds it again by this key.
         <div className="chat-turn-response" data-anchor={row.item.id}>
-          <Response item={row.item} harness={harness} />
+          <Response
+            item={row.item}
+            harness={harness}
+            showAuthor={!hideAuthor}
+          />
         </div>
       );
     case "record":
@@ -1542,6 +1698,7 @@ function StretchView({
   live,
   open: always,
   defaultOpen = false,
+  hideAuthor = false,
   revealed,
   found,
 }: {
@@ -1554,6 +1711,7 @@ function StretchView({
   /** Its steps show with no row of their own: the turn is its one stretch, or a stop was not confirmed. */
   open: boolean;
   defaultOpen?: boolean;
+  hideAuthor?: boolean;
   /** Counts the times the turn's records row asked for its changes to be shown. */
   revealed: number;
   found?: boolean | undefined;
@@ -1602,6 +1760,7 @@ function StretchView({
       readOnly={readOnly}
       actions={actions}
       live={live}
+      hideAuthor={hideAuthor}
     />
   ));
   return (
@@ -1657,11 +1816,31 @@ function StretchView({
  */
 function KeptRows({
   rows,
+  chatId,
+  searched,
   children,
 }: {
   rows: TurnRow[];
+  chatId: string;
+  searched: boolean;
   children: (row: TurnRow) => ReactNode;
 }) {
+  /** A group, as one line and its exceptions when it is a crowd. */
+  const each = (group: TurnRow[]) => {
+    const kind = group[0]?.kind;
+    if (group.length <= CROWD || (kind !== "sub_agent" && kind !== "step"))
+      return group.map(children);
+    return (
+      <TranscriptCrowd
+        id={`${chatId}:crowd:${group[0]!.key}`}
+        kind={kind === "sub_agent" ? "sub-agents" : "background tasks"}
+        rows={group}
+        searched={searched}
+      >
+        {children}
+      </TranscriptCrowd>
+    );
+  };
   // Sub-agents and background Steps are work, so they sit at the work's indent under
   // the line; receipts and notes stay at the column's edge.
   const indented = (row: TurnRow) =>
@@ -1679,13 +1858,14 @@ function KeptRows({
   }
   return groups.map((group) =>
     group[0]?.kind === "sub_agent" ? (
-      <div
-        key={group[0].key}
-        className="chat-turn-rows chat-subagent-kept"
-        role="group"
-        aria-label="Sub-agents"
-      >
-        {group.map(children)}
+      <div key={group[0].key} className="chat-turn-rows chat-subagent-kept">
+        <div
+          className="chat-subagent-group"
+          role="group"
+          aria-label="Sub-agents"
+        >
+          {each(group)}
+        </div>
       </div>
     ) : (
       <div
@@ -1696,7 +1876,7 @@ function KeptRows({
             : "chat-turn-rows"
         }
       >
-        {group.map(children)}
+        {each(group)}
       </div>
     ),
   );
@@ -1728,6 +1908,8 @@ const TurnView = memo(function TurnView({
   actions,
   live,
   searched,
+  alwaysOpen = false,
+  isLatestAnswer = true,
 }: {
   turn: Turn;
   chat: ChatState;
@@ -1737,8 +1919,24 @@ const TurnView = memo(function TurnView({
   actions: TranscriptActions;
   live: boolean;
   searched?: ChatSearchMatch | undefined;
+  alwaysOpen?: boolean;
+  isLatestAnswer?: boolean;
 }) {
   const density = useTranscriptDetail();
+  const inSubAgent = useContext(InSubAgent);
+  const subAgentBranch = useContext(SubAgentsContext);
+  const answering = useAskedAgent(...turn.ids);
+  const {
+    adviceByAnswer,
+    onAdviceChange = noop,
+    discussion,
+    paused,
+  } = useAgentChat();
+  // An answer cut off before a word has no author to name: the card speaks.
+  const cut = discussion && paused === "Interrupted" && !turn.final;
+  const asked = turn.ids
+    .map((id) => adviceByAnswer?.get(id))
+    .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
   const [toggled, setToggled] = useState(() =>
     savedToggle(`${chatId}:`, turn.ids),
@@ -1758,26 +1956,47 @@ const TurnView = memo(function TurnView({
   );
   // A turn seen running here fades its fold row in when it ends; history doesn't.
   const [endsHere] = useState(turn.live);
-  // A background task's Step row stays under the folded work line like a
-  // sub-agent row (design decision 10).
+  // Answered questions, ticketd notes, and still-running sub-agents or background
+  // tasks stay visible outside the fold; finished work folds inside the turn line.
   const { tasks: backgroundTasks } = useContext(BackgroundTasksContext);
-  const keeps = (each: TurnRow) =>
-    each.kept === true ||
-    (each.kind === "step" &&
+  const keeps = (each: TurnRow) => {
+    if (each.kind === "receipt" || each.kind === "note") return true;
+    if (each.kind === "sub_agent") {
+      if (each.item.status === "running") return true;
+      const branch = subAgentBranch(each.item.sub_agent);
+      return Boolean(
+        branch?.live || branch?.needsApproval || branch?.needsReply,
+      );
+    }
+    return (
+      each.kind === "step" &&
       Boolean(each.step.sourceKeys?.[0]?.endsWith(":0")) &&
-      backgroundTasks.some((task) => task.tool_id === each.step.toolId));
+      backgroundTasks.some(
+        (task) => task.tool_id === each.step.toolId && task.state === "running",
+      )
+    );
+  };
   const summaryOnly =
-    density === "summary" && !turn.live && !turn.unconfirmed && !searched;
+    !alwaysOpen &&
+    density === "summary" &&
+    !turn.live &&
+    !turn.unconfirmed &&
+    !searched;
   const rowVisible = (each: TurnRow) =>
     density === "verbose" ||
     each.kind !== "step" ||
     !isContextInjectionStep(each.step);
   const visibleRows = turn.rows.filter(rowVisible);
-  // Their Steps still count as work the line folds; they just stay visible beneath it.
-  const folds = visibleRows.some((row) => row.kept !== true);
-  const showRow = !summaryOnly && !turn.live && folds;
+  // Still-running rows remain counted in the summary line while staying visible beneath it.
+  const folds = visibleRows.some((row) => !keeps(row));
+  const showFoldButton = !alwaysOpen && !summaryOnly && !turn.live && folds;
+  const useMainSummary = !inSubAgent && !turn.live;
+  const showSummaryStatic =
+    !showFoldButton && useMainSummary && (summaryOnly || Boolean(turn.started));
+  const summaryLineShowsAuthor =
+    useMainSummary && (showFoldButton || showSummaryStatic);
   const open =
-    !showRow ||
+    !showFoldButton ||
     Boolean(searched) ||
     (toggled ?? (density === "verbose" || turn.unconfirmed || kept));
   const toggle = () => {
@@ -1799,9 +2018,10 @@ const TurnView = memo(function TurnView({
       readOnly={readOnly}
       actions={actions}
       live={rowLive}
+      hideAuthor={summaryLineShowsAuthor}
     />
   );
-  const blocks = turn.blocks.map((block) =>
+  const blockView = (block: (typeof turn.blocks)[number]) =>
     block.kind === "stretch" ? (
       block.rows.some(rowVisible) ? (
         <StretchView
@@ -1812,19 +2032,80 @@ const TurnView = memo(function TurnView({
           readOnly={readOnly}
           actions={actions}
           live={rowLive}
-          // A stretch of only background task Steps has nothing to summarise: they stay visible;
-          // finished turns fold at one level behind the turn's work row.
-          open={showRow || turn.unconfirmed || block.rows.every(keeps)}
+          // A stretch of only still-running background task Steps has nothing to summarise;
+          // finished turns fold at one level behind the turn's summary line.
+          open={showFoldButton || turn.unconfirmed || block.rows.every(keeps)}
           defaultOpen={density === "verbose"}
+          hideAuthor={summaryLineShowsAuthor}
           revealed={revealed}
           found={searched?.stretch === block.key}
         />
       ) : null
     ) : rowVisible(block) ? (
       row(block)
-    ) : null,
-  );
+    ) : null;
+  // Sub-agents, or background tasks, started together are one crowd.
+  const crowdKind = (block: (typeof turn.blocks)[number]) => {
+    if (block.kind === "sub_agent") return "sub-agents";
+    return block.kind === "stretch" && block.rows.every(keeps)
+      ? "background tasks"
+      : null;
+  };
+  const runs: {
+    kind: ReturnType<typeof crowdKind>;
+    blocks: typeof turn.blocks;
+  }[] = [];
+  for (const block of turn.blocks) {
+    const kind = crowdKind(block);
+    const last = runs.at(-1);
+    if (kind && last?.kind === kind) last.blocks.push(block);
+    else runs.push({ kind, blocks: [block] });
+  }
+  const blocks = runs.map((run) => {
+    const rows = run.blocks.flatMap((block) =>
+      block.kind === "stretch" ? block.rows : [block],
+    );
+    const inner =
+      !run.kind || rows.length <= CROWD ? (
+        run.blocks.map(blockView)
+      ) : (
+        <TranscriptCrowd
+          key={rows[0]!.key}
+          id={`${chatId}:crowd:${rows[0]!.key}`}
+          kind={run.kind}
+          rows={rows}
+          searched={Boolean(searched)}
+        >
+          {row}
+        </TranscriptCrowd>
+      );
+    if (run.kind !== "sub-agents") return inner;
+    return (
+      <div
+        key={rows[0]!.key}
+        className="chat-subagent-group"
+        role="group"
+        aria-label="Sub-agents"
+      >
+        {inner}
+      </div>
+    );
+  });
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
+  // Deduplicate resumed sub-agents by id, using the last run's state in this turn.
+  const { subAgentCount, failedSubAgentCount } = useMemo(() => {
+    const states = new Map<string, ItemOf<"sub_agent">["status"]>();
+    for (const each of turn.rows) {
+      if (each.kind === "sub_agent") {
+        states.set(each.item.sub_agent, each.item.status);
+      }
+    }
+    let failed = 0;
+    for (const status of states.values()) {
+      if (status === "failed") failed += 1;
+    }
+    return { subAgentCount: states.size, failedSubAgentCount: failed };
+  }, [turn.rows]);
   const openCommitDiff = useCallback(
     (target: { path: string; title: string; toolId?: string }) => {
       if (!actions.openPreview) return;
@@ -1838,81 +2119,156 @@ const TurnView = memo(function TurnView({
     },
     [actions],
   );
-  const hasKeptWork = visibleRows.some(keeps);
-  // A turn that shows nothing of its work (only its answer) has no work part.
-  const work = summaryOnly ? hasKeptWork : showRow || visibleRows.length > 0;
+  const keptRows = visibleRows.filter(keeps);
+  const hasKeptWork = keptRows.length > 0;
+  // A turn that shows nothing of its work (only its answer) still shows the main summary line when timed.
+  const work =
+    showFoldButton ||
+    showSummaryStatic ||
+    (!summaryOnly && visibleRows.length > 0) ||
+    hasKeptWork;
+  const mainSummaryBase = summaryOnly
+    ? (turn.summarySpan ?? turn.summaryLabel ?? turn.label)
+    : (turn.summaryLabel ?? turn.label);
+  const showMainBase =
+    !showSummaryStatic ||
+    summaryOnly ||
+    Boolean(turn.ended) ||
+    mainSummaryBase !== "Worked";
+  const summaryWords = useMainSummary ? (
+    <span>
+      <span className="chat-turn-author">{harness}</span>
+      {showMainBase && (
+        <>
+          {" · "}
+          {mainSummaryBase}
+        </>
+      )}
+      {!summaryOnly && stepCount > 0 && (
+        <>
+          {" · "}
+          <span className="chat-turn-steps" id={stepCountId}>
+            {stepCount} {stepCount === 1 ? "step" : "steps"}
+          </span>
+        </>
+      )}
+      {!summaryOnly && subAgentCount > 0 && (
+        <>
+          {" · "}
+          <span className="chat-turn-subagents">
+            {subAgentCount} {subAgentCount === 1 ? "sub-agent" : "sub-agents"}
+          </span>
+        </>
+      )}
+      {failedSubAgentCount > 0 && (
+        <>
+          {" · "}
+          <span className="chat-turn-failed">{failedSubAgentCount} failed</span>
+        </>
+      )}
+    </span>
+  ) : (
+    <span>
+      {turn.label}
+      {stepCount > 0 && (
+        <span aria-hidden>
+          {" · "}
+          <span className="chat-turn-steps" id={stepCountId}>
+            {stepCount} {stepCount === 1 ? "step" : "steps"}
+          </span>
+        </span>
+      )}
+    </span>
+  );
   return (
     // One unit includes work, the response, changes, and its action row.
     <div
       className="chat-turn-unit"
+      data-agent={answering && !cut ? "" : undefined}
+      data-cut={cut ? "" : undefined}
       data-chat-jump={turn.key}
       data-seen={turn.ids.at(-1)}
     >
+      {answering && !cut && (
+        <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
+      )}
+      {answering && asked && (
+        <AdviceFold advice={asked} lead={answering} onChange={onAdviceChange} />
+      )}
       {work && (
         <div
           ref={part}
           className="chat-turnpart"
-          data-fold={showRow ? "" : undefined}
+          data-fold={showFoldButton || showSummaryStatic ? "" : undefined}
           data-subagents={
             turn.rows.some((each) => each.kind === "sub_agent") ? "" : undefined
           }
           {...anchorGroup("turn", turn.ids)}
         >
-          {showRow && (
+          {(showFoldButton || showSummaryStatic) && (
             <div className="chat-foldline">
-              {/* A plain row, not a Button: the turn's whole fold line is the target. */}
-              <button
-                ref={rowButton}
-                id={rowId}
-                type="button"
-                className="chat-fold"
-                data-fresh={endsHere ? "" : undefined}
-                aria-expanded={open}
-                aria-controls={open ? bodyId : undefined}
-                aria-describedby={stepCount > 0 ? stepCountId : undefined}
-                onClick={toggle}
-              >
-                <span>
-                  {turn.label}
-                  {stepCount > 0 && (
-                    <span aria-hidden>
-                      {" · "}
-                      <span className="chat-turn-steps" id={stepCountId}>
-                        {stepCount} {stepCount === 1 ? "step" : "steps"}
-                      </span>
-                    </span>
+              {showFoldButton ? (
+                // A plain row, not a Button: the turn's whole fold line is the target.
+                <button
+                  ref={rowButton}
+                  id={rowId}
+                  type="button"
+                  className="chat-fold"
+                  data-fresh={endsHere ? "" : undefined}
+                  aria-expanded={open}
+                  aria-controls={open ? bodyId : undefined}
+                  aria-describedby={
+                    !useMainSummary && stepCount > 0 ? stepCountId : undefined
+                  }
+                  onClick={toggle}
+                >
+                  {summaryWords}
+                  {open ? (
+                    <ChevronDown size={13} aria-hidden />
+                  ) : (
+                    <ChevronRight size={13} aria-hidden />
                   )}
-                </span>
-                {open ? (
-                  <ChevronDown size={13} aria-hidden />
-                ) : (
-                  <ChevronRight size={13} aria-hidden />
-                )}
-              </button>
+                </button>
+              ) : (
+                <div
+                  className="chat-fold chat-fold-summary"
+                  data-fresh={endsHere ? "" : undefined}
+                >
+                  {summaryWords}
+                </div>
+              )}
               <TurnTime turn={turn} />
             </div>
           )}
           {!summaryOnly && open ? (
             <div
-              id={showRow ? bodyId : undefined}
+              id={showFoldButton ? bodyId : undefined}
               className="chat-turn-rows"
-              data-folded={showRow ? "" : undefined}
-              role={showRow ? "group" : undefined}
-              aria-labelledby={showRow ? rowId : undefined}
+              data-folded={showFoldButton ? "" : undefined}
+              role={showFoldButton ? "group" : undefined}
+              aria-labelledby={showFoldButton ? rowId : undefined}
             >
               {blocks}
             </div>
           ) : (
-            // Collapsed, receipts and notes sit under the turn row in order.
+            // Collapsed (or in Summary mode), answered questions, notes, and running work stay visible beneath the line.
             hasKeptWork && (
-              <KeptRows rows={turn.rows.filter(keeps)}>{row}</KeptRows>
+              <KeptRows
+                rows={keptRows}
+                chatId={chatId}
+                searched={Boolean(searched)}
+              >
+                {row}
+              </KeptRows>
             )
           )}
         </div>
       )}
-      {/* A finished turn with no work shows its time on a quiet line, where its
-          work line would be. */}
-      {(!work || summaryOnly) &&
+      {/* A sub-agent turn with no work shows its time on a quiet line, where its
+          work line would be. An Agent's answer has it beside the name. */}
+      {!useMainSummary &&
+        !answering &&
+        (!work || summaryOnly) &&
         !turn.live &&
         turn.started &&
         turnClock(turn.started) && (
@@ -1935,13 +2291,24 @@ const TurnView = memo(function TurnView({
         <div data-anchor={turn.final.id}>
           <Response
             item={turn.final}
+            artifactCards
             harness={harness}
+            showAuthor={!summaryLineShowsAuthor}
             {...(!readOnly && {
               save: () => actions.saveAsDocument(turn.final!),
             })}
           />
         </div>
       )}
+      {/* An answer that broke partway says so where its words end. */}
+      {discussion && turn.final && turn.marker?.reason === "failed" && (
+        <p className="agent-cut-line">The answer stops here.</p>
+      )}
+      <TurnArtifactCards
+        chatId={chatId}
+        saves={turn.saves}
+        response={turn.final?.text}
+      />
       {/* Below the response, in order: the stop marker, then #367's changed
           files row, then #364's records row. */}
       {turn.marker && (
@@ -1953,7 +2320,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      {turn.files && (
+      {!turn.live && turn.files && (
         <div className="chat-changed" data-anchor={turn.files.id}>
           <FilesSummary
             item={turn.files}
@@ -1991,7 +2358,12 @@ const TurnView = memo(function TurnView({
         })}
       />
       {turn.final && (
-        <ReplyActions item={turn.final} readOnly={readOnly} actions={actions} />
+        <ReplyActions
+          item={turn.final}
+          readOnly={readOnly}
+          actions={actions}
+          latest={isLatestAnswer}
+        />
       )}
     </div>
   );
@@ -2046,7 +2418,12 @@ function StopMarker({
   return (
     <p className="chat-line" data-chat-search={item.id}>
       {/* Filled, the stop sign does not read as an empty checkbox. */}
-      <Square size={12} fill="currentColor" aria-hidden />
+      <Square
+        size={12}
+        fill="currentColor"
+        className="chat-stop-mark"
+        aria-hidden
+      />
       <span>{text}</span>
     </p>
   );
@@ -2066,11 +2443,13 @@ const Item = memo(function Item({
   harness,
   readOnly,
   actions,
+  isLatestAnswer = true,
 }: {
   item: TranscriptItem;
   harness: string;
   readOnly: boolean;
   actions: TranscriptActions;
+  isLatestAnswer?: boolean;
 }) {
   switch (item.kind) {
     case "reasoning":
@@ -2090,9 +2469,7 @@ const Item = memo(function Item({
         />
       );
     case "user":
-      return (
-        <UserMessage item={item} exportAttachment={actions.exportAttachment} />
-      );
+      return <UserMessage item={item} actions={actions} />;
     case "response":
       // Outside any turn the response is its own final one.
       return (
@@ -2102,7 +2479,12 @@ const Item = memo(function Item({
             harness={harness}
             {...(!readOnly && { save: () => actions.saveAsDocument(item) })}
           />
-          <ReplyActions item={item} readOnly={readOnly} actions={actions} />
+          <ReplyActions
+            item={item}
+            readOnly={readOnly}
+            actions={actions}
+            latest={isLatestAnswer}
+          />
         </div>
       );
     case "session": {
@@ -2138,12 +2520,14 @@ const Item = memo(function Item({
 function StartedLine({
   by,
   finished,
+  continued,
   agent,
   opener,
   onOpen,
 }: {
   by: string;
   finished: boolean;
+  continued: boolean;
   agent: SubAgent | undefined;
   opener: string;
   onOpen: ShowSubAgent | undefined;
@@ -2160,9 +2544,11 @@ function StartedLine({
           <CornerDownRight size={16} />
         </span>
         <span>
-          {finished
-            ? `Started by ${by}: sub-agent finished`
-            : `Started by ${by}`}
+          {continued
+            ? "Continued by ticketd after your usage limit reset"
+            : finished
+              ? `Started by ${by}: sub-agent finished`
+              : `Started by ${by}`}
         </span>
         {agent && (
           <>
@@ -2211,7 +2597,7 @@ function WorkingLine({
       {spinner && (
         // In the step rows' 16px icon box, so the words start where theirs do.
         <span className="chat-row-icon" aria-hidden="true">
-          <LoaderCircle size={12} className="chat-spin" />
+          <Spinner size={12} />
         </span>
       )}
       <Words shimmer={spinner}>
@@ -2338,8 +2724,11 @@ export function EarlierMessages({
         {history.loading ? "Loading earlier messages…" : ""}
       </div>
       {history.loading && (
-        <div className="chat-history-loading" aria-hidden="true">
-          <LoaderCircle size={20} className="chat-spin text-muted-foreground" />
+        <div
+          className="chat-history-loading text-muted-foreground"
+          aria-hidden="true"
+        >
+          <Spinner size={20} />
         </div>
       )}
       {history.error && (
@@ -2360,15 +2749,27 @@ export function EarlierMessages({
 
 /**
  * "Jump to latest", centred above the dock whenever the reader is not following.
- * From the keyboard it also moves focus to the message box.
+ * It counts the replies that arrived since then. From the keyboard it also moves
+ * focus to the message box.
  */
 export function JumpToLatest({
   shown,
+  items,
   onJump,
 }: {
   shown: boolean;
+  items: TranscriptItem[];
   onJump: (fromKeyboard: boolean) => void;
 }) {
+  // The last reply read is the one that was last while the reader followed.
+  // Earlier history loads above it, so it does not count.
+  const replies = items.filter((item) => item.kind === "response");
+  const last = replies.at(-1)?.id;
+  const [read, setRead] = useState(last);
+  if (!shown && read !== last) setRead(last);
+  const index = replies.findIndex((item) => item.id === read);
+  const unread =
+    index < 0 && read !== undefined ? 0 : replies.length - 1 - index;
   return (
     <div
       className="chat-jump"
@@ -2387,6 +2788,11 @@ export function JumpToLatest({
             >
               <ArrowDown aria-hidden data-icon="inline-start" />
               Jump to latest
+              {unread > 0 && (
+                <span className="chat-jump-count">
+                  {unread} new {unread === 1 ? "reply" : "replies"}
+                </span>
+              )}
             </Button>
           </Appear>
         )}
@@ -2409,6 +2815,7 @@ export function Transcript({
   chat,
   items,
   parts,
+  requests,
   actions,
   picked,
   pickDisabled = false,
@@ -2418,18 +2825,32 @@ export function Transcript({
   contentRef,
   lead,
   trail,
+  workingName,
   readOnly: readOnlyView = false,
+  alwaysOpenTurns = false,
+  partsId,
+  onEditMessage,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
   readOnly?: boolean;
+  /** Unfold turn rows directly (used when an outer sub-agent disclosure already owns folding). */
+  alwaysOpenTurns?: boolean;
+  /** Optional id for the wrapper around `parts`, used by an outer disclosure's `aria-controls`. */
+  partsId?: string | undefined;
+  /** Opens a new branched Chat draft from an eligible turn-starting user message. */
+  onEditMessage?: (item: ItemOf<"user">) => void;
   chat: ChatState;
   items: TranscriptItem[];
   parts: TranscriptPart[];
+  /** Sub-agents' pending requests, which `items` leaves out. */
+  requests?: TranscriptItem[] | undefined;
   actions: TranscriptActions;
   /** Before the first part: the history control or a sub-agent view's brief. */
   lead?: ReactNode;
   /** After the last part: how a sub-agent ended. */
   trail?: ReactNode;
+  /** The saved Agent the running turn answers, named on its working line. */
+  workingName?: string | undefined;
   /** Set while picking history; holds the chosen message ids. */
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
@@ -2456,12 +2877,18 @@ export function Transcript({
   const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
   const preview = actions.openPreview;
+  const fileItems = useRef(items);
+  useLayoutEffect(() => {
+    fileItems.current = items;
+  }, [items]);
   const files = useMemo(
     () => ({
       folder,
       chatId,
       ...(!missing && { folderPath }),
       ...(preview && { preview }),
+      linkedFiles: (source: string) =>
+        linkedMessageFiles(source, fileItems.current),
       // With the folder missing there is nothing to open.
       ...(!missing && {
         open: (path: string) => client.openFile(chatId, path),
@@ -2480,6 +2907,7 @@ export function Transcript({
     () => JSON.parse(linksKey) as { links: LinkedRecord[]; trashed: string[] },
     [linksKey],
   );
+  const visible = useContext(ChatPresentationVisible);
   const arrivals = useArrivals(
     chat.id,
     parts.flatMap((part) =>
@@ -2492,7 +2920,7 @@ export function Transcript({
           ? [part.item.id]
           : [],
     ),
-    chat.catching_up,
+    chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.
   const turnOn = turnRuns(chat);
@@ -2502,18 +2930,41 @@ export function Transcript({
     () => steersAwaitingRead(items, working),
     [items, working],
   );
+  const {
+    queue,
+    activity,
+    steering,
+    editable_message_ids: editableList,
+  } = chat;
+  const editable = useMemo(
+    () => (readOnly ? new Set<string>() : new Set(editableList ?? [])),
+    [editableList, readOnly],
+  );
   const userMessages = useMemo(
     () => ({
       opening,
       waiting,
       harness,
-      interruptsTools: chat.steering.interrupts_tools === true,
+      interruptsTools: steering.interrupts_tools === true,
+      chat: { queue, activity, steering },
+      editable,
+      ...(onEditMessage && !readOnly && { onEditMessage }),
     }),
-    [opening, waiting, harness, chat.steering.interrupts_tools],
+    [
+      opening,
+      waiting,
+      harness,
+      queue,
+      activity,
+      steering,
+      editable,
+      onEditMessage,
+      readOnly,
+    ],
   );
   const subAgentBranch = useMemo(
-    () => agentBranches(chat.sub_agents, []).branchOf,
-    [chat.sub_agents],
+    () => agentBranches(chat.sub_agents, requests ?? []).branchOf,
+    [chat.sub_agents, requests],
   );
   const quoteSource = useMemo(
     () => ({ chatId: chat.id, source: chat.title || harness }),
@@ -2584,18 +3035,35 @@ export function Transcript({
   // Words are streaming in now: the newest thing in the Chat is a response still arriving.
   const newest = lastOf(items, (item) => item.kind !== "turn");
   const writing = newest?.kind === "response" && newest.state === "streaming";
-  const agentsRun = parts.some(
+  const waitingOnForegroundAgent = parts.some(
     (part) =>
       part.kind === "turn" &&
       part.turn.live &&
-      part.turn.rows.some(
-        (row) => row.kind === "sub_agent" && row.item.status === "running",
-      ),
+      part.turn.rows.some((row) => {
+        if (row.kind !== "sub_agent" || row.item.status !== "running")
+          return false;
+        const record = chat.sub_agents.find(
+          (one) => one.id === row.item.sub_agent,
+        );
+        return !record?.background;
+      }),
   );
   const empty = items.length === 0 && !chat.catching_up && !isLive(chat);
   const asking = items.some(
     (item) => item.kind === "request" && item.state === "pending",
   );
+  const lastAnswerPart = lastOf(
+    parts,
+    (part) =>
+      (part.kind === "turn" && Boolean(part.turn.final)) ||
+      (part.kind === "item" && part.item.kind === "response"),
+  );
+  const latestAnswerId =
+    lastAnswerPart?.kind === "turn"
+      ? lastAnswerPart.turn.final?.id
+      : lastAnswerPart?.kind === "item"
+        ? lastAnswerPart.item.id
+        : undefined;
   return (
     <ArrivalsContext value={arrivals}>
       <SubAgentsContext value={subAgentBranch}>
@@ -2609,80 +3077,101 @@ export function Transcript({
                       <p className="chat-empty">Say what you want done.</p>
                     )}
                     {lead}
-                    {parts.map((part) => {
-                      if (part.kind === "divider")
-                        return (
-                          <div
-                            key={part.key}
-                            className="chat-line chat-note chat-run-divider"
-                            role="separator"
-                            aria-label={part.label}
-                            data-anchor={part.key}
-                          >
-                            <RotateCcw size={16} aria-hidden />
-                            <span>{part.label}</span>
-                          </div>
-                        );
-                      if (part.kind === "started")
-                        return (
-                          <StartedLine
-                            key={part.key}
-                            by={part.by === "ticketd" ? "ticketd" : harness}
-                            finished={
-                              part.by === "ticketd" ||
-                              part.subAgent !== undefined
-                            }
-                            agent={chat.sub_agents.find(
-                              (one) => one.id === part.subAgent,
-                            )}
-                            opener={part.key}
-                            onOpen={actions.showSubAgent}
-                          />
-                        );
-                      const marker = newFrom !== undefined &&
-                        (part.kind === "turn"
-                          ? part.turn.ids.includes(newFrom)
-                          : part.item.id === newFrom) && (
-                          <NewMarker key="new" markerRef={markerRef ?? null} />
-                        );
-                      return part.kind === "turn" ? (
-                        <Fragment key={part.turn.key}>
-                          {marker}
-                          <TurnView
-                            turn={part.turn}
-                            chat={chat}
-                            chatId={chat.id}
-                            harness={harness}
-                            readOnly={readOnly}
-                            actions={actions}
-                            live={live}
-                            searched={
-                              selectedMatch?.turn === part.turn.key
-                                ? selectedMatch
-                                : undefined
-                            }
-                          />
-                        </Fragment>
-                      ) : (
-                        <Fragment key={part.item.id}>
-                          {marker}
-                          <div
-                            className="chat-part"
-                            data-kind={part.item.kind}
-                            data-anchor={part.item.id}
-                            data-chat-jump={part.item.id}
-                            data-seen={part.item.id}
-                          >
-                            <Item
-                              item={part.item}
+                    {(() => {
+                      const partNodes = parts.map((part) => {
+                        if (part.kind === "divider")
+                          return (
+                            <div
+                              key={part.key}
+                              className="chat-line chat-note chat-run-divider"
+                              role="separator"
+                              aria-label={part.label}
+                              data-anchor={part.key}
+                            >
+                              <RotateCcw size={16} aria-hidden />
+                              <span>{part.label}</span>
+                            </div>
+                          );
+                        if (part.kind === "started")
+                          return (
+                            <StartedLine
+                              key={part.key}
+                              by={
+                                part.by === "ticketd" ||
+                                part.by === "ticketd_continue"
+                                  ? "ticketd"
+                                  : harness
+                              }
+                              continued={part.by === "ticketd_continue"}
+                              finished={
+                                part.by === "ticketd" ||
+                                part.subAgent !== undefined
+                              }
+                              agent={chat.sub_agents.find(
+                                (one) => one.id === part.subAgent,
+                              )}
+                              opener={part.key}
+                              onOpen={actions.showSubAgent}
+                            />
+                          );
+                        const marker = newFrom !== undefined &&
+                          (part.kind === "turn"
+                            ? part.turn.ids.includes(newFrom)
+                            : part.item.id === newFrom) && (
+                            <NewMarker
+                              key="new"
+                              markerRef={markerRef ?? null}
+                            />
+                          );
+                        return part.kind === "turn" ? (
+                          <Fragment key={part.turn.key}>
+                            {marker}
+                            <TurnView
+                              turn={part.turn}
+                              chat={chat}
+                              chatId={chat.id}
                               harness={harness}
                               readOnly={readOnly}
                               actions={actions}
+                              live={live}
+                              alwaysOpen={alwaysOpenTurns}
+                              isLatestAnswer={
+                                part.turn.final?.id !== undefined &&
+                                part.turn.final.id === latestAnswerId
+                              }
+                              searched={
+                                selectedMatch?.turn === part.turn.key
+                                  ? selectedMatch
+                                  : undefined
+                              }
                             />
-                          </div>
-                        </Fragment>
+                          </Fragment>
+                        ) : (
+                          <Fragment key={part.item.id}>
+                            {marker}
+                            <div
+                              className="chat-part"
+                              data-kind={part.item.kind}
+                              data-anchor={part.item.id}
+                              data-chat-jump={part.item.id}
+                              data-seen={part.item.id}
+                            >
+                              <Item
+                                item={part.item}
+                                harness={harness}
+                                readOnly={readOnly}
+                                actions={actions}
+                              />
+                            </div>
+                          </Fragment>
+                        );
+                      });
+                      return partsId ? (
+                        <div id={partsId}>{partNodes}</div>
+                      ) : (
+                        partNodes
                       );
-                    })}
+                    })()}
                     {trail}
                     {chat.catching_up && (
                       <>
@@ -2730,14 +3219,21 @@ export function Transcript({
                             label="Writing"
                             fromShown
                           />
-                        ) : agentsRun ? null : chat.doing ? ( // The main agent only waits on sub-agents: their rows spin and the strip counts them, so no second line.
+                        ) : waitingOnForegroundAgent ? null : chat.doing && // Foreground sub-agent holds the turn: no second line; background sub-agents run beside the main agent.
+                          !(workingName && chat.doing.label === "Working") ? (
                           <WorkingLine
                             label={chat.doing.label}
                             since={chat.doing.since}
                             items={items}
                           />
                         ) : (
-                          <WorkingLine label="Working…" />
+                          <WorkingLine
+                            label={
+                              workingName
+                                ? `${workingName} is working…`
+                                : "Working…"
+                            }
+                          />
                         )}
                       </BetweenSteps>
                     ) : (

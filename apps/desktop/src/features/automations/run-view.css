@@ -1,0 +1,542 @@
+.run-view {
+  container-type: inline-size;
+}
+
+/* The header: the Automation's name is quiet, the ticket is what this is. */
+.run-view.chat-pane > .run-header .run-title {
+  align-items: baseline;
+}
+
+.run-view.chat-pane > .run-header .run-crumb,
+.run-view.chat-pane > .run-header .run-crumb-separator {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.run-view.chat-pane > .run-header .run-crumb-separator {
+  margin-inline: 4px;
+}
+
+.run-view.chat-pane > .run-header .run-status {
+  gap: 8px;
+  margin: 0 8px 0 0;
+  color: var(--foreground);
+}
+
+.run-view.chat-pane > .run-header .run-status:has(> [data-slot="status-dot"]) {
+  color: var(--icon-caution);
+}
+
+.mgmt-timeline {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--border);
+  background: var(--background);
+}
+
+.mgmt-timeline-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+
+.mgmt-timeline-top h3 {
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+
+.mgmt-timeline-top button {
+  width: 28px;
+  height: 28px;
+  color: var(--icon-foreground);
+}
+
+.auto-timeline-ticket {
+  display: none;
+}
+
+.mgmt-timeline-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 8px 24px;
+  scroll-padding-block: 8px;
+  scrollbar-width: thin;
+}
+
+.mgmt-timeline-context {
+  margin: 0 8px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.mgmt-timeline-context p {
+  margin: 0 0 2px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+
+.mgmt-timeline-context .mgmt-timeline-status {
+  display: none;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: var(--text-caption-line);
+}
+
+.mgmt-timeline-context > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.mgmt-timeline-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mgmt-timeline-list li {
+  position: relative;
+  min-width: 0;
+}
+
+.mgmt-timeline-list li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 26px auto -8px 15px;
+  border-inline-start: 1px solid var(--input);
+  pointer-events: none;
+}
+
+.mgmt-timeline-step {
+  --step-surface: var(--background);
+
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px;
+  border-radius: var(--radius);
+  text-align: start;
+  cursor: pointer;
+}
+
+.mgmt-timeline-step:hover {
+  --step-surface: var(--hover);
+
+  background: var(--step-surface);
+}
+
+.mgmt-timeline-step[aria-current="step"] {
+  --step-surface: var(--accent);
+
+  background: var(--step-surface);
+}
+
+.mgmt-timeline-step:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.mgmt-timeline-step > :first-child {
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  margin: 1px 1px 0;
+  border-radius: 50%;
+  background: var(--step-surface);
+  box-shadow: 0 0 0 3px var(--step-surface);
+  stroke-width: var(--icon-stroke);
+}
+
+.mgmt-timeline-step > [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+
+  margin: 5px 4px 0;
+  background: var(--error-foreground);
+}
+
+.mgmt-timeline-step strong {
+  display: block;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+
+.mgmt-timeline-step small,
+.mgmt-unreached-caption,
+.mgmt-timeline-unreached small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.mgmt-timeline-step small {
+  margin-top: 2px;
+}
+
+.mgmt-timeline-step:has(> [data-slot="status-dot"]) small {
+  color: var(--error-foreground);
+}
+
+.mgmt-timeline-duration {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.mgmt-timeline-note {
+  display: grid;
+  gap: 4px;
+  margin: 0 8px 8px 32px;
+  padding: 4px 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+
+.mgmt-timeline-note p,
+.mgmt-timeline-waiting {
+  margin: 0;
+}
+
+.mgmt-timeline-note > p + p {
+  color: var(--muted-foreground);
+}
+
+.mgmt-timeline-note button {
+  justify-self: start;
+}
+
+.mgmt-timeline-waiting {
+  margin: 12px 8px 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.mgmt-timeline-unreached {
+  margin: 12px 8px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.mgmt-timeline-unreached h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: var(--text-ui-line);
+}
+
+.mgmt-timeline-unreached h4 svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mgmt-timeline-unreached p {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+.run-view .flow-body {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.run-view .flow-body[data-panel="none"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* A step's time sits at the card's end, and wraps out of sight when it does
+   not fit beside the state: the timeline has it in full. */
+.run-view .flow-card-status {
+  flex-wrap: wrap;
+  gap: 4px;
+  height: var(--text-flow-caption-line);
+}
+
+.run-view .flow-canvas[data-short] .flow-card-detail,
+.run-view .flow-canvas[data-short] .flow-card[data-run] .flow-card-kind {
+  display: none;
+}
+
+.run-view .flow-card-status [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
+
+.run-view .flow-card-status strong,
+.run-view .flow-card-title [data-slot="badge"] {
+  font-weight: 400;
+}
+
+.run-view.chat-pane > .run-header .detail-actions button[data-size="sm"] {
+  gap: 8px;
+  margin-inline-end: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--input);
+  color: var(--foreground);
+  font-weight: 400;
+  box-shadow: none;
+}
+
+.run-view.chat-pane
+  > .run-header
+  .detail-actions
+  button[data-variant="default"] {
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.run-view.chat-pane > .run-header .detail-actions button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.run-view.chat-pane > .run-header .detail-title-group > button {
+  color: var(--icon-foreground);
+}
+
+.run-view.chat-pane > .run-header .run-status [data-slot="status-dot"] {
+  --status-dot-size: 8px;
+}
+
+.run-view .flow-canvas .react-flow__edge-text {
+  font-size: var(--text-flow-caption);
+}
+
+.run-view .flow-card[data-selected] .flow-card-title {
+  color: var(--foreground);
+}
+
+.mgmt-timeline-unreached h4 svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mgmt-card-duration {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (width < 660px) {
+  .run-view .mgmt-timeline-unreached {
+    margin-top: 8px;
+    padding-top: 8px;
+    line-height: 20px;
+  }
+
+  .run-view .mgmt-timeline-unreached h4 {
+    margin: 4px 0 0;
+  }
+
+  .run-view .run-header {
+    height: auto;
+    min-height: var(--pane-header-height);
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-block: 6px;
+  }
+
+  .run-view.chat-pane > .run-header > .detail-title-group {
+    flex: 1 1 100%;
+    height: auto;
+  }
+
+  .run-header .detail-actions {
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+  }
+
+  .run-view .flow-body:not([data-panel="none"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(120px, min(252px, 40%));
+  }
+
+  .mgmt-timeline {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+
+  .mgmt-timeline-top {
+    justify-content: flex-start;
+    gap: 12px;
+    height: 40px;
+  }
+
+  .mgmt-timeline-top button {
+    margin-inline-start: auto;
+  }
+
+  .auto-timeline-ticket {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    padding-left: 12px;
+    border-left: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mgmt-timeline-scroll {
+    padding-block: 8px 12px;
+  }
+
+  .mgmt-timeline-context {
+    padding-bottom: 4px;
+    border: 0;
+  }
+
+  .mgmt-timeline-context > p:first-child {
+    display: none;
+  }
+
+  .mgmt-timeline-list {
+    margin-top: 0;
+  }
+
+  .mgmt-timeline-step {
+    min-height: 36px;
+  }
+
+  .mgmt-timeline-step > :nth-child(2) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+  }
+
+  .mgmt-timeline-step small {
+    margin: 0;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui-line);
+  }
+
+  .mgmt-timeline-note {
+    gap: 2px;
+    margin-bottom: 4px;
+    padding-block: 0;
+  }
+}
+
+/* Who has the Chat, in one line beside the composer. */
+.chat-dock .chat-line.chat-note:has(.auto-handoff) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.auto-handoff strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.chat-line.chat-note:has(.auto-handoff) .settings-link {
+  flex: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: nowrap;
+}
+
+/* At its narrowest the run's state and answers take a second row under the name,
+   while the timeline and close stay beside it. */
+@container (width <= 510px) {
+  .run-view.chat-pane > .run-header {
+    position: relative;
+    flex-wrap: nowrap;
+    gap: 4px;
+    height: 84px;
+    min-height: 84px;
+    padding: 0 12px 36px;
+  }
+
+  .run-view.chat-pane > .run-header > .detail-title-group {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .run-view.chat-pane > .run-header .detail-actions {
+    flex-wrap: nowrap;
+  }
+
+  .run-view.chat-pane > .run-header .run-status {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    margin: 0;
+  }
+
+  .run-view.chat-pane > .run-header .detail-actions button[data-size="sm"] {
+    position: absolute;
+    right: 12px;
+    bottom: 8px;
+    margin: 0 4px 0 0;
+  }
+
+  .run-view.chat-pane
+    > .run-header
+    .detail-actions
+    button[data-size="sm"]:has(+ button[data-size="sm"]) {
+    right: 124px;
+  }
+
+  .run-view.chat-pane
+    > .run-header
+    .detail-actions
+    button[data-variant="default"] {
+    padding-inline: 8px;
+  }
+}
+
+@container (width <= 510px) {
+  .chats-workspace
+    .run-view.chat-pane.chat-pane
+    > .run-header.run-header:has(> .detail-title-group) {
+    padding-inline: 12px;
+  }
+  .run-view.run-view .flow-zoom {
+    bottom: 8px;
+  }
+  .run-view.run-view .flow-canvas {
+    padding-bottom: 48px;
+  }
+}

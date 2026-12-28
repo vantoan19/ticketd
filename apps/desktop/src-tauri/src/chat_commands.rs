@@ -22,9 +22,9 @@ use tauri_plugin_opener::OpenerExt;
 use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
-    Answer, AttachmentInput, ChatFailure, Chats, CloseAction, Created, DocumentSelection,
-    FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput, Opened, Overview,
-    QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
+    Answer, AttachmentInput, AttentionChats, BranchChatInput, ChatFailure, Chats, CloseAction,
+    Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput,
+    Opened, Overview, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction, Restored, Retention,
     UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
@@ -85,11 +85,13 @@ impl ChatBridge {
         }
     }
 
-    pub fn new(app_version: String) -> Self {
+    pub fn new(app_version: String, cache_dir: Option<PathBuf>) -> Self {
+        let locator = Arc::new(cli::Locator::with_cache_dir(cache_dir));
         let resources = HostResources {
             executable_directory: std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(std::path::Path::to_owned)),
+            locator: Some(Arc::clone(&locator)),
         };
         let mut adapters = Vec::new();
         let mut unavailable = Vec::new();
@@ -99,12 +101,18 @@ impl ChatBridge {
                 Err(problem) => unavailable.push((entry.descriptor.key.as_str(), problem.message)),
             }
         }
+        #[cfg(feature = "perf-lab")]
+        if let Some(scripted) = crate::perf_agent::adapters() {
+            adapters = scripted;
+            unavailable.clear();
+        }
         Self {
-            chats: Chats::new(
+            chats: Chats::with_locator(
                 Arc::new(crate::open_workspace),
                 adapters,
                 unavailable,
                 Some(context_source(app_version)),
+                locator,
             ),
             quit_confirmed: AtomicBool::new(false),
             notifications: Mutex::new(HashMap::new()),
@@ -267,6 +275,8 @@ pub fn watch_overview(app: &AppHandle) {
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
         loop {
+            // Answers settle as Chats change; this also recovers ones left by a quit.
+            chats.publish_agent_answers();
             // A quiet window that ends is a reason to read again, like a change.
             let quiet = notifier.deadline();
             let refresh_projects = tokio::select! {
@@ -617,6 +627,11 @@ pub fn chat_list(bridge: State<'_, ChatBridge>, scope: ChatListFilter) -> Outcom
 }
 
 #[tauri::command]
+pub fn chat_list_attention(bridge: State<'_, ChatBridge>) -> Outcome<AttentionChats> {
+    bridge.chats.list_attention()
+}
+
+#[tauri::command]
 pub async fn chat_harnesses(
     bridge: State<'_, ChatBridge>,
     force: Option<bool>,
@@ -632,14 +647,41 @@ pub async fn chat_harnesses(
 }
 
 #[tauri::command]
+pub fn chat_harness_snapshots(
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Vec<crate::chats::HarnessSnapshotView>> {
+    bridge.chats.harness_snapshots()
+}
+
+#[tauri::command]
+pub async fn chat_refresh_harness_target(
+    bridge: State<'_, ChatBridge>,
+    harness_id: String,
+    account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
+    with_usage: Option<bool>,
+) -> Outcome<crate::chats::HarnessSnapshotView> {
+    bridge
+        .chats
+        .refresh_harness_target(
+            &harness_id,
+            account_id,
+            force.unwrap_or(false),
+            with_usage.unwrap_or(false),
+        )
+        .await
+}
+
+#[tauri::command]
 pub async fn chat_harness_usage(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
+    account_id: Option<uuid::Uuid>,
     force: Option<bool>,
 ) -> Outcome<ticketd_chat_host::HarnessUsage> {
     bridge
         .chats
-        .read_usage(&harness_id, force.unwrap_or(false))
+        .read_usage(&harness_id, account_id, force.unwrap_or(false))
         .await
 }
 
@@ -663,10 +705,11 @@ pub async fn chat_harness_options(
     bridge: State<'_, ChatBridge>,
     harness_id: String,
     codex_account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
 ) -> Outcome<crate::chat_reports::HarnessOptionsView> {
     bridge
         .chats
-        .chat_options(&harness_id, codex_account_id)
+        .chat_options_with(&harness_id, codex_account_id, force.unwrap_or(false))
         .await
 }
 
@@ -676,10 +719,16 @@ pub async fn chat_harness_skills(
     harness_id: String,
     folder: Option<String>,
     codex_account_id: Option<uuid::Uuid>,
+    force: Option<bool>,
 ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
     bridge
         .chats
-        .skills(&harness_id, folder.as_deref(), codex_account_id)
+        .skills_with(
+            &harness_id,
+            folder.as_deref(),
+            codex_account_id,
+            force.unwrap_or(false),
+        )
         .await
 }
 
@@ -717,6 +766,14 @@ pub async fn chat_create(bridge: State<'_, ChatBridge>, input: NewChatInput) -> 
     bridge.chats.create(input).await
 }
 
+#[tauri::command]
+pub async fn chat_branch_from_message(
+    bridge: State<'_, ChatBridge>,
+    input: BranchChatInput,
+) -> Outcome<Created> {
+    bridge.chats.branch_from_message(input).await
+}
+
 /// Attaches a view. Changes after the snapshot arrive on `changes` in order, numbered
 /// one apart from the snapshot's cursor, each update's as one array; a `resync` entry is
 /// the last one.
@@ -725,14 +782,23 @@ pub async fn chat_open(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     history_start: Option<i64>,
-    load_earlier: Option<bool>,
     changes: Channel<Value>,
 ) -> Outcome<Opened> {
     let sink = Arc::new(move |change| changes.send(change).is_ok());
     bridge
         .chats
-        .open(&chat_id, history_start, load_earlier.unwrap_or(false), sink)
+        .open(&chat_id, history_start, false, sink)
         .await
+}
+
+#[tauri::command]
+pub async fn chat_earlier(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    subscription: u64,
+    before: i64,
+) -> Outcome<()> {
+    bridge.chats.earlier(&chat_id, subscription, before).await
 }
 
 #[tauri::command]
@@ -741,6 +807,7 @@ pub fn chat_close(bridge: State<'_, ChatBridge>, subscription: u64) {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Named IPC fields and the injected state handle.
 pub async fn chat_send(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -749,6 +816,8 @@ pub async fn chat_send(
     links: Option<Vec<LinkRef>>,
     attachments: Option<Vec<AttachmentInput>>,
     queue_edit: Option<QueueEditSave>,
+    recipient: Option<String>,
+    excluded: Option<Vec<String>>,
 ) -> Outcome<()> {
     let mode = if queue {
         SendMode::Queue
@@ -758,13 +827,15 @@ pub async fn chat_send(
     let links = links.unwrap_or_default();
     bridge
         .chats
-        .send_linking(
+        .send_linking_to(
             &chat_id,
             &text,
             mode,
             &links,
             attachments.unwrap_or_default(),
             queue_edit,
+            recipient.as_deref(),
+            &excluded.unwrap_or_default(),
         )
         .await
 }
@@ -1151,6 +1222,20 @@ pub async fn chat_check_again(bridge: State<'_, ChatBridge>, chat_id: String) ->
 }
 
 #[tauri::command]
+pub async fn chat_schedule_continue(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    continue_at: String,
+) -> Outcome<()> {
+    bridge.chats.schedule_continue(&chat_id, &continue_at).await
+}
+
+#[tauri::command]
+pub async fn chat_cancel_continue(bridge: State<'_, ChatBridge>, chat_id: String) -> Outcome<()> {
+    bridge.chats.cancel_continue(&chat_id).await
+}
+
+#[tauri::command]
 pub async fn chat_set_folder(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -1253,13 +1338,19 @@ pub async fn restore_workspace(
 ) -> Result<Restored, String> {
     let chats = bridge.chats.clone();
     let scheduler = std::sync::Arc::clone(&sync.scheduler);
+    let desktop = app.clone();
     let restored = chats
         .restore(PathBuf::from(path), move |backup| {
             // Sync is held off while the Workspace file is replaced, and the desktop's
             // session lets go of it.
             let _no_run = scheduler.hold();
             let path = ticketd_core::default_workspace_path()?;
-            replace_workspace(&path, &backup, crate::workspace_session)
+            replace_workspace(
+                &path,
+                &backup,
+                &desktop.state::<crate::html_preview::PreviewHost>(),
+                crate::workspace_session,
+            )
         })
         .await;
     // Everything the background loops follow was replaced.
@@ -1273,12 +1364,15 @@ pub async fn restore_workspace(
 pub(crate) fn replace_workspace(
     workspace: &Path,
     backup: &Path,
+    previews: &crate::html_preview::PreviewHost,
     session: impl FnOnce() -> Result<Arc<ticketd_core::WorkspaceSession>, ticketd_core::Error>,
 ) -> Result<PathBuf, ticketd_core::Error> {
     let cutoff = ticketd_core::ChatJournalCutoff::capture(workspace)?.wait_for_settlement(|| {})?;
     crate::attachment_commands::without_content_undo(|| {
-        session()?
-            .exclusive(|path| ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff))
+        session()?.exclusive(|path| {
+            previews.retire_for_restore();
+            ticketd_core::Workspace::restore_at_cutoff(path, backup, &cutoff)
+        })
     })
 }
 
@@ -1323,7 +1417,54 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 }
 
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
-    close_action(bridge.chats.stopping(), bridge.chats.automations_on())
+    close_action(
+        bridge.chats.stopping(),
+        bridge.chats.automations_on() || bridge.chats.continues_scheduled(),
+    )
+}
+
+/// Fires scheduled usage-limit continuations once they come due (including overdue ones
+/// on startup), following the same wakeable timer pattern as reminders.
+pub fn start_continue_timer(app: &AppHandle) {
+    let chats = app.state::<ChatBridge>().chats();
+    let spawned = std::thread::Builder::new()
+        .name("chat-continue".into())
+        .spawn(move || {
+            let mut reported: Option<String> = None;
+            let mut seen = 0;
+            loop {
+                let next = chats.next_continue_due_in().and_then(|due| {
+                    if due == Some(Duration::ZERO) {
+                        let running = Arc::clone(&chats);
+                        let _ = tauri::async_runtime::block_on(running.continue_due())?;
+                        chats.next_continue_due_in()
+                    } else {
+                        Ok(due)
+                    }
+                });
+                let wait = match next {
+                    Ok(next) => {
+                        reported = None;
+                        next.map_or(crate::wake::IDLE, |due| due.min(crate::wake::IDLE))
+                    }
+                    Err(error) => {
+                        let message = error.message;
+                        if reported.as_deref() != Some(message.as_str()) {
+                            tracing::warn!(
+                                error_code = error.code,
+                                "scheduled Chat continuations could not be checked"
+                            );
+                            reported = Some(message);
+                        }
+                        crate::wake::IDLE
+                    }
+                };
+                crate::wake::CHANGED.wait(&mut seen, wait);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "could not start the Chat continue timer");
+    }
 }
 
 fn keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -> bool {
@@ -1357,20 +1498,39 @@ pub fn confirms_quit(app: &AppHandle) -> bool {
     }
 }
 
-/// Stop app-owned execution before exit or a Windows installer handoff.
+/// Stop app-owned execution before exit or an installer handoff.
 /// Unconfirmed work is reconciled at the next start.
 pub fn shutdown(app: &AppHandle) {
     if let Some(bridge) = app.try_state::<ChatBridge>() {
-        let chats = bridge.chats.clone();
-        tauri::async_runtime::block_on(async move {
-            let _ = tokio::time::timeout(QUIT_TIMEOUT, chats.quit()).await;
-        });
+        shutdown_chats_within(&bridge.chats, QUIT_TIMEOUT);
     }
 }
 
-#[cfg(windows)]
+fn shutdown_chats_within(chats: &Chats, timeout: Duration) {
+    shutdown_future_within(chats.quit(), timeout);
+}
+
+fn shutdown_future_within<T>(quit: impl std::future::Future<Output = Vec<T>>, timeout: Duration) {
+    let started = Instant::now();
+    tracing::info!("Chat shutdown started");
+    let outcome =
+        tauri::async_runtime::block_on(async move { tokio::time::timeout(timeout, quit).await });
+    let elapsed_ms = crate::elapsed_ms(started);
+    match outcome {
+        Ok(unconfirmed) => tracing::info!(
+            elapsed_ms,
+            unconfirmed_count = unconfirmed.len(),
+            timed_out = false,
+            "Chat shutdown finished"
+        ),
+        Err(_) => tracing::warn!(elapsed_ms, timed_out = true, "Chat shutdown timed out"),
+    }
+}
+
 pub fn cancel_shutdown(app: &AppHandle) {
-    app.state::<ChatBridge>().chats.cancel_quit();
+    if let Some(bridge) = app.try_state::<ChatBridge>() {
+        bridge.chats.cancel_quit();
+    }
     crate::wake::CHANGED.notify();
     // The updater can hide the window just before the installer fails to launch.
     show_window(app);
@@ -1611,6 +1771,55 @@ mod tests {
             QuitAction::Confirm(working)
         );
     }
+
+    #[test]
+    fn chat_shutdown_logs_elapsed_ms_on_completion_and_timeout() {
+        let chats = Chats::new(
+            Arc::new(|| Err(ticketd_core::Error::Backup("not opened".to_owned()))),
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+        let logs_dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(logs_dir.path(), Default::default());
+
+        logs.with_default(|| {
+            shutdown_chats_within(&chats, Duration::from_secs(1));
+            shutdown_future_within(std::future::pending::<Vec<()>>(), Duration::from_millis(25));
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(logs_dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+
+        assert!(
+            lines
+                .iter()
+                .any(|l| l["message"] == "Chat shutdown started")
+        );
+        let finished = lines
+            .iter()
+            .find(|l| l["message"] == "Chat shutdown finished")
+            .expect("shutdown finished event");
+        assert_eq!(finished["level"], "INFO");
+        assert_eq!(finished["timed_out"], false);
+        assert_eq!(finished["unconfirmed_count"], 0);
+        assert!(finished["elapsed_ms"].is_u64());
+
+        let timed_out = lines
+            .iter()
+            .find(|l| l["message"] == "Chat shutdown timed out")
+            .expect("shutdown timed out event");
+        assert_eq!(timed_out["level"], "WARN");
+        assert_eq!(timed_out["timed_out"], true);
+        assert!(timed_out["elapsed_ms"].as_u64().unwrap() >= 20);
+    }
 }
 
 command_family![
@@ -1626,15 +1835,20 @@ command_family![
     chat_set_muted,
     chat_set_pinned,
     chat_list: blocking,
+    chat_list_attention: blocking,
     chat_harnesses,
+    chat_harness_snapshots: blocking,
+    chat_refresh_harness_target,
     chat_harness_usage,
-    chat_harness_usage_cached,
+    chat_harness_usage_cached: blocking,
     chat_harness_catalog,
     chat_harness_options,
     chat_harness_skills,
     chat_folder_use: blocking,
     chat_create,
+    chat_branch_from_message,
     chat_open,
+    chat_earlier,
     chat_close,
     chat_send,
     chat_capture_attachment: blocking,
@@ -1660,6 +1874,8 @@ command_family![
     chat_answer,
     chat_resolve_uncertain,
     chat_check_again,
+    chat_schedule_continue,
+    chat_cancel_continue,
     chat_set_folder,
     chat_rename,
     chat_set_retention,

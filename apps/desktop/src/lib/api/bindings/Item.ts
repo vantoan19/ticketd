@@ -7,6 +7,7 @@ import type { ChatStep } from "./ChatStep";
 import type { FileView } from "./FileView";
 import type { PlanStepView } from "./PlanStepView";
 import type { RequestOption } from "./RequestOption";
+import type { RequestPart } from "./RequestPart";
 import type { TurnOriginView } from "./TurnOriginView";
 
 export type Item = { "kind": "user", id: string, at: string, text: string, attachments?: Array<ChatAttachment>, delivery: string,
@@ -80,7 +81,11 @@ owner?: string, request: string, title: string, subject: string | null,
 /**
  * Why the harness asks, apart from what would run.
  */
-reason: string | null, options: Array<RequestOption>, free_text: boolean, state: string, outcome: string | null,
+reason: string | null, options: Array<RequestOption>, free_text: boolean,
+/**
+ * A pending question's parts, when one choice or one text cannot answer it.
+ */
+parts?: Array<RequestPart>, state: string, outcome: string | null,
 /**
  * For an answered question, the answer as given.
  */
@@ -118,11 +123,19 @@ owner?: string,
 /**
  * For `sub_agents_stopped`: how many.
  */
-count?: number, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
+count?: number,
+/**
+ * A turn that failed at the provider's usage limit: a stop, not a failure.
+ */
+usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
 /**
  * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
  */
-sub_agent: string, run: number, status: string, stopped_by: string | null, stop_reason: string | null, started_at: string, ended_at: string | null, } | { "kind": "reasoning", id: string, at: string, turn_id: string, state: string, started_at: number | null, ended_at: number | null, text: string | null, heading: string | null,
+sub_agent: string, run: number, status: string, stopped_by: string | null, stop_reason: string | null,
+/**
+ * Why this run failed, when `status` is `failed` and the harness reported a reason.
+ */
+detail?: string, started_at: string, ended_at: string | null, } | { "kind": "reasoning", id: string, at: string, turn_id: string, state: string, started_at: number | null, ended_at: number | null, text: string | null, heading: string | null,
 /**
  * The sub-agent whose reasoning it is; absent for the main agent's.
  */

@@ -16,15 +16,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { HtmlStage } from "./HtmlStage";
 import { ShellSlotProvider } from "@/components/ui/list-header";
-import type {
-  Attachment,
-  AttachmentHome,
-  HtmlPreviewSession,
+import {
+  attachments,
+  type Attachment,
+  type AttachmentHome,
+  type HtmlPreviewSession,
 } from "@/lib/api/attachments";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { setPreference } from "@/lib/preferences";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import type { Availability } from "@/lib/sync-review-api";
+import { deferred } from "@/lib/workspace-reads/test-support";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { fakePdf } from "@/test/fake-pdf";
 import { openPdf, PdfUnreadable } from "./pdf-document";
@@ -49,12 +52,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(view: ReactElement, options?: RenderOptions) {
+function render(
+  view: ReactElement,
+  options?: RenderOptions & { storage?: "controlled" },
+) {
+  const { storage, ...renderOptions } = options ?? {};
   const serve = vi.mocked(invoke).getMockImplementation();
-  vi.mocked(invoke).mockImplementation(async (command, args, options) =>
-    command === "attachment_tags" ? [] : serve?.(command, args, options),
-  );
-  return renderView(view, { wrapper: TestReads, ...options });
+  vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+    if (command === "attachment_tags") return [];
+    if (command === "attachment_availability" && storage !== "controlled")
+      return (args as { ids: string[] }).ids.map((id) => ({
+        id,
+        state: "downloaded",
+        progress: null,
+      }));
+    return serve?.(command, args, options);
+  });
+  return renderView(view, { wrapper: TestReads, ...renderOptions });
 }
 
 test.each([false, true])(
@@ -63,7 +77,8 @@ test.each([false, true])(
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "attachment_workspace_id") return "workspace";
       if (command === "attachment_tags") return ["Review"];
-      if (command === "attachment_availability") return [];
+      if (command === "attachment_availability")
+        return [{ id: file.id, state: "downloaded", progress: null }];
       if (command === "attachment_preview")
         return {
           attachment: file,
@@ -83,7 +98,7 @@ test.each([false, true])(
     const details = await screen.findByRole("complementary", {
       name: "Details",
     });
-    const tags = within(details).getByRole("region", { name: "Tags" });
+    const tags = await within(details).findByRole("region", { name: "Tags" });
     await within(tags).findByText("Review");
     const edit = within(tags).queryByRole("button", { name: "Edit tags" });
     expect(Boolean(edit)).toBe(!merged);
@@ -200,14 +215,21 @@ test("closing pending inspection ignores its late response and media close relea
           usage: { total: 0, entries: [], legacy_drafts_pending: false },
         },
   );
+  const set = vi.spyOn(HTMLVideoElement.prototype, "setAttribute");
   const playing = render(
     <AttachmentPreview target={{ id: file.id }} onClose={() => {}} />,
   );
   const video = await screen.findByLabelText("Screenshot", {
     selector: "video",
   });
+  // Setting the same source a second time would load the file again.
+  expect(set.mock.calls.filter(([name]) => name === "src")).toHaveLength(1);
   expect(video.getAttribute("autoplay")).toBeNull();
   expect(video.getAttribute("preload")).toBe("metadata");
+  // The browser draws a film as a small box until it knows its size.
+  expect(video.hasAttribute("data-unsized")).toBe(true);
+  fireEvent.loadedMetadata(video);
+  expect(video.hasAttribute("data-unsized")).toBe(false);
   playing.unmount();
   expect(video.hasAttribute("src")).toBe(false);
   expect(pause).toHaveBeenCalledOnce();
@@ -718,6 +740,40 @@ const reportSession = {
   linkNonce: "d".repeat(64),
   pages: [],
 };
+
+test("replacing the open HTML file in the browse list retires the old report", async () => {
+  const next = nextReportSession(reportSession);
+  const revised = { ...reportFile, locator: "report-1/bytes/revised.html" };
+  let current = reportFile;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...reportPreview, attachment: current };
+    if (command === "open_html_preview")
+      return current === reportFile ? reportSession : next;
+    return null;
+  });
+  const viewer = () => (
+    <AttachmentPreview
+      target={{ id: reportFile.id, initial: reportFile }}
+      browse={{ files: [current], onSelect: () => {} }}
+      onClose={() => {}}
+    />
+  );
+  const view = render(viewer());
+  const frame = await screen.findByLabelText("Report: E2E report");
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+  current = revised;
+  view.rerender(viewer());
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("close_html_preview", {
+      token: reportSession.token,
+    }),
+  );
+  expect(
+    (await screen.findByLabelText("Report: E2E report")).getAttribute("src"),
+  ).toBe(next.url);
+});
 
 test("an HTML report opens an interactive sandbox and revokes it on close", async () => {
   serveReport();
@@ -2091,7 +2147,6 @@ test("a home walk keeps the opening reference's actions on its own file", async 
         attachment,
         family: "image",
         pdf_pages: null,
-        missing: false,
         home: renamedHome,
         used_in: 1,
         opened: false,
@@ -2215,7 +2270,6 @@ test("the viewer returns from a home sheet to the PDF's reading position and bre
         attachment,
         family: "pdf",
         pdf_pages: 8,
-        missing: false,
         home,
         used_in: 1,
         opened: true,
@@ -2483,6 +2537,10 @@ test("Tab reads the reason for unavailable preview controls without opening a to
   );
   await user.tab();
   expect(document.activeElement).toBe(
+    viewer.getByRole("button", { name: "Discussion" }),
+  );
+  await user.tab();
+  expect(document.activeElement).toBe(
     viewer.getByRole("button", { name: "History" }),
   );
 
@@ -2523,6 +2581,80 @@ test("the Copy link confirmation clears when the viewer steps to another file", 
   expect(write).toHaveBeenLastCalledWith(
     `<ticketd://attachment/workspace/${reportFile.id}>`,
   );
+});
+
+test("read-ahead waits for the current preview and the neighbors' storage states", async () => {
+  serveWalk();
+  const served = vi.mocked(invoke).getMockImplementation()!;
+  const current = deferred<void>();
+  const neighbors = deferred<Availability[]>();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (
+      command === "attachment_preview" &&
+      (args as { id: string }).id === reportFile.id
+    )
+      await current.promise;
+    if (command === "attachment_availability") {
+      const { ids } = args as { ids: string[] };
+      if (ids.includes(pdfFile.id)) return neighbors.promise;
+      return ids.map((id) => ({ id, state: "downloaded", progress: null }));
+    }
+    return served(command, args);
+  });
+  const readAhead = () =>
+    vi.mocked(invoke).mock.calls.flatMap(([command, args]) => {
+      if (command !== "attachment_preview") return [];
+      const { id } = args as { id: string };
+      return id === reportFile.id ? [] : [id];
+    });
+
+  render(<Walk start={1} />, { storage: "controlled" });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  });
+  expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+    workspace: "workspace",
+    id: reportFile.id,
+  });
+  expect(readAhead()).toEqual([]);
+
+  await act(async () => current.resolve());
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("attachment_availability", {
+      ids: expect.arrayContaining([shot.id, pdfFile.id]),
+    }),
+  );
+  expect(readAhead()).toEqual([]);
+
+  await act(async () =>
+    neighbors.resolve([
+      { id: shot.id, state: "downloaded", progress: null },
+      { id: pdfFile.id, state: "not_downloaded", progress: null },
+    ]),
+  );
+  expect(readAhead()).toEqual([shot.id]);
+});
+
+// A picture's address names its Workspace. Asked for without it, a healthy picture is
+// refused, and the step ended on "Couldn't show this image".
+test("a step to a picture read ahead asks for it in its Workspace", async () => {
+  serveWalk();
+  render(<Walk start={1} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+  await screen.findByLabelText("Report: E2E report");
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("attachment_preview", {
+      workspace: "workspace",
+      id: shot.id,
+    }),
+  );
+  await act(async () => {});
+  const address = vi.spyOn(attachments, "mediaUrl");
+  fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+  await screen.findByRole("img", { name: "refund.png" });
+  expect(address).toHaveBeenCalled();
+  for (const [workspace] of address.mock.calls)
+    expect(workspace).toBe("workspace");
 });
 
 test("a neighbor whose preview fails to read does not stop the read-ahead of the next one", async () => {
@@ -2892,7 +3024,7 @@ const runLog: Attachment = {
 const runText = Array.from({ length: 90 }, (_, line) =>
   line % 30 === 4 ? `line ${line} FAIL checkout` : `line ${line} ok`,
 ).join("\n");
-function serveLog() {
+function serveLog(readText = () => new TextEncoder().encode(runText)) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
@@ -2912,11 +3044,31 @@ function serveLog() {
             usage: { total: 0, entries: [], legacy_drafts_pending: false },
           }
         : previews[(args as { id: string }).id];
-    if (command === "attachment_text") return new TextEncoder().encode(runText);
+    if (command === "attachment_text") return readText();
     if (command === "attachment_text_first_line") return 1;
     return null;
   });
 }
+
+test("retrying a failed text preview keeps keyboard focus in the same file", async () => {
+  const user = userEvent.setup();
+  const readText = vi.fn(() => new TextEncoder().encode(runText));
+  readText.mockImplementationOnce(() => {
+    throw new Error("Synthetic preview read interrupted");
+  });
+  serveLog(readText);
+  render(<AttachmentPreview target={{ id: runLog.id }} onClose={() => {}} />);
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByText("Synthetic preview read interrupted")).toBeNull();
+  retry.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("document", { name: "Text of e2e-run.log" });
+  expect(readText).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(
+    screen.getByRole("group", { name: "e2e-run.log, Log" }),
+  );
+});
 
 test("a long log shows its scope and keeps Open and Export, and Find leaves browsing and Esc alone", async () => {
   const user = userEvent.setup();
@@ -3190,7 +3342,7 @@ test("a report is not read until the storage has said it is on this computer", a
   let answer: (value: unknown) => void = () => {};
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
-    // The bytes exist here only as far as the preview knows; the storage has not answered.
+    // Even an existing local payload must wait for the storage answer.
     if (command === "attachment_availability")
       return new Promise((resolve) => (answer = resolve));
     if (command === "attachment_preview") return reportPreview;
@@ -3199,26 +3351,32 @@ test("a report is not read until the storage has said it is on this computer", a
   });
   render(
     <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+    { storage: "controlled" },
   );
   await waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith(
-      "attachment_preview",
-      expect.anything(),
-    ),
+    expect(invoke).toHaveBeenCalledWith("attachment_availability", {
+      ids: [reportFile.id],
+    }),
   );
-  await act(async () => {});
+  expect(invoke).not.toHaveBeenCalledWith(
+    "attachment_preview",
+    expect.anything(),
+  );
   expect(invoke).not.toHaveBeenCalledWith(
     "open_html_preview",
     expect.anything(),
   );
   expect(screen.queryByLabelText("Report: E2E report")).toBeNull();
   // Once it has, the file reads as it always did.
-  await act(async () => answer([]));
+  await act(async () =>
+    answer([{ id: reportFile.id, state: "downloaded", progress: null }]),
+  );
   expect(await screen.findByLabelText("Report: E2E report")).toBeTruthy();
 });
 
 test("a preview that recovers after a download drops its old read error", async () => {
-  let availability = "not_downloaded";
+  let availability = "downloaded";
+  let bytesPresent = false;
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "sync_settings")
@@ -3231,30 +3389,36 @@ test("a preview that recovers after a download drops its old read error", async 
     if (command === "attachment_availability")
       return [{ id: reportFile.id, state: availability, progress: null }];
     if (command === "attachment_preview") {
-      if (availability === "not_downloaded") throw new Error("bytes pending");
+      if (!bytesPresent) throw new Error("bytes pending");
       return reportPreview;
     }
     if (command === "open_html_preview") return reportSession;
     return null;
   });
-  const viewer = (version: number) => (
-    <WorkspaceChangeProvider value={version}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <AttachmentPreview
         target={{ id: reportFile.id, initial: reportFile }}
         onClose={() => {}}
       />
-    </WorkspaceChangeProvider>
+    </TestReads>,
+    { storage: "controlled" },
   );
-  const { rerender } = render(viewer(0));
   await screen.findByText("Couldn't load the preview");
+  availability = "not_downloaded";
+  await act(async () => signal.change());
+  await screen.findByRole("heading", { name: "Not downloaded" });
   availability = "downloaded";
-  rerender(viewer(1));
+  bytesPresent = true;
+  await act(async () => signal.change());
   await screen.findByLabelText("Report: E2E report");
   expect(screen.queryByText(/Couldn't load the preview/)).toBeNull();
 });
 
 test("a successful preview read preserves a newer Open failure", async () => {
-  let availability = "downloading";
+  let availability = "downloaded";
+  let recovering = false;
   let recoveryRequested = false;
   let resolveRecovery!: (preview: typeof reportPreview) => void;
   const recovery = new Promise<typeof reportPreview>((resolve) => {
@@ -3265,7 +3429,7 @@ test("a successful preview read preserves a newer Open failure", async () => {
     if (command === "attachment_availability")
       return [{ id: reportFile.id, state: availability, progress: null }];
     if (command === "attachment_preview") {
-      if (availability === "downloading") return reportPreview;
+      if (!recovering) return reportPreview;
       recoveryRequested = true;
       return recovery;
     }
@@ -3273,19 +3437,23 @@ test("a successful preview read preserves a newer Open failure", async () => {
     if (command === "open_attachment") throw new Error("could not open");
     return null;
   });
-  const viewer = (version: number) => (
-    <WorkspaceChangeProvider value={version}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <AttachmentPreview
         target={{ id: reportFile.id, initial: reportFile }}
         onClose={() => {}}
       />
-    </WorkspaceChangeProvider>
+    </TestReads>,
+    { storage: "controlled" },
   );
-  const { rerender } = render(viewer(0));
+  await screen.findByLabelText("Report: E2E report");
+  availability = "downloading";
+  await act(async () => signal.change());
   await screen.findByRole("heading", { name: "Downloading…" });
-  await act(async () => {});
   availability = "downloaded";
-  rerender(viewer(1));
+  recovering = true;
+  await act(async () => signal.change());
   await waitFor(() => expect(recoveryRequested).toBe(true));
   await screen.findByLabelText("Report: E2E report");
   fireEvent.click(screen.getByRole("button", { name: "Open file" }));
@@ -3429,3 +3597,131 @@ test.each([
     );
   },
 );
+
+test.each([
+  ["unsupported", null, "ticketd can't show what's inside a ZIP archive."],
+  [
+    "invalid_archive",
+    "This ZIP archive is damaged or uses an unsupported format.",
+    "This ZIP archive is damaged or uses an unsupported format.",
+  ],
+  [
+    "too_large",
+    "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+    "This ZIP archive exceeds the 100 MiB uncompressed preview limit.",
+  ],
+])(
+  "deferred ZIP validation restores the %s file fallback",
+  async (status, message, sentence) => {
+    const calls = vi.mocked(invoke);
+    calls.mockImplementation(async (command) => {
+      if (command === "attachment_workspace_id") return "workspace";
+      if (command === "attachment_preview")
+        return { ...bundlePreview, html_bundle_pending: true };
+      if (command === "open_html_preview")
+        return { archive_status: status, message };
+      return null;
+    });
+    render(
+      <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+    );
+    const card = await screen.findByRole("region", {
+      name: "File information",
+    });
+    expect(
+      within(card).getByText((text) => text.startsWith(sentence)),
+    ).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "Export…" }),
+    ).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty(
+      "disabled",
+      false,
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByLabelText("Report: Mock screens")).toBeNull();
+    expect(
+      calls.mock.calls.filter(([command]) => command === "open_html_preview"),
+    ).toHaveLength(1);
+  },
+);
+
+test("a deferred ZIP can retry a failed live preview open", async () => {
+  const open = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Listener unavailable"))
+    .mockResolvedValueOnce({ ...reportSession, pages: ["index.html"] });
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...bundlePreview, html_bundle_pending: true };
+    if (command === "open_html_preview") return open();
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+  );
+
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("region", { name: "File information" })).toBeNull();
+  fireEvent.click(retry);
+  const frame = await screen.findByLabelText("Report: Mock screens");
+  expect(frame.getAttribute("src")).toBe(reportSession.url);
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+test("an omitted File waits for known-ID recovery and a fresh local storage answer", async () => {
+  let registered = false;
+  const storageReads: string[] = [];
+  let finishStorage!: (answer: unknown[]) => void;
+  const registeredStorage = new Promise<unknown[]>((resolve) => {
+    finishStorage = resolve;
+  });
+  const calls = vi.mocked(invoke);
+  calls.mockImplementation(async (command) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability") {
+      storageReads.push(registered ? "registered" : "omitted");
+      return registered ? registeredStorage : [];
+    }
+    if (command === "inspect_attachment") {
+      registered = true;
+      return reportFile;
+    }
+    if (command === "attachment_preview") return reportPreview;
+    if (command === "open_html_preview") return reportSession;
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: reportFile.id }} onClose={() => {}} />,
+    {
+      storage: "controlled",
+    },
+  );
+
+  await waitFor(() => expect(storageReads).toEqual(["omitted", "registered"]));
+  expect(
+    calls.mock.calls.some(
+      ([command, args]) =>
+        command === "inspect_attachment" &&
+        (args as { id?: string } | undefined)?.id === reportFile.id,
+    ),
+  ).toBe(true);
+  expect(screen.queryByText("On this computer")).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Open file" })
+      .disabled,
+  ).toBe(true);
+  expect(
+    calls.mock.calls.some(([command]) => command === "attachment_preview"),
+  ).toBe(false);
+  expect(
+    calls.mock.calls.some(([command]) => command === "download_attachment"),
+  ).toBe(false);
+
+  await act(async () =>
+    finishStorage([{ id: reportFile.id, state: "downloaded", progress: null }]),
+  );
+  expect(await screen.findByLabelText("Report: E2E report")).toBeTruthy();
+  expect(screen.getByText("On this computer")).toBeTruthy();
+});

@@ -1,4 +1,5 @@
 import {
+  use,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -6,22 +7,24 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import type { StageFile } from "./stage-source";
 import { fitScale, type Size } from "./image-layout";
 import { stepZoom } from "./pdf-layout";
 import type { StageKeys } from "./PdfStage";
+import { DockedViewBar } from "./docked-view-bar";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
+import { FitValue } from "./FitValue";
 import { useDragPan } from "./use-drag-pan";
 
 /** Insets used by the picture canvas and by Fit, with room for the controls below. */
-const INSET = { top: 28, side: 32, bottom: 76 };
-const PICTURE_INSETS = {
-  "--picture-top": `${INSET.top}px`,
-  "--picture-bottom": `${INSET.bottom}px`,
-} as CSSProperties;
+const FLOATING_INSET = { top: 28, side: 32, bottom: 76 };
+/** With its bar in a footer of its own, the picture has the whole stage. */
+const DOCKED_INSET = { top: 21, side: 24, bottom: 21 };
+/** A docked viewer enlarges a small picture up to 155%, as it does a PDF page. */
+const DOCKED_FIT_MAX = 1.55;
 
 /**
  * A picture in the viewer: it fits inside the stage above the view bar on its own
@@ -34,24 +37,37 @@ export function ImageStage({
   narrow = false,
   file,
   url,
+  size,
   onError,
   onNaturalSize,
   scrollerRef,
   keysRef,
+  overlay,
 }: {
   controls?: React.ReactNode;
   narrow?: boolean;
   file: StageFile;
   url: string;
+  /** The size the file's header states, so the picture has its place before it loads. */
+  size?: Size | undefined;
   onError: () => void;
+  /** The size of the loaded picture, when `size` did not already say it. */
   onNaturalSize?: (size: Size) => void;
   scrollerRef: RefObject<HTMLElement | null>;
   keysRef: StageKeys;
+  /** Drawn over the picture, at its size. */
+  overlay?: React.ReactNode;
 }) {
-  const sideInset = narrow ? 18 : INSET.side;
+  const docked = use(DockedViewBar) !== null;
+  const inset = docked ? DOCKED_INSET : FLOATING_INSET;
+  const sideInset = narrow ? 18 : inset.side;
   const image = useRef<HTMLImageElement>(null);
-  const [natural, setNatural] = useState<Size | null>(null);
-  const [room, setRoom] = useState<Size>({ width: 0, height: 0 });
+  const [loaded, setLoaded] = useState<Size | null>(null);
+  const [room, setRoom] = useState<Size | null>(null);
+  // The loaded picture has the last word: only a JPEG's header is read for how it is turned.
+  // No size before the room is known: at its full size the picture would bring scrollbars,
+  // which take some of the room being measured.
+  const natural = room && (loaded ?? size ?? null);
   // The width the stage shows, which the bar spans so it stays centered while it scrolls.
   const [shown, setShown] = useState(0);
   const [zoom, setZoom] = useState<number | "fit">("fit");
@@ -61,39 +77,52 @@ export function ImageStage({
 
   useEffect(() => {
     const picture = image.current;
-    // Strict Mode rehearses cleanup/setup; restore the source on each setup too.
-    picture?.setAttribute("src", url);
+    // Strict Mode rehearses cleanup/setup; restore the source it removed. Setting a
+    // source that is already there would load the picture again.
+    if (picture && picture.getAttribute("src") !== url)
+      picture.setAttribute("src", url);
     return () => picture?.removeAttribute("src");
   }, [url]);
 
   // The space the picture has: the stage inside its own padding and the picture's.
-  useEffect(() => {
+  // Read before the first paint, so the picture is never drawn at another size first.
+  // A stage that appears together with its picture is not in its ref yet on the first
+  // pass; the second, still before the paint, finds it.
+  const [passed, setPassed] = useState(false);
+  useLayoutEffect(() => {
     const stage = scrollerRef.current;
-    if (!stage) return;
+    if (!stage) {
+      setPassed(true);
+      return;
+    }
     const measure = () => {
       const style = getComputedStyle(stage);
-      const inset = (side: "Left" | "Right" | "Top" | "Bottom") =>
+      const padding = (side: "Left" | "Right" | "Top" | "Bottom") =>
         Number.parseFloat(style[`padding${side}`]) || 0;
-      const visible = stage.clientWidth - inset("Left") - inset("Right");
+      const visible = stage.clientWidth - padding("Left") - padding("Right");
+      const width = visible - 2 * sideInset;
+      const height =
+        stage.clientHeight -
+        padding("Top") -
+        padding("Bottom") -
+        inset.top -
+        inset.bottom;
       setShown(visible);
-      setRoom({
-        width: visible - 2 * sideInset,
-        height:
-          stage.clientHeight -
-          inset("Top") -
-          inset("Bottom") -
-          INSET.top -
-          INSET.bottom,
-      });
+      setRoom((room) =>
+        room?.width === width && room.height === height
+          ? room
+          : { width, height },
+      );
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [scrollerRef, sideInset]);
+  }, [scrollerRef, sideInset, inset, passed]);
 
-  const fit = natural ? fitScale(natural, room) : 1;
+  const fit =
+    room && natural ? fitScale(natural, room, docked ? DOCKED_FIT_MAX : 1) : 1;
   const scale = zoom === "fit" ? fit : zoom;
 
   function changeZoom(next: number | "fit") {
@@ -141,6 +170,7 @@ export function ImageStage({
 
   const fitted = zoom === "fit";
   const pannable =
+    room &&
     natural &&
     (Math.round(natural.width * scale) > room.width ||
       Math.round(natural.height * scale) > room.height);
@@ -150,47 +180,54 @@ export function ImageStage({
         className="attachment-picture"
         style={
           {
-            ...PICTURE_INSETS,
+            "--picture-top": `${inset.top}px`,
+            "--picture-bottom": `${inset.bottom}px`,
             "--picture-side": sideInset + "px",
           } as CSSProperties
         }
       >
-        <img
-          ref={image}
-          className="attachment-preview-image"
-          src={url}
-          alt={file.display_name}
-          draggable={false}
-          // A click toggles between the picture fitted and at its own size.
-          data-zoom={fitted ? "in" : "out"}
-          data-pannable={pannable ? "" : undefined}
-          data-dragging={dragging ? "" : undefined}
-          style={
-            natural
-              ? {
-                  // Rounding up can push the proportional height past the stage.
-                  width: fitted
-                    ? natural.width * scale
-                    : Math.round(natural.width * scale),
-                  height: "auto",
-                }
-              : undefined
-          }
-          onLoad={(event) => {
-            const { naturalWidth: width, naturalHeight: height } =
-              event.currentTarget;
-            if (width > 0 && height > 0) {
-              const size = { width, height };
-              setNatural(size);
-              onNaturalSize?.(size);
+        <div className="attachment-picture-frame">
+          <img
+            ref={image}
+            className="attachment-preview-image"
+            src={url}
+            alt={file.display_name}
+            draggable={false}
+            data-loading={loaded ? undefined : ""}
+            data-unsized={natural ? undefined : ""}
+            // A click toggles between the picture fitted and at its own size.
+            data-zoom={fitted ? "in" : "out"}
+            data-pannable={pannable ? "" : undefined}
+            data-dragging={dragging ? "" : undefined}
+            style={
+              natural
+                ? {
+                    // Rounding up can push the proportional height past the stage.
+                    width: fitted
+                      ? natural.width * scale
+                      : Math.round(natural.width * scale),
+                    height: "auto",
+                    aspectRatio: `${natural.width} / ${natural.height}`,
+                  }
+                : undefined
             }
-          }}
-          onPointerDown={startPan}
-          onClick={() => {
-            if (!consumeDragClick()) changeZoom(fitted ? 1 : "fit");
-          }}
-          onError={onError}
-        />
+            onLoad={(event) => {
+              const { naturalWidth: width, naturalHeight: height } =
+                event.currentTarget;
+              if (width > 0 && height > 0) {
+                setLoaded({ width, height });
+                if (width !== size?.width || height !== size.height)
+                  onNaturalSize?.({ width, height });
+              }
+            }}
+            onPointerDown={startPan}
+            onClick={() => {
+              if (!consumeDragClick()) changeZoom(fitted ? 1 : "fit");
+            }}
+            onError={onError}
+          />
+          {overlay}
+        </div>
       </div>
       <div
         className="attachment-picture-bar"
@@ -208,25 +245,31 @@ export function ImageStage({
               shortcut="-"
               onClick={() => changeZoom(stepZoom(scale, -1))}
             >
-              <ZoomOut aria-hidden="true" />
+              <DesktopIcon name={docked ? "Minus" : "ZoomOut"} />
             </IconButton>
-            <span className="view-bar-value">{Math.round(scale * 100)}%</span>
+            {docked ? (
+              <FitValue scale={scale} onFit={() => changeZoom("fit")} />
+            ) : (
+              <span className="view-bar-value">{Math.round(scale * 100)}%</span>
+            )}
             <IconButton
               label="Zoom in"
               size="icon-compact"
               shortcut="+"
               onClick={() => changeZoom(stepZoom(scale, 1))}
             >
-              <ZoomIn aria-hidden="true" />
+              <DesktopIcon name={docked ? "Plus" : "ZoomIn"} />
             </IconButton>
-            <Button
-              variant="ghost"
-              size="compact"
-              aria-pressed={fitted}
-              onClick={() => changeZoom("fit")}
-            >
-              Fit
-            </Button>
+            {!docked && (
+              <Button
+                variant="ghost"
+                size="compact"
+                aria-pressed={fitted}
+                onClick={() => changeZoom("fit")}
+              >
+                Fit
+              </Button>
+            )}
           </ViewBarGroup>
           {controls}
         </ViewBar>

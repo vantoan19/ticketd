@@ -1,3 +1,5 @@
+import type { FindFilter } from "@/lib/api/client";
+import { withTicketRowFixtures } from "@/test/ticket-row-fixtures";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { useEffect, useLayoutEffect, useRef } from "react";
@@ -81,56 +83,78 @@ function installPlan() {
   });
   const [review] = members;
   mockWindows("main");
-  mockIPC((command, payload) => {
-    const { reference, projection } = (payload ?? {}) as {
-      reference?: string;
-      projection?: string;
-    };
-    const answer = answerRecord(command, payload);
-    if (answer !== undefined) return answer;
-    switch (command) {
-      case "list_plans":
-        return [plan];
-      case "show_plan":
-        return {
-          plan,
-          members,
-          counts,
-          documents: [],
-          work: planWorkFixture(members),
-        };
-      case "mark_plan_updates_read":
-        return null;
-      case "plan_files":
-        return [
-          {
-            reference: review!.reference,
-            title: review!.title,
-            status: review!.status,
-            files: [
-              {
-                id: "checklist",
-                display_name: "Keyboard checklist",
-                original_filename: "keyboard.txt",
-                size_bytes: 128,
-                kind: "local_snapshot",
-                locator: "files/keyboard.txt",
-              },
-            ],
-          },
-        ];
-      case "show_ticket":
-        return members.find((ticket) => ticket.reference === reference);
-      case "count_tickets":
-        return counts;
-      case "find_tickets_with_updates":
-        return projection
-          ? { items: members, omitted: false }
-          : members.map((ticket) => ({ ticket, latest_update: null }));
-      default:
-        return bridgeDefault(command, reference ? { reference } : {});
-    }
-  });
+  mockIPC(
+    withTicketRowFixtures((command, payload) => {
+      const { reference, projection, filter } = (payload ?? {}) as {
+        filter?: FindFilter;
+        reference?: string;
+        projection?: string;
+      };
+      const answer = answerRecord(command, payload);
+      if (answer !== undefined) return answer;
+      switch (command) {
+        case "list_plans":
+          return [plan];
+        case "show_plan":
+          return {
+            plan,
+            members,
+            counts,
+            documents: [],
+            work: planWorkFixture(members),
+          };
+        case "mark_plan_updates_read":
+          return null;
+        case "plan_dependency_graph":
+          return {
+            nodes: members.map((ticket) => ({ ...ticket, boundary: false })),
+            edges: [],
+            max_nodes: 50,
+            max_depth: 1,
+            max_edges: 300,
+            max_work: 3000,
+            omitted_neighbors: false,
+            omitted_edges: false,
+            truncated: false,
+          };
+        case "plan_files":
+          return [
+            {
+              reference: review!.reference,
+              title: review!.title,
+              status: review!.status,
+              files: [
+                {
+                  id: "checklist",
+                  display_name: "Keyboard checklist",
+                  original_filename: "keyboard.txt",
+                  size_bytes: 128,
+                  kind: "local_snapshot",
+                  locator: "files/keyboard.txt",
+                },
+              ],
+            },
+          ];
+        case "show_ticket":
+          return members.find((ticket) => ticket.reference === reference);
+        case "count_tickets":
+          return counts;
+        case "find_tickets_with_updates": {
+          const matches = members.filter(
+            (ticket) => !filter?.status || ticket.status === filter.status,
+          );
+          const page = filter
+            ? matches.slice(filter.offset, filter.offset + filter.limit)
+            : matches;
+          return projection
+            ? { items: page, omitted: false }
+            : page.map((ticket) => ({ ticket, latest_update: null }));
+        }
+        default:
+          return bridgeDefault(command, reference ? { reference } : {});
+      }
+    }),
+  );
   const stop = installWidthQueries(document.body);
   return () => {
     stop();
@@ -143,7 +167,7 @@ function PlanWorkspace() {
     () => {},
     () => {},
   );
-  const bulk = useBulkEdit(workspace.refresh);
+  const bulk = useBulkEdit(() => workspace.refresh());
   const started = useRef(false);
   useEffect(() => {
     if (started.current || !workspace.plans.length) return;
@@ -184,7 +208,8 @@ const meta = {
       description: {
         component: [
           "Review the Desktop release Plan. Its latest update belongs to the Plan record. The Keyboard checklist belongs to a member ticket and appears in Ticket files.",
-          "Choose Review keyboard access to open the ticket beside the navigator. Press Escape to return to the overview. Below 800px of panel width, use Plan and Tickets to move between the same two panes.",
+          "Choose Review keyboard access to open the ticket beside the navigator. Press Escape to return to the overview. Below 800px of panel width, use Plan and Tickets to move between the same two panes. In the desktop shell, the Details column needs 920px of work area. Below that threshold, use the header to open Details for the same Plan.",
+          "Choose Manage dependencies from Plan actions to inspect the Plan's dependencies. Back to Desktop release restores focus to Plan actions.",
           "[Overview source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/PlanOverview.tsx) · [Plan record](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/record/PlanRecordColumn.tsx) · [Tickets rail](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/plans/PlanTicketsRail.tsx)",
         ].join("\n\n"),
       },

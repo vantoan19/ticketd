@@ -8,14 +8,15 @@ import {
   Tag,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import {
   client,
   type BulkChange,
   type Project,
-  type Ticket,
+  type BrowseTicket,
 } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
@@ -32,14 +33,14 @@ import {
 } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
 
-type Detail = Pick<Ticket, "status" | "project_id" | "plan_id" | "tags">;
+type Detail = Pick<BrowseTicket, "status" | "project_id" | "plan_id" | "tags">;
 
 /**
  * What each selected ticket has now, by reference: the listed copy at once,
  * and a read of any selected ticket the list does not hold (another page, or
  * filtered out), so a count such as "2 of 3" covers the whole selection.
  */
-function useSelectionDetails(selection: string[], listed: Ticket[]) {
+function useSelectionDetails(selection: string[], listed: BrowseTicket[]) {
   const [read, setRead] = useState<Record<string, Detail>>({});
   const known = new Map(listed.map((ticket) => [ticket.reference, ticket]));
   const missing = selection.filter((reference) => !known.has(reference));
@@ -73,7 +74,7 @@ function useSelectionDetails(selection: string[], listed: Ticket[]) {
 export type BulkActionsProps = {
   bulk: BulkEdit;
   /** The tickets the list shows, which stand in for a read of the selection. */
-  listed: Ticket[];
+  listed: BrowseTicket[];
   projects: Project[];
   plans: PlanChoice[];
   /** "All tags…" opens the add-tag dialog, which the host draws. */
@@ -108,6 +109,7 @@ export function BulkActions({
   const { selection } = bulk;
   const count = selection.length;
   const statusLine = useStatusLine();
+  const ownerEnding = useOwnerEndingGuard();
   const changed = useTicketChanged();
   const copyFromMenu = useCopyFromMenu();
   const details = useSelectionDetails(selection, listed);
@@ -186,9 +188,21 @@ export function BulkActions({
     const references = [...selection];
     const done: string[] = [];
     try {
+      // Each ticket with running terminals gets the same warning as moving one
+      // ticket to Trash; cancelling it keeps that ticket and its sessions.
       for (const reference of references) {
-        await changed(await client.setTrashed(reference, true));
-        done.push(reference);
+        await ownerEnding.guard(
+          {
+            owner: { kind: "ticket", id: reference },
+            name: listed.find((ticket) => ticket.reference === reference)
+              ?.title,
+            action: "trash",
+          },
+          async () => {
+            await changed(await client.setTrashed(reference, true));
+            done.push(reference);
+          },
+        );
       }
     } catch (reason) {
       bulk.clearSelection();
@@ -207,8 +221,9 @@ export function BulkActions({
       return;
     }
     bulk.clearSelection();
+    if (done.length === 0) return;
     statusLine.show({
-      message: `Moved ${ticketsLabel(references.length)} to Trash`,
+      message: `Moved ${ticketsLabel(done.length)} to Trash`,
       undo: () => restore(done),
     });
   }

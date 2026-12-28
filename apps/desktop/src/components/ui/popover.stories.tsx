@@ -5,6 +5,7 @@ import { Button } from "./button";
 import { Input } from "./input";
 import { FieldError } from "./field";
 import { Label } from "./label";
+import { OverlayBoundary } from "./overlay-boundary";
 import {
   Popover,
   PopoverTrigger,
@@ -129,3 +130,20 @@ export const Placement: Story = {
   ],
 };
 export const Above: Story = { args: { side: "top", align: "end" } };
+
+function PaneEdge(args: React.ComponentProps<typeof LabelEditor>) {
+  const [pane, setPane] = useState<HTMLDivElement | null>(null);
+  return (
+    <div
+      ref={setPane}
+      className="grid h-64 w-64 max-w-full content-end border p-5"
+    >
+      <OverlayBoundary element={pane}>
+        <LabelEditor {...args} />
+      </OverlayBoundary>
+    </div>
+  );
+}
+
+/** The edit flips above its trigger and shrinks to fit a narrow pane. */
+export const AtPaneEdge: Story = { render: (args) => <PaneEdge {...args} /> };

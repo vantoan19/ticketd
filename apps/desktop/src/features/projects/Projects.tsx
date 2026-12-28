@@ -4,21 +4,16 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
-import {
-  ArchiveRestore,
-  ChevronRight,
-  Folder,
-  FolderOpen,
-  MoreHorizontal,
-  Plus,
-  X,
-} from "lucide-react";
+import { Folder } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Count } from "@/components/ui/count";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Tooltip } from "@/components/ui/tooltip";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
@@ -26,7 +21,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FailureAlert } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
+import { LoadingRows } from "@/components/ui/loading-rows";
 import { IconButton } from "@/components/ui/icon-button";
 import { enter } from "@/components/ui/enter";
 import { ManagementPage, PageHeader } from "@/components/ui/page-header";
@@ -40,8 +36,7 @@ import {
   type ProjectActions,
 } from "./ProjectActionRows";
 import { useProjectLifecycle } from "./useProjectLifecycle";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useCopy } from "@/components/ui/use-copy";
@@ -89,19 +84,18 @@ const COUNT_FILTER = {
 };
 
 /** "10 tickets · 8 open · 2 checkouts", as far as it is known. */
-function projectMeta(
-  project: Project,
-  count: TicketCount | undefined,
-  instructions: string,
-) {
-  return [
-    count && plural(count.total, "ticket"),
-    count && count.total > 0 && `${count.open} open`,
-    plural(project.paths.length, "checkout"),
-    instructions,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function projectMeta(project: Project, count: TicketCount | undefined) {
+  return (
+    [
+      count && plural(count.total, "ticket"),
+      count && count.total > 0 && `${count.open.toLocaleString("en-US")} open`,
+      plural(project.paths.length, "checkout"),
+    ]
+      .filter(Boolean)
+      .join(" · ")
+      // A count never wraps away from its noun.
+      .replace(/(\d+) /g, "$1\u00a0")
+  );
 }
 
 /** Shows a failure on the page's status line, with Retry when it can work. */
@@ -117,6 +111,40 @@ function reportFailure(
     ...(retry &&
       failure.action === "retry" && { action: { label: "Retry", run: retry } }),
   });
+}
+
+/** Checkouts a project shows before "Show N more". */
+const FIRST_CHECKOUTS = 8;
+
+function CheckoutList({
+  name,
+  paths,
+  row,
+}: {
+  name: string;
+  paths: string[];
+  row: (path: string) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const more = paths.length - FIRST_CHECKOUTS;
+  return (
+    <ul className="checkout-list" aria-label={`Checkouts of ${name}`}>
+      {(open ? paths : paths.slice(0, FIRST_CHECKOUTS)).map(row)}
+      {more > 0 && (
+        <li>
+          <Button
+            type="button"
+            variant="ghost"
+            size="quiet"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Show fewer" : `Show ${more} more`}
+          </Button>
+        </li>
+      )}
+    </ul>
+  );
 }
 
 /** One checkout: its path (muted, shortened in the middle) and its actions. */
@@ -145,7 +173,9 @@ function CheckoutRow({
       );
   return (
     <li className="checkout-row">
-      <Folder aria-hidden="true" className="checkout-icon" />
+      <span className="shrink-0 text-muted-foreground">
+        <DesktopIcon name="Folder" />
+      </span>
       <span className="checkout-path">
         <PathText path={path} layout="inline" />
       </span>
@@ -158,11 +188,12 @@ function CheckoutRow({
           disabled={disabled}
         />
         <IconButton
-          label={`Show in ${manager}`}
+          label={`Show in ${manager}: ${path}`}
+          tooltipLabel={`Show in ${manager}`}
           onClick={reveal}
           disabled={disabled}
         >
-          <FolderOpen />
+          <DesktopIcon name="FolderOpen" />
         </IconButton>
         {onRemove && (
           <IconButton
@@ -170,7 +201,7 @@ function CheckoutRow({
             onClick={onRemove}
             disabled={disabled}
           >
-            <X />
+            <DesktopIcon name="X" />
           </IconButton>
         )}
       </span>
@@ -189,6 +220,9 @@ export function Projects({
   archived = false,
   onArchivedChange,
   loading,
+  known,
+  failure = null,
+  retry,
   onChange,
   onProjectCommitted,
   onOpenTickets,
@@ -200,6 +234,9 @@ export function Projects({
   archived?: boolean;
   onArchivedChange?: (archived: boolean) => void;
   loading: boolean;
+  known?: boolean;
+  failure?: FailureDescription | null;
+  retry?: () => Promise<void>;
   onChange: () => Promise<void>;
   onProjectCommitted?: (project: Project) => void;
   /** Shows that project's tickets. */
@@ -210,7 +247,7 @@ export function Projects({
   /** Why New ticket can't open now, if it can't. */
   createDisabledReason?: string | null;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const openSettings = useContext(SettingsNavigation);
   const statusLine = useStatusLine();
   const { copy } = useCopy();
@@ -517,9 +554,12 @@ export function Projects({
       );
   }
 
+  const projectsKnown = known ?? !loading;
+  const retryProjects = () => void (retry ? retry() : onChange());
+
   const newProject = (
     <Button type="button" size="sm" onClick={() => open({ kind: "project" })}>
-      <Plus aria-hidden />
+      <DesktopIcon name="Plus" size={14} />
       New project
     </Button>
   );
@@ -536,45 +576,44 @@ export function Projects({
     <ManagementPage ownEntrance aria-labelledby="projects-heading">
       <div ref={page} {...enter(0)}>
         <PageHeader
-          title="Projects"
+          title={
+            <>
+              <DesktopIcon name="Folder" />
+              Projects
+            </>
+          }
           titleId="projects-heading"
-          {...(projects.length > 0 && {
-            wrapActions: true,
-            count: <Count>{shown.length}</Count>,
-            actions: (
-              <>
-                {onArchivedChange && (
-                  <SegmentedControl
-                    aria-label="Which projects"
-                    value={archived ? "archived" : "active"}
-                    onValueChange={(value) =>
-                      onArchivedChange(value === "archived")
-                    }
-                    options={[
-                      { value: "active", label: "Active" },
-                      { value: "archived", label: "Archived" },
-                    ]}
-                  />
-                )}
-                {newProject}
-              </>
-            ),
-            lede: archived
-              ? "Archived projects keep their tickets, links, checkouts and instructions. Reactivate one to edit its instructions or assign new work."
-              : "A project is a repository on this computer. Tickets link to it, and the command line picks it from the folder you're in.",
-          })}
+          {...(projects.length > 0 && { actions: newProject })}
         />
       </div>
-      {loading && projects.length === 0 ? (
-        <div
-          className="project-skeleton"
-          role="status"
-          aria-label="Loading projects"
-        >
-          {[0, 1, 2].map((key) => (
-            <Skeleton key={key} className="h-10" />
-          ))}
+      {projects.length > 0 && (
+        <div className="projects-directory">
+          <h2>
+            Repositories
+            <Count>{shown.length}</Count>
+          </h2>
+          {onArchivedChange && (
+            <SegmentedControl
+              aria-label="Which projects"
+              value={archived ? "archived" : "active"}
+              onValueChange={(value) => onArchivedChange(value === "archived")}
+              options={[
+                { value: "active", label: "Active" },
+                { value: "archived", label: "Archived" },
+              ]}
+            />
+          )}
+          <p>
+            {archived
+              ? "Archived projects keep their tickets, checkouts and instructions. Reactivate one to assign new work."
+              : "Each project links tickets to a repository. On the command line, your checkout folder selects the project."}
+          </p>
         </div>
+      )}
+      {projects.length === 0 && failure ? (
+        <FailureState failure={failure} onRetry={retryProjects} />
+      ) : !projectsKnown && projects.length === 0 ? (
+        <LoadingRows kind="wide" count={5} label="Loading projects" />
       ) : projects.length === 0 ? (
         <EmptyState
           icon={<Folder aria-hidden />}
@@ -584,6 +623,13 @@ export function Projects({
         />
       ) : (
         <>
+          {failure && (
+            <FailureAlert
+              size="compact"
+              failure={failure}
+              onRetry={retryProjects}
+            />
+          )}
           <ul className="project-list" aria-label="Projects">
             <Presence initial={false}>
               {rows.map((item, index) => {
@@ -595,6 +641,9 @@ export function Projects({
                 const isOpen = expanded[item.id] ?? false;
                 const details = `project-${item.id}-details`;
                 const summary = byProject.get(item.id);
+                const overrides = summary
+                  ? projectInstructionOverrides(summary)
+                  : "";
                 return (
                   <ContextMenuTarget
                     key={item.id}
@@ -606,6 +655,7 @@ export function Projects({
                   >
                     <m.li
                       className="project-row"
+                      data-project={item.id}
                       hidden={Boolean(item.archived) !== archived}
                       data-open={isOpen || undefined}
                       onFocusCapture={(event) => {
@@ -642,34 +692,49 @@ export function Projects({
                                 }))
                               }
                             >
-                              <ChevronRight
-                                aria-hidden="true"
-                                className="project-row-chevron"
-                              />
+                              <DesktopIcon name="ChevronRight" size={14} />
                               <ProjectIcon
                                 project={{ id: item.id, title: item.name }}
                                 size={20}
                               />
                               <span className="project-row-text">
-                                <span
-                                  className={
-                                    archived
-                                      ? "project-row-name text-muted-foreground"
-                                      : "project-row-name"
-                                  }
-                                >
-                                  {item.name}
+                                <span className="project-identity">
+                                  <Tooltip content={item.name} overflowOnly>
+                                    <span
+                                      className={
+                                        archived
+                                          ? "project-row-name text-muted-foreground"
+                                          : "project-row-name"
+                                      }
+                                    >
+                                      {item.name}
+                                    </span>
+                                  </Tooltip>
+                                  <Tooltip
+                                    content={item.remote || "No remote"}
+                                    overflowOnly
+                                  >
+                                    <span className="project-remote">
+                                      {item.remote || "No remote"}
+                                    </span>
+                                  </Tooltip>
                                 </span>
-                                <span className="project-row-meta">
-                                  {changing && !archived
-                                    ? "Archiving…"
-                                    : projectMeta(
-                                        item,
-                                        counts[item.id],
-                                        summary
-                                          ? projectInstructionOverrides(summary)
-                                          : "",
-                                      )}
+                                <span className="project-facts">
+                                  <span className="project-row-meta">
+                                    {changing && !archived
+                                      ? "Archiving…"
+                                      : projectMeta(item, counts[item.id])}
+                                  </span>
+                                  {overrides && (
+                                    <Tooltip content={overrides} overflowOnly>
+                                      <span className="project-override">
+                                        {overrides.replace(
+                                          /^Guide: /,
+                                          "Guide · ",
+                                        )}
+                                      </span>
+                                    </Tooltip>
+                                  )}
                                 </span>
                               </span>
                             </button>
@@ -693,12 +758,11 @@ export function Projects({
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="min-w-32"
                                 disabled={changing}
                                 aria-label={`Reactivate ${item.name}`}
                                 onClick={() => changeArchiveState(item)}
                               >
-                                <ArchiveRestore aria-hidden />
+                                <DesktopIcon name="ArchiveArrowUp" size={14} />
                                 {changing ? "Reactivating…" : "Reactivate"}
                               </Button>
                             ) : (
@@ -709,7 +773,7 @@ export function Projects({
                                     disabled={changing}
                                     label={`Actions for ${item.name}`}
                                   >
-                                    <MoreHorizontal />
+                                    <DesktopIcon name="Ellipsis" />
                                   </IconButton>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
@@ -726,8 +790,34 @@ export function Projects({
                           className="project-checkouts"
                           hidden={!isOpen}
                         >
+                          {isOpen && (
+                            <span className="project-expanded-remote">
+                              {item.remote || "No remote"}
+                            </span>
+                          )}
                           <div className="mb-3">
-                            <SettingsSection title="Checkouts" level={3}>
+                            <SettingsSection
+                              title="Checkouts"
+                              level={3}
+                              actions={
+                                !archived &&
+                                item.paths.length > 0 && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    data-register-checkout=""
+                                    disabled={changing}
+                                    onClick={() =>
+                                      open({ kind: "checkout", id: item.id })
+                                    }
+                                  >
+                                    <DesktopIcon name="Plus" size={14} />
+                                    Register checkout
+                                  </Button>
+                                )
+                              }
+                            >
                               {item.paths.length === 0 && archived ? (
                                 <p className="project-checkouts-empty">
                                   No checkouts.
@@ -749,11 +839,10 @@ export function Projects({
                                   </Button>
                                 </p>
                               ) : (
-                                <ul
-                                  className="checkout-list"
-                                  aria-label={`Checkouts of ${item.name}`}
-                                >
-                                  {item.paths.map((path) => (
+                                <CheckoutList
+                                  name={item.name}
+                                  paths={item.paths}
+                                  row={(path) => (
                                     <CheckoutRow
                                       key={path}
                                       path={path}
@@ -764,8 +853,8 @@ export function Projects({
                                           void removeCheckout(item, path),
                                       })}
                                     />
-                                  ))}
-                                </ul>
+                                  )}
+                                />
                               )}
                             </SettingsSection>
                           </div>
@@ -812,20 +901,24 @@ export function Projects({
           )}
         </>
       )}
-      {!archived && unassigned > 0 && onShowUnassigned && (
-        <p className="projects-unassigned">
-          {plural(unassigned, "ticket")} {unassigned === 1 ? "has" : "have"} no
-          project.{" "}
-          <Button
-            type="button"
-            variant="link"
-            size="inline"
-            onClick={onShowUnassigned}
-          >
-            Show {unassigned === 1 ? "it" : "them"}
-          </Button>
-        </p>
-      )}
+      {!archived &&
+        projectsKnown &&
+        !failure &&
+        unassigned > 0 &&
+        onShowUnassigned && (
+          <p className="projects-unassigned">
+            {plural(unassigned, "ticket")} {unassigned === 1 ? "has" : "have"}{" "}
+            no project.{" "}
+            <Button
+              type="button"
+              variant="link"
+              size="inline"
+              onClick={onShowUnassigned}
+            >
+              Show {unassigned === 1 ? "it" : "them"}
+            </Button>
+          </p>
+        )}
       <ProjectFormDialog
         open={
           dialog?.kind === "project" || (dialog?.kind === "edit" && !!editing)
@@ -846,6 +939,7 @@ export function Projects({
         }}
       />
       <DialogShell
+        size="sm"
         open={!!checkoutProject}
         resolveReturnFocus={returnFocus}
         onOpenChange={(next) => !next && closeDialog()}
@@ -868,18 +962,20 @@ export function Projects({
         }
         onSubmit={() => void registerCheckout()}
       >
-        <FolderPicker
-          label="Folder"
-          path={checkoutPath}
-          title="Choose the checkout folder"
-          onChoose={(path) =>
-            checkoutProject &&
-            setCheckoutDrafts((old) => ({
-              ...old,
-              [checkoutProject.id]: path,
-            }))
-          }
-        />
+        <div data-project-form="">
+          <FolderPicker
+            label="Folder"
+            path={checkoutPath}
+            title="Choose the checkout folder"
+            onChoose={(path) =>
+              checkoutProject &&
+              setCheckoutDrafts((old) => ({
+                ...old,
+                [checkoutProject.id]: path,
+              }))
+            }
+          />
+        </div>
       </DialogShell>
     </ManagementPage>
   );

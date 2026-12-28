@@ -10,20 +10,17 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   type Ref,
   type RefObject,
 } from "react";
-import {
-  ChevronDown,
-  ChevronUp,
-  Info,
-  Search,
-  WrapText,
-  X,
-} from "lucide-react";
+import { TextWrap } from "@/lib/icons";
+import { CsvSheet } from "./CsvSheet";
+import { parseCsv } from "./csv-table";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
@@ -149,7 +146,7 @@ export function TextStage({
   if ("failure" in current)
     return <FailureState failure={current.failure} onRetry={onRetry} />;
   return (
-    <TextLines
+    <TextViews
       key={key}
       name={file.display_name}
       index={current.index}
@@ -164,7 +161,64 @@ export function TextStage({
   );
 }
 
+/**
+ * A CSV file read whole opens as a table, with its text one click (or Find) away;
+ * every other file is its lines.
+ */
+function TextViews(
+  props: Omit<ComponentProps<typeof TextLines>, "views" | "startFinding">,
+) {
+  const { name, index, scope, keysRef } = props;
+  const table = useMemo(
+    () =>
+      !scope.partial && /\.(csv|tsv)$/i.test(name)
+        ? parseCsv(index.text)
+        : null,
+    [name, index, scope.partial],
+  );
+  const [view, setView] = useState<"table" | "text" | "find">("table");
+  const sheet = table !== null && view === "table";
+  useEffect(() => {
+    if (!sheet) return;
+    keysRef.current = (event: KeyboardEvent) => {
+      if (event.altKey || event.defaultPrevented) return;
+      if (!matchesShortcut(event, "attachments-find")) return;
+      event.preventDefault();
+      setView("find");
+    };
+    return () => {
+      keysRef.current = null;
+    };
+  }, [sheet, keysRef]);
+  if (!table) return <TextLines {...props} />;
+  const views = (
+    <ViewBarGroup label="View">
+      {(["Table", "Text"] as const).map((label) => (
+        <Button
+          key={label}
+          variant="ghost"
+          size="compact"
+          aria-pressed={sheet === (label === "Table")}
+          onClick={() => setView(label === "Table" ? "table" : "text")}
+        >
+          {label}
+        </Button>
+      ))}
+      <span className="view-bar-of">
+        {table.rows.length.toLocaleString()} rows · {table.head.length} columns
+      </span>
+    </ViewBarGroup>
+  );
+  return sheet ? (
+    <CsvSheet name={name} table={table} views={views} />
+  ) : (
+    <TextLines {...props} views={views} startFinding={view === "find"} />
+  );
+}
+
 function TextLines({
+  views,
+  startFinding = false,
   name,
   index,
   dropped,
@@ -186,6 +240,10 @@ function TextLines({
   keysRef: StageKeys;
   reachable: boolean;
   dismissFind?: Ref<() => boolean> | undefined;
+  /** The Table and Text choice of a CSV file. */
+  views?: ReactNode;
+  /** Find was asked for from the table: it opens with the text. */
+  startFinding?: boolean;
 }) {
   const { lines } = index.parsed;
   const wrap = usePreferences().attachmentWrap;
@@ -268,7 +326,7 @@ function TextLines({
   const tops = useMemo(() => blockTops(heights), [heights]);
 
   // Find: the query is kept when the field closes; matches show while it is open.
-  const [finding, setFinding] = useState(false);
+  const [finding, setFinding] = useState(startFinding);
   const [query, setQuery] = useState("");
   // Which match is current belongs to one set of matches; a new set starts at its first.
   const [cursor, setCursor] = useState<{
@@ -590,7 +648,7 @@ function TextLines({
               : undefined
           }
         >
-          <Info aria-hidden="true" />
+          <DesktopIcon name="Info" />
           {note}
         </p>
       )}
@@ -634,6 +692,7 @@ function TextLines({
         onClose={closeFind}
         onStep={step}
         onWrap={toggleWrap}
+        views={views}
       />
     </>
   );
@@ -663,6 +722,7 @@ function ViewBarFind({
   onClose,
   onStep,
   onWrap,
+  views,
 }: {
   stageWidth: number;
   finding: boolean;
@@ -677,6 +737,7 @@ function ViewBarFind({
   onClose: () => void;
   onStep: (direction: 1 | -1) => void;
   onWrap: () => void;
+  views?: ReactNode;
 }) {
   const status = !query
     ? ""
@@ -689,7 +750,7 @@ function ViewBarFind({
         {finding ? (
           <>
             <span className="view-bar-search">
-              <Search aria-hidden="true" />
+              <DesktopIcon name="Search" size={14} />
               <Input
                 ref={inputRef}
                 variant="inline"
@@ -724,17 +785,17 @@ function ViewBarFind({
               disabled={count === 0}
               onClick={() => onStep(-1)}
             >
-              <ChevronUp aria-hidden="true" />
+              <DesktopIcon name="ChevronUp" />
             </IconButton>
             <IconButton
               label="Next match"
               disabled={count === 0}
               onClick={() => onStep(1)}
             >
-              <ChevronDown aria-hidden="true" />
+              <DesktopIcon name="ChevronDown" />
             </IconButton>
             <IconButton label="Close find" onClick={onClose}>
-              <X aria-hidden="true" />
+              <DesktopIcon name="X" />
             </IconButton>
           </>
         ) : (
@@ -744,7 +805,7 @@ function ViewBarFind({
             aria-keyshortcuts="Meta+F /"
             onClick={onOpen}
           >
-            <Search aria-hidden="true" />
+            <DesktopIcon name="Search" />
             Find
           </Button>
         )}
@@ -757,10 +818,11 @@ function ViewBarFind({
           aria-keyshortcuts="W"
           onClick={onWrap}
         >
-          <WrapText aria-hidden="true" />
+          <TextWrap aria-hidden="true" />
           Wrap lines
         </Button>
       </ViewBarGroup>
+      {views}
     </ViewBar>
   );
 }

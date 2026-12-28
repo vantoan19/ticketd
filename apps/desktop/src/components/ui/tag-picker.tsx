@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronDown, Tag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ChoiceList } from "@/components/ui/choice-list";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Popover,
   PopoverContent,
@@ -14,7 +14,7 @@ import {
  * chosen tags as badges and opens a ChoiceList below it. Rows toggle with a
  * trailing check and the list stays open; typing filters, and a new word is
  * offered as "Create “x”" (matching ignores case, so no duplicate by case).
- * `size="field"` is the 40px dialog control; `sm` is a 32px toolbar control.
+ * `size="field"` uses a 40px minimum for dialogs; `sm` uses 28px for toolbars.
  */
 export function TagPicker({
   label,
@@ -45,14 +45,14 @@ export function TagPicker({
         ? values.filter((value) => value.toLowerCase() !== tag.toLowerCase())
         : [...values, tag],
     );
-  const offered = [
-    ...values,
-    ...suggestions.filter((tag) => !values.includes(tag) && !has(tag)),
-  ];
+  // Keep suggestions in place while using the spelling of any selected tag.
+  const offered = new Map(
+    [...suggestions, ...values].map((tag) => [tag.toLowerCase(), tag]),
+  );
   const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? offered.filter((tag) => tag.toLowerCase().includes(needle))
-    : offered;
+  const visible = [...offered]
+    .filter(([key]) => key.includes(needle))
+    .map(([, tag]) => tag);
   return (
     <Popover
       open={open}
@@ -65,22 +65,23 @@ export function TagPicker({
         <Button
           type="button"
           variant="outline"
-          size={size === "field" ? "default" : "sm"}
+          size="compact-wrap"
+          className={size === "field" ? "min-h-10" : undefined}
           disabled={disabled}
           aria-label={`${label}: ${values.length ? values.join(", ") : placeholder}`}
         >
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {values.length ? (
               values.map((tag) => (
-                <Badge key={tag} variant="tag">
-                  {tag}
+                <Badge key={tag} variant="tag" className="max-w-full">
+                  <span className="truncate">{tag}</span>
                 </Badge>
               ))
             ) : (
               <span className="text-muted-foreground">{placeholder}</span>
             )}
           </span>
-          <ChevronDown aria-hidden="true" />
+          <DesktopIcon name="ChevronDown" size={14} />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -96,7 +97,7 @@ export function TagPicker({
           groups={visible.map((tag) => ({
             value: tag,
             label: tag,
-            icon: <Tag aria-hidden="true" />,
+            icon: <DesktopIcon name="Tag" size={14} />,
           }))}
           selected={values}
           onSelect={toggle}

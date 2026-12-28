@@ -833,6 +833,9 @@ test("Link ticket adds a relationship in the chosen direction", async () => {
   bridge();
   renderSection(base);
   await chooseTarget();
+  expect(
+    screen.getByRole("combobox", { name: "Relationship: is related to" }),
+  ).toBeTruthy();
   await chooseRelationship("blocks");
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -847,6 +850,10 @@ test("Link ticket adds a relationship in the chosen direction", async () => {
   );
   await waitFor(() => expect(relationshipReads()).toBe(2));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await chooseTarget();
+  expect(
+    screen.getByRole("combobox", { name: "Relationship: is related to" }),
+  ).toBeTruthy();
 });
 
 test("a refused link shows the reason inline and keeps the dialog open", async () => {

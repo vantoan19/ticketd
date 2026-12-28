@@ -15,16 +15,17 @@ import {
   ChatClientContext,
   type HarnessOptions,
 } from "@/features/chats/client";
+import { CodexInstallation } from "@/features/settings/pages/CodexInstallation";
 import {
   createMockChatClient,
   HARNESS_OPTIONS,
   type MockChatClient,
 } from "@/features/chats/mock-client";
-import { rememberPick } from "@/features/chats/harness-pick";
+import { rememberPick } from "@/features/chats/harness-selection";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { SettingsNav } from "@/features/settings/SettingsNav";
-import { agentChecksStore } from "@/features/settings/agent-checks";
+import { harnessStore } from "@/features/chats/harness-store";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
@@ -43,7 +44,7 @@ test("Codex tracking recovers on refocus and registers changes during a failed r
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockResolvedValue([]);
-  const store = agentChecksStore({
+  const store = harnessStore({
     ...createMockChatClient(),
     trackCodexAccounts: track,
   });
@@ -190,7 +191,7 @@ function Settings({
 
 const settled = () => act(async () => {});
 const row = (name: string) =>
-  within(screen.getByRole("list", { name: "Agents" }))
+  within(screen.getByRole("list", { name: "Chat apps" }))
     .getByText(name)
     .closest('[role="listitem"]') as HTMLElement;
 const navItem = (name: string) =>
@@ -205,9 +206,8 @@ test("publishes a settled agent during a slow check and starts a forced read aft
   if (!claude) throw new Error("missing Claude fixture");
 
   let deliver:
-    | Parameters<NonNullable<MockChatClient["onHarnessReadiness"]>>[0]
-    | undefined;
-  client.onHarnessReadiness = (listener) => {
+    Parameters<NonNullable<MockChatClient["onHarnessSnapshot"]>>[0] | undefined;
+  client.onHarnessSnapshot = (listener) => {
     deliver = listener;
     return () => {
       deliver = undefined;
@@ -228,8 +228,24 @@ test("publishes a settled agent during a slow check and starts a forced read aft
 
   render(<Settings client={client} />);
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
-  act(() => deliver?.({ harness_id: claude.id, status: claude }));
-  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+  act(() =>
+    deliver?.({
+      seq: 1,
+      target_seq: 1,
+      harness_id: claude.id,
+      status: claude,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: false,
+        version: claude.version ?? null,
+      },
+      paused: false,
+      removed: false,
+    }),
+  );
+  expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Claude Code",
   );
 
@@ -237,18 +253,18 @@ test("publishes a settled agent during a slow check and starts a forced read aft
   expect(client.harnesses).toHaveBeenCalledWith(true);
 
   await act(async () => finishForced(settled));
-  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+  expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Codex",
   );
   await act(async () => finishFirst([claude]));
-  expect(screen.getByRole("list", { name: "Agents" }).textContent).toContain(
+  expect(screen.getByRole("list", { name: "Chat apps" }).textContent).toContain(
     "Codex",
   );
 });
 
 test("Agents links to Agent skills", async () => {
   render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   expect(
     screen.getByRole("heading", { level: 2, name: "On this computer" }),
   ).toBeTruthy();
@@ -279,7 +295,7 @@ test("Agent skills stays available when the first check fails", async () => {
 test("Agents checks sign-in and shows each agent’s readiness", async () => {
   const client = spied();
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Ready"),
@@ -311,7 +327,7 @@ test("an agent with no known minimum version says only what to install", async (
       ])}
     />,
   );
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   expect(
     await screen.findByText("Install Claude Code to use it here."),
   ).toBeTruthy();
@@ -330,7 +346,7 @@ test("Claude Code still offers its terminal sign-in command", async () => {
       ])}
     />,
   );
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   fireEvent.click(
     within(row("Claude Code")).getByRole("button", {
       name: "Copy command for Claude Code",
@@ -344,7 +360,7 @@ test("Claude Code still offers its terminal sign-in command", async () => {
 test("checks run again when the window regains focus, and Check again runs them too", async () => {
   const client = spied();
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() => expect(client.harnesses).toHaveBeenCalledTimes(1));
   await settled();
 
@@ -367,7 +383,7 @@ test("checks run again when the window regains focus, and Check again runs them 
 
 test("Settings refocus rechecks a signed-out agent without forcing usage", async () => {
   const client = spied();
-  client.onHarnessReadiness = () => () => {};
+  client.onHarnessSnapshot = () => () => {};
   const statuses = await client.harnesses();
   const ready = statuses.map((agent) =>
     agent.id === "codex"
@@ -397,7 +413,7 @@ test.each([false, true])(
   "Settings queues one sign-in recheck when refocused during Force refresh (already ready: %s)",
   async (alreadyReady) => {
     const client = spied();
-    client.onHarnessReadiness = () => () => {};
+    client.onHarnessSnapshot = () => () => {};
     const signedOut = await client.harnesses();
     const signedIn = signedOut.map((agent) =>
       agent.id === "codex"
@@ -435,7 +451,7 @@ test("an agent that could not be checked says so and offers Check again on its r
     { id: "claude-code", name: "Claude Code", status: "unknown" },
   ]);
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Couldn't check"),
   );
@@ -451,10 +467,10 @@ test("the nav's dot follows the same check: no usable agent needs setup", async 
     { id: "codex", name: "Codex", status: "not_installed" },
   ]);
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() =>
     expect(
-      within(navItem("Agents")).getByRole("img", { name: "Needs setup" }),
+      within(navItem("Chat apps")).getByRole("img", { name: "Needs setup" }),
     ).toBeTruthy(),
   );
   // One check answered the page and the dot.
@@ -470,7 +486,7 @@ test("an Agents row opens its page with the same sidebar selection and a back co
   const client = spied();
   client.options.set("claude-code", opusOptions());
   render(<Settings client={client} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   await waitFor(() =>
     expect(row("Claude Code").textContent).toContain("Ready"),
   );
@@ -482,8 +498,10 @@ test("an Agents row opens its page with the same sidebar selection and a back co
   ).toBeTruthy();
   expect(
     screen.getByRole("navigation", { name: "Breadcrumb" }).textContent,
-  ).toBe("AIAgentsClaude Code");
-  expect(screen.getByRole("button", { name: "Back to Agents" })).toBeTruthy();
+  ).toBe("AIChat appsClaude Code");
+  expect(
+    screen.getByRole("button", { name: "Back to Chat apps" }),
+  ).toBeTruthy();
   expect(navItem("Claude Code").getAttribute("aria-current")).toBe("page");
   expect(
     screen.getByText("Runs your Chats with its own sign-in and settings."),
@@ -517,15 +535,15 @@ test("an Agents row opens its page with the same sidebar selection and a back co
   // Opening it did not check anything again.
   expect(client.harnesses).toHaveBeenCalledTimes(calls);
 
-  fireEvent.click(screen.getByRole("button", { name: "Back to Agents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Chat apps" }));
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Agents" }),
+    await screen.findByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
 });
 
 test("Agent skills opens its own page and keeps it selected", async () => {
   render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   fireEvent.click(navItem("Agent skills"));
   await screen.findByRole("heading", { level: 1, name: "Agent skills" });
   await settled();
@@ -533,7 +551,7 @@ test("Agent skills opens its own page and keeps it selected", async () => {
     screen.getByRole("heading", { level: 1, name: "Agent skills" }),
   ).toBeTruthy();
   expect(navItem("Agent skills").getAttribute("aria-current")).toBe("page");
-  expect(navItem("Agents").getAttribute("aria-current")).toBeNull();
+  expect(navItem("Chat apps").getAttribute("aria-current")).toBeNull();
 });
 
 test("Escape and the breadcrumb return from an opened agent", async () => {
@@ -541,7 +559,7 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   await screen.findByRole("heading", { level: 1, name: "Codex" });
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Agents" }),
+    await screen.findByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
 
   fireEvent.click(row("Codex"));
@@ -549,11 +567,11 @@ test("Escape and the breadcrumb return from an opened agent", async () => {
   fireEvent.click(
     within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole(
       "button",
-      { name: "Agents" },
+      { name: "Chat apps" },
     ),
   );
   expect(
-    await screen.findByRole("heading", { level: 1, name: "Agents" }),
+    await screen.findByRole("heading", { level: 1, name: "Chat apps" }),
   ).toBeTruthy();
 });
 
@@ -619,7 +637,7 @@ test("Open New Chat leaves Settings for New Chat, starting with this agent", asy
 
 test("the Agents page has no notifications row; they live on Attention", async () => {
   render(<Settings client={spied()} />);
-  await screen.findByRole("list", { name: "Agents" });
+  await screen.findByRole("list", { name: "Chat apps" });
   expect(screen.queryByText(/Notify me about Chats/)).toBeNull();
   expect(screen.queryByText("Harnesses")).toBeNull();
 });
@@ -827,7 +845,7 @@ test("Codex installation can be canceled, retried after a failure, and checked a
   const cancel = screen.getByRole("button", { name: "Cancel installation" });
   expect(document.activeElement).toBe(cancel);
   fireEvent.click(navItem("Appearance"));
-  fireEvent.click(navItem("Agents"));
+  fireEvent.click(navItem("Chat apps"));
   fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
   await screen.findByText("Downloading Codex…");
   const returnedCancel = screen.getByRole("button", {
@@ -934,7 +952,7 @@ test("Settings offers and retries an update for the selected managed Codex", asy
   );
   await within(installation).findByRole("button", { name: "Cancel update" });
   fireEvent.click(navItem("Appearance"));
-  fireEvent.click(navItem("Agents"));
+  fireEvent.click(navItem("Chat apps"));
   fireEvent.click(await screen.findByRole("button", { name: /^Codex/ }));
   const restored = await screen.findByRole("region", { name: "Installation" });
   expect(within(restored).getByText(/Downloading Codex…/)).toBeTruthy();
@@ -985,4 +1003,103 @@ test("Settings can recheck an unavailable update check for an external Codex", a
   expect(
     within(installation).queryByRole("button", { name: "Update Codex" }),
   ).toBeNull();
+});
+
+test("AgentPage waits 300 ms before showing Checking Codex, agent skeletons, or New Chat start skeleton", async () => {
+  vi.useFakeTimers();
+  try {
+    const pendingHarnesses = deferred<never>();
+    const pendingOptions = deferred<HarnessOptions>();
+    const client = {
+      ...spied(),
+      harnesses: vi.fn().mockReturnValue(pendingHarnesses.promise),
+      harnessOptions: vi.fn().mockReturnValue(pendingOptions.promise),
+    };
+    const view = render(<Settings client={client} initial="agent:codex" />);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Checking Codex…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Checking Codex…")).toBeTruthy();
+
+    view.unmount();
+    render(<Settings client={client} initial="agent:claude-code" />);
+    act(() => void vi.advanceTimersByTime(299));
+    expect(
+      screen.queryByRole("status", { name: "Checking claude-code" }),
+    ).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const checking = screen.getByRole("status", {
+      name: "Checking claude-code",
+    });
+    expect(
+      [...checking.querySelectorAll('[data-slot="skeleton"]')].every((el) =>
+        el.hasAttribute("data-immediate"),
+      ),
+    ).toBe(true);
+
+    cleanup();
+    const readyClient = {
+      ...spied(),
+      harnessOptions: vi.fn().mockReturnValue(pendingOptions.promise),
+    };
+    render(<Settings client={readyClient} initial="agent:claude-code" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    act(() => void vi.advanceTimersByTime(299));
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    const startSkeleton = document.querySelector('[data-slot="skeleton"]');
+    expect(startSkeleton?.hasAttribute("data-immediate")).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("CodexInstallation Check again waits for checkAgain before refetching and avoids overlapping races", async () => {
+  let infoCalls = 0;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd !== "codex_installation") return null;
+    infoCalls += 1;
+    return {
+      recommended_version: "0.169.0",
+      managed_executable: "/local/ticketd/bin/codex",
+      update: { status: "unavailable" },
+    };
+  });
+  const firstRecheck = deferred<void>();
+  const secondRecheck = deferred<void>();
+  let calls = 0;
+  const checkAgain = vi.fn(() => {
+    calls += 1;
+    return calls === 1 ? firstRecheck.promise : secondRecheck.promise;
+  });
+  const [agent] = await spied([
+    { ...BOARD[1], version: "0.168.0" },
+  ]).harnesses();
+  if (!agent) throw new Error("Expected Codex fixture");
+  render(
+    <ChatClientContext.Provider value={spied()}>
+      <CodexInstallation agent={agent} checkAgain={checkAgain} />
+    </ChatClientContext.Provider>,
+  );
+  const installation = await screen.findByRole("region", {
+    name: "Installation",
+  });
+  const checkAgainBtn = await within(installation).findByRole("button", {
+    name: "Check again",
+  });
+  await waitFor(() => expect(infoCalls).toBe(1));
+
+  fireEvent.click(checkAgainBtn);
+  fireEvent.click(checkAgainBtn);
+  expect(checkAgain).toHaveBeenCalledTimes(2);
+  expect(infoCalls).toBe(1);
+
+  await act(async () => firstRecheck.resolve());
+  expect(infoCalls).toBe(1);
+
+  await act(async () => secondRecheck.resolve());
+  await waitFor(() => expect(infoCalls).toBe(2));
 });

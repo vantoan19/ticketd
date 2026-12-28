@@ -6,6 +6,7 @@ import {
   placeBesideRow,
 } from "@/components/ui/context-menu-anchor";
 import { contextParts, MenuPartsProvider } from "@/components/ui/menu-parts";
+import { useVisited } from "@/hooks/use-visited";
 import {
   dropPressSelection,
   hasSelectionMenuHandler,
@@ -93,6 +94,7 @@ export function ContextMenuTarget({
   onOpenChange,
 }: ContextMenuTargetProps) {
   const [open, setOpen] = React.useState(false);
+  const opened = useVisited(open);
   const openedByKey = React.useRef(false);
   const keyOpenedAt = React.useRef(-Infinity);
   /** The record a keyboard open sits against, until the menu has been placed. */
@@ -197,26 +199,28 @@ export function ContextMenuTarget({
       >
         {children}
       </ContextMenuPrimitive.Trigger>
-      <ContextMenuContent
-        ref={placeMenu}
-        aria-label={label}
-        indicators={indicators}
-        onOpenAutoFocus={(event) => {
-          // From the keyboard the first row is ready; a pointer leaves focus on the menu.
-          if (!openedByKey.current) return;
-          event.preventDefault();
-          const menu = event.target instanceof Element ? event.target : null;
-          menu
-            ?.querySelector<HTMLElement>(
-              "[role^=menuitem]:not([data-disabled])",
-            )
-            ?.focus();
-        }}
-      >
-        <MenuPartsProvider value={contextParts}>
-          <Rows menu={menu} />
-        </MenuPartsProvider>
-      </ContextMenuContent>
+      {opened && (
+        <ContextMenuContent
+          ref={placeMenu}
+          aria-label={label}
+          indicators={indicators}
+          onOpenAutoFocus={(event) => {
+            // From the keyboard the first row is ready; a pointer leaves focus on the menu.
+            if (!openedByKey.current) return;
+            event.preventDefault();
+            const menu = event.target instanceof Element ? event.target : null;
+            menu
+              ?.querySelector<HTMLElement>(
+                "[role^=menuitem]:not([data-disabled])",
+              )
+              ?.focus();
+          }}
+        >
+          <MenuPartsProvider value={contextParts}>
+            <Rows menu={menu} />
+          </MenuPartsProvider>
+        </ContextMenuContent>
+      )}
     </ContextMenu>
   );
 }

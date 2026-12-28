@@ -1,6 +1,6 @@
 //! History and live updates delivered to attached views.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::pending;
 use std::sync::Arc;
 
@@ -242,24 +242,19 @@ impl Views {
         &self,
         snapshot: &mut ChatSnapshot,
         deferred: impl Iterator<Item = &'a ChatObservationBatch>,
-    ) {
-        self.preview.overlay(snapshot, deferred);
+    ) -> HashSet<String> {
+        self.preview.overlay(snapshot, deferred)
     }
 
-    pub(super) fn attach(
-        &mut self,
-        snapshot: ChatSnapshot,
-        live: ChatLive,
-        accepted: u64,
-    ) -> (ChatView, Subscription) {
+    pub(super) fn attach(&mut self, view: ChatView, accepted: u64) -> (ChatView, Subscription) {
         let (publisher, subscription) = subscription::channel();
-        self.publish_live(live.clone());
+        self.publish_live(view.live.clone());
         self.subscribers.push(AttachedView {
             publisher,
             preview_through: accepted,
-            changes_through: snapshot.sequence,
+            changes_through: view.snapshot.sequence,
         });
-        (ChatView { snapshot, live }, subscription)
+        (view, subscription)
     }
 
     pub(super) fn broadcast(&self, update: ChatUpdate) {

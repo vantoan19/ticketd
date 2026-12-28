@@ -1,4 +1,10 @@
-function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
+function startHtmlPreviewBridge({
+  nonce,
+  linkNonce,
+  parentOrigin,
+  scope,
+  destinations,
+}) {
   // A nested document belongs to the report, not to the surrounding viewer.
   if (window.parent === window || window.parent !== window.top) return;
 
@@ -23,10 +29,45 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       return;
     }
   }
+  // A Design's viewer follows where the prototype is, down to its query and hash.
+  let lastDestination;
+  function reportDestination() {
+    const path = destinations && pagePath(location.pathname);
+    if (!path) return;
+    const query = location.search.slice(1);
+    const hash = location.hash.slice(1);
+    const key = JSON.stringify([path, query, hash]);
+    if (key === lastDestination) return;
+    lastDestination = key;
+    send("destination-reached", { path, query, hash, documentId });
+  }
+
+  function goTo({ path, query, hash }) {
+    if ([path, query, hash].some((part) => typeof part !== "string")) return;
+    const here =
+      pagePath(location.pathname) === path &&
+      location.search.slice(1) === query &&
+      location.hash.slice(1) === hash;
+    if (here) {
+      lastDestination = undefined;
+      reportDestination();
+      return;
+    }
+    location.replace(
+      scope +
+        path.split("/").map(encodeURIComponent).join("/") +
+        (query && "?" + query) +
+        (hash && "#" + hash),
+    );
+  }
+
   let lastPath;
   function reportLocation() {
+    reportDestination();
     const path = pagePath(location.pathname);
     if (path && path !== lastPath) {
+      // Another page starts its own steps.
+      if (lastPath) places.forget();
       lastPath = path;
       send("location", { path, documentId });
     }
@@ -215,6 +256,11 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     "::highlight(ticketd-preview-find) { background: #ffdb71; color: #211b10; }" +
     "::highlight(ticketd-preview-find-current) { background: #ffa651; color: #211b10; }";
   const findElements = new WeakSet();
+  // Its pick-mode listeners go first, so a pick never follows a link below.
+  const places = previewPicker(document, {
+    send,
+    ignore: (element) => findElements.add(element),
+  });
   let clearPaint = [];
   let query = "";
   let matches = [];
@@ -573,6 +619,10 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       data?.nonce !== nonce
     )
       return;
+    if (destinations && data.type === "go-to") {
+      goTo(data);
+      return;
+    }
     if (data.type === "sample-canvas") {
       if (sampleCanvas(document.documentElement)) scheduleLayout();
       return;
@@ -580,6 +630,14 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
     if (data.type === "measure-layout") {
       if (animation) cancelAnimationFrame(animation);
       reportLayout(true);
+      return;
+    }
+    if (data.type === "anchor-pick") {
+      places.start();
+      return;
+    }
+    if (data.type === "anchor-stop") {
+      places.stop();
       return;
     }
     if (data.type === "restore-reading-position") {
@@ -592,7 +650,27 @@ function startHtmlPreviewBridge({ nonce, linkNonce, parentOrigin, scope }) {
       return;
     }
     if (!Number.isSafeInteger(data.requestId) || data.requestId <= 0) return;
-    if (data.type === "save-reading-position") {
+    if (data.type === "anchor-show") {
+      if (
+        typeof data.selector === "string" &&
+        data.selector.length <= 8192 &&
+        typeof data.quote === "string" &&
+        data.quote.length <= 8192
+      ) {
+        const { requestId, steps } = data;
+        if (Array.isArray(steps) && steps.length && steps.length <= 30)
+          places
+            .restore(data)
+            .catch(() => ({ found: false, restored: false }))
+            .then((result) => send("anchor-shown", { requestId, ...result }));
+        else send("anchor-shown", { requestId, found: places.show(data) });
+      }
+    } else if (destinations && data.type === "elements-request") {
+      send("elements", {
+        requestId: data.requestId,
+        items: places.targets(),
+      });
+    } else if (data.type === "save-reading-position") {
       const scroller = lastScrolledElement?.deref();
       savedReadingPosition = restoringReadingPosition ?? {
         left: window.scrollX,

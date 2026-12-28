@@ -4,7 +4,7 @@ import {
   focusableRecordTarget,
   openRecordTarget,
 } from "@/lib/context-menu-policy";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import { allowRemoval } from "@/lib/removal-guard";
 import { useCopy } from "@/components/ui/use-copy";
@@ -44,7 +44,7 @@ export function ProjectSidebarMenu({
 }) {
   const statusLine = useStatusLine();
   const { copy } = useCopy();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const openSettings = useContext(SettingsNavigation);
   const lifecycle = useProjectLifecycle(onChange, onCommitted);
   const lastArchive = useRef(0);

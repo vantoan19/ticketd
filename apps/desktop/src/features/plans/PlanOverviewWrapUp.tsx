@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ArrowRightLeft } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   Alert,
   AlertActions,
@@ -19,7 +19,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type { Plan, View } from "@/lib/api/plans";
 import { plural } from "@/lib/format";
 import { planAssignmentChoices } from "./plan-assignment";
-import { useArchivePlan, type PlanViewState } from "./usePlanView";
+import { usePlanArchive, type PlanViewState } from "./usePlanView";
 import "./plan-overview-panels.css";
 
 export function PlanOverviewWrapUp({
@@ -32,7 +32,11 @@ export function PlanOverviewWrapUp({
   state: PlanViewState;
 }) {
   const titleId = useId();
-  const archive = useArchivePlan(view.plan, state);
+  const {
+    archive,
+    pending: archiving,
+    dialog,
+  } = usePlanArchive(view.plan, state);
   const remaining = view.work?.wrap_up;
   if (!remaining) return null;
 
@@ -70,11 +74,16 @@ export function PlanOverviewWrapUp({
               }
             />
           )}
-          <Button size="sm" disabled={state.pending} onClick={archive}>
+          <Button
+            size="sm"
+            disabled={state.pending || archiving}
+            onClick={archive}
+          >
             Archive Plan
           </Button>
         </AlertActions>
       </Alert>
+      {dialog}
     </div>
   );
 }
@@ -189,13 +198,18 @@ function MoveRemainingTickets({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" disabled={state.pending}>
-          <ArrowRightLeft data-icon="inline-start" aria-hidden="true" />
+          <DesktopIcon
+            name="ArrowRightLeft"
+            size={14}
+            data-icon="inline-start"
+          />
           Move {subject}…
         </Button>
       </PopoverTrigger>
       <PopoverContent
         variant="constrained-list"
         align="start"
+        data-choices=""
         aria-label="Plan choices"
       >
         <TicketPropertyChoices

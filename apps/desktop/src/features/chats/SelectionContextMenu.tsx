@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Copy, MessageSquarePlus, Quote, SquarePen } from "lucide-react";
+import { Copy, MessageSquarePlus, Quote, SquarePen } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import {
   ContextMenuItem,

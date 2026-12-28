@@ -2,6 +2,7 @@ import * as React from "react";
 import { cn } from "cn";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { Kbd } from "@/components/ui/kbd";
+import { useVisited } from "@/hooks/use-visited";
 
 type Side = "top" | "right" | "bottom" | "left";
 
@@ -162,6 +163,7 @@ function Tooltip({
   disabled = false,
   overflowOnly = false,
   openOnPress = false,
+  deferKeyboardFocus = false,
   focusTarget,
   fallbackSide = "top",
 }: {
@@ -177,6 +179,8 @@ function Tooltip({
   overflowOnly?: boolean;
   /** Keeps an icon disclosure available to touch and pointer users on press. */
   openOnPress?: boolean;
+  /** Wait for focus to settle when cards are quickly traversed with the keyboard. */
+  deferKeyboardFocus?: boolean;
   /** Uses an existing focusable control while keeping the child as the hover anchor. */
   focusTarget?: (anchor: HTMLElement) => HTMLElement | null;
 }) {
@@ -184,6 +188,8 @@ function Tooltip({
   const hasProvider = React.useContext(ProviderMounted);
   const [open, setOpen] = React.useState(false);
   const [cut, setCut] = React.useState(false);
+  // A list holds hundreds of labels nobody opens: one is built the first time it opens.
+  const opened = useVisited(open);
   const measure = React.useCallback(
     (node: HTMLElement) => {
       if (overflowOnly)
@@ -200,6 +206,15 @@ function Tooltip({
     content === false ||
     content === "";
   const trigger = React.useRef<HTMLElement | null>(null);
+  const deferredFocus = React.useRef<number | undefined>(undefined);
+  const cancelDeferredFocus = React.useCallback(() => {
+    window.clearTimeout(deferredFocus.current);
+    deferredFocus.current = undefined;
+  }, []);
+  React.useEffect(
+    () => cancelDeferredFocus,
+    [cancelDeferredFocus, deferKeyboardFocus, disabled],
+  );
   const setTrigger = React.useCallback((node: HTMLElement | null) => {
     if (!node) setOpen(false);
     trigger.current = node;
@@ -253,6 +268,7 @@ function Tooltip({
       data-slot="tooltip"
       open={open && !disabled && (!overflowOnly || cut)}
       onOpenChange={(next) => {
+        if (deferKeyboardFocus) cancelDeferredFocus();
         if (next && (disabled || coveredByOverlay(trigger.current))) return;
         setOpen(next);
       }}
@@ -285,20 +301,42 @@ function Tooltip({
           // Inside a dialog the label never opens on focus: it would be the top
           // layer and take the Escape that should close the dialog (after Tab
           // to Close). The control keeps its accessible name.
-          if (!focusFromNavigation() || inDialog(event.currentTarget))
+          if (!focusFromNavigation() || inDialog(event.currentTarget)) {
             event.preventDefault();
+          } else if (deferKeyboardFocus) {
+            event.preventDefault();
+            if (disabled) return;
+            const target = event.currentTarget;
+            cancelDeferredFocus();
+            deferredFocus.current = window.setTimeout(() => {
+              deferredFocus.current = undefined;
+              if (
+                document.activeElement === target &&
+                !coveredByOverlay(target)
+              )
+                setOpen(true);
+            }, DELAY_MS);
+          }
         }}
+        {...(deferKeyboardFocus && {
+          onBlur: cancelDeferredFocus,
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (!NAVIGATION_KEYS.has(event.key)) cancelDeferredFocus();
+          },
+        })}
       >
         {children}
       </TooltipPrimitive.Trigger>
-      <TooltipContent side={side ?? regionSide ?? fallbackSide} align={align}>
-        {content}
-        {keys.map((key) => (
-          <Kbd key={key} tone="inverted">
-            {key}
-          </Kbd>
-        ))}
-      </TooltipContent>
+      {opened && (
+        <TooltipContent side={side ?? regionSide ?? fallbackSide} align={align}>
+          {content}
+          {keys.map((key) => (
+            <Kbd key={key} tone="inverted">
+              {key}
+            </Kbd>
+          ))}
+        </TooltipContent>
+      )}
     </TooltipPrimitive.Root>
   );
   return hasProvider ? root : <TooltipProvider>{root}</TooltipProvider>;
@@ -324,7 +362,7 @@ function TooltipContent({
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "ui-tooltip z-50 flex w-fit max-w-60 items-center gap-2 origin-(--radix-tooltip-content-transform-origin)",
+          "ui-tooltip z-50 flex w-fit flex-wrap items-center gap-2 origin-(--radix-tooltip-content-transform-origin)",
           className,
         )}
         {...props}

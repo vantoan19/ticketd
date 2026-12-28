@@ -1,29 +1,10 @@
 import { Fragment, useContext } from "react";
-import {
-  ArrowUpRight,
-  Bell,
-  BellOff,
-  CalendarClock,
-  Copy,
-  Eye,
-  EyeOff,
-  Folder,
-  Layers,
-  MessageSquare,
-  Network,
-  Search,
-  Tag,
-  Terminal,
-  Trash2,
-  Undo2,
-  Upload,
-  X,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useTicketCommands } from "@/app/use-ticket-commands";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
-import type { Project, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Project } from "@/lib/api/client";
 import type { PublicationPreview } from "@/lib/api/sources";
 import {
   TicketCommandContext,
@@ -54,7 +35,7 @@ export function OpenInGraphRow({ onSelect }: { onSelect: () => void }) {
   const { Item } = useMenuParts();
   return (
     <Item onSelect={onSelect}>
-      <Network aria-hidden="true" />
+      <DesktopIcon name="Network" size="inherit" />
       Open in graph
     </Item>
   );
@@ -64,7 +45,7 @@ export function ChatAboutRow({ onSelect }: { onSelect: () => void }) {
   const { Item } = useMenuParts();
   return (
     <Item onSelect={onSelect}>
-      <MessageSquare aria-hidden="true" />
+      <DesktopIcon name="MessageSquare" size="inherit" />
       Chat about this ticket
     </Item>
   );
@@ -91,7 +72,7 @@ export function PublishRow({
       onSelect={onSelect}
       {...(refused && { reason: publicationReason(preview) })}
     >
-      <Upload aria-hidden="true" />
+      <DesktopIcon name="Upload" size="inherit" />
       Publish to {providerName}…
     </Item>
   );
@@ -101,7 +82,7 @@ export function CopyReferenceRow({ onSelect }: { onSelect: () => void }) {
   const { Item, Shortcut } = useMenuParts();
   return (
     <Item aria-label="Copy reference" onSelect={onSelect}>
-      <Copy aria-hidden="true" />
+      <DesktopIcon name="Copy" size="inherit" />
       Copy reference
       <Shortcut>{shortcutLabel("ticket-copy-reference")}</Shortcut>
     </Item>
@@ -126,11 +107,11 @@ export function CopyForAgentRow({
       })}
       onSelect={onSelect}
     >
-      <Terminal aria-hidden="true" />
+      <DesktopIcon name="Terminal" size="inherit" />
       {command ? (
         <span className="flex min-w-0 flex-col">
           Copy for an agent
-          <span className="wrap-anywhere font-mono text-xs/4 text-muted-foreground">
+          <span className="wrap-anywhere font-mono text-ui leading-5 text-muted-foreground">
             {command}
           </span>
         </span>
@@ -152,19 +133,19 @@ export function TrashRow({
   const { Item } = useMenuParts();
   return trashed ? (
     <Item onSelect={onSelect}>
-      <Undo2 aria-hidden="true" />
+      <DesktopIcon name="Undo2" size="inherit" />
       Restore
     </Item>
   ) : (
     <Item variant="destructive" onSelect={onSelect}>
-      <Trash2 aria-hidden="true" />
+      <DesktopIcon name="Trash2" size="inherit" />
       Move to Trash
     </Item>
   );
 }
 
 export type TicketActionsProps = {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   projects: Project[];
   plans: PlanChoice[];
   /** Opens the ticket; without it the menu leaves Open out. */
@@ -178,6 +159,8 @@ export type TicketActionsProps = {
   onChooseStatus?: ((status: string) => void) | undefined;
   /** The publish dialog outlives the menu, so the host draws it. */
   onPublish: (provider: string) => void;
+  /** Optional trash handler owned by the host so any confirmation dialog outlives the menu. */
+  onTrash?: (() => void) | undefined;
 };
 
 /**
@@ -194,6 +177,7 @@ export function TicketActions({
   onDuplicate,
   onChooseStatus,
   onPublish,
+  onTrash,
 }: TicketActionsProps) {
   const { Item, Sub, SubTrigger, SubContent, Separator, Shortcut } =
     useMenuParts();
@@ -216,7 +200,7 @@ export function TicketActions({
     <>
       {onOpen && (
         <Item onSelect={onOpen}>
-          <ArrowUpRight aria-hidden="true" />
+          <DesktopIcon name="ArrowUpRight" size="inherit" />
           Open
           <Shortcut>↵</Shortcut>
         </Item>
@@ -241,7 +225,7 @@ export function TicketActions({
           </Sub>
           <Sub>
             <SubTrigger aria-label="Project">
-              <Folder aria-hidden="true" />
+              <DesktopIcon name="Folder" size="inherit" />
               Project
               <Shortcut>{shortcutLabel("ticket-project")}</Shortcut>
             </SubTrigger>
@@ -251,7 +235,7 @@ export function TicketActions({
           </Sub>
           <Sub>
             <SubTrigger aria-label="Plan">
-              <Layers aria-hidden="true" />
+              <DesktopIcon name="Layers" size="inherit" />
               Plan
               <Shortcut>{shortcutLabel("ticket-plan")}</Shortcut>
             </SubTrigger>
@@ -261,7 +245,7 @@ export function TicketActions({
           </Sub>
           <Sub>
             <SubTrigger aria-label="Tags">
-              <Tag aria-hidden="true" />
+              <DesktopIcon name="Tag" size="inherit" />
               Tags
               <Shortcut>{shortcutLabel("ticket-tags")}</Shortcut>
             </SubTrigger>
@@ -271,7 +255,7 @@ export function TicketActions({
           </Sub>
           <Sub>
             <SubTrigger aria-label="Remind me">
-              <Bell aria-hidden="true" />
+              <DesktopIcon name="Bell" size="inherit" />
               Remind me
               <Shortcut>{shortcutLabel("ticket-reminder")}</Shortcut>
             </SubTrigger>
@@ -285,9 +269,9 @@ export function TicketActions({
       {!trashed && (
         <Item disabled={follow.blocked} onSelect={() => void follow.toggle()}>
           {follow.following ? (
-            <EyeOff aria-hidden="true" />
+            <DesktopIcon name="EyeOff" size="inherit" />
           ) : (
-            <Eye aria-hidden="true" />
+            <DesktopIcon name="Eye" size="inherit" />
           )}
           {follow.following ? "Unfollow" : "Follow"}
         </Item>
@@ -312,7 +296,11 @@ export function TicketActions({
       <Separator />
       <TrashRow
         trashed={trashed}
-        onSelect={() => void trash.setTrashed(reference, !trashed)}
+        onSelect={() => {
+          if (onTrash) onTrash();
+          else
+            void trash.setTrashed(reference, !trashed, { title: ticket.title });
+        }}
       />
     </>
   );
@@ -413,7 +401,7 @@ function ProjectChoices(props: ChoiceProps) {
             value={option.value}
             disabled={commands.blocked}
           >
-            <Folder aria-hidden="true" />
+            <DesktopIcon name="Folder" size="inherit" />
             {option.label}
           </RadioItem>
         ))}
@@ -421,7 +409,7 @@ function ProjectChoices(props: ChoiceProps) {
         <>
           <Separator />
           <RadioItem value="" disabled={commands.blocked}>
-            <X aria-hidden="true" />
+            <DesktopIcon name="X" size="inherit" />
             {none.label}
           </RadioItem>
         </>
@@ -447,7 +435,7 @@ function PlanChoices(props: ChoiceProps) {
             value={option.value}
             disabled={commands.blocked}
           >
-            <Layers aria-hidden="true" />
+            <DesktopIcon name="Layers" size="inherit" />
             {option.label}
           </RadioItem>
         ))}
@@ -455,7 +443,7 @@ function PlanChoices(props: ChoiceProps) {
         <>
           <Separator />
           <RadioItem value="" disabled={commands.blocked}>
-            <X aria-hidden="true" />
+            <DesktopIcon name="X" size="inherit" />
             {none.label}
           </RadioItem>
         </>
@@ -528,7 +516,7 @@ function TagChoices(props: ChoiceProps) {
         <>
           {commands.tagGroups.length > 0 && <Separator />}
           <Item onSelect={() => openCommand("Tags", props.ticket.reference)}>
-            <Search aria-hidden="true" />
+            <DesktopIcon name="Search" size="inherit" />
             All tags…
           </Item>
         </>
@@ -561,7 +549,7 @@ function ReminderChoices(props: ChoiceProps) {
           <Item
             onSelect={() => openCommand("Reminder", props.ticket.reference)}
           >
-            <CalendarClock aria-hidden="true" />
+            <DesktopIcon name="CalendarClock" size="inherit" />
             Custom…
           </Item>
         </>
@@ -571,7 +559,7 @@ function ReminderChoices(props: ChoiceProps) {
           disabled={commands.pending || commands.blocked}
           onSelect={() => void commands.apply("dismiss")}
         >
-          <BellOff aria-hidden="true" />
+          <DesktopIcon name="BellOff" size="inherit" />
           Dismiss reminder
         </Item>
       )}

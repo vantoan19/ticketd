@@ -1,5 +1,6 @@
 import { useState, type MouseEventHandler, type ReactNode } from "react";
-import { Bookmark } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { useVisible } from "@/lib/workspace-reads";
 import type { Attachment } from "@/lib/api/attachments";
 import type { Availability } from "@/lib/sync-review-api";
 import { formatSize } from "./format-size";
@@ -9,7 +10,7 @@ import { FileIcon } from "./AttachmentThumbnail";
 import { FileCard, FileCardExcerpt, ReportCardStill } from "./FileCard";
 import { useMissing } from "./attachment-missing";
 import { useDriveType, type DriveType } from "./drive-type";
-import { useStill } from "./attachment-still";
+import { stillKind, useStill } from "./attachment-still";
 import { useNearViewport } from "./use-near-viewport";
 
 /** The tile's word: the extension (`LOG`, `P12`), with `↗` for a Drive reference. */
@@ -69,9 +70,9 @@ export function AttachmentCard({
   file,
   label,
   keptVersionLabel,
-  meta,
   storage,
   storageKnown = true,
+  storageCurrent = true,
   showTextExcerpt = false,
   onOpen,
   action,
@@ -81,8 +82,6 @@ export function AttachmentCard({
   /** An authored label that differs from the file's name: it names the card. */
   label?: string | undefined;
   keptVersionLabel?: string | undefined;
-  /** Optional internal footer metadata rendered cleanly inside the card. */
-  meta?: ReactNode;
   storage?: Availability | undefined;
   /**
    * False until the first availability read answers: nothing is asked of the file
@@ -90,20 +89,26 @@ export function AttachmentCard({
    * storage is not taken for a lost or undrawable one.
    */
   storageKnown?: boolean;
+  storageCurrent?: boolean;
   showTextExcerpt?: boolean;
   onOpen: MouseEventHandler<HTMLButtonElement>;
   action?: ReactNode;
   width?: number | undefined;
 }) {
-  const [ref, near] = useNearViewport<HTMLDivElement>();
+  const visible = useVisible();
+  // A report's still is a live page of several MB: it goes when the card is far away.
+  const [ref, near] = useNearViewport<HTMLDivElement>(
+    stillKind(file) === "html" && "screen",
+  );
   const here =
     storageKnown && (storage === undefined || storage.state === "downloaded");
   const still = useStill(
     file,
     near && here,
     showTextExcerpt ? "all-with-text" : "all",
+    storageCurrent,
   );
-  const missing = useMissing(file, near && here);
+  const missing = useMissing(file, here, near && storageCurrent);
   const drive = useDriveType(file, near);
   const [broken, setBroken] = useState<string | null>(null);
   const named = label && label !== file.display_name ? label : undefined;
@@ -122,9 +127,10 @@ export function AttachmentCard({
       caption={
         keptVersionLabel ? (
           <>
-            <Bookmark
-              aria-hidden="true"
-              className="me-1 inline size-3 fill-current align-text-top"
+            <DesktopIcon
+              name="Bookmark"
+              size={12}
+              className="me-1 inline align-text-top"
             />
             <span className="sr-only">Kept version </span>
             {keptVersionLabel}
@@ -145,7 +151,6 @@ export function AttachmentCard({
         />
       }
       label={tileLabel(file, drive)}
-      meta={meta}
       still={
         still?.kind === "image" ? (
           <img
@@ -165,7 +170,7 @@ export function AttachmentCard({
             alt=""
             onError={() => setBroken(still.url)}
           />
-        ) : still?.kind === "html" ? (
+        ) : still?.kind === "html" && visible ? (
           <ReportCardStill srcdoc={still.srcdoc} />
         ) : still?.kind === "text" ? (
           <FileCardExcerpt text={still.text} />

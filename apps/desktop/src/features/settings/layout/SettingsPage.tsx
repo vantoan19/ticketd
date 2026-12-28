@@ -1,6 +1,11 @@
 import { ShellNoticeSlot } from "@/components/ui/list-header";
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, Menu, type LucideIcon } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  Menu,
+  type SettingsIcon,
+} from "@/features/settings/icons";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -38,7 +43,7 @@ export function SettingsPage({
   group: string;
   /** Breadcrumb page name, in the foreground color. */
   label: string;
-  icon: LucideIcon;
+  icon: SettingsIcon;
   iconContent?: ReactNode;
   /** The `h1`; the label unless the page names itself differently. */
   title?: ReactNode;
@@ -84,8 +89,13 @@ export function SettingsPage({
   const mobile = useIsMobile();
   // Opening a page replaces what held focus; land on its title.
   useEffect(() => {
-    if (!hidden && focusTitle)
+    if (!hidden && focusTitle) {
+      if (scrollTitleIntoView) {
+        const scroller = shell.current?.closest<HTMLElement>(".settings-page");
+        if (scroller) scroller.scrollTop = 0;
+      }
       heading.current?.focus({ preventScroll: !scrollTitleIntoView });
+    }
   }, [hidden, focusTitle, scrollTitleIntoView]);
   // An in-place action (Install, Continue, Allow) can remove the very control
   // that held focus, which drops it on the body: the next Tab would start at the
@@ -174,7 +184,7 @@ export function SettingsPage({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="-ml-2"
+            className="-mr-0.5"
             aria-label={`Back to ${drillIn.parent}`}
             onClick={drillIn.onBack}
           >
@@ -197,7 +207,7 @@ export function SettingsPage({
             <Menu aria-hidden="true" />
             {label}
             <ChevronDown aria-hidden="true" />
-            {setup && <StatusDot tone="attention" />}
+            {setup && <StatusDot tone="attention" size={8} />}
           </Button>
         ) : (
           <nav aria-label="Breadcrumb">
@@ -229,7 +239,9 @@ export function SettingsPage({
             className="settings-page-header"
             data-wordmark={wordmark || undefined}
           >
-            {!wordmark && <IconTile>{iconContent ?? <Icon />}</IconTile>}
+            {!wordmark && (
+              <IconTile>{iconContent ?? <Icon size={20} />}</IconTile>
+            )}
             <div className="settings-page-heading">
               <div className="settings-page-title-line">
                 <h1 ref={heading} tabIndex={-1}>

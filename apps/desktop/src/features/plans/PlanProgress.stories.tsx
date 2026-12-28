@@ -80,6 +80,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const UnderReview: Story = {
+  args: { size: 16 },
   tags: [
     "canonical",
     "manifest",

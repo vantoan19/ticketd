@@ -98,16 +98,15 @@ test("Copy path copies the full path and confirms on the button", async () => {
   expect((await screen.findByText("Copied")).textContent).toBe("Copied");
 });
 
-test("a failed copy says so on the button", async () => {
+test("a failed copy announces the reason and keeps the action named", async () => {
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
   });
   render(<LocationSection />);
   fireEvent.click(await screen.findByRole("button", { name: "Copy path" }));
-  expect(
-    await screen.findByRole("button", { name: "Copy unavailable" }),
-  ).toBeTruthy();
+  await screen.findByText("Couldn't copy path: the clipboard refused it.");
+  expect(screen.getByRole("button", { name: "Copy path" })).toBeTruthy();
 });
 
 test("Show in the file manager reveals the file, and a failure lands in the footer", async () => {

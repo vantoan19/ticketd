@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useRef, type KeyboardEvent } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { fitScale, type Size } from "./image-layout";
 import { ImageStage } from "./ImageStage";
 import type { Attachment } from "@/lib/api/attachments";
@@ -17,24 +17,39 @@ const file: Attachment = {
   locator: "shot-1/bytes/refund-after-fix.png",
 };
 
-function Stage({ width, height }: Size) {
+/** `bars` is the room its scrollbars take while the picture is wider than the stage. */
+function Stage({
+  width,
+  height,
+  bars = 0,
+  ...known
+}: Size & {
+  bars?: number;
+  size?: Size;
+  onNaturalSize?: (size: Size) => void;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useRef<((event: KeyboardEvent) => void) | null>(null);
   return (
     <div
       ref={(node) => {
         scroller.current = node;
-        if (node)
-          Object.defineProperties(node, {
-            clientWidth: { value: width },
-            clientHeight: { value: height },
-          });
+        if (!node) return;
+        const taken = () => {
+          const drawn = node.querySelector("img")?.style.width ?? "";
+          return Number.parseFloat(drawn) > width ? bars : 0;
+        };
+        Object.defineProperties(node, {
+          clientWidth: { get: () => width - taken() },
+          clientHeight: { get: () => height - taken() },
+        });
       }}
       data-testid="stage"
       tabIndex={-1}
       onKeyDown={(event) => keys.current?.(event)}
     >
       <ImageStage
+        {...known}
         file={file}
         url="attachment-media://localhost/w/shot-1"
         onError={() => {}}
@@ -65,12 +80,80 @@ test("fit works out the scale that keeps a picture whole and never enlarges it",
   const room = { width: 1000, height: 400 };
   expect(fitScale({ width: 1600, height: 900 }, room)).toBeCloseTo(400 / 900);
   expect(fitScale({ width: 400, height: 200 }, room)).toBe(1);
+  // A docked viewer asks to enlarge a small picture, and it still has to fit.
+  expect(fitScale({ width: 200, height: 100 }, room, 1.55)).toBe(1.55);
+  expect(fitScale({ width: 400, height: 320 }, room, 1.55)).toBe(1.25);
   // A tiny picture is drawn at least 128px on its short side.
   expect(fitScale({ width: 32, height: 32 }, room)).toBe(4);
   // Before the stage is measured the picture is shown at its own size.
   expect(
     fitScale({ width: 400, height: 100 }, { width: -40, height: -92 }),
   ).toBe(1);
+});
+
+test("a picture whose size is known has its place before it loads", () => {
+  const onNaturalSize = vi.fn();
+  render(
+    <Stage
+      width={1064}
+      height={504}
+      size={{ width: 1600, height: 900 }}
+      onNaturalSize={onNaturalSize}
+    />,
+  );
+  const image = screen.getByRole("img", { name: file.display_name });
+  expect(zoomOf()).toBe("44%");
+  expect(Number.parseFloat(image.style.width)).toBeCloseTo((1600 * 400) / 900);
+  expect(image.hasAttribute("data-unsized")).toBe(false);
+  expect(image.hasAttribute("data-loading")).toBe(true);
+  Object.defineProperties(image, {
+    naturalWidth: { value: 1600 },
+    naturalHeight: { value: 900 },
+  });
+  fireEvent.load(image);
+  expect(image.hasAttribute("data-loading")).toBe(false);
+  // Nothing new to tell, so the pane around the picture is not drawn again.
+  expect(onNaturalSize).not.toHaveBeenCalled();
+});
+
+test("a picture's room is measured without the scrollbars its full size would bring", () => {
+  render(
+    <Stage
+      width={700}
+      height={692}
+      bars={10}
+      size={{ width: 2560, height: 1600 }}
+    />,
+  );
+  const image = screen.getByRole("img", { name: file.display_name });
+  expect(Number.parseFloat(image.style.width)).toBe(700 - 2 * 32);
+});
+
+test("opening a picture sets its source once, so it loads once", () => {
+  const set = vi.spyOn(HTMLImageElement.prototype, "setAttribute");
+  render(<Stage width={1064} height={504} />);
+  expect(set.mock.calls.filter(([name]) => name === "src")).toHaveLength(1);
+  set.mockRestore();
+});
+
+test("a photo turned upright as it loads takes its new sides", () => {
+  const onNaturalSize = vi.fn();
+  render(
+    <Stage
+      width={1064}
+      height={504}
+      size={{ width: 1600, height: 900 }}
+      onNaturalSize={onNaturalSize}
+    />,
+  );
+  const image = screen.getByRole("img", { name: file.display_name });
+  Object.defineProperties(image, {
+    naturalWidth: { value: 900 },
+    naturalHeight: { value: 1600 },
+  });
+  fireEvent.load(image);
+  expect(onNaturalSize).toHaveBeenCalledWith({ width: 900, height: 1600 });
+  expect(zoomOf()).toBe("25%");
 });
 
 test("a picture sits above a zoom bar, and Fit is pressed until it is zoomed", () => {

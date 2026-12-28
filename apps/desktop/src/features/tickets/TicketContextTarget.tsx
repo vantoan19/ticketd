@@ -7,7 +7,7 @@ import {
   focusableRecordTarget,
   openRecordTarget,
 } from "@/lib/context-menu-policy";
-import type { Project, Ticket } from "@/lib/api/client";
+import type { BrowseTicket, Project } from "@/lib/api/client";
 import { BulkActions } from "./bulk-ticket-actions";
 import { BulkTagDialog } from "./BulkTagDialog";
 import { Duplicates } from "./Duplicates";
@@ -15,6 +15,7 @@ import { useTicketChanged } from "./open-ticket";
 import { PublishDialog } from "./PublishToSource";
 import { TicketActions } from "./ticket-actions";
 import { ticketsLabel, type PlanChoice } from "./ticket-actions-support";
+import { useTicketTrash } from "./use-ticket-trash";
 import type { BulkEdit } from "./useBulkEdit";
 
 type Dialog =
@@ -41,14 +42,14 @@ export function TicketContextTarget({
   onOpenChange,
   children,
 }: {
-  ticket: Ticket;
+  ticket: BrowseTicket;
   projects: Project[];
   plans: PlanChoice[];
   onOpen: () => void;
   /** The list's bulk selection; a Board has none. */
   bulk?: BulkEdit;
   /** The tickets the list shows, for the bulk menu's counts. */
-  listed?: Ticket[];
+  listed?: BrowseTicket[];
   /** The ticket is open in the detail pane. */
   open?: boolean;
   ring?: ContextRing;
@@ -59,6 +60,7 @@ export function TicketContextTarget({
   children: ReactElement;
 }) {
   const changed = useTicketChanged();
+  const trash = useTicketTrash(changed);
   const opener = useRef<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -111,12 +113,20 @@ export function TicketContextTarget({
               onPublish={(provider) =>
                 openDialog({ kind: "publish", provider })
               }
+              onTrash={() => {
+                opener.current = focusableRecordTarget(openRecordTarget());
+                void trash.setTrashed(ticket.reference, !ticket.trashed, {
+                  title: ticket.title,
+                  returnFocus: opener,
+                });
+              }}
             />
           )
         }
       >
         {children}
       </ContextMenuTarget>
+      {trash.dialog}
       {dialog?.kind === "publish" && (
         <PublishDialog
           open={dialogOpen}

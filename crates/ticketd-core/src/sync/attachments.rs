@@ -149,42 +149,76 @@ fn attachment_exists(connection: &Connection, id: &str) -> Result<bool, Error> {
     )?)
 }
 
-/// Legacy transfer writes only original locators. Status also lists new files
-/// awaiting publication through history, unless the cached manifest holds them.
-fn awaiting_upload(
-    connection: &Connection,
-    legacy_transfer: bool,
-) -> Result<Vec<Attachment>, Error> {
+const RETAINED_LOCAL: &str = "FROM attachments a
+    WHERE a.kind = 'local_snapshot' AND a.quarantined = 0 AND a.purge_state = 'retained'";
+const ORIGINAL_LOCATOR: &str = "a.locator = a.id || '/bytes/' || a.original_filename";
+
+/// The legacy transfer writes the original locators that still need an upload.
+fn awaiting_upload(connection: &Connection) -> Result<Vec<Attachment>, Error> {
     let mut statement = connection.prepare(&format!(
-        "SELECT {} FROM attachments a WHERE a.kind = 'local_snapshot' AND a.quarantined = 0 AND a.purge_state = 'retained'
-         AND (a.locator = a.id || '/bytes/' || a.original_filename OR (NOT ?1 AND NOT EXISTS (
-            SELECT 1 FROM sync_files f WHERE f.kind = 'devices' AND f.id = ?3
-              AND (json_type(f.content, '$.attachments.\"' || a.id || '\"') IS NOT NULL
-                   OR json_type(f.content, '$.histories.\"' || a.id || '\"') IS NOT NULL)
-         )))
-         AND a.id NOT IN (SELECT id FROM sync_attachments WHERE NOT (?1 AND failed IS ?2 AND version IS NULL)) ORDER BY a.rowid",
+        "SELECT {} {RETAINED_LOCAL} AND {ORIGINAL_LOCATOR}
+         AND a.id NOT IN (SELECT id FROM sync_attachments WHERE NOT (failed IS ?1 AND version IS NULL))
+         ORDER BY a.rowid",
         attachments::ATTACHMENT_COLUMNS,
     ))?;
     Ok(statement
-        .query_map(
-            params![legacy_transfer, UNREADABLE_HERE, MANIFEST],
-            attachments::attachment_row,
-        )?
+        .query_map([UNREADABLE_HERE], attachments::attachment_row)?
         .collect::<Result<_, _>>()?)
 }
 
-/// What the status lists as Attachments still to upload.
-pub(super) fn pending_uploads(connection: &Connection) -> Result<Vec<SyncItem>, Error> {
-    Ok(awaiting_upload(connection, false)?
-        .into_iter()
-        .map(|attachment| SyncItem {
+/// Count all the pending Attachments while naming only what fits in the status.
+pub(super) fn pending_uploads(
+    connection: &Connection,
+    limit: usize,
+) -> Result<(u64, Vec<SyncItem>), Error> {
+    // Status includes files awaiting first publication through history as well.
+    let pending_filter = format!(
+        r#"{RETAINED_LOCAL}
+         AND a.id NOT IN (SELECT id FROM sync_attachments)
+         AND ({ORIGINAL_LOCATOR} OR NOT EXISTS (
+            SELECT 1 FROM sync_files f WHERE f.kind = 'devices' AND f.id = ?1
+              AND (json_type(f.content, '$.attachments."' || a.id || '"') IS NOT NULL
+                   OR json_type(f.content, '$.histories."' || a.id || '"') IS NOT NULL)
+         ))"#
+    );
+    if limit == 0 {
+        let total = connection.query_row(
+            &format!("SELECT COUNT(*) {pending_filter}"),
+            [MANIFEST],
+            |row| row.get(0),
+        )?;
+        return Ok((total, Vec::new()));
+    }
+
+    let mut statement = connection.prepare(&format!(
+        "SELECT a.rowid, a.id, a.display_name, a.size_bytes {pending_filter}
+         ORDER BY a.rowid LIMIT ?2"
+    ))?;
+    let mut rows = statement.query(params![MANIFEST, limit])?;
+    let mut page = Vec::new();
+    let mut last_rowid = None;
+    while let Some(row) = rows.next()? {
+        last_rowid = Some(row.get::<_, i64>(0)?);
+        page.push(SyncItem {
             kind: RecordKind::Attachment,
-            id: attachment.id,
-            title: attachment.display_name,
+            id: row.get(1)?,
+            title: row.get(2)?,
             reference: None,
-            size_bytes: attachment.size_bytes,
-        })
-        .collect())
+            size_bytes: row.get(3)?,
+        });
+    }
+
+    let mut total = page.len() as u64;
+    // A short page already counted everything. A full page only needs the
+    // remaining rows, in the same read snapshot as the names.
+    if let Some(last_rowid) = last_rowid.filter(|_| page.len() == limit) {
+        total += connection.query_row(
+            &format!("SELECT COUNT(*) {pending_filter} AND a.rowid > ?2"),
+            params![MANIFEST, last_rowid],
+            |row| row.get::<_, u64>(0),
+        )?;
+    }
+    Ok((total, page))
 }
 
 fn mark_upload_unreadable(connection: &Connection, id: &str) -> Result<(), Error> {
@@ -269,6 +303,8 @@ impl Receiving<'_> {
         self.received += written as u64;
         if self.received - self.saved >= PROGRESS_STEP {
             self.saved = self.received;
+            // The desktop rechecks active downloads on its shared poll. Only
+            // start and completion update the Workspace change token.
             self.connection
                 .execute(
                     "UPDATE sync_attachments SET progress = ?5
@@ -297,6 +333,20 @@ fn hex(hash: Sha256) -> String {
 }
 
 impl Workspace {
+    /// The Files the shared manifest lists, and the payloads it says are stored.
+    pub(super) fn published_attachments(
+        &self,
+    ) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
+        let manifest = self.cached_attachment_manifest()?;
+        let mut payloads: BTreeSet<String> = manifest.attachments.keys().cloned().collect();
+        for history in manifest.histories.values() {
+            if let Some(history) = history.readable() {
+                payloads.extend(history.stored_payloads().map(str::to_owned));
+            }
+        }
+        Ok((manifest.attachments.into_keys().collect(), payloads))
+    }
+
     /// Upload the bytes of Attachments the storage does not hold, then bring
     /// the manifest and this Workspace's Attachment records in line. Runs
     /// before records sync, so a record never names an Attachment whose bytes
@@ -333,7 +383,7 @@ impl Workspace {
             .map(|merge| Ok((merge_key(&merge), serde_json::to_value(&merge)?)))
             .collect::<Result<Vec<_>, Error>>()?;
         let mut uploaded = BTreeSet::new();
-        for attachment in awaiting_upload(&self.connection, true)? {
+        for attachment in awaiting_upload(&self.connection)? {
             // Keep the selected original locator even if Replace moves the current row.
             let id = &attachment.id;
             let readable = attachments::validate_attachment_bytes(&self.connection, &attachment)
@@ -470,11 +520,8 @@ impl Workspace {
                     continue;
                 }
                 let local: Option<String> = connection
-                    .query_row(
-                        "SELECT display_name FROM attachments WHERE id = ?1",
-                        [id],
-                        |row| row.get(0),
-                    )
+                    .prepare_cached("SELECT display_name FROM attachments WHERE id = ?1")?
+                    .query_row([id], |row| row.get(0))
                     .optional()?;
                 let history = manifest.histories.get(id).and_then(revisions::ManifestHistory::readable);
                 match local {
@@ -503,12 +550,13 @@ impl Workspace {
                             )?;
                         }
                         if history.is_none() {
-                            connection.execute(
-                                "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
-                                    progress = 0, attempts = 0, failed = NULL
-                                 WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
-                                params![id, entry.version, entry.sha256],
-                            )?;
+                            connection
+                                .prepare_cached(
+                                    "UPDATE sync_attachments SET version = ?2, sha256 = ?3, state = 'not_downloaded',
+                                        progress = 0, attempts = 0, failed = NULL
+                                     WHERE id = ?1 AND state != 'downloaded' AND version IS NOT ?2",
+                                )?
+                                .execute(params![id, entry.version, entry.sha256])?;
                         }
                     }
                 }
@@ -1003,6 +1051,35 @@ mod tests {
     #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
     use super::*;
+    use crate::{attachment_previews::OPENED, sync::remote::FakeRemote};
+
+    /// Versions are applied inside the write transaction, and opening a file there for
+    /// each one made every other save wait for as long as all of them took.
+    #[test]
+    fn an_idle_run_opens_only_the_earlier_versions_it_would_fetch() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+        let remote = FakeRemote::new();
+        workspace
+            .sync_connect("fixture-drive", "fixture@example.invalid")
+            .unwrap();
+        workspace.sync_upload_workspace(&remote, "Fixture").unwrap();
+        let replacement = directory.path().join("updated.txt");
+        fs::write(&replacement, b"updated").unwrap();
+        for index in 0..5 {
+            let file = workspace
+                .import_attachment_bytes(&index.to_string(), "notes.txt", b"original", |_, _| true)
+                .unwrap();
+            workspace
+                .update_attachment_content(&file.id, &replacement, None)
+                .unwrap();
+        }
+        assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+
+        OPENED.with(|opened| opened.set(0));
+        assert_eq!(workspace.sync_now(&remote).unwrap().recovery, None);
+        assert_eq!(OPENED.with(std::cell::Cell::get), 5);
+    }
 
     #[test]
     fn initial_upload_keeps_the_original_snapshot_if_the_file_is_replaced() {
@@ -1012,7 +1089,7 @@ mod tests {
         let original = syncing
             .import_attachment_bytes("request-1", "notes.txt", b"original", |_, _| true)
             .unwrap();
-        let selected = awaiting_upload(&syncing.connection, true).unwrap();
+        let selected = awaiting_upload(&syncing.connection).unwrap();
         let mut editor = Workspace::open(&path).unwrap();
         let replacement = directory.path().join("updated.txt");
         fs::write(&replacement, b"updated").unwrap();
@@ -1020,11 +1097,7 @@ mod tests {
             .update_attachment_content(&original.id, &replacement, Some("editor"))
             .unwrap();
 
-        assert!(
-            awaiting_upload(&syncing.connection, true)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(awaiting_upload(&syncing.connection).unwrap().is_empty());
         let [selected] = selected.as_slice() else {
             panic!("one original snapshot should await upload");
         };

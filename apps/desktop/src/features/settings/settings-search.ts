@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from "@/lib/platform";
 import { SCOPE_CAPTIONS } from "@/lib/shortcuts";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
@@ -70,6 +71,27 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "attention",
   },
   {
+    title: "Default terminal folder",
+    description: "Changes apply to new terminals.",
+    keywords:
+      "terminal shell home folder default directory working directory path start",
+    section: "terminal",
+  },
+  {
+    title: "Open links",
+    description: `Links in Chats, tickets and Documents. ${isWindowsPlatform() ? "Ctrl-click" : "⌘-click"} always opens your browser.`,
+    keywords:
+      "browser web link links ask each time in ticketd default browser external",
+    section: "browser",
+  },
+  {
+    title: "Clear browsing data",
+    description: "Signs you out of every site and clears cookies and cache.",
+    keywords:
+      "browser sign in sign out cookies cache session website storage clear",
+    section: "browser",
+  },
+  {
     title: "Show icon in menu bar",
     description:
       "Left-click opens Quick Capture. Right-click opens the ticketd menu.",
@@ -79,21 +101,19 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   {
     title: "Keep running in tray when closing the window",
     description:
-      "Closing the main window hides it instead of quitting. Active background work still stays in the tray even when this is off.",
+      "Closing the window hides ticketd. Active work always stays in the tray.",
     keywords: "tray background close window hide quit",
     section: "quick-capture",
   },
   {
     title: "Open Quick Capture",
-    description:
-      "Works from any application. Also listed under Help › Keyboard shortcuts.",
+    description: "Works in any app. Also listed in Help › Keyboard shortcuts.",
     keywords: "global shortcut hotkey keybinding quick capture ticket document",
     section: "quick-capture",
   },
   {
     title: "Screen Recording permission",
-    description:
-      "Needed on macOS to capture regions or windows from other apps into Quick Capture.",
+    description: "Required on macOS to capture windows and selected regions.",
     keywords:
       "screenshot screen capture permission privacy macos system settings",
     section: "quick-capture",
@@ -182,9 +202,9 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "agent-skills",
   },
   {
-    title: "Agents on this computer",
+    title: "Chat apps on this computer",
     description:
-      "The skill calls the ticketd command from Command line. To run these agents inside ticketd, see Agents.",
+      "The skill calls the ticketd command from Command line. To run these agents inside ticketd, see Chat apps.",
     keywords: "claude codex detected replace check again",
     section: "agent-skills",
   },
@@ -192,7 +212,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     title: "On this computer",
     description: "To use ticketd from an agent’s terminal, see Agent skills.",
     keywords:
-      "agents harness claude code codex antigravity installed detected version signed in check again copy command",
+      "chat apps agents harness claude code codex antigravity installed detected version signed in check again copy command",
     section: "agents",
   },
   {
@@ -387,8 +407,8 @@ export function sourceEntries(
   name: string,
   fields: string[] = [],
   label: string = name,
+  section: SettingsPageId = `source-${connection}`,
 ): SettingsEntry[] {
-  const section: SettingsPageId = `source-${connection}`;
   if (connection === "github")
     return [
       {

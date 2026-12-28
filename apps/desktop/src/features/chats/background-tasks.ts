@@ -51,10 +51,12 @@ export const isQuiet = isPersistent;
 
 /** "2 shells · 1 monitor", by kind in a fixed order. */
 export function kindCounts(tasks: readonly Pick<BackgroundTask, "kind">[]) {
-  return KINDS.flatMap(({ kind, one, many }) => {
+  const kinds = KINDS.flatMap(({ kind, one, many }) => {
     const n = tasks.filter((task) => task.kind === kind).length;
     return n === 0 ? [] : [`${n} ${n === 1 ? one : many}`];
-  }).join(" · ");
+  });
+  // Many kinds at once read as one number, not a list of kinds.
+  return kinds.length > 2 ? tasksWords(tasks.length) : kinds.join(" · ");
 }
 
 /** How long a running task has gone, or nothing before a second. */

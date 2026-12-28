@@ -125,7 +125,8 @@ pub(crate) use github::{
 pub(crate) use github_integration::migrate as migrate_github_integration;
 pub use github_integration::{
     GITHUB_INTEGRATION, GithubHost, GithubIntegration, GithubMigrationNotice, GithubProjectSite,
-    GithubReadiness, GithubRepository, GithubRepositoryRule, VerifiedGithubLogin, sign_in_github,
+    GithubReadiness, GithubReadinessSnapshot, GithubRepository, GithubRepositoryRule,
+    GithubSavedRepositories, VerifiedGithubLogin, sign_in_github,
 };
 pub use presentation::{
     ConnectionLink, FieldPresentation, IssueName, PullRequestLink, SignInGuidance,
@@ -519,11 +520,8 @@ fn connection_removed_at(
     ticket_id: &str,
 ) -> Result<Option<String>, Error> {
     Ok(connection
-        .query_row(
-            "SELECT removed_at FROM source_connection_removals WHERE ticket_id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT removed_at FROM source_connection_removals WHERE ticket_id = ?1")?
+        .query_row([ticket_id], |row| row.get(0))
         .optional()?)
 }
 
@@ -606,6 +604,36 @@ pub(crate) fn cached_description(
         Some(raw) => Ok(Some(Cow::Owned(serde_json::from_str(&raw)?))),
         None => Ok(Engine::builtin_description(provider).map(Cow::Borrowed)),
     }
+}
+
+/// Source presentation for all providers represented in a Ticket page.
+pub(crate) fn cached_descriptions<'a>(
+    connection: &Connection,
+    providers: impl Iterator<Item = &'a str>,
+) -> Result<std::collections::HashMap<String, Cow<'static, SourceDescription>>, Error> {
+    let providers: std::collections::HashSet<_> = providers.collect();
+    if providers.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT provider, description FROM source_presentations
+         WHERE provider IN (SELECT value FROM json_each(?1))",
+    )?;
+    let mut descriptions = std::collections::HashMap::new();
+    for row in statement.query_map([serde_json::to_string(&providers)?], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (provider, description) = row?;
+        descriptions.insert(provider, Cow::Owned(serde_json::from_str(&description)?));
+    }
+    for provider in providers {
+        if !descriptions.contains_key(provider)
+            && let Some(description) = Engine::builtin_description(provider)
+        {
+            descriptions.insert(provider.to_owned(), Cow::Borrowed(description));
+        }
+    }
+    Ok(descriptions)
 }
 
 pub(crate) fn display_parts(
@@ -1020,7 +1048,7 @@ impl Workspace {
         }
         let default_name = engine.descriptor(provider)?.name;
         let name = connection_name(name.unwrap_or(&default_name))?;
-        self.write_source(engine, &id, Some((provider, name)), None, raw)
+        self.write_source(engine, &id, Some((provider, name)), None, None, raw)
     }
 
     pub fn update_source_connection(
@@ -1030,7 +1058,23 @@ impl Workspace {
         raw: &ConfigValues,
     ) -> Result<SaveOutcome, Error> {
         let previous = configured_source(&self.connection, id)?;
-        self.write_source(engine, id, None, previous.as_ref(), raw)
+        self.write_source(engine, id, None, previous.as_ref(), None, raw)
+    }
+
+    /// Updates an existing connection only when it belongs to `provider`.
+    pub fn update_source_connection_for_provider(
+        &mut self,
+        engine: &Engine,
+        provider: &str,
+        id: &str,
+        raw: &ConfigValues,
+    ) -> Result<SaveOutcome, Error> {
+        let previous =
+            configured_source(&self.connection, id)?.ok_or_else(|| unknown_connection(id))?;
+        if previous.saved.provider != provider {
+            return Err(wrong_source_provider(id, &previous.saved.provider));
+        }
+        self.write_source(engine, id, None, Some(&previous), Some(provider), raw)
     }
 
     /// Build an edit from the saved settings and reject it if the connection
@@ -1044,7 +1088,7 @@ impl Workspace {
         let previous =
             configured_source(&self.connection, id)?.ok_or_else(|| unknown_connection(id))?;
         let values = edit(&previous.saved)?;
-        self.write_source(engine, id, None, Some(&previous), &values)
+        self.write_source(engine, id, None, Some(&previous), None, &values)
     }
 
     /// Re-enter only credentials and keep discovery rules and account binding.
@@ -1104,6 +1148,7 @@ impl Workspace {
     }
 
     /// Saves the existing connection, or creates the first one for this provider.
+    /// Refuses when `id` already belongs to a different provider.
     pub fn save_source(
         &mut self,
         engine: &Engine,
@@ -1111,7 +1156,7 @@ impl Workspace {
         raw: &ConfigValues,
     ) -> Result<SaveOutcome, Error> {
         if self.saved_source(id)?.is_some() {
-            self.update_source_connection(engine, id, raw)
+            self.update_source_connection_for_provider(engine, id, id, raw)
         } else {
             self.add_source_connection(engine, id, None, None, raw)
         }
@@ -1123,6 +1168,7 @@ impl Workspace {
         id: &str,
         add: Option<(&str, &str)>,
         previous: Option<&ConfiguredSource>,
+        expected_provider: Option<&str>,
         raw: &ConfigValues,
     ) -> Result<SaveOutcome, Error> {
         let provider = match add {
@@ -1177,6 +1223,11 @@ impl Workspace {
             } else {
                 let current =
                     configured_source(transaction, id)?.ok_or_else(|| unknown_connection(id))?;
+                if let Some(expected_provider) = expected_provider
+                    && current.saved.provider != expected_provider
+                {
+                    return Err(wrong_source_provider(id, &current.saved.provider));
+                }
                 if previous.is_none_or(|previous| previous.revision != current.revision) {
                     return Err(stale_source());
                 }
@@ -1329,6 +1380,13 @@ fn stale_source() -> Error {
     SourceError::InvalidConfiguration(vec![FieldIssue::for_form(
         "this connection changed while it was being checked; load it again",
     )])
+    .into()
+}
+
+fn wrong_source_provider(id: &str, actual: &str) -> Error {
+    SourceError::InvalidConfiguration(vec![FieldIssue::for_form(format!(
+        "Connection '{id}' belongs to a different source provider ('{actual}')"
+    ))])
     .into()
 }
 

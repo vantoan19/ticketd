@@ -6,6 +6,7 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 import { TicketPicker } from "./TicketPicker";
+import { DraftBlockerPicker } from "./DraftPropertyPicker";
 
 const tickets = [
   ticketFor("T-DS9", { title: "Check dependencies for T-DS12" }),
@@ -27,7 +28,7 @@ function installSearch() {
       if (match) return match;
       throw new Error("Ticket not found");
     }
-    if (command === "search_tickets" && query) {
+    if (command === "search_tickets" && query !== undefined) {
       return tickets.filter((ticket) =>
         [ticket.reference, ticket.title].some((text) =>
           text.toLowerCase().includes(query.toLowerCase()),
@@ -112,4 +113,36 @@ const meta = {
 export default meta;
 export const Search: StoryObj<typeof meta> = {
   tags: ["canonical", "manifest", "intent-ticket-picker", "intent-find-ticket"],
+};
+
+function BlockedBy() {
+  useLayoutEffect(installSearch, []);
+  const [blockers, setBlockers] = useState<string[]>([]);
+  return (
+    <DraftBlockerPicker
+      values={blockers}
+      onChange={setBlockers}
+      disabled={false}
+    />
+  );
+}
+
+export const Blockers: StoryObj<typeof meta> = {
+  render: () => <BlockedBy />,
+  tags: [
+    "canonical",
+    "manifest",
+    "intent-add-blocker",
+    "intent-blocked-by",
+    "source:apps/desktop/src/features/tickets/DraftPropertyPicker.tsx",
+    "check:apps/desktop/src/features/tickets/CreateTicketDialog.test.tsx",
+  ],
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Open **Blocked by** to see suggestions or type **T-DS12** to find a specific Ticket. Select a current match to add it to the draft. Change the search and choose a checked blocker to remove it. The draft owner saves the relationships when it creates the Ticket. [Draft picker source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/DraftPropertyPicker.tsx) · [New ticket checks](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/CreateTicketDialog.test.tsx)",
+      },
+    },
+  },
 };

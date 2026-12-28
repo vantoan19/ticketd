@@ -16,6 +16,7 @@ pub enum AttachmentStackScope {
     Finished,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentStackPage {
     pub rows: Vec<AttachmentBrowseRow>,
@@ -33,7 +34,7 @@ impl Workspace {
         offset: u32,
         filter: &LibraryTagFilter,
     ) -> Result<AttachmentStackPage, Error> {
-        self.recover_uploads()?;
+        self.prepare_discovery()?;
         let limit = limit.min(100);
         let mut values = vec![
             file_type.key().to_owned().into(),
@@ -112,7 +113,7 @@ impl Workspace {
             if page.rows.is_empty() && row.get("has_more")? {
                 page.next_offset = Some(offset.saturating_add(limit));
             }
-            page.rows.push(self.browse_row(row)?);
+            page.rows.push(Self::browse_row(row)?);
         }
         Ok(page)
     }

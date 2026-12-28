@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Unlink, Pin } from "lucide-react";
+import { DesktopIcon } from "./desktop-icon";
 import { Button } from "./button";
 import { ConfirmPopover } from "./confirm-popover";
 
@@ -27,7 +27,7 @@ function LinkConfirmation({ destructive }: { destructive: boolean }) {
             ? "Release notes will leave this list. The document stays in the workspace."
             : "Release notes will appear first in this list."
         }
-        icon={destructive ? <Unlink /> : <Pin />}
+        icon={<DesktopIcon name={destructive ? "Unlink" : "Pin"} size={14} />}
         confirmVariant={destructive ? "destructive" : "default"}
         confirmLabel={action}
         onConfirm={() => {

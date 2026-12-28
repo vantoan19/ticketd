@@ -63,6 +63,7 @@ pub(crate) const STORAGE: Storage = Storage {
 };
 
 use super::configured_storage::{self, status_queries};
+use super::tracking::{RefreshAttempt, older_observation};
 use std::collections::{BTreeSet, HashSet};
 
 use chrono::{DateTime, Datelike, SecondsFormat, TimeDelta, Timelike, Utc};
@@ -286,13 +287,23 @@ pub(crate) struct ProviderRun {
 /// one that was never read stays unread, and one no longer asked for is
 /// forgotten, so adding it again is a first read again. A successful run also
 /// clears rate-limit holds from attempts no newer than that run.
-pub(crate) fn record_run(
+pub(super) fn record_run(
     connection: &Connection,
     run: &ProviderRun,
     read_before: &HashSet<String>,
-    now: &str,
+    attempt: RefreshAttempt<'_>,
 ) -> Result<(), Error> {
     let (queries, id) = status_queries(&run.connection_id);
+    if !connection_attempt_permitted(
+        connection,
+        &run.connection_id,
+        queries.last_attempt,
+        id,
+        attempt,
+    )? {
+        return Ok(());
+    }
+    let now = attempt.started_at;
     match &run.failure {
         None => {
             let read: BTreeSet<&String> = run
@@ -318,6 +329,55 @@ pub(crate) fn record_run(
             )?;
         }
     }
+    record_connection_attempt_seq(connection, &run.connection_id, attempt.seq)?;
+    Ok(())
+}
+
+fn connection_attempt_permitted(
+    connection: &Connection,
+    connection_id: &str,
+    last_attempt_query: &str,
+    row_id: &str,
+    attempt: RefreshAttempt<'_>,
+) -> Result<bool, Error> {
+    let stored_seq: Option<i64> = connection
+        .prepare_cached(
+            "SELECT last_attempt_seq FROM source_connection_refresh_observations WHERE connection_id = ?1",
+        )?
+        .query_row([connection_id], |row| row.get(0))
+        .optional()?;
+    if stored_seq.is_some_and(|recorded| attempt.seq <= recorded) {
+        return Ok(false);
+    }
+    if attempt.explicit_clock || stored_seq.is_none() {
+        let last_attempt: Option<String> = connection
+            .prepare_cached(last_attempt_query)?
+            .query_row([row_id], |row| row.get(0))
+            .optional()?
+            .flatten();
+        if last_attempt
+            .as_deref()
+            .is_some_and(|recorded| older_observation(attempt.started_at, recorded))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn record_connection_attempt_seq(
+    connection: &Connection,
+    connection_id: &str,
+    seq: i64,
+) -> Result<(), Error> {
+    connection
+        .prepare_cached(
+            "INSERT INTO source_connection_refresh_observations (connection_id, last_attempt_seq) \
+             VALUES (?1, ?2) \
+             ON CONFLICT(connection_id) DO UPDATE SET last_attempt_seq = excluded.last_attempt_seq \
+             WHERE source_connection_refresh_observations.last_attempt_seq < excluded.last_attempt_seq",
+        )?
+        .execute(params![connection_id, seq])?;
     Ok(())
 }
 

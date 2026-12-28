@@ -123,7 +123,13 @@ it.each(["Cancel", "Retry"])(
       within(dialog).getByRole("button", { name: "Save changes" }),
     );
     const failure = within(dialog).getByRole("alert");
-    fireEvent.click(within(dialog).getByRole("button", { name: action }));
+    const exitAction = within(dialog).getByRole("button", { name: action });
+    if (action === "Retry") {
+      fireEvent.click(exitAction);
+      expect(dialog.getAttribute("data-state")).toBe("open");
+      expect(within(dialog).getByRole("alert")).toBe(failure);
+    }
+    fireEvent.click(exitAction);
     expect(failure.isConnected).toBe(true);
     expect(field).toHaveProperty("value", "New draft");
     finish(dialog);

@@ -520,6 +520,80 @@ describe("usage", () => {
     expect(h.queries[0]?.closed).toBe(true);
   });
 
+  it("reports signed_out when accountInfo indicates no token or subscription", async () => {
+    const usage = vi.fn(async () => ({
+      rate_limits_available: false,
+      rate_limits: null,
+    }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          apiProvider: "firstParty",
+          apiKeySource: "none",
+          tokenSource: "none",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toEqual([
+      {
+        v: 1,
+        event: "usage",
+        id: "c1",
+        state: "signed_out",
+        account: null,
+        plan: null,
+        windows: [],
+      },
+    ]);
+  });
+
+  it("preserves signed_out when usage throws", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          apiProvider: "firstParty",
+          apiKeySource: "none",
+          tokenSource: "none",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
+          throw new Error("unauthorized");
+        },
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      { state: "signed_out", account: null, plan: null, windows: [] },
+    ]);
+  });
+
+  it("matches plan keys across spaces, underscores, and hyphens", async () => {
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Pro_Max",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+          async () => ({
+            subscription_type: "claude-pro-max",
+            rate_limits_available: true,
+            rate_limits: {
+              five_hour: { utilization: 25, resets_at: "2026-11-29T09:00:00Z" },
+            },
+          }),
+      }),
+    );
+    await h.send({ cmd: "usage", claude_executable: CLAUDE });
+    expect(h.named("usage")).toMatchObject([
+      {
+        state: "reported",
+        windows: [{ label: "Session", used_percent: 25 }],
+      },
+    ]);
+  });
+
   it("matches display subscription labels from accountInfo against short usage plan names", async () => {
     const h = harness(undefined, (fake) =>
       Object.assign(fake, {
@@ -590,6 +664,158 @@ describe("usage", () => {
         windows: [],
       },
     ]);
+  });
+});
+
+describe("probe", () => {
+  it("reads models, account, and usage in one SDK query", async () => {
+    initModels = [
+      {
+        value: "default",
+        displayName: "Default",
+        description: "Opus",
+        supportedEffortLevels: ["medium", "high"],
+      },
+    ];
+    const usage = vi.fn(async () => ({
+      subscription_type: "claude_max",
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 40, resets_at: "2026-11-29T09:00:00Z" },
+      },
+    }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          email: "sample@example.com",
+          subscriptionType: "Claude Max",
+          tokenSource: "oauth",
+          apiKeySource: "none",
+          apiProvider: "firstParty",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: true,
+    });
+    initModels = [];
+    expect(h.queries).toHaveLength(1);
+    expect(h.queries[0]?.closed).toBe(true);
+    h.queries[0]?.options.stderr?.("sensitive-email@example.com");
+    expect(h.diagnostics).toHaveLength(0);
+    expect(h.named("probe")).toMatchObject([
+      {
+        event: "probe",
+        error: null,
+        models: [
+          expect.objectContaining({
+            value: "default",
+            effort_levels: ["medium", "high"],
+          }),
+        ],
+        account: {
+          subscription_type: "Claude Max",
+          token_source: "oauth",
+          api_key_source: "none",
+          api_provider: "firstParty",
+        },
+        usage: {
+          state: "reported",
+          account: "sample@example.com",
+          windows: [{ label: "Session", used_percent: 40 }],
+        },
+      },
+    ]);
+  });
+
+  it("skips usage RPC when probe sees a signed_out account", async () => {
+    const usage = vi.fn(async () => ({ rate_limits_available: false }));
+    const h = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        accountInfo: async () => ({
+          tokenSource: "none",
+          apiKeySource: "none",
+          apiProvider: "firstParty",
+        }),
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage,
+      }),
+    );
+    await h.send({ cmd: "probe", claude_executable: CLAUDE });
+    expect(usage).not.toHaveBeenCalled();
+    expect(h.named("probe")).toMatchObject([
+      {
+        usage: { state: "signed_out", account: null, plan: null, windows: [] },
+      },
+    ]);
+  });
+
+  it("suppresses stderr when include_usage is false and sanitizes errors when true", async () => {
+    const hNoUsage = harness();
+    await hNoUsage.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: false,
+    });
+    hNoUsage.queries[0]?.options.stderr?.("secret@example.com");
+    expect(hNoUsage.diagnostics).toHaveLength(0);
+
+    const hErr = harness(undefined, (fake) =>
+      Object.assign(fake, {
+        initializationResult: async () => {
+          throw new Error("failed for secret@example.com");
+        },
+      }),
+    );
+    await hErr.send({
+      cmd: "probe",
+      claude_executable: CLAUDE,
+      include_usage: true,
+    });
+    const [event] = hErr.named("probe");
+    expect(event).toMatchObject({
+      error: "Claude Code could not complete the probe",
+    });
+    expect(JSON.stringify(event)).not.toContain("secret@example.com");
+  });
+});
+
+describe("rate_limit_event", () => {
+  it("emits a structured rate_limit event instead of sdk_message_unmapped", async () => {
+    const h = harness();
+    await h.send({
+      cmd: "open",
+      generation: 1,
+      cwd: CWD,
+      claude_executable: CLAUDE,
+    });
+    h.queries[0]?.push({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        status: "allowed_warning",
+        rateLimitType: "five_hour",
+        utilization: 0.82,
+        resetsAt: 1795942800,
+        isUsingOverage: false,
+      },
+    });
+    await vi.waitFor(() => expect(h.named("rate_limit")).toHaveLength(1));
+    expect(h.named("rate_limit")).toEqual([
+      {
+        v: 1,
+        event: "rate_limit",
+        generation: 1,
+        status: "allowed_warning",
+        rate_limit_type: "five_hour",
+        utilization: 0.82,
+        resets_at: 1795942800,
+        is_using_overage: false,
+      },
+    ]);
+    expect(h.named("sdk_message_unmapped")).toHaveLength(0);
+    await h.send({ cmd: "close", generation: 1 });
   });
 });
 
@@ -831,6 +1057,17 @@ describe("open", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("turns auto memory off for a saved Agent's session only", async () => {
+    const agent = await harness().open(1, { isolate_memory: true });
+    const ordinary = await harness().open(1);
+
+    expect(agent.options.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(ordinary.options.env).not.toHaveProperty(
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "1",
+    );
   });
 
   it("never runs an unattended session in full access", async () => {
@@ -1101,6 +1338,25 @@ describe("input lifecycle", () => {
           type: "text",
           text: `Read this Chat attachment snapshot: ${JSON.stringify({ name: "notes.txt", path })}`,
         },
+      ],
+    });
+  });
+
+  it("sends supplied context as labelled parts ahead of the person's words", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(
+      submit("s1", {
+        text: "Is this safe?",
+        context: ["Agent defaults", "Quoted passage"],
+      }),
+    );
+    expect((await fake.readInput()).message).toEqual({
+      role: "user",
+      content: [
+        { type: "text", text: "Agent defaults" },
+        { type: "text", text: "Quoted passage" },
+        { type: "text", text: "Is this safe?" },
       ],
     });
   });
@@ -1376,6 +1632,15 @@ describe("permissions and questions", () => {
         ],
         multiSelect: false,
       },
+      {
+        question: "Which sections?",
+        header: "Sections",
+        options: [
+          { label: "Intro", description: "First" },
+          { label: "Summary", description: "Last" },
+        ],
+        multiSelect: true,
+      },
     ];
     const ask = fake.askPermission("AskUserQuestion", { questions });
     await settle();
@@ -1402,11 +1667,23 @@ describe("permissions and questions", () => {
       cmd: "respond",
       generation: 1,
       request_id: request?.request_id,
-      decision: { kind: "answer", answers: { "Which format?": "Summary" } },
+      decision: {
+        kind: "answer",
+        answers: {
+          "Which format?": "Summary",
+          "Which sections?": ["Intro", "Summary"],
+        },
+      },
     });
     expect(await ask.result).toEqual({
       behavior: "allow",
-      updatedInput: { questions, answers: { "Which format?": "Summary" } },
+      updatedInput: {
+        questions,
+        answers: {
+          "Which format?": "Summary",
+          "Which sections?": "Intro, Summary",
+        },
+      },
     });
   });
 
@@ -3118,5 +3395,205 @@ describe("steering a running turn", () => {
     expect(h.named("input_rejected")).toMatchObject([
       { submission_ids: ["s2"] },
     ]);
+  });
+
+  it("reports main-agent chain entry uuids on input_handed_to_sdk and tool_result", async () => {
+    const h = harness();
+    const fake = await h.open();
+    await h.send(submit("s1"));
+    const input = await fake.readInput();
+    expect(h.named("input_handed_to_sdk")).toMatchObject([
+      { submission_id: "s1", uuid: input.uuid },
+    ]);
+    fake.push({
+      type: "user",
+      uuid: "uuid-main-tool-result",
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_1", content: "ok" },
+        ],
+      },
+    });
+    fake.push({
+      type: "user",
+      uuid: "uuid-sidechain-tool-result",
+      parent_tool_use_id: "toolu_agent",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_2", content: "sub ok" },
+        ],
+      },
+    });
+    await settle();
+    expect(h.named("tool_result")).toMatchObject([
+      {
+        tool_use_id: "toolu_1",
+        parent_tool_use_id: null,
+        uuid: "uuid-main-tool-result",
+      },
+      {
+        tool_use_id: "toolu_2",
+        parent_tool_use_id: "toolu_agent",
+        uuid: null,
+      },
+    ]);
+  });
+
+  it("forks a session before opening query when branch fields are supplied", async () => {
+    const events: BridgeEvent[] = [];
+    const queries: FakeQuery[] = [];
+    const forkCalls: Array<{
+      sessionId: string;
+      options: { dir?: string; upToMessageId?: string } | undefined;
+    }> = [];
+    const bridge = createBridge({
+      query: ({ prompt, options }) => {
+        const fake = new FakeQuery(prompt, options);
+        queries.push(fake);
+        return fake;
+      },
+      forkSession: async (sessionId, options) => {
+        forkCalls.push({ sessionId, options });
+        return { sessionId: "forked-session-uuid" };
+      },
+      emit: (event) => events.push(event),
+      diagnostic: () => {},
+      readClaudeVersion: async () => "2.1.322 (Claude Code)",
+      writable: async () => {},
+    });
+    bridge.handleLine(
+      JSON.stringify({
+        id: "open-1",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-turn-last-uuid",
+      }),
+    );
+    await settle();
+    expect(forkCalls).toEqual([
+      {
+        sessionId: "source-session-uuid",
+        options: { dir: CWD, upToMessageId: "prev-turn-last-uuid" },
+      },
+    ]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.options.resume).toBe("forked-session-uuid");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "session_opened",
+        id: "open-1",
+        generation: 1,
+        session_id: "forked-session-uuid",
+      }),
+    );
+  });
+
+  it("rejects open without starting query when forkSession fails or args are invalid", async () => {
+    const events: BridgeEvent[] = [];
+    const queries: FakeQuery[] = [];
+    const bridge = createBridge({
+      query: ({ prompt, options }) => {
+        const fake = new FakeQuery(prompt, options);
+        queries.push(fake);
+        return fake;
+      },
+      forkSession: async () => {
+        throw new Error("Message missing in session");
+      },
+      emit: (event) => events.push(event),
+      diagnostic: () => {},
+      readClaudeVersion: async () => "2.1.322 (Claude Code)",
+      writable: async () => {},
+    });
+    bridge.handleLine(
+      JSON.stringify({
+        id: "bad-1",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+      }),
+    );
+    bridge.handleLine(
+      JSON.stringify({
+        id: "bad-2",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        resume_session_id: "source-session-uuid",
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-uuid",
+      }),
+    );
+    bridge.handleLine(
+      JSON.stringify({
+        id: "fork-fail",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-uuid",
+      }),
+    );
+    await settle();
+    expect(queries).toHaveLength(0);
+    expect(events).toMatchObject([
+      { event: "command_rejected", id: "bad-1", code: "invalid_command" },
+      { event: "command_rejected", id: "bad-2", code: "invalid_command" },
+      {
+        event: "command_rejected",
+        id: "fork-fail",
+        code: "sdk_error",
+        message: "Message missing in session",
+      },
+    ]);
+  });
+
+  it("cancels a pending fork if close arrives before forkSession settles", async () => {
+    const events: BridgeEvent[] = [];
+    const queries: FakeQuery[] = [];
+    let resolveFork!: (result: { sessionId: string }) => void;
+    const bridge = createBridge({
+      query: ({ prompt, options }) => {
+        const fake = new FakeQuery(prompt, options);
+        queries.push(fake);
+        return fake;
+      },
+      forkSession: () =>
+        new Promise((resolve) => {
+          resolveFork = resolve;
+        }),
+      emit: (event) => events.push(event),
+      diagnostic: () => {},
+      readClaudeVersion: async () => "2.1.322 (Claude Code)",
+      writable: async () => {},
+    });
+    bridge.handleLine(
+      JSON.stringify({
+        id: "open-1",
+        cmd: "open",
+        generation: 1,
+        cwd: CWD,
+        claude_executable: CLAUDE,
+        branch_from_session_id: "source-session-uuid",
+        up_to_message_id: "prev-uuid",
+      }),
+    );
+    await settle();
+    bridge.handleLine(
+      JSON.stringify({ id: "close-1", cmd: "close", generation: 1 }),
+    );
+    resolveFork({ sessionId: "forked-late" });
+    await settle();
+    expect(queries).toHaveLength(0);
   });
 });

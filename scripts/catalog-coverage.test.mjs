@@ -129,6 +129,31 @@ test("a deprecated alternative needs a migration path and cannot count as a stat
   assert.ok(report.errors.some((item) => item.includes("migration")));
   assert.deepEqual(report.rows[0].states, [{ name: story.name, id: story.id }]);
 });
+
+test("the inventory records approval and baseline states for all indexed stories", () => {
+  const variant = {
+    ...story,
+    id: "components-fields--disabled",
+    name: "Disabled",
+    tags: ["test"],
+  };
+  const experiment = {
+    ...story,
+    id: "components-fields--draft",
+    name: "Draft",
+    tags: ["experimental"],
+  };
+  const report = audit([story, variant, experiment, docs], fixture(), {});
+  assert.deepEqual(
+    report.stories.map(({ id, name, approved }) => ({ id, name, approved })),
+    [
+      { id: story.id, name: "Entry", approved: true },
+      { id: variant.id, name: "Disabled", approved: false },
+      { id: experiment.id, name: "Draft", approved: false },
+    ],
+  );
+});
+
 test("Autodocs requires guidance and internal helpers are excluded", () => {
   const data = fixture();
   data.set(source, data.get(source).replace("description", "unused"));

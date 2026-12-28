@@ -14,36 +14,41 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ticketd_chat_host::{
     Activity, ChatHost, ChatLive, ChatProblem, ChatUpdate, ContextSource, Harness, HarnessAdapter,
-    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind,
+    HostError, Inspection, InteractionAnswer, InteractionKind, LoginState, ProblemKind, Question,
     QuestionAnswer, REGISTRATIONS, ResumeMode, SendMode, SettingKey, StartSettings, StopReason,
     Subscription, TurnEnding, UnconfirmedCleanup, WorkspaceOpener,
 };
 use ticketd_core::harnesses::ResumePolicy;
 use ticketd_core::{
     BackgroundTaskState, BackupCheck, Chat, ChatAgentChange, ChatAttachmentContent,
-    ChatBackgroundTask, ChatCreationReplay, ChatDelivery, ChatInputStanding, ChatItem, ChatLink,
-    ChatLinkKind, ChatListFilter, ChatMessage, ChatOwner, ChatQueueEdit, ChatRecord, ChatRole,
-    ChatStartPicks, ChatSubmissionIntent, ChatTurnState, MAX_BACKUP_FILE_BYTES, ManagedWorktree,
-    NewChat, NewManagedWorktree, Project, ReviewHandoff, Workspace, WorkspaceGuard,
-    WorktreeAvailability, WorktreeBranchChoices,
+    ChatBackgroundTask, ChatCreationReplay, ChatDelivery, ChatHistoryPage, ChatInputStanding,
+    ChatItem, ChatLink, ChatLinkKind, ChatListFilter, ChatListTicket, ChatMessage, ChatOwner,
+    ChatQueueEdit, ChatRecord, ChatRole, ChatStartPicks, ChatSubmissionIntent, ChatTurnState,
+    MAX_BACKUP_FILE_BYTES, ManagedWorktree, NewChat, NewManagedWorktree, Project, ReviewHandoff,
+    Workspace, WorkspaceGuard, WorktreeAvailability, WorktreeBranchChoices,
 };
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::background_task_output::{self, Source as OutputSource, TaskOutput};
 use crate::chat_reports::{self, HarnessOptionsView, SettingChangeView};
 use crate::chat_view::HarnessFound;
 use crate::chat_view::{
-    self, ChatState, FreshHistory, Item, LinkedRecord, ProjectRef, Queued, Summary, Surroundings,
-    Tracker, harness_name,
+    self, ChatState, FreshHistory, Item, LinkedRecord, OlderSteps, ProjectRef, Queued, Summary,
+    Surroundings, Tracker, harness_name,
 };
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
 
+mod advice;
+pub(crate) use advice::tend_advice;
+mod participation;
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
-pub(crate) use readiness::HarnessReadiness;
-use readiness::Readiness;
+pub use participation::{AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, asked_on};
+pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
+#[cfg(test)]
+pub(crate) use readiness::{TargetCatalogView, TargetUsageView};
 use ticketd_chat_host::attention::Rank;
 use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
@@ -86,9 +91,6 @@ pub(crate) fn live_requests_outside(
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LAST_MESSAGES: usize = 200;
 const HISTORY_ITEMS: usize = 10_000;
-/// How long a harness's listed models are reused before asking again.
-/// Model catalogs can change server-side while the CLI version stays the same.
-const OPTIONS_TTL: Duration = Duration::from_secs(5 * 60);
 const RESTORING_WORKSPACE: &str =
     "The workspace is being restored from a backup. Try again when it has finished.";
 
@@ -120,18 +122,6 @@ impl ChatFailure {
         });
         self
     }
-}
-
-fn codex_profile_adapter(
-    harness_id: &str,
-    id: uuid::Uuid,
-) -> Outcome<ticketd_chat_host::CodexAdapter> {
-    if harness_id != "codex" {
-        return Err(failed("A Codex account can only be used with Codex."));
-    }
-    ticketd_chat_host::CodexAdapter::new()
-        .for_account(id)
-        .ok_or_else(|| failed("This Codex account is unavailable. Check Accounts in Settings."))
 }
 
 fn failed(message: impl Into<String>) -> ChatFailure {
@@ -260,6 +250,20 @@ pub struct LinkRef {
     pub id: String,
 }
 
+impl From<ChatLink> for LinkRef {
+    fn from(link: ChatLink) -> Self {
+        Self {
+            kind: match link.kind {
+                ChatLinkKind::Ticket => LinkKind::Ticket,
+                ChatLinkKind::Document => LinkKind::Document,
+                ChatLinkKind::Project => LinkKind::Project,
+                ChatLinkKind::Plan => LinkKind::Plan,
+            },
+            id: link.id,
+        }
+    }
+}
+
 impl From<LinkRef> for ChatLink {
     fn from(link: LinkRef) -> Self {
         Self {
@@ -296,9 +300,28 @@ fn queue_edit_save_id(command_id: &str) -> Outcome<String> {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHomeStart {
+    pub agent_id: String,
+    /// The Home Chat this one follows, when the person started a successor.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub replaces: Option<String>,
+    /// Context sections the first message leaves out.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+    pub excluded: Vec<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewChatInput {
+    /// Set when this first message starts a saved Agent's Home Chat.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub home: Option<AgentHomeStart>,
     /// A UUID the interface makes once per New Chat attempt and repeats on a retry, so
     /// a retry finds the Chat and the message the first try saved.
     pub command_id: String,
@@ -332,11 +355,48 @@ pub struct NewChatInput {
     pub permission: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BranchChatInput {
+    pub command_id: String,
+    pub source_chat_id: String,
+    pub message_id: String,
+    pub message: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub links: Vec<LinkRef>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub source_attachment_ids: Vec<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub attachments: Vec<AttachmentInput>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub model: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub effort: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub permission: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Answer {
     Choice { option_id: String },
     Text { text: String },
+    Parts { answers: Vec<PartAnswer> },
+}
+
+/// One part of a question in several parts: the choices taken and any written answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartAnswer {
+    pub question_id: String,
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -473,6 +533,14 @@ pub struct Overview {
     pub working: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+/// Fresh Active and Archived Chat lists from a single workspace pass for Inbox attention.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AttentionChats {
+    pub active: Vec<Summary>,
+    pub archived: Vec<Summary>,
+}
+
 /// What turning Chat off, quitting or closing would stop: Chats with work in progress
 /// or a request waiting, and runs that are going. A run's own Chat is counted as its
 /// run, not as a Chat, since it is not in the Chat list.
@@ -524,6 +592,7 @@ pub struct HarnessInfo {
     id: &'static str,
     name: &'static str,
     mark_id: &'static str,
+    supports_profiles: bool,
     editing_agent_aliases: &'static [&'static str],
     unattended: Option<ticketd_core::harnesses::UnattendedCapabilities>,
     permissions: &'static [ticketd_core::harnesses::PermissionChoice],
@@ -540,6 +609,7 @@ impl From<Harness> for HarnessInfo {
             id: descriptor.key.as_str(),
             name: descriptor.name,
             mark_id: descriptor.mark_id,
+            supports_profiles: descriptor.supports_profiles,
             editing_agent_aliases: descriptor.editing_agent_aliases,
             unattended,
             permissions: descriptor.permissions,
@@ -559,6 +629,18 @@ pub struct Snapshot {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum ChatHistoryChange {
+    History {
+        seq: u64,
+        history_start: i64,
+        earlier: bool,
+        items: Vec<Item>,
+    },
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opened {
     /// Names the feed, to close it.
@@ -568,6 +650,38 @@ pub struct Opened {
 
 /// Takes one change for the view; false once the view is gone.
 pub type Sink = Arc<dyn Fn(Value) -> bool + Send + Sync>;
+
+/// The answers in the order the parts were asked: every part once, with one value where
+/// the part allows one.
+fn part_answers(questions: &[Question], answers: Vec<PartAnswer>) -> Outcome<Vec<QuestionAnswer>> {
+    if answers.len() != questions.len() {
+        return Err(failed("answer every part of this question"));
+    }
+    questions
+        .iter()
+        .map(|question| {
+            // With as many answers as parts, finding every part rules out unknown and
+            // repeated ones.
+            let answer = answers
+                .iter()
+                .find(|answer| answer.question_id == question.id)
+                .ok_or_else(|| failed("answer every part of this question"))?;
+            if answer.values.is_empty() {
+                return Err(failed("answer every part of this question"));
+            }
+            if !question.multi_select && answer.values.len() > 1 {
+                return Err(failed("this part takes one answer"));
+            }
+            for value in &answer.values {
+                text_argument(value, "The answer")?;
+            }
+            Ok(QuestionAnswer {
+                question_id: question.id.clone(),
+                values: answer.values.clone(),
+            })
+        })
+        .collect()
+}
 
 fn text_argument(text: &str, what: &str) -> Outcome<()> {
     if text.trim().is_empty() {
@@ -791,16 +905,63 @@ fn project_title(project: &Project) -> String {
     }
 }
 
+fn linked_ticket(
+    workspace: &Workspace,
+    id: String,
+    reference: String,
+    title: String,
+) -> Result<LinkedRecord, ticketd_core::Error> {
+    Ok(LinkedRecord::Ticket {
+        status: workspace
+            .ticket_status_of(&id)?
+            .map(status_name)
+            .transpose()?
+            .unwrap_or_default(),
+        id,
+        reference,
+        title,
+    })
+}
+
+fn ticket_links(
+    workspace: &Workspace,
+    chat_id: &str,
+    prefetched: Option<Vec<ChatListTicket>>,
+) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
+    if let Some(tickets) = prefetched {
+        return tickets
+            .into_iter()
+            .map(|ticket| {
+                Ok(LinkedRecord::Ticket {
+                    id: ticket.id,
+                    reference: ticket.reference,
+                    title: ticket.title,
+                    status: status_name(ticket.status)?,
+                })
+            })
+            .collect();
+    }
+    let mut links = Vec::new();
+    for record in workspace.chat_linked_records(chat_id)? {
+        if let (ChatLinkKind::Ticket, Some(reference)) = (record.kind, record.reference) {
+            links.push(linked_ticket(
+                workspace,
+                record.id,
+                reference,
+                record.title,
+            )?);
+        }
+    }
+    Ok(links)
+}
+
 fn links(workspace: &Workspace, chat_id: &str) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
     let mut links = Vec::new();
     for record in workspace.chat_linked_records(chat_id)? {
         links.push(match (record.kind, record.reference) {
-            (ChatLinkKind::Ticket, Some(reference)) => LinkedRecord::Ticket {
-                status: status_name(workspace.show_ticket(&reference)?.status)?,
-                id: record.id,
-                reference,
-                title: record.title,
-            },
+            (ChatLinkKind::Ticket, Some(reference)) => {
+                linked_ticket(workspace, record.id, reference, record.title)?
+            }
             // A ticket always has a reference; without one there is nothing to open.
             (ChatLinkKind::Ticket, None) => continue,
             (ChatLinkKind::Document, _) => LinkedRecord::Document {
@@ -903,33 +1064,78 @@ fn folder_users(workspace: &Workspace) -> Result<Vec<Chat>, ticketd_core::Error>
     Ok(chats)
 }
 
-fn surroundings(
+fn first_line_if_cut(
     workspace: &Workspace,
     chat: &Chat,
-    folder_users: &[Chat],
+) -> Result<Option<String>, ticketd_core::Error> {
+    if !chat_view::title_may_be_cut(chat) {
+        return Ok(None);
+    }
+    Ok(workspace
+        .chat_first_input_text(&chat.id)?
+        .and_then(|text| chat_view::first_line_of(&text)))
+}
+
+fn base_surroundings(
+    workspace: &Workspace,
+    chat: &Chat,
+    projects: &[Project],
     checked_turn: Option<String>,
-    live: &ChatLive,
     missing_folders: &Mutex<HashSet<String>>,
 ) -> Result<Surroundings, ticketd_core::Error> {
     let folder_missing = !workspace.chat_execution_folder_available(chat)?;
     note_folder(missing_folders, &chat.id, folder_missing);
-    let shared_with = folder_users
-        .iter()
-        .filter(|other| other.id != chat.id && other.execution_folder == chat.execution_folder)
+    Ok(Surroundings {
+        checked_turn,
+        folder_missing,
+        first_line: first_line_if_cut(workspace, chat)?,
+        project: chat_project(chat, projects),
+        ..Surroundings::default()
+    })
+}
+
+fn list_surroundings(
+    workspace: &Workspace,
+    chat: &Chat,
+    projects: &[Project],
+    checked_turn: Option<String>,
+    live: &ChatLive,
+    missing_folders: &Mutex<HashSet<String>>,
+    tickets: Option<Vec<ChatListTicket>>,
+) -> Result<Surroundings, ticketd_core::Error> {
+    let base = base_surroundings(workspace, chat, projects, checked_turn, missing_folders)?;
+    let links = ticket_links(workspace, &chat.id, tickets)?;
+    let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
+        visible_queue(workspace.chat_queue(&chat.id)?, live)
+    } else {
+        Vec::new()
+    };
+    Ok(Surroundings {
+        links,
+        queue,
+        ..base
+    })
+}
+
+fn surroundings(
+    workspace: &Workspace,
+    chat: &Chat,
+    checked_turn: Option<String>,
+    live: &ChatLive,
+    missing_folders: &Mutex<HashSet<String>>,
+) -> Result<Surroundings, ticketd_core::Error> {
+    let projects = workspace.list_projects()?;
+    let base = base_surroundings(workspace, chat, &projects, checked_turn, missing_folders)?;
+    let shared_with = workspace
+        .chat_folder_peers(chat)?
+        .into_iter()
         .map(|other| chat_view::SharedChat {
-            id: other.id.clone(),
-            title: other.title.clone().unwrap_or("Untitled Chat".to_owned()),
-            retention: chat_view::retention(other),
+            id: other.id,
+            title: other.title.unwrap_or_else(|| "Untitled Chat".to_owned()),
+            retention: if other.archived { "archived" } else { "active" },
         })
         .collect();
-    let links = links(workspace, &chat.id)?;
-    let first_line = if chat_view::title_may_be_cut(chat) {
-        workspace
-            .chat_first_input_text(&chat.id)?
-            .and_then(|text| chat_view::first_line_of(&text))
-    } else {
-        None
-    };
+    let chat_links = links(workspace, &chat.id)?;
     let trashed_links = workspace
         .chat_linked_records(&chat.id)?
         .into_iter()
@@ -942,6 +1148,41 @@ fn surroundings(
         .map(|task| task.id)
         .collect();
     let sub_agent_links = workspace.sub_agent_linked_tickets(&chat.id)?;
+    let continued_from = match (
+        chat.continued_from_chat_id.as_deref(),
+        chat.continued_from_message_id.as_deref(),
+    ) {
+        (Some(source_id), Some(message_id)) => {
+            let (title, retention, available) = match workspace.chat(source_id) {
+                Ok(source) => {
+                    let source_links = links(workspace, source_id).unwrap_or_default();
+                    let source_around = Surroundings {
+                        links: source_links,
+                        ..Surroundings::default()
+                    };
+                    (
+                        chat_view::display_title(&source, &source_around),
+                        chat_view::retention(&source),
+                        !source.trashed,
+                    )
+                }
+                Err(_) => ("an earlier Chat".to_owned(), "active", false),
+            };
+            Some(chat_view::ContinuedFromView {
+                chat_id: source_id.to_owned(),
+                title,
+                message_id: message_id.to_owned(),
+                retention,
+                available,
+            })
+        }
+        _ => None,
+    };
+    let mut editable_message_ids: Vec<String> = workspace
+        .chat_branch_targets(&chat.id)?
+        .into_keys()
+        .collect();
+    editable_message_ids.sort();
     Ok(Surroundings {
         local_codex_name: chat.codex_account.as_ref().and_then(|account| {
             Some(
@@ -954,17 +1195,47 @@ fn surroundings(
         background_restart_notice,
         trashed_links,
         sub_agent_links,
+        continued_from,
+        editable_message_ids,
         frozen_workflow_guide: workspace.chat_workflow_guide_view(&chat.id)?,
-        checked_turn,
-        folder_missing,
+        checked_turn: base.checked_turn,
+        folder_missing: base.folder_missing,
         automation_ended_without_work: workspace.automation_chat_ended_without_work(&chat.id)?,
         shared_with,
-        first_line,
-        project: chat_project(chat, &workspace.list_projects()?),
+        first_line: base.first_line,
+        project: base.project,
         branch: None,
-        links,
+        links: chat_links,
         queue: visible_queue(workspace.chat_queue(&chat.id)?, live),
     })
+}
+
+fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
+    let Some(value) = recorded.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+    else {
+        return StartSettings::default();
+    };
+    let model = value
+        .get("model")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let effort = value
+        .pointer("/reopen_with/effort")
+        .or_else(|| value.get("reasoningEffort"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let permission = value
+        .pointer("/reopen_with/permission")
+        .or_else(|| value.pointer("/reopen_with/permission_mode"))
+        .or_else(|| value.get("permission_mode"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    StartSettings {
+        model,
+        effort,
+        permission,
+        ..StartSettings::default()
+    }
 }
 
 /// Input the host holds to send is being sent, so it is hidden from the queue.
@@ -1084,10 +1355,20 @@ fn messages(workspace: &Workspace, chat_id: &str) -> Result<Vec<ChatMessage>, ti
 /// One open view's feed, so it can be closed or told to read a new snapshot.
 struct Feed {
     chat_id: String,
+    #[cfg(test)]
+    retained_output_capacity: (usize, usize),
     /// Pending seen intent changes under the feed map lock.
     seen_retry: watch::Sender<bool>,
     /// Dropped to end the feed.
     _end: oneshot::Sender<()>,
+    earlier: mpsc::Sender<EarlierPage>,
+}
+
+struct EarlierPage {
+    before: i64,
+    generation: u64,
+    page: ChatHistoryPage,
+    done: oneshot::Sender<Outcome<()>>,
 }
 
 impl Feed {
@@ -1134,10 +1415,15 @@ fn join_response_text(first: &str, next: &str) -> String {
 struct View {
     id: u64,
     chat: Chat,
+    /// Active turn shown from a live preview before its row drains to SQLite, so an
+    /// intervening `ChatRecord::Chat` cannot clobber `chat.active_turn` back to `None`.
+    preview_active_turn: Option<ticketd_core::ChatTurn>,
     seen_retry: watch::Receiver<bool>,
     live: ChatLive,
     tracker: Tracker,
     history_start: Option<i64>,
+    /// Current raw rows, so split Turns and runs can be projected after a prepend.
+    records: HashMap<String, ChatItem>,
     state: ChatState,
     sequence: u64,
     /// The item last sent under each id, so an unchanged one is not sent again.
@@ -1145,12 +1431,44 @@ struct View {
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
     around_stale: bool,
+    saving: Saving,
+}
+
+/// A save shorter than this is not told: the view would show nothing for it.
+const SLOW_SAVE: Duration = Duration::from_millis(300);
+
+/// Whether a save has lasted long enough to tell the view. A save that never ends, such as
+/// one that fails, becomes slow once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Saving {
+    No,
+    Since(Instant),
+    Slow,
+}
+
+impl Saving {
+    fn now(self, saving: bool) -> Self {
+        match self {
+            _ if !saving => Self::No,
+            Self::No => Self::Since(Instant::now()),
+            same => same,
+        }
+    }
+
+    /// When the save becomes slow, unless it already is.
+    fn slow_at(self) -> Option<Instant> {
+        match self {
+            Self::Since(began) => Some(began + SLOW_SAVE),
+            Self::No | Self::Slow => None,
+        }
+    }
 }
 
 /// The overview's rows as last built, kept between wakes.
 #[derive(Default)]
 struct BuiltRows {
-    /// The change sequence they were built at.
+    /// The workspace and the change sequence they were built at.
+    workspace: String,
     sequence: i64,
     projects: Arc<Vec<Project>>,
     rows: HashMap<String, BuiltRow>,
@@ -1161,6 +1479,21 @@ struct BuiltRow {
     live: ChatLive,
     checked: Option<String>,
     summary: Summary,
+}
+
+/// What each Chat's latest history says for its row, kept until the Chat is written again.
+/// What a row takes from outside its Chat, such as a linked ticket's status, is not here.
+#[derive(Default)]
+struct RowHistories {
+    /// The workspace and the change sequence the kept histories are current at.
+    workspace: String,
+    sequence: i64,
+    kept: HashMap<String, Arc<RowHistory>>,
+}
+
+struct RowHistory {
+    tracker: Tracker,
+    latest_turn: Option<String>,
 }
 
 #[derive(Default)]
@@ -1185,26 +1518,6 @@ impl ReviewDelivery {
             can_retry: true,
         }
     }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct UsageBinding {
-    version: Option<String>,
-    path: Option<String>,
-}
-
-#[derive(Default)]
-struct OptionsCache {
-    /// Incremented whenever options are invalidated or a refresh begins, so an older
-    /// in-flight probe cannot restore invalidated options or overwrite a newer probe.
-    generation: u64,
-    cached: Option<CachedOptions>,
-}
-
-struct CachedOptions {
-    version: Option<String>,
-    asked_at: Instant,
-    view: HarnessOptionsView,
 }
 
 pub struct Chats {
@@ -1232,19 +1545,14 @@ pub struct Chats {
     focused: AtomicBool,
     /// Settings > Attention > Chat notifications. The interface keeps the choice.
     notify: AtomicBool,
-    /// What each harness offered when last asked, with the version and time it was
-    /// asked at: probing starts a harness process, so it is reused for `OPTIONS_TTL`
-    /// while the version stays the same.
-    options: Mutex<HashMap<&'static str, OptionsCache>>,
-    /// The version each harness reported at its last check.
-    versions: Mutex<HashMap<&'static str, Option<String>>>,
-    /// Usage-capable harnesses' last observed ready binding.
-    /// `Some(Some(_))` means ready; `Some(None)` means checked and not ready.
-    readiness: Readiness,
-    usage_bindings: Mutex<HashMap<ticketd_chat_host::UsageTarget, Option<UsageBinding>>>,
-    /// Signals the desktop harness usage scheduler when focus, readiness, or host state moves.
+    /// Shared CLI discovery, fingerprinting, version cache, and picker metadata store.
+    locator: Arc<ticketd_chat_host::cli::Locator>,
+    /// Named profiles kept alive by running Chats, synced into `HarnessMonitor`.
+    live_profiles: Mutex<LiveProfiles>,
+    /// Signals the desktop harness usage scheduler when focus or host state moves.
     usage_wake: watch::Sender<u64>,
     built_rows: Mutex<BuiltRows>,
+    row_histories: Mutex<RowHistories>,
     projects: watch::Sender<Arc<Vec<Project>>>,
     /// How often this service borrowed the workspace, for tests that bound it.
     #[cfg(test)]
@@ -1252,6 +1560,9 @@ pub struct Chats {
     /// How many list rows were built from history.
     #[cfg(test)]
     rows_built: AtomicU64,
+    /// How many Chat histories were read from SQLite to build list rows.
+    #[cfg(test)]
+    row_histories_read: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1262,22 +1573,46 @@ struct RestoreAdmission<'a>(&'a Chats);
 
 impl Drop for RestoreAdmission<'_> {
     fn drop(&mut self) {
-        let mut restore = lock(&self.0.restore_state);
-        if let Some(host) = self.0.started_host() {
-            host.invalidate_all_usage();
-            host.finish_restore();
+        let host = {
+            let mut restore = lock(&self.0.restore_state);
+            let host = self.0.started_host();
+            if let Some(host) = &host {
+                host.monitor().invalidate_all_usage();
+                host.finish_restore();
+            }
+            restore.replacing = false;
+            host
+        };
+        if let Some(host) = host {
+            host.monitor().resume_usage_after_invalidation();
         }
-        restore.replacing = false;
         self.0.wake_usage();
     }
 }
 
 impl Chats {
+    #[cfg(test)]
     pub fn new(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
         unavailable: Vec<(&'static str, String)>,
         context: Option<ContextSource>,
+    ) -> Arc<Self> {
+        Self::with_locator(
+            open_workspace,
+            adapters,
+            unavailable,
+            context,
+            Arc::new(ticketd_chat_host::cli::Locator::in_memory()),
+        )
+    }
+
+    pub fn with_locator(
+        open_workspace: WorkspaceOpener,
+        adapters: Vec<Arc<dyn HarnessAdapter>>,
+        unavailable: Vec<(&'static str, String)>,
+        context: Option<ContextSource>,
+        locator: Arc<ticketd_chat_host::cli::Locator>,
     ) -> Arc<Self> {
         Arc::new(Self {
             open_workspace,
@@ -1296,18 +1631,27 @@ impl Chats {
             focused: AtomicBool::new(true),
             // Wait for the page to report the saved notification preference.
             notify: AtomicBool::new(false),
-            options: Mutex::new(HashMap::new()),
-            versions: Mutex::new(HashMap::new()),
-            readiness: Readiness::default(),
-            usage_bindings: Mutex::new(HashMap::new()),
+            locator,
+            live_profiles: Mutex::default(),
             usage_wake: watch::channel(0).0,
             built_rows: Mutex::default(),
+            row_histories: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
             #[cfg(test)]
             workspace_uses: AtomicU64::new(0),
             #[cfg(test)]
             rows_built: AtomicU64::new(0),
+            #[cfg(test)]
+            row_histories_read: AtomicU64::new(0),
         })
+    }
+
+    pub(crate) fn locator(&self) -> Arc<ticketd_chat_host::cli::Locator> {
+        Arc::clone(&self.locator)
+    }
+
+    pub(crate) async fn refresh_locator_path(&self) -> bool {
+        self.locator.refresh_path_async().await
     }
 
     /// Why Chats cannot run on this harness here. One harness being unavailable never
@@ -1371,11 +1715,20 @@ impl Chats {
         if let Some(host) = host.as_ref() {
             return Ok((host.clone(), generation));
         }
-        let started = ChatHost::with_context(
+        let started = ChatHost::with_context_and_locator(
             self.open_workspace.clone(),
             self.adapters.clone(),
             self.context.clone(),
+            Arc::clone(&self.locator),
         )?;
+        // Which saved inputs are addressed to an Agent, and what to supply with them.
+        started.set_addressing(ticketd_chat_host::with_advice(Arc::new(
+            |workspace, chat, message| {
+                workspace
+                    .address_chat_input(chat, message)
+                    .map_err(|error| error.to_string())
+            },
+        )));
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
@@ -1408,17 +1761,22 @@ impl Chats {
         lock(&self.host).clone()
     }
 
-    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
+    fn live_states(&self) -> HashMap<String, ChatLive> {
         self.started_host()
-            .and_then(|host| host.live().remove(chat_id))
+            .map(|host| host.live())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
+        self.live_states()
+            .remove(chat_id)
             .unwrap_or_else(ChatLive::idle)
     }
 
     /// Chats with work in progress or a request waiting, which Quit or closing would affect.
     pub fn working(&self) -> usize {
-        let live = self.started_host().map(|host| host.live());
-        live.into_iter()
-            .flat_map(HashMap::into_values)
+        self.live_states()
+            .into_values()
             .filter(|live| live.activity != Activity::Idle)
             .count()
     }
@@ -1427,10 +1785,7 @@ impl Chats {
     /// Runs are read from the Workspace, so one between agents counts too; when it
     /// cannot be read, every live Chat counts as a Chat rather than nothing at all.
     pub fn stopping(&self) -> Stopping {
-        let mut live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let mut live = self.live_states();
         // A background task keeps running with the Chat idle; Quit stops it, so it counts.
         live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
         let going = self
@@ -1452,6 +1807,13 @@ impl Chats {
     pub fn automations_on(&self) -> bool {
         self.workspace()
             .is_ok_and(|workspace| workspace.any_automation_on().unwrap_or(false))
+    }
+
+    /// Whether any non-trashed user Chat waits to continue after a usage limit resets.
+    /// Keeps ticketd in the tray when the window closes, just like an Automation that is on.
+    pub fn continues_scheduled(&self) -> bool {
+        self.workspace()
+            .is_ok_and(|workspace| workspace.any_chat_continue_scheduled().unwrap_or(false))
     }
 
     /// Stops running Chats and refuses requests from existing clones of the host.
@@ -1477,7 +1839,6 @@ impl Chats {
         // Views read a new snapshot: their cursors belong to the replaced records.
         lock(&self.feeds).clear();
         lock(&self.checked).clear();
-        *lock(&self.built_rows) = BuiltRows::default();
         reconciled
     }
 
@@ -1546,7 +1907,9 @@ impl Chats {
     pub async fn quit(&self) -> Vec<UnconfirmedCleanup> {
         let unconfirmed = match self.started_host() {
             Some(host) => {
-                host.invalidate_all_usage();
+                // Before the host ends the turns, so saved answers are kept.
+                self.interrupt_advice().await;
+                host.monitor().invalidate_all_usage();
                 host.quit().await
             }
             None => Vec::new(),
@@ -1555,10 +1918,10 @@ impl Chats {
         unconfirmed
     }
 
-    #[cfg(windows)]
     pub fn cancel_quit(&self) {
         if let Some(host) = self.started_host() {
             host.cancel_quit();
+            host.monitor().resume_usage_after_invalidation();
         }
         self.wake_usage();
     }
@@ -1602,8 +1965,10 @@ impl Chats {
     }
 
     /// The window gained or lost focus. Regaining it marks the open Chats seen and
-    /// reads them again, so a branch switched outside ticketd shows.
-    pub async fn set_focused(&self, focused: bool) {
+    /// reads them again, so a branch switched outside ticketd shows. When any Harness
+    /// is `NotInstalled`, focus also refreshes terminal `PATH` in the background so
+    /// focus-return work never stalls behind a login shell or Registry query.
+    pub async fn set_focused(self: &Arc<Self>, focused: bool) {
         let visible = {
             let feeds = lock(&self.feeds);
             self.focused.store(focused, Ordering::SeqCst);
@@ -1617,6 +1982,15 @@ impl Chats {
             visible
         };
         self.wake_usage();
+        if focused
+            && let Some(host) = self.started_host()
+            && host.monitor().has_not_installed()
+        {
+            let monitor = Arc::clone(host.monitor());
+            tokio::spawn(async move {
+                monitor.refresh_not_installed_on_focus().await;
+            });
+        }
         for (chat_id, id) in visible {
             self.retry_seen(id, &chat_id).await;
             log_failure(
@@ -1806,71 +2180,113 @@ impl Chats {
         if chats.is_empty() {
             return Ok(Vec::new());
         }
-        let folder_users = folder_users(&workspace)?;
-        self.summaries_for(&workspace, &chats, &folder_users)
+        let live = self.live_states();
+        let projects = workspace.list_projects()?;
+        self.summaries_for(&workspace, &chats, &projects, &live)
     }
 
     fn summaries_for(
         &self,
         workspace: &Workspace,
         chats: &[Chat],
-        folder_users: &[Chat],
+        projects: &[Project],
+        live: &HashMap<String, ChatLive>,
     ) -> Outcome<Vec<Summary>> {
         if chats.is_empty() {
             return Ok(Vec::new());
         }
-        let live = self.started_host().map(|host| host.live());
         // ponytail: one bounded history read per relevant Chat; add a core summary query when a
         // workspace holds enough Chats for the list to feel slow.
         let mut summaries = Vec::with_capacity(chats.len());
-        for chat in chats {
-            let live = live
-                .as_ref()
-                .and_then(|live| live.get(&chat.id).cloned())
-                .unwrap_or_else(ChatLive::idle);
-            summaries.push(self.summary(workspace, chat, folder_users, &live)?);
+        let tickets = workspace.chat_list_tickets(chats)?;
+        for (chat, tickets) in chats.iter().zip(tickets) {
+            let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
+            summaries.push(self.summary(workspace, chat, projects, &live, Some(tickets))?);
         }
         Ok(summaries)
     }
 
-    /// One Chat's list row, read from its latest history.
+    fn row_history(&self, workspace: &Workspace, chat_id: &str) -> Outcome<Arc<RowHistory>> {
+        // Read first: a write after it is caught by the next call.
+        let (generation, sequence) = workspace.chat_change_cursor()?;
+        {
+            let mut histories = lock(&self.row_histories);
+            if histories.workspace != generation {
+                *histories = RowHistories {
+                    workspace: generation.clone(),
+                    sequence,
+                    kept: HashMap::new(),
+                };
+            } else if histories.sequence < sequence {
+                if !histories.kept.is_empty() {
+                    for (changed, _) in workspace.chats_changed_since(histories.sequence)? {
+                        histories.kept.remove(&changed);
+                    }
+                }
+                histories.sequence = sequence;
+            }
+            if let Some(kept) = histories.kept.get(chat_id) {
+                return Ok(kept.clone());
+            }
+        }
+        #[cfg(test)]
+        self.row_histories_read.fetch_add(1, Ordering::SeqCst);
+        let snapshot = workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?;
+        // The sub-agents too: a row names the one that asks for approval.
+        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
+            .with_background_tasks(&snapshot.background_tasks);
+        // A long turn's own record can lie outside the window; the row still says it.
+        let turn = workspace.chat_latest_turn(chat_id)?;
+        let latest_turn = turn.as_ref().map(|turn| turn.id.clone());
+        if let Some(turn) = turn {
+            tracker.note(&ChatItem::Turn(turn));
+        }
+        tracker.release_for_row();
+        let history = Arc::new(RowHistory {
+            tracker,
+            latest_turn,
+        });
+        let mut histories = lock(&self.row_histories);
+        // Another pass may have moved on while this history was read.
+        if histories.workspace == generation && histories.sequence == sequence {
+            histories.kept.insert(chat_id.to_owned(), history.clone());
+        }
+        Ok(history)
+    }
+
+    /// One Chat's list row: its latest history, with what is outside the Chat read fresh.
     fn summary(
         &self,
         workspace: &Workspace,
         chat: &Chat,
-        folder_users: &[Chat],
+        projects: &[Project],
         live: &ChatLive,
+        tickets: Option<Vec<ChatListTicket>>,
     ) -> Outcome<Summary> {
         #[cfg(test)]
         self.rows_built.fetch_add(1, Ordering::SeqCst);
-        let snapshot = workspace.chat_snapshot(&chat.id, SUMMARY_ITEMS)?;
-        // The sub-agents too: a row names the one that asks for approval.
-        let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
-            .with_background_tasks(&snapshot.background_tasks);
+        let history = self.row_history(workspace, &chat.id)?;
+        let mut tracker = std::borrow::Cow::Borrowed(&history.tracker);
         // A request still waiting keeps its asker, however much history came after it.
-        for request in live_requests_outside(workspace, &chat.id, live, &snapshot.items)? {
-            tracker.note(&request);
+        for request in live_requests_outside(workspace, &chat.id, live, &[])? {
+            tracker.to_mut().note(&request);
         }
-        // A long turn's own record can lie outside the window; the row still says it.
-        let turn = workspace.chat_latest_turn(&chat.id)?;
-        let tracked_main_turn = match &turn {
-            Some(turn) => workspace.main_turn_has_ticket_work(&chat.id, &turn.id)?,
+        let tracked_main_turn = match &history.latest_turn {
+            Some(turn) => workspace.main_turn_has_ticket_work(&chat.id, turn)?,
             None => false,
         };
-        if let Some(turn) = turn {
-            tracker.note(&ChatItem::Turn(turn));
-        }
         let mut summary = chat_view::summary(
             chat,
             live,
             &tracker,
-            &surroundings(
+            &list_surroundings(
                 workspace,
                 chat,
-                folder_users,
+                projects,
                 self.checked(&chat.id),
                 live,
                 &self.missing_folders,
+                tickets,
             )?,
         );
         summary.tracked_main_turn = tracked_main_turn;
@@ -1890,20 +2306,22 @@ impl Chats {
     /// such as a linked ticket's status, until its Chat next changes.
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let mut built = lock(&self.built_rows);
         let projects = self.projects.borrow().clone();
         let projects_changed = !Arc::ptr_eq(&built.projects, &projects);
         // Read first: a write after it is caught by the next call.
-        let sequence = workspace.chat_change_sequence()?;
-        let changed: HashSet<String> = workspace
-            .chats_changed_since(built.sequence)?
-            .into_iter()
-            .map(|(chat_id, _)| chat_id)
-            .collect();
+        let (generation, sequence) = workspace.chat_change_cursor()?;
+        if built.workspace != generation {
+            built.rows.clear();
+        }
+        // With no row kept there is none to drop.
+        let changed: HashSet<String> = if built.rows.is_empty() {
+            HashSet::new()
+        } else {
+            let changed = workspace.chats_changed_since(built.sequence)?;
+            changed.into_iter().map(|(chat_id, _)| chat_id).collect()
+        };
         let users = folder_users(&workspace)?;
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
         let mut kept = HashMap::new();
@@ -1921,7 +2339,7 @@ impl Chats {
                     }
                     row.summary
                 }
-                _ => self.summary(&workspace, chat, &users, &live)?,
+                _ => self.summary(&workspace, chat, &projects, &live, None)?,
             };
             kept.insert(
                 chat.id.clone(),
@@ -1936,6 +2354,7 @@ impl Chats {
         let rows = users.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         let trashed = trashed.iter().map(&mut row).collect::<Outcome<Vec<_>>>()?;
         *built = BuiltRows {
+            workspace: generation,
             sequence,
             projects,
             rows: kept,
@@ -1972,28 +2391,49 @@ impl Chats {
         workspace: &Workspace,
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
-        let live = self
-            .started_host()
-            .map(|host| host.live())
-            .unwrap_or_default();
+        let live = self.live_states();
         let chats = folder_users(workspace)?;
-        let summarize = |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &chats, live);
+        let projects = workspace.list_projects()?;
+        let summarize =
+            |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);
         read(&mut ticket_agents::Reader::new(
             workspace, &chats, &live, &summarize,
         )?)
     }
 
-    pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
+    /// Fresh Active and Archived Chat lists from a single summary pass per distinct Chat.
+    pub fn list_attention(&self) -> Outcome<AttentionChats> {
         self.host()?;
-        let mut rows = self.summaries(scope)?;
-        // An archived Chat that asks the person something shows in Active until answered.
-        if scope == ChatListFilter::Active {
-            let asking = self.summaries(ChatListFilter::Archived)?.into_iter();
-            rows.extend(
-                asking.filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question)),
-            );
+        let workspace = self.workspace()?;
+        let mut chats = workspace.list_chats(ChatListFilter::Active)?;
+        let active_count = chats.len();
+        chats.extend(workspace.list_chats(ChatListFilter::Archived)?);
+        if chats.is_empty() {
+            return Ok(AttentionChats {
+                active: Vec::new(),
+                archived: Vec::new(),
+            });
         }
-        Ok(rows)
+        let live = self.live_states();
+        let projects = workspace.list_projects()?;
+        let mut active = self.summaries_for(&workspace, &chats, &projects, &live)?;
+        let archived = active.split_off(active_count);
+        // An archived Chat that asks the person something shows in Active until answered.
+        active.extend(
+            archived
+                .iter()
+                .filter(|row| matches!(row.status.rank, Rank::Approval | Rank::Question))
+                .cloned(),
+        );
+        Ok(AttentionChats { active, archived })
+    }
+
+    pub fn list(&self, scope: ChatListFilter) -> Outcome<Vec<Summary>> {
+        if scope == ChatListFilter::Active {
+            return Ok(self.list_attention()?.active);
+        }
+        self.host()?;
+        self.summaries(scope)
     }
 
     pub fn overview(&self) -> Outcome<Overview> {
@@ -2003,23 +2443,21 @@ impl Chats {
     pub async fn read_usage(
         &self,
         harness_id: &str,
+        account_id: Option<uuid::Uuid>,
         force: bool,
     ) -> Outcome<ticketd_chat_host::HarnessUsage> {
-        let host = self.host()?;
-        if harness_id == "codex" {
-            self.check_codex_installation(&host);
+        let (_, host, target) = self.resolve_harness_target(harness_id, account_id, || {
+            "Could not read agent usage.".to_owned()
+        })?;
+        if host.monitor().adapter(target.harness_id).is_none() {
+            return Err(failed("Could not read agent usage."));
         }
-        host.read_usage_with(harness_id, force)
-            .await
-            .map_err(|_| failed("Could not read agent usage."))
+        Ok(host.monitor().read_usage(target, force).await)
     }
 
     pub fn cached_usages(&self) -> Vec<ticketd_chat_host::HarnessUsageUpdate> {
         self.started_host()
-            .map(|host| {
-                self.check_codex_installation(&host);
-                host.cached_usages()
-            })
+            .map(|host| host.monitor().cached_usages())
             .unwrap_or_default()
     }
 
@@ -2057,76 +2495,53 @@ impl Chats {
         self.catalog().into_iter().map(HarnessInfo::from).collect()
     }
 
-    fn invalidate_options(&self, id: &'static str) {
-        let mut options = lock(&self.options);
-        let entry = options.entry(id).or_default();
-        entry.generation = entry.generation.wrapping_add(1);
-        entry.cached = None;
-    }
-
     /// What the installed harness offers before a session: its models with their
-    /// efforts and its permission modes, as it reported them. Reused for
-    /// `OPTIONS_TTL` while the version stays the same; nothing is sent to a model.
+    /// efforts and its permission modes, as it reported them. Cached and coalesced
+    /// per target in `HarnessMonitor`; nothing is sent to a model.
     pub async fn chat_options(
         &self,
         harness_id: &str,
         account: Option<uuid::Uuid>,
     ) -> Outcome<HarnessOptionsView> {
-        let Some(id) = account else {
-            return self.options(harness_id).await;
-        };
-        let options = codex_profile_adapter(harness_id, id)?.options().await;
-        Ok(chat_reports::options_view("codex", "Codex", options))
+        self.chat_options_with(harness_id, account, false).await
     }
 
-    pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
-        let host = self.host()?;
-        let descriptor = self
-            .catalog()
-            .into_iter()
-            .find(|descriptor| descriptor.key.as_str() == harness_id)
-            .ok_or_else(|| failed(self.unavailable(harness_id)))?;
-        let id = descriptor.key.as_str();
-        let name = descriptor.name;
-        let version = lock(&self.versions).get(id).cloned().flatten();
-        let generation = {
-            let mut options = lock(&self.options);
-            let entry = options.entry(id).or_default();
-            if let Some(cached) = &entry.cached
-                && cached.version == version
-                && cached.asked_at.elapsed() < OPTIONS_TTL
-            {
-                return Ok(cached.view.clone());
-            }
-            entry.generation = entry.generation.wrapping_add(1);
-            entry.generation
-        };
-        let reported = host.options(id).await.map_err(ChatFailure::from)?;
-        let view = chat_reports::options_view(id, name, reported);
-        let mut options = lock(&self.options);
-        let entry = options.entry(id).or_default();
-        if entry.generation == generation {
-            // A failed probe is asked again next time rather than remembered.
-            if view.unavailable.is_none() {
-                entry.cached = Some(CachedOptions {
-                    version,
-                    asked_at: Instant::now(),
-                    view: view.clone(),
-                });
-            } else {
-                entry.cached = None;
-            }
+    pub async fn chat_options_with(
+        &self,
+        harness_id: &str,
+        account: Option<uuid::Uuid>,
+        force: bool,
+    ) -> Outcome<HarnessOptionsView> {
+        let (descriptor, host, target) =
+            self.resolve_harness_target(harness_id, account, || self.unavailable(harness_id))?;
+        if host.monitor().adapter(target.harness_id).is_none() {
+            return Err(failed(self.unavailable(harness_id)));
         }
-        Ok(view)
+        let reported = host.monitor().options(target, force).await;
+        Ok(chat_reports::options_view(
+            descriptor.key.as_str(),
+            descriptor.name,
+            reported,
+        ))
     }
 
-    pub async fn skills(
+    #[cfg(test)]
+    pub async fn options(&self, harness_id: &str) -> Outcome<HarnessOptionsView> {
+        self.chat_options_with(harness_id, None, false).await
+    }
+
+    pub async fn skills_with(
         &self,
         harness_id: &str,
         folder: Option<&str>,
-        codex_account: Option<uuid::Uuid>,
+        account_id: Option<uuid::Uuid>,
+        force: bool,
     ) -> Outcome<Vec<ticketd_chat_host::HarnessSkill>> {
-        let host = self.host()?;
+        let (_, host, target) =
+            self.resolve_harness_target(harness_id, account_id, || self.unavailable(harness_id))?;
+        if host.monitor().adapter(target.harness_id).is_none() {
+            return Err(failed(self.unavailable(harness_id)));
+        }
         let folder = if let Some(folder) = folder {
             PathBuf::from(folder_argument(folder)?)
         } else {
@@ -2137,13 +2552,10 @@ impl Chats {
             })?;
             folder
         };
-        if let Some(id) = codex_account {
-            return codex_profile_adapter(harness_id, id)?
-                .skills(&folder)
-                .await
-                .map_err(failed);
-        }
-        host.skills(harness_id, &folder).await?.map_err(failed)
+        host.monitor()
+            .skills(target, &folder, force)
+            .await
+            .map_err(failed)
     }
 
     /// The Project whose checkout holds `path`, for New Chat's folder button.
@@ -2187,6 +2599,15 @@ impl Chats {
     /// Creates a Chat and sends its first message. Repeating `command_id` finds the Chat
     /// and the message an earlier try saved instead of making them again.
     pub async fn create(self: &Arc<Self>, input: NewChatInput) -> Outcome<Created> {
+        self.create_following(input, None).await
+    }
+
+    /// [`Chats::create`] for a Chat that may continue another with an Agent.
+    async fn create_following(
+        self: &Arc<Self>,
+        input: NewChatInput,
+        follows: Option<participation::Follows>,
+    ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
         let request_id = uuid::Uuid::parse_str(&input.command_id)
@@ -2200,11 +2621,22 @@ impl Chats {
             permission: input.permission,
             ..StartSettings::default()
         };
-        if input.codex_account_id.is_some() && input.harness_id != "codex" {
-            return Err(failed("A Codex account can only be used with Codex."));
+        if input.codex_account_id.is_some()
+            && !self
+                .catalog()
+                .into_iter()
+                .any(|d| d.key.as_str() == input.harness_id && d.supports_profiles)
+        {
+            return Err(failed("Named accounts are not supported by this Harness."));
         }
         let saved_account = self.workspace()?.chat_creation_account(&create)?;
         let has_receipt = saved_account.is_some();
+        // A retry already has its Chat, which may itself be the Home by now.
+        if let Some(home) = input.home.as_ref().filter(|_| !has_receipt) {
+            self.workspace()?
+                .check_agent_home_start(&home.agent_id, home.replaces.as_deref())?;
+        }
+        let home = input.home.clone();
         let live_codex_account = |id| {
             ticketd_chat_host::CodexAccounts::local()
                 .and_then(|accounts| accounts.binding(id).ok().flatten())
@@ -2475,6 +2907,23 @@ impl Chats {
             .await
             .map_err(|error| failed(error.to_string()))??
         };
+        // Bound before the first send, so the first Turn carries the Agent's defaults.
+        if let Some(home) = home {
+            let mut workspace = self.workspace()?;
+            workspace.set_agent_home(&home.agent_id, &chat.id, home.replaces.as_deref())?;
+            if !home.excluded.is_empty() {
+                workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
+            }
+        }
+        if let Some(follows) = follows {
+            self.workspace()?.begin_chat_follow_up(
+                &first,
+                &chat.id,
+                &follows.chat_id,
+                &follows.agent_id,
+                &follows.excluded,
+            )?;
+        }
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
             send_error,
@@ -2524,6 +2973,173 @@ impl Chats {
         ))
     }
 
+    /// Creates a new Chat branching from an earlier turn-starting message. The native fork
+    /// runs before the new Chat row is created, so a failure leaves no broken Chat behind
+    /// and never modifies the source Chat.
+    pub async fn branch_from_message(self: &Arc<Self>, input: BranchChatInput) -> Outcome<Created> {
+        let generation = lock(&self.restore_state).generation;
+        let host = self.host()?;
+        let request_id = uuid::Uuid::parse_str(&input.command_id)
+            .map_err(|_| failed("the request id must be a UUID"))?;
+        let command_id = request_id.to_string();
+        let create = format!("{command_id}:chat");
+        let first = format!("{command_id}:first");
+        let (source, target, worktree_id, all_attachments, new_chat, picks) = {
+            let workspace = self.workspace()?;
+            let source = workspace.chat(&input.source_chat_id)?;
+            let targets = workspace.chat_branch_targets(&source.id)?;
+            let target = targets
+                .get(&input.message_id)
+                .cloned()
+                .ok_or_else(|| failed("This message can't be edited in a new Chat."))?;
+            let source_message = match workspace.chat_history_item(&source.id, &input.message_id)? {
+                Some(ChatItem::Message(message)) => message,
+                _ => return Err(failed("That message could not be found in the Chat.")),
+            };
+            let mut kept_attachments = Vec::with_capacity(input.source_attachment_ids.len());
+            for att_id in &input.source_attachment_ids {
+                if !source_message
+                    .attachments
+                    .iter()
+                    .any(|file| &file.id == att_id)
+                {
+                    return Err(failed(
+                        "One of the original attachments could not be found on that message.",
+                    ));
+                }
+                kept_attachments.push(workspace.chat_attachment_content(&source.id, att_id)?);
+            }
+            let new_limit = if input.attachments.is_empty() {
+                0
+            } else {
+                workspace.attachment_upload_limit()?
+            };
+            let added_attachments =
+                Self::decode_message_attachments(&input.message, input.attachments, new_limit)?;
+            let mut all_attachments = kept_attachments;
+            all_attachments.extend(added_attachments);
+            if input.message.trim().is_empty() && all_attachments.is_empty() {
+                return Err(failed("Enter a message or attach a file before sending."));
+            }
+            let worktree_id = workspace.chat_worktree_id(&source.id)?;
+            if worktree_id.is_some() && !workspace.chat_execution_folder_available(&source)? {
+                return Err(failed(
+                    "The Chat's folder is unavailable. Restore it, or pick another folder.",
+                ));
+            }
+            if !source.folder_managed && worktree_id.is_none() {
+                folder_argument(&source.execution_folder)?;
+            }
+            let mut merged_links = source.links.clone();
+            for link in input.links.into_iter().map(ChatLink::from) {
+                if !merged_links.contains(&link) {
+                    merged_links.push(link);
+                }
+            }
+            workspace.validate_chat_links(&merged_links)?;
+            let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
+            let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            let new_chat = NewChat {
+                title: first_line
+                    .as_deref()
+                    .map(|line| chat_view::cut_at_word(line, chat_view::TITLE_LIMIT)),
+                harness: source.harness.clone(),
+                execution_folder: source.execution_folder.clone(),
+                folder_managed: source.folder_managed,
+                links: merged_links,
+            };
+            let recorded = recorded_start_settings(source.effective_settings.as_deref());
+            let model_changed = input.model.is_some() && input.model != recorded.model;
+            let picks = StartSettings {
+                model: input.model.or(recorded.model),
+                effort: input
+                    .effort
+                    .or(if model_changed { None } else { recorded.effort }),
+                permission: input.permission.or(recorded.permission),
+                ..StartSettings::default()
+            };
+            (
+                source,
+                target,
+                worktree_id,
+                all_attachments,
+                new_chat,
+                picks,
+            )
+        };
+        let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
+        if !self.adapters.iter().any(|a| served(a) == source.harness) {
+            return Err(failed(self.unavailable(&source.harness)));
+        }
+        host.check_attachment_input(&source.harness, &all_attachments)?;
+        self.check_new_chat_generation(generation)?;
+        let forked_session = match target {
+            ticketd_core::ChatBranchTarget::NewSession => None,
+            ticketd_core::ChatBranchTarget::Fork { session, up_to } => Some(
+                host.branch_session(ticketd_chat_host::BranchSessionRequest {
+                    harness: source.harness.clone(),
+                    codex_account: source.codex_account.clone(),
+                    working_directory: PathBuf::from(&source.execution_folder),
+                    source_session: ticketd_chat_host::NativeSessionId::new(session),
+                    up_to,
+                    settings: picks.clone(),
+                    recorded_settings: source.effective_settings.clone(),
+                })
+                .await
+                .map_err(ChatFailure::from)?,
+            ),
+        };
+        let chats = Arc::clone(self);
+        let effective_settings = source.effective_settings.clone();
+        let codex_account = source.codex_account.clone();
+        let source_chat_id = source.id.clone();
+        let source_message_id = input.message_id.clone();
+        let forked_id = forked_session.as_ref().map(|id| id.0.clone());
+        let chat = blocking(move || -> Outcome<Chat> {
+            chats.check_new_chat_generation(generation)?;
+            let chat = chats.workspace()?.create_chat_for_branch(
+                &create,
+                ticketd_core::NewBranchChat {
+                    chat: new_chat,
+                    source_chat_id: &source_chat_id,
+                    source_message_id: &source_message_id,
+                    forked_native_session_id: forked_id.as_deref(),
+                    codex_account: codex_account.as_ref(),
+                    effective_settings: effective_settings.as_deref(),
+                    worktree_id,
+                },
+            )?;
+            Ok(chat)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        if !picks.is_empty() {
+            host.start_with(&chat.id, picks)
+                .await
+                .map_err(ChatFailure::from)?;
+        }
+        let note = ticketd_core::ChatMessageNote {
+            kind: ticketd_core::ChatMessageNoteKind::BranchedFilesChanged,
+            sub_agents: Vec::new(),
+            background_tasks: Vec::new(),
+            text: "Note from ticketd: This Chat continues from an earlier message in another Chat. Files in the working folder may have changed since then.".to_owned(),
+        };
+        let sent = host
+            .send_branched(
+                &chat.id,
+                Some(&first),
+                &input.message,
+                all_attachments,
+                Vec::new(),
+                Some(note),
+            )
+            .await;
+        Ok(Created {
+            chat_id: chat.id,
+            send_error: sent.err().map(|error| ChatFailure::from(error).message),
+        })
+    }
+
     fn fresh(&self, chat_id: &str) -> Option<FreshHistory> {
         lock(&self.fresh).get(chat_id).copied()
     }
@@ -2563,7 +3179,6 @@ impl Chats {
                 let mut around = surroundings(
                     workspace,
                     &view.chat,
-                    &folder_users(workspace)?,
                     self.checked(&view.chat.id),
                     &view.live,
                     &self.missing_folders,
@@ -2577,7 +3192,10 @@ impl Chats {
             view.around = around;
             view.around_stale = false;
         }
-        chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around)
+        view.tracker.tally_steps(&view.chat);
+        let mut state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around);
+        state.saving_history &= view.saving == Saving::Slow;
+        state
     }
 
     /// Attaches a view: a snapshot now, then every change after it through `sink`,
@@ -2614,20 +3232,14 @@ impl Chats {
             Err(failure) => return Err(failure.clone()),
         };
         let around_stale = stored.is_none();
-        // Older sub-agent tools are a Workspace read; a busy Workspace leaves them for the
-        // next view refresh rather than blocking the live attach.
-        if let (Some(workspace), Some(before)) = (
-            stored,
-            history_start.filter(|_| !attached.snapshot.sub_agents.is_empty()),
-        ) {
-            tracker.older_sub_agent_tools =
-                workspace.chat_sub_agent_tools_before(chat_id, before)?;
-        }
+        // The Steps sub-agents ran before this history only add to counts, so the feed reads
+        // them once the view has its answer.
+        tracker.steps_unread_before = history_start
+            .filter(|_| attached.snapshot.earlier && !attached.snapshot.sub_agents.is_empty());
         let around = if let Some(workspace) = stored {
             let mut around = surroundings(
                 workspace,
                 &chat,
-                &folder_users(workspace)?,
                 self.checked(chat_id),
                 &attached.live,
                 &self.missing_folders,
@@ -2651,7 +3263,15 @@ impl Chats {
             .snapshot
             .items
             .iter()
-            .flat_map(|item| chat_view::items(item, &chat, &attached.live, fresh, &tracker))
+            .flat_map(|record| {
+                let shown = chat_view::items(record, &chat, &attached.live, fresh, &tracker);
+                if let ChatItem::Tool(tool) = record
+                    && !attached.preview_tool_ids.contains(&tool.id)
+                {
+                    tracker.release_saved_output(record, &shown);
+                }
+                shown
+            })
             .map(|item| match stored {
                 Some(workspace) => with_gone(workspace, item),
                 None => item,
@@ -2666,6 +3286,7 @@ impl Chats {
             .collect();
         let id = self.next_feed.fetch_add(1, Ordering::SeqCst);
         let (resync, resynced) = oneshot::channel();
+        let (earlier, earlier_pages) = mpsc::channel(1);
         let (seen, seen_pending) = {
             let restore = lock(&self.restore_state);
             if restore.replacing || restore.generation != restore_generation {
@@ -2681,8 +3302,11 @@ impl Chats {
                 id,
                 Feed {
                     chat_id: chat_id.to_owned(),
+                    #[cfg(test)]
+                    retained_output_capacity: tracker.retained_output_capacity(),
                     seen_retry,
                     _end: resync,
+                    earlier,
                 },
             );
             (seen, seen_pending)
@@ -2692,19 +3316,30 @@ impl Chats {
             chat.seen_through = updated.seen_through;
             chat.marked_unread = updated.marked_unread;
         }
-        let state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        tracker.tally_steps(&chat);
+        let mut state = chat_view::chat_state(&chat, &attached.live, &tracker, &around);
+        let saving = Saving::No.now(attached.live.saving);
+        state.saving_history = false;
         let view = View {
             id,
             chat,
+            preview_active_turn: None,
             seen_retry: seen_pending,
             live: attached.live,
             tracker,
             history_start,
+            records: attached
+                .snapshot
+                .items
+                .into_iter()
+                .map(|item| (item.id().to_owned(), item))
+                .collect(),
             state: state.clone(),
             sequence: 0,
             sent,
             around,
             around_stale,
+            saving,
         };
         let chats = self.clone();
         tokio::spawn(async move {
@@ -2715,7 +3350,7 @@ impl Chats {
                     subscription,
                     projects,
                     workspace_changes,
-                    resynced,
+                    (resynced, earlier_pages),
                     sink,
                 )
                 .await;
@@ -2733,6 +3368,150 @@ impl Chats {
         })
     }
 
+    /// Reads one bounded page without interrupting the view's live subscription.
+    pub async fn earlier(
+        self: &Arc<Self>,
+        chat_id: &str,
+        subscription: u64,
+        before: i64,
+    ) -> Outcome<()> {
+        let (_, generation) = self.host_with_generation()?;
+        let sender = lock(&self.feeds)
+            .get(&subscription)
+            .filter(|feed| feed.chat_id == chat_id)
+            .map(|feed| feed.earlier.clone())
+            .ok_or_else(|| failed("This Chat view has closed."))?;
+        let chats = self.clone();
+        let chat_id = chat_id.to_owned();
+        let page = blocking(move || -> Outcome<ChatHistoryPage> {
+            Ok(chats.workspace()?.chat_history(
+                &chat_id,
+                before,
+                ticketd_chat_host::SNAPSHOT_ITEMS,
+            )?)
+        })
+        .await
+        .map_err(|_| failed("Could not read earlier messages."))??;
+        self.check_restore_generation(generation)?;
+        let (done, response) = oneshot::channel();
+        sender
+            .send(EarlierPage {
+                before,
+                generation,
+                page,
+                done,
+            })
+            .await
+            .map_err(|_| failed("This Chat view has closed."))?;
+        response
+            .await
+            .map_err(|_| failed("This Chat view has closed."))?
+    }
+
+    fn render_record_links(&self, item: Item, lent: &mut Option<WorkspaceGuard>) -> Item {
+        if matches!(item, Item::Records { .. })
+            && let Ok(workspace) = self.lend(lent)
+        {
+            return with_gone(workspace, item);
+        }
+        item
+    }
+
+    fn prepend_history(&self, view: &mut View, before: i64, page: ChatHistoryPage) -> Value {
+        let start = page.items.first().map_or(before, ChatItem::position);
+        let mut prefix = Vec::with_capacity(page.items.len());
+        let mut updated_approvals = HashSet::new();
+        for mut record in page.items {
+            let id = record.id().to_owned();
+            // The live feed can already have sent a change for a record on
+            // this page. Keep that value and put it in its historical place.
+            if let ChatItem::Interaction(interaction) = &record
+                && let Some(tool_id) = &interaction.tool_id
+            {
+                updated_approvals.insert(tool_id.clone());
+            }
+            prefix.push(id.clone());
+            match view.records.entry(id) {
+                std::collections::hash_map::Entry::Occupied(mut existing) => {
+                    // A journal change already carries the saved position. A preview
+                    // for an unseen item can only supply its mutable fields.
+                    if existing.get().position() != record.position() {
+                        ticketd_chat_host::overlay_live_item(&mut record, existing.get());
+                        existing.insert(record);
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(record);
+                }
+            }
+        }
+        view.history_start = Some(start);
+
+        // An earlier page can split a Turn or a Sub-agent run. Rebuild the
+        // projection context from records already held by the view, plus that page.
+        let mut all: Vec<_> = view.records.values().collect();
+        all.sort_unstable_by_key(|record| (record.position(), record.id()));
+        let start_at = view.history_start;
+        view.tracker.include_earlier(all, start_at);
+        let fresh = self.fresh(&view.chat.id);
+        let mut lent = None;
+        let items: Vec<_> = prefix
+            .iter()
+            .filter_map(|id| view.records.get(id))
+            .flat_map(|record| {
+                chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker)
+            })
+            .map(|item| self.render_record_links(item, &mut lent))
+            .collect();
+
+        view.sequence += 1;
+        let history = json!(ChatHistoryChange::History {
+            seq: view.sequence,
+            history_start: start,
+            earlier: page.earlier,
+            items,
+        });
+        let mut prefix_ids = HashSet::new();
+        for item in history["items"].as_array().into_iter().flatten() {
+            if let Some(id) = item["id"].as_str() {
+                prefix_ids.insert(id);
+                view.sent.insert(id.to_owned(), item.clone());
+            }
+        }
+        // Only rows with cross-record context can read differently after a
+        // prepend. Emit those changes in the normal format, on the same feed.
+        let mut changes = Vec::new();
+        for record in view.records.values().filter(|record| {
+            let id = record.id();
+            !prefix_ids.contains(id)
+                && (updated_approvals.contains(id) || chat_view::depends_on_history(record))
+        }) {
+            for item in chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker) {
+                let item = self.render_record_links(item, &mut lent);
+                let Ok(item) = serde_json::to_value(item) else {
+                    continue;
+                };
+                let Some(id) = item["id"].as_str() else {
+                    continue;
+                };
+                if view.sent.get(id).is_none_or(|previous| previous == &item) {
+                    continue;
+                }
+                view.sent.insert(id.to_owned(), item.clone());
+                view.sequence += 1;
+                changes.push(json!({"kind": "item", "seq": view.sequence, "item": item}));
+            }
+        }
+        let state = self.state(view, &mut lent, false);
+        if state != view.state {
+            view.state = state;
+            view.sequence += 1;
+            changes.push(json!({"kind": "chat", "seq": view.sequence, "chat": view.state}));
+        }
+        changes.insert(0, history);
+        Value::Array(changes)
+    }
+
     /// Detaches a view. The Chat's work continues.
     pub fn close(&self, subscription: u64) {
         // Dropping the sender ends the feed, which drops the host subscription.
@@ -2745,13 +3524,60 @@ impl Chats {
         lock(&self.feeds).retain(|_, feed| feed.chat_id != chat_id);
     }
 
+    /// The Steps sub-agents ran before a position. Only counts wait for them, so a
+    /// Workspace that cannot be read now is asked again.
+    async fn older_steps(self: &Arc<Self>, chat: Chat, before: i64) -> OlderSteps {
+        let mut logged_failure = false;
+        loop {
+            let (chats, chat_copy) = (Arc::clone(self), chat.clone());
+            let read = blocking(move || -> Outcome<_> {
+                let tools = chats
+                    .workspace()?
+                    .chat_sub_agent_tools_before(&chat_copy.id, before)?;
+                Ok(OlderSteps::read(tools, &chat_copy))
+            });
+            match read.await {
+                Ok(Ok(steps)) => {
+                    if logged_failure {
+                        tracing::info!(
+                            chat_id = %chat.id,
+                            "reading older sub-agent step counts recovered"
+                        );
+                    }
+                    return steps;
+                }
+                Ok(Err(failure)) => {
+                    if !logged_failure {
+                        tracing::warn!(
+                            chat_id = %chat.id,
+                            error_kind = failure.code,
+                            "reading older sub-agent step counts failed; retrying"
+                        );
+                        logged_failure = true;
+                    }
+                    tokio::time::sleep(SEEN_RETRY_INTERVAL).await;
+                }
+                Err(join_error) => {
+                    let panicked =
+                        matches!(join_error, tauri::Error::JoinError(err) if err.is_panic());
+                    tracing::error!(
+                        chat_id = %chat.id,
+                        panicked,
+                        "reading older sub-agent step counts stopped; counts stay unknown"
+                    );
+                    return std::future::pending().await;
+                }
+            }
+        }
+    }
+
     async fn feed(
-        &self,
+        self: &Arc<Self>,
         mut view: View,
         mut subscription: Subscription,
         mut projects: watch::Receiver<Arc<Vec<Project>>>,
         mut workspace_changes: watch::Receiver<()>,
-        mut resynced: oneshot::Receiver<()>,
+        (mut resynced, mut earlier): (oneshot::Receiver<()>, mpsc::Receiver<EarlierPage>),
         sink: Sink,
     ) {
         let number = |view: &mut View, mut change: Value| {
@@ -2762,19 +3588,32 @@ impl Chats {
         let mut retry_seen =
             tokio::time::interval_at(Instant::now() + SEEN_RETRY_INTERVAL, SEEN_RETRY_INTERVAL);
         retry_seen.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Waited for only while some are unread.
+        let unread_before = view.tracker.steps_unread_before.unwrap_or_default();
+        let older_steps = self.older_steps(view.chat.clone(), unread_before);
+        tokio::pin!(older_steps);
         loop {
             enum Update {
                 Chat(Option<ChatUpdate>),
                 Projects,
                 Workspace,
+                Earlier(EarlierPage),
+                OlderSteps(OlderSteps),
+                SlowSave,
             }
             let pending = *view.seen_retry.borrow();
+            let slow_save = view.saving.slow_at();
             let update = tokio::select! {
                 update = subscription.next() => Update::Chat(update),
                 Ok(()) = projects.changed() => Update::Projects,
                 Ok(()) = workspace_changes.changed() => Update::Workspace,
                 // Closed by the view (nobody is listening) or asked to resync.
                 _ = &mut resynced => Update::Chat(None),
+                Some(page) = earlier.recv() => Update::Earlier(page),
+                steps = &mut older_steps, if view.tracker.steps_unread_before.is_some() =>
+                    Update::OlderSteps(steps),
+                () = async { tokio::time::sleep_until(slow_save.unwrap_or_else(Instant::now)).await },
+                    if slow_save.is_some() => Update::SlowSave,
                 Ok(()) = view.seen_retry.changed() => {
                     retry_seen.reset();
                     continue;
@@ -2789,10 +3628,44 @@ impl Chats {
             // cannot remove it, so the view reads the history again.
             let mut hidden = false;
             let mut refresh_while_saving = false;
+            let mut saved_records = 0;
             let records = match update {
+                Update::Earlier(EarlierPage {
+                    before,
+                    generation,
+                    page,
+                    done,
+                }) => {
+                    if let Err(error) = self.check_restore_generation(generation) {
+                        let _ = done.send(Err(error));
+                        continue;
+                    }
+                    if view.history_start != Some(before) {
+                        let _ = done.send(Err(failed("This Chat view has already moved.")));
+                        continue;
+                    }
+                    if done.is_closed() {
+                        continue;
+                    }
+                    let changes = self.prepend_history(&mut view, before, page);
+                    if !sink(changes) {
+                        return;
+                    }
+                    let _ = done.send(Ok(()));
+                    continue;
+                }
                 Update::Projects => {
                     let projects = projects.borrow_and_update().clone();
                     refresh_project_surroundings(&mut view.around, &view.chat, &projects);
+                    Vec::new()
+                }
+                Update::SlowSave => {
+                    view.saving = Saving::Slow;
+                    Vec::new()
+                }
+                Update::OlderSteps(steps) => {
+                    let start = view.history_start;
+                    view.tracker.include_older_steps(steps, start);
                     Vec::new()
                 }
                 Update::Workspace => {
@@ -2828,7 +3701,12 @@ impl Chats {
                                 }
                                 view.tracker.note_background_task(&record);
                             }
-                            ChatRecord::Chat(chat) => {
+                            ChatRecord::Chat(mut chat) => {
+                                if chat.active_turn.is_none()
+                                    && let Some(preview) = &view.preview_active_turn
+                                {
+                                    chat.active_turn = Some(preview.clone());
+                                }
                                 view.chat = chat;
                                 view.around_stale = true;
                                 refresh_while_saving = true;
@@ -2837,6 +3715,13 @@ impl Chats {
                                 // A turn starting or ending changes no Chat record, so the
                                 // Chat's active turn is followed from the turn itself.
                                 if let ChatItem::Turn(turn) = &item {
+                                    if view
+                                        .preview_active_turn
+                                        .as_ref()
+                                        .is_some_and(|preview| preview.id == turn.id)
+                                    {
+                                        view.preview_active_turn = None;
+                                    }
                                     ended |= turn.state != ChatTurnState::Active;
                                     let ends_active = view.chat.active_turn.as_ref().map(|t| &t.id)
                                         == Some(&turn.id);
@@ -2853,6 +3738,7 @@ impl Chats {
                                     refresh_while_saving = true;
                                 }
                                 view.tracker.note_for_feed(&mut item);
+                                view.records.insert(item.id().to_owned(), item.clone());
                                 // A run that moved changes how the Steps it ran read.
                                 if let ChatItem::SubAgentRun(run) = &item {
                                     records.extend(view.tracker.sub_agent_steps(&run.sub_agent));
@@ -2861,6 +3747,7 @@ impl Chats {
                             }
                         }
                     }
+                    saved_records = records.len();
                     // A turn that ended changes how its unfinished responses read.
                     if active != view.chat.active_turn.as_ref().map(|turn| turn.id.clone()) {
                         records.extend(view.tracker.dependents());
@@ -2871,10 +3758,25 @@ impl Chats {
                 }
                 Update::Chat(Some(ChatUpdate::Preview(mut records))) => {
                     for item in &mut records {
+                        if let Some(saved) = view.records.get(item.id()) {
+                            let mut merged = saved.clone();
+                            if ticketd_chat_host::overlay_live_item(&mut merged, item) {
+                                *item = merged;
+                            }
+                        }
                         if let ChatItem::Turn(turn) = item {
-                            view.chat.active_turn = Some(turn.clone());
+                            if turn.state == ChatTurnState::Active {
+                                view.preview_active_turn = Some(turn.clone());
+                                view.chat.active_turn = Some(turn.clone());
+                            } else if view.chat.active_turn.as_ref().map(|t| &t.id)
+                                == Some(&turn.id)
+                            {
+                                view.preview_active_turn = None;
+                                view.chat.active_turn = None;
+                            }
                         }
                         view.tracker.note_for_feed(item);
+                        view.records.insert(item.id().to_owned(), item.clone());
                     }
                     records.extend(view.tracker.refolded());
                     records
@@ -2884,6 +3786,9 @@ impl Chats {
                     turn_id,
                     delta,
                 })) => {
+                    if let Some(ChatItem::Message(message)) = view.records.get_mut(&message_id) {
+                        message.text.push_str(&delta);
+                    }
                     // The view's text grows past what was last sent for it.
                     view.sent.remove(&message_id);
                     let change = if view.tracker.stream_text(&message_id, &turn_id, &delta) {
@@ -2907,6 +3812,7 @@ impl Chats {
                 }
                 Update::Chat(Some(ChatUpdate::Live(live))) => {
                     let before = std::mem::replace(&mut view.live, *live);
+                    view.saving = view.saving.now(view.live.saving);
                     // Codex reports its context after every model call, stamped with the
                     // time; nothing the records show depends on it.
                     let context_only = before != view.live
@@ -2952,7 +3858,12 @@ impl Chats {
                                 break;
                             }
                             moved.sort_by_key(|message| message.position);
-                            records.extend(moved.into_iter().map(ChatItem::Message));
+                            records.extend(moved.into_iter().map(|message| {
+                                let id = message.id.clone();
+                                let item = ChatItem::Message(message);
+                                view.records.insert(id, item.clone());
+                                item
+                            }));
                         }
                         records
                     }
@@ -2967,7 +3878,7 @@ impl Chats {
             let mut lent = None;
             let mut batch = Vec::new();
             let fresh = self.fresh(&view.chat.id);
-            for record in records {
+            for (index, record) in records.into_iter().enumerate() {
                 // A run that began before the displayed history keeps its earlier
                 // place when it finishes. The view can reveal it with Load earlier.
                 if matches!(record, ChatItem::SubAgentRun(_))
@@ -2977,8 +3888,10 @@ impl Chats {
                 {
                     continue;
                 }
-                let tracker = &view.tracker;
-                let shown = chat_view::items(&record, &view.chat, &view.live, fresh, tracker);
+                let shown = chat_view::items(&record, &view.chat, &view.live, fresh, &view.tracker);
+                if index < saved_records {
+                    view.tracker.release_saved_output(&record, &shown);
+                }
                 if let ChatItem::Tool(tool) = &record
                     && shown.is_empty()
                     && view.sent.contains_key(&tool.id)
@@ -2986,13 +3899,7 @@ impl Chats {
                     hidden = true;
                 }
                 for item in shown {
-                    let item = match &item {
-                        Item::Records { .. } => match self.lend(&mut lent) {
-                            Ok(workspace) => with_gone(workspace, item),
-                            Err(_) => item,
-                        },
-                        _ => item,
-                    };
+                    let item = self.render_record_links(item, &mut lent);
                     let Ok(item) = serde_json::to_value(&item) else {
                         continue;
                     };
@@ -3017,6 +3924,10 @@ impl Chats {
                 batch.push(number(&mut view, change));
             }
             drop(lent);
+            #[cfg(test)]
+            if let Some(feed) = lock(&self.feeds).get_mut(&view.id) {
+                feed.retained_output_capacity = view.tracker.retained_output_capacity();
+            }
             // An update's changes arrive together, so the view draws once for them.
             if !batch.is_empty() && !sink(Value::Array(batch)) {
                 return;
@@ -3157,7 +4068,12 @@ impl Chats {
 
     /// Saves a message or queued edit with the records it mentions or quotes, so the
     /// harness is told about the links with this message (spec 21.4).
-    pub async fn send_linking(
+    ///
+    /// Sends a message, for a saved Agent when `recipient` names one. Who it is
+    /// for, and the context it leaves out, are recorded with the input's ID before
+    /// the input exists, so it cannot be sent otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_linking_to(
         &self,
         chat_id: &str,
         text: &str,
@@ -3165,14 +4081,21 @@ impl Chats {
         links: &[LinkRef],
         files: Vec<AttachmentInput>,
         queue_edit: Option<QueueEditSave>,
+        recipient: Option<&str>,
+        excluded: &[String],
     ) -> Outcome<()> {
         let host = self.host()?;
+        let prepared = recipient.is_some() || !excluded.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
             if edit.message_ids.is_empty() {
                 return Err(failed("choose a queued message to edit"));
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
+            if prepared {
+                self.workspace()?
+                    .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
+            }
             let edit = ChatQueueEdit {
                 replaces: edit.message_ids,
                 links,
@@ -3216,6 +4139,14 @@ impl Chats {
             self.workspace()?.attachment_upload_limit()?
         };
         let attachments = Self::decode_message_attachments(text, files, limit)?;
+        if prepared {
+            let command_id = uuid::Uuid::new_v4().to_string();
+            self.workspace()?
+                .prepare_chat_input(&command_id, chat_id, recipient, excluded)?;
+            host.send_identified(chat_id, &command_id, text, mode, attachments, links)
+                .await?;
+            return Ok(());
+        }
         if attachments.is_empty() && links.is_empty() {
             return self.send(chat_id, text, mode).await;
         }
@@ -3298,7 +4229,12 @@ impl Chats {
         if relevant_chats.is_empty() {
             return Ok(Vec::new());
         }
-        let summaries = self.summaries_for(&workspace, &relevant_chats, &all_chats)?;
+        let live_map = self
+            .started_host()
+            .map(|host| host.live())
+            .unwrap_or_default();
+        let projects = workspace.list_projects()?;
+        let summaries = self.summaries_for(&workspace, &relevant_chats, &projects, &live_map)?;
         let by_id: HashMap<String, Summary> = summaries
             .iter()
             .map(|row| (row.id.clone(), row.clone()))
@@ -3309,10 +4245,6 @@ impl Chats {
             .collect();
 
         if !linked_subs.is_empty() {
-            let live_map = self
-                .started_host()
-                .map(|host| host.live())
-                .unwrap_or_default();
             let mut snapshots = HashMap::new();
             for linked_sub in linked_subs {
                 let Some(parent) = by_id.get(&linked_sub.chat_id) else {
@@ -3467,7 +4399,8 @@ impl Chats {
     }
 
     pub async fn resume_queue(&self, chat_id: &str) -> Outcome<()> {
-        Ok(self.host()?.resume_queue(chat_id).await?)
+        // Also brings back the advice and discussion requests a quit interrupted.
+        Ok(self.advice(self.host()?).resume(chat_id).await?)
     }
 
     /// Sends one queued message now, alone; see `ChatHost::send_queued_now`.
@@ -3476,7 +4409,8 @@ impl Chats {
     }
 
     pub async fn stop(&self, chat_id: &str) -> Outcome<()> {
-        Ok(self.host()?.stop(chat_id).await?)
+        // A Stop wins over a late answer: nothing of this Chat publishes after it.
+        Ok(self.advice(self.host()?).stop(chat_id).await?)
     }
 
     /// Sends the person's text to one sub-agent in the live session.
@@ -3580,7 +4514,7 @@ impl Chats {
             }
             (
                 InteractionKind::Approval { .. } | InteractionKind::NativeApproval { .. },
-                Answer::Text { .. },
+                Answer::Text { .. } | Answer::Parts { .. },
             ) => {
                 return Err(failed("an approval request takes one of its choices"));
             }
@@ -3588,7 +4522,11 @@ impl Chats {
                 let [question] = questions.as_slice() else {
                     return Err(failed("that choice was not offered for this request"));
                 };
-                if !question.options.contains(&option_id) {
+                if !question
+                    .options
+                    .iter()
+                    .any(|option| option.label == option_id)
+                {
                     return Err(failed("that choice was not offered for this request"));
                 }
                 InteractionAnswer::Answers(vec![QuestionAnswer {
@@ -3597,16 +4535,17 @@ impl Chats {
                 }])
             }
             (InteractionKind::Question { questions }, Answer::Text { text }) => {
+                let [question] = questions.as_slice() else {
+                    return Err(failed("answer each part of this question"));
+                };
                 text_argument(&text, "The answer")?;
-                InteractionAnswer::Answers(
-                    questions
-                        .iter()
-                        .map(|question| QuestionAnswer {
-                            question_id: question.id.clone(),
-                            values: vec![text.clone()],
-                        })
-                        .collect(),
-                )
+                InteractionAnswer::Answers(vec![QuestionAnswer {
+                    question_id: question.id.clone(),
+                    values: vec![text],
+                }])
+            }
+            (InteractionKind::Question { questions }, Answer::Parts { answers }) => {
+                InteractionAnswer::Answers(part_answers(questions, answers)?)
             }
         };
         Ok(host.respond(chat_id, request_id, answer).await?)
@@ -3709,12 +4648,34 @@ impl Chats {
             .find(|descriptor| descriptor.key.as_str() == chat.harness)
             .ok_or_else(|| failed(format!("unknown harness '{}'", chat.harness)))?;
         let target = chat.codex_account.as_ref().map_or_else(
-            || ticketd_chat_host::UsageTarget::system(descriptor.key.as_str()),
-            |account| ticketd_chat_host::UsageTarget::codex(account.id),
+            || ticketd_chat_host::HarnessTarget::system(descriptor.key.as_str()),
+            |account| {
+                ticketd_chat_host::HarnessTarget::profile(descriptor.key.as_str(), account.id)
+            },
         );
-        let status = self
-            .read_harness_readiness(descriptor, target, true)
-            .await?;
+        let mut tracker = Tracker::from_items(&items);
+        if let Some(turn) = latest_turn {
+            tracker.note(&ChatItem::Turn(turn));
+        }
+        let quota_failed = tracker.failed_turn().is_some_and(|turn| {
+            matches!(
+                TurnEnding::of(turn),
+                Some(TurnEnding::Failed {
+                    kind: ProblemKind::QuotaExhausted,
+                    ..
+                })
+            )
+        });
+        let status = if host.monitor().adapter(target.harness_id).is_none() {
+            self.unavailable_status(descriptor)
+        } else {
+            let snapshot = host
+                .monitor()
+                .probe_target(target, true, quota_failed)
+                .await;
+            self.status_from_snapshot(descriptor, &snapshot)
+                .unwrap_or_else(|| self.unavailable_status(descriptor))
+        };
         if !status.usable || (chat.codex_account.is_some() && status.status != HarnessState::Ready)
         {
             let message = match (&chat.codex_account, status.status) {
@@ -3739,23 +4700,7 @@ impl Chats {
                 result => result?,
             }
         }
-        let mut tracker = Tracker::from_items(&items);
-        if let Some(turn) = latest_turn {
-            tracker.note(&ChatItem::Turn(turn));
-        }
         if let Some(turn) = tracker.failed_turn() {
-            if status.supports_usage
-                && status.status == HarnessState::Ready
-                && matches!(
-                    TurnEnding::of(turn),
-                    Some(TurnEnding::Failed {
-                        kind: ProblemKind::QuotaExhausted,
-                        ..
-                    })
-                )
-            {
-                let _ = host.read_target_usage(target, true).await;
-            }
             // A sign-in the probe cannot see is not shown to be in order by it.
             let signed_out = matches!(
                 TurnEnding::of(turn),
@@ -3774,6 +4719,71 @@ impl Chats {
             self.resync(chat_id);
         }
         Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// Schedules one automatic continuation after a usage limit resets (`RFC 3339` in the future).
+    pub async fn schedule_continue(
+        self: &Arc<Self>,
+        chat_id: &str,
+        continue_at: &str,
+    ) -> Outcome<()> {
+        let parsed = chrono::DateTime::parse_from_rfc3339(continue_at.trim())
+            .map_err(|_| failed("The reset time could not be read.".to_owned()))?
+            .with_timezone(&chrono::Utc);
+        if parsed <= chrono::Utc::now() {
+            return Err(failed("That reset time has already passed.".to_owned()));
+        }
+        let normalized = parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let (host, _) = self
+            .save_workspace_change(chat_id, move |_, workspace, id| {
+                Ok(workspace.set_chat_continue_at(id, Some(&normalized))?)
+            })
+            .await?;
+        crate::wake::CHANGED.notify();
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// Cancels a scheduled continuation for `chat_id`.
+    pub async fn cancel_continue(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
+        let (host, _) = self
+            .save_workspace_change(chat_id, |_, workspace, id| {
+                Ok(workspace.set_chat_continue_at(id, None)?)
+            })
+            .await?;
+        crate::wake::CHANGED.notify();
+        Ok(host.notify_changed(chat_id).await?)
+    }
+
+    /// How long until the earliest scheduled continuation comes due.
+    pub fn next_continue_due_in(&self) -> Outcome<Option<Duration>> {
+        Ok(self.workspace()?.next_chat_continue_due_in()?)
+    }
+
+    /// Atomically claims and starts every scheduled continuation due now.
+    pub async fn continue_due(self: &Arc<Self>) -> Outcome<usize> {
+        self.continue_due_at(chrono::Utc::now()).await
+    }
+
+    /// Atomically claims and starts every scheduled continuation due at or before `now`.
+    pub async fn continue_due_at(
+        self: &Arc<Self>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Outcome<usize> {
+        if self.workspace()?.next_chat_continue_due_in_at(now)? != Some(Duration::ZERO) {
+            return Ok(0);
+        }
+        let host = self.host()?;
+        let ids = self.workspace()?.take_due_chat_continues_at(now)?;
+        for chat_id in &ids {
+            if let Err(error) = host.continue_after_limit(chat_id).await {
+                tracing::warn!(
+                    chat_id = chat_id.as_str(),
+                    error = %error,
+                    "could not continue Chat after usage limit reset"
+                );
+            }
+        }
+        Ok(ids.len())
     }
 
     /// "Pick another folder": the Chat keeps its history and runs there from now on.

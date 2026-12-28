@@ -15,6 +15,7 @@ pub enum RemoteKind {
     TicketTagLayout,
     TicketTagAppearance,
     AttachmentTags,
+    Artifact,
     Ticket,
     Document,
     WorkspaceInstructions,
@@ -22,7 +23,9 @@ pub enum RemoteKind {
     Project,
     Automation,
     AutomationAgent,
+    AgentMemory,
     RecordOrigin,
+    Discussion,
     /// Raw managed Attachment bytes, stored under `attachments/`.
     Attachment,
     /// The small device-registry file.
@@ -30,10 +33,11 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
+        Self::Artifact,
         Self::Ticket,
         Self::Document,
         Self::WorkspaceInstructions,
@@ -41,7 +45,9 @@ impl RemoteKind {
         Self::Project,
         Self::Automation,
         Self::AutomationAgent,
+        Self::AgentMemory,
         Self::RecordOrigin,
+        Self::Discussion,
         Self::Attachment,
         Self::Devices,
     ];
@@ -52,13 +58,16 @@ impl RemoteKind {
             Self::TicketTagLayout => "ticket_tag_layout",
             Self::TicketTagAppearance => "ticket_tag_appearance",
             Self::AttachmentTags => "attachment_tags",
+            Self::Artifact => "artifact",
             Self::Document => "document",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Project => "project",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
+            Self::AgentMemory => "agent_memory",
             Self::RecordOrigin => "record_origin",
+            Self::Discussion => "discussion",
             Self::Attachment => "attachment",
             Self::Devices => "devices",
         }
@@ -135,8 +144,9 @@ pub enum RemoteError {
     Offline,
     #[error("the storage is rate limited")]
     RateLimited { retry_after: Option<Duration> },
-    /// The write was not applied: the file is not at the expected version.
-    /// `current` is the file as stored now, or `None` when it is missing.
+    /// The file does not hold this write: it was not at the expected version, or another
+    /// device wrote it again before the storage could confirm the write. `current` is the
+    /// file as stored now, or `None` when it is missing.
     #[error("the remote file changed since it was last synced")]
     PreconditionFailed { current: Option<Box<RemoteFile>> },
     /// The requested file or version is not in the storage.
@@ -201,6 +211,14 @@ pub trait RemoteStorage: Send + Sync {
     /// `version` with the last synced one to discover changes. A file may be
     /// absent from one listing and present in the next.
     fn list(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError>;
+
+    /// The files a sync run compares: like [`RemoteStorage::list`], but a storage that
+    /// can leave out the raw bytes of Attachments does. The Attachment manifest names
+    /// those, and there can be more of them than of everything else. So a raw file missing
+    /// here may still be stored; only [`RemoteStorage::list`] tells.
+    fn list_records(&self, folder: &str) -> Result<Vec<RemoteFile>, RemoteError> {
+        self.list(folder)
+    }
 
     /// Write the bytes of one version, current or past, to `output`.
     fn download(

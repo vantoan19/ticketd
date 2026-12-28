@@ -365,6 +365,9 @@ pub(crate) fn edit(
             duplicates::clear(scope, &ticket.id, patch.editing_agent.as_deref())?;
         }
     }
+    let review_notification = (status != ticket.status && status == Status::InReview)
+        .then(|| inbox::ReviewNotificationBoundary::capture(scope))
+        .transpose()?;
     scope.execute(
         "UPDATE tickets SET title = COALESCE(?1, title), body = COALESCE(?2, body), status = ?3 WHERE id = ?4",
         params![title, patch.body, status.to_string(), ticket.id],
@@ -372,7 +375,14 @@ pub(crate) fn edit(
     if let Some(body) = patch.body.as_deref() {
         document_links::index_body(scope, &ticket.id, body)?;
     }
-    if status != ticket.status {
+    if let Some(notification) = review_notification {
+        notification.record(
+            scope,
+            &ticket.id,
+            &ticket.status.to_string(),
+            patch.editing_agent.as_deref(),
+        )?;
+    } else if status != ticket.status {
         history::record(
             scope,
             &ticket.id,

@@ -3,7 +3,12 @@ import type {
   TicketTagColor,
   TicketTagIcon,
 } from "@/lib/api/ticket-tag-groups";
-import { client, type Project, type Ticket } from "@/lib/api/client";
+import {
+  client,
+  type BrowseTicket,
+  type Project,
+  type Ticket,
+} from "@/lib/api/client";
 import { inboxClient } from "@/lib/api/inbox";
 import { failureText } from "@/lib/api/describe-failure";
 import { planAssignmentChoices } from "@/features/plans/plan-assignment";
@@ -49,7 +54,7 @@ export function useTicketCommands({
   close,
   refresh,
 }: {
-  initialTicket: Ticket | null;
+  initialTicket: BrowseTicket | null;
   reference: string | null;
   open: boolean;
   scope: TicketCommandScope | null;
@@ -166,7 +171,7 @@ export function useTicketCommands({
   // The Ticket a flow that outlives the palette (the duplicate review) was
   // started on. The palette's own copy goes with it, and the list may not
   // hold the Ticket, so the flow keeps the one it began with.
-  const [flowTicket, setFlowTicket] = useState<Ticket | null>(null);
+  const [flowTicket, setFlowTicket] = useState<BrowseTicket | null>(null);
   const flowing = duplicate || leaving !== null;
   const ticket =
     (flowing ? flowTicket : null) ??

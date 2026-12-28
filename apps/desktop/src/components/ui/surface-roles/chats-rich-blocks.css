@@ -7,6 +7,10 @@
   cursor: pointer;
 }
 
+.chat-ai .rich-media-card {
+  border-radius: calc(var(--radius-card) + 1px);
+}
+
 .media-thumb-stage {
   color: var(--muted-foreground);
 }
@@ -22,23 +26,22 @@
 
 .rich-media-title {
   color: var(--foreground);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
-  font-weight: 500;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .rich-media-badge {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 
 .rich-media-caption,
 .rich-media-fallback {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .rich-media-caption {

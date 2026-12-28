@@ -16,15 +16,31 @@ it(
   async () => {
     const { Validation } = composeStories(fields);
     render(<Validation />);
+    const user = userEvent.setup();
     const title = screen.getByRole("textbox", { name: "Report title" });
-    await userEvent.click(title);
-    await userEvent.keyboard("{Enter}");
-    const error = screen.getByRole("alert");
-    expect(error.textContent).toBe("Enter a report title.");
-    expect(title.getAttribute("aria-describedby")).toBe(error.id);
+    const hint = screen.getByText("Use a short name for the report.");
+    await user.tab();
     expect(document.activeElement).toBe(title);
-    await userEvent.keyboard("Monthly review{Enter}");
+    expect(title.getAttribute("aria-describedby")).toBe(hint.id);
+    await user.keyboard("{Enter}");
+    const error = screen.getByRole("alert");
+    expect(error.textContent).toBe(
+      "Enter a report title so readers can distinguish it from other reports about the same work.",
+    );
+    expect(title.getAttribute("aria-describedby")).toBe(
+      `${error.id} ${hint.id}`,
+    );
+    expect(document.activeElement).toBe(title);
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Notes (optional)" }),
+    );
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(title);
+    await user.keyboard("Monthly review");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(title.getAttribute("aria-describedby")).toBe(hint.id);
+    await user.keyboard("{Enter}");
     expect(screen.getByRole("status").textContent).toBe("Saved Monthly review");
   },
 );
@@ -46,24 +62,27 @@ it(
   },
 );
 
-it(
-  "keeps the report layout and independent settings separate",
+it.each([
+  { tiles: "rows", arrow: "ArrowDown" },
+  { tiles: "default", arrow: "ArrowRight" },
+] as const)(
+  "keeps the report layout and independent settings separate ($tiles)",
   { timeout: 30000 },
-  async () => {
+  async ({ tiles, arrow }) => {
     const { Preferences } = composeStories(choices);
-    render(<Preferences />);
+    render(<Preferences tiles={tiles} />);
     expect(screen.getAllByText("Group by")).toHaveLength(1);
     expect(
       screen.getByRole("combobox", { name: "Group by: Status" }).textContent,
     ).toBe("Status");
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "List" }));
-    await user.keyboard("{ArrowRight>}");
+    await user.keyboard(`{${arrow}>}`);
     const board = screen.getByRole("radio", { name: "Board" });
     await waitFor(() =>
       expect(board.getAttribute("aria-checked")).toBe("true"),
     );
-    await user.keyboard("{/ArrowRight}");
+    await user.keyboard(`{/${arrow}}`);
     await user.tab();
     const dates = screen.getByRole("switch", { name: "Include dates" });
     expect(document.activeElement).toBe(dates);

@@ -1,0 +1,94 @@
+.artifact-archived {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-archived > svg {
+  flex: none;
+}
+.artifact-archived-end {
+  flex: 1;
+}
+.artifact-link {
+  position: relative;
+}
+/* The remove button takes the arrow's place while the row is used. */
+.artifact-link > button:not(.artifact-row) {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 8px;
+  background: var(--accent);
+  opacity: 0;
+}
+.artifact-link:hover > button:not(.artifact-row),
+.artifact-link:focus-within > button:not(.artifact-row) {
+  opacity: 1;
+}
+.artifact-linked {
+  margin-block-start: 16px;
+}
+.artifact-linked h2 {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-linked ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.artifact-linked button {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.artifact-linked button:hover {
+  background: var(--accent);
+}
+.artifact-linked button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.artifact-linked-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-linked-pin {
+  color: var(--muted-foreground);
+}
+.artifact-dialog-text {
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-link-pin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.artifact-link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

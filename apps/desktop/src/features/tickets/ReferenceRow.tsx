@@ -1,6 +1,6 @@
 import { m } from "motion/react";
 import { arrival, departure, glide } from "@/components/ui/row-motion";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Reference } from "@/components/ui/reference";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -40,7 +40,7 @@ export function ReferenceRow({
   /** The status icon's accessible name, when it says more than the status. */
   statusLabel?: string;
   density: "list" | "rail";
-  onOpen: () => void;
+  onOpen: (event?: MouseEvent<HTMLButtonElement>) => void;
   action?: ReactNode;
   /** The relationship the row stands for, for styling and tests. */
   kind?: string;

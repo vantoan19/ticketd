@@ -12,6 +12,7 @@ type Story = {
 
 const catalog = "apps/design-system";
 const desktop = "apps/desktop/src";
+const isTest = (path: string) => /\.test\.tsx?$/.test(path);
 
 function dependencies(root: string, file: string) {
   const text = readFileSync(join(root, file), "utf8");
@@ -51,8 +52,20 @@ export function affected(root: string, paths: string[], stories: Story[]) {
     return path;
   });
   const files = new Set(stories.map((item) => item.story));
+  const desktopSources = new Set<string>();
+  for (const name of readdirSync(join(root, desktop), {
+    encoding: "utf8",
+    recursive: true,
+  })) {
+    const path = name.replaceAll("\\", "/");
+    if (!/\.tsx?$/.test(path) || /\.(?:stories\.tsx|d\.ts)$/.test(path))
+      continue;
+    const file = desktop + "/" + path;
+    files.add(file);
+    if (!isTest(path) && !path.startsWith("test/")) desktopSources.add(file);
+  }
   for (const test of readdirSync(join(root, catalog))) {
-    if (/\.test\.tsx?$/.test(test)) files.add(catalog + "/" + test);
+    if (isTest(test)) files.add(catalog + "/" + test);
   }
   const preview = catalog + "/.storybook/preview.tsx";
   if (existsSync(join(root, preview))) files.add(preview);
@@ -73,13 +86,19 @@ export function affected(root: string, paths: string[], stories: Story[]) {
     const related = stories.filter(
       (item) => seen.has(item.story) || seen.has(preview),
     );
-    const tests = new Set(
-      Array.from(seen).filter((path) => /\.test\.tsx?$/.test(path)),
-    );
+    const desktopConsumers = [...seen]
+      .filter((path) => path !== source && desktopSources.has(path))
+      .sort();
+    const tests = new Set([...seen].filter(isTest));
     for (const suffix of [".test.ts", ".test.tsx"]) {
       const test = source.replace(/\.[^/.]+$/, suffix);
       if (test !== source && existsSync(join(root, test))) tests.add(test);
     }
-    return { source, stories: related, tests: [...tests].sort() };
+    return {
+      source,
+      stories: related,
+      consumers: desktopConsumers,
+      tests: [...tests].sort(),
+    };
   });
 }

@@ -1,19 +1,13 @@
 // @vitest-environment jsdom
 
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketList } from "@/features/tickets/TicketList";
 import type { Ticket } from "@/lib/api/client";
-import { WorkspaceChangeProvider } from "@/lib/workspace-change";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { NeedsReviewNotice } from "./NeedsReviewNotice";
 
 vi.mock("@/lib/sync-review-api", () => ({
@@ -115,35 +109,34 @@ test("a ticket row says Needs review in place of its readiness", async () => {
 
 test("conflicts that cannot be read again keep the notice that was showing", async () => {
   vi.mocked(syncReview.conflicts).mockResolvedValue([conflict]);
-  const view = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <NeedsReviewNotice kind="ticket" id="guid-12" />
-    </WorkspaceChangeProvider>
+    </TestReads>,
   );
-  const { rerender } = render(view(0));
   await screen.findByRole("region", { name: "Needs review" });
   vi.mocked(syncReview.conflicts).mockRejectedValue(new Error("busy"));
-  rerender(view(1));
-  await vi.waitFor(() => expect(syncReview.conflicts).toHaveBeenCalledTimes(2));
-  await act(() => new Promise<void>((done) => setTimeout(done)));
+  await act(async () => signal.change());
+  expect(syncReview.conflicts).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("region", { name: "Needs review" })).toBeTruthy();
 });
 
 test("a comparison stays open when its conflict leaves the list", async () => {
   vi.mocked(syncReview.conflicts).mockResolvedValue([conflict]);
-  const view = (change: number) => (
-    <WorkspaceChangeProvider value={change}>
+  const signal = fakeChangeSignal();
+  render(
+    <TestReads signal={signal}>
       <NeedsReviewNotice kind="ticket" id="guid-12" />
-    </WorkspaceChangeProvider>
+    </TestReads>,
   );
-  const { rerender } = render(view(0));
   fireEvent.click(
     await screen.findByRole("button", { name: "Review changes" }),
   );
-  // The comparison reads the list itself, and has seen the conflict on it.
-  await waitFor(() => expect(syncReview.conflicts).toHaveBeenCalledTimes(2));
+  // The comparison shares the notice's list, and has seen the conflict on it.
+  expect(syncReview.conflicts).toHaveBeenCalledTimes(1);
   vi.mocked(syncReview.conflicts).mockResolvedValue([]);
-  rerender(view(1));
+  await act(async () => signal.change());
   expect((await screen.findByRole("status")).textContent).toContain(
     "A newer change settled this",
   );

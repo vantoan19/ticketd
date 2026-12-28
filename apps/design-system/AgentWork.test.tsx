@@ -48,6 +48,7 @@ it(
     await user.click(screen.getByRole("button", { name: "Include the count" }));
     await user.click(screen.getByRole("button", { name: "Review changes" }));
     const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/Version 1 proposed by the agent/)).toBeDefined();
     expect(dialog.getByText(/3 of 3 checks passed/)).toBeDefined();
     await user.click(dialog.getByRole("button", { name: "Approve changes" }));
     expect(await screen.findByText("Changes approved")).toBeDefined();
@@ -77,6 +78,11 @@ it(
     expect(screen.queryByText("Changes approved")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Resume work" }));
     await user.click(screen.getByRole("button", { name: "Review changes" }));
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        /Version 2 proposed by the agent/,
+      ),
+    ).toBeDefined();
     expect(within(screen.getByRole("dialog")).getByText(/May 8/)).toBeDefined();
   },
 );

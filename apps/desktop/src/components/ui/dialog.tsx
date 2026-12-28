@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cn } from "cn";
-import { XIcon } from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Dialog as DialogPrimitive } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   openRecordTarget,
 } from "@/lib/context-menu-policy";
 import { spring } from "@/lib/motion-tokens";
+import "./dialog.css";
 
 // The opener, which focus returns to when the dialog closes.
 const DialogInvocation = React.createContext<HTMLElement | null>(null);
@@ -73,10 +74,22 @@ function DialogClose({
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
+/** How many dialogs cover the page; `body[data-dialog-open]` while any does. */
+let openOverlays = 0;
+function markBodyCovered() {
+  openOverlays += 1;
+  document.body.dataset.dialogOpen = "";
+  return () => {
+    openOverlays -= 1;
+    if (openOverlays === 0) delete document.body.dataset.dialogOpen;
+  };
+}
+
 function DialogOverlay({
   className,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+  React.useLayoutEffect(markBodyCovered, []);
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
@@ -129,7 +142,7 @@ function DialogContent({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   overlay?: boolean;
-  surface?: "default" | "create" | "capture" | "modal-capture";
+  surface?: "default" | "centered" | "create" | "capture" | "modal-capture";
   expanded?: boolean;
   showCloseButton?: boolean;
   /**
@@ -191,7 +204,7 @@ function DialogContent({
               size="icon-sm"
               className="absolute right-3 top-3"
             >
-              <XIcon />
+              <DesktopIcon name="X" />
               <span className="sr-only">Close</span>
             </Button>
           </DialogPrimitive.Close>
@@ -224,7 +237,7 @@ function DialogHeader({
             size="icon-sm"
             className="ui-dialog-header-close absolute -right-3 -top-3"
           >
-            <XIcon />
+            <DesktopIcon name="X" />
             <span className="sr-only">Close</span>
           </Button>
         </DialogPrimitive.Close>

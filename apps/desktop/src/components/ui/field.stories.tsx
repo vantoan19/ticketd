@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useId, useRef, useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { Button } from "./button";
 import {
   Field,
@@ -11,6 +11,7 @@ import {
 import { Input } from "./input";
 import { Label } from "./label";
 import { Textarea } from "./textarea";
+import { useFieldAssociation } from "./use-field-association";
 
 function ReportForm({
   variant = "default",
@@ -18,14 +19,14 @@ function ReportForm({
   readOnly,
 }: ComponentProps<typeof Input>) {
   const title = useRef<HTMLInputElement>(null);
-  const id = useId();
+  const notesField = useFieldAssociation();
   const [result, setResult] = useState<string | null>(null);
   const invalid = result === "";
+  const titleField = useFieldAssociation({ description: true, invalid });
   return (
     <form
       className="w-80 max-w-full"
       noValidate
-      onChange={() => setResult(null)}
       onSubmit={(event) => {
         event.preventDefault();
         if (disabled || readOnly) return;
@@ -39,32 +40,36 @@ function ReportForm({
     >
       <FieldGroup>
         <Field data-invalid={invalid} data-disabled={disabled}>
-          <FieldLabel htmlFor={id}>Report title</FieldLabel>
+          <FieldLabel {...titleField.label}>Report title</FieldLabel>
           <Input
             ref={title}
-            id={id}
+            {...titleField.control}
             variant={variant}
             required
             disabled={disabled}
             readOnly={readOnly}
             defaultValue={readOnly || disabled ? "Weekly review" : ""}
-            aria-invalid={invalid}
-            aria-describedby={id + "-hint"}
+            onChange={() => setResult(null)}
           />
-          {invalid ? (
-            <FieldError id={id + "-hint"}>Enter a report title.</FieldError>
-          ) : (
-            <FieldDescription id={id + "-hint"}>
-              Use a short name for the report.
-            </FieldDescription>
+          {invalid && (
+            <FieldError {...titleField.error}>
+              Enter a report title so readers can distinguish it from other
+              reports about the same work.
+            </FieldError>
           )}
+          <FieldDescription {...titleField.description}>
+            Use a short name for the report.
+          </FieldDescription>
         </Field>
         <Field data-disabled={disabled}>
-          <Label htmlFor={id + "-notes"}>Notes (optional)</Label>
+          <Label {...notesField.label}>Notes (optional)</Label>
           <Textarea
-            id={id + "-notes"}
+            {...notesField.control}
             disabled={disabled}
             readOnly={readOnly}
+            onChange={() => {
+              if (result) setResult(null);
+            }}
           />
         </Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -98,7 +103,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Pair a persistent label with Input for a title and Textarea for notes. Submit an empty title to focus the error, then correct it and press Enter. Tab moves between controls. A placeholder alone loses its context during editing. Use readOnly to allow copying locked text and disabled to skip a control. Reserve inline and title variants for in-place editing. [Field source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/field.tsx) · [Dialog example](./?path=/story/interaction-patterns-edit--recover)",
+          "Pair a persistent label with Input for a title and Textarea for notes. Submit an empty title, Tab to Notes, then return to the title to find its error and hint. Correct the title to clear its error while keeping the hint. Use readOnly to allow copying locked text and disabled to skip a control. Reserve inline and title variants for in-place editing. [Field source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/field.tsx) · [Dialog example](./?path=/story/interaction-patterns-edit--recover)",
       },
     },
   },

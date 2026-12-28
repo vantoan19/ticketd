@@ -33,6 +33,7 @@ pub(super) fn has_hold_order(connection: &Connection) -> Result<bool, Error> {
 // own status rows and lifetimes, independently of extension connections.
 pub(super) struct StatusQueries {
     pub(super) partitions: &'static str,
+    pub(super) last_attempt: &'static str,
     pub(super) success: &'static str,
     pub(super) failure: &'static str,
     pub(super) hold: &'static str,
@@ -44,20 +45,19 @@ pub(super) fn status_queries(id: &str) -> (StatusQueries, &str) {
         ($table:literal, $key:literal) => {
             StatusQueries {
                 partitions: concat!("SELECT read_partitions, last_refreshed_at IS NOT NULL FROM ", $table, " WHERE ", $key, " = ?1"),
+                last_attempt: concat!("SELECT last_attempt_at FROM ", $table, " WHERE ", $key, " = ?1"),
                 success: concat!(
                     "INSERT INTO ", $table, " (", $key, ", last_attempt_at, last_refreshed_at, partial_message, last_checked_tickets, read_partitions) VALUES (?1, ?2, ?2, ?3, ?4, ?5)
                      ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, last_refreshed_at = ?2,
                      error_code = NULL, error_message = NULL, failing_since = NULL,
                      retry_after = CASE WHEN julianday(retry_attempt_at) > julianday(?2) THEN retry_after END,
                      retry_attempt_at = CASE WHEN julianday(retry_attempt_at) > julianday(?2) THEN retry_attempt_at END,
-                     partial_message = ?3, last_checked_tickets = ?4, read_partitions = ?5
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
+                     partial_message = ?3, last_checked_tickets = ?4, read_partitions = ?5"),
                 failure: concat!(
                     "INSERT INTO ", $table, " (", $key, ", last_attempt_at, error_code, error_message, failing_since)
                      VALUES (?1, ?2, ?3, ?4, ?2)
                      ON CONFLICT(", $key, ") DO UPDATE SET last_attempt_at = ?2, error_code = ?3, error_message = ?4,
-                     failing_since = COALESCE(failing_since, ?2), partial_message = NULL
-                     WHERE ", $table, ".last_attempt_at IS NULL OR ", $table, ".last_attempt_at <= ?2"),
+                     failing_since = COALESCE(failing_since, ?2), partial_message = NULL"),
                 hold: concat!(
                     "INSERT INTO ", $table, " (", $key, ", retry_after, retry_attempt_at) VALUES (?1, ?2, ?4)
                      ON CONFLICT(", $key, ") DO UPDATE SET retry_attempt_at = ?4, retry_after = CASE
@@ -221,7 +221,7 @@ impl Tracked {
         if self.removed {
             return None;
         }
-        if self.provider == github::PROVIDER && self.affinity.is_none() {
+        if uses_repository_routing(&self.provider, self.affinity.as_deref()) {
             let repository = repository_for_partition(&self.partition);
             let rule = GithubRefreshJob::Rule(&repository);
             let tracked = tracked_job(
@@ -515,7 +515,7 @@ pub(super) fn clear_discovery_matches(
     Ok(())
 }
 
-fn select_connection<'a>(
+pub(super) fn select_connection<'a>(
     sources: &'a [ConfiguredSource],
     affinity: Option<&str>,
     provider: &str,
@@ -539,33 +539,61 @@ fn select_connection<'a>(
         })
 }
 
+/// An explicit connection takes precedence over GitHub repository rules and bindings.
+pub(super) fn uses_repository_routing(provider: &str, affinity: Option<&str>) -> bool {
+    provider == GITHUB_INTEGRATION && affinity.is_none()
+}
+
 pub(super) fn selected_connection(
     connection: &Connection,
     ticket_id: &str,
     provider: &str,
     part: &str,
 ) -> Result<Option<String>, Error> {
-    if connection_removed_at(connection, ticket_id)?.is_some() {
-        return Ok(None);
+    RefreshRoutes::new(connection).selected(ticket_id, provider, part)
+}
+
+/// Saved settings are stable within a read snapshot or one batch after its
+/// configuration checks. Ticket bindings can change as each issue is applied.
+pub(super) struct RefreshRoutes<'a> {
+    pub(super) connection: &'a Connection,
+    sources: Option<Vec<ConfiguredSource>>,
+}
+
+impl<'a> RefreshRoutes<'a> {
+    pub(super) fn new(connection: &'a Connection) -> Self {
+        Self {
+            connection,
+            sources: None,
+        }
     }
-    let affinity: Option<String> = connection
-        .query_row(
-            "SELECT connection_id FROM source_connection_tickets WHERE ticket_id = ?1",
-            [ticket_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if provider == GITHUB_INTEGRATION
-        && affinity.is_none()
-        && let Some(job) = github_integration::selected_job(connection, ticket_id, part)?
-    {
-        return Ok(Some(job));
+
+    pub(super) fn selected(
+        &mut self,
+        ticket_id: &str,
+        provider: &str,
+        part: &str,
+    ) -> Result<Option<String>, Error> {
+        if connection_removed_at(self.connection, ticket_id)?.is_some() {
+            return Ok(None);
+        }
+        let affinity: Option<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT connection_id FROM source_connection_tickets WHERE ticket_id = ?1",
+            )?
+            .query_row([ticket_id], |row| row.get(0))
+            .optional()?;
+        if uses_repository_routing(provider, affinity.as_deref())
+            && let Some(job) = github_integration::selected_job(self.connection, ticket_id, part)?
+        {
+            return Ok(Some(job));
+        }
+        let sources = match &mut self.sources {
+            Some(sources) => sources,
+            None => self.sources.insert(configured_sources(self.connection)?),
+        };
+        let selected = select_connection(sources, affinity.as_deref(), provider, part);
+        Ok(selected.map(|source| source.saved.id.clone()))
     }
-    Ok(select_connection(
-        &configured_sources(connection)?,
-        affinity.as_deref(),
-        provider,
-        part,
-    )
-    .map(|source| source.saved.id.clone()))
 }

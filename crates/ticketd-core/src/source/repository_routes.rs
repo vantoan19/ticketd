@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ConfiguredSource, Engine, REPOSITORIES, SourceError, configured_source, unknown_connection,
+    ConfiguredSource, Engine, GITHUB_INTEGRATION, REPOSITORIES, SourceError, configured_source,
+    unknown_connection,
 };
 use crate::{Error, Project, Workspace, projects, read_scope, write_scope};
 
@@ -35,6 +36,12 @@ impl Workspace {
         connection_id: &str,
     ) -> Result<Vec<SourceRepositoryRoute>, Error> {
         read_scope::run(&self.connection, |connection| {
+            if connection_id == GITHUB_INTEGRATION {
+                return github_repositories(connection)?
+                    .into_iter()
+                    .map(|repository| route(connection, repository.clone(), Some(repository)))
+                    .collect();
+            }
             let Some(source) = configured_source(connection, connection_id)? else {
                 return Ok(Vec::new());
             };
@@ -52,27 +59,7 @@ impl Workspace {
                     } else {
                         None
                     };
-                    let claim = match &project_remote {
-                        Some(remote) => projects::find_by_remote(connection, remote)?,
-                        None => None,
-                    };
-                    let (project, archived_project_name) = match claim {
-                        Some(project) if project.archived => (None, Some(project.name)),
-                        Some(project) => (
-                            Some(SourceRepositoryProject {
-                                id: project.id,
-                                name: project.name,
-                            }),
-                            None,
-                        ),
-                        None => (None, None),
-                    };
-                    Ok(SourceRepositoryRoute {
-                        repository,
-                        project_remote,
-                        project,
-                        archived_project_name,
-                    })
+                    route(connection, repository, project_remote)
                 })
                 .collect()
         })
@@ -114,12 +101,55 @@ impl Workspace {
     }
 }
 
+/// GitHub keeps its repositories as rules, already spelled as Project remotes.
+fn github_repositories(connection: &Connection) -> Result<Vec<String>, Error> {
+    let mut statement =
+        connection.prepare("SELECT repository FROM github_repository_rules ORDER BY repository")?;
+    Ok(statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+fn route(
+    connection: &Connection,
+    repository: String,
+    project_remote: Option<String>,
+) -> Result<SourceRepositoryRoute, Error> {
+    let claim = match &project_remote {
+        Some(remote) => projects::find_by_remote(connection, remote)?,
+        None => None,
+    };
+    let (project, archived_project_name) = match claim {
+        Some(project) if project.archived => (None, Some(project.name)),
+        Some(project) => (
+            Some(SourceRepositoryProject {
+                id: project.id,
+                name: project.name,
+            }),
+            None,
+        ),
+        None => (None, None),
+    };
+    Ok(SourceRepositoryRoute {
+        repository,
+        project_remote,
+        project,
+        archived_project_name,
+    })
+}
+
 fn saved_repository_remote(
     connection: &Connection,
     engine: &Engine,
     connection_id: &str,
     repository: &str,
 ) -> Result<String, Error> {
+    if connection_id == GITHUB_INTEGRATION {
+        return github_repositories(connection)?
+            .into_iter()
+            .find(|saved| saved == repository)
+            .ok_or_else(|| Error::SourceRepositoryNotListed(repository.to_owned()));
+    }
     let source = configured_source(connection, connection_id)?
         .ok_or_else(|| unknown_connection(connection_id))?;
     if !saved_repositories(&source)

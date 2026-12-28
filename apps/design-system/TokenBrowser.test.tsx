@@ -35,6 +35,16 @@ it("finds a production token across groups and refreshes its resolved value", as
     delete root.dataset.motion;
   }
 });
+
+it("shows the outline tokens and omits the legacy focus shadow", () => {
+  render(<TokenBrowser />);
+  const search = screen.getByRole("searchbox", { name: "Search tokens" });
+  fireEvent.change(search, { target: { value: "focus" } });
+  expect(screen.getByText("--focus-outline-width")).toBeDefined();
+  expect(screen.getByText("--input-focus")).toBeDefined();
+  expect(screen.queryByText("--focus-ring")).toBeNull();
+});
+
 it(
   "updates a motion token when the preview switches to reduced and back to system without a theme change",
   { timeout: 30000 },

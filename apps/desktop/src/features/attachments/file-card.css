@@ -1,7 +1,6 @@
 @import "../../components/ui/surface-roles/attachments-file-card.css";
 
-/* FileCard and FileGrid: 10px sheet -> 4px mat -> 6px preview frame. Layout
-   only; colors, radii and shadows live in surface-roles/attachments-file-card.css. */
+/* FileCard and FileGrid layout. Colors, radii and shadows live in the surface roles. */
 .file-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, 176px);
@@ -28,6 +27,9 @@
   width: 100%;
   min-width: 0;
   padding: 4px 4px 0;
+}
+.file-grid .file-card-open {
+  padding: 0;
 }
 .file-card-frame {
   position: relative;
@@ -80,14 +82,9 @@
 .file-card-frame:has(.file-card-excerpt) .file-card-badge {
   display: none;
 }
-/* A report's first screen: the sandboxed frame at 1280px wide, scaled to the
-   mat-framed inner preview width and cropped from the top. */
+/* ReportCardStill scales the sandboxed desktop viewport to cover this frame. */
 iframe.file-card-still {
-  position: absolute;
   inset: 0 auto auto 0;
-  width: 1280px;
-  height: 800px;
-  transform: scale(calc((var(--file-card-width) - 8) / 1280));
   transform-origin: top left;
 }
 /* A PDF's first page, as paper: 62% of the frame's width, centered and
@@ -123,6 +120,20 @@ img.file-card-still[data-paper] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.file-grid .file-card-page {
+  inset: 0;
+  gap: 2px;
+  width: auto;
+  height: auto;
+  padding: 12px;
+  transform: none;
+}
+.file-grid .file-card-page > strong {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .file-card-band {
   display: flex;
   flex: 1 1 auto;
@@ -130,6 +141,9 @@ img.file-card-still[data-paper] {
   gap: 2px;
   min-width: 0;
   padding: 8px 7px 9px;
+}
+.file-grid .file-card-band {
+  padding: 8px 0 0;
 }
 .file-card-name {
   display: -webkit-box;
@@ -147,11 +161,9 @@ img.file-card-still[data-paper] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-card-meta {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.file-grid .file-card-caption {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .file-card-action {
   position: absolute;
@@ -198,6 +210,10 @@ img.file-card-still[data-paper] {
   vertical-align: -2px;
   color: var(--muted-foreground);
 }
+.attachment-link-glyph svg {
+  width: 14px;
+  height: 14px;
+}
 
 /* The 12px between blocks also holds above and below a run of cards. The cards'
    own margin (above) is a row gap that must stay, and it zeroes the block gap
@@ -207,4 +223,11 @@ img.file-card-still[data-paper] {
 }
 .markdown-document > [data-cards] + :not([data-cards]) {
   margin-top: 0;
+}
+
+/* On a ticket the badge is the design's UI face, not the mono of a file tile. */
+.ticket-files .file-card-badge {
+  height: 20px;
+  font-family: inherit;
+  line-height: var(--text-caption-line);
 }

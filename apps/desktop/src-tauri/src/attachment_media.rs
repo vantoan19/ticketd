@@ -1,5 +1,6 @@
 use tauri::http::{Method, Request, Response, StatusCode};
 use ticketd_core::Workspace;
+use tokio::sync::Semaphore;
 
 const RANGE_BYTES: u64 = 1024 * 1024;
 
@@ -167,37 +168,73 @@ pub(crate) fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64
     Ok(Some((start, end)))
 }
 
+/// A whole File is read into memory, so only this many are read at once.
+static READS: Semaphore = Semaphore::const_new(4);
+
 pub(crate) fn handle(request: Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-    struct Permit;
-    impl Drop for Permit {
-        fn drop(&mut self) {
-            ACTIVE.fetch_sub(1, Ordering::Release);
-        }
-    }
-    if ACTIVE
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-            (active < 2).then_some(active + 1)
-        })
-        .is_err()
-    {
-        responder.respond(denied(StatusCode::SERVICE_UNAVAILABLE));
-        return;
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let _permit = Permit;
+    tauri::async_runtime::spawn(in_turn(move || {
         let response = match super::open_workspace() {
             Ok(workspace) => respond(&workspace, &request),
             Err(_) => denied(StatusCode::NOT_FOUND),
         };
         responder.respond(response);
+    }));
+}
+
+async fn in_turn(read: impl FnOnce() + Send + 'static) {
+    let Ok(permit) = READS.acquire().await else {
+        return; // Never closed.
+    };
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        read();
     });
+    if let Err(error) = read.await {
+        tracing::warn!(%error, "could not answer a media request");
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::respond;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+
+    use super::{in_turn, respond};
+
+    #[test]
+    fn every_request_past_the_limit_is_answered_in_its_turn() {
+        let gate = Arc::new(Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let active = Arc::new(AtomicUsize::new(0));
+        let (answer, answers) = mpsc::channel();
+        let requests: Vec<_> = (0..6)
+            .map(|request| {
+                let (gate, active, answer) = (gate.clone(), active.clone(), answer.clone());
+                tauri::async_runtime::spawn(in_turn(move || {
+                    let reading = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    drop(gate.lock().unwrap());
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    answer.send((request, reading)).unwrap();
+                }))
+            })
+            .collect();
+        drop(answer);
+        // Four hold every place while the others arrive.
+        while active.load(Ordering::SeqCst) < 4 {
+            std::thread::yield_now();
+        }
+        drop(held);
+        for request in requests {
+            tauri::async_runtime::block_on(request).unwrap();
+        }
+        let (mut answered, reading): (Vec<_>, Vec<_>) = answers.iter().unzip();
+        answered.sort_unstable();
+        assert_eq!(answered, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(reading.into_iter().max(), Some(4));
+    }
 
     #[test]
     fn large_ranges_are_bounded_without_truncating_full_responses_or_serving_active_files() {

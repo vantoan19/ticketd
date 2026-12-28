@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { SearchX } from "lucide-react";
+import { DesktopIcon } from "./desktop-icon";
 import { emptyCopy } from "@/lib/empty-copy";
 import { EmptyState } from "./empty-state";
 import { IconTile } from "./icon-tile";
@@ -30,7 +30,7 @@ function FilteredTickets({
           <EmptyState
             role="status"
             size={inline ? "inline" : "block"}
-            icon={<SearchX />}
+            icon={<DesktopIcon name="SearchX" size={inline ? 16 : 20} />}
             title={copy.title}
             description={copy.sentence}
             action={

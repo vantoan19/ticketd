@@ -1,29 +1,19 @@
 import { useId, useLayoutEffect } from "react";
-import { ListPlus, MessagesSquare } from "lucide-react";
+import { ListPlus, MessagesSquare } from "@/lib/icons";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Reference } from "@/components/ui/reference";
 import { Time } from "@/components/ui/time";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { PlanChoice } from "@/features/tickets/ticket-actions-support";
 import type { Project } from "@/lib/api/client";
-import {
-  plansClient,
-  type Plan,
-  type PlanActivity,
-  type View,
-} from "@/lib/api/plans";
+import { type Plan, type PlanActivity, type View } from "@/lib/api/plans";
 import { firstSentence } from "@/lib/plain-text";
 import { usePreferences } from "@/lib/preferences";
-import { read, skip, useRead, useVisible } from "@/lib/workspace-reads";
+import { skip, useRead, useVisible } from "@/lib/workspace-reads";
 import type { ReportPlanActivity } from "./plan-last-look";
 import { PlanTicketMenu } from "./PlanTicketMenu";
+import { planActivityRead } from "./plan-activity-read";
 import "./plan-overview-work.css";
-
-const planActivityRead = read({
-  key: "plan-activity",
-  call: (id: string) => plansClient.activity(id, 5),
-  failure: "load recent Plan changes",
-});
 
 // A successful empty first read establishes a visit without marking any activity read.
 const emptyLastLook = Date.parse("0000-01-01T00:00:00.000Z");

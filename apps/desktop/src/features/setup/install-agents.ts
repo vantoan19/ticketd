@@ -30,7 +30,7 @@ export interface AgentInstall {
  * retries); a skill that fails is reported in `failures`.
  */
 export async function installForAgents(
-  action: Extract<AgentsAction, { kind: "install" }>,
+  action: Pick<Extract<AgentsAction, { kind: "install" }>, "fix" | "skills">,
   { inUserBin = false }: { inUserBin?: boolean } = {},
 ): Promise<AgentInstall> {
   let command: CliInstallation | null = null;

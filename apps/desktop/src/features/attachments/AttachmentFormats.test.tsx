@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { renderWithReads as render } from "@/test/render-with-reads";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AttachmentPreview } from "./AttachmentPreview";
 import type { Attachment } from "@/lib/api/attachments";
 import { setPreference } from "@/lib/preferences";
+import { Visibility } from "@/lib/workspace-reads";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -30,6 +32,8 @@ function stored(name: string, size: number): Attachment {
 function serve(file: Attachment, facts: Record<string, unknown>, text = "") {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_availability")
+      return [{ id: file.id, state: "downloaded", progress: null }];
     if (command === "attachment_preview")
       return {
         attachment: file,
@@ -67,6 +71,34 @@ test("an SVG shows as a picture drawn by an image, never as a document or as sou
   expect(screen.getByRole("button", { name: "Fit" })).toBeTruthy();
   expect(screen.queryByRole("document", { name: /Text of/ })).toBeNull();
   expect(document.querySelector("iframe, object, embed")).toBeNull();
+});
+
+test("an SVG whose content was replaced is drawn again", async () => {
+  const drawing = (width: number) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20"/>`;
+  const file = stored("logo.svg", drawing(40).length);
+  const page = (hidden: boolean) => (
+    <Visibility hidden={hidden}>
+      <AttachmentPreview target={{ id: file.id }} onClose={() => {}} />
+    </Visibility>
+  );
+  const shows = async (width: number) =>
+    waitFor(() =>
+      expect(
+        decodeURIComponent(
+          screen.getByRole("img", { name: "logo.svg" }).getAttribute("src")!,
+        ),
+      ).toContain(drawing(width)),
+    );
+  serve(file, whole(file.size_bytes!), drawing(40));
+  const { rerender } = render(page(false));
+  await shows(40);
+
+  rerender(page(true));
+  const replaced = { ...file, locator: "f-1-next/bytes/logo.svg" };
+  serve(replaced, whole(file.size_bytes!), drawing(80));
+  rerender(page(false));
+  await shows(80);
 });
 
 test("an SVG over the picture limit stays source text", async () => {

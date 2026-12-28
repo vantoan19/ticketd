@@ -1,13 +1,23 @@
 //! Desktop adapter for the shared ticketd core.
+
 #[macro_use]
 mod command_dispatch;
 
+mod advice_commands;
+mod agent_commands;
+mod agent_memory_commands;
 mod agent_skills;
+mod artifact_attempt_commands;
+mod artifact_commands;
+mod artifact_organize_commands;
+mod artifact_view_commands;
 mod attachment_commands;
 mod attachment_media;
 mod automation_commands;
 mod automation_runner;
 mod background_task_output;
+mod browser;
+mod browser_commands;
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
 mod chat_commands;
@@ -23,6 +33,7 @@ mod codex_sign_in_commands;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
+mod discussion_commands;
 mod document_commands;
 mod drive_commands;
 mod folder_probe;
@@ -32,9 +43,13 @@ mod html_preview;
 mod inbox_commands;
 mod instruction_commands;
 mod notification_permission;
+mod participation_commands;
+#[cfg(feature = "perf-lab")]
+mod perf_agent;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;
+mod proposal_commands;
 mod pull_request_refresh;
 mod quick_capture;
 mod quick_capture_prefs;
@@ -50,11 +65,13 @@ mod source_commands;
 mod sync_commands;
 mod sync_scheduler;
 mod tag_group_organizing_commands;
+mod terminal;
 mod ticket_agents;
 mod ticket_commands;
 mod ticket_credit;
 mod ticket_record_commands;
 mod tray;
+mod trusted_navigation;
 mod updates;
 mod upgrade_progress;
 mod usage_scheduler;
@@ -99,7 +116,19 @@ impl BridgeFailure {
         Self::coded("failed", message.into())
     }
 
-    fn coded(code: &'static str, message: String) -> Self {
+    pub(crate) fn unsupported(message: &str) -> Self {
+        Self::coded("unsupported", message.into())
+    }
+
+    pub(crate) fn rejected(message: impl Into<String>) -> Self {
+        Self::coded("rejected", message.into())
+    }
+
+    pub(crate) fn not_found(message: &str) -> Self {
+        Self::coded("not_found", message.into())
+    }
+
+    pub(crate) fn coded(code: &'static str, message: String) -> Self {
         Self {
             code,
             index: None,
@@ -107,6 +136,37 @@ impl BridgeFailure {
             safety_backup: None,
             message,
         }
+    }
+}
+
+pub(crate) fn attachment_media_allows_webview(label: &str) -> bool {
+    label == "main"
+}
+
+/// Identifying owner for per-object desktop features (Terminals and the Chat, ticket and Plan owners of Browser tabs).
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MainObjectOwner {
+    Chat { id: String },
+    Ticket { id: String },
+    Plan { id: String },
+}
+
+impl MainObjectOwner {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } => id,
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), BridgeFailure> {
+        if self.id().trim().is_empty() {
+            return Err(BridgeFailure::rejected(
+                "Main object owner id cannot be empty.",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -185,6 +245,10 @@ impl From<ticketd_core::Error> for BridgeFailure {
 
 static SESSION: workspace_session::Session = workspace_session::Session::new();
 static UPGRADE: upgrade_progress::UpgradeStore = upgrade_progress::UpgradeStore::new();
+
+pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
 
 /// Opens the workspace, telling the window how an upgrade goes (see `upgrade_progress`).
 fn open_default_observed() -> Result<Workspace, ticketd_core::Error> {
@@ -282,6 +346,131 @@ fn traced<R: tauri::Runtime>(
 }
 
 const QUIT_MENU_ID: &str = "quit";
+pub(crate) const TABS_SHORTCUT_EVENT: &str = "ticketd://tabs-shortcut";
+
+const TABS_SHORTCUT_MENU_ITEMS: &[(&str, &str, &str, &str)] = &[
+    (
+        "tabs-shortcut-command-palette",
+        "Command Palette",
+        "CmdOrCtrl+K",
+        "command-palette",
+    ),
+    (
+        "tabs-shortcut-open-terminal",
+        "Open Terminal",
+        "Ctrl+`",
+        "open-terminal",
+    ),
+    (
+        "tabs-shortcut-new-terminal",
+        "New Terminal",
+        "CmdOrCtrl+T",
+        "new-terminal",
+    ),
+    (
+        "tabs-shortcut-close-tab",
+        "Close Tab",
+        "CmdOrCtrl+W",
+        "close-tab",
+    ),
+    (
+        "tabs-shortcut-select-tab-1",
+        "Tab 1",
+        "CmdOrCtrl+1",
+        "select-tab-1",
+    ),
+    (
+        "tabs-shortcut-select-tab-2",
+        "Tab 2",
+        "CmdOrCtrl+2",
+        "select-tab-2",
+    ),
+    (
+        "tabs-shortcut-select-tab-3",
+        "Tab 3",
+        "CmdOrCtrl+3",
+        "select-tab-3",
+    ),
+    (
+        "tabs-shortcut-select-tab-4",
+        "Tab 4",
+        "CmdOrCtrl+4",
+        "select-tab-4",
+    ),
+    (
+        "tabs-shortcut-select-tab-5",
+        "Tab 5",
+        "CmdOrCtrl+5",
+        "select-tab-5",
+    ),
+    (
+        "tabs-shortcut-select-tab-6",
+        "Tab 6",
+        "CmdOrCtrl+6",
+        "select-tab-6",
+    ),
+    (
+        "tabs-shortcut-select-tab-7",
+        "Tab 7",
+        "CmdOrCtrl+7",
+        "select-tab-7",
+    ),
+    (
+        "tabs-shortcut-select-tab-8",
+        "Tab 8",
+        "CmdOrCtrl+8",
+        "select-tab-8",
+    ),
+    (
+        "tabs-shortcut-select-tab-9",
+        "Tab 9",
+        "CmdOrCtrl+9",
+        "select-tab-9",
+    ),
+];
+
+pub(crate) fn tabs_shortcut_for_menu_id(id: &str) -> Option<&'static str> {
+    TABS_SHORTCUT_MENU_ITEMS
+        .iter()
+        .find_map(|(menu_id, _, _, shortcut)| (*menu_id == id).then_some(*shortcut))
+}
+
+fn dispatch_tabs_shortcut_menu(app: &tauri::AppHandle, shortcut: &'static str) {
+    use tauri::{Emitter, Manager};
+
+    let main_focused = app
+        .get_window("main")
+        .and_then(|win| win.is_focused().ok())
+        .unwrap_or(false);
+
+    if !main_focused {
+        // Keep Cmd+W working for secondary windows (Quick Capture, Browser sign-in).
+        if shortcut == "close-tab" {
+            for (label, win) in app.webview_windows() {
+                if label != "main" && win.is_focused().ok() == Some(true) {
+                    let _ = win.close();
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    // When an isolated Browser child webview is visible and holds OS focus, return
+    // keyboard focus to `main` so palette/terminal shortcuts land on ticketd UI without
+    // ever granting IPC capabilities to Browser webviews (ADR 0053).
+    if app
+        .try_state::<browser::BrowserManager>()
+        .is_some_and(|manager| manager.has_visible_tab())
+        && let Some(main_webview) = app.get_webview("main")
+    {
+        let _ = main_webview.set_focus();
+    }
+
+    if let Err(error) = app.emit_to("main", TABS_SHORTCUT_EVENT, shortcut) {
+        tracing::warn!(%error, shortcut, "could not forward tabs shortcut to main webview");
+    }
+}
 
 /// Whether a request to exit the app must first go through the window's close
 /// guard, which finishes uploads and shows what did not upload. With no window
@@ -312,9 +501,12 @@ fn request_quit(app: &tauri::AppHandle) {
 }
 
 /// macOS quits from the application menu without asking any window, so its Quit
-/// item is replaced by one this app answers itself.
+/// item is replaced by one this app answers itself. Also registers host-level
+/// menu accelerators for reserved ticketd shortcuts (`⌘K`, `⌃\``, `⌘T`, `⌘W`,
+/// `⌘1–9`) so they remain reachable when an isolated Browser child webview holds
+/// OS focus without granting IPC capabilities to Browser webviews.
 fn guard_menu_quit(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, Submenu};
     let menu = Menu::default(app)?;
     // The default application menu comes first and ends with the native Quit.
     if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
@@ -329,6 +521,32 @@ fn guard_menu_quit(app: &tauri::AppHandle) -> tauri::Result<()> {
             Some("Cmd+Q"),
         )?)?;
     }
+    // Remove default Close Window (Cmd+W) so Close Tab owns Cmd+W cleanly.
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(submenu) = item {
+            for entry in submenu.items()? {
+                if let MenuItemKind::Predefined(predefined) = entry
+                    && predefined
+                        .text()
+                        .ok()
+                        .is_some_and(|title| title.eq_ignore_ascii_case("Close Window"))
+                {
+                    let _ = submenu.remove(&predefined);
+                }
+            }
+        }
+    }
+    let tabs_menu = Submenu::new(app, "Tabs", true)?;
+    for (menu_id, label, accelerator, _) in TABS_SHORTCUT_MENU_ITEMS {
+        tabs_menu.append(&MenuItem::with_id(
+            app,
+            *menu_id,
+            *label,
+            true,
+            Some(*accelerator),
+        )?)?;
+    }
+    menu.append(&tabs_menu)?;
     app.set_menu(menu)?;
     Ok(())
 }
@@ -381,6 +599,23 @@ fn install_bundled_sources(registry: &ExtensionRegistry) {
     }
 }
 
+/// Gives another ticketd window the main window's browser options. WebView2 refuses a window
+/// whose options differ from those already running on the same profile.
+///
+/// `tauri.windows.conf.json` repeats Wry's default options, since setting any replaces them,
+/// and keeps one spare browser process ready: a report runs in a process of its own, and
+/// starting it was most of the wait for the first page.
+pub(crate) fn with_main_browser_args<'a>(
+    app: &tauri::AppHandle,
+    window: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    let main = app.config().app.windows.first();
+    match main.and_then(|main| main.additional_browser_args.as_deref()) {
+        Some(args) => window.additional_browser_args(args),
+        None => window,
+    }
+}
+
 pub fn run() -> Result<(), tauri::Error> {
     let started = std::time::Instant::now();
     let sync = std::sync::Arc::new(sync_scheduler::Scheduler::new(
@@ -398,6 +633,15 @@ pub fn run() -> Result<(), tauri::Error> {
     install_bundled_sources(&sources);
     let refresh_registry = sources.clone();
     let context = tauri::generate_context!();
+    #[cfg(feature = "perf-lab")]
+    if context.config().identifier == "com.vantoan19.ticketd" {
+        let error = std::io::Error::other(
+            "perf-lab builds must override the Tauri identifier (pass TAURI_CONFIG with com.vantoan19.ticketd.perflab)",
+        );
+        return Err(tauri::Error::Setup(
+            (Box::new(error) as Box<dyn std::error::Error>).into(),
+        ));
+    }
     #[cfg(target_os = "linux")]
     let clipboard_dev_url = if tauri::is_dev() {
         context.config().build.dev_url.clone()
@@ -420,13 +664,14 @@ pub fn run() -> Result<(), tauri::Error> {
         .register_asynchronous_uri_scheme_protocol(
             "attachment-media",
             |context, request, responder| {
-                if context.webview_label() != "main" {
+                if !attachment_media_allows_webview(context.webview_label()) {
                     responder.respond(attachment_media::denied(tauri::http::StatusCode::FORBIDDEN));
                     return;
                 }
                 attachment_media::handle(request, responder);
             },
         )
+        .manage(browser::BrowserManager::default())
         .manage(html_preview::PreviewHost::default())
         .manage::<OpenWorkspace>(Box::new(open_workspace))
         .manage(drive_commands::DrivePickerOperations::default())
@@ -466,6 +711,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let reveal_event = {
                 let (startup, progressed) = (startup.clone(), progressed.clone());
                 tauri::Listener::once(app, "ticketd://startup-revealed", move |_| {
+                    tracing::info!(elapsed_ms = elapsed_ms(started), "startup window revealed");
                     startup
                         .revealed
                         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -475,6 +721,7 @@ pub fn run() -> Result<(), tauri::Error> {
             let boot_event = {
                 let startup = startup.clone();
                 tauri::Listener::once(app, "ticketd://startup-booted", move |_| {
+                    tracing::info!(elapsed_ms = elapsed_ms(started), "startup webview booted");
                     startup
                         .booted
                         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -517,22 +764,57 @@ pub fn run() -> Result<(), tauri::Error> {
                 }
             });
             let version = app.package_info().version.to_string();
-            let chat = chat_commands::ChatBridge::new(version);
+            let cache_dir = tauri::Manager::path(app).app_cache_dir().ok();
+            let chat = chat_commands::ChatBridge::new(version, cache_dir);
             let runner = automation_runner::AutomationRunner::new(
                 chat.chats(),
                 std::sync::Arc::new(open_workspace),
                 automation_runner::notifier(app.handle().clone()),
             );
             automation_runner::start(runner.clone(), app.handle().clone());
+            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
             tauri::Manager::manage(app, runner);
             tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
+            terminal::settings::start(app.handle());
+            let terminal_app = app.handle().clone();
+            let terminal_registry = std::sync::Arc::new(terminal::TerminalRegistry::new(
+                std::sync::Arc::new(open_workspace),
+                std::sync::Arc::new(move || {
+                    terminal::settings::current(&terminal_app)
+                        .default_folder
+                        .map(std::path::PathBuf::from)
+                }),
+            ));
+            match ticketd_core::default_workspace_path() {
+                Ok(workspace_path) => {
+                    let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =
+                        tauri::async_runtime::handle();
+                    match terminal::TerminalIpcServer::start(
+                        &runtime_handle,
+                        &workspace_path,
+                        std::sync::Arc::clone(&terminal_registry),
+                    ) {
+                        Ok(server) => {
+                            tauri::Manager::manage(app, server);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not start terminal IPC server");
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not resolve workspace path for terminal IPC server");
+                }
+            }
+            tauri::Manager::manage(app, terminal_registry);
             quick_capture_prefs::start(app.handle());
             screen_capture::start(app.handle());
             quick_capture::start(app.handle());
             tray::start(app.handle());
             chat_commands::on_notification_click(app.handle());
             chat_commands::watch_overview(app.handle());
+            chat_commands::start_continue_timer(app.handle());
             usage_scheduler::start(app.handle());
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
@@ -559,14 +841,18 @@ pub fn run() -> Result<(), tauri::Error> {
         .on_window_event(|window, event| {
             use tauri::Manager;
 
+            browser::on_window_event(window.app_handle(), window.label(), event);
             chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());
             }
         })
         .on_menu_event(|app, event| {
-            if event.id() == QUIT_MENU_ID {
+            let id = event.id().as_ref();
+            if id == QUIT_MENU_ID {
                 request_quit(app);
+            } else if let Some(shortcut) = tabs_shortcut_for_menu_id(id) {
+                dispatch_tabs_shortcut_menu(app, shortcut);
             }
         })
         .plugin(tauri_plugin_opener::init())
@@ -574,26 +860,7 @@ pub fn run() -> Result<(), tauri::Error> {
         // Tauri classifies registered schemes as local IPC origins. Media is never a document.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("attachment-media-navigation")
-                .on_navigation(|_webview, url| {
-                    if url.scheme() == "attachment-media"
-                        || url.host_str() == Some("attachment-media.localhost")
-                    {
-                        return false;
-                    }
-                    // Wry provides a main-frame-only callback on WebView2. On other
-                    // engines this callback also receives legitimate iframe navigation.
-                    #[cfg(target_os = "windows")]
-                    {
-                        use tauri::Manager;
-                        if _webview
-                            .state::<html_preview::PreviewHost>()
-                            .recognizes_origin(url)
-                        {
-                            return false;
-                        }
-                    }
-                    true
-                })
+                .on_navigation(trusted_navigation::on_navigation)
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
@@ -632,6 +899,8 @@ pub fn run() -> Result<(), tauri::Error> {
                 sources.shutdown();
             }
             app.state::<html_preview::PreviewHost>().shutdown();
+            terminal::shutdown(app);
+            browser::shutdown(app);
             chat_commands::shutdown(app);
             updates::install_on_quit(app);
             drop(logs);
@@ -665,6 +934,24 @@ mod tests {
         assert!(!holds_exit(Some(0), false));
         assert!(!holds_exit(None, false));
         assert!(!holds_exit(Some(tauri::RESTART_EXIT_CODE), true));
+    }
+
+    #[test]
+    fn the_windows_browser_options_keep_wrys_defaults_and_a_spare_process() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
+        let args = config["app"]["windows"][0]["additionalBrowserArgs"]
+            .as_str()
+            .unwrap();
+        let (added, defaults): (Vec<_>, Vec<_>) = args
+            .split(' ')
+            .partition(|arg| arg.starts_with("--enable-features="));
+        assert_eq!(added, ["--enable-features=SpareRendererForSitePerProcess"]);
+        assert_eq!(defaults.len(), 2);
+        let wry = include_str!("../../../../vendor/wry-0.57.1/src/webview2/mod.rs");
+        for default in defaults {
+            assert!(wry.contains(&format!("{default}\"")), "{default}");
+        }
     }
 
     #[test]

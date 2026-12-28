@@ -1,5 +1,5 @@
 import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/features/settings/icons";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { IconTile } from "@/components/ui/icon-tile";

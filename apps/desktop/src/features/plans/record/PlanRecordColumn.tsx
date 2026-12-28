@@ -1,23 +1,23 @@
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { Plus } from "lucide-react";
+import { LinkedArtifacts } from "@/features/artifacts/organize/LinkedArtifacts";
+import { useEffect, useRef, useState, type ReactNode, useContext } from "react";
+import { DocumentNavigation } from "@/features/documents/navigation";
+import { PlanEmptyState } from "../PlanEmptyState";
+import { Plus } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import type { PlanUpdate } from "@/lib/api/plan-records";
 import { plansClient, type View } from "@/lib/api/plans";
+import { useWrote } from "@/lib/workspace-reads";
 import type { PlanViewState } from "../usePlanView";
 import { PlanActivity } from "./PlanActivity";
 import { PlanEvidence } from "./PlanEvidence";
 import { PlanFiles } from "./PlanFiles";
 import { PlanLatestCard } from "./PlanLatestCard";
 import { usePlanUpdateShortcut } from "./usePlanUpdateShortcut";
-import { usePlanRecord, useSlow } from "./use-plan-record";
+import { usePlanFeed, usePlanRecord } from "./use-plan-record";
 import "./plan-record.css";
 
 export type PlanRecordColumnProps = {
@@ -25,9 +25,10 @@ export type PlanRecordColumnProps = {
   state: PlanViewState;
   head: ReactNode;
   wrapUp: ReactNode;
+  /** The Plan tab is alone on screen, so it says how to begin. */
+  start?: boolean;
   visible: boolean;
   shortcutsActive: boolean;
-  onUnreadChange?: (unread: boolean) => void;
 };
 
 type Visit = { planId: string; through: string | null; unread: boolean };
@@ -44,19 +45,40 @@ export function PlanRecordColumn({
   state,
   head,
   wrapUp,
+  start = false,
   visible,
   shortcutsActive,
-  onUnreadChange,
 }: PlanRecordColumnProps) {
   const planId = view.plan.id;
+  const wrote = useWrote();
+  const [activityAsked, setActivityAsked] = useState<string | null>(null);
   const { record, failure, loading, reload } = usePlanRecord(planId);
-  const slow = useSlow(loading);
-  const [visit, setVisit] = useState<Visit | null>(null);
+  const activityEmpty =
+    record !== null &&
+    record.update_count === 0 &&
+    record.event_count === 0 &&
+    activityAsked !== planId;
+  // Start the feed together with the record before `record` settles; fold away if empty.
+  usePlanFeed(planId, false, !record || !activityEmpty);
+  const slow = useWaitingDelay(loading, planId);
+  const [visit, setVisit] = useState<Visit | null>(() =>
+    record
+      ? {
+          planId,
+          through: record.seen_through,
+          unread: record.unread,
+        }
+      : null,
+  );
   const [cardRead, setCardRead] = useState<string | null>(null);
   const [composeRequest, setComposeRequest] = useState(0);
+  const openDocument = useContext(DocumentNavigation);
+  const spec = view.documents.find(
+    (doc) => doc.id === view.plan.spec_document_id && !doc.trashed,
+  );
   const [evidenceRequest, setEvidenceRequest] = useState(0);
+  const evidenceTrigger = useRef<HTMLButtonElement>(null);
   const [fileRequest, setFileRequest] = useState(0);
-  const [activityAsked, setActivityAsked] = useState<string | null>(null);
   // The first read of a visit decides what is new; later reads never move it.
   if (record && visit?.planId !== planId)
     setVisit({
@@ -81,10 +103,6 @@ export function PlanRecordColumn({
         marked.current = null;
       });
   }, [visible, unread, latestId, latestAt, planId, reload]);
-  const report = useEffectEvent((next: boolean) => onUnreadChange?.(next));
-  useEffect(() => {
-    if (record) report(record.unread);
-  }, [record?.unread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isNew = (update: PlanUpdate) =>
     visit !== null &&
@@ -116,14 +134,11 @@ export function PlanRecordColumn({
   const evidenceEmpty = record !== null && record.evidence.total === 0;
   const filesEmpty =
     record !== null && record.files.length === 0 && view.documents.length === 0;
-  const activityEmpty =
-    record !== null &&
-    record.update_count === 0 &&
-    record.event_count === 0 &&
-    activityAsked !== planId;
   const quiet =
     record !== null && (evidenceEmpty || filesEmpty || activityEmpty);
-  const refresh = () => reload();
+  const refresh = () => {
+    void wrote();
+  };
 
   return (
     <section
@@ -133,10 +148,20 @@ export function PlanRecordColumn({
     >
       {head}
       {wrapUp}
+      {start && view.members.length === 0 && view.documents.length > 0 && (
+        <PlanEmptyState
+          variant="overview"
+          view={view}
+          onAdd={() => state.setAdding(true)}
+          onReadSpec={
+            spec && (() => openDocument?.(spec.id, `Back to ${view.plan.name}`))
+          }
+        />
+      )}
       {failure && (
         <FailureAlert size="compact" failure={failure} onRetry={reload} />
       )}
-      {loading && slow && (
+      <WaitingGate when={loading && slow}>
         <div
           className="plan-record-loading"
           role="status"
@@ -145,7 +170,7 @@ export function PlanRecordColumn({
           <Skeleton className="h-4 w-1/2" />
           <Skeleton className="h-4 w-5/6" />
         </div>
-      )}
+      </WaitingGate>
       {record && latest && (
         <PlanLatestCard
           update={latest}
@@ -164,6 +189,7 @@ export function PlanRecordColumn({
           )}
           {evidenceEmpty && (
             <Button
+              ref={evidenceTrigger}
               variant="ghost"
               size="compact"
               onClick={() => setEvidenceRequest((count) => count + 1)}
@@ -187,10 +213,12 @@ export function PlanRecordColumn({
       {record && (
         <>
           <PlanEvidence
+            key={planId}
             planId={planId}
             evidence={record.evidence}
             folded={evidenceEmpty}
             addRequest={evidenceRequest}
+            addTrigger={evidenceTrigger}
             onChanged={refresh}
           />
           <PlanFiles
@@ -201,6 +229,7 @@ export function PlanRecordColumn({
             fileRequest={fileRequest}
             onChanged={refresh}
           />
+          <LinkedArtifacts owner={{ kind: "plan", record: planId }} />
           <PlanActivity
             planId={planId}
             archived={view.plan.archived}

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Play } from "lucide-react";
+import { Play } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { Count } from "@/components/ui/count";
 import { FailureAlert } from "@/components/ui/failure-alert";

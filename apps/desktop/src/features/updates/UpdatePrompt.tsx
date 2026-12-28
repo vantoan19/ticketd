@@ -3,12 +3,13 @@ import { FloatingPromptCard } from "@/components/ui/floating-prompt-card";
 import { Presence } from "@/components/ui/motion";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { DownloadProgress } from "./DownloadProgress";
 import { useUpdateNotice, type UpdatePromptAction } from "./update-state";
 
 /**
- * Renders ready, manual-install, and failed app update prompts in the shared
- * bottom-right `FloatingPromptCard`, independent of the bottom-centre
- * `StatusLineRegion`.
+ * Renders manual download progress, ready, manual-install, and failed app
+ * update prompts in the shared bottom-right `FloatingPromptCard`, independent of
+ * the bottom-centre `StatusLineRegion`.
  */
 export function UpdatePrompt({
   suppressed = false,
@@ -42,6 +43,14 @@ export function UpdatePrompt({
     }
   }
 
+  const description =
+    prompt === undefined ? undefined : (
+      <DownloadProgress
+        description={prompt.description}
+        progress={prompt.progress}
+      />
+    );
+
   return (
     <>
       {/* Mount the live region before any background update can arrive. */}
@@ -57,7 +66,7 @@ export function UpdatePrompt({
             tone={prompt.tone}
             title={prompt.title}
             reference={prompt.reference}
-            description={prompt.description}
+            description={description}
             {...(prompt.details !== undefined && { details: prompt.details })}
             {...(prompt.linkAction && {
               linkAction: {
@@ -69,16 +78,19 @@ export function UpdatePrompt({
                 },
               },
             })}
-            primaryAction={{
-              label: prompt.primaryAction.label,
-              ...(prompt.primaryAction.icon !== undefined && {
-                icon: prompt.primaryAction.icon,
-              }),
-              busy: primaryRunning,
-              onClick: () => {
-                if (!primaryRunning) void act("primary", prompt.primaryAction);
+            {...(prompt.primaryAction && {
+              primaryAction: {
+                label: prompt.primaryAction.label,
+                ...(prompt.primaryAction.icon !== undefined && {
+                  icon: prompt.primaryAction.icon,
+                }),
+                busy: primaryRunning,
+                onClick: () => {
+                  if (!primaryRunning && prompt.primaryAction)
+                    void act("primary", prompt.primaryAction);
+                },
               },
-            }}
+            })}
             onDismiss={prompt.onDismiss}
           />
         )}

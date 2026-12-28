@@ -2,19 +2,22 @@
 a[href^="./?path=/docs/overview--docs"] {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 6px;
   font:
-    600 var(--text-wordmark)/var(--text-ui-line) Geist,
+    600 var(--text-wordmark)/var(--text-wordmark-line) Geist,
     sans-serif;
-  letter-spacing: var(--text-reading-heading-tracking);
+  letter-spacing: var(--text-wordmark-tracking);
   color: var(--foreground);
 }
 a[href^="./?path=/docs/overview--docs"]::before {
   content: "";
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   flex: none;
-  background: url("./brand/ticketd-icon.svg") center / contain no-repeat;
+  background: url("./wordmark/pinwheel.svg") center / contain no-repeat;
+}
+html[data-theme="dark"] a[href^="./?path=/docs/overview--docs"]::before {
+  background-image: url("./wordmark/pinwheel-dark.svg");
 }
 .sidebar-item[data-item-id] {
   font-size: var(--text-meta);

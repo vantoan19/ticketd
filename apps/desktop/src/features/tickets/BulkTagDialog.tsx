@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { Tag } from "lucide-react";
+import { Tag } from "@/lib/icons";
 import { ChoiceList } from "@/components/ui/choice-list";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { client } from "@/lib/api/client";

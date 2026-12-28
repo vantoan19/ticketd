@@ -166,6 +166,12 @@ test("blocked: the row says Blocked and where to allow it, and Open System Setti
   expect(button("Allow notifications")).toBeNull();
   expect((chatSwitch() as HTMLButtonElement).disabled).toBe(true);
   expect(chatSwitch().getAttribute("aria-checked")).toBe("false");
+  expect(
+    screen.getByRole("switch", {
+      name: "Chat notifications",
+      description: /Requires system notifications/,
+    }),
+  ).toBe(chatSwitch());
   fireEvent.click(screen.getByRole("button", { name: "Open System Settings" }));
   expect(notificationClient.openSettings).toHaveBeenCalledTimes(1);
   expect(notificationClient.ask).not.toHaveBeenCalled();

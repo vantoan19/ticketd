@@ -17,12 +17,12 @@ function LinkedTicket({ density }: { density: "list" | "rail" }) {
           onOpen={() => setOpened("T-DS12")}
         />
         <ReferenceRow
-          reference="T-DS13"
+          reference="T-DS1302"
           title="Publish release notes for the desktop and mobile clients"
           status="Todo"
           caption="Todo"
           density={density}
-          onOpen={() => setOpened("T-DS13")}
+          onOpen={() => setOpened("T-DS1302")}
         />
       </ul>
       <output className="text-sm text-muted-foreground">

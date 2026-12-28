@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { defaultQuickCaptureClient } from "@/features/quick-capture/client";
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import {
   SHORTCUTS,
@@ -17,7 +20,11 @@ import {
 import { isMacPlatform } from "@/lib/platform";
 import { KeyboardShortcutsPage } from "@/features/settings/pages/KeyboardShortcutsPage";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  cleanup();
+});
 
 const filter = () =>
   screen.getByRole("searchbox", { name: "Filter shortcuts" });
@@ -225,4 +232,38 @@ test("the Escape key has one name, Esc, in every key and note", () => {
     expect(item.note ?? "", item.id).not.toMatch(/\bEscape\b/);
   }
   expect(shortcutLabel("attachments-back")).toMatch(/Esc/);
+});
+
+test("Quick Capture shortcut status waits 300 ms before showing Loading and never flashes Off", async () => {
+  vi.useFakeTimers();
+  const pending = deferred<{
+    trayEnabled: boolean;
+    keepInTrayOnClose: boolean;
+    shortcut: string | null;
+  }>();
+  vi.spyOn(defaultQuickCaptureClient, "settings").mockReturnValue(
+    pending.promise,
+  );
+  render(<KeyboardShortcutsPage />);
+
+  const row =
+    screen
+      .getByText("Open Quick Capture")
+      .closest("[data-slot='settings-row']") ?? document.body;
+  act(() => vi.advanceTimersByTime(299));
+  expect(within(row as HTMLElement).queryByText("Loading…")).toBeNull();
+  expect(within(row as HTMLElement).queryByText("Off")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(within(row as HTMLElement).getByText("Loading…")).toBeTruthy();
+
+  await act(async () => {
+    pending.resolve({
+      trayEnabled: false,
+      keepInTrayOnClose: false,
+      shortcut: null,
+    });
+  });
+  expect(within(row as HTMLElement).queryByText("Loading…")).toBeNull();
+  expect(within(row as HTMLElement).getByText("Off")).toBeTruthy();
 });

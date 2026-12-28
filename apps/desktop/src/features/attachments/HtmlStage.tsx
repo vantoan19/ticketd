@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
   useLayoutEffect,
@@ -8,15 +9,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import {
-  ChevronDown,
-  ChevronUp,
-  RotateCw,
-  Search,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -27,6 +20,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   attachments,
   type Attachment,
+  type HtmlPreviewArchiveFallback,
   type HtmlPreviewSession,
 } from "@/lib/api/attachments";
 import { toFailure } from "@/lib/api/bridge-failure";
@@ -40,6 +34,7 @@ import { PreviewLoading } from "./PreviewState";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
 import {
   useHtmlPreviewBridge,
+  type HtmlPlace,
   type HtmlPreviewFindResult,
   type HtmlPreviewMetrics,
 } from "./html-preview-bridge";
@@ -74,6 +69,7 @@ function revealFindResult(
   frame: HTMLIFrameElement,
   viewport: HTMLDivElement,
   scale: number,
+  pageInset: number,
 ) {
   if (!result.rect) return;
   const page = frame.getBoundingClientRect();
@@ -84,7 +80,7 @@ function revealFindResult(
   const pageScale = frame.offsetWidth
     ? page.width / frame.offsetWidth
     : scale * viewportScale;
-  const inset = PAGE_INSET * viewportScale;
+  const inset = pageInset * viewportScale;
   const reveal = (first: number, last: number, min: number, max: number) =>
     (first < min ? first - min : Math.max(0, last - max)) / viewportScale;
   const x = reveal(
@@ -103,12 +99,35 @@ function revealFindResult(
   if (y) viewport.scrollTop += y;
 }
 
+export type HtmlPagePlace = HtmlPlace & { page: string };
+
+/** What a discussion asks of the report: pick a place in it, or outline one. */
+export type HtmlPlacing = {
+  picking: boolean;
+  /** A new object outlines it again. */
+  show: {
+    page: string;
+    selector: string;
+    quote: string;
+    steps?: HtmlPagePlace["steps"];
+  } | null;
+  onPicked: (place: HtmlPagePlace) => void;
+  onPickEnded: (reason: "cancelled" | "unavailable") => void;
+  /** `restored` is false when the earlier state of the page could not be put back. */
+  onShown: (found: boolean, restored?: boolean) => void;
+};
+
 type ReportProps = {
   workspace: string;
   file: Attachment;
   onRetry: () => void;
   onEscape?: (() => void) | undefined;
+  onBundlePages?: ((locator: string, pages: number) => void) | undefined;
+  onArchiveFallback?: (fallback: HtmlPreviewArchiveFallback) => void;
   commands?: Ref<HtmlStageCommands> | undefined;
+  placing?: HtmlPlacing | undefined;
+  /** The room left around the page; a viewer that shows it edge to edge gives none. */
+  inset?: number | undefined;
 };
 
 type RequestedPage = { revision: number; path: string };
@@ -126,7 +145,7 @@ export function HtmlStage({
 }: ReportProps & { attempt: number }) {
   return (
     <HtmlReport
-      key={`${props.workspace}/${props.file.id}/${attempt}`}
+      key={`${props.workspace}/${props.file.id}/${props.file.locator}/${attempt}`}
       {...props}
     />
   );
@@ -137,7 +156,11 @@ function HtmlReport({
   file,
   onRetry,
   onEscape,
+  onBundlePages,
+  onArchiveFallback,
   commands,
+  placing,
+  inset = PAGE_INSET,
 }: ReportProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -156,6 +179,14 @@ function HtmlReport({
     revision: number;
     failure: FailureDescription;
   } | null>(null);
+  const recordPages = useEffectEvent((pages: number) => {
+    if (pages) onBundlePages?.(file.locator, pages);
+  });
+  const showArchiveFallback = useEffectEvent(
+    (fallback: HtmlPreviewArchiveFallback) => {
+      onArchiveFallback?.(fallback);
+    },
+  );
   useEffect(() => {
     let active = true;
     let session: HtmlPreviewSession | undefined;
@@ -165,9 +196,12 @@ function HtmlReport({
     };
     attachments.openHtmlPreview(workspace, file.id).then(
       (result) => {
-        if (active) {
+        if ("archive_status" in result) {
+          if (active) showArchiveFallback(result);
+        } else if (active) {
           session = result;
           setOpened({ revision: sessionRevision, session });
+          recordPages(result.pages.length);
         } else {
           close(result.token);
         }
@@ -301,8 +335,8 @@ function HtmlReport({
     const element = viewport.current;
     if (!element) return;
     const measure = () => {
-      const width = Math.max(0, element.clientWidth - 2 * PAGE_INSET);
-      const height = Math.max(0, element.clientHeight - 2 * PAGE_INSET);
+      const width = Math.max(0, element.clientWidth - 2 * inset);
+      const height = Math.max(0, element.clientHeight - 2 * inset);
       setAvailable((previous) =>
         previous.width === width && previous.height === height
           ? previous
@@ -314,7 +348,7 @@ function HtmlReport({
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [inset]);
   const renderWidth = Math.max(available.width, boardWidth ?? 0);
   const canRemeasure =
     ready && !failed && available.width > 0 && renderWidth > available.width;
@@ -347,7 +381,7 @@ function HtmlReport({
       if (!finding || !query) return;
       setMatches(result);
       if (frame.current && viewport.current)
-        revealFindResult(result, frame.current, viewport.current, scale);
+        revealFindResult(result, frame.current, viewport.current, scale, inset);
     },
     onMetrics: ({
       width,
@@ -462,6 +496,10 @@ function HtmlReport({
       showPage(path ?? activePath, documentId, true);
     },
     onNavigate: noteNavigation,
+    onPlacePicked: (place) => placing?.onPicked({ page: activePath, ...place }),
+    onPlaceCancelled: () => placing?.onPickEnded("cancelled"),
+    onPlaceUnavailable: () => placing?.onPickEnded("unavailable"),
+    onPlaceShown: (found, restored) => placing?.onShown(found, restored),
     onPageFailure: (path) => {
       dismissExternalLink();
       setMatches(null);
@@ -477,6 +515,17 @@ function HtmlReport({
       setExternalLink((current) => current ?? link);
     },
   });
+  const picking = placing?.picking ?? false;
+  const pickInReport = useEffectEvent((start: boolean) => {
+    if (start) bridge.pickPlace();
+    else bridge.stopPlace();
+  });
+  useEffect(() => {
+    if (!picking || !readyDocument || failed) return;
+    pickInReport(true);
+    return () => pickInReport(false);
+  }, [picking, readyDocument, failed]);
+
   const { measureLayout } = bridge;
   useLayoutEffect(() => {
     if (measuringNaturalWidth || (readyDocument && !fitted))
@@ -581,6 +630,40 @@ function HtmlReport({
     selectPage(activePath, true);
   }
 
+  const wanted = placing?.show ?? null;
+  const outlined = useRef<typeof wanted>(null);
+  // The request whose page was loaded anew, so its steps are repeated from the start.
+  const reloaded = useRef<typeof wanted>(null);
+  const outline = useEffectEvent(() => {
+    if (!wanted || outlined.current === wanted || !session) return;
+    if (failed) {
+      outlined.current = wanted;
+      placing?.onShown(false);
+    } else if (!readyDocument) {
+      return;
+    } else if (
+      wanted.steps?.length &&
+      reloaded.current !== wanted &&
+      session.pages.includes(wanted.page)
+    ) {
+      reloaded.current = wanted;
+      selectPage(wanted.page);
+    } else if (wanted.page === activePath) {
+      outlined.current = wanted;
+      bridge.showPlace(wanted);
+    } else if (session.pages.includes(wanted.page)) {
+      selectPage(wanted.page);
+    } else {
+      outlined.current = wanted;
+      placing?.onShown(false);
+    }
+  });
+  useEffect(() => {
+    // Outlining may turn the page, so it happens after this commit, not in it.
+    const timer = window.setTimeout(outline, 0);
+    return () => window.clearTimeout(timer);
+  }, [wanted, readyDocument, failed]);
+
   function openFind(opener = document.activeElement) {
     if (finding) {
       findInput.current?.focus();
@@ -654,7 +737,7 @@ function HtmlReport({
         >
           <div className="attachment-report-find-controls">
             <span className="view-bar-search">
-              <Search aria-hidden="true" />
+              <DesktopIcon name="Search" />
               <Input
                 ref={findInput}
                 className="h-7"
@@ -681,7 +764,7 @@ function HtmlReport({
               disabled={!matches?.total}
               onClick={() => step(-1)}
             >
-              <ChevronUp />
+              <DesktopIcon name="ChevronUp" />
             </IconButton>
             <IconButton
               label="Next match"
@@ -689,14 +772,14 @@ function HtmlReport({
               disabled={!matches?.total}
               onClick={() => step(1)}
             >
-              <ChevronDown />
+              <DesktopIcon name="ChevronDown" />
             </IconButton>
             <IconButton
               label="Close find"
               size="icon-compact"
               onClick={closeFind}
             >
-              <X />
+              <DesktopIcon name="X" />
             </IconButton>
           </div>
         </div>
@@ -714,7 +797,7 @@ function HtmlReport({
         aria-label="HTML page viewport"
         aria-busy={!failed && !fitted}
         tabIndex={0}
-        style={{ padding: PAGE_INSET }}
+        style={{ padding: inset }}
       >
         {failed ? (
           <FailureState
@@ -795,7 +878,7 @@ function HtmlReport({
           <div className="m-auto flex w-full max-w-md min-w-0 flex-col gap-4 rounded-(--radius-panel) bg-(--surface) p-4 sm:p-6">
             <h3
               id={externalLinkTitle}
-              className="text-(length:--text-title) leading-(--text-title-line) font-semibold"
+              className="text-(length:--text-title) leading-(--text-title-line) font-medium"
             >
               Open external link?
             </h3>
@@ -849,7 +932,7 @@ function HtmlReport({
               disabled={smaller === scale}
               onClick={() => setManualZoom(smaller)}
             >
-              <ZoomOut />
+              <DesktopIcon name="ZoomOut" />
             </IconButton>
             <Tooltip content="Actual size (100%)">
               <Button
@@ -867,7 +950,7 @@ function HtmlReport({
               disabled={larger === scale}
               onClick={() => setManualZoom(larger)}
             >
-              <ZoomIn />
+              <DesktopIcon name="ZoomIn" />
             </IconButton>
             <Button
               variant="ghost"
@@ -895,7 +978,7 @@ function HtmlReport({
                   if (!closeFind()) openFind(event.currentTarget);
                 }}
               >
-                <Search aria-hidden="true" data-icon="inline-start" />
+                <DesktopIcon name="Search" data-icon="inline-start" />
                 <span>Find</span>
               </Button>
             </Tooltip>
@@ -904,7 +987,7 @@ function HtmlReport({
               size="icon-compact"
               onClick={renewPage}
             >
-              <RotateCw aria-hidden="true" />
+              <DesktopIcon name="RotateCw" />
             </IconButton>
           </ViewBarGroup>
         </ViewBar>

@@ -2,14 +2,14 @@ import {
   ArrowUpRight,
   Bot,
   ChevronRight,
-  LoaderCircle,
   MessageSquare,
   Plus,
-} from "lucide-react";
+} from "@/lib/icons";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { Button } from "@/components/ui/button";
 import { FailureState } from "@/components/ui/failure-alert";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +18,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StatusLabel } from "@/components/ui/status-label";
+import { WaitingGate } from "@/components/ui/waiting";
+import { useWaitingDelay } from "@/lib/waiting";
 import { RailSection } from "@/features/tickets/RailSection";
 import { ChatStatus } from "@/features/chats/ChatStatus";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -28,7 +30,7 @@ import {
   needsYou,
   statusLabel,
 } from "@/features/chats/model";
-import { useChatFeature, useLinkedChats } from "@/features/chats/use-chats";
+import { useChatRequests, useLinkedChats } from "@/features/chats/use-chats";
 import {
   topChat,
   useChatAboutTicket,
@@ -68,9 +70,10 @@ export function LinkedChats({
   /** Optional shared `useLinkedChats` result from a parent that already tracks failures. */
   linked?: ReturnType<typeof useLinkedChats>;
 }) {
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const own = useLinkedChats(linked ? null : { kind: "ticket", id: ticket.id });
   const { list, retry } = linked ?? own;
+  const waitingChats = useWaitingDelay(!list, ticket.id);
   const chatAbout = useChatAboutTicket(ticket, folder);
   const chats = list?.chats ?? [];
   if (hideEmpty && (!list || (!list.error && chats.length === 0))) return null;
@@ -179,11 +182,7 @@ export function LinkedChats({
                         ) : (
                           <>
                             {info.spinning && (
-                              <LoaderCircle
-                                size={12}
-                                className="chat-spin"
-                                aria-hidden="true"
-                              />
+                              <Spinner size={12} aria-hidden="true" />
                             )}
                             <span>{info.label}</span>
                           </>
@@ -246,9 +245,13 @@ export function LinkedChats({
     </ContextMenuTarget>
   );
   const state = !list ? (
-    <span className="linked-chats-note" role="status">
-      Loading Chats…
-    </span>
+    waitingChats ? (
+      <WaitingGate when={waitingChats}>
+        <span className="linked-chats-note" role="status">
+          Loading Chats…
+        </span>
+      </WaitingGate>
+    ) : null
   ) : list.error ? (
     <FailureState size="inline" failure={list.error} onRetry={retry} />
   ) : null;

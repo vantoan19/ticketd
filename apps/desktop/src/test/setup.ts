@@ -1,4 +1,10 @@
 import { configure } from "@testing-library/react";
+import { afterEach } from "vitest";
+import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
+
+afterEach(() => {
+  clearMainObjectViewMemory();
+});
 
 // How long `findBy…` and `waitFor` wait is only a guard against a hang. The default one
 // second is too short when every test file starts at once on a busy machine.
@@ -16,6 +22,11 @@ if (
   HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
     this.open = false;
   };
+}
+
+// jsdom lays nothing out, and CodeMirror measures text ranges after it draws.
+if (typeof Range !== "undefined") {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 }
 
 // jsdom has no matchMedia; pages that follow the system theme read it. Light unless a test stubs it.

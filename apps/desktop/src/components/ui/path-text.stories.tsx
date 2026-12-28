@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { shortcut } from "@/lib/shortcuts";
 import { CommandBlock } from "./command-block";
+import { CopyButton } from "./copy-button";
 import { PathText } from "./path-text";
 import { SearchHighlight } from "./search-highlight";
 import { Kbd, KeyChords } from "./kbd";
@@ -18,7 +19,10 @@ function FileReference({
 }) {
   return (
     <div className="grid w-sm max-w-full min-w-0 gap-3 text-sm">
-      <PathText path={path} layout={layout} />
+      <div className="flex min-w-0 items-center gap-2">
+        <PathText path={path} layout={layout} />
+        <CopyButton label="Copy path" text={path} size="icon-compact" />
+      </div>
       <p className="wrap-anywhere">
         <SearchHighlight
           text={"Matched file • " + path.split(/[\\/]/).pop()}
@@ -52,7 +56,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Required — preserve the full path in the tooltip. Use literal highlights for search and platform keys from the shortcut registry. Default — keep a filename above its parent. Use inline text in a sentence. Name the copy action and explain uppercase placeholders. Plain text omits the shell prompt. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/path-text.tsx) · [Related example](./?path=/story/components-icon-actions--file-actions)",
+          "Keep the filename above its parent in file rows. Show the full path on hover and put a named Copy path button next to it so keyboard users can retrieve the same value. Keep keyboard hints tied to the shortcut registry and explain command placeholders beside the command. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/path-text.tsx) · [Related example](./?path=/story/components-icon-actions--file-actions)",
       },
     },
   },

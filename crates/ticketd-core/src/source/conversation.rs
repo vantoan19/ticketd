@@ -359,14 +359,15 @@ pub(crate) fn needs_reading(
     issue_updated_at: &str,
 ) -> Result<bool, Error> {
     let row: Option<(Option<String>, Option<String>)> = connection
-        .query_row(
+        .prepare_cached(
             "SELECT o.authority, s.conversation_updated_at FROM external_identities i \
              LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
              LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id \
              WHERE i.provider = ?1 AND i.external_id = ?2",
-            params![provider, external_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        )?
+        .query_row(params![provider, external_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()?;
     Ok(match row {
         None => true,

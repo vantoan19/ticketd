@@ -241,6 +241,13 @@ fn kinds_separate_files_and_attachment_bytes_survive(a: &dyn RemoteStorage, b: &
         assert_eq!(file.size, bytes.len() as u64);
         assert!(get(b, &folder, &file.key, &file.version) == *bytes);
     }
+
+    // A run's listing may leave out raw bytes, and nothing else.
+    let mut records = b.list_records(&folder).unwrap();
+    records.retain(|file| file.key.kind != RemoteKind::Attachment);
+    records.sort_by(|x, y| x.key.cmp(&y.key));
+    files.retain(|file| file.key.kind != RemoteKind::Attachment);
+    assert_eq!(records, files);
 }
 
 fn unsafe_identifiers_are_refused(a: &dyn RemoteStorage) {

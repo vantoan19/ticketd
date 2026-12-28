@@ -1,13 +1,22 @@
 import { expect, test, vi } from "vitest";
-import type {
-  ChatSnapshot,
-  RecordChange,
-  Step,
-  TranscriptItem,
+import {
+  subAgentSchema,
+  type ChatSnapshot,
+  type ChatStatus,
+  type LinkedRecord,
+  type RecordChange,
+  type Step,
+  type SubAgent,
+  type TranscriptItem,
 } from "@/features/chats/client";
 import {
   applyChange,
+  firstLinks,
+  reopened,
   firstNew,
+  markerText,
+  orderedLinks,
+  rowStatus,
   unseenFrom,
   receiptLine,
   turns,
@@ -22,8 +31,13 @@ import {
   composerControls,
   composerPlaceholder,
   steerableQueued,
+  subAgentSecondLine,
   duration,
   problemNotice,
+  canScheduleContinue,
+  continueButtonLabel,
+  limitWhenLabel,
+  scheduledContinueText,
   mergeSteps,
   stepWords,
 } from "@/features/chats/model";
@@ -70,6 +84,75 @@ test("an item change replaces the item with the same id and appends a new one", 
     "u2",
   ]);
   expect((next as ChatSnapshot).items[0]).toMatchObject({ text: "Done." });
+});
+
+test("a chat state change keeps unchanged nested fields reference-stable", () => {
+  const before = snapshot();
+  const base = {
+    ...before,
+    chat: {
+      ...before.chat,
+      links: [
+        {
+          kind: "ticket" as const,
+          id: "t1",
+          reference: "T-1",
+          title: "Ticket one",
+          status: "In progress",
+        },
+      ],
+      sub_agents: [
+        subAgentSchema.parse({
+          id: "a1",
+          title: "Researcher",
+          status: "completed",
+          started_at: at,
+          steps_count: 3,
+          files_changed: 1,
+        }),
+      ],
+    },
+  };
+  const incoming = structuredClone(base.chat);
+  incoming.title = "Renamed";
+  const next = applyChange(base, {
+    seq: base.cursor + 1,
+    kind: "chat",
+    chat: incoming,
+  });
+  expect(next).not.toBe("resync");
+  const updated = next as ChatSnapshot;
+  expect(updated.chat.title).toBe("Renamed");
+  expect(updated.chat.links).toBe(base.chat.links);
+  expect(updated.chat.sub_agents).toBe(base.chat.sub_agents);
+  expect(updated.chat.folder).toBe(base.chat.folder);
+  expect(updated.chat.harness).toBe(base.chat.harness);
+});
+
+test("a reopened Chat keeps the sub-agent counts on show until they are counted again", () => {
+  const agent = (id: string, steps_count?: number, files_changed?: number) =>
+    subAgentSchema.parse({
+      id,
+      title: id,
+      status: "completed",
+      started_at: at,
+      ...(steps_count !== undefined && { steps_count }),
+      ...(files_changed !== undefined && { files_changed }),
+    });
+  const chat = (...sub_agents: SubAgent[]): ChatSnapshot => ({
+    chat: { ...chatState({ id: "c1", title: "Limiter" }), sub_agents },
+    items: [],
+    cursor: 9,
+  });
+  const counts = reopened(
+    chat(agent("early", 12, 3), agent("late", 4, 1)),
+    chat(agent("early"), agent("late", 5, 2), agent("new")),
+  ).chat.sub_agents.map((item) => [item.steps_count, item.files_changed]);
+  expect(counts).toEqual([
+    [12, 3],
+    [5, 2],
+    [undefined, undefined],
+  ]);
 });
 
 test("a gap in the sequence, or a resync marker, asks for a fresh snapshot", () => {
@@ -674,20 +757,75 @@ test("a usage limit says when it resets, or says that the provider did not", () 
   );
 });
 
-test("CH-34: a reset time reads in the computer's own clock, as message times do", () => {
+test("CH-34: a reset time reads in the computer's own clock, as message times do", async () => {
+  const at = new Date(2026, 10, 12, 15, 0).getTime() / 1000;
+  const day = shortDay(at);
   // A computer set to a 24-hour clock: only the default locale says 15:00.
-  const clock = vi
-    .spyOn(Date.prototype, "toLocaleTimeString")
-    .mockImplementation(function (this: Date, locale) {
-      return locale === undefined ? "15:00" : "3:00 PM";
-    });
+  const Real = Intl.DateTimeFormat;
+  const clock = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+    locale,
+    options,
+  ) {
+    if (!options?.hour) return new Real(locale, options);
+    return { format: () => (locale === undefined ? "15:00" : "3:00 PM") };
+  } as typeof Intl.DateTimeFormat);
+  vi.resetModules(); // formatters are kept once made
   try {
-    const at = new Date(2026, 10, 12, 15, 0).getTime() / 1000;
-    const told = noticeOf({ kind: "usage_limit", resets_at: at }).body;
-    expect(told).toContain(`resets on ${shortDay(at)} at 15:00.`);
+    const { problemNotice: notice } = await import("./model");
+    const told = notice(
+      hostProblem({ kind: "usage_limit", resets_at: at }, "Codex"),
+      "Codex",
+    ).body;
+    expect(told).toContain(`resets on ${day} at 15:00.`);
   } finally {
     clock.mockRestore();
+    vi.resetModules();
   }
+});
+
+test("continue after a usage limit formats same-day and other-day times and rejects missing or past resets", () => {
+  const now = new Date(2026, 11, 25, 18, 0).getTime();
+  const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
+  const nextDay = new Date(2026, 11, 26, 9, 5).getTime() / 1000;
+  const past = new Date(2026, 11, 25, 17, 59).getTime() / 1000;
+
+  expect(
+    canScheduleContinue(hostProblem({ kind: "usage_limit" }, "Codex"), now),
+  ).toBe(false);
+  expect(
+    canScheduleContinue(
+      hostProblem({ kind: "usage_limit", resets_at: past }, "Codex"),
+      now,
+    ),
+  ).toBe(false);
+  expect(
+    canScheduleContinue(
+      hostProblem({ kind: "usage_limit", resets_at: sameDay }, "Codex"),
+      now,
+    ),
+  ).toBe(true);
+
+  const sameClock = new Date(sameDay * 1000).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const nextDayClock = `${shortDay(nextDay)} at ${new Date(
+    nextDay * 1000,
+  ).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  expect(limitWhenLabel(sameDay, now)).toBe(`at ${sameClock}`);
+  expect(continueButtonLabel(sameDay, now)).toBe(`Continue at ${sameClock}`);
+  expect(
+    scheduledContinueText(new Date(sameDay * 1000).toISOString(), now),
+  ).toBe(
+    `Continues at ${sameClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+  );
+  expect(limitWhenLabel(nextDay, now)).toBe(`on ${nextDayClock}`);
+  expect(continueButtonLabel(nextDay, now)).toBe(`Continue on ${nextDayClock}`);
+  expect(
+    scheduledContinueText(new Date(nextDay * 1000).toISOString(), now),
+  ).toBe(
+    `Continues on ${nextDayClock}. If ticketd is closed then, it continues when ticketd next starts.`,
+  );
 });
 
 /** The day as the computer's own locale writes it. */
@@ -958,6 +1096,111 @@ test("a stopped turn names how it ended, counts what did not finish, and keeps i
   expect(rowWords(turn!)).toEqual(["Run npm run db:migrate, Not finished"]);
 });
 
+test("a usage limit ends a turn as a stop, and a quit says how to go on", () => {
+  const ended = (reason: "failed" | "quit", message?: string) =>
+    turnsOf(
+      turns(
+        [
+          you("u1", at),
+          timing(reason, "2026-11-10T10:00:40Z"),
+          did("s1", ran("npm test", "done")),
+          { id: "t1", at: "", kind: "marker", reason, turn_id: "t1", message },
+        ],
+        chatState({
+          id: "c1",
+          title: "Limiter",
+          problem: reason === "failed" ? { kind: "usage_limit" } : null,
+        }),
+      ),
+    )[0]!;
+  // The marker says it was the limit, whatever the provider's words are.
+  const worded = turnsOf(
+    turns(
+      [
+        you("u1", at),
+        timing("failed", "2026-11-10T10:00:40Z"),
+        did("s1", ran("npm test", "done")),
+        {
+          id: "t1",
+          at: "",
+          kind: "marker",
+          reason: "failed",
+          turn_id: "t1",
+          message: "Try again later.",
+          usage_limit: true,
+        },
+      ],
+      chatState({
+        id: "c1",
+        title: "Limiter",
+        problem: { kind: "usage_limit" },
+      }),
+    ),
+  )[0]!;
+  expect(worded.label).toBe("Stopped after 40s");
+  const limit = ended("failed");
+  expect(limit.label).toBe("Stopped after 40s");
+  expect(markerText(limit.marker!, "Codex", false)).toBe(
+    "Stopped at your usage limit. Edits already made are kept.",
+  );
+  expect(markerText(ended("quit").marker!, "Codex", false)).toBe(
+    "Stopped when ticketd quit. Edits already made are kept. Send a message to go on.",
+  );
+});
+
+test("a Chats row names the step while it stops, and when a usage limit ends", () => {
+  const now = new Date(2026, 10, 10, 10, 0).getTime();
+  const status = {
+    rank: "working",
+    word: "Stopping",
+    detail: null,
+  } as ChatStatus;
+  expect(
+    rowStatus({ status, current_step: "Running npm test" }, now),
+  ).toMatchObject({ word: "Stopping", detail: "Running npm test" });
+  const failed = { rank: "failed", word: "Failed", detail: "x" } as ChatStatus;
+  const resets = new Date(2026, 10, 10, 11, 54).getTime() / 1000;
+  const held = rowStatus({ status: failed, limit_resets_at: resets }, now);
+  expect(held.word).toMatch(/^Limit until 11:54/);
+  expect(held.detail).toBeNull();
+  // Once it has reset, the row says how the Chat ended again.
+  expect(
+    rowStatus({ status: failed, limit_resets_at: resets }, resets * 1000 + 1),
+  ).toBe(failed);
+});
+
+test("linked records list tickets by status first, and fold after six", () => {
+  const ticket = (id: string, status: string): LinkedRecord => ({
+    kind: "ticket",
+    id,
+    reference: id,
+    title: id,
+    status,
+  });
+  const links = [
+    { kind: "plan", id: "p", title: "p" } as const,
+    ticket("a", "Done"),
+    ticket("b", "Done"),
+    ticket("c", "Todo"),
+    ticket("d", "In progress"),
+    { kind: "document", id: "doc", title: "doc" } as const,
+  ];
+  // The Chat's own ticket stays first whatever its status.
+  expect(orderedLinks(links).map((link) => link.id)).toEqual([
+    "a",
+    "d",
+    "c",
+    "b",
+    "doc",
+    "p",
+  ]);
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, n) => ticket(`t${n}`, "Todo"));
+  expect(firstLinks(many(7), false)).toHaveLength(7);
+  expect(firstLinks(many(26), false)).toHaveLength(6);
+  expect(firstLinks(many(26), true)).toHaveLength(26);
+});
+
 test("an unconfirmed stop stays open, says so, and running rows read Not confirmed", () => {
   const [turn] = turnsOf(
     turns(
@@ -1084,10 +1327,10 @@ test("an unseen Chat opened for the first time marks its last ended turn New", (
 
 test("a stop that was not confirmed is one notice, and Stop itself is the retry", () => {
   expect(noticeOf({ kind: "stop_unconfirmed" })).toEqual({
-    tone: "attention",
+    tone: "neutral",
     title: "Stop not confirmed",
-    body: "Codex may still be running.",
-    actions: [],
+    body: "ticketd asked Codex to stop and got no answer. It may still be running and changing files. Nothing new is sent until it stops.",
+    actions: ["stop"],
   });
 });
 
@@ -1741,4 +1984,145 @@ test("the empty-box steer skips a queued command, which starts a turn of its own
   expect(
     steerableQueued({ ...working, queue: [working.queue[0]!] }),
   ).toBeUndefined();
+});
+
+test("subAgentSecondLine covers working, waiting, finished, failed, stopped, and lost states", () => {
+  const baseRecord = {
+    runs: 1,
+    steps_count: 3,
+    files_changed: 1,
+    current_step: undefined,
+    result: undefined,
+    detail: undefined,
+  };
+  const run = (
+    status: "running" | "completed" | "failed" | "stopped" | "lost",
+    extra: { run?: number; detail?: string } = {},
+  ) => ({
+    status,
+    run: extra.run ?? 1,
+    detail: extra.detail,
+  });
+
+  // Working: current step, else "Starting…"
+  expect(
+    subAgentSecondLine(
+      run("running"),
+      { ...baseRecord, current_step: "Reading src/api/limit.ts" },
+      {},
+    ),
+  ).toEqual({ text: "Reading src/api/limit.ts" });
+  expect(subAgentSecondLine(run("running"), baseRecord, {})).toEqual({
+    text: "Starting…",
+  });
+
+  // Needs you: approval or answer, including nested waiting
+  expect(
+    subAgentSecondLine(
+      run("running"),
+      { ...baseRecord, current_step: "Running npm test" },
+      { needsApproval: true },
+    ),
+  ).toEqual({ text: "Needs your approval", tone: "attention" });
+  expect(
+    subAgentSecondLine(
+      run("completed"),
+      { ...baseRecord, result: "Done." },
+      { needsReply: true },
+    ),
+  ).toEqual({ text: "Needs your answer", tone: "attention" });
+
+  // Finished: first sentence of Markdown result, else steps and files
+  expect(
+    subAgentSecondLine(
+      run("completed"),
+      {
+        ...baseRecord,
+        result:
+          "Found **one bypass** in `src/api/rate-limit.ts`. More details follow.",
+      },
+      {},
+    ),
+  ).toEqual({ text: "Found one bypass in src/api/rate-limit.ts." });
+  expect(
+    subAgentSecondLine(run("completed"), { ...baseRecord, result: "   " }, {}),
+  ).toEqual({ text: "3 steps · 1 file changed" });
+
+  // Failed: item detail > latest record detail > "Failed", in error tone
+  expect(
+    subAgentSecondLine(
+      run("failed", { run: 1, detail: "Older run crashed." }),
+      { ...baseRecord, runs: 2, detail: "Latest reason." },
+      {},
+    ),
+  ).toEqual({ text: "Older run crashed.", tone: "error" });
+  expect(
+    subAgentSecondLine(
+      run("failed"),
+      { ...baseRecord, detail: "  The usage limit was reached.  " },
+      {},
+    ),
+  ).toEqual({ text: "The usage limit was reached.", tone: "error" });
+  expect(
+    subAgentSecondLine(run("failed"), { ...baseRecord, detail: null }, {}),
+  ).toEqual({ text: "Failed", tone: "error" });
+
+  // Stopped & contact lost: existing steps and files wording
+  expect(subAgentSecondLine(run("stopped"), baseRecord, {})).toEqual({
+    text: "3 steps · 1 file changed",
+  });
+  expect(
+    subAgentSecondLine(run("lost"), { ...baseRecord, runs: 2 }, {}),
+  ).toEqual({ text: undefined });
+  expect(
+    subAgentSecondLine(run("lost", { run: 2 }), { ...baseRecord, runs: 2 }, {}),
+  ).toEqual({ text: "3 steps · 1 file changed · across 2 runs" });
+});
+
+test("finished turn exposes summaryLabel and summarySpan without failed-step counts, and sub_agent rows stay unkept while splitting stretches", () => {
+  const parts = turns(
+    [
+      you("u1", at),
+      timing("completed", "2026-11-10T10:04:12Z"),
+      did("s1", read("a.ts")),
+      did("s2", ran("npm test", "failed")),
+      {
+        id: "sa-1",
+        at,
+        kind: "sub_agent",
+        turn_id: "t1",
+        sub_agent: "agent-1",
+        run: 1,
+        status: "completed",
+        started_at: at,
+      },
+      {
+        id: "sa-2",
+        at,
+        kind: "sub_agent",
+        turn_id: "t1",
+        sub_agent: "agent-2",
+        run: 1,
+        status: "failed",
+        started_at: at,
+      },
+      did("s3", read("b.ts")),
+      said("r1", "Done."),
+    ],
+    idle,
+  );
+  const [turn] = turnsOf(parts);
+  expect(turn?.label).toBe("Worked for 4m 12s · 1 failed");
+  expect(turn?.summaryLabel).toBe("Worked for 4m 12s");
+  expect(turn?.summarySpan).toBe("Worked for 4m 12s");
+  const subAgentRows = turn?.rows.filter((row) => row.kind === "sub_agent");
+  expect(subAgentRows).toHaveLength(2);
+  expect(subAgentRows?.every((row) => !row.kept)).toBe(true);
+  // Consecutive sub-agents remain their own blocks instead of merging into a step stretch.
+  expect(turn?.blocks.map((block) => block.kind)).toEqual([
+    "stretch",
+    "sub_agent",
+    "sub_agent",
+    "stretch",
+  ]);
 });

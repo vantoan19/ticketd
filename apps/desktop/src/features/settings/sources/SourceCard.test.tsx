@@ -512,7 +512,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
   const panel = await screen.findByRole("region", { name: "Preview" });
   expect(panel.textContent).toContain("1 issue matches");
   expect(panel.textContent).toContain("First issue");
-  expect(panel.textContent).toContain("nothing has been imported");
+  expect(panel.textContent).toContain("Nothing imported yet");
   expect(sourcesClient.preview).toHaveBeenCalledWith(
     "github",
     { repositories: ["o/r"] },
@@ -829,7 +829,7 @@ test("switching settings sections retains the source draft and its preview", asy
   vi.mocked(sourcesClient.preview).mockResolvedValue(preview);
   const props = { onRestore: async () => {} };
   const { rerender, unmount } = render(
-    <SettingsView {...props} selected="source-example" />,
+    <SettingsView {...props} selected="source-provider:example" />,
   );
   await screen.findByRole("heading", { name: "Discovery" });
   await addRepository("o/r");
@@ -846,7 +846,7 @@ test("switching settings sections retains the source draft and its preview", asy
   rerender(<SettingsView {...props} selected="appearance" />);
   expect(screen.queryByRole("heading", { name: "Discovery" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: /Assignee/ })).toBeNull();
-  rerender(<SettingsView {...props} selected="source-example" />);
+  rerender(<SettingsView {...props} selected="source-provider:example" />);
   expect(screen.getByLabelText(/Assignee/)).toHaveProperty("value", "octo");
   expect(screen.getByRole("region", { name: "Preview" }).textContent).toContain(
     "First issue",
@@ -861,7 +861,7 @@ test("switching settings sections retains the source draft and its preview", asy
 
   // Drafts belong to this Settings visit, not a later workspace or visit.
   unmount();
-  render(<SettingsView {...props} selected="source-example" />);
+  render(<SettingsView {...props} selected="source-provider:example" />);
   expect(await screen.findByLabelText(/Assignee/)).toHaveProperty("value", "");
 });
 
@@ -1635,6 +1635,41 @@ test("an immediate sync timeout-limit failure switches Sync now to Retry before 
   );
 });
 
+test("LinkRepositoryProjectDialog waits 300 ms before showing Loading projects", async () => {
+  vi.useFakeTimers();
+  try {
+    let resolveProjects!: (value: unknown) => void;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_projects")
+        return new Promise((resolve) => {
+          resolveProjects = resolve;
+        });
+      throw new Error(`Unexpected command ${command}`);
+    });
+    vi.mocked(sourcesClient.repositoryRoutes).mockResolvedValue(
+      repositoryRoutes,
+    );
+    render(<SourceCardWithProjectReview />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Link to project for other/repo" }),
+    );
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading projects…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByText("Loading projects…")).toBeTruthy();
+
+    await act(async () => {
+      resolveProjects([]);
+    });
+    expect(screen.queryByText("Loading projects…")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a delayed source shows its pause time beside Sync now and clears it once past or synced", async () => {
   const future = new Date(Date.now() + 25 * 60_000).toISOString();
   const past = new Date(Date.now() - 60_000).toISOString();
@@ -1749,3 +1784,279 @@ test("a delayed source shows its pause time beside Sync now and clears it once p
   expect(connection.queryByText("Example sync is delayed")).toBeNull();
   expect(sync.getByText(/every 5 minutes while it is open/)).toBeTruthy();
 });
+
+function collidingSources(kind: "linked" | "installed") {
+  const boardSchema = {
+    fields: [
+      {
+        key: "board",
+        label: "Board",
+        required: true,
+        type: "text" as const,
+      },
+    ],
+  };
+  const desk: SourceEntry = {
+    connector: {
+      provider: "desk",
+      name: "Desk",
+      contract_version: 2,
+      capabilities: ["discover", "fetch"],
+      schema: boardSchema,
+      presentation: {
+        sign_in: {},
+        fields: {},
+        hosts: [],
+        target: {
+          field: "board",
+          label: "Board",
+          example: "Inbox",
+          choose: "Choose a board",
+          add: "Enter a board",
+        },
+      },
+    },
+    saved: {
+      id: "desk-2",
+      name: "Desk Studio",
+      provider: "desk",
+      account: "studio",
+      config: { board: "Existing" },
+      saved_at: "2026-01-01T00:00:00Z",
+    },
+    next_id: "desk-3",
+  };
+  const deskNext: SourceEntry = {
+    connector: {
+      ...desk.connector,
+      provider: "desk-2",
+      name: "Desk Next",
+    },
+    saved: null,
+    next_id: "desk-2-2",
+    development: kind === "linked",
+    extension: {
+      id: "desk-2",
+      version: "0.1.0",
+      path: "/ext/desk-2",
+      development: kind === "linked",
+      hosts: [],
+      command: "node index.js",
+      stopped: false,
+      bundled: false,
+    },
+  };
+  return { desk, deskNext };
+}
+
+function CollidingSettingsHarness({
+  initialEntries,
+}: {
+  initialEntries: SourceEntry[];
+}) {
+  const [selected, setSelected] = useState<string>("ticket-sources");
+  const [entries, setEntries] = useState(initialEntries);
+  return (
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [],
+        entries,
+        github: null,
+        intervalSecs: null,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SettingsView
+        selected={selected as never}
+        onSelect={(page) => setSelected(page)}
+        onRestore={async () => {}}
+        onSourcesChanged={async (added) => {
+          if (added?.saved?.id) {
+            setEntries((current) => [
+              ...current.filter(
+                ({ connector, saved }) =>
+                  connector.provider !== added.connector.provider ||
+                  (saved && saved.id !== added.saved?.id),
+              ),
+              added,
+            ]);
+          }
+          await new Promise(() => {});
+        }}
+      />
+    </SourceActivityContext.Provider>
+  );
+}
+
+test.each(["linked", "installed"] as const)(
+  "a colliding %s provider ID opens one page, checks only that provider, and saves to its own connection",
+  async (kind) => {
+    const { desk, deskNext } = collidingSources(kind);
+    const addedSource = {
+      id: "desk-2-2",
+      name: "Desk Next",
+      provider: "desk-2",
+      account: "studio",
+      config: { board: "Inbox" },
+      saved_at: "2026-02-01T00:00:00Z",
+    };
+    const nextPreview: DiscoveryPreview = {
+      ...preview,
+      provider: "desk-2",
+      account: "studio",
+    };
+    vi.mocked(sourcesClient.preview).mockResolvedValue(nextPreview);
+    vi.mocked(sourcesClient.add).mockResolvedValue({
+      source: addedSource,
+      preview: nextPreview,
+    });
+    vi.mocked(sourcesClient.save).mockResolvedValue({
+      source: {
+        ...desk.saved!,
+        config: { board: "Updated" },
+      },
+      preview: { ...preview, provider: "desk", account: "studio" },
+    });
+
+    const first = render(
+      <CollidingSettingsHarness initialEntries={[desk, deskNext]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Desk Next/ }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1),
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Desk Next" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { level: 1, name: "Desk Studio" }),
+    ).toBeNull();
+    if (kind === "installed") {
+      expect(sourcesClient.checkConnection).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Add a connection" }));
+    }
+    await waitFor(() =>
+      expect(sourcesClient.checkConnection).toHaveBeenCalled(),
+    );
+    expect(
+      vi
+        .mocked(sourcesClient.checkConnection)
+        .mock.calls.every(([provider]) => provider === "desk-2"),
+    ).toBe(true);
+    fireEvent.change(screen.getByLabelText(/^Board/), {
+      target: { value: "Inbox" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+    await screen.findByRole("region", { name: "Preview" });
+    expect(sourcesClient.preview).toHaveBeenCalledWith(
+      "desk-2",
+      { board: "Inbox" },
+      kind === "installed" ? "desk-2-2" : undefined,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: kind === "installed" ? "Add connection" : "Save",
+      }),
+    );
+    await waitFor(() =>
+      expect(sourcesClient.add).toHaveBeenCalledWith(
+        "desk-2",
+        "desk-2-2",
+        "Desk Next",
+        { board: "Inbox" },
+      ),
+    );
+    expect(sourcesClient.save).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("button", { name: "Rename Desk Next" }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    first.unmount();
+
+    vi.clearAllMocks();
+    vi.mocked(sourcesClient.checkConnection).mockResolvedValue({
+      account: "studio",
+    });
+    vi.mocked(sourcesClient.preview).mockResolvedValue({
+      ...preview,
+      provider: "desk",
+      account: "studio",
+    });
+    vi.mocked(sourcesClient.save).mockResolvedValue({
+      source: { ...desk.saved!, config: { board: "Updated" } },
+      preview: { ...preview, provider: "desk", account: "studio" },
+    });
+    render(<CollidingSettingsHarness initialEntries={[desk, deskNext]} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Desk Studio/ }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1),
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Desk Studio" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { level: 1, name: "Desk Next" }),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(sourcesClient.checkConnection).toHaveBeenCalled(),
+    );
+    expect(
+      vi
+        .mocked(sourcesClient.checkConnection)
+        .mock.calls.every(([provider]) => provider === "desk"),
+    ).toBe(true);
+
+    // Editing the existing desk-2 connection still saves to desk/desk-2.
+    fireEvent.change(screen.getByLabelText(/^Board/), {
+      target: { value: "Updated" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+    await screen.findByRole("region", { name: "Preview" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(sourcesClient.save).toHaveBeenCalledWith(
+        "desk",
+        { board: "Updated" },
+        "desk-2",
+      ),
+    );
+
+    // Add another on Desk Studio still adds desk-3 for provider desk.
+    vi.mocked(sourcesClient.add).mockResolvedValue({
+      source: {
+        id: "desk-3",
+        name: "Desk Third",
+        provider: "desk",
+        account: "studio",
+        config: { board: "Third" },
+        saved_at: "2026-02-01T00:00:00Z",
+      },
+      preview: { ...preview, provider: "desk", account: "studio" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add another Desk connection" }),
+    );
+    fireEvent.change(screen.getByLabelText("Connection name"), {
+      target: { value: "Desk Third" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Board/), {
+      target: { value: "Third" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview matches" }));
+    await screen.findByRole("region", { name: "Preview" });
+    fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+    await waitFor(() =>
+      expect(sourcesClient.add).toHaveBeenCalledWith(
+        "desk",
+        "desk-3",
+        "Desk Third",
+        { board: "Third" },
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Rename Desk Third" }),
+    ).toBeTruthy();
+  },
+);

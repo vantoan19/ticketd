@@ -11,17 +11,21 @@ if (root === null) throw new Error("Missing application root");
 // Before anything else loads, so a failure while the modules load is recorded too.
 const errors = installErrorReporter();
 
-// Detect whether this webview is the floating Quick Capture window before
-// kicking off the main window's startup watchdog or loading the full workspace shell.
-const isQuickCaptureWindow =
-  "__TAURI_INTERNALS__" in window &&
-  (
-    window as {
-      __TAURI_INTERNALS__?: {
-        metadata?: { currentWindow?: { label?: string } };
-      };
-    }
-  ).__TAURI_INTERNALS__?.metadata?.currentWindow?.label === "quick-capture";
+// Detect whether this webview is the floating Quick Capture window or a scratch
+// Browser window before kicking off the main window's startup watchdog or loading
+// the full workspace shell.
+const windowLabel =
+  "__TAURI_INTERNALS__" in window
+    ? (
+        window as {
+          __TAURI_INTERNALS__?: {
+            metadata?: { currentWindow?: { label?: string } };
+          };
+        }
+      ).__TAURI_INTERNALS__?.metadata?.currentWindow?.label
+    : undefined;
+const isQuickCaptureWindow = windowLabel === "quick-capture";
+const isScratchBrowserWindow = windowLabel?.startsWith("scratch-browser-");
 
 if (isQuickCaptureWindow) {
   document.documentElement.classList.add("qc-window");
@@ -83,27 +87,65 @@ if (isQuickCaptureWindow) {
     console.error(error);
     renderQuickCaptureFailure();
   }
+} else if (isScratchBrowserWindow && windowLabel) {
+  try {
+    const [{ ScratchBrowserApp }, { MotionProvider }] = await Promise.all([
+      import("@/features/tabs/browser/ScratchBrowserApp"),
+      import("@/components/ui/motion"),
+    ]);
+    createRoot(root, {
+      onUncaughtError(error) {
+        errors.report(error);
+        console.error(error);
+      },
+    }).render(
+      <StrictMode>
+        <MotionProvider>
+          <ScratchBrowserApp
+            windowLabel={windowLabel}
+            initialUrl={
+              new URLSearchParams(window.location.search).get("url") ?? ""
+            }
+            onTitleChange={(title) => void windowClient.setTitle(title)}
+          />
+        </MotionProvider>
+      </StrictMode>,
+    );
+  } catch (error) {
+    errors.report(error);
+    console.error(error);
+  }
+  // Reveal even if the page failed to load, so the window is never left invisible.
+  void windowClient.reveal();
 } else {
   // The boot module: public/theme.js has painted the stored theme, so the window
   // shows now, while the application's modules load.
   void windowClient.show();
+  // Wait for theme.js pre-reveal IPC (including workspace_needs_upgrade) alongside
+  // bundle imports so React mounts knowing whether Frame 1 opened in Launch or Upgrade mode.
   const [
     { App },
     { MotionProvider },
     { ChatClientContext },
     { createHostChatClient },
     { DraftRecoveryProvider },
+    { AppWebLinkProvider },
+    { showAnswersByFrame },
   ] = await Promise.all([
     import("@/app/App"),
     import("@/components/ui/motion"),
     import("@/features/chats/client"),
     import("@/features/chats/host-client"),
     import("@/lib/draft-recovery"),
+    import("@/features/tabs/browser/AppWebLinkProvider"),
+    import("@/lib/workspace-reads"),
+    Promise.resolve(window.ticketdThemePainted).catch(() => undefined),
   ]).catch((error: unknown) => {
     showStartupFailure();
     throw error;
   });
   void windowClient.booted();
+  showAnswersByFrame();
   // The large panes' breakpoints, measured instead of container-queried (dialogs
   // portal outside the root, so the whole body).
   installWidthQueries(document.body);
@@ -147,7 +189,9 @@ if (isQuickCaptureWindow) {
     render(
       <DraftRecoveryProvider>
         <ChatClientContext value={createHostChatClient()}>
-          <App />
+          <AppWebLinkProvider>
+            <App />
+          </AppWebLinkProvider>
         </ChatClientContext>
       </DraftRecoveryProvider>,
     );

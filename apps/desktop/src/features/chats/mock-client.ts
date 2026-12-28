@@ -8,6 +8,7 @@ import {
   chatStateSchema,
   chatSummarySchema,
   harnessOptionsSchema,
+  harnessSnapshotSchema,
   type BackgroundTask,
   type BackgroundTaskKind,
   rankSchema,
@@ -35,6 +36,7 @@ import {
   type ProblemKind,
   type ProjectFolder,
   type ProjectRef,
+  type Retention,
   type SubAgentLinkedTicket,
   type TranscriptItem,
 } from "@/features/chats/client";
@@ -79,6 +81,30 @@ const CONDITION_WORDS: Partial<Record<string, string>> = {
   history_lost: "Session unavailable",
   session_in_use: "Session in use elsewhere",
 };
+
+/** As the host's `blocked_word`: the Chat cannot go on without the person. */
+function blockedWord(problem: Problem, harness: ChatState["harness"]) {
+  switch (problem.kind) {
+    case "not_signed_in":
+      return `Sign in to ${harness.name}`;
+    case "not_installed":
+    case "incompatible":
+    case "unavailable":
+      return problemTitle(problem.kind, harness.name, false);
+    case "history_lost":
+      return problem.history_recovery === "start_fresh"
+        ? "Start a fresh session"
+        : "Choose what to carry over";
+    case "folder_missing":
+      return "Folder missing";
+    case "sandbox_unavailable":
+      return "Sandbox unavailable";
+    case "session_in_use":
+      return "Session in use elsewhere";
+    default:
+      return undefined;
+  }
+}
 
 /** As the host's `ChatProblemKind::blocks_send`. */
 const BLOCKS_SEND = new Set<ProblemKind>([
@@ -278,7 +304,7 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
     const n = chat.sub_agents.filter((one) => one.status === "running").length;
     return make(
       "working",
-      "Working",
+      chat.stopping ? "Stopping" : "Working",
       chat.opening
         ? "Starting"
         : n > 0
@@ -286,10 +312,17 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
           : null,
     );
   }
+  const blocked =
+    problem && !problem.past && chat.retention !== "archived"
+      ? blockedWord(problem, chat.harness)
+      : undefined;
+  if (blocked) return make("blocked", blocked);
   const marker = items.at(-1)?.kind === "marker" ? items.at(-1) : undefined;
   const reason = marker?.kind === "marker" ? marker.reason : undefined;
   if (reason === "stopped") return make("idle", "You stopped it");
   if (reason === "quit") return make("idle", "Stopped", "ticketd quit");
+  if (reason === "storage_failed")
+    return make("idle", "Stopped", "storage failed");
   if (reason === "sub_agents_stopped") {
     const n = marker?.kind === "marker" ? (marker.count ?? 1) : 1;
     return make(
@@ -304,11 +337,13 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
       "Failed",
       problem.message ?? `${chat.harness.name} stopped with an error`,
     );
+  if (chat.activity === "failed" && problem?.kind === "usage_limit")
+    return make("idle", "Usage limit reached");
   if (chat.activity === "failed")
     return make(
       unseen ? "failed" : "idle",
       "Failed",
-      `${chat.harness.name} ${problem?.kind === "usage_limit" ? "reached your usage limit" : "stopped with an error"}`,
+      `${chat.harness.name} stopped with an error`,
     );
   if (chat.activity === "interrupted")
     return make(
@@ -625,6 +660,8 @@ export function createMockChatClient(
   const now = seed.now ?? "2026-11-10T10:00:00Z";
   const logLimit = seed.logLimit ?? 1000;
   let harnesses = (seed.harnesses ?? READY).map(harnessStatus);
+  let snapshotSeq = 0;
+  const snapshotTargetSeq = new Map<string, number>();
   let created = 0;
   const requests = new Map<
     string,
@@ -642,6 +679,10 @@ export function createMockChatClient(
     ]),
   );
   /** Chats the person marked unread: as the host, they keep their seen words. */
+  const pageFeeds = new Map<
+    AbortSignal,
+    (id: string, before: number) => void
+  >();
   const marked = new Set<string>();
   const suppressedSubAgentLinks = new Set<string>();
   const knownSubAgentTickets = new Map<string, SubAgentLinkedTicket>();
@@ -828,7 +869,13 @@ export function createMockChatClient(
       retention: chat.retention,
       activity: chat.activity,
       ...(runningStep && { current_step: stepWords(runningStep).label }),
-      needs_you: ["approval", "question", "failed"].includes(status.rank),
+      ...(chat.problem?.kind === "usage_limit" &&
+        chat.problem.resets_at != null && {
+          limit_resets_at: chat.problem.resets_at,
+        }),
+      needs_you: ["approval", "question", "blocked", "failed"].includes(
+        status.rank,
+      ),
       status,
       // Running monitors and long-running tasks: the row's quiet count.
       ...(quiet > 0 && { quiet_tasks: quiet }),
@@ -849,6 +896,11 @@ export function createMockChatClient(
       updated_at: entry.updated_at,
     });
   };
+  const listRetention = (scope: Retention) =>
+    [...chats.values()]
+      .filter((entry) => entry.chat.retention === scope)
+      .map(summary)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const notifications: (() => void)[] = [];
   const notify = <T>(listener: (value: T) => void, value: T) => {
     try {
@@ -1183,6 +1235,7 @@ export function createMockChatClient(
     const { chat } = get(id);
     if (chat.retention === "trashed")
       throw new ChatError("failed", "This Chat is in Trash.");
+    if (chat.continue_at != null) patch(id, { continue_at: null });
     if (!turnRuns(chat)) startTurn(id, text, files);
     else if (
       canSteer(
@@ -1348,12 +1401,45 @@ export function createMockChatClient(
       overviewListeners.add(listener);
       return () => overviewListeners.delete(listener);
     },
-    listChats: async (scope) =>
-      [...chats.values()]
-        .filter((entry) => entry.chat.retention === scope)
-        .map(summary)
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    listChats: async (scope) => listRetention(scope),
+    listAttentionChats: async () => {
+      const active = listRetention("active");
+      const archived = listRetention("archived");
+      return {
+        active: [
+          ...active,
+          ...archived.filter(
+            (row) =>
+              row.status.rank === "approval" || row.status.rank === "question",
+          ),
+        ],
+        archived,
+      };
+    },
     harnesses: async () => harnesses,
+    async refreshHarnessTarget(harnessId, options) {
+      const status = harnesses.find((item) => item.id === harnessId) ?? null;
+      const accountId = options?.accountId;
+      const key = accountId ? `${harnessId}:${accountId}` : harnessId;
+      const target_seq = (snapshotTargetSeq.get(key) ?? 0) + 1;
+      snapshotTargetSeq.set(key, target_seq);
+      return harnessSnapshotSchema.parse({
+        seq: ++snapshotSeq,
+        target_seq,
+        harness_id: harnessId,
+        ...(accountId && { account_id: accountId }),
+        status,
+        usage: null,
+        catalog: {
+          options: null,
+          error: null,
+          stale: false,
+          version: status?.version ?? null,
+        },
+        paused: false,
+        removed: false,
+      });
+    },
     codexAccounts: async () => [],
     codexDefaultAccount: async () => null,
     setCodexDefaultAccount: async () => {},
@@ -1375,6 +1461,7 @@ export function createMockChatClient(
         id,
         name,
         mark_id: mark_id ?? id,
+        supports_profiles: id === "codex",
         editing_agent_aliases:
           id === "claude-code" ? ["claude", id, "claude code"] : [id],
         unattended: {
@@ -1500,6 +1587,97 @@ export function createMockChatClient(
       }
       return { chat_id: id };
     },
+    async branchFromMessage(input) {
+      const source = get(input.source_chat_id);
+      if (source.chat.harness.id === "antigravity") {
+        throw new ChatError(
+          "failed",
+          "Antigravity does not support branching from an earlier message yet.",
+        );
+      }
+      const sourceMsg = source.items.find(
+        (item): item is Extract<TranscriptItem, { kind: "user" }> =>
+          item.kind === "user" && item.id === input.message_id,
+      );
+      if (!sourceMsg) {
+        throw new ChatError(
+          "failed",
+          "This message can't be edited in a new Chat.",
+        );
+      }
+      if (
+        source.chat.editable_message_ids &&
+        !source.chat.editable_message_ids.includes(input.message_id)
+      ) {
+        throw new ChatError(
+          "failed",
+          "This message can't be edited in a new Chat.",
+        );
+      }
+      const keptFiles: ChatAttachmentInput[] = (
+        input.source_attachment_ids ?? []
+      ).flatMap((attId) => {
+        const found = sourceMsg.attachments?.find((file) => file.id === attId);
+        return found
+          ? [{ name: found.name, dataUrl: "data:text/plain;base64," }]
+          : [];
+      });
+      const files = [...keptFiles, ...copyAttachments(input.attachments)];
+      let id: string;
+      do id = `chat-${(created += 1)}`;
+      while (chats.has(id));
+      const mergedLinks = [...source.chat.links];
+      for (const link of input.links ?? []) {
+        const record = (seed.records ?? []).find(
+          (item) => item.kind === link.kind && item.id === link.id,
+        );
+        if (
+          record &&
+          !mergedLinks.some(
+            (existing) =>
+              existing.kind === record.kind && existing.id === record.id,
+          )
+        ) {
+          mergedLinks.push(record);
+        }
+      }
+      store({
+        chat: chatState({
+          id,
+          title:
+            input.message.trim().slice(0, 60) ||
+            files[0]?.name ||
+            "Untitled Chat",
+          harness: source.chat.harness,
+          ...(source.chat.codex_account && {
+            codex_account: source.chat.codex_account,
+          }),
+          folder: source.chat.folder,
+          links: mergedLinks,
+          continued_from: {
+            chat_id: source.chat.id,
+            title: source.chat.title,
+            message_id: sourceMsg.id,
+            retention: source.chat.retention,
+            available: source.chat.retention !== "trashed",
+          },
+        }),
+      });
+      commit(get(id), () => {
+        startTurn(id, input.message, files);
+        const branched = get(id);
+        const firstUser = branched.items.find((item) => item.kind === "user");
+        if (firstUser && firstUser.kind === "user") {
+          firstUser.note = {
+            kind: "branched_files_changed",
+            sub_agents: [],
+            background_tasks: [],
+            text: "Note from ticketd: This Chat continues from an earlier message in another Chat. Files in the working folder may have changed since then.",
+          };
+        }
+      });
+      return { chat_id: id };
+    },
     async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.
@@ -1508,7 +1686,7 @@ export function createMockChatClient(
       const start =
         history === undefined
           ? Math.max(0, entry.items.length - 200)
-          : Math.max(0, history.start - 1 - (history.loadEarlier ? 200 : 0));
+          : Math.max(0, history.start - 1);
       return chatSnapshotSchema.parse(
         structuredClone({
           chat: reportedChat(entry.chat),
@@ -1519,7 +1697,13 @@ export function createMockChatClient(
         }),
       );
     },
-    subscribe(id, cursor, listener) {
+    async loadEarlier(id, before, signal) {
+      await Promise.resolve();
+      const deliver = pageFeeds.get(signal);
+      if (!deliver) throw new Error("This Chat view has closed.");
+      deliver(id, before);
+    },
+    subscribe(id, cursor, listener, signal) {
       const entry = get(id);
       const kept = entry.log.filter((change) => change.seq > cursor);
       // The log no longer reaches back to the cursor: only a snapshot is truthful.
@@ -1527,20 +1711,39 @@ export function createMockChatClient(
         kept.length < entry.seq - cursor
           ? [{ seq: entry.seq, kind: "resync" }]
           : kept;
+      let pages = 0;
+      let received = cursor;
+      const forward = (change: ChatChange) => {
+        received = change.seq;
+        listener({ ...change, seq: change.seq + pages });
+      };
       const registration = Symbol();
-      const current = () => entry.listeners.get(listener) === registration;
-      entry.listeners.set(listener, registration);
+      const current = () => entry.listeners.get(forward) === registration;
+      entry.listeners.set(forward, registration);
+      if (signal)
+        pageFeeds.set(signal, (chatId, before) => {
+          if (chatId !== id) throw new Error("This Chat view has closed.");
+          const start = Math.max(0, before - 1 - 200);
+          notify(listener, {
+            kind: "history",
+            seq: received + ++pages,
+            items: structuredClone(entry.items.slice(start, before - 1)),
+            earlier: start > 0,
+            history_start: start + 1,
+          });
+        });
       const deliver = () => {
         for (const change of replay) {
           if (!current()) break;
-          notify(listener, change);
+          notify(forward, change);
         }
       };
       // Replay before any live changes that its listeners create.
       if (notifications.length) deliver();
       else enqueueNotification(deliver);
       return () => {
-        if (current()) entry.listeners.delete(listener);
+        if (signal) pageFeeds.delete(signal);
+        if (current()) entry.listeners.delete(forward);
       };
     },
     send: (id, text, links = [], files, edit) =>
@@ -1831,9 +2034,11 @@ export function createMockChatClient(
       if (!live(entry.chat)) {
         if (entry.chat.background_tasks.some((one) => one.state === "running"))
           commit(entry, endTasks);
+        if (entry.chat.continue_at != null) patch(id, { continue_at: null });
         return;
       }
       commit(entry, () => {
+        if (entry.chat.continue_at != null) patch(id, { continue_at: null });
         endTasks();
         const agents = runningAgents(id);
         if (entry.chat.turn_running === false) {
@@ -1946,7 +2151,15 @@ export function createMockChatClient(
         // As the host: an approval's decision is told on its step.
         folded: request.request === "approval",
         ...(request.request === "question" && {
-          answer: option?.label ?? ("text" in answer ? answer.text : ""),
+          answer:
+            option?.label ??
+            ("text" in answer
+              ? answer.text
+              : "answers" in answer
+                ? answer.answers
+                    .map((part) => part.values.join(", "))
+                    .join("\n")
+                : ""),
         }),
         resolved_at: now,
       });
@@ -1973,6 +2186,20 @@ export function createMockChatClient(
       const { chat } = get(id);
       const harness = harnesses.find((item) => item.id === chat.harness.id);
       if (harness?.usable) patch(id, { activity: "idle", problem: null });
+    },
+    async scheduleContinue(id, continueAt) {
+      const entry = get(id);
+      if (entry.chat.retention === "trashed")
+        throw new ChatError("failed", "This Chat is in Trash.");
+      const parsed = Date.parse(continueAt);
+      if (Number.isNaN(parsed))
+        throw new ChatError("failed", "The reset time could not be read.");
+      if (parsed <= Date.now())
+        throw new ChatError("failed", "That reset time has already passed.");
+      patch(id, { continue_at: new Date(parsed).toISOString() });
+    },
+    async cancelContinue(id) {
+      patch(id, { continue_at: null });
     },
     async setFolder(id, path) {
       const { chat } = get(id);
@@ -2009,7 +2236,7 @@ export function createMockChatClient(
         // Trash stops running background tasks first, with the Chat idle or not.
         stopTasks(id, () => true, { reason: "trashed" });
         if (live(entry.chat)) halt(id, "stopped");
-        patch(id, { retention: "trashed" });
+        patch(id, { retention: "trashed", continue_at: null });
       });
     },
     // Restoring changes where the Chat is listed and nothing else.

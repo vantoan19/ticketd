@@ -3,6 +3,8 @@
 
 mod framing;
 mod owned;
+mod pty;
 
 pub use framing::{Frame, FrameBuffer, Overflow};
 pub use owned::OwnedChild;
+pub use pty::{OwnedPty, PtyCommand, PtySize, PtySpawnOptions};

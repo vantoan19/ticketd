@@ -247,7 +247,15 @@ function Conversation({ topic, back, reply, onReply }: ConversationProps) {
               focusTarget={{ id: topic.id }}
               onLeave={focusBack}
               onAnswer={async (_, answer) => {
-                onReply("option_id" in answer ? answer.option_id : answer.text);
+                onReply(
+                  "option_id" in answer
+                    ? answer.option_id
+                    : "text" in answer
+                      ? answer.text
+                      : answer.answers
+                          .flatMap((part) => part.values)
+                          .join(", "),
+                );
               }}
             />
           )}

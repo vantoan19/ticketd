@@ -6,9 +6,80 @@
 //! terminal outcome are separate writes, so a saved message is never mistaken for a
 //! delivered or completed one. Nothing here dispatches work.
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::format::{
+    ChangeToken::Unchanged, Storage, Table, add_column_if_missing, named::Migration,
+};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
+const CHATS_EXPORTED_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom";
+const CHATS_WITH_BRANCH_EXPORTED_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom, continued_from_chat_id, continued_from_message_id";
+const CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS: &str = "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent, branch_point_id";
+
+macro_rules! chats_omissions {
+    ($($extra:expr),* $(,)?) => {
+        &[
+            (
+                "changes_trimmed_through",
+                "bookkeeping of the Chat change feed",
+            ),
+            (
+                "silent_link_change_seq",
+                "bookkeeping of silent Chat link changes for live session context",
+            ),
+            (
+                "codex_account",
+                "the Codex profile ID and label belong to this device",
+            ),
+            $($extra,)*
+            ("marked_unread", "what this device's person has read"),
+            ("pinned", "this device's Chat list preference"),
+            ("read_through", "what this device's person has read"),
+            (
+                "read_through_position",
+                "what this device's person has read",
+            ),
+            ("seen_through", "what this device's person has read"),
+        ]
+    };
+}
+
+const CHATS_BASELINE_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_EXPORTED_COLUMNS,
+    chats_omissions!(),
+    Unchanged,
+)
+.legacy_export_order(54);
+
+const CHATS_WITH_CONTINUE_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_EXPORTED_COLUMNS,
+    chats_omissions!((
+        "continue_at",
+        "this device's scheduled continuation after a usage limit reset",
+    )),
+    Unchanged,
+)
+.legacy_export_order(54);
+
+const CHATS_WITH_BRANCH_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_WITH_BRANCH_EXPORTED_COLUMNS,
+    chats_omissions!((
+        "continue_at",
+        "this device's scheduled continuation after a usage limit reset",
+    )),
+    Unchanged,
+)
+.legacy_export_order(54);
+
+const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
+    "chat_turns",
+    CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS,
+    Unchanged,
+)
+.legacy_export_order(60);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
     Table::omitted(
         "chat_changes",
         "a change feed the interface polls, not content",
@@ -75,36 +146,42 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
         "id, chat_id, position, native_turn_id, state, detail, problem, problem_resets_at, ending, started_at, ended_at, origin_by, origin_sub_agent",
         Unchanged,
     ).legacy_export_order(60),
-    Table::exported_with_omissions(
-        "chats",
-        "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, muted, effective_settings, created_at, automation_run_id, restart_notice, background_restart_notice, workflow_guide, title_is_custom",
-        &[
-            (
-                "changes_trimmed_through",
-                "bookkeeping of the Chat change feed",
-            ),
-            (
-                "silent_link_change_seq",
-                "bookkeeping of silent Chat link changes for live session context",
-            ),
-            (
-                "codex_account",
-                "the Codex profile ID and label belong to this device",
-            ),
-            ("marked_unread", "what this device's person has read"),
-            ("pinned", "this device's Chat list preference"),
-            ("read_through", "what this device's person has read"),
-            (
-                "read_through_position",
-                "what this device's person has read",
-            ),
-            ("seen_through", "what this device's person has read"),
-        ],
-        Unchanged,
-    ).legacy_export_order(54),
-]);
+    CHATS_BASELINE_TABLE,
+    ],
+    migrations: &[
+        Migration {
+            id: "chats.cover-chat-tools-chat-index",
+            requires: &[],
+            apply: |transaction| {
+                transaction.execute_batch(
+                    "DROP INDEX IF EXISTS chat_tools_chat;
+                     CREATE INDEX chat_tools_chat
+                         ON chat_tools(chat_id, position, id, sub_agent_id, state);",
+                )?;
+                Ok(())
+            },
+            tables: &[],
+        },
+        Migration {
+            id: "chats.continue-after-usage-limit",
+            requires: &[],
+            apply: |transaction| add_column_if_missing(transaction, "chats", "continue_at", "TEXT"),
+            tables: &[CHATS_WITH_CONTINUE_TABLE],
+        },
+        Migration {
+            id: "chats.branch-from-earlier-message",
+            requires: &["chats.continue-after-usage-limit"],
+            apply: |transaction| {
+                add_column_if_missing(transaction, "chat_turns", "branch_point_id", "TEXT")?;
+                add_column_if_missing(transaction, "chats", "continued_from_chat_id", "TEXT")?;
+                add_column_if_missing(transaction, "chats", "continued_from_message_id", "TEXT")
+            },
+            tables: &[CHATS_WITH_BRANCH_TABLE, CHAT_TURNS_WITH_BRANCH_TABLE],
+        },
+    ],
+};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
@@ -120,12 +197,14 @@ pub(crate) mod attachments;
 pub use attachments::{
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, SelectedChatFile,
 };
+pub(crate) mod artifacts;
 pub(crate) mod auto_link;
 pub(crate) use credit::migrate as migrate_credit;
 pub(crate) mod credit;
 pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
+pub(crate) mod addressing;
 mod files;
 mod receipt;
 pub use files::{
@@ -135,6 +214,11 @@ pub use files::{
 pub(crate) use receipt::register_receipt_timestamp;
 
 /// The harness and actual folder of the Chat writing through this connection.
+/// The Chat this connection writes for, when the CLI prepared one.
+pub(crate) fn writer_chat(connection: &Connection) -> Result<Option<String>, Error> {
+    Ok(receipt::writer(connection)?.map(|(chat_id, _)| chat_id))
+}
+
 pub(crate) fn origin_chat(
     connection: &Connection,
 ) -> Result<Option<(String, String, bool)>, Error> {
@@ -484,6 +568,15 @@ pub struct ChatLinkedRecord {
     pub trashed: bool,
 }
 
+/// A Ticket as a Chat list row needs it, with its current status and bounded title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatListTicket {
+    pub id: String,
+    pub reference: String,
+    pub title: String,
+    pub status: crate::Status,
+}
+
 /// Which agent scope an explicit `ticketd chat link`, `unlink`, or `links` call targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -575,6 +668,17 @@ pub struct NewChat {
     pub links: Vec<ChatLink>,
 }
 
+/// Parameters for creating a Chat branched from an earlier message.
+pub struct NewBranchChat<'a> {
+    pub chat: NewChat,
+    pub source_chat_id: &'a str,
+    pub source_message_id: &'a str,
+    pub forked_native_session_id: Option<&'a str>,
+    pub codex_account: Option<&'a CodexAccount>,
+    pub effective_settings: Option<&'a str>,
+    pub worktree_id: Option<Uuid>,
+}
+
 /// Device-local account identity with the label used when the Chat was created.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexAccount {
@@ -643,6 +747,17 @@ pub struct Chat {
     /// told the harness about yet: ticketd holds a note for it. Empty when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart_notice: Vec<String>,
+    /// RFC 3339 UTC time when the person asked ticketd to continue this Chat after a
+    /// usage limit resets. Device-local and cleared on cancel, send, Stop, Trash, claim,
+    /// or backup restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
+    /// When this Chat branched from an earlier message in another Chat, that Chat's ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from_chat_id: Option<String>,
+    /// The edited message ID in `continued_from_chat_id` that this Chat branched from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued_from_message_id: Option<String>,
     pub created_at: String,
 }
 
@@ -830,6 +945,18 @@ pub enum ChatMessageNoteKind {
     LostSubAgents,
     /// Background tasks lost contact when ticketd quit (and no sub-agent did).
     LostBackgroundTasks,
+    /// This Chat branched from an earlier message, so working-folder files may have changed.
+    BranchedFilesChanged,
+}
+
+/// How an earlier turn-starting user message can branch into a new Chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatBranchTarget {
+    /// First turn-starting message of an unbranched session: start fresh with the same setup.
+    NewSession,
+    /// Fork the source native session inclusively through the preceding turn's cut point.
+    Fork { session: String, up_to: String },
 }
 
 /// A saved request can outlive its queued message.
@@ -975,6 +1102,10 @@ pub struct ChatTurn {
     /// the main agent by itself, or ticketd waking it. `None`: the person's message did.
     #[serde(default)]
     pub origin: Option<ChatTurnOrigin>,
+    /// Inclusive native branch cut point for this turn when the harness supplies one
+    /// beyond `native_turn_id` (for Claude Code, the turn's last non-sidechain chain UUID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_point_id: Option<String>,
 }
 
 /// Who started a turn the person did not.
@@ -990,8 +1121,10 @@ pub struct ChatTurnOrigin {
 pub enum ChatTurnStarter {
     /// The harness resumed the main agent by itself.
     Harness,
-    /// ticketd sent the message that woke it.
+    /// ticketd sent the message that woke it after a sub-agent finished.
     Ticketd,
+    /// ticketd continued the Chat after a usage limit reset, as the person asked.
+    TicketdContinue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1176,6 +1309,18 @@ pub enum ChatItem {
 }
 
 impl ChatItem {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Session(item) => &item.id,
+            Self::Message(item) => &item.id,
+            Self::Turn(item) => &item.id,
+            Self::Tool(item) => &item.id,
+            Self::Interaction(item) => &item.id,
+            Self::Notice(item) => &item.id,
+            Self::SubAgentRun(item) => &item.id,
+        }
+    }
+
     pub fn position(&self) -> i64 {
         match self {
             Self::Session(item) => item.position,
@@ -1237,6 +1382,11 @@ pub enum ChatObservation {
         /// How the turn ended, as the host names it; kept as given.
         #[serde(default)]
         ending: Option<String>,
+    },
+    /// Updates the turn's latest inclusive branch point (e.g. Claude Code chain UUID).
+    TurnBranchPoint {
+        turn_id: String,
+        branch_point_id: String,
     },
     /// Keep the record changes credited to an ended Turn with its transcript.
     CaptureAgentChanges {
@@ -1626,15 +1776,21 @@ fn turn_from_row(row: &Row<'_>) -> rusqlite::Result<ChatTurn> {
                 })
             })
             .transpose()?,
+        branch_point_id: row.get(12)?,
     })
 }
 
-const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent FROM chat_turns";
+const TURN: &str = "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id FROM chat_turns";
 
 /// A Chat's own columns, for `FROM chats`, in the order [`chat_from_row`] reads them.
 const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed, archived, trashed, queue_paused, created_at, effective_settings,
-    (SELECT native_session_id FROM chat_sessions WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
-    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account";
+    (SELECT s.native_session_id FROM chat_sessions s
+        LEFT JOIN chat_session_participants p ON p.session_id = s.id
+        WHERE s.chat_id = chats.id
+          AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
+        ORDER BY s.position DESC LIMIT 1),
+    seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at,
+    continued_from_chat_id, continued_from_message_id";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1672,6 +1828,9 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
                 })
             })
             .transpose()?,
+        continue_at: row.get(19)?,
+        continued_from_chat_id: row.get(20)?,
+        continued_from_message_id: row.get(21)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -1690,6 +1849,18 @@ fn list_scope(filter: ChatListFilter) -> &'static str {
 /// Most recently changed first.
 const LIST_ORDER: &str =
     "(SELECT MAX(sequence) FROM chat_changes WHERE chat_id = chats.id) DESC, id";
+
+const FOLDER_PEER_COLUMNS: &str = "id, title, archived, trashed";
+const FOLDER_PEER_SCOPE: &str = "trashed = 0 AND automation_run_id IS NULL";
+
+fn folder_peer_from_row(row: &Row<'_>) -> rusqlite::Result<FolderChat> {
+    Ok(FolderChat {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        archived: row.get(2)?,
+        trashed: row.get(3)?,
+    })
+}
 
 fn chat_list_order(filter: ChatListFilter) -> String {
     match filter {
@@ -1901,16 +2072,31 @@ fn read_history(
     before: i64,
     limit: Option<usize>,
 ) -> Result<ChatHistoryPage, Error> {
+    // Each table is limited on its own: SQLite does not push this outer ORDER BY and LIMIT
+    // into the UNION ALL, so the latest page would read and sort every item of the Chat.
     let mut statement = connection.prepare(
         "SELECT kind, id FROM (
-             SELECT position, 'session' AS kind, id, chat_id FROM chat_sessions
-             UNION ALL SELECT position, 'message', id, chat_id FROM chat_messages
-             UNION ALL SELECT position, 'turn', id, chat_id FROM chat_turns
-             UNION ALL SELECT position, 'tool', id, chat_id FROM chat_tools
-             UNION ALL SELECT position, 'interaction', id, chat_id FROM chat_interactions
-             UNION ALL SELECT position, 'notice', id, chat_id FROM chat_notices
-             UNION ALL SELECT position, 'sub_agent_run', id, chat_id FROM chat_sub_agent_runs)
-         WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+             SELECT * FROM (SELECT position, 'session' AS kind, id FROM chat_sessions
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'message', id FROM chat_messages
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'turn', id FROM chat_turns
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'tool', id FROM chat_tools
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'interaction', id FROM chat_interactions
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'notice', id FROM chat_notices
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4)
+             UNION ALL SELECT * FROM (SELECT position, 'sub_agent_run', id FROM chat_sub_agent_runs
+                 WHERE chat_id = ?1 AND position >= ?2 AND position < ?3
+                 ORDER BY position DESC LIMIT ?4))
          ORDER BY position DESC LIMIT ?4",
     )?;
     let sql_limit = limit.map_or(-1, |limit| {
@@ -2875,6 +3061,22 @@ fn observe(
             sub_agents::end_turn(connection, chat_id, &turn_id, state, ending.as_deref())?;
             expire_interactions(connection, chat_id, Some(&turn_id))
         }
+        ChatObservation::TurnBranchPoint {
+            turn_id,
+            branch_point_id,
+        } => {
+            require_turn(connection, chat_id, &turn_id)?;
+            let point = branch_point_id.trim();
+            if point.is_empty() {
+                return Ok(());
+            }
+            connection.execute(
+                "UPDATE chat_turns SET branch_point_id = ?3
+                 WHERE chat_id = ?1 AND id = ?2 AND (branch_point_id IS NULL OR branch_point_id != ?3)",
+                params![chat_id, turn_id, point],
+            )?;
+            Ok(())
+        }
         ChatObservation::CaptureAgentChanges { turn_id } => {
             let changes = receipt::read_changes(connection, chat_id, &turn_id, true)?;
             if receipt::incomplete(connection, chat_id, &turn_id)? {
@@ -3415,6 +3617,7 @@ fn lose_contact(
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ids)
     };
+    crate::artifacts::attempts::end_for_chat(connection, chat_id)?;
     let mut receipt = receipt;
     for id in ids("SELECT id FROM chat_turns WHERE chat_id = ?1 AND state = 'active'")? {
         let ended_at = receipt::record_turn_boundary(
@@ -3476,7 +3679,13 @@ pub(crate) fn delete_where(
         "chat_link_suppressions",
         "chat_sub_agent_links",
         "chat_record_writes",
+        "chat_artifact_versions",
         "chat_changes",
+        "chat_context_receipts",
+        "chat_agent_requests",
+        "chat_participants",
+        "chat_session_resets",
+        "chat_session_participants",
         "chat_background_tasks",
         "chat_sub_agent_runs",
         "chat_sub_agents",
@@ -3515,6 +3724,12 @@ fn record_session(
         "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![session, id, position, native_session_id, name(origin)?],
     )?;
+    if let Some(participant) = addressing::participant(connection, id)? {
+        connection.execute(
+            "INSERT INTO chat_session_participants (session_id, chat_id, participant) VALUES (?1, ?2, ?3)",
+            params![session, id, participant],
+        )?;
+    }
     log(connection, id, "chat", id)?;
     Ok(())
 }
@@ -3536,7 +3751,28 @@ fn set_queue_paused(connection: &Connection, id: &str, paused: bool) -> Result<(
         "UPDATE chats SET queue_paused = ?2 WHERE id = ?1",
         params![id, paused],
     )?;
+    if paused {
+        clear_continue_at(connection, id)?;
+    }
     Ok(())
+}
+
+fn clear_continue_at(connection: &Connection, id: &str) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE chats SET continue_at = NULL WHERE id = ?1 AND continue_at IS NOT NULL",
+        [id],
+    )?;
+    Ok(())
+}
+
+fn normalize_continue_at(raw: &str) -> Result<String, Error> {
+    let parsed = chrono::DateTime::parse_from_rfc3339(raw.trim())
+        .map_err(|_| invalid("continue time must be an RFC 3339 timestamp"))?
+        .with_timezone(&chrono::Utc);
+    if !(0..=CHAT_RESET_TIME_MAX).contains(&parsed.timestamp()) {
+        return Err(invalid("continue time is out of range"));
+    }
+    Ok(parsed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
 fn read_sub_agent_link_pairs(
@@ -3555,7 +3791,25 @@ fn read_sub_agent_link_pairs(
     Ok(pairs)
 }
 
-fn load_sub_agent_ticket_details(
+fn linked_record_select(kind: ChatLinkKind) -> String {
+    match kind {
+        ChatLinkKind::Project => "SELECT NULL, substr(name, 1, 200), 0 FROM projects".to_owned(),
+        ChatLinkKind::Ticket => {
+            "SELECT reference, substr(title, 1, 200), trashed FROM tickets".to_owned()
+        }
+        ChatLinkKind::Document => format!(
+            "SELECT NULL, {}, d.trashed FROM documents d",
+            crate::documents::HEADING
+        ),
+        ChatLinkKind::Plan => "SELECT NULL, substr(name, 1, 200), 0 FROM plans".to_owned(),
+    }
+}
+
+fn linked_record_fields(row: &Row<'_>) -> rusqlite::Result<(Option<String>, String, bool)> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
+fn load_linked_ticket_details(
     connection: &Connection,
     ticket_ids: &[&str],
 ) -> Result<HashMap<String, SubAgentLinkedTicket>, Error> {
@@ -3779,6 +4033,205 @@ impl Workspace {
         })
     }
 
+    /// Creates a Chat branched from an earlier message in `branch.source_chat_id`, copying setup
+    /// and optional forked native session without copying earlier transcript items.
+    pub fn create_chat_for_branch(
+        &mut self,
+        command_id: &str,
+        branch: NewBranchChat<'_>,
+    ) -> Result<Chat, Error> {
+        let NewBranchChat {
+            chat,
+            source_chat_id,
+            source_message_id,
+            forked_native_session_id,
+            codex_account,
+            effective_settings,
+            worktree_id,
+        } = branch;
+        let request = json!({
+            "operation": "create_chat_for_branch",
+            "chat": chat,
+            "source_chat_id": source_chat_id,
+            "source_message_id": source_message_id,
+            "forked_native_session_id": forked_native_session_id,
+            "codex_account": codex_account,
+            "worktree_id": worktree_id,
+        });
+        self.chat_write(|connection| {
+            let created =
+                create_chat_with_request(connection, Some(command_id), chat, request, codex_account)?;
+            connection.execute(
+                "UPDATE chats SET continued_from_chat_id = ?2, continued_from_message_id = ?3 WHERE id = ?1",
+                params![created.id, source_chat_id, source_message_id],
+            )?;
+            if let Some(settings) = effective_settings {
+                set_effective_settings(connection, &created.id, settings)?;
+            }
+            if let Some(native_id) = forked_native_session_id.filter(|id| !id.trim().is_empty()) {
+                let session_id = Uuid::new_v4().to_string();
+                let position = log(connection, &created.id, "session", &session_id)?;
+                connection.execute(
+                    "INSERT INTO chat_sessions (id, chat_id, position, native_session_id, origin)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        session_id,
+                        created.id,
+                        position,
+                        native_id,
+                        name(ChatSessionOrigin::NativeResume)?
+                    ],
+                )?;
+            }
+            if let Some(id) = worktree_id {
+                crate::managed_worktrees::attach_chat(connection, &created, id)?;
+            }
+            read_chat(connection, &created.id)
+        })
+    }
+
+    /// Maps every editable turn-starting main-lane user message in `chat_id` to how a
+    /// new Chat can branch from before it.
+    pub fn chat_branch_targets(
+        &self,
+        chat_id: &str,
+    ) -> Result<HashMap<String, ChatBranchTarget>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let chat = read_chat(connection, chat_id)?;
+            if chat.trashed {
+                return Ok(HashMap::new());
+            }
+            let Some(descriptor) =
+                crate::harnesses::descriptor(&chat.harness).filter(|d| d.can_branch)
+            else {
+                return Ok(HashMap::new());
+            };
+            let branch_point_source = descriptor.branch_point_source;
+            let fresh_pos: Option<i64> = connection.query_row(
+                "SELECT MAX(position) FROM chat_sessions WHERE chat_id = ?1 AND origin = 'fresh_session'",
+                [chat_id],
+                |row| row.get(0),
+            )?;
+            let since = fresh_pos.unwrap_or(i64::MIN);
+            struct TurnPoint {
+                id: String,
+                state: ChatTurnState,
+                native_turn_id: Option<String>,
+                branch_point_id: Option<String>,
+            }
+            let mut turn_stmt = connection.prepare(
+                "SELECT id, state, native_turn_id, branch_point_id
+                   FROM chat_turns
+                  WHERE chat_id = ?1 AND position > ?2
+                  ORDER BY position ASC",
+            )?;
+            let turns: Vec<TurnPoint> = turn_stmt
+                .query_map(params![chat_id, since], |row| {
+                    Ok(TurnPoint {
+                        id: row.get(0)?,
+                        state: named(row, 1)?,
+                        native_turn_id: row.get(2)?,
+                        branch_point_id: row.get(3)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            let mut prev_by_turn: HashMap<&str, Option<&TurnPoint>> = HashMap::new();
+            let mut previous: Option<&TurnPoint> = None;
+            for turn in &turns {
+                prev_by_turn.insert(&turn.id, previous);
+                previous = Some(turn);
+            }
+            let mut attempt_stmt = connection.prepare(
+                "SELECT message_id, intent, turn_id
+                   FROM chat_submission_attempts
+                  WHERE chat_id = ?1
+                  ORDER BY rowid ASC",
+            )?;
+            let mut last_intent: HashMap<String, ChatSubmissionIntent> = HashMap::new();
+            let mut last_turn: HashMap<String, String> = HashMap::new();
+            for row in attempt_stmt.query_map([chat_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    named::<ChatSubmissionIntent>(row, 1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })? {
+                let (message_id, intent, turn_id) = row?;
+                last_intent.insert(message_id.clone(), intent);
+                if let Some(turn_id) = turn_id {
+                    last_turn.insert(message_id, turn_id);
+                }
+            }
+            let mut msg_stmt = connection.prepare(
+                "SELECT id, turn_id
+                   FROM chat_messages
+                  WHERE chat_id = ?1
+                    AND position > ?2
+                    AND role = 'user'
+                    AND sub_agent_id IS NULL
+                    AND queue_position IS NULL
+                    AND editing = 0
+                  ORDER BY position ASC",
+            )?;
+            let mut targets = HashMap::new();
+            let mut seen_turns: HashSet<String> = HashSet::new();
+            for row in msg_stmt.query_map(params![chat_id, since], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })? {
+                let (message_id, msg_turn_id) = row?;
+                if last_intent.get(&message_id) == Some(&ChatSubmissionIntent::Steer) {
+                    continue;
+                }
+                let Some(turn_id) = last_turn.remove(&message_id).or(msg_turn_id) else {
+                    continue;
+                };
+                let Some(prev) = prev_by_turn.get(turn_id.as_str()).copied() else {
+                    continue;
+                };
+                if !seen_turns.insert(turn_id) {
+                    continue;
+                }
+                match prev {
+                    None => {
+                        if fresh_pos.is_some() || chat.continued_from_chat_id.is_none() {
+                            targets.insert(message_id, ChatBranchTarget::NewSession);
+                        }
+                    }
+                    Some(prev_turn) => {
+                        if prev_turn.state == ChatTurnState::Active {
+                            continue;
+                        }
+                        let Some(session) =
+                            chat.native_session_id.as_deref().filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        let up_to = match branch_point_source {
+                            crate::harnesses::BranchPointSource::NativeTurnId => {
+                                prev_turn.native_turn_id.as_deref()
+                            }
+                            crate::harnesses::BranchPointSource::BranchPointId => {
+                                prev_turn.branch_point_id.as_deref()
+                            }
+                            crate::harnesses::BranchPointSource::None => None,
+                        }
+                        .filter(|id| !id.is_empty());
+                        if let Some(up_to) = up_to {
+                            targets.insert(
+                                message_id,
+                                ChatBranchTarget::Fork {
+                                    session: session.to_owned(),
+                                    up_to: up_to.to_owned(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            Ok(targets)
+        })
+    }
+
     /// Preflight before allocating an external resource for a first send.
     pub fn validate_chat_links(&self, links: &[ChatLink]) -> Result<(), Error> {
         for link in links {
@@ -3824,29 +4277,12 @@ impl Workspace {
 
     /// The Chat's linked records as they are now, in link order.
     pub fn chat_linked_records(&self, id: &str) -> Result<Vec<ChatLinkedRecord>, Error> {
-        let heading = crate::documents::HEADING;
         let mut records = Vec::new();
         for link in self.chat(id)?.links {
-            let query = match link.kind {
-                ChatLinkKind::Project => {
-                    "SELECT NULL, substr(name, 1, 200), 0 FROM projects WHERE id = ?1".to_owned()
-                }
-                ChatLinkKind::Ticket => {
-                    "SELECT reference, substr(title, 1, 200), trashed FROM tickets WHERE id = ?1"
-                        .to_owned()
-                }
-                ChatLinkKind::Document => {
-                    format!("SELECT NULL, {heading}, d.trashed FROM documents d WHERE d.id = ?1")
-                }
-                ChatLinkKind::Plan => {
-                    "SELECT NULL, substr(name, 1, 200), 0 FROM plans WHERE id = ?1".to_owned()
-                }
-            };
+            let query = format!("{} WHERE id = ?1", linked_record_select(link.kind));
             let found = self
                 .connection
-                .query_row(&query, [&link.id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
+                .query_row(&query, [&link.id], linked_record_fields)
                 .optional()?;
             // Linked records are trashed, never deleted; a missing one has nothing to show.
             if let Some((reference, title, trashed)) = found {
@@ -3862,20 +4298,83 @@ impl Workspace {
         Ok(records)
     }
 
+    /// One row per supplied Chat, in its resolved link order. The Chat already includes
+    /// pending auto-links and suppressions that a join on chat_links alone would miss.
+    pub fn chat_list_tickets(&self, chats: &[Chat]) -> Result<Vec<Vec<ChatListTicket>>, Error> {
+        let mut ids = HashMap::<_, Vec<_>>::new();
+        for link in chats.iter().flat_map(|chat| &chat.links) {
+            ids.entry(link.kind).or_default().push(link.id.as_str());
+        }
+        if ids.is_empty() {
+            return Ok(vec![Vec::new(); chats.len()]);
+        }
+        self.read(|_| {
+            let ticket_ids = ids.remove(&ChatLinkKind::Ticket).unwrap_or_default();
+            let tickets = load_linked_ticket_details(&self.connection, &ticket_ids)?;
+            // List rows discard other labels, but corrupt linked records must still fail the read.
+            for (kind, targets) in ids {
+                let sql = format!(
+                    "{} WHERE id IN (SELECT value FROM json_each(?1))",
+                    linked_record_select(kind)
+                );
+                let mut statement = self.connection.prepare_cached(&sql)?;
+                let mut rows = statement.query([serde_json::to_string(&targets)?])?;
+                while let Some(row) = rows.next()? {
+                    linked_record_fields(row)?;
+                }
+            }
+
+            let mut rows = Vec::with_capacity(chats.len());
+            for chat in chats {
+                let mut row = Vec::new();
+                for link in &chat.links {
+                    if link.kind == ChatLinkKind::Ticket
+                        && let Some(ticket) = tickets.get(&link.id)
+                    {
+                        row.push(ChatListTicket {
+                            id: ticket.id.clone(),
+                            reference: ticket.reference.clone(),
+                            title: ticket.title.clone(),
+                            status: ticket.status.parse()?,
+                        });
+                    }
+                }
+                rows.push(row);
+            }
+            Ok(rows)
+        })
+    }
+
     /// Chats with the most recently changed first.
     // ponytail: unpaged; add a limit when workspaces hold thousands of Chats.
     pub fn list_chats(&self, filter: ChatListFilter) -> Result<Vec<Chat>, Error> {
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT id FROM chats WHERE {} ORDER BY {}",
-            list_scope(filter),
-            chat_list_order(filter)
+        // A pending auto-link can become a stored link between the two reads.
+        crate::read_scope::run(&self.connection, |connection| {
+            let mut statement = connection.prepare(&format!(
+                "SELECT id FROM chats WHERE {} ORDER BY {}",
+                list_scope(filter),
+                chat_list_order(filter)
+            ))?;
+            let ids = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            ids.iter().map(|id| read_chat(connection, id)).collect()
+        })
+    }
+
+    /// The other Chats in this saved execution folder, in Active then Archived list order.
+    pub fn chat_folder_peers(&self, chat: &Chat) -> Result<Vec<FolderChat>, Error> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT {FOLDER_PEER_COLUMNS} FROM chats
+             WHERE execution_folder = ?1 AND id <> ?2
+               AND {FOLDER_PEER_SCOPE}
+             ORDER BY archived, CASE WHEN archived = 0 THEN pinned END DESC, {LIST_ORDER}"
         ))?;
-        let ids = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        ids.iter()
-            .map(|id| read_chat(&self.connection, id))
-            .collect()
+        let peers = statement.query_map(
+            params![chat.execution_folder, chat.id],
+            folder_peer_from_row,
+        )?;
+        Ok(peers.collect::<Result<_, _>>()?)
     }
 
     /// The Chats a list shows, as [`Workspace::list_chats`] reads them, each with the
@@ -3912,33 +4411,25 @@ impl Workspace {
             }
             // The columns of `TURN`, then the Chat.
             let mut statement = connection.prepare_cached(
-                "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, chat_id
+                "SELECT id, position, native_turn_id, state, detail, started_at, ended_at, problem, problem_resets_at, ending, origin_by, origin_sub_agent, branch_point_id, chat_id
                    FROM chat_turns WHERE chat_id IN (SELECT value FROM json_each(?1)) AND state = 'active'",
             )?;
             let mut turns: HashMap<String, ChatTurn> = statement
                 .query_map([&ids], |row| {
-                    Ok((row.get::<_, String>(12)?, turn_from_row(row)?))
+                    Ok((row.get::<_, String>(13)?, turn_from_row(row)?))
                 })?
                 .collect::<Result<_, _>>()?;
-            // The Chats outside the trash, in the order the Active and then the Archived
-            // list show them, that share a folder with a Chat of this list.
+            // The summary's folder peers are Active before Archived, newest first
+            // within each section, independent of pinning.
             let mut statement = connection.prepare_cached(&format!(
-                "SELECT id, title, archived, trashed, execution_folder FROM chats
-                  WHERE trashed = 0 AND automation_run_id IS NULL
+                "SELECT {FOLDER_PEER_COLUMNS}, execution_folder FROM chats
+                  WHERE {FOLDER_PEER_SCOPE}
                     AND execution_folder IN (SELECT execution_folder FROM chats WHERE id IN (SELECT value FROM json_each(?1)))
                   ORDER BY archived, {LIST_ORDER}"
             ))?;
             let mut by_folder: HashMap<String, Vec<FolderChat>> = HashMap::new();
             for found in statement.query_map([&ids], |row| {
-                Ok((
-                    row.get::<_, String>(4)?,
-                    FolderChat {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        archived: row.get(2)?,
-                        trashed: row.get(3)?,
-                    },
-                ))
+                Ok((row.get::<_, String>(4)?, folder_peer_from_row(row)?))
             })? {
                 let (folder, chat) = found?;
                 by_folder.entry(folder).or_default().push(chat);
@@ -4176,7 +4667,7 @@ impl Workspace {
                         .filter(|(sa, _)| sa == &native_id)
                         .map(|(_, tid)| tid.as_str())
                         .collect();
-                    let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+                    let details = load_linked_ticket_details(connection, &ticket_ids)?;
                     let links = ticket_ids
                         .into_iter()
                         .filter_map(|tid| {
@@ -4220,7 +4711,109 @@ impl Workspace {
                 "UPDATE chats SET trashed = ?2 WHERE id = ?1",
                 params![id, trashed],
             )?;
+            if trashed {
+                clear_continue_at(connection, id)?;
+                crate::artifacts::attempts::end_for_chat(connection, id)?;
+            }
             Ok(())
+        })
+    }
+
+    /// Saves or clears a scheduled continuation time (`RFC 3339`) for a non-trashed Chat.
+    pub fn set_chat_continue_at(
+        &mut self,
+        id: &str,
+        continue_at: Option<&str>,
+    ) -> Result<Chat, Error> {
+        let normalized = continue_at.map(normalize_continue_at).transpose()?;
+        self.update_chat(id, |connection| {
+            if let Some(at) = normalized.as_deref() {
+                if read_chat(connection, id)?.trashed {
+                    return Err(Error::ChatTrashed(id.to_owned()));
+                }
+                connection.execute(
+                    "UPDATE chats SET continue_at = ?2 WHERE id = ?1",
+                    params![id, at],
+                )?;
+            } else {
+                clear_continue_at(connection, id)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Whether any non-trashed user Chat has a pending scheduled continuation.
+    pub fn any_chat_continue_scheduled(&self) -> Result<bool, Error> {
+        Ok(self.connection.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE trashed = 0 AND automation_run_id IS NULL AND continue_at IS NOT NULL)",
+        )?.query_row([], |row| row.get(0))?)
+    }
+
+    /// How long until the earliest scheduled Chat continuation comes due: zero when one
+    /// is already due or overdue, `None` when none is scheduled.
+    pub fn next_chat_continue_due_in(&self) -> Result<Option<std::time::Duration>, Error> {
+        self.next_chat_continue_due_in_at(chrono::Utc::now())
+    }
+
+    pub fn next_chat_continue_due_in_at(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<std::time::Duration>, Error> {
+        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let seconds: Option<f64> = self
+            .connection
+            .prepare_cached(
+                "SELECT MIN((julianday(continue_at) - julianday(?1)) * 86400.0)
+                 FROM chats
+                 WHERE trashed = 0 AND automation_run_id IS NULL AND continue_at IS NOT NULL",
+            )?
+            .query_row([now_str], |row| row.get(0))?;
+        Ok(seconds.map(|seconds| std::time::Duration::from_secs_f64(seconds.max(0.0))))
+    }
+
+    /// Atomically claims and clears every scheduled continuation due at or before `now`,
+    /// guaranteeing each scheduled continuation fires at most once.
+    pub fn take_due_chat_continues(&mut self) -> Result<Vec<String>, Error> {
+        self.take_due_chat_continues_at(chrono::Utc::now())
+    }
+
+    pub fn take_due_chat_continues_at(
+        &mut self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<String>, Error> {
+        let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let due: bool = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                    SELECT 1 FROM chats
+                    WHERE trashed = 0 AND automation_run_id IS NULL
+                      AND continue_at IS NOT NULL
+                      AND julianday(continue_at) <= julianday(?1)
+                 )",
+            )?
+            .query_row([&now_str], |row| row.get(0))?;
+        if !due {
+            return Ok(Vec::new());
+        }
+        self.chat_write(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id FROM chats
+                 WHERE trashed = 0 AND automation_run_id IS NULL
+                   AND continue_at IS NOT NULL
+                   AND julianday(continue_at) <= julianday(?1)
+                 ORDER BY julianday(continue_at), id",
+            )?;
+            let ids: Vec<String> = statement
+                .query_map([&now_str], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            drop(statement);
+            for id in &ids {
+                connection.execute("UPDATE chats SET continue_at = NULL WHERE id = ?1", [id])?;
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(ids)
         })
     }
 
@@ -4698,6 +5291,9 @@ impl Workspace {
                 "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, requires_link_context) VALUES (?1, ?2, ?3, 'user', ?4, 1, ?5)",
                 params![id, chat_id, position, text, requires_link_context],
             )?;
+            if !matches!(source, InputSource::AutomationPrompt(_)) {
+                clear_continue_at(connection, chat_id)?;
+            }
             if !files.is_empty() {
                 attachments::save(connection, &id, files)?;
             }
@@ -5481,7 +6077,7 @@ impl Workspace {
             read_chat(connection, chat_id)?;
             let pairs = read_sub_agent_link_pairs(connection, chat_id)?;
             let ticket_ids: Vec<&str> = pairs.iter().map(|(_, tid)| tid.as_str()).collect();
-            let details = load_sub_agent_ticket_details(connection, &ticket_ids)?;
+            let details = load_linked_ticket_details(connection, &ticket_ids)?;
             let mut by_agent: HashMap<String, Vec<SubAgentLinkedTicket>> = HashMap::new();
             for (native_id, ticket_id) in pairs {
                 if let Some(ticket) = details.get(&ticket_id) {
@@ -5619,6 +6215,16 @@ impl Workspace {
         })
     }
 
+    /// [`Self::ticket_writing_agents`] of several tickets (ID and reference), by ticket ID,
+    /// in the Chats with something running now: what the label can name. Each Chat's Steps are
+    /// read once, however many of the tickets it wrote on.
+    pub fn writing_agents_at_work(
+        &self,
+        tickets: &BTreeMap<String, String>,
+    ) -> Result<HashMap<String, Vec<TicketWritingAgent>>, Error> {
+        self.read(|_| credit::writing_agents_at_work(&self.connection, tickets))
+    }
+
     /// The tickets (ID and reference) that a Chat with something running now has a
     /// credited write on: where a ticket label may be showing or about to. Reading each
     /// ticket's [`Self::ticket_writing_agents`] says exactly who runs.
@@ -5653,6 +6259,17 @@ impl Workspace {
                     row.get(0)
                 })
                 .optional()?)
+        })
+    }
+
+    /// The status of the ticket with this ID, if there is one.
+    pub fn ticket_status_of(&self, id: &str) -> Result<Option<crate::Status>, Error> {
+        self.read(|_| {
+            let mut statement = self
+                .connection
+                .prepare_cached("SELECT status FROM tickets WHERE id = ?1")?;
+            let status: Option<String> = statement.query_row([id], |row| row.get(0)).optional()?;
+            Ok(status.map(|status| status.parse()).transpose()?)
         })
     }
 
@@ -5933,7 +6550,7 @@ impl Workspace {
     /// overview reads again, leaving the other Chats as they were.
     pub fn chats_changed_since(&self, after: i64) -> Result<Vec<(String, i64)>, Error> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT chat_id, MAX(sequence) FROM chat_changes WHERE sequence > ?1 GROUP BY chat_id",
+            "SELECT chat_id, MAX(sequence) FROM chat_changes NOT INDEXED WHERE sequence > ?1 GROUP BY chat_id",
         )?;
         let changed = statement
             .query_map([after], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -5941,14 +6558,15 @@ impl Workspace {
         Ok(changed)
     }
 
-    /// Sub-agent Step evidence before a visible history window, without command output.
+    /// Sub-agent Step evidence before a visible history window, without command output or
+    /// start times: those are stored behind the output, so reading them reads all of it.
     pub fn chat_sub_agent_tools_before(
         &self,
         chat_id: &str,
         before: i64,
     ) -> Result<Vec<ChatTool>, Error> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, NULL, sub_agent_id
              FROM chat_tools WHERE chat_id = ?1 AND position < ?2 AND sub_agent_id IS NOT NULL",
         )?;
         Ok(statement
@@ -5996,6 +6614,17 @@ impl Workspace {
     /// The latest change sequence across all Chats; it moves on every Chat write.
     pub fn chat_change_sequence(&self) -> Result<i64, Error> {
         head(&self.connection)
+    }
+
+    /// [`Self::chat_change_sequence`] with the workspace it counts in. A restore replaces the
+    /// workspace, whose count can then stand lower: what was kept from the other is not current.
+    pub fn chat_change_cursor(&self) -> Result<(String, i64), Error> {
+        self.read(|_| {
+            Ok((
+                journal::workspace_generation(&self.connection)?,
+                head(&self.connection)?,
+            ))
+        })
     }
 
     /// Records of one Chat that changed after `after`, in order, at most `limit` at a time.

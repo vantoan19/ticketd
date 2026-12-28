@@ -14,6 +14,7 @@ import { TestReads } from "@/lib/workspace-reads/testing";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { client } from "@/lib/api/client";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { ChatFeatureContext } from "@/features/chats/use-chats";
@@ -131,6 +132,17 @@ test("labels the project's own path as the first checkout, not the alphabeticall
   expect(zeta?.textContent).toContain("First checkout");
 });
 
+test("shows the saved repository in the directory and in the expanded project", () => {
+  const remote = "github.example/studio/receipt-verification";
+  render(<Projects {...props} projects={[{ ...project, remote }]} />);
+  expect(
+    screen.getByRole("button", { name: new RegExp(`Original.*${remote}`) }),
+  ).toBeTruthy();
+  expand();
+  // Once in the row, once in the open project for a narrow window.
+  expect(screen.getAllByText(remote)).toHaveLength(2);
+});
+
 test("the New project hint does not promise dropping or name a macOS app", () => {
   render(<Projects {...props} projects={[]} />);
   fireEvent.click(screen.getByRole("button", { name: "New project" }));
@@ -145,8 +157,8 @@ test("copies a checkout path and the project ID, and shows the folder in the fil
   });
   const reveal = vi.spyOn(workspaceClient, "reveal").mockResolvedValue();
   render(<Projects {...props} />);
-  // The command-line hint is said once, in the lede (plans PR-09).
-  expect(screen.getByText(/picks it from the folder you're in/)).toBeTruthy();
+  // The command-line hint is said once, above the list (plans PR-09).
+  expect(screen.getByText(/checkout folder selects the project/)).toBeTruthy();
   await chooseAction("Copy project ID");
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("p1"));
   expand();
@@ -155,7 +167,11 @@ test("copies a checkout path and the project ID, and shows the folder in the fil
   );
   expect(writeText).toHaveBeenCalledWith("/other/checkout");
   const row = screen.getByText("/other/checkout").closest("li") as HTMLElement;
-  fireEvent.click(within(row).getByRole("button", { name: /^Show in / }));
+  fireEvent.click(
+    within(row).getByRole("button", {
+      name: /^Show in .*: \/other\/checkout$/,
+    }),
+  );
   expect(reveal).toHaveBeenCalledWith("/other/checkout");
 });
 
@@ -533,6 +549,57 @@ test("a checkout remote mismatch warns without replacing the saved remote or blo
     name: saved.name,
     path: saved.path,
   });
+});
+
+test("only correcting the remote clears its refusal and the checkout hint stays", async () => {
+  const saved = { ...project, remote: "github.com/team/app" };
+  const refusal = "Project remote github.com/team/archive belongs to Archive.";
+  const hint = "Checkout remotes differ from the saved Project remote.";
+  const suggestion = "The checkout suggests github.com/team/fork.";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "detect_project_remote")
+      return { suggested: "github.com/team/fork", candidates: [] };
+    if (command === "edit_project")
+      throw { code: "project_remote_taken", message: refusal };
+    return null;
+  });
+  render(<Projects {...props} projects={[saved]} />);
+  await chooseAction("Edit project…");
+  const dialog = within(screen.getByRole("dialog", { name: "Edit project" }));
+  const remote = dialog.getByRole("textbox", { name: "Project remote" });
+  const name = dialog.getByRole("textbox", {
+    name: "Project name",
+    description: "",
+  });
+  fireEvent.change(remote, { target: { value: "github.com/team/archive" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save project" }));
+  await dialog.findByText(refusal);
+  expect(remote).toHaveProperty("value", "github.com/team/archive");
+  name.focus();
+  fireEvent.change(name, { target: { value: "Renamed" } });
+  remote.focus();
+  expect(document.activeElement).toBe(
+    dialog.getByRole("textbox", {
+      name: "Project remote",
+      description: `${refusal} ${hint} ${suggestion}`,
+    }),
+  );
+  expect(remote.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(remote, { target: { value: "github.com/team/app" } });
+  expect(
+    dialog.getByRole("textbox", {
+      name: "Project remote",
+      description: `${hint} ${suggestion}`,
+    }),
+  ).toBe(remote);
+  expect(remote.getAttribute("aria-invalid")).toBeNull();
+  expect(dialog.queryByText(refusal)).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "edit_project"),
+  ).toHaveLength(1);
 });
 
 test("the project remote can be changed to a checkout candidate or cleared after an inline refusal", async () => {
@@ -949,4 +1016,93 @@ test("a Project topic draft stays open when its row leaves the Active list", asy
   rerender(<Projects {...props} projects={[archivedProject]} archived />);
   expect(screen.getByRole("textbox", { name: "Your thought" })).toBe(editor);
   expect(editor).toHaveProperty("value", "Keep my unsaved draft");
+});
+
+test("shows project placeholders while loading and never No projects yet while loading or after failure", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const retry = vi.fn(async () => {});
+    const failure = describeFailure(
+      new Error("database is busy"),
+      "load Projects",
+    );
+    const { rerender } = render(
+      <Projects
+        {...props}
+        projects={[]}
+        loading
+        known={false}
+        failure={null}
+        retry={retry}
+      />,
+    );
+
+    // The shared rows hold themselves back 300ms in CSS.
+    expect(screen.getByRole("status").textContent).toContain(
+      "Loading projects",
+    );
+    expect(screen.queryByText("No projects yet")).toBeNull();
+
+    rerender(
+      <Projects
+        {...props}
+        projects={[]}
+        loading={false}
+        known={false}
+        failure={failure}
+        retry={retry}
+      />,
+    );
+    expect(screen.queryByText("No projects yet")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load Projects",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    // A settled empty read renders No projects yet.
+    rerender(
+      <Projects
+        {...props}
+        projects={[]}
+        loading={false}
+        known
+        failure={null}
+        retry={retry}
+      />,
+    );
+    expect(screen.getByText("No projects yet")).toBeTruthy();
+
+    // A failed refresh over known rows keeps them and shows compact Retry.
+    rerender(
+      <Projects
+        {...props}
+        projects={[project]}
+        loading={false}
+        known
+        failure={failure}
+        retry={retry}
+      />,
+    );
+    expect(screen.getByText("Original")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Couldn't load Projects",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("shows eight checkouts, then the rest on request", () => {
+  const paths = Array.from({ length: 11 }, (_, n) => `/src/tree-${n}`);
+  render(<Projects {...props} projects={[{ ...project, paths }]} />);
+  expand();
+  const list = screen.getByRole("list", { name: "Checkouts of Original" });
+  const shown = () => list.querySelectorAll('[data-slot="path-text"]').length;
+  expect(shown()).toBe(8);
+
+  fireEvent.click(within(list).getByRole("button", { name: "Show 3 more" }));
+  expect(shown()).toBe(11);
+  fireEvent.click(within(list).getByRole("button", { name: "Show fewer" }));
+  expect(shown()).toBe(8);
 });

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { BookOpen, Inbox, Ticket } from "lucide-react";
+import { FileText, Inbox, Ticket } from "lucide-react";
 import { useState } from "react";
 import { Separator } from "./separator";
 import {
@@ -17,7 +17,7 @@ import {
 const destinations = [
   ["Inbox", Inbox],
   ["Tickets", Ticket],
-  ["Documents", BookOpen],
+  ["Documents", FileText],
 ] as const;
 
 function WorkspaceNavigation({ variant }: { variant: "default" | "outline" }) {

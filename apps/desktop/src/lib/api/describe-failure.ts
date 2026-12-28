@@ -97,6 +97,13 @@ function plainCause(
     case "worktree_selection_required":
     case "source_repository_not_listed":
       return sentence(message);
+    case "damaged_upload": {
+      // The core names the upload by its ID (a UUID, never user content).
+      const id = message.match(
+        /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
+      )?.[0];
+      return `A damaged upload${id ? ` (ID ${id})` : ""} stopped this. Its files were kept; repair or remove its folder in the Workspace's attachments folder, then try again.`;
+    }
     case "too_large":
       return "The file is larger than the upload limit.";
     case "not_signed_in":
@@ -215,7 +222,11 @@ export function describeFailure(
       code === "installed_workspace_unavailable"
         ? "Couldn't load the replacement Workspace"
         : `Couldn't ${action}`,
-    sentence: plainCause(code, failure.message, readable),
+    sentence:
+      // A read commits nothing, so an unclassified one can say so.
+      code === "failed" && !readable && action.startsWith("load ")
+        ? "Nothing was changed. Try again, or open Details to see why."
+        : plainCause(code, failure.message, readable),
     action: nextStep(code),
     details: failure.message,
     ...(code === "installed_workspace_unavailable" &&

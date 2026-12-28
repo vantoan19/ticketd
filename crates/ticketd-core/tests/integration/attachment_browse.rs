@@ -186,40 +186,30 @@ fn type_totals_count_active_files_and_quarantine_separately() {
 }
 
 #[test]
-fn active_browse_rows_report_missing_and_short_snapshots() {
+fn missing_attachments_names_the_missing_and_short_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let intact = import(&mut workspace, "Intact.log", b"intact");
     let missing = import(&mut workspace, "Missing.log", b"gone");
     let short = import(&mut workspace, "Short.log", b"truncated");
-    let ticket = workspace.create_ticket("Current work").unwrap();
-    workspace
-        .set_ticket_attachment(&ticket.reference, &missing.id, true)
-        .unwrap();
+    let quarantined = import(&mut workspace, "Quarantined.log", b"set aside");
     let snapshots = dir.path().join("workspace.sqlite3.attachments");
     std::fs::remove_file(snapshots.join(&missing.locator)).unwrap();
     std::fs::write(snapshots.join(&short.locator), b"short").unwrap();
+    workspace.quarantine_attachment(&quarantined.id).unwrap();
+    std::fs::remove_dir_all(snapshots.join(&quarantined.id)).unwrap();
 
-    let recent = workspace
-        .browse_attachments(Type::All, Sort::Name, false, 50, 0)
-        .unwrap();
+    // Only the files asked about are answered, and an unknown one is not called missing.
+    let asked = [&intact.id, &missing.id, &quarantined.id].map(Clone::clone);
     assert_eq!(
-        recent
-            .iter()
-            .map(|row| (row.attachment.id.as_str(), row.missing))
-            .collect::<Vec<_>>(),
-        [
-            (intact.id.as_str(), false),
-            (missing.id.as_str(), true),
-            (short.id.as_str(), true)
-        ]
+        workspace.missing_attachments(&asked).unwrap(),
+        [missing.id.as_str()]
     );
-    let work = workspace.current_work_attachments().unwrap();
-    assert!(work.groups[0].files[0].missing);
-    let search = workspace
-        .search_files("Short", AttachmentState::All, 50)
-        .unwrap();
-    assert!(search.names[0].missing);
+    let asked = [short.id.clone(), uuid::Uuid::new_v4().to_string()];
+    assert_eq!(
+        workspace.missing_attachments(&asked).unwrap(),
+        [short.id.as_str()]
+    );
 }
 
 #[test]

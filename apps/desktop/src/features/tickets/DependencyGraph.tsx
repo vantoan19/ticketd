@@ -24,12 +24,13 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { ArrowLeft, Network } from "lucide-react";
+import { ArrowLeft, Network } from "@/lib/icons";
 import "@xyflow/react/dist/style.css";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FailureState } from "@/components/ui/failure-alert";
 import { graphMarkdownLink } from "@/lib/record-link";
+import { useWaitingDelay } from "@/lib/waiting";
 import { GRAPH_ZOOM } from "@/components/ui/graph-zoom";
 import {
   AvailabilityMark,
@@ -312,7 +313,7 @@ function legendItems(graph: Graph, outsideLabel: string) {
  * they block, one arrow per "blocks", the legend top-right and the zoom
  * control bottom-left. It opens at 100% around `focus` and pans from there.
  */
-export function Canvas({
+function Canvas({
   graph,
   focus,
   selected,
@@ -572,6 +573,10 @@ export function SelectionPanel({
     };
   }, [ticket.reference, version, attempt]);
   const ready = loaded?.ticket.reference === ticket.reference ? loaded : null;
+  const waiting = useWaitingDelay(
+    !failure && !ready,
+    `${ticket.reference}:${attempt}`,
+  );
   const detail = ready?.ticket ?? null;
   const blockedBy = detail?.prerequisites ?? [];
   const blocks =
@@ -673,9 +678,11 @@ export function SelectionPanel({
           }}
         />
       ) : !ready ? (
-        <p className="tgraph-loading" role="status">
-          Loading…
-        </p>
+        waiting && (
+          <p className="tgraph-loading" role="status">
+            Loading…
+          </p>
+        )
       ) : (
         <>
           <GraphPanelSection title="Blocked by" count={blockedBy.length}>

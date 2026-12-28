@@ -8,7 +8,7 @@ import {
   SquarePen,
   Tag,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

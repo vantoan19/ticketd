@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,9 +9,17 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
+import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
-import { getGithubIntegration, type GithubIntegration } from "@/lib/api/github";
+import type { ComponentProps } from "react";
+import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  combineGithubIntegration,
+  getGithubReadiness,
+  getGithubRepositories,
+  type GithubIntegration,
+} from "@/lib/api/github";
 import { invoke } from "@tauri-apps/api/core";
 import { githubSource, githubIntegration } from "@/test/source-fixtures";
 
@@ -140,6 +149,9 @@ function open(
   sources: SourceStatus[] = [],
   onOpen: (id: string) => void = () => {},
   github: GithubIntegration | null = null,
+  extra?: Partial<
+    ComponentProps<typeof SourceActivityContext.Provider>["value"]
+  >,
 ) {
   render(
     <SourceActivityContext.Provider
@@ -151,6 +163,7 @@ function open(
         intervalSecs: null,
         openSettings: () => {},
         refreshAll: async () => {},
+        ...extra,
       }}
     >
       <SourcesPage onOpen={onOpen} />
@@ -219,14 +232,33 @@ test("a table shows each source's status, sign-in and what it brings in", () => 
 
   expect(
     screen.getByText(
-      "Connected on this computer only. Connect them again on your other computers.",
+      "Connections stay on this computer. Set them up separately on other devices.",
     ),
   ).toBeTruthy();
 });
 
 test("a first visit names the available gh login with every source Not connected", async () => {
-  vi.mocked(invoke).mockResolvedValueOnce({ ...connected, repositories: [] });
-  open([github, linear], [], undefined, await getGithubIntegration());
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({
+      id: connected.id,
+      repositories: [],
+      project_sites_without_rules: connected.project_sites_without_rules,
+      has_tracked_tickets: connected.has_tracked_tickets,
+    })
+    .mockResolvedValueOnce({
+      hosts: connected.hosts,
+      migration_notices: connected.migration_notices,
+    });
+  const [saved, readiness] = await Promise.all([
+    getGithubRepositories(),
+    getGithubReadiness(),
+  ]);
+  open(
+    [github, linear],
+    [],
+    undefined,
+    combineGithubIntegration(saved, readiness),
+  );
   expect(screen.getAllByText("Not connected")).toHaveLength(2);
   expect(row(/^GitHub/).getByText("octo")).toBeTruthy();
   expect(screen.getAllByText("Nothing yet")).toHaveLength(2);
@@ -285,9 +317,9 @@ test("selecting a row opens that source's page, saved or not", () => {
   fireEvent.click(screen.getByRole("button", { name: /^Linear/ }));
   fireEvent.click(screen.getByText("2 projects"));
   expect(onOpen.mock.calls.map(([id]) => id)).toEqual([
-    "github",
-    "linear",
-    "jira-2",
+    "source-github",
+    "source-provider:linear",
+    "source-jira-2",
   ]);
 });
 
@@ -307,4 +339,48 @@ test("a connection with its own name shows that name", () => {
   ]);
   const named = row(/^Linear · Design/);
   expect(named.getByText("1 team")).toBeTruthy();
+});
+
+test("GitHub readiness failure renders its alert with Retry while the sources table stays visible", () => {
+  const checkGithubReadiness = vi.fn();
+  open(
+    [connectedGithub, linear],
+    [],
+    undefined,
+    { ...withRepositories, hosts: [], migration_notices: [] },
+    {
+      githubReadinessFailure: describeFailure(
+        new Error("gh CLI timed out"),
+        "check GitHub sign-in",
+      ),
+      checkGithubReadiness,
+    },
+  );
+  expect(screen.getByText("Couldn't check GitHub sign-in.")).toBeTruthy();
+  expect(row(/^GitHub/).getByText("Connected")).toBeTruthy();
+  expect(row(/^Linear/).getByText("Not connected")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(checkGithubReadiness).toHaveBeenCalledOnce();
+});
+
+test("Loading sources waits 300 ms before appearing", () => {
+  vi.useFakeTimers();
+  try {
+    open([], [], undefined, null, { catalogLoading: true });
+    act(() => void vi.advanceTimersByTime(299));
+    expect(screen.queryByText("Loading sources…")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1));
+    expect(screen.getByRole("status").textContent).toBe("Loading sources…");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("sourceSettingsPageId keeps connection ids starting with source- distinct from unsaved provider pages", () => {
+  expect(sourceSettingsPageId("github")).toBe("source-github");
+  expect(sourceSettingsPageId("source-99")).toBe("source-source-99");
+  expect(sourceSettingsPageId("source-github")).toBe("source-source-github");
+  expect(sourceSettingsPageId("source-provider:desk-2")).toBe(
+    "source-provider:desk-2",
+  );
 });

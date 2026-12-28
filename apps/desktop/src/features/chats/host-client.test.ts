@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { ChatError, type ChatChange } from "@/features/chats/client";
+import {
+  ChatError,
+  unavailableChatClient,
+  type ChatChange,
+} from "@/features/chats/client";
 import {
   createHostChatClient,
   type HostBridge,
@@ -722,5 +726,127 @@ describe("the desktop Chat client", () => {
     await expect(
       createHostChatClient(malformed.bridge).gitStatus("c1"),
     ).rejects.toThrow();
+  });
+
+  it("reads and validates combined attention chats via chat_list_attention", async () => {
+    const summary = {
+      id: "c1",
+      title: "Run tests",
+      harness_id: "codex",
+      harness_name: "Codex",
+      retention: "active",
+      activity: "waiting",
+      needs_you: true,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      status: {
+        rank: "approval",
+        unseen: true,
+        word: "Approval needed",
+      },
+      muted: false,
+    };
+    const archivedSummary = {
+      ...summary,
+      id: "c2",
+      retention: "archived",
+    };
+    const valid = stubBridge({
+      chat_list_attention: {
+        active: [summary, archivedSummary],
+        archived: [archivedSummary],
+      },
+    });
+    const client = createHostChatClient(valid.bridge);
+    const attention = await client.listAttentionChats();
+    expect(attention.active.map((row) => row.id)).toEqual(["c1", "c2"]);
+    expect(attention.archived.map((row) => row.id)).toEqual(["c2"]);
+    expect(valid.invoke).toHaveBeenCalledWith("chat_list_attention", undefined);
+
+    const malformed = stubBridge({
+      chat_list_attention: {
+        active: [summary],
+        archived: [{ id: "bad" }],
+      },
+    });
+    await expect(
+      createHostChatClient(malformed.bridge).listAttentionChats(),
+    ).rejects.toThrow();
+
+    await expect(
+      unavailableChatClient.listAttentionChats(),
+    ).rejects.toThrowError("Chat is not available in this build.");
+  });
+
+  it("reads, refreshes, and subscribes to monotonic Harness snapshots while ignoring malformed events", async () => {
+    const snapshot = {
+      seq: 4,
+      target_seq: 2,
+      harness_id: "codex",
+      status: null,
+      usage: null,
+      catalog: {
+        options: null,
+        error: null,
+        stale: true,
+        version: "0.177.4",
+      },
+      paused: false,
+      removed: false,
+    };
+    const stub = stubBridge({
+      chat_harness_snapshots: [snapshot],
+      chat_refresh_harness_target: { ...snapshot, seq: 5, target_seq: 3 },
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.harnessSnapshots?.()).toEqual([snapshot]);
+    expect(
+      await client.refreshHarnessTarget?.("codex", {
+        force: true,
+        withUsage: true,
+      }),
+    ).toEqual({ ...snapshot, seq: 5, target_seq: 3 });
+    expect(stub.invoke).toHaveBeenLastCalledWith(
+      "chat_refresh_harness_target",
+      { harnessId: "codex", force: true, withUsage: true },
+    );
+
+    const seen = vi.fn();
+    const stop = client.onHarnessSnapshot?.(seen);
+    await Promise.resolve();
+    stub.events.get("chat-harness-snapshot")?.({ invalid: true });
+    stub.events.get("chat-harness-snapshot")?.(snapshot);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith(snapshot);
+    stop?.();
+
+    const stopUnavailable = unavailableChatClient.onHarnessSnapshot?.(seen);
+    expect(typeof stopUnavailable).toBe("function");
+    stopUnavailable?.();
+  });
+
+  it("forwards force on harnessOptions only when requested", async () => {
+    const stub = stubBridge({
+      chat_harness_options: {
+        harness_id: "codex",
+        models: [],
+        permission: null,
+        unavailable: null,
+      },
+    });
+    const client = createHostChatClient(stub.bridge);
+    await client.harnessOptions("codex");
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, false);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+    });
+    await client.harnessOptions("codex", undefined, true);
+    expect(stub.invoke).toHaveBeenLastCalledWith("chat_harness_options", {
+      harnessId: "codex",
+      force: true,
+    });
   });
 });

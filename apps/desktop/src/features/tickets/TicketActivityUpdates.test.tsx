@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -180,6 +181,40 @@ const card = () =>
 const activity = () => within(screen.getByRole("region", { name: "Activity" }));
 const stub = /Latest update.*shown above/;
 
+test("All keeps the link to the latest report between newer and older events", async () => {
+  updates = [update("latest", "Most recent report", 25, "codex"), ...updates];
+  automatic = [26, 24].map((day) => ({
+    type: "automatic",
+    id: day,
+    event: {
+      kind: "evidence",
+      from_value: "",
+      to_value: `Verification ${day}`,
+      timestamp: at(day),
+      editing_agent: "reviewer",
+    },
+  }));
+  render(<Detail />);
+  const section = within(
+    await screen.findByRole("region", { name: "Activity" }),
+  );
+  const timeline = await section.findByRole("list", {
+    name: "Activity timeline",
+  });
+  fireEvent.click(section.getByRole("radio", { name: "All" }));
+  await waitFor(() =>
+    expect(timeline.querySelectorAll('[data-slot="event-group"]')).toHaveLength(
+      2,
+    ),
+  );
+  const rows = [...timeline.children];
+  const row = within(timeline)
+    .getByRole("button", { name: stub })
+    .closest("li");
+  expect(rows.indexOf(row!)).toBe(1);
+  expect(screen.getAllByText("Most recent report")).toHaveLength(1);
+});
+
 test("uses a spine-aligned node only while the card shows the update and jumps back to the decision card", async () => {
   render(<Detail />);
   const decisionCard = await screen.findByRole("region", {
@@ -197,18 +232,36 @@ test("uses a spine-aligned node only while the card shows the update and jumps b
   expect(screen.queryByRole("img", { name: "New" })).toBeNull();
 
   cleanup();
-  record = { ...ticket, status: "Todo" };
+  record = { ...ticket, trashed: true };
   render(<Detail />);
   await screen.findByRole("region", { name: "Activity" });
   expect(await activity().findByText("Previous report")).toBeTruthy();
   expect(activity().queryByText(stub)).toBeNull();
 });
 
+test.each(["Todo", "Done"])(
+  "leads with the latest report and keeps older updates in Activity when the ticket is %s",
+  async (status) => {
+    record = { ...ticket, status };
+    addNewUpdates();
+    render(<Detail />);
+
+    const report = await screen.findByRole("region", { name: "Latest update" });
+    expect(within(report).getByText("Most recent report")).toBeTruthy();
+    expect(within(report).getByText("codex")).toBeTruthy();
+    expect(within(report).getByRole("button", { name: "Reply" })).toBeTruthy();
+    expect(await activity().findByRole("button", { name: stub })).toBeTruthy();
+    expect(await activity().findByText("My update")).toBeTruthy();
+    expect(screen.getAllByText("Most recent report")).toHaveLength(1);
+  },
+);
+
 test.each([0, 40])(
   "reveals a clipped update link on tab with a scroll offset of %i",
   async (scrollTop) => {
     record = { ...ticket, status: "Todo" };
     updates = [
+      update("latest", "Newest report", 22, "codex"),
       update(
         "long",
         [

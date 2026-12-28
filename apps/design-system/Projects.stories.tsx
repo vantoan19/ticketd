@@ -11,6 +11,7 @@ const seed: Project[] = [
   {
     id: "desktop",
     name: "Desktop",
+    remote: "git.example.test/studio/desktop",
     path: "/workspace/desktop",
     paths: [
       "/reviews/desktop/layout-and-keyboard-navigation",
@@ -125,7 +126,7 @@ const meta = {
       story: { inline: false, height: "560px" },
       description: {
         component: [
-          "Expand Desktop to compare its checkouts. The First checkout label identifies the original folder even if another path sorts before it.",
+          "Expand Desktop to read its saved repository address and compare its local checkouts. The First checkout label identifies the original folder even if another path sorts before it. Tab into the checkout controls to reveal the actions for that path.",
           "Switch to Archived and expand Prototype to inspect the retained instructions. An archived project keeps this context read-only until reactivation. The example uses synthetic folders.",
           "[Projects source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/projects/Projects.tsx) · [Project instructions](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/instructions/ProjectInstructionsEditor.tsx)",
         ].join("\n\n"),

@@ -1,18 +1,27 @@
-//! Focus-gated automatic refresh and push notifications for device-local
-//! harness usage.
+//! Thin window-focus and visibility signal feeder forwarding `HarnessMonitor`'s
+//! monotonic per-target snapshot stream to the desktop UI.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
-use ticketd_chat_host::HarnessUsageUpdate;
+use ticketd_chat_host::{
+    HarnessSnapshot, HarnessTarget, HarnessUsageUpdate, READINESS_RETRY_DELAY,
+};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
 use crate::chat_commands::ChatBridge;
-use crate::chats::{Chats, HarnessReadiness};
+use crate::chats::{Chats, HarnessReadiness, HarnessSnapshotView, HarnessStatus};
 
-/// Fired whenever a harness's cached usage entry settles. Payload: `HarnessUsageUpdate`.
+/// Fired whenever `HarnessMonitor` publishes a monotonic per-target snapshot.
+pub const SNAPSHOT_EVENT: &str = "chat-harness-snapshot";
+
+/// Legacy readiness push event kept until `HarnessStore` replaces split listeners.
+pub const READINESS_EVENT: &str = "chat-harness-readiness";
+
+/// Legacy usage push event kept until `HarnessStore` replaces split listeners.
 pub const USAGE_EVENT: &str = "chat-harness-usage";
 
 /// Defer the initial automatic usage probe past first paint, matching Orca's startup guard.
@@ -20,30 +29,23 @@ pub const USAGE_STARTUP_DEFER: Duration = Duration::from_secs(1);
 
 pub fn start(app: &AppHandle) {
     let chats = app.state::<ChatBridge>().chats();
-    let readiness_app = app.clone();
-    let readiness_chats = chats.clone();
-    let readiness_emit = app.clone();
-    let readiness_events = chats.subscribe_readiness();
-    tauri::async_runtime::spawn(async move {
-        run_readiness_scheduler(
-            readiness_chats.clone(),
-            move || window_is_active(&readiness_app, &readiness_chats),
-            readiness_events,
-            move |update| {
-                let _ = readiness_emit.emit("chat-harness-readiness", update);
-            },
-        )
-        .await;
-    });
     let active_app = app.clone();
     let active_chats = chats.clone();
-    let emit_app = app.clone();
+    let snapshot_app = app.clone();
+    let readiness_app = app.clone();
+    let usage_app = app.clone();
     tauri::async_runtime::spawn(async move {
-        run_usage_scheduler(
+        run_scheduler(
             chats,
             move || window_is_active(&active_app, &active_chats),
+            move |snapshot| {
+                let _ = snapshot_app.emit(SNAPSHOT_EVENT, snapshot);
+            },
             move |update| {
-                let _ = emit_app.emit(USAGE_EVENT, update);
+                let _ = readiness_app.emit(READINESS_EVENT, update);
+            },
+            move |update| {
+                let _ = usage_app.emit(USAGE_EVENT, update);
             },
         )
         .await;
@@ -67,101 +69,144 @@ async fn sleep_until(at: Option<Instant>) {
     }
 }
 
-async fn run_readiness_scheduler(
-    chats: Arc<Chats>,
-    is_active: impl Fn() -> bool,
-    mut updates: tokio::sync::broadcast::Receiver<HarnessReadiness>,
-    emit: impl Fn(HarnessReadiness),
+fn forward_snapshot(
+    chats: &Chats,
+    snapshot: &HarnessSnapshot,
+    last_readiness: &mut HashMap<HarnessTarget, (Option<HarnessStatus>, bool)>,
+    last_usage: &mut HashMap<HarnessTarget, (u64, u64)>,
+    emit_snapshot: &impl Fn(HarnessSnapshotView),
+    emit_readiness: &impl Fn(HarnessReadiness),
+    emit_usage: &impl Fn(HarnessUsageUpdate),
 ) {
-    let mut wake = chats.usage_wake();
-    loop {
-        wake.borrow_and_update();
-        let deadline = if is_active() {
-            chats.refresh_due_readiness()
-        } else {
-            None
-        };
-        tokio::select! {
-            () = sleep_until(deadline) => {}
-            changed = wake.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-            }
-            event = updates.recv() => {
-                match event {
-                    Ok(update) => emit(update),
-                    Err(RecvError::Lagged(_)) => {
-                        let (snapshot, following) = chats.readiness_snapshot_and_updates();
-                        updates = following;
-                        for update in snapshot {
-                            emit(update);
-                        }
-                    }
-                    Err(RecvError::Closed) => return,
-                }
+    let Some(view) = chats.snapshot_view(snapshot) else {
+        return;
+    };
+    let next_readiness = (view.status.clone(), view.removed);
+    let prev_readiness = last_readiness.get(&snapshot.target);
+    let should_emit_readiness = prev_readiness != Some(&next_readiness)
+        && (view.status.is_some()
+            || view.removed
+            || prev_readiness.is_some_and(|(status, _)| status.is_some()));
+    if should_emit_readiness {
+        last_readiness.insert(snapshot.target, next_readiness.clone());
+        emit_readiness(HarnessReadiness {
+            harness_id: view.harness_id,
+            account_id: view.account_id,
+            status: next_readiness.0,
+            removed: next_readiness.1,
+        });
+    }
+
+    match snapshot.usage_update() {
+        Some(update) => {
+            let entry = snapshot.usage.as_ref();
+            let key = entry.map(|u| (u.generation, u.observation));
+            if let Some(key) = key
+                && last_usage.get(&snapshot.target) != Some(&key)
+            {
+                last_usage.insert(snapshot.target, key);
+                emit_usage(update);
             }
         }
+        None => {
+            last_usage.remove(&snapshot.target);
+        }
     }
+
+    emit_snapshot(view);
 }
 
-pub(crate) async fn run_usage_scheduler<F, E>(chats: Arc<Chats>, is_active: F, emit: E)
-where
+pub(crate) async fn run_scheduler<F, S, R, U>(
+    chats: Arc<Chats>,
+    is_active: F,
+    emit_snapshot: S,
+    emit_readiness: R,
+    emit_usage: U,
+) where
     F: Fn() -> bool + Send + Sync + 'static,
-    E: Fn(HarnessUsageUpdate) + Send + Sync + 'static,
+    S: Fn(HarnessSnapshotView) + Send + Sync + 'static,
+    R: Fn(HarnessReadiness) + Send + Sync + 'static,
+    U: Fn(HarnessUsageUpdate) + Send + Sync + 'static,
 {
-    let mut wake = chats.usage_wake();
+    let mut focus_wake = chats.usage_wake();
     let host = loop {
-        wake.borrow_and_update();
+        focus_wake.borrow_and_update();
         if let Some(host) = chats.started_usage_host() {
             break host;
         }
-        if wake.changed().await.is_err() {
+        if focus_wake.changed().await.is_err() {
             return;
         }
     };
 
-    let mut updates = host.subscribe_usage();
+    let monitor = Arc::clone(host.monitor());
+    let (initial, mut snapshots) = monitor.snapshot_and_subscribe();
+    let mut wake = monitor.subscribe_wake();
+    let mut activity = monitor.subscribe_usage_activity();
     let mut live = host.changed();
     let mut running = host.running_chat_ids();
     let startup_ready_at = Instant::now() + USAGE_STARTUP_DEFER;
     let mut startup_done = false;
+    let mut last_readiness: HashMap<HarnessTarget, (Option<HarnessStatus>, bool)> = HashMap::new();
+    let mut last_usage: HashMap<HarnessTarget, (u64, u64)> = HashMap::new();
+
+    for snapshot in &initial {
+        forward_snapshot(
+            &chats,
+            snapshot,
+            &mut last_readiness,
+            &mut last_usage,
+            &emit_snapshot,
+            &emit_readiness,
+            &emit_usage,
+        );
+    }
 
     loop {
+        focus_wake.borrow_and_update();
         wake.borrow_and_update();
+        activity.borrow_and_update();
+
         // Stay suspended while quitting or restoring so a cancelled Windows installer
         // handoff (`cancel_quit`) resumes automatic refreshes when woken.
-        let deadline = match host.serving() {
-            Err(_) => None,
-            Ok(()) => {
-                let now = Instant::now();
-                if now >= startup_ready_at {
-                    startup_done = true;
-                }
-                let ready = if is_active() {
-                    chats.ready_usage_targets(&host)
-                } else {
-                    Vec::new()
-                };
-                if ready.is_empty() {
-                    None
-                } else if !startup_done {
-                    Some(startup_ready_at)
-                } else {
-                    for id in host.due_usage_targets(&ready, now) {
-                        host.trigger_target_usage(id);
-                    }
-                    host.next_target_usage_at(&ready, now)
-                }
+        let deadline = if host.serving().is_ok() && is_active() {
+            let now = Instant::now();
+            if now >= startup_ready_at {
+                startup_done = true;
             }
+            let retry_live = chats.sync_live_profiles(&host);
+            let mut next = monitor.tick_due(now, startup_done).await;
+            if !startup_done && monitor.has_ready_usage_targets() {
+                next = Some(next.map_or(startup_ready_at, |cur| cur.min(startup_ready_at)));
+            }
+            if retry_live {
+                let retry_at = now + READINESS_RETRY_DELAY;
+                next = Some(next.map_or(retry_at, |cur| cur.min(retry_at)));
+            }
+            next
+        } else {
+            None
         };
 
-        tokio::select! {
-            () = sleep_until(deadline) => {}
+        let received = tokio::select! {
+            () = sleep_until(deadline) => None,
+            changed = focus_wake.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                None
+            }
             changed = wake.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                None
+            }
+            changed = activity.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                None
             }
             changed = live.wait_for(|_| host.running_chat_ids() != running) => {
                 if changed.is_err() {
@@ -169,27 +214,39 @@ where
                 }
                 running = host.running_chat_ids();
                 chats.notify_usage_activity();
+                None
             }
-            event = updates.recv() => {
-                match event {
-                    Ok(update) => {
-                        if chats.accept_usage_update(&host, &update) {
-                            emit(update);
-                        }
-                        chats.notify_usage_activity();
-                    }
-                    Err(RecvError::Lagged(_)) => {
-                        let (snapshot, following) = host.usage_snapshot_and_updates();
-                        updates = following;
-                        for update in snapshot {
-                            if chats.accept_usage_update(&host, &update) {
-                                emit(update);
-                            }
-                        }
-                        chats.notify_usage_activity();
-                    }
-                    Err(RecvError::Closed) => return,
+            event = snapshots.recv() => Some(event),
+        };
+        if let Some(event) = received {
+            match event {
+                Ok(snapshot) => {
+                    forward_snapshot(
+                        &chats,
+                        &snapshot,
+                        &mut last_readiness,
+                        &mut last_usage,
+                        &emit_snapshot,
+                        &emit_readiness,
+                        &emit_usage,
+                    );
                 }
+                Err(RecvError::Lagged(_)) => {
+                    let (current, following) = monitor.snapshot_and_subscribe();
+                    snapshots = following;
+                    for snapshot in &current {
+                        forward_snapshot(
+                            &chats,
+                            snapshot,
+                            &mut last_readiness,
+                            &mut last_usage,
+                            &emit_snapshot,
+                            &emit_readiness,
+                            &emit_usage,
+                        );
+                    }
+                }
+                Err(RecvError::Closed) => return,
             }
         }
     }
@@ -202,9 +259,10 @@ mod tests {
     use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use ticketd_chat_host::conditions::HarnessState;
     use ticketd_chat_host::{
-        Capabilities, Capability, Harness, HarnessAdapter, HarnessUsage, Inspection, LoginState,
-        OpenRequest, OpenedRuntime, Problem, USAGE_CACHE_TTL, UsageState,
+        Capabilities, Capability, Harness, HarnessAdapter, HarnessTarget, HarnessUsage, Inspection,
+        LoginState, OpenRequest, OpenedRuntime, Problem, USAGE_CACHE_TTL, UsageState,
     };
     use ticketd_core::harnesses::CODEX;
     use ticketd_core::{Workspace, WorkspaceSession};
@@ -285,38 +343,55 @@ mod tests {
         assert!(probe.send(usage).is_ok());
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn readiness_waits_at_the_boundary_until_the_desktop_refocuses() {
+    fn make_chats(
+        signed_in: Arc<AtomicBool>,
+        probes: mpsc::UnboundedSender<oneshot::Sender<HarnessUsage>>,
+    ) -> (tempfile::TempDir, Arc<Chats>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         drop(Workspace::open(&path).unwrap());
-        let (probes, _) = mpsc::unbounded_channel();
-        let signed_in = Arc::new(AtomicBool::new(true));
         let chats = Chats::new(
             Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            vec![Arc::new(ControlledUsageAdapter {
-                signed_in: signed_in.clone(),
-                probes,
-            })],
+            vec![Arc::new(ControlledUsageAdapter { signed_in, probes })],
             Vec::new(),
             None,
         );
+        (dir, chats)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn readiness_waits_at_the_boundary_until_the_desktop_refocuses() {
+        let (probes, _) = mpsc::unbounded_channel();
+        let signed_in = Arc::new(AtomicBool::new(true));
+        let (_dir, chats) = make_chats(signed_in.clone(), probes);
         chats.harnesses().await.unwrap();
         signed_in.store(false, Ordering::SeqCst);
 
         let active = Arc::new(AtomicBool::new(true));
         let (events, mut observed) = mpsc::unbounded_channel();
+        let (snaps_tx, mut snaps_rx) = mpsc::unbounded_channel();
         let activity = active.clone();
-        let scheduler = tokio::spawn(run_readiness_scheduler(
+        let scheduler = tokio::spawn(run_scheduler(
             chats.clone(),
             move || activity.load(Ordering::SeqCst),
-            chats.subscribe_readiness(),
-            move |update| {
-                if update.harness_id == "codex" {
-                    events.send(update.status.unwrap().status).unwrap();
+            move |snap| {
+                if snap.harness_id == "codex" {
+                    let _ = snaps_tx.send((snap.seq, snap.target_seq));
                 }
             },
+            move |update| {
+                if update.harness_id == "codex"
+                    && let Some(status) = update.status
+                {
+                    let _ = events.send(status.status);
+                }
+            },
+            |_| {},
         ));
+
+        // Initial snapshot emitted on connect.
+        let (s0, t0) = snaps_rx.recv().await.unwrap();
+        assert_eq!(observed.recv().await, Some(HarnessState::Ready));
 
         tokio::time::advance(Duration::from_secs(14 * 60 + 59)).await;
         tokio::task::yield_now().await;
@@ -329,10 +404,9 @@ mod tests {
 
         active.store(true, Ordering::SeqCst);
         chats.notify_usage_activity();
-        assert_eq!(
-            observed.recv().await,
-            Some(ticketd_chat_host::conditions::HarnessState::NotSignedIn)
-        );
+        assert_eq!(observed.recv().await, Some(HarnessState::NotSignedIn));
+        let (s1, t1) = snaps_rx.recv().await.unwrap();
+        assert!(s1 > s0 && t1 > t0);
 
         scheduler.abort();
         let _ = scheduler.await;
@@ -340,38 +414,28 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn readiness_lag_recovers_the_latest_status_and_only_forwards_later_changes() {
-        use ticketd_chat_host::conditions::HarnessState;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
-        drop(Workspace::open(&path).unwrap());
         let (probes, _) = mpsc::unbounded_channel();
-        let chats = Chats::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            vec![Arc::new(ControlledUsageAdapter {
-                signed_in: Arc::new(AtomicBool::new(true)),
-                probes,
-            })],
-            Vec::new(),
-            None,
-        );
-        let updates = chats.subscribe_readiness();
-        for _ in 0..64 {
+        let (_dir, chats) = make_chats(Arc::new(AtomicBool::new(true)), probes);
+        chats.harnesses().await.unwrap();
+        let host = chats.started_usage_host().unwrap();
+        let mut snaps = host.monitor().subscribe();
+        for _ in 0..70 {
             chats.invalidate_harness_readiness("codex");
         }
-        chats.harnesses().await.unwrap();
+        assert!(matches!(snaps.recv().await, Err(RecvError::Lagged(_))));
 
+        chats.harnesses().await.unwrap();
         let (events, mut observed) = mpsc::unbounded_channel();
-        let scheduler = tokio::spawn(run_readiness_scheduler(
+        let scheduler = tokio::spawn(run_scheduler(
             chats.clone(),
             || false,
-            updates,
+            |_| {},
             move |update| {
                 if update.harness_id == "codex" {
-                    events
-                        .send(update.status.map(|status| status.status))
-                        .unwrap();
+                    let _ = events.send(update.status.map(|status| status.status));
                 }
             },
+            |_| {},
         ));
         assert_eq!(observed.recv().await, Some(Some(HarnessState::Ready)));
         assert!(observed.try_recv().is_err());
@@ -384,20 +448,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_system_usage_sign_out_revokes_readiness_immediately() {
-        use ticketd_chat_host::conditions::HarnessState;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
-        drop(Workspace::open(&path).unwrap());
         let (probes, mut pending) = mpsc::unbounded_channel();
-        let chats = Chats::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            vec![Arc::new(ControlledUsageAdapter {
-                signed_in: Arc::new(AtomicBool::new(true)),
-                probes,
-            })],
-            Vec::new(),
-            None,
-        );
+        let (_dir, chats) = make_chats(Arc::new(AtomicBool::new(true)), probes);
         assert!(
             chats
                 .harnesses()
@@ -406,23 +458,31 @@ mod tests {
                 .iter()
                 .any(|status| status.id == "codex" && status.status == HarnessState::Ready)
         );
-        let mut readiness = chats.subscribe_readiness();
-        let scheduler = tokio::spawn(run_usage_scheduler(chats.clone(), || false, |_| {}));
-        tokio::task::yield_now().await;
+        let (tx, mut readiness) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_scheduler(
+            chats.clone(),
+            || false,
+            |_| {},
+            move |update| {
+                let _ = tx.send(update);
+            },
+            |_| {},
+        ));
+        let _initial = readiness.recv().await.unwrap();
         let read = tokio::spawn({
             let chats = chats.clone();
-            async move { chats.read_usage("codex", false).await.unwrap() }
+            async move { chats.read_usage("codex", None, false).await.unwrap() }
         });
         reply(
             pending.recv().await.unwrap(),
             HarnessUsage::empty(UsageState::SignedOut),
         );
         assert_eq!(read.await.unwrap().state, UsageState::SignedOut);
-        let _invalidation = readiness.recv().await.unwrap();
-        assert_eq!(
-            readiness.recv().await.unwrap().status.unwrap().status,
-            HarnessState::NotSignedIn
-        );
+        let updated = readiness.recv().await.unwrap().status.unwrap();
+        assert_eq!(updated.status, HarnessState::NotSignedIn);
+        assert!(!updated.usable);
+        assert!(updated.problem.is_some());
+        assert!(updated.command.is_some());
         assert!(
             chats
                 .harnesses()
@@ -435,34 +495,93 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_usage_probe_that_started_before_a_new_login_check_cannot_revoke_readiness() {
-        use ticketd_chat_host::conditions::HarnessState;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
-        drop(Workspace::open(&path).unwrap());
+    async fn codex_usage_identity_unknown_keeps_harness_usable_with_problem_and_command() {
         let (probes, mut pending) = mpsc::unbounded_channel();
-        let chats = Chats::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            vec![Arc::new(ControlledUsageAdapter {
-                signed_in: Arc::new(AtomicBool::new(true)),
-                probes,
-            })],
-            Vec::new(),
-            None,
-        );
+        let (_dir, chats) = make_chats(Arc::new(AtomicBool::new(true)), probes);
         chats.harnesses().await.unwrap();
-        let (events, mut observed) = mpsc::unbounded_channel();
-        let scheduler = tokio::spawn(run_usage_scheduler(
+        let (tx, mut readiness) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_scheduler(
             chats.clone(),
             || false,
+            |_| {},
             move |update| {
-                events.send(update).unwrap();
+                let _ = tx.send(update);
+            },
+            |_| {},
+        ));
+        let _initial = readiness.recv().await.unwrap();
+        let read = tokio::spawn({
+            let chats = chats.clone();
+            async move { chats.read_usage("codex", None, false).await.unwrap() }
+        });
+        reply(
+            pending.recv().await.unwrap(),
+            HarnessUsage::empty(UsageState::IdentityUnknown),
+        );
+        assert_eq!(read.await.unwrap().state, UsageState::IdentityUnknown);
+        let updated = readiness.recv().await.unwrap().status.unwrap();
+        assert_eq!(updated.status, HarnessState::SignInUnknown);
+        assert!(updated.usable);
+        assert!(updated.problem.is_some());
+        assert!(updated.command.is_some());
+        scheduler.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_usage_probe_wakes_the_scheduler_instead_of_stalling() {
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let (_dir, chats) = make_chats(Arc::new(AtomicBool::new(true)), probes);
+        chats.harnesses().await.unwrap();
+        let (events, mut observed) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_scheduler(
+            chats.clone(),
+            || true,
+            |_| {},
+            |_| {},
+            move |update| {
+                let _ = events.send(update);
+            },
+        ));
+        tokio::time::advance(USAGE_STARTUP_DEFER).await;
+        let first = pending.recv().await.unwrap();
+        // Bump login_epoch without invalidating readiness so the first SignedOut is dropped.
+        let host = chats.started_usage_host().unwrap();
+        host.monitor()
+            .confirm_usage_login(HarnessTarget::system("codex"));
+        reply(first, HarnessUsage::empty(UsageState::SignedOut));
+
+        // Scheduler must wake and spawn the next probe without hanging in pending().
+        let second = tokio::time::timeout(Duration::from_secs(5), pending.recv())
+            .await
+            .expect("scheduler must re-schedule after a dropped usage probe")
+            .unwrap();
+        reply(second, reported(100));
+        assert_eq!(
+            observed.recv().await.unwrap().usage.state,
+            UsageState::Reported
+        );
+        scheduler.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_usage_probe_that_started_before_a_new_login_check_cannot_revoke_readiness() {
+        let (probes, mut pending) = mpsc::unbounded_channel();
+        let (_dir, chats) = make_chats(Arc::new(AtomicBool::new(true)), probes);
+        chats.harnesses().await.unwrap();
+        let (events, mut observed) = mpsc::unbounded_channel();
+        let scheduler = tokio::spawn(run_scheduler(
+            chats.clone(),
+            || false,
+            |_| {},
+            |_| {},
+            move |update| {
+                let _ = events.send(update);
             },
         ));
         tokio::task::yield_now().await;
         let read = tokio::spawn({
             let chats = chats.clone();
-            async move { chats.read_usage("codex", false).await.unwrap() }
+            async move { chats.read_usage("codex", None, false).await.unwrap() }
         });
         let older = pending.recv().await.unwrap();
         let status = chats.harnesses_with(true).await.unwrap();
@@ -472,18 +591,13 @@ mod tests {
             .unwrap();
         assert_eq!(checked.status, HarnessState::Ready);
         let host = chats.started_usage_host().unwrap();
+        let codex = HarnessTarget::system("codex");
         assert_eq!(
-            host.usage_due_harnesses(&["codex"], Instant::now()),
-            ["codex"]
+            host.monitor().due_usage_targets(&[codex], Instant::now()),
+            [codex]
         );
 
-        reply(
-            older,
-            HarnessUsage {
-                read_at: Some(10),
-                ..HarnessUsage::empty(UsageState::SignedOut)
-            },
-        );
+        reply(older, reported(10).with_state(UsageState::SignedOut));
         assert_eq!(read.await.unwrap().state, UsageState::Unavailable);
         assert!(chats.cached_usages().is_empty());
         assert!(observed.try_recv().is_err());
@@ -498,14 +612,11 @@ mod tests {
 
         let fresh = tokio::spawn({
             let chats = chats.clone();
-            async move { chats.read_usage("codex", false).await.unwrap() }
+            async move { chats.read_usage("codex", None, false).await.unwrap() }
         });
         reply(
             pending.recv().await.unwrap(),
-            HarnessUsage {
-                read_at: Some(20),
-                ..HarnessUsage::empty(UsageState::SignedOut)
-            },
+            reported(20).with_state(UsageState::SignedOut),
         );
         assert_eq!(fresh.await.unwrap().state, UsageState::SignedOut);
         let accepted = observed.recv().await.unwrap();
@@ -515,26 +626,27 @@ mod tests {
         scheduler.abort();
     }
 
+    trait WithState {
+        fn with_state(self, state: UsageState) -> Self;
+    }
+
+    impl WithState for HarnessUsage {
+        fn with_state(mut self, state: UsageState) -> Self {
+            self.state = state;
+            self
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn forced_readiness_settles_before_a_shared_post_click_usage_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
-        drop(Workspace::open(&path).unwrap());
         let (probes, mut pending) = mpsc::unbounded_channel();
-        let chats = Chats::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            vec![Arc::new(ControlledUsageAdapter {
-                signed_in: Arc::new(AtomicBool::new(true)),
-                probes,
-            })],
-            Vec::new(),
-            None,
-        );
+        let (_dir, chats) = make_chats(Arc::new(AtomicBool::new(true)), probes);
         chats.harnesses().await.unwrap();
-        let mut readiness = chats.subscribe_readiness();
+        let host = chats.started_usage_host().unwrap();
+        let mut snaps = host.monitor().subscribe();
         let automatic_read = tokio::spawn({
             let chats = chats.clone();
-            async move { chats.read_usage("codex", false).await.unwrap() }
+            async move { chats.read_usage("codex", None, false).await.unwrap() }
         });
         let automatic = pending.recv().await.unwrap();
 
@@ -546,7 +658,7 @@ mod tests {
             let chats = chats.clone();
             async move { chats.force_refresh_harnesses().await.unwrap() }
         });
-        while readiness.recv().await.unwrap().harness_id != "codex" {}
+        while snaps.recv().await.unwrap().target.harness_id != "codex" {}
         assert!(!first.is_finished());
         assert!(pending.try_recv().is_err());
         reply(automatic, reported(10));
@@ -568,29 +680,20 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn defers_startup_refreshes_when_active_and_pauses_when_inactive() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("workspace.sqlite3");
-        drop(Workspace::open(&path).unwrap());
         let (probes_tx, mut probes_rx) = mpsc::unbounded_channel();
         let signed_in = Arc::new(AtomicBool::new(true));
-        let chats = Chats::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
-            vec![Arc::new(ControlledUsageAdapter {
-                signed_in: signed_in.clone(),
-                probes: probes_tx,
-            })],
-            Vec::new(),
-            None,
-        );
+        let (_dir, chats) = make_chats(signed_in.clone(), probes_tx);
 
         let active = Arc::new(AtomicBool::new(true));
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
-        let scheduler = tokio::spawn(run_usage_scheduler(
+        let scheduler = tokio::spawn(run_scheduler(
             chats.clone(),
             {
                 let active = active.clone();
                 move || active.load(Ordering::SeqCst)
             },
+            |_| {},
+            |_| {},
             move |update| {
                 let _ = events_tx.send(update);
             },
@@ -612,7 +715,7 @@ mod tests {
         assert_eq!(first.harness_id, "codex");
         assert_eq!(first.usage.read_at, Some(100));
 
-        // Unfocusing pauses background polling even past the 1-minute TTL.
+        // Unfocusing pauses background polling even past the 3-minute TTL.
         active.store(false, Ordering::SeqCst);
         chats.notify_usage_activity();
         tokio::time::advance(USAGE_CACHE_TTL * 3).await;
@@ -626,7 +729,7 @@ mod tests {
         let second = events_rx.recv().await.unwrap();
         assert_eq!(second.usage.read_at, Some(200));
 
-        // While staying active, refreshes automatically again after 1 minute.
+        // While staying active, refreshes automatically again after 3 minutes.
         tokio::time::advance(USAGE_CACHE_TTL - Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
         assert!(probes_rx.try_recv().is_err());

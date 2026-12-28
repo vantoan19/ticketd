@@ -191,6 +191,36 @@ test("opens on the newest three updates and remembers All for the next ticket", 
   ).toBeTruthy();
 });
 
+test("keeps focus on a linked update when the first page moves it below Earlier", async () => {
+  const newer = [1, 2, 3].map((index) => ({
+    type: "authored",
+    activity: {
+      ...note,
+      id: `new-${index}`,
+      brief: `Newer update ${index}`,
+      reported_at: `2026-10-31T1${index}:00:00Z`,
+      updated_at: `2026-10-31T1${index}:00:00Z`,
+    },
+  }));
+  const page = deferred<typeof newer>();
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "get_activity") return note;
+    if (command === "activity_feed") return page.promise;
+    if (command === "activity_update_count") return 4;
+    throw new Error(`Unexpected ${command}`);
+  });
+
+  render(
+    <Activity {...props} reference="T-KQ20" target={{ id: note.id, key: 1 }} />,
+  );
+  const linked = await screen.findByLabelText("Selected update");
+  expect(document.activeElement).toBe(linked);
+
+  await act(async () => page.resolve(newer));
+  expect(await screen.findByText("Newer update 3")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByLabelText("Selected update"));
+});
+
 test("counts earlier authored updates even when recorded changes fill the All feed", async () => {
   const authored = Array.from({ length: 52 }, (_, index) => ({
     type: "authored",
@@ -473,16 +503,14 @@ test("an update that occupies five lines clamps at four lines and offers Show fu
     expect(
       screen.getAllByRole("button", { name: "Show full update" }),
     ).toHaveLength(1);
-    expect(
-      more.querySelector('.lucide-chevron-down[aria-hidden="true"]'),
-    ).toBeTruthy();
     fireEvent.click(more);
     const less = screen.getByRole("button", {
       name: "Show less",
       expanded: true,
     });
+    fireEvent.click(less);
     expect(
-      less.querySelector('.lucide-chevron-up[aria-hidden="true"]'),
+      screen.getByRole("button", { name: "Show full update", expanded: false }),
     ).toBeTruthy();
   } finally {
     height.mockRestore();
@@ -751,7 +779,7 @@ test("an empty composer offers Cancel and says why Post is disabled", async () =
 });
 
 test.each(["row", "menu"] as const)(
-  "Reply from the %s starts a new update with the original quote",
+  "Reply from the %s opens in the original update and returns focus on Escape",
   async (entryPoint) => {
     bridge.invoke.mockImplementation(async (command: string) => {
       if (command === "activity_feed")
@@ -769,28 +797,37 @@ test.each(["row", "menu"] as const)(
       throw new Error(`Unexpected ${command}`);
     });
     render(<Activity {...props} reference="T-KQ24" />);
-    await screen.findByText("Found the cause. More detail follows.");
+    const row = await screen.findByRole("article", { name: "Update by you" });
+    const trigger = within(row).getByRole("button", {
+      name:
+        entryPoint === "row"
+          ? /Reply to update from/
+          : /Actions for update from/,
+    });
     if (entryPoint === "row") {
-      fireEvent.click(
-        screen.getByRole("button", { name: /Reply to update from/ }),
-      );
-      const composer = await screen.findByRole("textbox", {
-        name: "New update rich text",
-      });
-      await waitFor(() => expect(document.activeElement).toBe(composer));
+      trigger.focus();
+      fireEvent.click(trigger);
     } else {
-      fireEvent.pointerDown(
-        screen.getByRole("button", { name: /Actions for update from/ }),
-        { button: 0, ctrlKey: false },
-      );
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
       fireEvent.click(await screen.findByRole("menuitem", { name: "Reply" }));
     }
+    const composer = await within(row).findByRole("textbox", {
+      name: "New update rich text",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(composer));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Edit Markdown source" }),
+      await within(row).findByRole("button", { name: "Edit Markdown source" }),
     );
-    expect(
-      screen.getByRole("textbox", { name: "New update source" }),
-    ).toHaveProperty("value", expect.stringContaining("> Re: Found the cause"));
+    const source = within(row).getByRole("textbox", {
+      name: "New update source",
+    });
+    expect(source).toHaveProperty(
+      "value",
+      expect.stringContaining("> Re: Found the cause"),
+    );
+    fireEvent.keyDown(source, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(within(row).queryByRole("textbox")).toBeNull();
   },
 );
 

@@ -24,20 +24,13 @@ function open(width: number) {
     </TooltipProvider>,
   );
 }
-it("keeps Plan updates apart from member files and returns from a selected ticket", async () => {
+it("opens on the tickets, keeps Plan updates in the Plan record and returns from a selected ticket", async () => {
   open(1200);
-  const record = within(await screen.findByLabelText("Plan record"));
+  // Design v4: the Plan opens on Tickets under a Plan | Tickets switch.
   const rail = within(
     await screen.findByRole("complementary", { name: "Plan tickets" }),
   );
-  expect(
-    (await record.findAllByText("Release review scheduled.")).length,
-  ).toBeGreaterThan(0);
   expect(rail.queryByText("Release review scheduled.")).toBeNull();
-  expect(
-    await rail.findByRole("button", { name: "Keyboard checklist, TXT" }),
-  ).toBeTruthy();
-  expect(record.queryByText("Keyboard checklist")).toBeNull();
   fireEvent.click(
     (
       await rail.findAllByRole("button", { name: /Review keyboard access/ })
@@ -46,22 +39,44 @@ it("keeps Plan updates apart from member files and returns from a selected ticke
   const detail = await screen.findByText(
     "Check the return shortcut in the narrow reader.",
   );
-  expect(screen.queryByLabelText("Plan record")).toBeNull();
   fireEvent.keyDown(detail, { key: "Escape" });
-  expect(await screen.findByLabelText("Plan record")).toBeTruthy();
+  expect(
+    await screen.findByRole("complementary", { name: "Plan tickets" }),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("radio", { name: /^Plan/ }));
+  const record = within(await screen.findByLabelText("Plan record"));
+  expect(
+    (await record.findAllByText("Release review scheduled.")).length,
+  ).toBeGreaterThan(0);
+  // Member files live in Details' "Files from tickets", never in the record.
+  expect(record.queryByText("Keyboard checklist")).toBeNull();
 }, 30000);
 
 it("switches between the Plan and its members at a narrow width", async () => {
   open(700);
   const tickets = await screen.findByRole("radio", { name: /^Tickets/ });
   const plan = screen.getByRole("radio", { name: /^Plan/ });
-  expect(plan.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(tickets);
+  expect(tickets.getAttribute("aria-checked")).toBe("true");
   expect(
     await screen.findByRole("complementary", { name: "Plan tickets" }),
   ).toBeTruthy();
   fireEvent.click(plan);
+  expect(plan.getAttribute("aria-checked")).toBe("true");
   expect(
     screen.queryByRole("complementary", { name: "Plan tickets" }),
   ).toBeNull();
+}, 30000);
+
+it("shows each member in its own Plan Board column", async () => {
+  open(1500);
+  await screen.findByLabelText("Plan record");
+  // The one-row Plan header keeps its view switch open beside Details.
+  fireEvent.click(await screen.findByRole("radio", { name: "Board" }));
+  const review = within(
+    await screen.findByRole("region", { name: "In review column" }),
+  );
+  expect(await review.findByText("Review keyboard access")).toBeTruthy();
+  expect(review.queryByText("Publish the guide")).toBeNull();
 }, 30000);

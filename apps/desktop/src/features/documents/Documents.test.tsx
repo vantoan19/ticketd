@@ -10,13 +10,20 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Documents } from "./Documents";
-import { documents } from "./api";
+import { documents, type DocumentSummary } from "./api";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
+
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
 
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TestReads });
 
@@ -40,12 +47,25 @@ vi.mock("./api", async (importOriginal) => ({
     pin: vi.fn(),
     version: vi.fn().mockResolvedValue(["now", false]),
     tag: vi.fn(),
+    setOrdinaryTag: vi.fn(),
     open: vi.fn(),
     show: vi.fn(),
     setTrashed: vi.fn(),
     save: vi.fn(),
   },
 }));
+const drawn = vi.hoisted(() => ({ rows: [] as string[] }));
+vi.mock("./row-context", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./row-context")>();
+  return {
+    ...original,
+    // Every row asks for this as it draws.
+    documentRowContext: (doc: DocumentSummary) => {
+      drawn.rows.push(doc.heading);
+      return original.documentRowContext(doc);
+    },
+  };
+});
 vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
   LazyMarkdownEditor: ({ value }: { value: string }) => <p>{value}</p>,
 }));
@@ -680,6 +700,58 @@ it("keeps the current tag filter when a delayed Document open finishes", async (
   ).toEqual(["Blue note"]);
 });
 
+it("keeps the library filter when a saved Document tag fails and is retried", async () => {
+  mockLibraryTags();
+  let savedTags = ["red"];
+  vi.mocked(documents.recent).mockImplementation(
+    async (_offset, _support, filter) =>
+      [{ ...redDocument, tags: savedTags }, blueDocument].filter(
+        (doc) =>
+          filter?.tag_ids?.every((tag) => doc.tags.includes(tag)) ?? true,
+      ),
+  );
+  vi.mocked(documents.open).mockResolvedValue(redReader);
+  vi.mocked(documents.row).mockImplementation(async () => ({
+    ...redDocument,
+    tags: savedTags,
+  }));
+  const write = vi.mocked(documents.setOrdinaryTag);
+  write.mockRejectedValueOnce(new Error("The write was interrupted."));
+  write.mockImplementation(async () => {
+    savedTags = ["red", "blue"];
+  });
+
+  const user = userEvent.setup();
+  renderDocuments();
+  await applyTag("red");
+  const filter = await screen.findByRole("button", {
+    name: "Remove tag filter red",
+  });
+  expect(write).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Red note" }));
+  await user.click(await screen.findByRole("button", { name: "Edit tags" }));
+  const picker = within(
+    await screen.findByRole("dialog", { name: "Edit tags" }),
+  );
+  const blue = await picker.findByRole("option", { name: "blue" });
+  await user.click(blue);
+
+  const retry = await picker.findByRole("button", { name: "Retry" });
+  expect(blue.getAttribute("aria-checked")).toBe("false");
+  expect(write).toHaveBeenCalledExactlyOnceWith("red", "blue", true);
+  expect(filter.isConnected).toBe(true);
+  await user.click(retry);
+  await waitFor(() => expect(blue.getAttribute("aria-checked")).toBe("true"));
+  expect(write.mock.calls).toEqual([
+    ["red", "blue", true],
+    ["red", "blue", true],
+  ]);
+  expect(filter.isConnected).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: "Remove tag filter blue" }),
+  ).toBeNull();
+});
+
 it("keeps the current Trash filter when a delayed Restore finishes", async () => {
   mockLibraryTags();
   vi.mocked(documents.recent).mockResolvedValue([]);
@@ -729,13 +801,15 @@ it("holds the order of matching Documents while the filtered navigator has focus
   const refresh = deferred<(typeof earlier)[]>();
   read.mockClear().mockReturnValue(refresh.promise);
   act(() => signal.change());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(read).not.toHaveBeenCalled();
+  expect(order()).toEqual(["Newer draft", "Earlier draft"]);
+  expect(document.activeElement).toBe(row);
+  act(() => row.blur());
   await waitFor(() =>
     expect(read).toHaveBeenLastCalledWith(0, false, { tag_ids: ["red"] }),
   );
   await act(async () => refresh.resolve([earlier, newer]));
-  expect(order()).toEqual(["Newer draft", "Earlier draft"]);
-  expect(document.activeElement).toBe(row);
-  act(() => row.blur());
   expect(order()).toEqual(["Earlier draft", "Newer draft"]);
 });
 
@@ -870,4 +944,89 @@ it("keeps document list <ul> children limited to <li> items when row menus mount
   expect([...list.children].every((child) => child.tagName === "LI")).toBe(
     true,
   );
+});
+
+it("draws no row again for being hidden and shown, and two for an arrow key", async () => {
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary"
+      ? { groups: [], read_only: false, tags: [] }
+      : undefined,
+  );
+  vi.mocked(documents.recent).mockResolvedValue(
+    ["One", "Two", "Three"].map((heading) => ({ id: heading, heading })),
+  );
+  const page = (active: boolean) => (
+    <Documents
+      active={active}
+      capture={false}
+      onCaptureClose={vi.fn()}
+      currentTicket={null}
+      onOpenTicket={vi.fn()}
+      onOpenPlan={vi.fn()}
+      target={null}
+    />
+  );
+  const { rerender } = render(page(true));
+  const first = await screen.findByRole("button", { name: "One" });
+  drawn.rows.length = 0;
+  rerender(page(false));
+  rerender(page(true));
+  expect(drawn.rows).toEqual([]);
+  act(() => first.focus());
+  drawn.rows.length = 0;
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(drawn.rows.sort()).toEqual(["One", "Two"]);
+});
+
+it("keeps the open Document and its unsaved edit on hide and show without redrawing unchanged rows", async () => {
+  mockIPC((command) =>
+    command === "ticket_tag_vocabulary"
+      ? { groups: [], read_only: false, tags: [] }
+      : undefined,
+  );
+  vi.mocked(documents.recent).mockResolvedValue(
+    ["One", "Two", "Three"].map((heading) => ({ id: heading, heading })),
+  );
+  vi.mocked(documents.open).mockResolvedValue({
+    id: "One",
+    title: "One",
+    body: "Original body",
+    created_at: "now",
+    updated_at: "now",
+    trashed: false,
+  });
+  vi.mocked(documents.row).mockResolvedValue({
+    id: "One",
+    heading: "One",
+    plans: [],
+    tickets: [],
+    tags: [],
+  });
+  const page = (active: boolean) => (
+    <Documents
+      active={active}
+      capture={false}
+      onCaptureClose={vi.fn()}
+      currentTicket={null}
+      onOpenTicket={vi.fn()}
+      onOpenPlan={vi.fn()}
+      target={null}
+    />
+  );
+  const { rerender } = render(page(true));
+  fireEvent.click(await screen.findByRole("button", { name: "One" }));
+  await screen.findByRole("heading", { name: "One" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const title = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Title",
+  });
+  fireEvent.change(title, { target: { value: "Unsaved edit" } });
+
+  drawn.rows.length = 0;
+  rerender(page(false));
+  rerender(page(true));
+  expect(drawn.rows).toEqual([]);
+  expect(screen.getByRole("textbox", { name: "Title" })).toBe(title);
+  expect(title.value).toBe("Unsaved edit");
+  expect(documents.save).not.toHaveBeenCalled();
 });

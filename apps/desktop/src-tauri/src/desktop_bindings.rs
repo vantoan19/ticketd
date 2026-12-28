@@ -13,9 +13,11 @@ use ticketd_core as core;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    BridgeFailure, automation_commands, chat_commands, chat_view, chats, drive_commands,
-    folder_probe, quick_capture, quick_capture_prefs, restore_points, review_commands,
-    screen_capture, source_commands, sync_commands, ticket_agents, upgrade_progress,
+    BridgeFailure, artifact_attempt_commands, artifact_commands, artifact_organize_commands,
+    attachment_commands, automation_commands, browser, chat_commands, chat_reports, chat_view,
+    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
+    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
+    upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -33,6 +35,14 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::SafetyBackup,
         upgrade_progress::UpgradeSnapshot,
         restore_points::DailyRestorePointStatus,
+    );
+
+    // Proposed changes to Agents and Automations, and their history.
+    export!(
+        core::Proposal,
+        core::ProposalReview,
+        core::AppliedChange,
+        core::Revision,
     );
 
     // Tickets, activity and evidence, graph projections, and Inbox.
@@ -66,10 +76,15 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::DocumentSearchResult,
         core::DocumentPatch,
         core::Attachment,
+        core::ArtifactDesignStatus,
         core::TicketFile,
         core::PlanTicketFiles,
         core::AttachmentRevision,
         core::AttachmentContentUpdate,
+        core::AttachmentCurrentWorkNavigator,
+        attachment_commands::CurrentWorkWithCounts,
+        attachment_commands::AttachmentPageWithCounts,
+        attachment_commands::AttachmentSearchRow,
         core::Project,
         core::ProjectArchiveOutcome,
         core::ProjectRemoteDetection,
@@ -82,6 +97,85 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanFeedEntry,
         core::PlanUpdate,
         core::PlanTicketMove,
+        core::DiscussionPage,
+        core::DiscussionThread,
+        core::NewSelection,
+        core::DiscussionHistory,
+        core::FileLocator,
+        core::DiscussionOutcome,
+        core::DiscussionOutcomeKind,
+        core::OutcomeTarget,
+        core::OutcomeTicket,
+        core::TicketDiscussionOrigin,
+    );
+
+    // Artifacts.
+    export!(
+        core::ArtifactView,
+        core::ArtifactAttempt,
+        core::ArtifactAttemptDetail,
+        core::ArtifactLibraryAttempt,
+        artifact_attempt_commands::ArtifactAttemptChoice,
+        artifact_attempt_commands::ArtifactAttemptRetried,
+        artifact_attempt_commands::ArtifactAttemptSaved,
+        core::ArtifactViewVersion,
+        core::ArtifactViewAcceptance,
+        core::ArtifactCleanup,
+        core::ArtifactReleaseOutcome,
+        core::ArtifactVersionCleanup,
+        core::ArtifactCleanupStatus,
+        core::ArtifactProtection,
+        core::ArtifactProtectionCode,
+        core::ArtifactKeptMember,
+        core::ArtifactReleaseStatus,
+        core::ArtifactSaveOptions,
+        artifact_commands::ArtifactSourceInput,
+        artifact_commands::ArtifactSaveInput,
+        artifact_commands::ArtifactEditInput,
+        artifact_commands::ArtifactVersionSave,
+        ticketd_core::ArtifactCard,
+        ticketd_core::ArtifactFeedback,
+        ticketd_core::ArtifactFeedbackComment,
+        ticketd_core::ChatArtifact,
+        ticketd_core::ChatArtifactFile,
+        ticketd_core::ArtifactOriginChat,
+        ticketd_core::ArtifactSaveLink,
+        artifact_organize_commands::ArtifactOwnerInput,
+        artifact_organize_commands::ArtifactLinked,
+        artifact_organize_commands::ArtifactLinkTarget,
+        core::ArtifactResolution,
+        core::ArtifactTarget,
+        core::ArtifactCandidate,
+        core::ArtifactPlace,
+        core::ArtifactOlderCount,
+        core::ArtifactOlderFiles,
+        core::ArtifactOlderGroup,
+        core::ArtifactOlderExtra,
+        core::ArtifactOlderStep,
+        core::ArtifactOlderChoice,
+        core::ArtifactProposal,
+        core::ArtifactProposalOwner,
+        core::ArtifactProposalInput,
+        core::ArtifactProposalVersion,
+        core::ArtifactGroupingMember,
+        core::ArtifactGroupingResult,
+        core::ConfirmedGroup,
+        core::GroupStatus,
+        core::ArtifactGroupingUndo,
+        core::UndoneArtifact,
+        core::UndoStatus,
+        core::ArtifactGrouping,
+        core::GroupedArtifact,
+        core::ArtifactViewPin,
+    );
+
+    // The Artifact library.
+    export!(
+        core::ArtifactLibraryQuery,
+        core::ArtifactLibraryPage,
+        core::ArtifactLibraryFilters,
+        core::SpreadsheetContent,
+        core::PresentationContent,
     );
 
     // Sources, GitHub, and refresh events.
@@ -129,14 +223,18 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chats::PreparedWorktree,
         chats::Opened,
         chats::Snapshot,
+        chats::ChatHistoryChange,
         chat_view::Item,
         chat_view::ChatState,
         chat_view::Summary,
+        chats::AttentionChats,
         chats::Overview,
         chats::LinkRef,
         chats::QueueEditSave,
         chats::QueueEditStatus,
         chats::NewChatInput,
+        chats::BranchChatInput,
+        chats::ContinueChatInput,
         chats::QueuedDraft,
         chats::AttachmentInput,
         chats::DocumentSelection,
@@ -145,6 +243,17 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         chats::FolderFile,
         chats::HarnessStatus,
         chats::HarnessInfo,
+        chats::HarnessReadiness,
+        chats::HarnessSnapshotView,
+        chats::TargetUsageView,
+        chats::TargetCatalogView,
+        chat_reports::HarnessOptionsView,
+        chat_reports::ModelChoiceView,
+        ticketd_chat_host::HarnessUsage,
+        ticketd_chat_host::HarnessUsageUpdate,
+        ticketd_chat_host::UsageState,
+        ticketd_chat_host::UsageWindow,
+        ticketd_chat_host::UsageScope,
         chat_commands::ChatOverview<Vec<(String, Vec<ticket_agents::TicketAgentView>)>>,
         ticket_agents::TicketAgentView,
         review_commands::SendBackResponse,
@@ -157,6 +266,27 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::WorktreeStorageMeasurement,
         core::WorktreeRemovalPreview,
         core::WorktreeRemovalOutcome,
+        worktree_storage_commands::WorktreeRunningTerminal,
+        worktree_storage_commands::StorageWorktreeRemovalPreview,
+    );
+
+    // Saved Agents and their Home Chats.
+    export!(
+        core::AgentMemory,
+        core::NewAgentMemory,
+        core::Agent,
+        core::AgentChanges,
+        core::AgentSaved,
+        core::AgentHome,
+        core::AgentRequest,
+        core::AgentWork,
+        core::MessageReferences,
+        core::MessageReference,
+        core::ChangeRequest,
+        core::ContextSection,
+        core::Advice,
+        core::AgentChats,
+        core::AgentTemplate,
     );
 
     // Automation definitions, settings, and run summaries/details.
@@ -172,14 +302,33 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         automation_commands::RunsAtOnce,
     );
 
-    // Native capture and the typed Drive picker results.
+    // Native capture, embedded Browser, terminal registry, and the typed Drive picker results.
     export!(
         quick_capture::QuickCaptureContext,
         quick_capture_prefs::QuickCaptureSettings,
         screen_capture::ScreenCaptureResult,
         screen_capture::ScreenCapturePermission,
+        crate::MainObjectOwner,
+        browser::manager::BrowserOwner,
+        browser::manager::BrowserBounds,
+        browser::manager::BrowserTabInfo,
+        browser::manager::BrowserScreenshotResult,
+        browser::manager::BrowserEvent,
+        browser::policy::BrowserPermissionKind,
+        browser::policy::DownloadNoticeStatus,
+        browser::site_decisions::BrowserSitePermission,
+        browser::site_decisions::BrowserSiteDecisionKind,
+        browser::site_decisions::BrowserSiteDecision,
+        browser::external_apps::BrowserExternalAppAction,
         drive_commands::DriveConfiguration,
         drive_commands::DriveFiles,
+        terminal::registry::TerminalStatus,
+        terminal::registry::TerminalInfo,
+        terminal::registry::TerminalFolderSource,
+        terminal::registry::ResolvedTerminalFolder,
+        terminal::registry::TerminalStreamEvent,
+        terminal::registry::TerminalOutputPage,
+        terminal::settings::TerminalSettings,
     );
     Ok(())
 }
@@ -250,10 +399,76 @@ fn export_wire_fixtures(folder: &Path) -> Result<(), Box<dyn std::error::Error>>
     let input = serde_json::from_value::<chats::NewChatInput>(new_chat.clone())?;
     assert!(input.attachments.is_empty());
 
+    let harness_snapshot = serde_json::to_value(chats::HarnessSnapshotView {
+        seq: 3,
+        target_seq: 2,
+        harness_id: "codex",
+        account_id: None,
+        status: None,
+        usage: Some(chats::TargetUsageView {
+            generation: 1,
+            usage: ticketd_chat_host::HarnessUsage {
+                state: ticketd_chat_host::UsageState::Unavailable,
+                identity: Some("opaque-id".into()),
+                account: None,
+                plan: None,
+                read_at: Some(1_700_000_000),
+                windows: Vec::new(),
+            },
+            previous: Some(ticketd_chat_host::HarnessUsage {
+                state: ticketd_chat_host::UsageState::Reported,
+                identity: Some("opaque-id".into()),
+                account: None,
+                plan: None,
+                read_at: Some(1_699_999_900),
+                windows: vec![ticketd_chat_host::UsageWindow {
+                    label: "Session".into(),
+                    used_percent: 25.0,
+                    resets_at: Some(1_700_003_600),
+                    scope: Some(ticketd_chat_host::UsageScope::Account),
+                }],
+            }),
+        }),
+        catalog: chats::TargetCatalogView {
+            options: Some(chat_reports::HarnessOptionsView {
+                harness_id: "codex".into(),
+                models: vec![chat_reports::ModelChoiceView {
+                    model: chat_reports::SettingOptionView {
+                        id: "model-default".into(),
+                        label: "Default".into(),
+                        description: None,
+                        is_default: true,
+                        resolved: None,
+                        permission: None,
+                        allowed: true,
+                    },
+                    efforts: vec![chat_reports::SettingOptionView {
+                        id: "medium".into(),
+                        label: "Medium".into(),
+                        description: None,
+                        is_default: true,
+                        resolved: None,
+                        permission: None,
+                        allowed: true,
+                    }],
+                    runs_as: None,
+                }],
+                permission: None,
+                unavailable: None,
+            }),
+            error: None,
+            stale: true,
+            version: Some("0.177.4".into()),
+        },
+        paused: false,
+        removed: false,
+    })?;
+
     let fixtures = json!({
         "ticketPatch": { "omitted": omitted, "cleared": cleared, "set": set },
         "planEvent": plan_event,
         "newChat": new_chat,
+        "harnessSnapshot": harness_snapshot,
     });
     fs::write(
         folder.join("wire-fixtures.json"),

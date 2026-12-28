@@ -11,6 +11,8 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TicketDetails } from "./TicketDetails";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
+import type { ChangeSignal } from "@/lib/workspace-reads";
 import type { Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 
@@ -127,6 +129,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   bridge.invoke.mockReset();
   expect(unknownCommands.splice(0)).toEqual([]);
 });
@@ -146,10 +149,14 @@ const ticket: Ticket = {
   children: [],
   prerequisites: [],
 };
-function renderDetails(item: Ticket = ticket, expanded = false) {
+function renderDetails(
+  item: Ticket = ticket,
+  expanded = false,
+  signal?: ChangeSignal,
+) {
   current = item;
   return render(
-    <TestReads primed={{ ticket: item }}>
+    <TestReads primed={{ ticket: item }} {...(signal && { signal })}>
       <TicketDetails
         mention={null}
         selected={item.reference}
@@ -175,6 +182,39 @@ function renderDetails(item: Ticket = ticket, expanded = false) {
     </TestReads>,
   );
 }
+
+test("a failed refresh keeps the ticket readable and Retry refreshes the same record", async () => {
+  const signal = fakeChangeSignal();
+  const defaultInvoke = bridge.invoke.getMockImplementation()!;
+  let fail = false;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "show_ticket" && fail)
+      throw { code: "failed", message: "Cannot read the ticket." };
+    return defaultInvoke(command, args);
+  });
+  renderDetails(ticket, true, signal);
+  const description = await screen.findByText(ticket.body);
+
+  fail = true;
+  act(() => signal.change());
+  expect(await screen.findByText("Couldn't load T-KQ1")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: ticket.title })).toBeTruthy();
+  expect(screen.getByText(ticket.body)).toBe(description);
+
+  fail = false;
+  current = { ...ticket, title: "Updated rail" };
+  const retry = screen.getByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(
+    await screen.findByRole("heading", { name: "Updated rail" }),
+  ).toBeTruthy();
+  expect(screen.queryByText("Couldn't load T-KQ1")).toBeNull();
+  expect(screen.getByText(ticket.body)).toBe(description);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: ticket.reference }),
+  );
+});
 
 test("full width shows one set of labelled properties and returns them to the column when it narrows", async () => {
   reminder = "2030-01-01T12:00:00Z";
@@ -214,6 +254,56 @@ test("full width shows one set of labelled properties and returns them to the co
       name: "Project / Plan: Web portal / Launch",
     }),
   ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "a Plan picked from the property moves at once and can be tried again (rail: %s)",
+  async (rail) => {
+    const item = { ...ticket, plan_id: "plan" };
+    const defaultInvoke = bridge.invoke.getMockImplementation()!;
+    let fail = true;
+    const save = vi.fn(async () => {
+      if (fail) throw { code: "failed", message: "Cannot move the ticket." };
+      current = { ...item, plan_id: null };
+      return current;
+    });
+    bridge.invoke.mockImplementation((command: string, args?: object) =>
+      command === "set_plan" ? save() : defaultInvoke(command, args),
+    );
+    renderDetails(item, true);
+    resizePane(rail ? 1100 : 900);
+    const property = await screen.findByRole("button", {
+      name: "Plan: Launch",
+    });
+    fireEvent.click(property);
+    fireEvent.click(await screen.findByRole("option", { name: "No Plan" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(property.isConnected).toBe(true);
+    fail = false;
+    // The picker stays open on a failure, so the same choice is one press away.
+    fireEvent.click(screen.getByRole("option", { name: "No Plan" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(property.isConnected).toBe(false));
+  },
+);
+
+test("closing a link from Add property returns to it after resizing", async () => {
+  renderDetails(ticket, true);
+  resizePane(1100);
+  const add = await screen.findByRole("button", { name: "Add property" });
+  fireEvent.keyDown(add, { key: "Enter" });
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Link a ticket…" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Link a ticket" });
+  resizePane(900);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add ticket property" }),
+    ),
+  );
 });
 
 test("wide ticket relationships open from the rail and Subtickets keep their own section at one column", async () => {
@@ -294,11 +384,17 @@ test("wide ticket relationships open from the rail and Subtickets keep their own
   for (const [name, text] of [
     [/^Parent/, "Parent ticket"],
     [/^Related/, "Related ticket"],
-    [/^1 ticket$/, "Mentioning ticket"],
   ] as const) {
     fireEvent.click(linked.getByRole("button", { name, expanded: false }));
     expect(linked.getByText(text)).toBeTruthy();
   }
+  expect(
+    linked.getByRole("button", {
+      name: "Mentioned in 1 ticket",
+      expanded: true,
+    }),
+  ).toBeTruthy();
+  expect(linked.getByText("Mentioning ticket")).toBeTruthy();
   expect(screen.getAllByRole("heading", { name: "Linked" })).toHaveLength(1);
 
   fireEvent.click(linkTicket);
@@ -420,15 +516,7 @@ test("wide Subtickets loads subsequent pages and preserves a focused finished ro
   expect(document.activeElement).toBe(screen.getByRole("button", finished));
 });
 
-test("the full-width outline starts at three headings and can jump into a folded section", async () => {
-  const twoHeadings = renderDetails(
-    { ...ticket, body: "## Goal\n\n## Plan" },
-    true,
-  );
-  resizePane(1100);
-  expect(screen.queryByRole("navigation", { name: "On this page" })).toBeNull();
-  twoHeadings.unmount();
-
+test("the full-width outline can jump into a folded section", async () => {
   renderDetails(
     {
       ...ticket,
@@ -452,12 +540,33 @@ test("the full-width outline starts at three headings and can jump into a folded
   ).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Plan" })).toBeNull();
 
-  fireEvent.click(outline.getByRole("button", { name: "Plan" }));
-  const heading = await screen.findByRole("heading", { name: "Plan" });
-  expect(document.activeElement).toBe(heading);
-  expect(
-    outline.getByRole("button", { name: "Plan", current: "location" }),
-  ).toBeTruthy();
+  const heading = screen.getByText("Plan", { selector: "h2" });
+  // jsdom has no layout. Supply the target's rectangle after jumping to it.
+  vi.spyOn(heading, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 24, 300, 24),
+  );
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    fireEvent.click(outline.getByRole("button", { name: "Plan" }));
+    expect(await screen.findByRole("heading", { name: "Plan" })).toBe(heading);
+    expect(document.activeElement).toBe(heading);
+    expect(
+      outline.getByRole("button", { name: "Plan", current: "location" }),
+    ).toBeTruthy();
+
+    clock.mockReturnValue(now + 701);
+    fireEvent.scroll(heading.closest(".detail-scroll")!);
+    await act(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(
+      outline.getByRole("button", { name: "Plan", current: "location" }),
+    ).toBeTruthy();
+  } finally {
+    clock.mockRestore();
+  }
   expect(
     outline.getByRole("button", { name: "Acceptance criteria" }),
   ).toBeTruthy();
@@ -506,7 +615,7 @@ test("the local reading column runs title, description, then Linked without a du
   const subtickets = await screen.findByRole("heading", { name: "Linked" });
   const title = screen.getByRole("heading", { name: ticket.title, level: 1 });
   expect(screen.queryByText(/^Updated/)).toBeNull();
-  const description = screen.getByText("Description");
+  const description = screen.getByRole("heading", { name: "Description" });
   const rail = screen.getByRole("group", {
     name: "Ticket properties",
   });
@@ -815,6 +924,39 @@ test("the context line reads Status, Project / Plan, blockers, subtickets, tags,
   ]);
 });
 
+test("finished blockers fold into one row while others are open", async () => {
+  const blocker = (reference: string, status: string) => ({
+    reference,
+    title: { text: `Work on ${reference}` },
+    status,
+    trashed: false,
+    unresolved: status !== "Done",
+  });
+  prerequisites = [
+    blocker("T-KQ3", "Done"),
+    blocker("T-KQ4", "Todo"),
+    blocker("T-KQ5", "Done"),
+  ];
+  renderDetails();
+  const context = screen.getByRole("group", { name: "Ticket properties" });
+  fireEvent.click(
+    await within(context).findByRole("button", { name: "Blocked by T-KQ4" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Blockers" });
+  const items = () =>
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+  expect(items()).toEqual(["T-KQ4 Work on T-KQ4 · Todo", "2 done"]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "2 done" }));
+  expect(items()).toEqual([
+    "T-KQ4 Work on T-KQ4 · Todo",
+    "2 done",
+    "T-KQ3 Work on T-KQ3 · Done",
+    "T-KQ5 Work on T-KQ5 · Done",
+  ]);
+});
+
 test.each(["blockers", "add menu"])(
   "B in the %s opens and submits the blocker workflow",
   async (surface) => {
@@ -1002,7 +1144,7 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
       .getAllByRole("button", { name: /\.txt$/ })
       .map((card) => card.getAttribute("aria-label"));
   await within(filesList).findByRole("button", { name: "report.txt" });
-  expect(names()).toEqual(["report.txt", "logs.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   fireEvent.click(screen.getByRole("button", { name: "Expand ticket" }));
   resizePane(1100);
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
@@ -1025,10 +1167,10 @@ test("Files shows one preview row before and after crossing the rail breakpoint"
   fireEvent.click(section.getByRole("button", { name: "Show less" }));
   expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
   resizePane(480);
-  expect(names()).toEqual(["report.txt", "logs.txt"]);
+  expect(names()).toEqual(["report.txt", "logs.txt", "results.txt"]);
 });
 
-test("tall expanded rail updates smart-sticky top bi-directionally as the single scroller moves", async () => {
+test("the expanded rail takes the column height and stays put while it scrolls", async () => {
   current = {
     id: "sticky-rail",
     reference: "T-110",
@@ -1070,26 +1212,15 @@ test("tall expanded rail updates smart-sticky top bi-directionally as the single
     configurable: true,
     value: 500,
   });
-  Object.defineProperty(rail, "offsetHeight", {
-    configurable: true,
-    value: 900,
-  });
 
-  // Trigger initial ResizeObserver measurement for smart-sticky
   resizePane(1200);
-  expect(rail.style.top).toBe("20px");
-
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-180px");
+  expect(scroller.style.getPropertyValue("--ticket-scroll-height")).toBe(
+    "500px",
+  );
 
   scroller.scrollTop = 600;
   fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-420px");
-
-  scroller.scrollTop = 500;
-  fireEvent.scroll(scroller);
-  expect(rail.style.top).toBe("-320px");
+  expect(rail.style.top).toBe("");
 });
 
 test("primary and beside TicketDetails panes use distinct aria-labelledby heading IDs", async () => {

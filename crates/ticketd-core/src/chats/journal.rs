@@ -34,6 +34,9 @@ use crate::{
 };
 
 const JOURNAL_WAIT: Duration = Duration::from_millis(250);
+/// Backup and settlement checks read the `DELETE` + `synchronous = EXTRA` sidecar outside
+/// the hot Chat actor loop, so they can wait past a slow commit on loaded disks.
+const BACKUP_JOURNAL_WAIT: Duration = Duration::from_secs(2);
 const CUTOFF_WAIT: Duration = Duration::from_secs(45);
 const CUTOFF_CHECK: Duration = Duration::from_millis(100);
 const MAX_PENDING_BATCHES: usize = 4096;
@@ -84,8 +87,12 @@ fn unavailable(error: Error) -> Error {
 }
 
 fn open_sqlite(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
+    open_sqlite_within(path, flags, JOURNAL_WAIT)
+}
+
+fn open_sqlite_within(path: &Path, flags: OpenFlags, wait: Duration) -> Result<Connection, Error> {
     let connection = Connection::open_with_flags(path, flags)?;
-    connection.busy_timeout(JOURNAL_WAIT)?;
+    connection.busy_timeout(wait)?;
     Ok(connection)
 }
 
@@ -259,7 +266,7 @@ fn read_backup_journal<T>(
     read: impl Fn(&Connection) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let read_snapshot = |flags| {
-        let mut connection = open_sqlite(journal, flags)?;
+        let mut connection = open_sqlite_within(journal, flags, BACKUP_JOURNAL_WAIT)?;
         let snapshot = connection.transaction()?;
         let result = read(&snapshot)?;
         snapshot.commit()?;

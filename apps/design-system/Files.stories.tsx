@@ -5,7 +5,11 @@ import { AttachmentLibrary } from "@/features/attachments/AttachmentLibrary";
 import type { Attachment } from "@/lib/api/attachments";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { installWidthQueries } from "@/lib/width-queries";
-import { attachmentBrowseFixture, bridgeDefault } from "@/test/bridge-defaults";
+import {
+  attachmentBrowseFixture,
+  bridgeDefault,
+  registeredFileAvailability,
+} from "@/test/bridge-defaults";
 
 const filename =
   "weekly-report-desktop-release-accessibility-keyboard-navigation-and-preview-checks-2026-06-15-approved.txt";
@@ -70,6 +74,8 @@ function installFiles(failFirst: boolean) {
       case "attachment_home_set":
       case "attachment_contact_sheet":
         return [row];
+      case "attachment_availability":
+        return registeredFileAvailability(payload, [file.id]);
       case "search_files": {
         const names =
           (fileType === "all" || fileType === "text") &&
@@ -146,7 +152,7 @@ const meta = {
       description: {
         component: [
           "Open the long weekly report with Enter. Narrow the pane to inspect how the name keeps its ending and use Back to Files to return. The list and text preview use a local fixture.",
-          "**Required** — retain the complete accessible name and selection after a failed read. **Default** — Retry reads the same file. **Flexible** — switch between the split and full-width preview on wider screens.",
+          "**Required** — retain the complete accessible name and selection after a failed read. Search for `missing` to see a known empty result, then clear the search and open the report. **Default** — Retry reads the same file and leaves focus in its preview. **Flexible** — switch between the split and full-width preview on wider screens.",
           "[Files source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/attachments/AttachmentLibrary.tsx) · [Preview](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/attachments/AttachmentPreview.tsx) · [Filename fitting](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/attachments/FittedFilename.tsx)",
         ].join("\n\n"),
       },
@@ -173,5 +179,6 @@ export const PreviewFailure: Story = {
     "manifest",
     "intent-preview-failure",
     "intent-retry-file-preview",
+    "intent-empty-file-search",
   ],
 };

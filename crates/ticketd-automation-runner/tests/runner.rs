@@ -496,7 +496,9 @@ async fn a_denied_tool_fails_the_step_and_names_what_was_denied() {
 
     assert_eq!(
         f.needs_attention(),
-        "The agent needed something it is not allowed to do. Claude Code was denied Write."
+        "The agent needed something it is not allowed to do. Claude Code was denied Write. \
+         Everything it posted is kept. Allow it in the agent and run again, or open the Chat \
+         and finish it yourself."
     );
 }
 
@@ -800,7 +802,8 @@ async fn a_turn_still_going_at_the_time_limit_is_stopped_and_fails_the_step() {
 
     assert_eq!(
         f.needs_attention(),
-        "The agent was still working after its limit of 5 minutes and was stopped."
+        "Triage was still working after 5 minutes, its limit, and was stopped. Everything it \
+         posted is kept. Open the Chat to continue from there, or raise the limit and run again."
     );
     assert_eq!(
         f.first_turn_ending(),

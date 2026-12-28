@@ -18,7 +18,7 @@ import {
   FolderX,
   GitBranch,
   Layers,
-} from "lucide-react";
+} from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
@@ -47,19 +47,24 @@ import {
   type ContextUsage,
 } from "@/features/chats/client";
 import { HarnessMark } from "@/features/chats/HarnessMark";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/use-chats";
 import { ProjectNavigation } from "@/features/documents/navigation";
 import type { Document } from "@/features/documents/api";
 import { ChatGuideEditor } from "@/features/chats/ChatGuideEditor";
 import { useOpenChatGuide } from "@/features/chats/use-open-chat-guide";
-import { contextLabel, folderLabel } from "@/features/chats/model";
+import {
+  firstLinks,
+  orderedLinks,
+  contextLabel,
+  folderLabel,
+} from "@/features/chats/model";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useChatGitStatus } from "@/features/chats/chat-git";
 import {
   useAgentChecks,
   useTrackedCodexAccounts,
-} from "@/features/settings/agent-checks";
+} from "@/features/chats/harness-store";
 import "./chat-git.css";
 import { chatFailure, type ChatFailureNotice } from "./failure";
 import {
@@ -191,11 +196,17 @@ function HarnessGroup({ chat }: { chat: ChatState }) {
   const ready = status != null && !word;
   const version = status?.version;
   const executable = status?.path;
+  const markId = chat.harness.mark_id ?? status?.mark_id;
   return (
     <section aria-label="Harness">
       <div className="chat-pop-harness">
         <span className="chat-pop-line">
-          <HarnessMark harness={id} name={chat.harness.name} decorative />
+          <HarnessMark
+            harness={id}
+            {...(markId && { markId })}
+            name={chat.harness.name}
+            decorative
+          />
           <span className="chat-pop-truncate">{chat.harness.name}</span>
         </span>
         <span className="chat-pop-status" role="status">
@@ -310,10 +321,7 @@ export function ContextGroup({
           />
         )}
       </div>
-      <small className="chat-pop-context-note">
-        {words.full && <StatusDot tone="attention" size={6} />}
-        {note}
-      </small>
+      <small className="chat-pop-context-note">{note}</small>
       {categories.length > 0 && (
         <>
           <Button
@@ -396,7 +404,7 @@ function PlacesGroup({
   guideAction: ReactNode;
 }) {
   const client = useChatClient();
-  const { requestChat } = useChatFeature();
+  const { requestChat } = useChatRequests();
   const openProject = useContext(ProjectNavigation);
   const [failure, setFailure] = useState("");
   const [others, setOthers] = useState(false);
@@ -491,6 +499,8 @@ function LinkedRecordsGroup({
   const client = useChatClient();
   const statusLine = useStatusLine();
   const links = chat.links;
+  const [all, setAll] = useState(false);
+  const shown = firstLinks(orderedLinks(links), all);
   const settle = (name: string, action: () => Promise<void>): void =>
     void action().then(
       () => onFailure?.(null),
@@ -524,7 +534,7 @@ function LinkedRecordsGroup({
       </div>
       {links.length > 0 ? (
         <ul className="chat-pop-linked-list">
-          {links.map((record) => (
+          {shown.map((record) => (
             <li key={`${record.kind}:${record.id}`}>
               <RecordChip
                 record={record}
@@ -535,6 +545,20 @@ function LinkedRecordsGroup({
               />
             </li>
           ))}
+          {links.length > 7 && (
+            <li>
+              <button
+                type="button"
+                className="rail-row-more"
+                aria-expanded={all}
+                onClick={() => setAll(!all)}
+              >
+                {all
+                  ? "Show fewer"
+                  : `Show ${links.length - shown.length} more`}
+              </button>
+            </li>
+          )}
         </ul>
       ) : (
         <small>No linked records</small>
@@ -788,9 +812,10 @@ export function ChatContext({
 }
 
 /**
- * How full the context window is, as a quiet count before Stop ("144k"); from
- * 80% it says the share with the attention dot. It opens the same popover as
- * the header, at its Context group, and closing it returns to the message box.
+ * How full the context window is, hidden in the message box below 80% (Details
+ * still shows it). From 80% it shows the share with an amber StatusDot before
+ * Stop. It opens the same popover as the header, at its Context group, and
+ * closing it returns to the message box.
  */
 export function ContextCount({
   chat,
@@ -804,6 +829,7 @@ export function ContextCount({
   returnTo: RefObject<HTMLElement | null>;
 }) {
   const words = contextWords(context);
+  if (!words.full) return null;
   return (
     <ContextPopover chat={chat} asOf={asOf} returnTo={returnTo} focusContext>
       <PopoverTrigger asChild>
@@ -812,24 +838,18 @@ export function ContextCount({
           variant="ghost"
           size="xs"
           data-context-count=""
-          data-full={words.full ? "" : undefined}
+          data-full=""
           aria-label={words.label}
           // The message box keeps focus while the popover opens.
           onMouseDown={(event) => event.preventDefault()}
         >
-          {words.full ? (
-            <>
-              <StatusDot tone="attention" size={6} />
-              {words.percent}% context
-            </>
-          ) : (
-            tokens(context.used)
-          )}
+          <StatusDot tone="attention" size={6} />
+          {`${words.percent}% context`}
         </Button>
       </PopoverTrigger>
       {/* Said once when the window passes 80%. */}
       <span className="sr-only" role="status">
-        {words.full ? `Context window ${words.percent}% full` : ""}
+        {`Context window ${words.percent}% full`}
       </span>
     </ContextPopover>
   );

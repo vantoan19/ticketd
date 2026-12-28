@@ -4,6 +4,7 @@
 //! sends, supplies the Drive connection and words the core's values for display.
 
 use std::{
+    borrow::BorrowMut,
     sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
@@ -11,8 +12,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord, SyncValue,
-    TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
+    ArtifactView, DocumentPatch, Error, RecordKind, Status, SyncKind, SyncPartKind, SyncRecord,
+    SyncValue, TicketPatch, TicketTagIcon, Version, Workspace, WriteRequest,
     drive::{
         DesktopOAuthClient, DriveError, DriveRemote, GoogleTransport, PickerSession,
         PlatformCredentialStore,
@@ -170,18 +171,29 @@ pub fn upkeep(workspace: &mut Workspace) -> Result<(), Error> {
 /// run itself begins the app session: downloads the last session left cut
 /// off are fetched again, and this desktop's run token is renewed.
 pub fn at_launch() {
-    let prepared = open_workspace().and_then(|mut workspace| {
+    prepare_at_launch(open_workspace, mac_computer_name);
+}
+
+fn prepare_at_launch<W: BorrowMut<Workspace>>(
+    open: impl FnOnce() -> Result<W, Error>,
+    computer: impl FnOnce() -> Option<String>,
+) {
+    let started = Instant::now();
+    let prepared = open().and_then(|mut workspace| {
         if cfg!(target_os = "macos") {
-            name_this_desktop(&mut workspace, mac_computer_name)?;
+            name_this_desktop(workspace.borrow_mut(), computer)?;
         }
         Ok(())
     });
-    if let Err(error) = prepared {
-        tracing::warn!(
+    let elapsed_ms = crate::elapsed_ms(started);
+    match prepared {
+        Ok(()) => tracing::info!(elapsed_ms, "Workspace sync launch preparation finished"),
+        Err(error) => tracing::warn!(
+            elapsed_ms,
             error_kind = error.diagnostic_name(),
             %error,
             "could not prepare Workspace sync"
-        );
+        ),
     }
 }
 
@@ -254,6 +266,26 @@ fn tag_icon_display(value: &SyncValue) -> (String, Option<String>) {
         };
     }
     ("Icon".into(), None)
+}
+
+/// The words a discussion is attached to, without the evidence kept to find them.
+fn passage(value: Option<&SyncValue>) -> String {
+    match value {
+        Some(SyncValue::Text(raw)) => serde_json::from_str::<ticketd_core::DiscussionAnchor>(raw)
+            .map_or_else(|_| raw.clone(), |anchor| anchor.quote),
+        _ => "The whole record".into(),
+    }
+}
+
+/// The name of the File a location is in; its details stay as stored.
+fn pinned_file(value: Option<&SyncValue>) -> String {
+    let Some(SyncValue::Text(raw)) = value else {
+        return "No location".into();
+    };
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|pin| pin.get("filename")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "A File".into())
 }
 
 fn display_guide(workspace: &Workspace, value: Option<&SyncValue>, absent: &str) -> String {
@@ -429,6 +461,13 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
+                    Some(SyncPartKind::ArtifactVersion) => "artifact_version".to_owned(),
+                    Some(SyncPartKind::ArtifactChoice) => "artifact_choice".to_owned(),
+                    Some(SyncPartKind::ArtifactAcceptance) => "artifact_acceptance".to_owned(),
+                    Some(SyncPartKind::ArtifactGrouping) => "artifact_grouping".to_owned(),
+                    Some(SyncPartKind::ArtifactRelease) => "artifact_release".to_owned(),
+                    Some(SyncPartKind::Comment) => "comment".to_owned(),
+                    Some(SyncPartKind::Outcome) => "outcome".to_owned(),
                     None => field.field,
                 };
                 if !fields.contains(&name) {
@@ -491,6 +530,11 @@ fn conflict(
                         _ => match (kind, field.field.as_str(), value) {
                             (SyncKind::WorkspaceInstructions, _, _) => {
                                 display_guide(workspace, value, "No guide")
+                            }
+                            (SyncKind::Discussion, "anchor", value) => passage(value),
+                            (SyncKind::Discussion, "pinned", value) => pinned_file(value),
+                            (SyncKind::Discussion, "resolved_at", value) => {
+                                if value.is_some() { "Resolved" } else { "Open" }.into()
                             }
                             (SyncKind::Project, "workflow_guide", _) => {
                                 let guide = display_guide(workspace, value, "Use Workspace default");
@@ -1561,6 +1605,22 @@ pub fn download_attachment_revision(
         return rejected("Sync is not connected");
     };
     Ok(open_workspace()?.download_attachment_revision(bound.remote.as_ref(), &id, &revision)?)
+}
+
+/// Fetches the Files of one version that are not on this computer, then answers with the
+/// version. One that could not be had (no sync, or not in storage) stays marked missing.
+#[tauri::command]
+pub fn artifact_download(
+    host: tauri::State<'_, SyncHost>,
+    id: String,
+    version_id: String,
+) -> Outcome<ArtifactView> {
+    let bound = host.scheduler.binding()?;
+    let mut workspace = open_workspace()?;
+    if let Some(bound) = bound {
+        workspace.download_artifact(bound.remote.as_ref(), &id, Some(&version_id))?;
+    }
+    Ok(workspace.artifact_view(&id, Some(&version_id))?)
 }
 
 #[cfg(test)]
@@ -2697,6 +2757,41 @@ mod tests {
         name_this_desktop(&mut desks.here, || Some("Other".into())).unwrap();
         assert_eq!(named(&desks.here), "Mina's MacBook");
     }
+
+    #[test]
+    fn launch_sync_preparation_logs_elapsed_ms_and_failure() {
+        let mut desks = desks();
+        let logs_dir = tempfile::tempdir().unwrap();
+        let logs = ticketd_diagnostics::DesktopLogs::open(logs_dir.path(), Default::default());
+
+        logs.with_default(|| {
+            prepare_at_launch(|| Ok(&mut desks.here), || Some("Workstation".into()));
+            prepare_at_launch::<&mut Workspace>(|| Err(Error::Sync("unavailable".into())), || None);
+        });
+
+        let mut lines = Vec::new();
+        for entry in std::fs::read_dir(logs_dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "log") {
+                for line in std::fs::read_to_string(path).unwrap().lines() {
+                    lines.push(serde_json::from_str::<serde_json::Value>(line).unwrap());
+                }
+            }
+        }
+        let ok_line = lines
+            .iter()
+            .find(|l| l["message"] == "Workspace sync launch preparation finished")
+            .expect("launch prep finished");
+        assert!(ok_line["elapsed_ms"].is_u64());
+
+        let warn_line = lines
+            .iter()
+            .find(|l| l["message"] == "could not prepare Workspace sync")
+            .expect("launch prep warning");
+        assert_eq!(warn_line["level"], "WARN");
+        assert!(warn_line["elapsed_ms"].is_u64());
+        assert!(!ok_line.to_string().contains("Workstation"));
+    }
 }
 
 command_family![
@@ -2727,4 +2822,5 @@ command_family![
     attachment_availability: blocking,
     download_attachment: blocking,
     download_attachment_revision: blocking,
+    artifact_download: blocking,
 ];

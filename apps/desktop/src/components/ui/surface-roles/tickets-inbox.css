@@ -1,23 +1,30 @@
 /* Shared visual roles. Loaded with the owning layout to preserve lazy CSS order. */
 
 .inbox section h2 {
-  border-radius: var(--radius-card);
-  background: transparent;
-  color: var(--foreground);
+  border-block-end: 1px solid var(--hairline);
+  background: var(--background);
+  color: var(--muted-foreground);
   font-size: var(--text-ui);
-  font-weight: 500;
+  font-weight: 400;
   line-height: var(--text-ui-line);
 }
 .inbox section h2[data-stuck] {
-  border-radius: 0;
-  background: var(--surface);
-  box-shadow: 0 1px 0 var(--group-hairline);
+  border-color: var(--border);
+}
+.inbox section h2 .ui-count {
+  padding-inline: 1px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .inbox-entries {
   list-style: none;
 }
-.inbox-entry {
-  border-radius: var(--radius-card);
+.inbox-entries > li:not(:last-child) > .inbox-entry::after {
+  position: absolute;
+  inset: auto 8px 0;
+  border-block-end: 1px solid var(--hairline);
+  content: "";
+  pointer-events: none;
 }
 .inbox-entry:hover {
   background: var(--hover);
@@ -44,21 +51,28 @@
   color: var(--muted-foreground);
 }
 .inbox-title {
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   white-space: nowrap;
+}
+.inbox-title-line [data-slot="reference"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .inbox-entry[data-read="false"] .inbox-title {
   font-weight: 500;
 }
 .inbox-summary {
   color: var(--muted-foreground);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
   white-space: nowrap;
 }
 .inbox-trailing time {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
+  font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -66,12 +80,12 @@
     opacity: 0;
   }
   .inbox-entry:hover .inbox-actions,
-  .inbox-entry:focus-within .inbox-actions,
+  .inbox-entry:has(:focus-visible) .inbox-actions,
   .inbox-actions:has([data-state="open"]) {
     opacity: 1;
   }
   .inbox-entry:hover time,
-  .inbox-entry:focus-within time,
+  .inbox-entry:has(:focus-visible) time,
   .inbox-entry:has(.inbox-actions [data-state="open"]) time {
     opacity: 0;
   }
@@ -84,6 +98,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.inbox-more {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
 .inbox-agent-name {
   color: var(--foreground);
 }
@@ -96,30 +116,63 @@
   animation: inbox-detail-enter var(--dur-2) var(--ease-out);
 }
 .inbox-triage-document .ui-card-triage {
-  border: 0;
-  border-radius: var(--radius-tray);
-  background: var(--well-tray);
-  box-shadow: var(--shadow-tray);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--background) 55%, var(--recessed));
+  box-shadow: none;
 }
 .inbox-triage-card {
-  border-radius: var(--radius-sheet);
-  background: var(--sheet);
-  box-shadow: var(--shadow-sheet);
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 .inbox-triage-summary {
   color: var(--foreground);
-  font-size: var(--text-preview);
-  line-height: var(--text-preview-line);
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
 }
-.inbox-triage-lip > .ui-card-footer {
+.inbox-triage-lip {
+  border-block-start: 1px solid var(--hairline);
+}
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] {
   background: transparent;
   box-shadow: none;
 }
-.inbox-triage-document [data-slot="card-footer"] [data-slot="button"] {
-  font-size: var(--text-meta);
-  line-height: var(--text-meta-line);
+.inbox-triage-lip > .ui-card-footer[data-size="wide"] .ui-button {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.inbox-triage-lip
+  > .ui-card-footer[data-size="wide"]
+  .ui-button:not(.ui-button-primary, :disabled) {
+  color: var(--icon-foreground);
+}
+.inbox-triage-lip .ui-button-key-hint {
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.inbox-triage-card [data-triage-proof] {
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  font-weight: 400;
+  line-height: var(--text-ui-line);
+}
+.inbox-triage-card [data-triage-proof] > svg:first-child {
+  color: var(--icon-positive);
+}
+.inbox-triage-lip .ui-button-outline {
+  border: 1px solid var(--input);
+  box-shadow: none;
+}
+.inbox-triage-lip
+  > .ui-card-footer[data-size="wide"]
+  .ui-button-outline:not(:disabled) {
+  color: var(--foreground);
+}
+.inbox > .ui-pane-header .ui-button[data-inbox-new] {
+  color: var(--foreground);
+  font-weight: 400;
 }
 @keyframes inbox-detail-enter {
   from {
@@ -159,4 +212,24 @@
   &:is(:hover, [data-state="open"]) {
     background: var(--hover);
   }
+}
+.inbox > .ui-pane-header .ui-button {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.inbox > .ui-pane-header .ui-button:hover {
+  color: var(--foreground);
+}
+.inbox-triage-card [data-triage-proof]:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
+.inbox-triage-card [data-triage-proof]:focus-visible {
+  outline-offset: 1px;
+}
+.inbox-triage-context .harness-mark {
+  border-radius: var(--radius);
+  background: var(--recessed);
 }

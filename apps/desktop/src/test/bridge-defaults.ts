@@ -1,7 +1,17 @@
+import { invoke, type InvokeArgs } from "@tauri-apps/api/core";
+import { vi } from "vitest";
 import type { GithubIntegration } from "@/lib/api/github";
 import type { AttachmentFamily } from "@/lib/api/attachments";
 
 const emptyPage = { items: [], next_offset: null };
+const emptyPlanCounts = {
+  todo: 0,
+  in_progress: 0,
+  in_review: 0,
+  done: 0,
+  canceled: 0,
+  duplicate: 0,
+};
 const idleGithub: GithubIntegration = {
   id: "github",
   hosts: [
@@ -22,12 +32,20 @@ export const unknownCommands: string[] = [];
 
 export function bridgeDefault(
   command: string,
-  args?: { id?: string; reference?: string },
+  args?: {
+    id?: string;
+    ids?: string[];
+    reference?: string;
+    withContinuation?: boolean;
+  },
 ): unknown {
   switch (command) {
     case "plugin:webview|set_webview_zoom":
     case "set_active_project_context":
       return null;
+    case "proposal_list":
+    case "revision_list":
+      return [];
     case "quick_capture_settings":
       return {
         trayEnabled: true,
@@ -49,10 +67,31 @@ export function bridgeDefault(
         trashed_guide: null,
         topics: [],
       };
+    case "artifact_attempts":
+    case "artifact_library_attempts":
+    case "chat_artifacts":
+      return [];
+    case "artifact_library":
+      return { entries: [], total: 0 };
+    case "artifact_library_filters":
+      return {
+        authors: [],
+        by_person: false,
+        tags: [],
+        tickets: [],
+        plans: [],
+        projects: [],
+      };
+    case "artifact_older_count":
+      return { files: 0, grouped: 0 };
+    case "artifact_card":
+      return null;
     case "retry_workspace_open":
       return null;
     case "workspace_upgrade_state":
       return { revision: 0, state: "idle" };
+    case "workspace_needs_upgrade":
+      return "none";
     case "workspace_location":
       return "/tmp/ticketd-test/workspace.sqlite3";
     case "attachment_workspace_id":
@@ -80,6 +119,7 @@ export function bridgeDefault(
         files: [],
       };
     case "plan_record_feed":
+    case "linked_artifacts":
       return [];
     case "plan_evidence_page":
       return { items: [], total: 0, proof: [], pull_requests: [] };
@@ -89,6 +129,25 @@ export function bridgeDefault(
     case "get_activity":
     case "classify_github_pull_request":
       return null;
+    case "chat_advice":
+    case "ticket_discussion_origins":
+      return [];
+    case "discussion_agent_requests":
+    case "discussion_change_requests":
+    case "agent_context_preview":
+    case "agent_list":
+    case "agent_chats":
+    case "agent_work":
+    case "chat_message_references":
+      return [];
+    case "chat_source":
+    case "discussions_seen":
+      return null;
+    case "discussion_history":
+      return "no_agent";
+    case "source_discussions":
+    case "file_discussions":
+      return { discussions: [], next_offset: null };
     case "document_context_links":
       return [[], []];
     case "document_row":
@@ -118,8 +177,13 @@ export function bridgeDefault(
     case "chat_set_notify":
     case "automation_run_taken_over_in":
       return null;
+    case "inbox_attention":
+      return { entries: [], reviews: [], reminders: [] };
+    case "chat_list_attention":
+      return { active: [], archived: [] };
     case "chat_list":
     case "chat_harnesses":
+    case "chat_harness_snapshots":
     case "chat_harness_usage_cached":
     case "chat_linked_to":
     case "chat_ticket_agents":
@@ -151,10 +215,10 @@ export function bridgeDefault(
     case "search_attachments":
     case "finished_attachments":
     case "unused_attachments":
+    case "missing_attachments":
     case "attachment_home_set":
     case "attachment_tags":
     case "attachment_contact_sheet":
-    case "browse_attachments":
     case "inbox":
     case "search_tags":
     case "source_conversation":
@@ -167,7 +231,18 @@ export function bridgeDefault(
     case "list_trash":
     case "source_configuration_summary":
     case "list_sources": // no built-in connector unless a test supplies one
+    case "terminal_list":
+    case "terminal_running_for_owner":
+    case "terminal_running_in_folder":
       return [];
+    case "terminal_settings":
+      return { default_folder: null };
+    case "terminal_close_owner":
+    case "terminal_close_in_folder":
+    case "browser_close_owner_tabs":
+      return 0;
+    case "browser_is_supported":
+      return true;
     case "preview_chat_workflow_guide":
       return {
         guide: null,
@@ -175,6 +250,7 @@ export function bridgeDefault(
         project: null,
         workspace_guide_title: null,
       };
+    case "browse_attachments":
     case "attachment_stack_page":
       return { rows: [], next_offset: null };
     case "ticket_tag_vocabulary":
@@ -228,8 +304,18 @@ export function bridgeDefault(
         recovery: null,
         first_sync: null,
       };
-    case "get_github_integration":
-      return idleGithub;
+    case "get_github_repositories":
+      return {
+        id: idleGithub.id,
+        repositories: idleGithub.repositories,
+        project_sites_without_rules: [],
+        has_tracked_tickets: false,
+      };
+    case "get_github_readiness":
+      return {
+        hosts: idleGithub.hosts,
+        migration_notices: idleGithub.migration_notices,
+      };
     case "source_refresh_activity":
       return { generation: 0, finished: 0, connections: {} };
     case "source_health":
@@ -282,7 +368,7 @@ export function bridgeDefault(
     case "first_agent_update":
       return null;
     case "find_ticket_rows":
-      return [];
+      return args?.withContinuation ? { rows: [], next_offset: null } : [];
     case "check_cli":
       return {
         found: false,
@@ -307,18 +393,15 @@ export function bridgeDefault(
         env_override: null,
         report_started_at: null,
       };
+    case "active_plan_counts":
+      return Object.fromEntries(
+        (args?.ids ?? []).map((id) => [id, emptyPlanCounts]),
+      );
     case "show_plan":
       return {
         plan: { id: args?.id ?? "", name: "Plan", archived: false },
         members: [],
-        counts: {
-          todo: 0,
-          in_progress: 0,
-          in_review: 0,
-          done: 0,
-          canceled: 0,
-          duplicate: 0,
-        },
+        counts: emptyPlanCounts,
       };
     case "contextual_relationships":
       return {
@@ -358,4 +441,82 @@ export function attachmentBrowseFixture(
     last_opened_at: null,
     ...details,
   };
+}
+
+type FileViewFixtureArgs = Record<string, unknown> & {
+  id?: string;
+  reference?: string;
+  query?: { search: string };
+  quarantined?: boolean;
+};
+
+/** Pack row and count fixtures into the navigator's single bridge response. */
+export function mockFileViewReads(
+  respond: (command: string, args?: FileViewFixtureArgs) => unknown,
+  mock: {
+    mockImplementation(
+      reply: (command: string, args?: InvokeArgs) => Promise<unknown>,
+    ): unknown;
+  } = vi.mocked(invoke),
+) {
+  mock.mockImplementation(async (command, options) => {
+    const response = await respond(
+      command,
+      options as FileViewFixtureArgs | undefined,
+    );
+    const offset = options && "offset" in options ? Number(options.offset) : 0;
+    const limit = options && "limit" in options ? Number(options.limit) : 50;
+    const page =
+      command === "browse_attachments" && Array.isArray(response)
+        ? {
+            rows: response,
+            next_offset: response.length === limit ? offset + limit : null,
+          }
+        : response;
+    const recent =
+      command === "attachment_stack_page" &&
+      options &&
+      "scope" in options &&
+      options.scope === "recent";
+    if (
+      (command !== "current_work_attachments" &&
+        !(offset === 0 && (recent || command === "browse_attachments"))) ||
+      !page ||
+      typeof page !== "object" ||
+      "counts" in page
+    ) {
+      return page;
+    }
+    const countArgs = {
+      quarantined: Boolean(
+        options && "quarantined" in options && options.quarantined,
+      ),
+      ...(options &&
+        "tagFilter" in options && { tagFilter: options.tagFilter }),
+    };
+    try {
+      return {
+        ...page,
+        counts: { Ok: await respond("attachment_browse_counts", countArgs) },
+      };
+    } catch (Err) {
+      return { ...page, counts: { Err } };
+    }
+  });
+}
+
+/** The native bridge omits IDs that are not registered in the fixture. */
+export function registeredFileAvailability(
+  args: unknown,
+  ids: readonly string[],
+) {
+  const requested = (args as { ids?: string[] } | undefined)?.ids ?? [];
+  const known = new Set(ids);
+  return requested
+    .filter((id) => known.has(id))
+    .map((id) => ({
+      id,
+      state: "downloaded" as const,
+      progress: null,
+    }));
 }

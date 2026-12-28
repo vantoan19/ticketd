@@ -1,6 +1,6 @@
 //! Current history from committed records and live observations.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use ticketd_core::{
     CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, ChatChange, ChatInteraction, ChatInteractionState,
@@ -37,7 +37,7 @@ impl Preview {
             let position = self.next_position;
             if let Some(mut projection) = self.project(batch, observation, position, |_| None) {
                 if let Projection::Item { item, .. } = &mut projection
-                    && let Some(previous) = self.latest(key(item))
+                    && let Some(previous) = self.latest(item.id())
                 {
                     set_position(item, previous.position());
                 }
@@ -170,7 +170,7 @@ impl Preview {
         &self,
         snapshot: &mut ChatSnapshot,
         deferred: impl IntoIterator<Item = &'a ChatObservationBatch>,
-    ) {
+    ) -> HashSet<String> {
         let mut overlay = SnapshotOverlay::new(snapshot);
         for projection in self.history.iter().flat_map(|batch| &batch.items) {
             overlay.apply(projection, false);
@@ -188,6 +188,7 @@ impl Preview {
                 }
             }
         }
+        overlay.preview_tool_ids()
     }
 
     fn latest(&self, id: &str) -> Option<&ChatItem> {
@@ -196,7 +197,7 @@ impl Preview {
             .rev()
             .flat_map(|batch| batch.items.iter().rev())
             .filter_map(Projection::item)
-            .find(|item| key(item) == id)
+            .find(|item| item.id() == id)
     }
 
     fn project<'a>(
@@ -229,6 +230,7 @@ impl Preview {
                     .to_owned(),
                 ended_at: None,
                 origin: origin.clone(),
+                branch_point_id: None,
             }),
             ChatObservation::TurnEnded {
                 turn_id,
@@ -360,6 +362,7 @@ struct SnapshotOverlay<'a> {
     snapshot: &'a mut ChatSnapshot,
     positions: HashMap<String, usize>,
     next_position: i64,
+    original_tool_outputs: HashMap<String, Option<String>>,
 }
 
 impl<'a> SnapshotOverlay<'a> {
@@ -368,7 +371,7 @@ impl<'a> SnapshotOverlay<'a> {
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| (key(item).to_owned(), index))
+            .map(|(index, item)| (item.id().to_owned(), index))
             .collect();
         let next_position = snapshot.items.last().map_or(snapshot.sequence, |item| {
             item.position().max(snapshot.sequence)
@@ -377,6 +380,7 @@ impl<'a> SnapshotOverlay<'a> {
             snapshot,
             positions,
             next_position,
+            original_tool_outputs: HashMap::new(),
         }
     }
 
@@ -394,21 +398,54 @@ impl<'a> SnapshotOverlay<'a> {
                 return;
             }
         };
-        if let Some(&index) = self.positions.get(key(item))
+        if let Some(&index) = self.positions.get(item.id())
             && let Some(existing) = self.snapshot.items.get_mut(index)
         {
+            if !committed
+                && let (ChatItem::Tool(saved), ChatItem::Tool(update)) = (&mut *existing, item)
+                && saved.output != update.output
+            {
+                // Keep the saved value until the last overlay without cloning its text.
+                self.original_tool_outputs
+                    .entry(saved.id.clone())
+                    .or_insert_with(|| saved.output.take());
+            }
             overlay_item(existing, item, *append_from);
         } else if append_from.is_none_or(|offset| offset == 0) {
             let mut item = item.clone();
             self.next_position += 1;
             set_position(&mut item, self.next_position);
+            if !committed && let ChatItem::Tool(tool) = &item {
+                self.original_tool_outputs.insert(tool.id.clone(), None);
+            }
             if let ChatItem::Turn(turn) = &item {
                 self.snapshot.chat.active_turn = Some(turn.clone());
             }
             self.positions
-                .insert(key(&item).to_owned(), self.snapshot.items.len());
+                .insert(item.id().to_owned(), self.snapshot.items.len());
             self.snapshot.items.push(item);
         }
+    }
+
+    fn preview_tool_ids(self) -> HashSet<String> {
+        let Self {
+            snapshot,
+            positions,
+            original_tool_outputs,
+            ..
+        } = self;
+        original_tool_outputs
+            .into_iter()
+            .filter_map(|(id, original)| {
+                match positions
+                    .get(&id)
+                    .and_then(|index| snapshot.items.get(*index))
+                {
+                    Some(ChatItem::Tool(tool)) if tool.output != original => Some(id),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 }
 
@@ -489,7 +526,7 @@ impl Projection {
             }
         };
         size_of::<Self>()
-            + key(item).len()
+            + item.id().len()
             + match item {
                 ChatItem::Turn(turn) => {
                     turn.started_at.len()
@@ -524,19 +561,28 @@ impl Projection {
 }
 
 fn overlay_item(item: &mut ChatItem, update: &ChatItem, append_from: Option<usize>) {
-    // The Workspace keeps the identity, position, owner and creation metadata
-    // of an existing row when applying an observation.
+    if let (Some(offset), ChatItem::Message(saved), ChatItem::Message(update)) =
+        (append_from, &mut *item, update)
+    {
+        // The snapshot may already include this checkpoint, or its final text.
+        if !saved.complete && saved.text.len() == offset {
+            saved.text.push_str(&update.text);
+        }
+    } else {
+        overlay_live_item(item, update);
+    }
+}
+
+/// Apply accepted live values to a saved transcript entry of the same ID.
+/// Identity, position, owner and creation metadata belong to the saved row.
+pub fn overlay_live_item(item: &mut ChatItem, update: &ChatItem) -> bool {
+    if item.id() != update.id() {
+        return false;
+    }
     match (item, update) {
         (ChatItem::Message(saved), ChatItem::Message(update)) => {
-            if let Some(offset) = append_from {
-                // The snapshot may already include this checkpoint, or its final text.
-                if !saved.complete && saved.text.len() == offset {
-                    saved.text.push_str(&update.text);
-                }
-            } else {
-                saved.text.clone_from(&update.text);
-                saved.complete = update.complete;
-            }
+            saved.text.clone_from(&update.text);
+            saved.complete = update.complete;
         }
         (ChatItem::Tool(saved), ChatItem::Tool(update)) => {
             saved.name.clone_from(&update.name);
@@ -545,14 +591,15 @@ fn overlay_item(item: &mut ChatItem, update: &ChatItem, append_from: Option<usiz
             saved.output.clone_from(&update.output);
             saved.output_truncated = update.output_truncated;
         }
-        (ChatItem::Interaction(saved), ChatItem::Interaction(update))
-            if update.state != ChatInteractionState::Pending =>
-        {
-            saved.state = update.state;
-            saved.response.clone_from(&update.response);
+        (ChatItem::Interaction(saved), ChatItem::Interaction(update)) => {
+            if update.state != ChatInteractionState::Pending {
+                saved.state = update.state;
+                saved.response.clone_from(&update.response);
+            }
         }
-        _ => {}
+        _ => return false,
     }
+    true
 }
 
 pub(crate) fn assistant_message(
@@ -672,7 +719,7 @@ impl AttachedHistory {
                 self.0.chat.active_turn = None;
             }
         }
-        if let Some(old) = self.0.items.iter_mut().find(|old| key(old) == key(&item)) {
+        if let Some(old) = self.0.items.iter_mut().find(|old| old.id() == item.id()) {
             *old = item;
         } else if !self.0.earlier
             || self
@@ -690,18 +737,6 @@ impl AttachedHistory {
         let overflow = self.0.items.len().saturating_sub(crate::SNAPSHOT_ITEMS);
         self.0.earlier |= overflow > 0;
         self.0.items.drain(..overflow);
-    }
-}
-
-fn key(item: &ChatItem) -> &str {
-    match item {
-        ChatItem::Turn(turn) => &turn.id,
-        ChatItem::Message(message) => &message.id,
-        ChatItem::Tool(tool) => &tool.id,
-        ChatItem::Interaction(request) => &request.id,
-        ChatItem::Session(session) => &session.id,
-        ChatItem::SubAgentRun(run) => &run.id,
-        ChatItem::Notice(notice) => &notice.id,
     }
 }
 

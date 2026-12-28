@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useGithubChecks } from "@/features/settings/github-checks";
 import { useSourceActivity } from "@/features/tickets/source-activity";
-import { getGithubIntegration, type GithubIntegration } from "@/lib/api/github";
+import {
+  combineGithubIntegration,
+  getGithubRepositories,
+  type GithubIntegration,
+  type GithubSavedRepositories,
+} from "@/lib/api/github";
 import {
   describeFailure,
   type FailureDescription,
@@ -19,20 +25,28 @@ export function useSources(): {
   loading: boolean;
   catalogFailure: FailureDescription | null;
   githubFailure: FailureDescription | null;
+  githubReadinessFailure: FailureDescription | null;
   readCatalog: (() => void) | undefined;
+  refreshGithubReadiness: ((force?: boolean) => Promise<boolean>) | undefined;
+  checkGithubReadiness: (() => void) | undefined;
 } {
   const schedule = useSourceActivity();
   const provided = schedule.entries !== null;
   const providedGithub = schedule.github !== undefined;
+  const {
+    checks: githubChecksState,
+    refresh: refreshLocalGithub,
+    checkAgain: checkAgainLocalGithub,
+  } = useGithubChecks({ readOnShow: !providedGithub });
   const [state, setState] = useState<{
     entries: SourceEntry[];
-    github: GithubIntegration | null;
+    savedRepositories: GithubSavedRepositories | null;
     loading: boolean;
     catalogFailure: FailureDescription | null;
     githubFailure: FailureDescription | null;
   }>({
     entries: [],
-    github: null,
+    savedRepositories: null,
     loading: true,
     catalogFailure: null,
     githubFailure: null,
@@ -61,10 +75,14 @@ export function useSources(): {
         },
       );
     }
-    void getGithubIntegration().then(
-      (github) => {
+    void getGithubRepositories().then(
+      (savedRepositories) => {
         if (id === generation.current)
-          setState((current) => ({ ...current, github, githubFailure: null }));
+          setState((current) => ({
+            ...current,
+            savedRepositories,
+            githubFailure: null,
+          }));
       },
       (reason: unknown) => {
         if (id === generation.current)
@@ -83,18 +101,47 @@ export function useSources(): {
       generation.current += 1;
     };
   }, [providedGithub, readCatalog]);
+  const checkLocalGithub = useCallback(() => {
+    void checkAgainLocalGithub();
+  }, [checkAgainLocalGithub]);
+  const localGithub = combineGithubIntegration(
+    state.savedRepositories,
+    githubChecksState,
+    state.githubFailure !== null,
+  );
+  const localReadinessFailure =
+    githubChecksState.phase === "failed" ? githubChecksState.failure : null;
   return schedule.entries
     ? {
         entries: schedule.entries,
-        github: schedule.github === undefined ? state.github : schedule.github,
+        github: schedule.github === undefined ? localGithub : schedule.github,
         loading: schedule.catalogLoading ?? false,
         catalogFailure: schedule.catalogFailure ?? null,
         githubFailure: providedGithub
           ? (schedule.githubFailure ?? null)
           : state.githubFailure,
+        githubReadinessFailure: providedGithub
+          ? (schedule.githubReadinessFailure ?? null)
+          : localReadinessFailure,
         readCatalog: providedGithub
           ? schedule.readCatalog
           : (schedule.readCatalog ?? readCatalog),
+        refreshGithubReadiness: providedGithub
+          ? schedule.refreshGithubReadiness
+          : refreshLocalGithub,
+        checkGithubReadiness: providedGithub
+          ? schedule.checkGithubReadiness
+          : checkLocalGithub,
       }
-    : { ...state, readCatalog };
+    : {
+        entries: state.entries,
+        github: localGithub,
+        loading: state.loading,
+        catalogFailure: state.catalogFailure,
+        githubFailure: state.githubFailure,
+        githubReadinessFailure: localReadinessFailure,
+        readCatalog,
+        refreshGithubReadiness: refreshLocalGithub,
+        checkGithubReadiness: checkLocalGithub,
+      };
 }

@@ -7,14 +7,16 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { History } from "lucide-react";
+import { History } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WaitingGate } from "@/components/ui/waiting";
 import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import { formatTime } from "@/lib/format";
+import { useWaitingDelay } from "@/lib/waiting";
 import {
   describeFailure,
   type FailureDescription,
@@ -74,6 +76,9 @@ function byDay(versions: Entry[], now: Date) {
   }
   return days;
 }
+
+/** A history long enough to scroll says how many versions each day holds. */
+const countFrom = 10;
 
 /**
  * History of a ticket or Document: earlier versions on the left, the selected
@@ -267,13 +272,23 @@ export function RecordHistory({
     (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp),
   );
   const chosen = versions.find((entry) => same(entry, selected));
+  const waitingHistory = useWaitingDelay(
+    !loaded && !error,
+    `${kind}:${id}:${remote}:${readAttempt}`,
+  );
+  const waitingDetail = useWaitingDelay(
+    Boolean(chosen && (!detail || !same(detail.version, chosen)) && !error),
+    chosen ? `${chosen.source}:${chosen.id}` : null,
+  );
   const noun = kind === "ticket" ? "ticket" : "Document";
   const blockedReason = !loaded
     ? error
       ? ""
-      : fromStorage
-        ? `Loading versions from ${storage.full}…`
-        : "Loading versions…"
+      : waitingHistory
+        ? fromStorage
+          ? `Loading versions from ${storage.full}…`
+          : "Loading versions…"
+        : ""
     : versions.length === 0
       ? "Nothing to restore yet"
       : !chosen
@@ -310,7 +325,7 @@ export function RecordHistory({
       <div className="sync-history">
         {!loaded ? (
           !error && (
-            <>
+            <WaitingGate when={waitingHistory}>
               <div
                 className="sync-history-list"
                 role="status"
@@ -330,7 +345,7 @@ export function RecordHistory({
                 </div>
               </div>
               <div className="sync-history-detail" />
-            </>
+            </WaitingGate>
           )
         ) : versions.length === 0 ? (
           <div className="sync-history-empty">
@@ -363,7 +378,15 @@ export function RecordHistory({
               </ul>
               {byDay(versions, now).map(({ day, versions: items }) => (
                 <Fragment key={`${items[0]?.source}:${items[0]?.id}`}>
-                  <h3>{day}</h3>
+                  <h3>
+                    {day}
+                    {versions.length >= countFrom && (
+                      <>
+                        {" "}
+                        <span className="ui-count">{items.length}</span>
+                      </>
+                    )}
+                  </h3>
                   <ul>
                     {items.map((entry) => (
                       <li key={`${entry.source}:${entry.id}`}>
@@ -407,7 +430,9 @@ export function RecordHistory({
               {!chosen ? (
                 <p>This is the {noun} as it is now.</p>
               ) : !detail || !same(detail.version, chosen) ? (
-                <p role="status">Loading this version…</p>
+                <WaitingGate when={waitingDetail}>
+                  <p role="status">Loading this version…</p>
+                </WaitingGate>
               ) : detail.fields.length === 0 ? (
                 <p>This version is the same as the current one.</p>
               ) : (

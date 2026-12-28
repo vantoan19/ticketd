@@ -183,6 +183,18 @@ pub(crate) fn record(
     to: &str,
     agent: Option<&str>,
 ) -> Result<(), Error> {
+    record_at(transaction, ticket_id, kind, from, to, agent, None)
+}
+
+pub(crate) fn record_at(
+    transaction: &Connection,
+    ticket_id: &str,
+    kind: &str,
+    from: &str,
+    to: &str,
+    agent: Option<&str>,
+    timestamp: Option<&str>,
+) -> Result<(), Error> {
     let agent = clean_agent(agent);
     if kind == "status"
         && !matches!(
@@ -190,7 +202,10 @@ pub(crate) fn record(
             Some(crate::events::Acting::Sync | crate::events::Acting::Silent)
         )
     {
-        let time = crate::provenance::now(transaction)?;
+        let time = match timestamp {
+            Some(timestamp) => timestamp.to_owned(),
+            None => crate::provenance::now(transaction)?,
+        };
         let origin = crate::RecordOrigin::capture(transaction, time, agent, None)?;
         transaction.execute(
             "INSERT INTO ticket_history (ticket_id, kind, from_value, to_value, timestamp, editing_agent, origin_id)

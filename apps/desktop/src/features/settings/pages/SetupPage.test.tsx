@@ -20,7 +20,11 @@ import { agentSkillsClient, type AgentSkill } from "@/lib/api/agent-skills";
 import { client } from "@/lib/api/client";
 import { cliClient, type CliStatus } from "@/lib/api/cli";
 import { notificationClient } from "@/lib/api/notifications";
-import { getGithubIntegration } from "@/lib/api/github";
+import {
+  getGithubReadiness,
+  getGithubRepositories,
+  type GithubIntegration,
+} from "@/lib/api/github";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { resetNotificationPermission } from "@/lib/notification-permission";
@@ -29,7 +33,24 @@ import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import type { SyncStatus } from "@/lib/sync-api";
 import { githubSource, githubIntegration } from "@/test/source-fixtures";
 
-vi.mock("@/lib/api/github", () => ({ getGithubIntegration: vi.fn() }));
+vi.mock("@/lib/api/github", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/github")>()),
+  getGithubRepositories: vi.fn(),
+  getGithubReadiness: vi.fn(),
+}));
+
+function mockGithub(integration: GithubIntegration) {
+  vi.mocked(getGithubRepositories).mockResolvedValue({
+    id: integration.id,
+    repositories: integration.repositories,
+    project_sites_without_rules: integration.project_sites_without_rules,
+    has_tracked_tickets: integration.has_tracked_tickets,
+  });
+  vi.mocked(getGithubReadiness).mockResolvedValue({
+    hosts: integration.hosts,
+    migration_notices: integration.migration_notices,
+  });
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(104857600),
@@ -174,7 +195,7 @@ beforeEach(() => {
     { reference: "T-KQ27" },
   ] as never);
   vi.mocked(sourcesClient.list).mockResolvedValue([]);
-  vi.mocked(getGithubIntegration).mockResolvedValue({
+  mockGithub({
     ...githubIntegration("not_signed_in"),
     repositories: [],
   });
@@ -203,7 +224,7 @@ const settle = () => act(async () => {});
 test("every step ticks from what is true on this computer, and the row counts them", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   render(<Settings sync={synced} />);
   await settle();
@@ -239,7 +260,7 @@ test("every step ticks from what is true on this computer, and the row counts th
 test("the finished line opens the repository and the maintainer's Ko-fi profile", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   render(<Settings sync={synced} />);
   await settle();
@@ -451,6 +472,84 @@ test("a skill that fails to install is reported, and the others still install", 
   ).toBeTruthy();
 });
 
+test("a failed skill can be retried while the setup readings still show completed work as pending", async () => {
+  vi.mocked(cliClient.check).mockResolvedValue(noCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsMissing);
+  vi.mocked(cliClient.install).mockResolvedValue({
+    outcome: "installed",
+    directory: "/usr/local/bin",
+    next_step: null,
+  });
+  let codexFailed = false;
+  vi.mocked(agentSkillsClient.install).mockImplementation(async (agent) => {
+    if (agent === "codex" && !codexFailed) {
+      codexFailed = true;
+      throw new Error("The folder is temporarily unavailable");
+    }
+    return { backup: null };
+  });
+  render(<Settings />);
+  await settle();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Install for Claude Code and Codex" }),
+  );
+  const failure = await screen.findByRole("alert");
+  expect(failure.textContent).toContain("install the skill for Codex");
+  vi.mocked(cliClient.check).mockResolvedValue(withCommand);
+  vi.mocked(agentSkillsClient.list).mockResolvedValue(skillsReady);
+  fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(step("Agents can use ticketd").getAttribute("data-state")).toBe(
+      "done",
+    ),
+  );
+  cleanup();
+  render(<Settings />);
+  await settle();
+  expect(step("Agents can use ticketd").getAttribute("data-state")).toBe(
+    "done",
+  );
+  expect(cliClient.install).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(agentSkillsClient.install).mock.calls).toEqual([
+    ["claude-code", false],
+    ["codex", false],
+    ["codex", false],
+  ]);
+});
+
+test.each(["installed", "edited"] as const)(
+  "a failed skill that now reads as %s keeps its explanation without a Retry",
+  async (state) => {
+    let failed = false;
+    vi.mocked(agentSkillsClient.list).mockImplementation(async () =>
+      failed
+        ? skillsMissing.map((agent) =>
+            agent.id === "claude-code" ? { ...agent, state } : agent,
+          )
+        : skillsMissing,
+    );
+    vi.mocked(agentSkillsClient.install).mockImplementation(async (agent) => {
+      if (agent === "codex") failed = true;
+      throw new Error("The skill write could not be confirmed");
+    });
+    render(<Settings />);
+    await settle();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Install for Claude Code and Codex" }),
+    );
+    await screen.findByRole("button", { name: "Install for Codex" });
+    const alerts = screen.getAllByRole("alert");
+    const claude = alerts.find((alert) =>
+      alert.textContent?.includes("Claude Code"),
+    );
+    const codex = alerts.find((alert) => alert.textContent?.includes("Codex"));
+    expect(claude).toBeDefined();
+    expect(codex).toBeDefined();
+    expect(within(claude!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(codex!).getByRole("button", { name: "Retry" })).toBeTruthy();
+  },
+);
+
 test("a step un-ticks before the checklist is finished when its state breaks", async () => {
   render(<Settings />);
   await settle();
@@ -579,7 +678,7 @@ test("a hidden checklist's row is gone the next time Settings opens", async () =
 test("once every step ticked, the row stays until Settings is closed and then leaves for good", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   const first = render(<Settings sync={synced} />);
   await settle();
@@ -596,7 +695,7 @@ test("once every step ticked, the row stays until Settings is closed and then le
 test("after finishing, a broken step goes to the pages that need it and never brings the row back", async () => {
   vi.mocked(client.firstAgentUpdate).mockResolvedValue(agentUpdate);
   vi.mocked(sourcesClient.list).mockResolvedValue([githubSource]);
-  vi.mocked(getGithubIntegration).mockResolvedValue(githubIntegration());
+  mockGithub(githubIntegration());
   vi.mocked(notificationClient.permission).mockResolvedValue(allowed);
   const first = render(<Settings sync={synced} />);
   await settle();

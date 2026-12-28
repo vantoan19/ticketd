@@ -31,7 +31,11 @@ status: ChatAttentionStatus,
 /**
  * The current Main Chat Step, when the harness reports one.
  */
-current_step?: string, muted: boolean, sub_agent?: LinkedSubAgentView, pinned?: boolean,
+current_step?: string,
+/**
+ * When the usage limit behind the Chat's problem resets, in seconds since the Unix epoch.
+ */
+limit_resets_at?: number, muted: boolean, sub_agent?: LinkedSubAgentView, pinned?: boolean,
 /**
  * Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
  */

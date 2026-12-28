@@ -1,11 +1,24 @@
-use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
-    "evidence",
-    "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent, versions",
-    Moves,
-)
-.legacy_export_order(32)]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[Table::exported(
+        "evidence",
+        "number, id, ticket_id, kind, name, value, created_at, updated_at, editing_agent, versions",
+        Moves,
+    )
+    .legacy_export_order(32)],
+    migrations: &[Migration {
+        id: "evidence.index-ticket-kind",
+        requires: &[],
+        apply: |transaction| {
+            transaction.execute_batch(
+                "CREATE INDEX IF NOT EXISTS evidence_ticket_kind ON evidence(ticket_id, kind);",
+            )?;
+            Ok(())
+        },
+        tables: &[],
+    }],
+};
 
 use crate::{
     Error, GithubPullRequest, LinkedPullRequest, Workspace, history,

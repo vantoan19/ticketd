@@ -6,9 +6,10 @@ param(
     [string] $ConnectionId
 )
 
-# Live check of the Workspace sync Drive adapter: two device handles exchange
-# synthetic files through one new, uniquely named Drive folder. Nothing is
-# trashed, deleted or shared; the folder is left in Drive for inspection.
+# Live checks of Workspace sync on Google Drive: two device handles, then two
+# temporary Workspaces, exchange synthetic files through a new, uniquely named
+# Drive folder each. Nothing is trashed, deleted or shared; the folders are left
+# in Drive for inspection.
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $runId = [guid]::NewGuid().ToString('N').Substring(0, 10)
@@ -21,7 +22,7 @@ $env:TICKETD_LIVE_DRIVE_CONNECTION = $ConnectionId
 try {
     Push-Location $root
     $ErrorActionPreference = 'Continue'
-    & cargo test --locked -p ticketd-core --test drive_remote_live -- --ignored --nocapture --test-threads 1 2>&1 |
+    & cargo test --locked -p ticketd-core --test integration -- drive_remote_live:: --ignored --nocapture --test-threads 1 2>&1 |
         ForEach-Object { [string] $_ } |
         Tee-Object -FilePath $report
     $exitCode = $LASTEXITCODE

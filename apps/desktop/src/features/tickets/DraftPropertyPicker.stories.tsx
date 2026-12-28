@@ -35,7 +35,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Use DraftPropertyPicker to assign a single Project before a ticket is saved. For a saved ticket, use TicketCommandPicker so Undo and safeguards stay available. Type **mob** and press Enter to select Mobile. Choose No project to clear the field or press Escape to cancel. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/DraftPropertyPicker.tsx)",
+          "Use DraftPropertyPicker to assign a single Project before a ticket is saved. For a saved ticket, use TicketCommandPicker so Undo and safeguards stay available. Type **mob** and press Enter to select Mobile. Choose No project to clear the field or press Escape to cancel. [Source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/tickets/DraftPropertyPicker.tsx) · [Picker checks](https://github.com/vantoan19/ticketd/blob/main/apps/design-system/RecordPickers.test.tsx)",
       },
     },
   },
@@ -48,5 +48,6 @@ export const Project: StoryObj<typeof meta> = {
     "manifest",
     "intent-project-picker",
     "intent-draft-property-picker",
+    "intent-choose-a-project",
   ],
 };
