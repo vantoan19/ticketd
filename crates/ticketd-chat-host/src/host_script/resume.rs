@@ -7,7 +7,9 @@ use std::time::Duration;
 use super::{HostScript, fixture};
 use crate::attention::Rank;
 use crate::{ChatProblem, SendMode};
-use ticketd_core::{ChatDelivery, ChatItem, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState};
+use ticketd_core::{
+    ChatDelivery, ChatItem, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatTurnState,
+};
 
 fn only_sub_agent(h: &HostScript) -> ChatSubAgent {
     let mut records = h.sub_agents();
@@ -307,6 +309,7 @@ async fn after_a_restart_a_codex_chat_is_told_which_sub_agents_were_lost_without
     h.play_to("the parent's turn ended while the sub-agent runs")
         .await;
     assert_eq!(h.live().await.sub_agents, 1);
+    turn_end_stored(&h).await;
     h.core().mark_chat_seen(h.chat_id()).unwrap();
 
     h.restart_ticketd().await;
@@ -347,6 +350,7 @@ async fn restarted_after_losing_a_sub_agent() -> HostScript {
         .await;
     h.play_to("the parent's turn ended while the sub-agent runs")
         .await;
+    turn_end_stored(&h).await;
     h.restart_ticketd().await;
     h
 }
@@ -378,6 +382,17 @@ async fn until(mut done: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(2));
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
+}
+
+/// ticketd is restarted over what is stored: wait for the turn's end to be in it, which a
+/// loaded computer saves after the harness's frame was played.
+async fn turn_end_stored(h: &HostScript) {
+    until(|| {
+        h.turns()
+            .iter()
+            .any(|turn| turn.state == ChatTurnState::Completed)
+    })
+    .await;
 }
 
 /// The other writer's connection, once it holds the lock. Waited for without blocking the
