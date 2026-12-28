@@ -670,7 +670,6 @@ const TICKET_FIELD: &[Field] = &[
         ]),
         true,
     ),
-    ("trashed", Type::Flag, false),
 ];
 const TICKET_FIELD_OPTION: &[Field] = &[
     ("field", Type::Id, true),
@@ -2890,8 +2889,8 @@ fn read_record_before_source_presentation(
             ],
         )],
         SyncKind::TicketField => &[(
-            "SELECT name, type, trashed FROM ticket_fields WHERE id = ?1",
-            &["name", "type", "trashed"],
+            "SELECT name, type FROM ticket_fields WHERE id = ?1",
+            &["name", "type"],
         )],
         SyncKind::TicketFieldOption => &[(
             "SELECT field_id, name, color, CAST(position AS TEXT), trashed FROM ticket_field_options WHERE id = ?1",
@@ -3594,10 +3593,6 @@ impl Apply<'_> {
             (SyncKind::TicketField, "name" | "type")
             | (SyncKind::TicketFieldOption, "name" | "color") => put(c, table, field, id, &value)?,
             (SyncKind::TicketFieldOption, "field") => put(c, table, "field_id", id, &value)?,
-            (
-                SyncKind::TicketField | SyncKind::TicketFieldOption | SyncKind::ProjectField,
-                "trashed",
-            ) => put(c, table, field, id, &flag)?,
             (SyncKind::ProjectField, "project") => put(c, table, "project_id", id, &value)?,
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
             (
@@ -4678,7 +4673,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         let format_20 = format_18
             .replace(
                 "project: name archived workflow_guide\n",
-                "project: name archived workflow_guide\nproject_status: project name status_kind color position default trashed\nticket_field: name type trashed\nticket_field_option: field name color position trashed\nproject_field: project field position on_cards types trashed\n",
+                "project: name archived workflow_guide\nproject_status: project name status_kind color position default trashed\nticket_field: name type\nticket_field_option: field name color position trashed\nproject_field: project field position on_cards types trashed\n",
             )
             .replace(
                 "to_status work_action\n",

@@ -103,17 +103,26 @@ fn fence(text: &str) -> String {
         .join(" ")
 }
 
-fn changed(event: &WorkspaceEvent) -> String {
+/// What the event changed, in words. `status_name` names a Project status by ID, a
+/// deleted one too.
+fn changed(event: &WorkspaceEvent, status_name: &dyn Fn(&str) -> Option<String>) -> String {
     let field = |name: &str| event.current.as_ref().and_then(|v| v[name].as_str());
     let previous = |name: &str| event.previous.as_ref().and_then(|v| v[name].as_str());
     match event.kind {
         WorkspaceEventType::TicketCreated => "The ticket was created.".to_owned(),
         WorkspaceEventType::TicketUpdated => "The ticket was edited.".to_owned(),
-        WorkspaceEventType::TicketStatusChanged => format!(
-            "Status changed from {} to {}",
-            previous("status").unwrap_or("unknown"),
-            field("status").unwrap_or("unknown")
-        ),
+        WorkspaceEventType::TicketStatusChanged => {
+            // The Project's status where the event names one, else the kind.
+            let word = |id: Option<&str>, kind: Option<&str>| {
+                id.and_then(status_name)
+                    .unwrap_or_else(|| kind.unwrap_or("unknown").to_owned())
+            };
+            format!(
+                "Status changed from {} to {}",
+                word(previous("project_status"), previous("status")),
+                word(field("project_status"), field("status"))
+            )
+        }
         WorkspaceEventType::TicketTagAdded => {
             format!("Tag added: {}", field("tag").unwrap_or_default())
         }
@@ -125,7 +134,7 @@ fn changed(event: &WorkspaceEvent) -> String {
     }
 }
 
-fn started_by(run: &AutomationRun) -> StartedBy {
+fn started_by(run: &AutomationRun, status_name: &dyn Fn(&str) -> Option<String>) -> StartedBy {
     let (Some(ticket), Some(event)) = (&run.ticket, &run.event) else {
         return match run.definition.trigger {
             Some(Trigger::Schedule { .. }) => StartedBy::Schedule,
@@ -145,7 +154,7 @@ fn started_by(run: &AutomationRun) -> StartedBy {
     };
     StartedBy::Ticket {
         reference: ticket.reference.clone(),
-        data: TicketData::new(&ticket.title, &changed(event)),
+        data: TicketData::new(&ticket.title, &changed(event, status_name)),
     }
 }
 
@@ -451,7 +460,9 @@ impl Workspace {
             step_id: step_id.to_owned(),
             chat_id: chat.id,
             agent,
-            started_by: started_by(run),
+            started_by: started_by(run, &|id| {
+                crate::statuses::name_of(&self.connection, id)
+            }),
         }))))
     }
 }

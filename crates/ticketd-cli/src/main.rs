@@ -2103,7 +2103,7 @@ enum FieldCommand {
         /// assigned Agent. Leave it out to add a field another project already uses
         #[arg(long = "type", value_parser = parse_field_type)]
         kind: Option<FieldType>,
-        /// Show it on the project's cards
+        /// Show it on the project's cards. A new agent field always starts shown
         #[arg(long)]
         on_cards: bool,
         /// Limit it to these ticket types, tags of the Type group
@@ -2694,6 +2694,7 @@ fn argument_help(parents: &[String], id: &str) -> Option<&'static str> {
         "evidence" => "Include evidence",
         "backlinks" => "Include incoming references",
         "provider" => "A provider id from `ticketd source list`",
+        "field" if group == "project" => "The field's name or ID",
         "field" => "The setting to suggest values for",
         "search" => "Only items whose title or text contains this",
         "relationship" => "Only this kind of relationship",

@@ -1351,8 +1351,12 @@ fn merge_records(
     base: Option<&SyncRecord>,
     local: &SyncRecord,
     remote: &SyncRecord,
+    assume_neutral: bool,
 ) -> Result<(SyncRecord, Vec<Conflict>), Error> {
-    let defaults = if local.kind == SyncKind::TicketTagAppearance && base.is_none() {
+    let defaults = if local.kind == SyncKind::TicketTagAppearance
+        && base.is_none()
+        && assume_neutral
+    {
         // Before the first appearance file, the tag's color is already Neutral.
         BTreeMap::from([(
             "color".into(),
@@ -1367,6 +1371,17 @@ fn merge_records(
     }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
+    // Where a status, an option or a field stands: nobody can answer a question about a
+    // number, so the file's is taken and every desktop ends with it.
+    top.conflicts.retain(|conflict| {
+        if conflict.field != "position" {
+            return true;
+        }
+        if let Some(theirs) = &conflict.remote {
+            top.fields.insert(conflict.field.clone(), theirs.clone());
+        }
+        false
+    });
     if ticket_tags::collection(local.kind).is_some() {
         for marker in [ticket_tags::GROUP_VALUES, ticket_tags::SCOPED_TICKET] {
             if [base_fields, &local.fields, &remote.fields]
@@ -1573,7 +1588,7 @@ fn local_view(
             }
             let wanted = projected_copy(connection, wanted)?;
             ticket_tags::align_pending_tag_aliases(connection, &mut applied, &mut local, &wanted)?;
-            merge_records(Some(&applied), &local, &wanted)?.0
+            merge_records(Some(&applied), &local, &wanted, true)?.0
         }
         (Some(applied), Some(wanted)) if kind == SyncKind::Project => {
             let mut applied = Cow::Borrowed(applied);
@@ -1590,9 +1605,9 @@ fn local_view(
                     .fields
                     .insert(PROJECT_GUIDE_FIELD.into(), SyncValue::Text("none".into()));
             }
-            merge_records(Some(&applied), &local, wanted)?.0
+            merge_records(Some(&applied), &local, wanted, true)?.0
         }
-        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted)?.0,
+        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted, true)?.0,
         _ => local,
     }))
 }
@@ -2315,6 +2330,13 @@ impl Workspace {
         let device = device_of(file);
         let status_origin = header_comment(file, STATUS_ORIGIN_LINE).filter(|id| is_guid(id));
         self.applying_incoming(device.as_deref(), |workspace| {
+            // Whether this desktop has finished a run with this folder. A restore and a
+            // disconnect forget that, along with every copy last synced.
+            let synced_before: bool = workspace.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sync_state WHERE last_synced_at IS NOT NULL)",
+                [],
+                |row| row.get(0),
+            )?;
             // A hand edit may name a ticket by its reference; records hold GUIDs.
             resolve_ticket_references(&workspace.connection, &mut remote)?;
             // Check the incoming URL before merge can substitute the local
@@ -2424,13 +2446,21 @@ impl Workspace {
                     }
                     // Two first changes to one Project made the same four statuses:
                     // what each desktop did to them is a change to how they started.
-                    let first = (kind == SyncKind::ProjectStatus && base.is_none())
+                    // After a restore or a reconnect the difference may be between an
+                    // old value and a newer one, so it goes to review.
+                    let first = (kind == SyncKind::ProjectStatus && base.is_none() && synced_before)
                         .then(|| crate::statuses::first_record(&local))
                         .flatten();
+                    // Likewise a tag's color before its first appearance file was
+                    // Neutral. A desktop that has not synced may hold an older color.
+                    let neutral = SyncValue::Text(TicketTagColor::Neutral.as_str().into());
+                    let assume_neutral =
+                        synced_before || local.fields.get("color") == Some(&neutral);
                     merge_records(
                         compatible_base.as_ref().or(base).or(first.as_ref()),
                         &local,
                         incoming,
+                        assume_neutral,
                     )?
                 }
                 None => {
@@ -2623,7 +2653,7 @@ impl Workspace {
                         find_record(connection, kind, &id)?,
                     )
                 {
-                    let (_, conflicts) = merge_records(Some(applied), &local, wanted)?;
+                    let (_, conflicts) = merge_records(Some(applied), &local, wanted, true)?;
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                 }
                 // An Artifact whose Files had not arrived is not here at all yet.
@@ -2643,6 +2673,7 @@ impl Workspace {
                         Some(&ticket_tags::empty_attachment(&id)),
                         &wanted,
                         &waiting,
+                        true,
                     )?;
                     record_conflicts(connection, kind, &id, None, &conflicts)?;
                     wanted = merged;
@@ -2723,7 +2754,7 @@ impl Workspace {
                     &mut choices,
                     &incoming,
                 )?;
-                let (merged, conflicts) = merge_records(Some(&base), &choices, &incoming)?;
+                let (merged, conflicts) = merge_records(Some(&base), &choices, &incoming, true)?;
                 ticket_tags::copy_assignments(&mut local, &merged);
                 let missing = workspace.apply_sync_record(&local)?;
                 let connection = &workspace.connection;
@@ -3624,7 +3655,7 @@ mod tests {
             ("field_20000000-0000-4000-8000-000000000002", number("12.5")),
         ]);
 
-        let (merged, conflicts) = merge_records(Some(&base), &local, &remote).unwrap();
+        let (merged, conflicts) = merge_records(Some(&base), &local, &remote, true).unwrap();
 
         assert_eq!(merged.fields[TEXT], text("Mine"));
         assert_eq!(merged.fields[CHOICES], set(&["a", "b", "c"]));
@@ -3661,7 +3692,7 @@ mod tests {
 
         // Every desktop keeps the same one of the two, without review.
         for (ours, theirs) in [(&local, &remote), (&remote, &local)] {
-            let (merged, conflicts) = merge_records(None, ours, theirs).unwrap();
+            let (merged, conflicts) = merge_records(None, ours, theirs, true).unwrap();
             assert_eq!(merged.fields, local.fields);
             assert_eq!(conflicts, []);
         }

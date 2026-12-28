@@ -135,7 +135,13 @@ fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
     }
     if !ticket.fields.is_empty() {
         entries.push_str("fields:\n");
+        // One name once, as names are read: whatever the capital letters. The fields of
+        // the ticket's Project come first.
+        let mut written = std::collections::BTreeSet::new();
         for field in &ticket.fields {
+            if !written.insert(field.name.to_lowercase()) {
+                continue;
+            }
             let name = serde_json::to_string(&field.name)?;
             // A choice by its option names.
             let value = match &field.value {

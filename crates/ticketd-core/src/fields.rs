@@ -28,7 +28,7 @@ pub(crate) const STORAGE: Storage = Storage {
             requires: &[],
             apply: migrate,
             tables: &[
-                Table::exported("ticket_fields", "id, name, type, trashed", Moves),
+                Table::exported("ticket_fields", "id, name, type", Moves),
                 Table::exported(
                     "project_fields",
                     "id, project_id, field_id, position, on_cards, types, trashed",
@@ -71,8 +71,7 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
         "CREATE TABLE IF NOT EXISTS ticket_fields (
             id TEXT NOT NULL PRIMARY KEY,
             name TEXT NOT NULL,
-            type TEXT NOT NULL,
-            trashed INTEGER NOT NULL DEFAULT 0);
+            type TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS project_fields (
             id TEXT NOT NULL PRIMARY KEY,
             project_id TEXT,
@@ -82,6 +81,7 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
             types TEXT NOT NULL DEFAULT '[]',
             trashed INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX IF NOT EXISTS project_fields_by_project ON project_fields(project_id);
+         CREATE INDEX IF NOT EXISTS project_fields_by_field ON project_fields(field_id);
          CREATE TABLE IF NOT EXISTS ticket_field_values (
             ticket_id TEXT NOT NULL,
             field_id TEXT NOT NULL,
@@ -439,16 +439,11 @@ impl Def {
     /// the option is deleted or has not arrived yet.
     pub(crate) fn arriving(&self, value: &SyncValue) -> Result<Option<SyncValue>, Error> {
         if !self.is_choice() {
-            // By hand, `yes` and `no` can only mean a tick and no tick.
-            let input = match (self.kind, value) {
-                (FieldType::Checkbox, SyncValue::Text(text))
-                    if text.eq_ignore_ascii_case("yes") || text.eq_ignore_ascii_case("no") =>
-                {
-                    Value::Bool(text.eq_ignore_ascii_case("yes"))
-                }
-                _ => input_of(value),
-            };
-            return self.normalize(&input);
+            return self.normalize(&input_of(value));
+        }
+        // An empty text empties a choice as it does every other type.
+        if matches!(value, SyncValue::Text(text) if text.trim().is_empty()) {
+            return Ok(None);
         }
         let given = members(value);
         if given.is_empty() || (self.kind == FieldType::Single && given.len() > 1) {
@@ -493,20 +488,19 @@ impl Def {
             }
             .map(SyncValue::Number),
             FieldType::Date => text
-                // Ten characters: chrono also reads a signed, longer year.
-                .filter(|text| text.len() == 10)
-                .filter(|text| {
-                    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
-                        .is_ok_and(|day| day.format("%Y-%m-%d").to_string() == **text)
-                })
+                .filter(|text| is_day(text))
                 .map(|text| SyncValue::Text(text.into())),
             FieldType::Link => text
                 .filter(|text| is_link(text))
                 .map(|text| SyncValue::Text(text.into())),
             FieldType::Checkbox => {
+                // `yes` and `no` can only mean a tick and no tick.
+                let is = |text: &str, words: [&str; 2]| {
+                    words.iter().any(|word| text.eq_ignore_ascii_case(word))
+                };
                 let ticked = match (text, input) {
-                    (Some(text), _) if text.eq_ignore_ascii_case("true") => true,
-                    (Some(text), _) if text.eq_ignore_ascii_case("false") => false,
+                    (Some(text), _) if is(text, ["true", "yes"]) => true,
+                    (Some(text), _) if is(text, ["false", "no"]) => false,
                     (None, Value::Bool(ticked)) => *ticked,
                     _ => return Err(refuse()),
                 };
@@ -634,7 +628,25 @@ pub(crate) fn defs(
         .collect::<Result<_, _>>()?)
 }
 
-/// The field with this id, trashed or not.
+/// Whether `text` is a calendar day, as a field stores it.
+pub(crate) fn is_day(text: &str) -> bool {
+    // Ten characters: chrono also reads a signed, longer year.
+    text.len() == 10
+        && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .is_ok_and(|day| day.format("%Y-%m-%d").to_string() == text)
+}
+
+/// Whether some Project uses the field whose ID is the SQL expression `field`. It is
+/// never stored: a value of its own would sync apart from the rows it follows from, and
+/// one desktop's removal could then hide a field another just gave a Project.
+pub(crate) fn used_sql(field: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM project_fields used WHERE used.field_id = {field}
+            AND used.project_id IS NOT NULL AND used.trashed = 0)"
+    )
+}
+
+/// The field with this id, used or not.
 pub(crate) fn by_id(connection: &Connection, field_id: &str) -> Result<Option<Def>, Error> {
     Ok(defs(
         connection,
@@ -661,8 +673,9 @@ pub(crate) fn find(
         connection,
         &format!(
             "SELECT f.id, f.name, f.type, {} FROM ticket_fields f
-              WHERE f.id = ?1 AND f.trashed = 0 AND NOT {removed_here}",
-            options_sql("f.id")
+              WHERE f.id = ?1 AND {} AND NOT {removed_here}",
+            options_sql("f.id"),
+            used_sql("f.id")
         ),
         params![key, project_id],
     )?
@@ -675,7 +688,7 @@ pub(crate) fn find(
         &format!(
             "SELECT f.id, f.name, f.type, {} FROM project_fields p
                JOIN ticket_fields f ON f.id = p.field_id
-              WHERE p.project_id = ?1 AND p.trashed = 0 AND f.trashed = 0
+              WHERE p.project_id = ?1 AND p.trashed = 0
               ORDER BY p.position, f.id",
             options_sql("f.id")
         ),
@@ -686,8 +699,9 @@ pub(crate) fn find(
         &format!(
             "SELECT f.id, f.name, f.type, {} FROM ticket_field_values v
                JOIN ticket_fields f ON f.id = v.field_id
-              WHERE v.ticket_id = ?1 AND f.trashed = 0 AND NOT {removed_here}",
-            options_sql("f.id")
+              WHERE v.ticket_id = ?1 AND {} AND NOT {removed_here}",
+            options_sql("f.id"),
+            used_sql("f.id")
         ),
         params![ticket_id, project_id],
     )?;
@@ -854,10 +868,11 @@ pub(crate) fn row_sql(row: &str) -> String {
         "(SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type,
              'position', p.position, 'options', json({}), 'value', v.value))
             FROM ticket_field_values v
-            JOIN ticket_fields f ON f.id = v.field_id AND f.trashed = 0
+            JOIN ticket_fields f ON f.id = v.field_id AND {}
             LEFT JOIN project_fields p ON p.project_id = {row}.project_id AND p.field_id = f.id
            WHERE v.ticket_id = {row}.id AND COALESCE(p.trashed, 0) = 0)",
-        options_sql("f.id")
+        options_sql("f.id"),
+        used_sql("f.id")
     )
 }
 
@@ -936,7 +951,7 @@ fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldC
     let mut statement = connection.prepare_cached(&format!(
         "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
            FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE p.trashed = 0 AND f.trashed = 0 AND p.project_id IS NOT NULL
+          WHERE p.trashed = 0 AND p.project_id IS NOT NULL
           ORDER BY p.project_id, p.position, f.id",
         options_sql("f.id")
     ))?;
@@ -996,7 +1011,7 @@ fn list(
             "SELECT f.id, f.name, f.type, p.on_cards, p.types, {tickets}, {options},
                     CASE p.types WHEN '[]' THEN 0 ELSE {kept} END
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-              WHERE p.project_id = ?1 AND p.trashed = ?2 AND (f.trashed = 0 OR ?2)
+              WHERE p.project_id = ?1 AND p.trashed = ?2
               ORDER BY p.position, f.id"
         ))?
         .query_map(params![project_id, removed], |row| {
@@ -1210,9 +1225,10 @@ fn join(
 fn shared(connection: &Connection, text: &str) -> Result<(String, String), Error> {
     let mut fields = connection
         // Each Project has an Agent field of its own.
-        .prepare(
-            "SELECT id, name FROM ticket_fields WHERE trashed = 0 AND type <> 'agent' ORDER BY id",
-        )?
+        .prepare(&format!(
+            "SELECT f.id, f.name FROM ticket_fields f WHERE f.type <> 'agent' AND {} ORDER BY f.id",
+            used_sql("f.id")
+        ))?
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
@@ -1318,13 +1334,6 @@ fn set_removed(
         "UPDATE project_fields SET trashed = ?3 WHERE project_id = ?1 AND field_id = ?2",
         params![project_id, field_id, removed],
     )?;
-    // The field goes to Trash only when no Project uses it any more.
-    connection.execute(
-        "UPDATE ticket_fields SET trashed = NOT EXISTS (
-             SELECT 1 FROM project_fields WHERE field_id = ?1 AND trashed = 0)
-          WHERE id = ?1",
-        [field_id],
-    )?;
     Ok(())
 }
 
@@ -1370,9 +1379,11 @@ impl Workspace {
             // Only the Agent field has a fixed ID, so only it can be here already.
             scope.execute(
                 "INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, trashed = 0",
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name",
                 params![id, name, kind.as_str()],
             )?;
+            // The switch rules the Agent's face, which cards showed before the field.
+            let on_cards = on_cards || kind == FieldType::Agent;
             join(scope, project_id, &id, on_cards, types, place)?;
             list(scope, project_id, false)
         })
