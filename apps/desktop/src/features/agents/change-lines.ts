@@ -46,6 +46,8 @@ function trigger({ trigger }: AutomationDefinition): string {
       return "A ticket is updated";
     case "activity_created":
       return "An update is posted";
+    case "agent_assigned":
+      return "An Agent is assigned";
     case "by_hand":
       return "Only when you run it";
   }

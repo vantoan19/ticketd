@@ -9,6 +9,7 @@ import {
   folderName,
   projectName,
   scheduleText,
+  statusText,
   textInWords,
 } from "@/features/automations/automation-text";
 import { TRIGGER_ID } from "@/features/automations/canvas-layout";
@@ -30,6 +31,7 @@ export const TRIGGER_KINDS: Record<AutomationTrigger["kind"], string> = {
   tag_added: "When a tag is added",
   tag_removed: "When a tag is removed",
   activity_created: "When an update is posted",
+  agent_assigned: "When an Agent is assigned",
   schedule: "On a schedule",
   by_hand: "By hand",
 };
@@ -64,10 +66,14 @@ export type Card = {
   menu: "choose-trigger" | "change-trigger" | "step";
 };
 
-/** `only` is the line its conditions add (see `conditionsLine`). */
+/**
+ * `only` is the line its conditions add (see `conditionsLine`); `projects` names a
+ * Project status, where the list is at hand.
+ */
 export function triggerCard(
   trigger: AutomationDefinition["trigger"],
   only?: string,
+  projects?: Project[],
 ): Card {
   if (!trigger)
     return {
@@ -81,7 +87,11 @@ export function triggerCard(
   const kind = TRIGGER_KINDS[trigger.kind];
   const detail = only ? { detail: only } : {};
   if (trigger.kind === "status_changed") {
-    const { to, from } = trigger;
+    const to =
+      trigger.to && statusText(trigger.to, trigger.to_project_status, projects);
+    const from =
+      trigger.from &&
+      statusText(trigger.from, trigger.from_project_status, projects);
     return {
       id: TRIGGER_ID,
       kind,
@@ -171,7 +181,10 @@ export function stepCard(
             ? [`Remove tag ${change.tag.trim()}`, true]
             : ["Remove a tag", false]
           : change?.action === "set_status"
-            ? [`Set status to ${change.status}`, true]
+            ? [
+                `Set status to ${statusText(change.status, change.project_status, projects)}`,
+                true,
+              ]
             : change?.action === "post_update"
               ? ["Post an update", change.text.trim() !== ""]
               : ["Choose a change", false];
@@ -243,7 +256,7 @@ export function checkWords(
       : "";
   if (check.kind === "status")
     return check.status
-      ? `status ${check.is ? "is" : "is not"} ${check.status}`
+      ? `status ${check.is ? "is" : "is not"} ${statusText(check.status, check.project_status, projects)}`
       : "";
   if (check.project_id === undefined) return "";
   if (check.project_id === null)
