@@ -29,7 +29,12 @@ const refSchema = lazySchema(() =>
   z.object({ id: z.string(), name: z.string(), color: colorSchema }),
 );
 const previewSchema = lazySchema(() =>
-  z.object({ tickets: z.number(), suggested: refSchema.nullable() }),
+  z.object({
+    tickets: z.number(),
+    /** The Automations the deletion switches off on this computer. */
+    automations: z.number().default(0),
+    suggested: refSchema.nullable(),
+  }),
 );
 const removedSchema = lazySchema(() =>
   z.object({

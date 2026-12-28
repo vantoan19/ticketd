@@ -191,7 +191,12 @@ function libraryGroups(automations: Automation[]) {
 export function AutomationsView({
   openRun,
   onRunOpened,
+  openAutomation: asking,
+  onAutomationOpened,
 }: {
+  /** An Automation to open, asked for from a status it starts at. */
+  openAutomation?: { id: string; key: number } | null;
+  onAutomationOpened?: () => void;
   /** A run to open, asked for elsewhere; a new `key` asks again. */
   openRun?: { id: string; key: number } | null;
   /**
@@ -331,6 +336,19 @@ export function AutomationsView({
       )
       .finally(opened);
   }, [asked, askedKey, failed]);
+
+  const [shownAsk, setShownAsk] = useState<number | null>(null);
+  if (asking && asking.key !== shownAsk) {
+    setShownAsk(asking.key);
+    setTab("automations");
+    setExpanded(false);
+    setRun(null);
+    setOpenIds((current) => ({ ...current, automations: asking.id }));
+  }
+  const automationOpened = useEffectEvent(() => onAutomationOpened?.());
+  useEffect(() => {
+    if (asking) automationOpened();
+  }, [asking]);
 
   const openId = openIds[tab];
   const automationList = useRef<HTMLUListElement>(null);

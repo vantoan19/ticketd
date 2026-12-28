@@ -314,6 +314,7 @@
 
 /* The way down to a step's tickets, with room for what starts there. */
 .wf-here {
+  container: wf-here / inline-size;
   position: relative;
   display: flex;
   flex: none;
@@ -334,6 +335,77 @@
   display: grid;
   width: 24px;
   height: 24px;
+}
+.wf-drop .wf-add {
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.wf-drop .wf-add:not(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--background);
+  color: var(--disabled-foreground);
+  box-shadow: none;
+}
+.wf-step:is(:hover:not(:has(.wf-line:hover)), [data-selected])
+  .wf-drop
+  .wf-add:not([aria-expanded="true"]) {
+  color: var(--icon-foreground);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.wf-auto ~ .wf-drop .wf-add:not([aria-expanded="true"], :focus-visible) {
+  opacity: 0;
+}
+.wf-step:is(:hover:not(:has(.wf-line:hover)), [data-selected])
+  .wf-auto
+  ~ .wf-drop
+  .wf-add {
+  opacity: 1;
+}
+.wf-add[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1.5px var(--foreground);
+}
+@media (hover: none) {
+  .wf-drop .wf-add.wf-add {
+    opacity: 1;
+  }
+}
+/* One Automation that starts there. */
+.wf-auto {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding-inline: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--input);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.wf-auto > svg {
+  flex: none;
+  margin-inline: 3px 0;
+  color: var(--icon-foreground);
+}
+.wf-auto:hover {
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+.wf-auto:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wf-auto[data-off],
+.wf-off {
+  color: var(--muted-foreground);
+}
+@container wf-here (width < 140px) {
+  .wf-verb {
+    display: none;
+  }
 }
 .wf-column {
   display: flex;
@@ -481,6 +553,7 @@
     border-inline-start: 1.5px dashed var(--input);
   }
   .wf-here {
+    container-type: normal;
     flex-flow: row;
     min-height: 0;
     padding: 0;
@@ -600,4 +673,54 @@
   color: var(--destructive);
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
+}
+
+/* What starts there, in the panel. */
+.wf-auto-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.wf-auto-row > svg {
+  justify-self: center;
+  color: var(--icon-foreground);
+}
+.wf-auto-row > button:not([role]) {
+  display: grid;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tag-radius);
+  background: none;
+  color: var(--foreground);
+  text-align: start;
+}
+.wf-auto-row > button:not([role]):hover b {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.wf-auto-row b {
+  font-weight: 500;
+}
+.wf-auto-row small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-panel-add {
+  align-self: flex-start;
+  margin-inline-start: -8px;
+}
+.wf-panel-add > .ui-button {
+  color: var(--muted-foreground);
+}
+.wf-panel-add > .ui-button:hover {
+  color: var(--foreground);
 }

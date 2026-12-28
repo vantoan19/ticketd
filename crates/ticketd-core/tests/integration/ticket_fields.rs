@@ -1138,3 +1138,40 @@ fn a_row_shows_what_its_ticket_shows_and_projects_list_their_fields() {
     assert_eq!(listed[&project][1].id, channel);
     assert_eq!(listed[&project][1].options.len(), 2);
 }
+
+#[test]
+fn a_limited_field_counts_the_tickets_of_other_types_that_keep_a_value() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, world.project.clone());
+    add(workspace, &project, "Severity", FieldType::Text);
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let mut reference = String::new();
+    for title in ["A bug", "Now a task"] {
+        reference = workspace
+            .create_ticket_with_fields(
+                title,
+                Some(&project),
+                None,
+                values(&[("Severity", json!("High"))]),
+            )
+            .unwrap()
+            .reference;
+    }
+    let kept = |workspace: &Workspace| workspace.project_fields(&project).unwrap()[0].kept;
+    assert_eq!(kept(workspace), 0, "no type limits it yet");
+    workspace
+        .edit_project_field(
+            &project,
+            "Severity",
+            ProjectFieldEdit {
+                types: Some(vec!["bug".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(kept(workspace), 2);
+    workspace.add_tag(&reference, "bug").unwrap();
+    assert_eq!(kept(workspace), 1);
+}

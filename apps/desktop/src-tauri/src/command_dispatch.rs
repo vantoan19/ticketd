@@ -27,11 +27,11 @@ use crate::{
     diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
     graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
     participation_commands, plan_commands, plan_record_commands, project_commands,
-    project_status_commands, proposal_commands, pull_request_refresh, quick_capture,
-    quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
-    source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
-    ticket_record_commands, updates, upgrade_progress, webview_report, workspace_commands,
-    worktree_storage_commands,
+    project_field_commands, project_status_commands, proposal_commands, pull_request_refresh,
+    quick_capture, quick_capture_prefs, restore_points, review_commands, s3_commands,
+    screen_capture, source_commands, sync_commands, tag_group_organizing_commands, terminal,
+    ticket_commands, ticket_record_commands, updates, upgrade_progress, webview_report,
+    workspace_commands, worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -66,6 +66,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     plan_commands::COMMAND_FAMILY,
     plan_record_commands::COMMAND_FAMILY,
     project_commands::COMMAND_FAMILY,
+    project_field_commands::COMMAND_FAMILY,
     project_status_commands::COMMAND_FAMILY,
     pull_request_refresh::COMMAND_FAMILY,
     quick_capture::COMMAND_FAMILY,

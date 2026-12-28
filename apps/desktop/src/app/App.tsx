@@ -179,7 +179,10 @@ import {
   type AgentRoute,
 } from "@/features/agents/route";
 import { ChatFeatureWhileShown } from "@/features/chats/ChatFeatureWhileShown";
-import { RunNavigation } from "@/features/automations/navigation";
+import {
+  AutomationNavigation,
+  RunNavigation,
+} from "@/features/automations/navigation";
 import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/use-chats";
@@ -622,8 +625,15 @@ function AppContent() {
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
   };
-  const openWorkflow = (projectId: string) =>
+  /** The status a Board column asked the workflow page to show open. */
+  const [workflowStep, setWorkflowStep] = useState<{
+    projectId: string;
+    step: string;
+  } | null>(null);
+  const openWorkflow = (projectId: string, step?: string) => {
+    setWorkflowStep(step ? { projectId, step } : null);
     nav.openRecord("workflow", { key: projectId });
+  };
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
       mode: "review",
@@ -1304,6 +1314,15 @@ function AppContent() {
     nav.goTo("automations");
   };
   useAutomationNotifications(openNotifiedTicket, openRun);
+  /** The Automation a status asked to see, opened by the Automations page. */
+  const [automationTarget, setAutomationTarget] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
+  const openAutomation = (id: string) => {
+    setAutomationTarget({ id, key: Date.now() });
+    nav.goTo("automations");
+  };
   const hasWorkspaceBand = Boolean(workspaceProblem || recoveryNotices);
   const bandReserved = useBandContinuity(
     hasWorkspaceBand,
@@ -1474,7 +1493,11 @@ function AppContent() {
       registry={mainObjectTabs.registry}
       extensions={recordTabExtensions}
     >
-      <PageNavigation run={openRun} workflow={openWorkflow}>
+      <PageNavigation
+        run={openRun}
+        automation={openAutomation}
+        workflow={openWorkflow}
+      >
         <SaveAsArtifactProvider
           onSaved={(saved, overtaken) => {
             nav.places.remember("artifacts", ARTIFACTS_PLACE_KEY, {
@@ -2650,6 +2673,12 @@ function AppContent() {
                                                 projects={projects}
                                                 known={workspace.projectsKnown}
                                                 projectId={preparedPlace.key}
+                                                opened={
+                                                  workflowStep?.projectId ===
+                                                  preparedPlace.key
+                                                    ? workflowStep.step
+                                                    : undefined
+                                                }
                                                 onTickets={(id) =>
                                                   scope("all", id)
                                                 }
@@ -2666,6 +2695,12 @@ function AppContent() {
                                                 }
                                               >
                                                 <AutomationsView
+                                                  openAutomation={
+                                                    automationTarget
+                                                  }
+                                                  onAutomationOpened={() =>
+                                                    setAutomationTarget(null)
+                                                  }
                                                   openRun={runTarget}
                                                   onRunOpened={() =>
                                                     setRunTarget(null)
@@ -2918,20 +2953,24 @@ function PreferenceFailure({
   return null;
 }
 
-/** The pages a view can jump to: an Automation's run and a Project's workflow. */
+/** The pages a view can jump to: an Automation, its run and a Project's workflow. */
 function PageNavigation({
   run,
+  automation,
   workflow,
   children,
 }: {
   run: (runId: string) => void;
-  workflow: (projectId: string) => void;
+  automation: (automationId: string) => void;
+  workflow: (projectId: string, step?: string) => void;
   children: ReactNode;
 }) {
   return (
     <SteadyProvider context={RunNavigation} value={run}>
-      <SteadyProvider context={WorkflowNavigation} value={workflow}>
-        {children}
+      <SteadyProvider context={AutomationNavigation} value={automation}>
+        <SteadyProvider context={WorkflowNavigation} value={workflow}>
+          {children}
+        </SteadyProvider>
       </SteadyProvider>
     </SteadyProvider>
   );

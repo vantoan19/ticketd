@@ -182,11 +182,13 @@ pub struct FieldOption {
 }
 
 /// A deleted option; [`Workspace::restore_field_option`] takes it back.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldOptionRemoval {
     pub id: String,
     pub name: String,
     /// Tickets holding it in any Project, those in Trash excluded.
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub tickets: u64,
 }
 
@@ -213,6 +215,7 @@ pub(crate) fn history_sql(row: &str) -> String {
 }
 
 /// One field of a Project.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectField {
     pub id: String,
@@ -223,8 +226,14 @@ pub struct ProjectField {
     /// The ticket types it shows on; empty means all.
     pub types: Vec<String>,
     /// Tickets of the Project holding a value, those in Trash excluded.
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub tickets: u64,
+    /// Those of them whose type the field is not shown on: they keep their value.
+    #[serde(default)]
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
+    pub kept: u64,
     /// A choice field's options in order.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<FieldOption>,
 }
@@ -245,11 +254,13 @@ pub struct ProjectFieldColumn {
 }
 
 /// A field removed from a Project; [`Workspace::restore_project_field`] takes it back.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFieldRemoval {
     pub id: String,
     pub name: String,
     /// Tickets of the Project holding a value, those in Trash excluded.
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "number"))]
     pub tickets: u64,
 }
 
@@ -959,24 +970,34 @@ fn list(
     removed: bool,
 ) -> Result<Vec<ProjectField>, Error> {
     projects::find(connection, project_id)?;
+    // The Project's tickets that hold the field, and of those the ones meeting `also`.
+    let holding = |also: &str| {
+        format!(
+            "CASE f.type WHEN 'agent' THEN
+                 (SELECT COUNT(*) FROM tickets t WHERE t.project_id = ?1 AND t.trashed = 0
+                     AND t.assigned_agent_id IS NOT NULL {also})
+             ELSE
+                 (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
+                   WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0 {also}
+                     AND (f.type NOT IN ('single', 'multiple') OR EXISTS (
+                         SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
+                             ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0)))
+             END"
+        )
+    };
+    let tickets = holding("");
+    let kept = holding(
+        "AND NOT EXISTS (SELECT 1 FROM ticket_tags g JOIN json_each(p.types) y
+             ON y.value = g.tag_name WHERE g.ticket_id = t.id)",
+    );
+    let options = options_sql("f.id");
     let rows = connection
         .prepare_cached(&format!(
-            "SELECT f.id, f.name, f.type, p.on_cards, p.types,
-                    CASE f.type WHEN 'agent' THEN
-                        (SELECT COUNT(*) FROM tickets t WHERE t.project_id = ?1 AND t.trashed = 0
-                            AND t.assigned_agent_id IS NOT NULL)
-                    ELSE
-                        (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-                          WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0
-                            AND (f.type NOT IN ('single', 'multiple') OR EXISTS (
-                                SELECT 1 FROM json_tree(v.value) j JOIN ticket_field_options o
-                                    ON o.id = j.value AND o.field_id = f.id AND o.trashed = 0)))
-                    END,
-                    {}
+            "SELECT f.id, f.name, f.type, p.on_cards, p.types, {tickets}, {options},
+                    CASE p.types WHEN '[]' THEN 0 ELSE {kept} END
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
               WHERE p.project_id = ?1 AND p.trashed = ?2 AND (f.trashed = 0 OR ?2)
-              ORDER BY p.position, f.id",
-            options_sql("f.id")
+              ORDER BY p.position, f.id"
         ))?
         .query_map(params![project_id, removed], |row| {
             Ok((
@@ -987,16 +1008,18 @@ fn list(
                 row.get::<_, String>(4)?,
                 row.get::<_, u64>(5)?,
                 options_at(row, 6)?,
+                row.get::<_, u64>(7)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut fields = Vec::new();
-    for (id, name, kind, on_cards, types, tickets, options) in rows {
+    for (id, name, kind, on_cards, types, tickets, options, kept) in rows {
         let Some(kind) = FieldType::parse(&kind) else {
             continue;
         };
         fields.push(ProjectField {
             tickets,
+            kept,
             types: serde_json::from_str(&types)?,
             id,
             name,
