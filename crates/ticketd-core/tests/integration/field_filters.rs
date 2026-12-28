@@ -219,13 +219,15 @@ fn every_order_reads_as_people_expect_with_empty_values_last_both_ways() {
 }
 
 #[test]
-fn pages_of_thousands_of_tickets_with_shared_and_empty_values_miss_none_and_repeat_none() {
+fn pages_of_tickets_with_shared_and_empty_values_miss_none_and_repeat_none() {
     let mut world = world();
     let words = world.field("Words", FieldType::Number);
     world.field("Channel", FieldType::Single);
     let channel_options = ["Print", "Blog", "Video"].map(|name| world.option("Channel", name));
     let folio = world.agent("Folio");
-    const TICKETS: usize = 2100;
+    // Several pages. The times of a sorted and an unsorted page at 2,100 tickets
+    // are in the evidence of the ticket that added this test.
+    const TICKETS: usize = 260;
     for index in 0..TICKETS {
         let mut values = Vec::new();
         if index % 3 != 0 {

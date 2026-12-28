@@ -37,8 +37,6 @@ struct Arguments {
 }
 
 #[derive(Subcommand)]
-// Parsed once a run, so the size of the largest variant costs nothing.
-#[allow(clippy::large_enum_variant)]
 enum CliCommand {
     /// Read bundled CLI guides or install the agent discovery skill (no workspace access)
     Skills {
@@ -1184,7 +1182,7 @@ enum Command {
     /// List tickets with combined filters
     List {
         #[command(flatten)]
-        filters: FindArgs,
+        filters: Box<FindArgs>,
         #[arg(long)]
         latest_update: bool,
     },
@@ -1232,7 +1230,7 @@ enum Command {
     Search {
         query: String,
         #[command(flatten)]
-        filters: FindArgs,
+        filters: Box<FindArgs>,
         #[arg(long)]
         latest_update: bool,
     },
