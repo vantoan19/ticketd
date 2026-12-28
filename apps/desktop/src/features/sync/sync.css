@@ -2,8 +2,6 @@
 
 /* Workspace sync: one surface, the picture then the rail. */
 .settings-sync {
-  --set-top: 20px;
-  --set-inset: 12px;
   margin-top: var(--set-top);
 }
 .settings-sync:has(> .sync-rail) > .sync-block {

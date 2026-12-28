@@ -759,6 +759,23 @@ test("records changed on two computers are reviewed from the status stop", async
   expect(within(stop).getByRole("button", { name: "Review" })).toBeTruthy();
 });
 
+test("a failed first download keeps the far link off and this computer empty", async () => {
+  api.status.mockResolvedValue(
+    syncStatus({
+      state: "needs_attention",
+      recovery: "offline",
+      first_sync: { direction: "download", done: 10, total: 100 },
+    }),
+  );
+  const { container } = show();
+  await screen.findByText("Offline");
+  const links = container.querySelectorAll(".sync-map .map-link");
+  expect(links[0]?.getAttribute("data-state")).toBe("broken");
+  expect(links[1]?.getAttribute("data-state")).toBe("off");
+  const firstScreen = container.querySelector(".sync-map .pic-screen");
+  expect(firstScreen?.getAttribute("data-empty")).toBe("true");
+});
+
 test("a first sync that stopped shows why on the status row, with its fix and Disconnect", async () => {
   api.status.mockResolvedValue(
     syncStatus({

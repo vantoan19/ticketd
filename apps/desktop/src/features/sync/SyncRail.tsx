@@ -39,7 +39,8 @@ export function SyncMap({
   const now = useNow();
   const [all, setAll] = useState(false);
   const connected = status?.connection === "connected";
-  const first = connected && !status.recovery ? status.first_sync : null;
+  const rawFirst = connected ? status.first_sync : null;
+  const first = rawFirst && !status?.recovery ? rawFirst : null;
   const signedIn = connected || status?.connection === "choosing";
   const near: MapLinkState = !signedIn
     ? "off"
@@ -55,7 +56,7 @@ export function SyncMap({
   const joining = way === "join" && !connected;
   const list = others ?? [];
   const far: MapLinkState =
-    connected && list.length > 0 && !first ? "on" : "off";
+    connected && list.length > 0 && !rawFirst ? "on" : "off";
   const moved =
     first && first.total > 0
       ? Math.min(1, Math.max(0, first.done / first.total))
@@ -76,7 +77,7 @@ export function SyncMap({
   return (
     <div className="sync-map">
       <div className="map-node">
-        <Screen empty={joining || first?.direction === "download"} />
+        <Screen empty={joining || rawFirst?.direction === "download"} />
         <span className="map-name">{name ?? "This computer"}</span>
         <span className="map-note">This computer</span>
       </div>

@@ -222,7 +222,7 @@
     .ui-path-text,
     .ui-path-text *
   ) {
-  line-height: 18px;
+  line-height: var(--text-ui-line);
 }
 .settings-list-row[data-variant="stacked"] .settings-list-row-main {
   flex: none;

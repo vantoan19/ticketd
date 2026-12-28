@@ -591,7 +591,7 @@ function StopSyncing({ status }: { status: SyncStatus }) {
       number={2}
       setting="Stop syncing on this computer"
       state="done"
-      icon={<StorageMark provider={status.provider} size={15} />}
+      icon={<StorageMark provider={status.provider} size={14} />}
       title={storageName(status.provider).full}
       answer={
         <span className="wrap-anywhere">

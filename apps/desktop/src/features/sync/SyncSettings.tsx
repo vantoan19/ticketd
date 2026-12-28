@@ -97,6 +97,7 @@ export function SyncSettings({
   const [prevAt, setPrevAt] = useState<1 | 2 | 3 | 4>(at);
   if (at !== prevAt) {
     setPrevAt(at);
+    if (at === 1) setWay(null);
     setStep2Busy(false);
     setChoosingBusy(false);
   }
