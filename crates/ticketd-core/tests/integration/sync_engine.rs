@@ -4,7 +4,15 @@
 //! only through `Workspace::sync_now`.
 #![allow(clippy::unwrap_used)] // Setup and sync runs that fail must fail the test.
 
-use std::io::Cursor;
+use std::{
+    io::Cursor,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
 use ticketd_core::{
     ActivityFeedEntry, Error, EvidenceInput, EvidenceKind, RecordKind, Status, SyncKind,
@@ -15,7 +23,7 @@ use ticketd_core::{
     },
 };
 
-use crate::support::sync_desks::{Devices, desks};
+use crate::support::sync_desks::{Devices, desks, intercepted};
 
 const NAMES: [&str; 3] = ["Desk A", "Desk B", "Desk C"];
 
@@ -1206,34 +1214,132 @@ fn a_parent_loop_made_again_on_purpose_is_reported_again() {
     }
 }
 
-#[test]
-fn an_upload_that_replaced_an_unseen_change_from_another_device_merges_it_back() {
-    let mut devices = devices();
+/// Desk A changes the title of a shared ticket, and another device's upload of
+/// the same file, with one more tag, lands just before Desk A's own.
+fn retitled_while_a_tag_slips_in(devices: &mut Devices) -> String {
     let reference = devices.shared_ticket("Login");
     let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
-    // The other device's upload: the same file with one more tag.
     let (_, synced) = devices.remote_text(RemoteKind::Ticket, &id);
     let theirs = synced.replacen("trashed: false\n", "tags: [urgent]\ntrashed: false\n", 1);
     assert_ne!(theirs, synced);
     devices.remote.write_unseen_before_next_update(
-        &RemoteKey::new(RemoteKind::Ticket, id.clone()),
+        &RemoteKey::new(RemoteKind::Ticket, id),
         theirs.as_bytes(),
     );
     devices.workspaces[0]
         .change_ticket(&reference, title("Sign in"))
         .unwrap();
+    reference
+}
 
-    // The storage accepts the update although the tag landed first.
-    assert_eq!(devices.sync(0).uploaded, 1);
+fn assert_both_changes_are_everywhere(devices: &mut Devices, reference: &str) {
     devices.settle([0, 1, 2]);
-
     devices.assert_converged();
     for workspace in &devices.workspaces {
-        let ticket = workspace.show_ticket(&reference).unwrap();
+        let ticket = workspace.show_ticket(reference).unwrap();
         assert_eq!(ticket.title, "Sign in");
         assert_eq!(ticket.tags, ["urgent"]);
         assert_eq!(workspace.sync_conflicts().unwrap(), []);
     }
+}
+
+#[test]
+fn an_upload_that_replaced_an_unseen_change_from_another_device_merges_it_back() {
+    let mut devices = devices();
+    let reference = retitled_while_a_tag_slips_in(&mut devices);
+
+    // The storage accepts the update although the tag landed first.
+    assert_eq!(devices.sync(0).uploaded, 1);
+
+    assert_both_changes_are_everywhere(&mut devices, &reference);
+}
+
+#[test]
+fn a_replaced_change_is_merged_by_the_next_run_when_the_storage_could_not_be_asked_for_it() {
+    let mut devices = devices();
+    let reference = retitled_while_a_tag_slips_in(&mut devices);
+
+    // The update is stored, then the connection fails.
+    devices
+        .remote
+        .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
+    let failed = devices.try_sync(0);
+    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
+    assert_eq!((failed.uploaded, failed.pending), (1, 1));
+
+    assert_both_changes_are_everywhere(&mut devices, &reference);
+}
+
+#[test]
+fn only_the_record_waits_whose_replaced_change_the_storage_refuses_to_show() {
+    let refused = RemoteError::Other("refused".into());
+    for (replaced, error) in [
+        (true, refused.clone()),
+        (false, refused),
+        (true, RemoteError::Offline),
+    ] {
+        let mut devices = devices();
+        let reference = if replaced {
+            retitled_while_a_tag_slips_in(&mut devices)
+        } else {
+            let reference = devices.shared_ticket("Login");
+            devices.workspaces[0]
+                .change_ticket(&reference, title("Sign in"))
+                .unwrap();
+            reference
+        };
+        devices
+            .remote
+            .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
+        devices.try_sync(0);
+        devices.workspaces[0].create_ticket("Unrelated").unwrap();
+
+        devices.remote.fail(RemoteOp::Revisions, 1, error.clone());
+        let report = devices.sync(0);
+        assert_eq!((report.uploaded, report.pending), (1, 1));
+        let notices = devices.workspaces[0].sync_notices().unwrap();
+        let told = notices.iter().any(|notice| {
+            matches!(&notice.notice, SyncNoticeKind::UnreadableFile { reason, .. } if *reason == error.to_string())
+        });
+        assert!(told, "{error}: {notices:?}");
+
+        devices.settle([0, 1, 2]);
+        devices.assert_converged();
+        for workspace in &devices.workspaces {
+            let ticket = workspace.show_ticket(&reference).unwrap();
+            assert_eq!(ticket.title, "Sign in");
+            assert_eq!(ticket.tags.len(), usize::from(replaced));
+            assert_eq!(workspace.sync_conflicts().unwrap(), []);
+            assert_eq!(workspace.sync_notices().unwrap(), []);
+        }
+    }
+}
+
+#[test]
+fn the_trace_of_a_replaced_file_stays_when_the_check_after_its_update_fails() {
+    let mut devices = devices();
+    let reference = devices.shared_ticket("Login");
+    let id = devices.workspaces[0].show_ticket(&reference).unwrap().id;
+    let (_, synced) = devices.remote_text(RemoteKind::Ticket, &id);
+    let edited = synced.replacen("ref:", "x_note: typo-field\nref:", 1);
+    devices.hand_edit(RemoteKind::Ticket, &id, &edited);
+    assert_eq!(devices.sync(0).skipped, 1);
+
+    devices.workspaces[0]
+        .change_ticket(&reference, title("Changed here"))
+        .unwrap();
+    devices
+        .remote
+        .fail(RemoteOp::Revisions, 1, RemoteError::Offline);
+    let failed = devices.try_sync(0);
+    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
+    devices.settle([0, 1, 2]);
+
+    let notices = devices.workspaces[0].sync_notices().unwrap();
+    assert!(
+        matches!(&notices[..], [notice] if matches!(notice.notice, SyncNoticeKind::ReplacedFile { .. })),
+        "{notices:?}"
+    );
 }
 
 #[test]
@@ -1551,11 +1657,8 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
         .create_document(Some("Notes"), "Body")
         .unwrap();
 
-    // The first write reaches the storage but its answer is lost; the second never arrives.
-    devices.remote.drop_write(0, RemoteError::Offline);
-    let failed = devices.try_sync(0);
-    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
-    assert_eq!(devices.workspaces[0].dirty_records().unwrap().len(), 4);
+    // One write never arrives; in the next run one reaches the storage but its
+    // answer is lost. How many others were already on their way is left open.
     devices.remote.fail(
         RemoteOp::Write,
         0,
@@ -1563,6 +1666,11 @@ fn an_interrupted_upload_or_download_repeats_without_duplicating_anything() {
     );
     let failed = devices.try_sync(0);
     assert_eq!(failed.status.recovery, Some(SyncRecovery::RateLimited));
+    assert_ne!(failed.pending, 0);
+    devices.remote.drop_write(0, RemoteError::Offline);
+    let failed = devices.try_sync(0);
+    assert_eq!(failed.status.recovery, Some(SyncRecovery::Offline));
+    assert_ne!(failed.pending, 0);
     let report = devices.sync(0);
     assert_eq!(report.pending, 0);
     assert_eq!(devices.versions().len(), 4);
@@ -2626,6 +2734,36 @@ fn a_collision_held_file_retries_when_its_source_holder_releases_the_identity() 
         "https://other.example.test/acme/site/issues/42"
     );
     assert_eq!(ticket.tags, ["local-progress"]);
+}
+
+#[test]
+fn a_collision_held_file_arrives_in_the_run_that_brings_its_holders_change() {
+    let mut devices = Devices::new(&["Desk A"]);
+    let holder_id = "3f2c9a1e-0000-4000-8000-000000000001";
+    let held_id = "3f2c9a1e-0000-4000-8000-000000000002";
+    let holder = sourced("open", "2026-01-03T00:00:00Z");
+    devices.hand_edit(RemoteKind::Ticket, holder_id, &holder);
+    devices.sync(0);
+    let held = holder
+        .replace(holder_id, held_id)
+        .replace("T-ZZ7", "T-ZZ8")
+        .replace("example.test", "other.example.test");
+    devices.hand_edit(RemoteKind::Ticket, held_id, &held);
+    assert_eq!(devices.sync(0).skipped, 1);
+
+    let released: String = holder
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("source_"))
+        .collect();
+    devices.hand_edit(RemoteKind::Ticket, holder_id, &released);
+    devices.sync(0);
+
+    let arrived = devices.workspaces[0].show_ticket("T-ZZ8").unwrap();
+    assert_eq!(
+        arrived.source.unwrap().url,
+        "https://other.example.test/acme/site/issues/42"
+    );
+    assert!(devices.workspaces[0].sync_notices().unwrap().is_empty());
 }
 
 #[test]
@@ -4393,4 +4531,191 @@ fn a_topic_role_collision_publishes_the_demotion_and_keeps_both_documents() {
             assert_eq!(demoted.body, *high_body);
         }
     }
+}
+
+#[test]
+fn batch_upload_and_download_syncs_more_than_sixteen_records_with_progress() {
+    let mut devices = devices();
+    for i in 0..20 {
+        devices.workspaces[0]
+            .create_ticket(&format!("Batch ticket {i}"))
+            .unwrap();
+    }
+    for i in 0..4 {
+        devices.workspaces[0]
+            .create_document(Some(&format!("Doc {i}")), &format!("Body {i}"))
+            .unwrap();
+    }
+
+    let mut observations = Vec::new();
+    let status = devices.workspaces[0]
+        .sync_now_with_upload_progress(&devices.remote, &mut |progress| {
+            observations.push(progress);
+        })
+        .unwrap();
+    assert_eq!(status.pending_total, 0);
+    let expected: Vec<_> = (0..=28)
+        .map(|done| Some(SyncUploadProgress { done, total: 28 }))
+        .chain([None])
+        .collect();
+    assert_eq!(observations, expected);
+
+    devices.sync(1);
+    assert_eq!(devices.workspaces[1].list_tickets().unwrap().len(), 20);
+    assert_eq!(
+        devices.workspaces[1]
+            .all_documents_page(50, 0, false)
+            .unwrap()
+            .len(),
+        4
+    );
+    devices.settle([0, 1, 2]);
+    devices.assert_converged();
+}
+
+/// Quitting during a slow upload must not repeat the ones that have ended.
+#[test]
+fn each_upload_is_recorded_while_others_of_its_batch_are_under_way() {
+    let mut devices = devices();
+    let slow = devices.workspaces[0].create_ticket("Slow").unwrap().id;
+    for i in 0..5 {
+        devices.workspaces[0]
+            .create_ticket(&format!("Quick {i}"))
+            .unwrap();
+    }
+    let path = devices.desks.directory.path().join(NAMES[0]);
+    let elsewhere = Workspace::open(path).unwrap();
+    let (release, held) = mpsc::channel();
+    let held = Mutex::new(held);
+    let released = AtomicBool::new(false);
+    let remote = intercepted(&devices.remote, |op, key| {
+        if op == RemoteOp::Write && key.id == slow {
+            let answer = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            released.store(answer.is_ok(), Ordering::SeqCst);
+        }
+        Ok(())
+    });
+
+    let mut pending = None;
+    devices.workspaces[0]
+        .sync_now_with_upload_progress(&remote, &mut |progress| {
+            if progress.is_some_and(|progress| progress.done == 5) {
+                pending = Some(elsewhere.sync_status().unwrap().pending_total);
+                release.send(()).unwrap();
+            }
+        })
+        .unwrap();
+
+    assert!(
+        released.load(Ordering::SeqCst),
+        "the slow upload ended before the others were recorded"
+    );
+    assert_eq!(pending, Some(1));
+}
+
+#[test]
+fn a_lost_connection_ends_the_run_after_the_uploads_under_way() {
+    let mut devices = devices();
+    for i in 0..20 {
+        devices.workspaces[0]
+            .create_ticket(&format!("Ticket {i}"))
+            .unwrap();
+    }
+    let tried = AtomicUsize::new(0);
+    let remote = intercepted(&devices.remote, |op, _| {
+        if op == RemoteOp::Write {
+            tried.fetch_add(1, Ordering::SeqCst);
+            return Err(RemoteError::Offline);
+        }
+        Ok(())
+    });
+    let status = devices.workspaces[0].sync_now(&remote).unwrap();
+    drop(remote);
+
+    assert_eq!(status.recovery, Some(SyncRecovery::Offline));
+    assert_eq!(status.pending_total, 20);
+    // Four go up at once, and each of them ends the queue when it fails.
+    let tried = tried.into_inner();
+    assert!((1..=4).contains(&tried), "{tried} uploads were tried");
+}
+
+#[test]
+fn mid_batch_upload_error_commits_sibling_successes() {
+    let mut devices = devices();
+    let before = devices.versions().len();
+    let mut ids = Vec::new();
+    // More than one batch, so some have not started when the third one fails.
+    for i in 0..18 {
+        ids.push(
+            devices.workspaces[0]
+                .create_ticket(&format!("Sibling {i}"))
+                .unwrap()
+                .id,
+        );
+    }
+    let remote = intercepted(&devices.remote, |op, key| {
+        if op == RemoteOp::Write && key.id == ids[2] {
+            return Err(RemoteError::Offline);
+        }
+        Ok(())
+    });
+    let status = devices.workspaces[0].sync_now(&remote).unwrap();
+    drop(remote);
+    assert_eq!(status.recovery, Some(SyncRecovery::Offline));
+
+    // Each ticket is either stored and recorded here, or still waits.
+    let waiting: Vec<_> = devices.workspaces[0]
+        .dirty_records()
+        .unwrap()
+        .into_iter()
+        .map(|dirty| dirty.id)
+        .collect();
+    assert!(waiting.contains(&ids[2]), "{waiting:?}");
+    assert_eq!(devices.versions().len() - before + waiting.len(), 18);
+
+    assert_eq!(devices.sync(0).pending, 0);
+    assert_eq!(devices.versions().len() - before, 18);
+}
+
+#[test]
+fn mid_batch_download_error_merges_earlier_files_and_skips_missing() {
+    use std::collections::BTreeSet;
+
+    let mut devices = devices();
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        ids.push(
+            devices.workspaces[0]
+                .create_ticket(&format!("Download {i}"))
+                .unwrap()
+                .id,
+        );
+    }
+    ids.sort();
+    devices.sync(0);
+
+    let remote = intercepted(&devices.remote, |op, key| match op {
+        RemoteOp::Download if key.id == ids[1] => Err(RemoteError::NotFound),
+        RemoteOp::Download if key.id == ids[3] => Err(RemoteError::Offline),
+        _ => Ok(()),
+    });
+    let status = devices.workspaces[1].sync_now(&remote).unwrap();
+    drop(remote);
+    assert_eq!(status.recovery, Some(SyncRecovery::Offline));
+
+    let downloaded: BTreeSet<String> = devices.workspaces[1]
+        .list_tickets()
+        .unwrap()
+        .into_iter()
+        .map(|ticket| ticket.id)
+        .collect();
+    assert!(downloaded.contains(&ids[0]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[1]), "{downloaded:?}");
+    assert!(downloaded.contains(&ids[2]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[3]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[4]), "{downloaded:?}");
+    assert!(!downloaded.contains(&ids[5]), "{downloaded:?}");
+
+    devices.sync(1);
+    assert_eq!(devices.workspaces[1].list_tickets().unwrap().len(), 6);
 }
