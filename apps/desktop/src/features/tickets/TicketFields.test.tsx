@@ -11,6 +11,8 @@ import { StatusLineRegion } from "@/components/ui/status-line";
 import { client, type Project, type Ticket } from "@/lib/api/client";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { CardFields } from "./CardFields";
+import { OnCards } from "./OnCards";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { TicketContextLine } from "./TicketContextLine";
 import { TicketFieldValue } from "./TicketFieldValue";
 import { historySentence } from "./history-sentence";
@@ -268,4 +270,18 @@ test("Activity words a field's change by its type", () => {
   expect(historySentence(entry(`${year}-12-04`, ""), lookups)).toBe(
     "Publish date cleared",
   );
+});
+
+test("On cards shows or hides a field on the Project's cards", async () => {
+  const set = vi.spyOn(client, "setProjectFieldOnCards").mockResolvedValue();
+  render(
+    <TestReads>
+      <OnCards project="p1" fields={fields} onError={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.click(row("On cards: Headline, Cleared, Publish date"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: /Words/ }));
+  });
+  expect(set).toHaveBeenLastCalledWith("p1", "w", true);
 });
