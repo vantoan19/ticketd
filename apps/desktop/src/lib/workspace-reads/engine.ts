@@ -83,7 +83,8 @@ export type Reads = {
   reread(queryKey: QueryKey, start: () => unknown): Promise<void>;
   /**
    * Reads one more page of a paged read; see `usePagedRead`. `retrying` says the
-   * last "Show more" failed, so the pages before it are as they were read.
+   * last "Show more" failed, so the pages before it are as they were read,
+   * unless a change arrived since.
    */
   showMore(queryKey: QueryKey, retrying?: boolean): void;
   /** Re-reads the loaded pages of one entry, keeping a pending next page. */
@@ -408,7 +409,12 @@ export function createReads(
       if (query.state.fetchStatus === "fetching") {
         // A re-read is under way: the page follows it.
         wanted.add(query.queryHash);
-      } else if (query.state.isInvalidated && !retrying) {
+      } else if (
+        query.state.isInvalidated &&
+        // A failed page marks the entry invalidated too; only a change since
+        // that failure makes a retry re-read the pages before it.
+        (!retrying || (failures.get(query.queryHash)?.epoch ?? -1) < epoch)
+      ) {
         // The pages shown may be older than the last change (a re-read failed
         // or is waiting for the view to be shown; a failure also counts):
         // re-read them, then the page.

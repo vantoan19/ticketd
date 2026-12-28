@@ -297,6 +297,44 @@ describe("Retry", () => {
     expect(result.current.value).toEqual(["g1-0", "g1-1", "g1-2", "g1-3"]);
   });
 
+  it.each([
+    { held: "a held change", changes: true, offsets: [0, 2, 0, 2], gen: 2 },
+    { held: "no change", changes: false, offsets: [0, 2, 2], gen: 1 },
+  ])(
+    "after a failed Show more and $held shows pages of one moment",
+    async ({ changes, offsets, gen }) => {
+      const signal = fakeChangeSignal();
+      const list = slowList(`retry-held-${gen}`);
+      const { result } = renderHook(
+        () => usePagedRead(list.spec, "T-1", { defer: true }),
+        { wrapper: wrap(signal) },
+      );
+      await list.flush();
+      list.failing.add(2);
+      act(() => result.current.showMore());
+      await list.flush();
+
+      if (changes) {
+        list.generation.n = 2;
+        act(() => signal.change()); // held back: nothing is read
+        await list.flush();
+        expect(list.offsets()).toEqual([0, 2]);
+      }
+      list.failing.clear();
+      act(() => {
+        void result.current.retry();
+      });
+      await list.flush();
+
+      expect(list.offsets()).toEqual(offsets);
+      expect(result.current.value).toEqual(
+        [0, 1, 2, 3].map((item) => `g${gen}-${item}`),
+      );
+      expect(result.current.failure).toBeNull();
+      expect(result.current.current).toBe(true);
+    },
+  );
+
   it("re-reads the loaded pages after a failed refresh", async () => {
     const signal = fakeChangeSignal();
     const list = slowList("retry-refresh");
