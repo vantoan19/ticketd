@@ -15,14 +15,10 @@ use uuid::Uuid;
 
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::ordered_names::{self, GAP};
 use crate::sync_files::{SyncValue, canonical_number};
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, StatusPlace, Workspace, history, projects};
-
-/// The longest name a field may have.
-const MAX_NAME: usize = 80;
-/// The space left between two positions, so that moving a field changes one row.
-const GAP: i64 = 1000;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -629,18 +625,9 @@ fn required<'a>(fields: &'a [ProjectField], text: &str) -> Result<&'a ProjectFie
 
 /// The trimmed name, if a field other than `id` may have it.
 fn valid_name(fields: &[ProjectField], id: &str, name: &str) -> Result<String, Error> {
-    let name = name.trim();
     let refuse = |why: String| Err(Error::TicketField(why));
-    if name.is_empty() {
-        return refuse("a field name cannot be empty".into());
-    }
     // `--field NAME=VALUE` ends the name at the first `=`.
-    if name.contains(['\n', '\r', '=']) {
-        return refuse("a field name is one line without '='".into());
-    }
-    if name.chars().count() > MAX_NAME {
-        return refuse(format!("a field name has at most {MAX_NAME} characters"));
-    }
+    let name = ordered_names::trimmed("field", name, Some('=')).map_err(Error::TicketField)?;
     let lower = name.to_lowercase();
     if fields
         .iter()
@@ -686,7 +673,7 @@ fn valid_types(
     Ok(serde_json::to_string(&wanted)?)
 }
 
-/// The position beside another field, renumbering only when no gap is left.
+/// The position beside another field.
 fn position_at(
     connection: &Connection,
     project_id: &str,
@@ -699,47 +686,28 @@ fn position_at(
     };
     let mut others = list(connection, project_id, false)?;
     others.retain(|field| field.id != moving);
-    let target = required(&others, name)?.id.clone();
-    let position_of = |field_id: &str| -> Result<i64, Error> {
-        Ok(connection.query_row(
-            "SELECT position FROM project_fields WHERE project_id = ?1 AND field_id = ?2",
-            [project_id, field_id],
-            |row| row.get(0),
-        )?)
-    };
+    let target = &required(&others, name)?.id;
     let index = others
         .iter()
-        .position(|field| field.id == target)
+        .position(|field| &field.id == target)
         .unwrap_or_default()
         + usize::from(after);
-    for renumbered in [false, true] {
-        let below = match index.checked_sub(1) {
-            Some(index) => Some(position_of(&others[index].id)?),
-            None => None,
-        };
-        let above = match others.get(index) {
-            Some(field) => Some(position_of(&field.id)?),
-            None => None,
-        };
-        match (below, above) {
-            (Some(below), Some(above)) if above - below > 1 => {
-                return Ok(below + (above - below) / 2);
-            }
-            (Some(below), None) => return Ok(below + GAP),
-            (None, Some(above)) => return Ok(above - GAP),
-            (None, None) => return Ok(GAP),
-            _ if renumbered => break,
-            _ => {
-                for (number, field) in (1..).zip(&others) {
-                    connection.execute(
-                        "UPDATE project_fields SET position = ?1 WHERE project_id = ?2 AND field_id = ?3",
-                        params![number * GAP, project_id, field.id],
-                    )?;
-                }
-            }
-        }
+    let mut order = Vec::new();
+    for field in &others {
+        let position = connection.query_row(
+            "SELECT position FROM project_fields WHERE project_id = ?1 AND field_id = ?2",
+            [project_id, &field.id],
+            |row| row.get(0),
+        )?;
+        order.push((field.id.as_str(), position));
     }
-    Err(Error::TicketField("no room left in the order".into()))
+    ordered_names::position_at(&order, index, |field_id, position| {
+        connection.execute(
+            "UPDATE project_fields SET position = ?1 WHERE project_id = ?2 AND field_id = ?3",
+            params![position, project_id, field_id],
+        )?;
+        Ok(())
+    })
 }
 
 /// The ID of a Project's row for a field: the same on every desktop.

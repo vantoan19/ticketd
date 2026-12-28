@@ -2,6 +2,7 @@
 pub mod agent_skills;
 pub mod harnesses;
 mod office;
+mod ordered_names;
 pub mod terminal_ipc;
 pub use search::{
     MetadataSelection, TicketMetadata, TicketMetadataPage, TicketRowPage, TicketWithUpdate,
