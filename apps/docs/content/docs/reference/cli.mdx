@@ -88,14 +88,14 @@ jq -n --arg ref "$ticket_ref" '{
 
 ## Workspace
 
-| Command                  | Does                                                                        |
-| ------------------------ | --------------------------------------------------------------------------- |
-| `workspace`              | Print the workspace path and format versions without migrating.             |
-| `backup PATH`            | Save a portable single-file backup (`{"path":...}`).                        |
-| `inspect-backup PATH`    | Verify SQLite integrity, views, and attachment checksums without restoring. |
-| `export-markdown`        | Export a ticket or Document as portable Markdown with files and a manifest. |
-| `restore-workspace PATH` | Restore a backup (`{"restored":...,"safety_backup":...}`).                  |
-| `export`                 | Export a deterministic JSON snapshot (`--file` prints `{"ok":true}`).       |
+| Command                  | Does                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| `workspace`              | Print the workspace path and format versions without migrating.                                   |
+| `backup PATH`            | Save a portable single-file backup (`{"path":...}`).                                              |
+| `inspect-backup PATH`    | Verify SQLite integrity, views, and attachment checksums without restoring.                       |
+| `export-markdown`        | Export a ticket or Document as portable Markdown with files and a manifest.                       |
+| `restore-workspace PATH` | Restore a backup (`{"restored":...}` plus `"safety_backup":...` when replacing an existing file). |
+| `export`                 | Export a deterministic JSON snapshot (`--file` prints `{"ok":true}`).                             |
 
 ## Ticket sources
 
