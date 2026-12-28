@@ -42,7 +42,7 @@ import {
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { BulkTagDialog } from "@/features/tickets/BulkTagDialog";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { directStatuses } from "@/lib/statuses";
+import { bulkStatusOptions } from "./bulk-status-options";
 import {
   useSelectedTickets,
   type BulkEdit,
@@ -169,8 +169,7 @@ export function BulkControls({
     const ticket = asRead?.[reference] ?? listed.get(reference);
     return ticket ? [ticket] : [];
   });
-  const inStatus = (status: string) =>
-    selectedTickets.filter((ticket) => ticket.status === status).length;
+  const statuses = bulkStatusOptions(selectedTickets, count, projects);
   const activePlans = plans.filter((item) => !item.archived);
   const inPlan = (id: string) =>
     selectedTickets.filter((ticket) => ticket.plan_id === id).length;
@@ -307,21 +306,22 @@ export function BulkControls({
                   <DropdownMenuLabel>
                     Set status for {tickets(count)}
                   </DropdownMenuLabel>
-                  {directStatuses.map((status) => {
-                    const here = inStatus(status);
+                  {statuses.choices.map((choice) => {
+                    const here = statuses.having(choice);
                     const all = here === count;
                     return (
                       <DropdownMenuItem
-                        key={status}
+                        key={choice.id}
                         onSelect={() =>
                           void bulk.applyStatus(
-                            status,
-                            `Set ${tickets(count)} to ${status}`,
+                            choice.kind,
+                            `Set ${tickets(count)} to ${choice.name}`,
+                            ...statuses.write(choice),
                           )
                         }
                       >
-                        <StatusIcon status={status} decorative />
-                        {status}
+                        <StatusIcon status={choice.kind} decorative />
+                        {choice.name}
                         {/* A check when every selected ticket has it; otherwise
                         how many do (list B-04). */}
                         {here > 0 && !all && (

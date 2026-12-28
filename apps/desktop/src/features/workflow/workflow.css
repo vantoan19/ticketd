@@ -1,0 +1,603 @@
+/* A Project's workflow page. Header and panel are the Automation editor's (automations.css). */
+/* The doubled :root outranks the cursor of every card and button while a step is held. */
+:root:root[data-wf-dragging],
+:root:root[data-wf-dragging] * {
+  cursor: grabbing;
+  user-select: none;
+}
+.wf-page .chat-head-title {
+  flex: 0 1 auto;
+}
+.wf-crumb {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.wf-canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--background);
+  container: wf-canvas / inline-size;
+}
+.wf-foot {
+  flex: none;
+  margin: auto 0 0;
+  padding: 16px 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* The color a person gave a status, on its own icon. */
+.wf-tone {
+  display: inline-flex;
+  flex: none;
+  color: var(--wf-tone, var(--muted-foreground));
+}
+.wf-tone .status-glyph.status-glyph {
+  color: var(--wf-tone, var(--muted-foreground));
+  transition: color var(--dur-3) var(--ease-out);
+}
+.wf-tone[data-color="red"] {
+  --wf-tone: var(--tag-red-mark);
+}
+.wf-tone[data-color="orange"] {
+  --wf-tone: var(--tag-orange-mark);
+}
+.wf-tone[data-color="yellow"] {
+  --wf-tone: var(--icon-progress);
+}
+.wf-tone[data-color="green"] {
+  --wf-tone: var(--icon-positive);
+}
+.wf-tone[data-color="teal"] {
+  --wf-tone: var(--tag-teal-mark);
+}
+.wf-tone[data-color="purple"] {
+  --wf-tone: var(--icon-review);
+}
+
+/* The line of steps. Each step is its card, what starts there, and its tickets; the three rows line up. */
+.wf-flow {
+  position: relative;
+  --wf-gap: 32px;
+  --wf-min: 156px;
+  --wf-tall: 0;
+  display: grid;
+  flex: 1;
+  grid-template:
+    auto auto minmax(120px, 1fr) / repeat(
+      var(--wf-steps),
+      minmax(var(--wf-min), 232px)
+    )
+    32px;
+  column-gap: var(--wf-gap);
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 24px 24px 8px;
+  list-style: none;
+}
+.wf-step {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.wf-shift {
+  position: relative;
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  transform: translateX(var(--wf-shift, 0));
+}
+.wf-flow[data-dragging] .wf-shift {
+  transition: transform var(--dur-settle) var(--ease-out);
+}
+.wf-step[data-lifted] {
+  z-index: 2;
+}
+.wf-flow[data-dragging] .wf-step[data-lifted] .wf-shift:not([data-settling]) {
+  transition: none;
+}
+.wf-step[data-lifted] :is(.wf-card, .wf-column) {
+  box-shadow: var(--shadow-card-lift);
+}
+.wf-flow[data-dragging] .wf-line {
+  opacity: 0;
+}
+
+.wf-card {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 12px 10px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--input);
+  text-align: start;
+  cursor: grab;
+  touch-action: none;
+  transition: box-shadow var(--dur-lift) var(--ease-out);
+}
+.wf-card:hover {
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+.wf-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wf-step[data-selected] .wf-card {
+  box-shadow: 0 0 0 1.6px var(--foreground);
+}
+.wf-card-kind {
+  container: wf-kind-line / inline-size;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.wf-count {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.wf-card-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+.wf-card-name > i {
+  color: var(--disabled-foreground);
+  font-style: normal;
+  font-weight: 400;
+}
+.wf-card .wf-name.wf-name.wf-name {
+  width: 100%;
+  height: 17px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: 17px;
+  outline: 0;
+}
+.wf-name::placeholder {
+  color: var(--disabled-foreground);
+  font-weight: 400;
+}
+.wf-card[data-naming] {
+  cursor: text;
+}
+.wf-step[data-leaving] .wf-card {
+  background: none;
+  box-shadow: none;
+  outline: 1px dashed var(--control-boundary);
+}
+.wf-step[data-leaving] .wf-here {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.wf-step[data-target] .wf-card {
+  box-shadow: 0 0 0 1.6px var(--foreground);
+}
+.wf-step[data-leaving] .wf-card-name {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+/* The line between two steps. Its + is always there, small, and grows under the pointer. */
+.wf-line {
+  position: absolute;
+  grid-row: 1 / 2;
+  inset: 0 auto 0 calc(-1 * var(--wf-gap));
+  display: grid;
+  place-items: center;
+  width: var(--wf-gap);
+  transition: opacity var(--dur-2);
+}
+.wf-line::before {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1.5px solid var(--control-boundary);
+}
+.wf-add,
+.wf-add-end {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--icon-foreground);
+  box-shadow: 0 0 0 1px var(--input);
+  cursor: pointer;
+}
+.wf-line .wf-add {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--background);
+  color: var(--muted-foreground);
+  box-shadow: none;
+  transition:
+    width var(--dur-2) var(--ease-out),
+    height var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out);
+}
+.wf-line .wf-add::after {
+  content: "";
+  position: absolute;
+  inset: -20px -4px;
+}
+.wf-line:hover .wf-add,
+.wf-line .wf-add:focus-visible {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+.wf-add:hover,
+.wf-add-end:hover {
+  color: var(--foreground);
+  box-shadow: 0 0 0 1px var(--control-boundary);
+}
+.wf-add:focus-visible,
+.wf-add-end:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Where a lifted step lands. */
+.wf-land {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / -1;
+  inset: 0 auto 0 0;
+  width: var(--wf-own);
+  border-radius: var(--radius-card);
+  outline: 1.5px dashed var(--control-boundary);
+  outline-offset: -1px;
+  transform: translateX(var(--wf-at));
+  transition: transform var(--dur-settle) var(--ease-out);
+}
+.wf-end {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-row: 1;
+  place-items: center;
+  width: 32px;
+}
+.wf-end::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: var(--wf-gap);
+  border-top: 1.5px dashed var(--input);
+}
+.wf-add-end {
+  width: 32px;
+  height: 32px;
+}
+
+/* The way down to a step's tickets, with room for what starts there. */
+.wf-here {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding-block: 12px 16px;
+}
+.wf-here::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  border-inline-start: 1.5px solid var(--input);
+}
+.wf-drop {
+  display: grid;
+  width: 24px;
+  height: 24px;
+}
+.wf-column {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: var(--radius-panel);
+  background: var(--column);
+}
+.wf-ticket {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  overflow-wrap: anywhere;
+}
+.wf-ticket > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.wf-ticket[data-moving] {
+  background: none;
+  outline: 1px dashed var(--control-boundary);
+  outline-offset: -1px;
+}
+.wf-more {
+  padding: 4px 10px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+/* With the panel open every step still fits: the kind's word gives way, its icon stays. */
+@container wf-canvas (width < 1020px) {
+  .wf-flow {
+    --wf-gap: 20px;
+    --wf-min: 104px;
+    padding-inline: 20px;
+  }
+  .wf-line:hover .wf-add,
+  .wf-line .wf-add:focus-visible {
+    width: 20px;
+  }
+  .wf-card {
+    padding-inline: 10px;
+  }
+  .wf-ticket {
+    padding-inline: 8px;
+  }
+  .wf-foot {
+    padding-inline: 20px;
+  }
+}
+@container wf-kind-line (width < 156px) {
+  .wf-default {
+    display: none;
+  }
+}
+@container wf-kind-line (width < 112px) {
+  .wf-card-kind > .truncate {
+    display: none;
+  }
+}
+/* A narrow window turns the line on its side: steps go down, their tickets become a count. */
+@container wf-canvas (width < 560px) {
+  .wf-foot {
+    padding-inline: 16px;
+  }
+  .wf-flow {
+    --wf-gap: 24px;
+    --wf-tall: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wf-gap);
+    width: auto;
+    padding: 16px;
+  }
+  .wf-step {
+    display: block;
+  }
+  .wf-shift {
+    transform: translateY(var(--wf-shift, 0));
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 0 12px;
+  }
+  .wf-card {
+    flex: 1 1 180px;
+    width: auto;
+  }
+  .wf-card-name {
+    -webkit-line-clamp: 1;
+  }
+  .wf-line {
+    inset: calc(-1 * var(--wf-gap)) auto auto 0;
+    width: 100%;
+    height: var(--wf-gap);
+    justify-items: start;
+    padding-inline-start: 24px;
+  }
+  .wf-line::before {
+    inset: 0 auto 0 36px;
+    border-top: 0;
+    border-inline-start: 1.5px solid var(--control-boundary);
+  }
+  .wf-line .wf-add {
+    justify-self: start;
+    margin-inline-start: 5px;
+  }
+  .wf-line:hover .wf-add,
+  .wf-line .wf-add:focus-visible {
+    width: 24px;
+    margin-inline-start: 1px;
+  }
+  .wf-line .wf-add::after {
+    inset: -4px -20px;
+  }
+  .wf-land {
+    inset: 16px 16px auto;
+    width: auto;
+    height: var(--wf-own);
+    transform: translateY(var(--wf-at));
+  }
+  .wf-end {
+    width: auto;
+    height: auto;
+    place-items: start;
+    padding-inline-start: 20px;
+  }
+  .wf-end::before {
+    top: calc(-1 * var(--wf-gap));
+    left: 36px;
+    right: auto;
+    width: 0;
+    height: var(--wf-gap);
+    border-top: 0;
+    border-inline-start: 1.5px dashed var(--input);
+  }
+  .wf-here {
+    flex-flow: row;
+    min-height: 0;
+    padding: 0;
+  }
+  .wf-here::before {
+    display: none;
+  }
+  .wf-column {
+    display: none;
+  }
+}
+
+/* --- The panel of one step --- */
+.wf-kinds {
+  display: grid;
+  gap: 1px;
+  margin-inline: -8px;
+}
+.wf-kind {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 8px;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+}
+.wf-kind > small {
+  grid-column: 2;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.wf-kind:hover:not(:disabled) {
+  background: var(--hover);
+}
+.wf-kind[data-state="checked"] {
+  background: var(--accent);
+}
+.wf-kind:disabled {
+  color: var(--disabled-foreground);
+}
+.wf-kind:focus-visible,
+.wf-swatch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wf-swatches {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: -6px;
+}
+.wf-swatch {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.wf-swatch > span:only-child:not([data-marker-size]) {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--wf-tone, var(--muted-foreground));
+}
+.wf-swatch:hover {
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+.wf-swatch[data-state="checked"] {
+  box-shadow: inset 0 0 0 1.6px var(--foreground);
+}
+.flow-panel-section.wf-switch {
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 28px;
+}
+.wf-switch > small {
+  grid-column: 1 / -1;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.wf-panel-end > .ui-button {
+  align-self: flex-start;
+  margin-inline-start: -8px;
+  color: var(--muted-foreground);
+}
+.flow-panel-section.wf-panel-end {
+  margin-block-start: auto;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--hairline);
+}
+.flow-panel-section.wf-panel-foot {
+  flex-direction: row;
+  justify-content: flex-end;
+  margin-block-start: auto;
+  padding-block-start: 12px;
+}
+
+.wf-card[aria-disabled="true"] {
+  cursor: default;
+}
+.wf-refused {
+  color: var(--destructive);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

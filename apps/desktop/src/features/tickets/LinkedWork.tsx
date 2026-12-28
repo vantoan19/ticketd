@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { statusWord } from "@/lib/statuses";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { createPortal } from "react-dom";
 import { Progress } from "@/components/ui/progress";
@@ -458,6 +459,7 @@ export function LinkedWork({
         reference={row.reference}
         title={row.title}
         status={row.status}
+        own={row.project_status}
         statusLabel={statusText(row)}
         caption={caption}
         onOpen={(event) => {
@@ -1144,7 +1146,7 @@ function RemoveDuplicate({
 }
 
 function statusText(row: LinkRow) {
-  const parts = [row.status];
+  const parts: string[] = [statusWord(row)];
   if (row.kind === "blocked_by" && row.unresolved) parts.push("not done");
   if (row.trashed) parts.push("in Trash");
   if (row.kind === "discovered_while" || row.kind === "discoveries")

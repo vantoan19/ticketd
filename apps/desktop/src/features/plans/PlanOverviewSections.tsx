@@ -23,6 +23,7 @@ import { useChatRequests } from "@/features/chats/use-chats";
 import { useTicketAgentDigest } from "@/features/chats/use-ticket-agents";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { statusWord } from "@/lib/statuses";
 import {
   TicketAgentChoice,
   TicketAgentSignal,
@@ -402,12 +403,18 @@ function PlanOverviewRow({
         >
           <StatusIcon
             status={ticket.status}
+            own={ticket.project_status}
             className="plan-overview-row-status"
             size={14}
             decorative
           />
           <Reference>{ticket.reference}</Reference>{" "}
-          <span className="plan-overview-row-title">{ticket.title}</span>
+          <span className="plan-overview-row-title">
+            {ticket.title}
+            {statusWord(ticket) !== ticket.status && (
+              <span className="ticket-row-own">{statusWord(ticket)}</span>
+            )}
+          </span>
           {meta && (
             <span
               className="plan-overview-row-meta"

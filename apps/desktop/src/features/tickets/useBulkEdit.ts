@@ -16,7 +16,10 @@ const NOTICE_MS = 4000;
 // How many tickets one metadata read names: the core's page limit.
 const PER_READ = 100;
 
-type SelectedTicket = Pick<TicketMetadata, "status" | "plan_id">;
+type SelectedTicket = Pick<
+  TicketMetadata,
+  "reference" | "status" | "plan_id" | "project_id" | "project_status"
+>;
 
 /**
  * The Status and Plan of each selected ticket by reference, whether it is listed
@@ -32,8 +35,7 @@ const selectionRead = read({
       const page = await client.findTicketMetadataByReference(
         references.slice(start, start + PER_READ),
       );
-      for (const { reference, status, plan_id } of page)
-        found[reference] = { status, plan_id };
+      for (const item of page) found[item.reference] = item;
     }
     return found;
   },
@@ -46,7 +48,13 @@ export function useSelectedTickets(selection: string[]) {
 }
 
 type Change =
-  | { kind: "status"; status: string; summary: string }
+  | {
+      kind: "status";
+      status: string;
+      /** The shared Project's status, and what each ticket showed. */
+      own?: { projectStatus?: string; expected?: Record<string, string> };
+      summary: string;
+    }
   | { kind: "organization"; change: BulkChange; summary: string };
 
 export type BulkFailure = {
@@ -128,7 +136,8 @@ export function useBulkEdit(
     const startedGen = ++generationRef.current;
     const startedView = viewKeyRef.current;
     const submittedSelection = selection;
-    const payload = change.kind === "status" ? change.status : change.change;
+    const payload =
+      change.kind === "status" ? [change.status, change.own] : change.change;
     const key = JSON.stringify([submittedSelection, change.kind, payload]);
     const retried = request.current?.key === key;
     const current =
@@ -152,6 +161,7 @@ export function useBulkEdit(
               submittedSelection,
               change.status,
               requestId,
+              change.own,
             )
           : await client.bulkChange(
               submittedSelection,
@@ -213,8 +223,11 @@ export function useBulkEdit(
     clearSelection,
     /** Drops the selection and any pending retry, e.g. after a restore. */
     reset: clearSelection,
-    applyStatus: (status: string, summary: string) =>
-      submit({ kind: "status", status, summary }),
+    applyStatus: (
+      status: string,
+      summary: string,
+      own?: { projectStatus?: string; expected?: Record<string, string> },
+    ) => submit({ kind: "status", status, summary, ...(own && { own }) }),
     applyOrganization: (change: BulkChange, summary: string) =>
       submit({ kind: "organization", change, summary }),
     /** Resends the failed change; the same selection reuses its request ID. */

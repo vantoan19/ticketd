@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    Status, TicketFilter, TicketPatch, TicketTagColor, Workspace, WriteRequest, WriteResult,
+    Status, TicketFilter, TicketOrder, TicketPatch, TicketTagColor, Workspace, WriteRequest,
+    WriteResult,
 };
 
 struct World {
@@ -225,4 +226,44 @@ fn a_new_ticket_can_start_in_a_status_and_an_unchanged_request_reads_as_before()
         panic!("a new ticket was expected");
     };
     assert_eq!(ticket.project_status.unwrap().name, "Scheduled");
+}
+
+#[test]
+fn one_projects_list_pages_its_statuses_in_their_order_inside_each_kind() {
+    let mut world = world();
+    let early = world.create("Early", true);
+    world.set(&early, kind(Status::InProgress));
+    world.add("Drafting", Status::InProgress);
+    world.add("Scheduled", Status::InProgress);
+    for (title, status) in [("Draft", "Drafting"), ("Later", "Scheduled")] {
+        let reference = world.create(title, true);
+        world.set(
+            &reference,
+            TicketPatch {
+                project_status: Some(status.into()),
+                ..Default::default()
+            },
+        );
+    }
+    world.create("Waiting", true);
+    let titles = |project: Option<&str>, offset: u32| -> Vec<String> {
+        world
+            .workspace
+            .find_ticket_rows(&TicketFilter {
+                project: project.map(Into::into),
+                order: TicketOrder::Workflow,
+                limit: 2,
+                offset,
+                ..Default::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|row| row.title)
+            .collect()
+    };
+    let one = Some(world.project.as_str());
+    assert_eq!(titles(one, 0), ["Early", "Draft"]);
+    assert_eq!(titles(one, 2), ["Later", "Waiting"]);
+    // Every other list keeps today's order: newest first inside a kind.
+    assert_eq!(titles(None, 0), ["Later", "Draft"]);
 }

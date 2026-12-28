@@ -388,6 +388,7 @@ export function Duplicates({
                     <>
                       <StatusIcon
                         status={canonicalTicket.status}
+                        own={canonicalTicket.project_status}
                         size={16}
                         decorative
                       />
@@ -597,6 +598,7 @@ export function Duplicates({
                         >
                           <StatusIcon
                             status={item.status}
+                            own={item.project_status}
                             size={14}
                             decorative
                           />

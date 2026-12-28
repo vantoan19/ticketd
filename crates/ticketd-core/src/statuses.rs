@@ -11,12 +11,15 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::events::{self, Acting};
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
 use crate::ordered_names::{self, GAP};
 use crate::sync_files::{SyncRecord, SyncValue};
 use crate::write_scope::{self, WriteScope};
-use crate::{Error, Status, TicketTagColor, Workspace, history, inbox, projects, source};
+use crate::{
+    Error, Status, TicketTagColor, Workspace, automations, history, inbox, projects, source,
+};
 
 const TICKETS: Table = Table::exported(
     "tickets",
@@ -121,6 +124,35 @@ pub(crate) fn ref_sql(row: &str) -> String {
     )
 }
 
+/// The `ORDER BY` of a ticket list in workflow order, over the ticket row `t`: the kinds in
+/// their order, newest first. A list of one Project that has its own statuses also keeps
+/// their order inside each kind.
+pub(crate) fn workflow_order_sql(
+    connection: &Connection,
+    project: Option<&str>,
+) -> Result<String, Error> {
+    let own = match project {
+        Some(project) => connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id = ?1 AND trashed = 0)",
+            [project],
+            |row| row.get(0),
+        )?,
+        None => false,
+    };
+    let inside = if own {
+        let shown = shown_sql("t");
+        format!(
+            ", (SELECT ps_o.position FROM project_statuses ps_o WHERE ps_o.id = {shown}), {shown}"
+        )
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        " ORDER BY {}{inside}, t.number DESC",
+        Status::workflow_order_sql("t.status")
+    ))
+}
+
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS project_statuses (
@@ -223,6 +255,7 @@ impl FromSql for ProjectStatusRef {
 }
 
 /// One status a Project uses.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectStatus {
     /// Empty for a built-in status, which the Project does not own.
@@ -237,6 +270,7 @@ pub struct ProjectStatus {
 
 /// A Project's statuses in order, then the built-in ones that apply for the kinds it
 /// has none of.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectStatuses {
     /// Whether the Project has statuses of its own.
@@ -245,14 +279,18 @@ pub struct ProjectStatuses {
 }
 
 /// What is known before a status is deleted.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectStatusRemovalPreview {
     /// The tickets that would move, those in Trash included.
     pub tickets: u64,
+    /// The Automations on this computer that the deletion would switch off.
+    pub automations: u64,
     pub suggested: Option<ProjectStatusRef>,
 }
 
 /// A deleted status and the tickets it moved: what Undo needs.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedProjectStatus {
     pub project_id: String,
@@ -262,9 +300,12 @@ pub struct RemovedProjectStatus {
     pub tickets: Vec<RemovedStatusTicket>,
     /// The order before the deletion, as status ids.
     previous_order: Vec<String>,
+    /// The Automations the deletion switched off on this computer.
+    pub switched_off: Vec<String>,
 }
 
 /// A ticket a removal moved.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedStatusTicket {
     pub reference: String,
@@ -356,6 +397,16 @@ pub(crate) fn belongs(
               WHERE id = ?1 AND project_id IS ?2 AND kind = ?3 AND trashed = 0)",
         )?
         .query_row(params![id, project_id, kind.to_string()], |row| row.get(0))?)
+}
+
+/// The kind of a status, deleted ones too.
+pub(crate) fn kind_of(connection: &Connection, id: &str) -> Result<Option<Status>, Error> {
+    connection
+        .prepare_cached("SELECT kind FROM project_statuses WHERE id = ?1")?
+        .query_row([id], |row| row.get::<_, String>(0))
+        .optional()?
+        .map(|kind| kind.parse())
+        .transpose()
 }
 
 /// The ID the ticket stores and the ID it shows.
@@ -1040,6 +1091,7 @@ impl Workspace {
             keep_one(connection, project_id, &all, row)?;
             Ok(ProjectStatusRemovalPreview {
                 tickets: showing(connection, project_id, row)?.len() as u64,
+                automations: automations::enabled_using_status(connection, &row.id)?.len() as u64,
                 suggested: suggested(&all, row),
             })
         })
@@ -1066,6 +1118,9 @@ impl Workspace {
             let target = to.map(|to| required(&others, to)).transpose()?;
             let references = showing(scope, project_id, row)?;
             keep_default(scope, project_id, row.kind)?;
+            let switched_off = automations::enabled_using_status(scope, &row.id)?;
+            let own_actor = events::actor(scope)?;
+            events::set_actor(scope, Some(Acting::StatusRemoval))?;
             let mut tickets = Vec::new();
             match target {
                 Some(target) => {
@@ -1094,6 +1149,10 @@ impl Workspace {
                 }
                 None => {}
             }
+            events::set_actor(scope, own_actor)?;
+            for automation in &switched_off {
+                automations::switch_off(scope, automation)?;
+            }
             scope.execute(
                 "UPDATE project_statuses SET trashed = 1 WHERE id = ?1",
                 [&row.id],
@@ -1105,6 +1164,7 @@ impl Workspace {
                 target: target.map(Row::reference),
                 tickets,
                 previous_order: existing.iter().map(|row| row.id.clone()).collect(),
+                switched_off,
             })
         })
     }
@@ -1173,6 +1233,8 @@ impl Workspace {
                 "UPDATE project_statuses SET trashed = 0, is_default = ?1 WHERE id = ?2",
                 params![default, id],
             )?;
+            let own_actor = events::actor(scope)?;
+            events::set_actor(scope, Some(Acting::StatusRemoval))?;
             let mut skipped = Vec::new();
             for ticket in &removal.tickets {
                 // The history row is the receipt: it must be this removal's move, and
@@ -1207,6 +1269,10 @@ impl Workspace {
                     Err(Error::ExternalStatus { .. }) => skipped.push(reference),
                     Err(error) => return Err(error),
                 }
+            }
+            events::set_actor(scope, own_actor)?;
+            for automation in &removal.switched_off {
+                automations::switch_on_again(scope, automation)?;
             }
             Ok(skipped)
         })

@@ -121,6 +121,7 @@ fn changed(event: &WorkspaceEvent) -> String {
             format!("Tag removed: {}", previous("tag").unwrap_or_default())
         }
         WorkspaceEventType::ActivityCreated => "An update was posted on the ticket.".to_owned(),
+        WorkspaceEventType::TicketAssigned => "An Agent was assigned to the ticket.".to_owned(),
     }
 }
 
@@ -136,7 +137,8 @@ fn started_by(run: &AutomationRun) -> StartedBy {
                 | Trigger::StatusChanged { .. }
                 | Trigger::TagAdded { .. }
                 | Trigger::TagRemoved { .. }
-                | Trigger::ActivityCreated,
+                | Trigger::ActivityCreated
+                | Trigger::AgentAssigned,
             )
             | None => StartedBy::UnnamedTicket,
         };

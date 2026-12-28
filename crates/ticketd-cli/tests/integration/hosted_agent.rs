@@ -720,6 +720,8 @@ fn writes_made_with_a_chat_id_are_credited_to_that_chat() {
                 title: ticket.title,
                 from: "Todo".into(),
                 to: "In progress".into(),
+                from_project_status: None,
+                to_project_status: None,
             },
             ChatAgentChange::Update {
                 reference: ticket.reference,

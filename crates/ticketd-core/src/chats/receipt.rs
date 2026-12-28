@@ -461,14 +461,18 @@ pub(super) fn read_changes(
              SELECT 'status' AS kind, t.reference, t.title, h.from_value, h.to_value,
                     ticketd_receipt_timestamp(h.timestamp) AS at, 0 AS source, h.number AS seq, h.editing_agent AS agent, w.chat_id AS writer,
                     w.activity_id IS X'' AS ordered_writer, h.number > :observed_history_start AS after_observed_start,
-                    NULL AS activity_id, NULL AS reported_at, h.ticket_id AS ticket_id
+                    NULL AS activity_id, NULL AS reported_at, h.ticket_id AS ticket_id,
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id) AS from_ref,
+                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id) AS to_ref
              FROM ticket_history h CROSS JOIN tickets t ON t.id = h.ticket_id
              LEFT JOIN chat_record_writes w ON w.history_number = h.number
-             WHERE h.kind = 'status' AND h.from_value <> h.to_value
+             WHERE h.kind = 'status'
+               AND (h.from_value <> h.to_value OR h.from_status_id IS NOT h.to_status_id)
                AND h.number > :history_start AND h.number <= :history_end
              UNION ALL
              SELECT 'update', t.reference, t.title, '', a.brief, ticketd_receipt_timestamp(a.reported_at), 1, a.number, a.editing_agent, w.chat_id,
-                    w.history_number IS X'', a.number > :observed_activities_start, a.id, a.reported_at, a.ticket_id
+                    w.history_number IS X'', a.number > :observed_activities_start, a.id, a.reported_at, a.ticket_id,
+                    NULL, NULL
              FROM activities a CROSS JOIN tickets t ON t.id = a.ticket_id
              LEFT JOIN chat_record_writes w ON w.activity_id = a.id
              WHERE a.number > :activities_start AND a.number <= :activities_end
@@ -479,7 +483,7 @@ pub(super) fn read_changes(
                     (:ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT :missing_end)) AS in_end_time
              FROM feed_changes
          )
-         SELECT kind, reference, title, from_value, to_value FROM changes
+         SELECT kind, reference, title, from_value, to_value, from_ref, to_ref FROM changes
          WHERE (writer = :chat_id AND (:ordered_start OR at > :attributed_start
              OR (at = :attributed_start AND NOT :missing_start))
              AND (:ordered_end OR :ended_at IS NULL OR at < :ended_at OR (at = :ended_at AND NOT ordered_writer AND NOT :missing_end)))
@@ -495,7 +499,7 @@ pub(super) fn read_changes(
                           AND created.ticket_id = changes.ticket_id
                           AND json_extract(created.current, '$.id') = changes.activity_id
                         ORDER BY created.id DESC LIMIT 1
-                    ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation')
+                    ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation', 'status_removal')
                 )))
              AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
@@ -545,6 +549,8 @@ pub(super) fn read_changes(
                         title: row.get(2)?,
                         from: row.get(3)?,
                         to: row.get(4)?,
+                        from_project_status: row.get(5)?,
+                        to_project_status: row.get(6)?,
                     }
                 } else {
                     let brief: String = row.get(4)?;

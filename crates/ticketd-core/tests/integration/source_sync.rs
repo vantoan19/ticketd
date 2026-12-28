@@ -3411,6 +3411,8 @@ fn a_change_a_refresh_brings_in_starts_an_automation_narrowed_to_that_source() {
                 trigger: Some(Trigger::StatusChanged {
                     to: Some(Status::Done),
                     from: None,
+                    to_project_status: None,
+                    from_project_status: None,
                 }),
                 conditions: vec![Condition::Source {
                     any_of: vec![source.into()],

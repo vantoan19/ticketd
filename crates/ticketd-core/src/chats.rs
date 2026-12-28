@@ -1277,6 +1277,13 @@ pub enum ChatAgentChange {
         title: String,
         from: String,
         to: String,
+        /// The Project's own words for them; absent for a built-in status.
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_project_status: Option<crate::ProjectStatusRef>,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_project_status: Option<crate::ProjectStatusRef>,
     },
     /// An Activity posted on a ticket.
     Update { reference: String, excerpt: String },

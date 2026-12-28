@@ -23,7 +23,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     .legacy_export_order(69),
 ]);
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -33,7 +33,10 @@ use crate::{Error, Status, Workspace};
 
 /// The version of the stored definition's shape. A later shape bumps it and
 /// converts older records when it reads them.
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
+/// The shape of a definition that names no Project status and no newer trigger. It is
+/// still written as this one, so that an older ticketd keeps reading it.
+const FIRST_SCHEMA_VERSION: u32 = 1;
 
 /// The longest name an Automation may have, in characters. The Rename dialog
 /// (`AutomationEditor.tsx`) stops at the same length.
@@ -67,9 +70,18 @@ pub enum Trigger {
     TicketCreated,
     TicketUpdated,
     /// `to` is required to switch on; `from` narrows it when set.
+    ///
+    /// A status is a kind, or one Project's status by ID with its kind beside it. With
+    /// an ID, the ID decides.
     StatusChanged {
         to: Option<Status>,
         from: Option<Status>,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_project_status: Option<String>,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_project_status: Option<String>,
     },
     TagAdded {
         tag: String,
@@ -79,6 +91,8 @@ pub enum Trigger {
     },
     /// An authored update is posted on a ticket.
     ActivityCreated,
+    /// A person or a command on this computer assigns an Agent to a ticket.
+    AgentAssigned,
     Schedule {
         schedule: Schedule,
     },
@@ -89,6 +103,13 @@ impl Trigger {
     /// Schedule and by-hand Automations run without a ticket.
     pub fn has_ticket(&self) -> bool {
         !matches!(self, Self::Schedule { .. } | Self::ByHand)
+    }
+
+    /// Whether what starts it names this Project status.
+    pub fn names_status(&self, id: &str) -> bool {
+        matches!(self, Self::StatusChanged { to_project_status, from_project_status, .. }
+            if to_project_status.as_deref() == Some(id)
+                || from_project_status.as_deref() == Some(id))
     }
 }
 
@@ -209,10 +230,22 @@ impl StepAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum StepChange {
-    AddTag { tag: String },
-    RemoveTag { tag: String },
-    SetStatus { status: Status },
-    PostUpdate { text: String },
+    AddTag {
+        tag: String,
+    },
+    RemoveTag {
+        tag: String,
+    },
+    SetStatus {
+        status: Status,
+        /// One Project's status, by ID. `status` is then its kind.
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_status: Option<String>,
+    },
+    PostUpdate {
+        text: String,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -235,6 +268,10 @@ pub enum Check {
     Status {
         #[serde(default)]
         status: Option<Status>,
+        /// One Project's status, by ID. `status` is then its kind.
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_status: Option<String>,
         is: bool,
     },
     /// Absent until a project is chosen; `Some(None)` is "No project".
@@ -345,9 +382,72 @@ fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-/// What stops this definition from being switched on. `agents` holds the ids of
-/// the Automation agents that exist.
-fn problems(definition: &AutomationDefinition, agents: &HashSet<String>) -> Vec<AutomationProblem> {
+/// What a definition may name, read from the Workspace.
+struct Existing {
+    /// The ids of the Automation agents that exist.
+    agents: HashSet<String>,
+    /// Every Project status by id: its name, and whether it was deleted.
+    statuses: HashMap<String, (String, bool)>,
+}
+
+impl Existing {
+    /// What to say about a named Project status that is no longer there.
+    fn gone(&self, status: Option<&String>) -> Option<String> {
+        match self.statuses.get(status?) {
+            Some((_, false)) => None,
+            Some((name, true)) => Some(format!("The status {name} was deleted")),
+            None => Some("Needs a status that is on this computer".to_owned()),
+        }
+    }
+}
+
+/// The Project statuses a definition names, in its trigger, checks and changes.
+fn named_statuses(definition: &AutomationDefinition) -> Vec<&str> {
+    fn collect<'a>(steps: &'a [Step], found: &mut Vec<&'a str>) {
+        for step in steps {
+            match &step.action {
+                StepAction::ChangeTicket {
+                    change:
+                        Some(StepChange::SetStatus {
+                            project_status: Some(id),
+                            ..
+                        }),
+                    ..
+                } => found.push(id),
+                StepAction::If { checks, .. } => {
+                    found.extend(checks.iter().filter_map(|check| match check {
+                        Check::Status { project_status, .. } => project_status.as_deref(),
+                        Check::Tag { .. } | Check::Project { .. } => None,
+                    }));
+                }
+                StepAction::RunAgent { .. }
+                | StepAction::ChangeTicket { .. }
+                | StepAction::Notify { .. } => {}
+            }
+            for path in step.action.paths() {
+                collect(path, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    if let Some(Trigger::StatusChanged {
+        to_project_status,
+        from_project_status,
+        ..
+    }) = &definition.trigger
+    {
+        found.extend(
+            [to_project_status, from_project_status]
+                .into_iter()
+                .filter_map(Option::as_deref),
+        );
+    }
+    collect(&definition.steps, &mut found);
+    found
+}
+
+/// What stops this definition from being switched on.
+fn problems(definition: &AutomationDefinition, existing: &Existing) -> Vec<AutomationProblem> {
     let mut found = Vec::new();
     let trigger_needs = match &definition.trigger {
         None => Some("Choose what starts it"),
@@ -378,15 +478,29 @@ fn problems(definition: &AutomationDefinition, agents: &HashSet<String>) -> Vec<
     let has_ticket = definition.trigger.as_ref().is_none_or(Trigger::has_ticket);
     // Conditions are about a ticket. An Automation that starts without one keeps
     // them, for when its trigger changes back, and is not held up by them.
+    let trigger_needs = trigger_needs.map(str::to_owned).or_else(|| {
+        let Some(Trigger::StatusChanged {
+            to_project_status,
+            from_project_status,
+            ..
+        }) = &definition.trigger
+        else {
+            return None;
+        };
+        existing
+            .gone(to_project_status.as_ref())
+            .or_else(|| existing.gone(from_project_status.as_ref()))
+    });
     let trigger_needs = trigger_needs.or_else(|| {
         has_ticket
             .then(|| definition.conditions.iter().find_map(condition_needs))
             .flatten()
+            .map(str::to_owned)
     });
     if let Some(message) = trigger_needs {
         found.push(AutomationProblem {
             step_id: Some(AUTOMATION_TRIGGER_ID.to_owned()),
-            message: message.to_owned(),
+            message,
         });
     }
     if definition.steps.is_empty() {
@@ -395,25 +509,39 @@ fn problems(definition: &AutomationDefinition, agents: &HashSet<String>) -> Vec<
             message: "Add a step".to_owned(),
         });
     }
-    step_problems(&definition.steps, has_ticket, agents, &mut found);
+    step_problems(&definition.steps, has_ticket, existing, &mut found);
     found
 }
 
 fn step_problems(
     steps: &[Step],
     has_ticket: bool,
-    agents: &HashSet<String>,
+    existing: &Existing,
     found: &mut Vec<AutomationProblem>,
 ) {
     for step in steps {
-        if let Some(message) = step_needs(&step.action, has_ticket, agents) {
+        let gone = || match &step.action {
+            StepAction::ChangeTicket {
+                change: Some(StepChange::SetStatus { project_status, .. }),
+                ..
+            } => existing.gone(project_status.as_ref()),
+            StepAction::If { checks, .. } => checks.iter().find_map(|check| match check {
+                Check::Status { project_status, .. } => existing.gone(project_status.as_ref()),
+                Check::Tag { .. } | Check::Project { .. } => None,
+            }),
+            StepAction::RunAgent { .. }
+            | StepAction::ChangeTicket { .. }
+            | StepAction::Notify { .. } => None,
+        };
+        let needs = step_needs(&step.action, has_ticket, &existing.agents);
+        if let Some(message) = needs.map(str::to_owned).or_else(gone) {
             found.push(AutomationProblem {
                 step_id: Some(step.id.clone()),
-                message: message.to_owned(),
+                message,
             });
         }
         for path in step.action.paths() {
-            step_problems(path, has_ticket, agents, found);
+            step_problems(path, has_ticket, existing, found);
         }
     }
 }
@@ -566,8 +694,14 @@ pub(crate) fn tidied(mut definition: AutomationDefinition) -> Result<AutomationD
 }
 
 fn encode(definition: &AutomationDefinition) -> Result<String, Error> {
+    let newer = definition.trigger == Some(Trigger::AgentAssigned)
+        || !named_statuses(definition).is_empty();
     serde_json::to_string(&Stored {
-        schema_version: SCHEMA_VERSION,
+        schema_version: if newer {
+            SCHEMA_VERSION
+        } else {
+            FIRST_SCHEMA_VERSION
+        },
         trigger: definition.trigger.clone(),
         conditions: definition.conditions.clone(),
         steps: definition.steps.clone(),
@@ -591,16 +725,67 @@ pub(crate) fn decode(name: String, stored: &str) -> Result<AutomationDefinition,
     })
 }
 
-fn agent_ids(connection: &Connection) -> Result<HashSet<String>, Error> {
-    let mut statement = connection.prepare("SELECT id FROM automation_agents WHERE trashed = 0")?;
-    Ok(statement
+fn existing(connection: &Connection) -> Result<Existing, Error> {
+    let agents = connection
+        .prepare_cached("SELECT id FROM automation_agents WHERE trashed = 0")?
         .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<_, _>>()?;
+    let statuses = connection
+        .prepare_cached("SELECT id, name, trashed FROM project_statuses")?
+        .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
+        .collect::<Result<_, _>>()?;
+    Ok(Existing { agents, statuses })
+}
+
+/// The ids of the Automations that are on here and name this Project status.
+pub(crate) fn enabled_using_status(
+    connection: &Connection,
+    status: &str,
+) -> Result<Vec<String>, Error> {
+    Ok(load(connection, None)?
+        .into_iter()
+        .filter(|automation| {
+            automation.enabled && named_statuses(&automation.definition).contains(&status)
+        })
+        .map(|automation| automation.id)
+        .collect())
+}
+
+pub(crate) fn switch_off(connection: &Connection, id: &str) -> Result<(), Error> {
+    connection.execute(
+        "DELETE FROM automation_device_state WHERE automation_id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Switch an Automation on again that a deletion switched off, if it is still there and
+/// can be on. It starts from the events logged so far, as when a person switches it on.
+pub(crate) fn switch_on_again(connection: &Connection, id: &str) -> Result<(), Error> {
+    if load(connection, Some(id))?
+        .iter()
+        .any(Automation::can_be_on)
+    {
+        connection.execute(
+            "INSERT OR IGNORE INTO automation_device_state (automation_id, cursor) VALUES (?1, ?2)",
+            params![id, crate::events::head(connection)?],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether the text of a sync file holds a definition that an older ticketd cannot read.
+pub(crate) fn has_newer_shape(body: &str) -> bool {
+    body.trim()
+        .strip_prefix("```json")
+        .and_then(|rest| rest.strip_suffix(FENCE))
+        .and_then(|json| serde_json::from_str::<Stored>(json).ok())
+        .is_some_and(|stored| stored.schema_version > FIRST_SCHEMA_VERSION)
 }
 
 /// The Automations that are not deleted, newest first, or only the one with `id`.
 pub(crate) fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Automation>, Error> {
-    let agents = agent_ids(connection)?;
+    let existing = existing(connection)?;
     let mut statement = connection.prepare(
         "SELECT a.id, a.name, a.definition, d.automation_id IS NOT NULL, EXISTS(SELECT 1 FROM automation_arrivals WHERE automation_id = a.id) FROM automations a LEFT JOIN automation_device_state d ON d.automation_id = a.id WHERE a.trashed = 0 AND (?1 IS NULL OR a.id = ?1) ORDER BY a.rowid DESC",
     )?;
@@ -620,7 +805,7 @@ pub(crate) fn load(connection: &Connection, id: Option<&str>) -> Result<Vec<Auto
             let definition = decode(name, &stored)?;
             Ok(Automation {
                 id,
-                problems: problems(&definition, &agents),
+                problems: problems(&definition, &existing),
                 has_ticket: definition.trigger.as_ref().is_none_or(Trigger::has_ticket),
                 enabled,
                 // A by-hand Automation is never on, here or anywhere.

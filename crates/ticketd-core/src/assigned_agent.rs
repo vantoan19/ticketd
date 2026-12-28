@@ -27,8 +27,31 @@ pub(crate) const STORAGE: Storage = Storage {
             Moves,
         )
         .legacy_export_order(29)],
+    },
+    Migration {
+        id: "agents.assignment-event",
+        requires: &["agents.assigned-agent"],
+        apply: log_assignments,
+        tables: &[],
     }],
 };
+
+/// An assignment is a Workspace event, so that an Automation can react to it. Like the
+/// other events, one that Workspace sync applies has the actor `workspace_sync`.
+fn log_assignments(connection: &Transaction<'_>) -> Result<(), Error> {
+    connection.execute_batch(
+        "DROP TRIGGER IF EXISTS workspace_event_ticket_assigned;
+         CREATE TRIGGER workspace_event_ticket_assigned AFTER UPDATE OF assigned_agent_id ON tickets
+         WHEN OLD.assigned_agent_id IS NOT NEW.assigned_agent_id BEGIN
+             INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
+             SELECT 'ticket.assigned', NEW.id,
+                 json_object('assigned_agent', OLD.assigned_agent_id),
+                 json_object('assigned_agent', NEW.assigned_agent_id),
+                 CASE (SELECT applying FROM sync_capture) WHEN 1 THEN 'workspace_sync' ELSE 'person' END;
+         END;",
+    )?;
+    Ok(())
+}
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     crate::format::add_column_if_missing(connection, "tickets", "assigned_agent_id", "TEXT")?;

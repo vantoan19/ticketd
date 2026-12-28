@@ -7,6 +7,7 @@ import {
 } from "@/features/automations/client";
 import { providerName, type SourceEntry } from "@/lib/api/sources";
 import type { Project } from "@/lib/api/client";
+import type { TicketStatus } from "@/lib/statuses";
 
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 export const OR = new Intl.ListFormat("en", { type: "disjunction" });
@@ -18,6 +19,48 @@ export function sourceName(
   sources: readonly SourceEntry[],
 ): string {
   return source === LOCAL_SOURCE ? "Local" : providerName(source, sources);
+}
+
+/**
+ * A status as words: one Project's by its name, else the kind. `projects` is left
+ * out, or empty, where the list is not at hand.
+ */
+export function statusText(
+  kind: TicketStatus,
+  id: string | undefined,
+  projects?: Project[],
+): string {
+  if (!id) return kind;
+  const found = projects
+    ?.flatMap((project) => project.statuses ?? [])
+    .find((status) => status.id === id);
+  if (found) return found.name;
+  return projects?.length ? "a deleted status" : "a Project status";
+}
+
+/**
+ * The Project statuses the menus offer beside the kinds: those of the Projects the
+ * Automation works on, which its Project condition names, or else of every Project
+ * in use. Each says its Project when there is more than one.
+ */
+export function projectStatuses(
+  projects: Project[],
+  conditions: AutomationCondition[],
+) {
+  const named = conditions.flatMap((condition) =>
+    condition.kind === "project" ? condition.any_of : [],
+  );
+  const own = projects.filter(
+    (project) =>
+      project.statuses?.length &&
+      (named.length ? named.includes(project.id) : !project.archived),
+  );
+  return own.flatMap((project) =>
+    (project.statuses ?? []).map((status) => ({
+      ...status,
+      label: own.length > 1 ? `${status.name} (${project.name})` : status.name,
+    })),
+  );
 }
 
 export function projectName(id: string, projects: Project[]): string {

@@ -1,6 +1,7 @@
 import type {
   BrowseTicket,
   FindFilter,
+  Project,
   ProjectStatusColumn,
   StatusCounts,
 } from "@/lib/api/client";
@@ -78,6 +79,27 @@ export const builtInBoardColumns: BoardColumnSource = {
     return next;
   },
 };
+
+/**
+ * The statuses a ticket of a Project can be given, in order. A kind without one
+ * of the Project's statuses is offered only while the ticket has it (`kind`).
+ */
+export function statusChoices(
+  statuses: Project["statuses"],
+  kind?: string,
+): readonly BoardColumnSpec[] {
+  if (!statuses?.length) return builtInBoardColumns.columns;
+  return projectBoardColumns(statuses).columns.filter(
+    (column) => !column.hideWhenEmpty || column.id === kind,
+  );
+}
+
+/** The Project status a choice names; a built-in one names only its kind. */
+export function namedStatus(choice: BoardColumnSpec) {
+  return choice.id === choice.kind
+    ? undefined
+    : { id: choice.id, name: choice.name, color: choice.color as string };
+}
 
 /** The column with this id; an id that names none reads as a built-in status. */
 export function columnById(

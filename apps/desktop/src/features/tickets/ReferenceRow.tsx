@@ -22,6 +22,7 @@ export function ReferenceRow({
   reference,
   title,
   status,
+  own,
   caption,
   statusLabel,
   density,
@@ -35,6 +36,8 @@ export function ReferenceRow({
   reference: string;
   title: string;
   status: string;
+  /** The status's name and color in its Project. */
+  own?: { name: string; color: string } | undefined;
   /** The trailing 12px words: the status, "not done", "in Trash". */
   caption: string;
   /** The status icon's accessible name, when it says more than the status. */
@@ -68,9 +71,9 @@ export function ReferenceRow({
       <span
         className="reference-row-icon"
         role="img"
-        aria-label={statusLabel ?? status}
+        aria-label={statusLabel ?? own?.name ?? status}
       >
-        <StatusIcon status={status} size={16} decorative />
+        <StatusIcon status={status} own={own} size={16} decorative />
       </span>
       <Reference>{reference}</Reference>
       <Tooltip content={title} overflowOnly side="top">
