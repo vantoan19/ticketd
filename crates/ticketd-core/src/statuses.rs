@@ -402,12 +402,12 @@ pub(crate) fn belongs(
 
 /// The kind of a status, deleted ones too.
 pub(crate) fn kind_of(connection: &Connection, id: &str) -> Result<Option<Status>, Error> {
-    connection
+    Ok(connection
         .prepare_cached("SELECT kind FROM project_statuses WHERE id = ?1")?
         .query_row([id], |row| row.get::<_, String>(0))
         .optional()?
-        .map(|kind| kind.parse())
-        .transpose()
+        .map(|kind| kind.parse::<Status>())
+        .transpose()?)
 }
 
 /// The ID the ticket stores and the ID it shows.
