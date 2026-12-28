@@ -1333,6 +1333,43 @@ fn an_oversized_layout_holds_membership_changes_but_uploads_independent_records(
 }
 
 #[test]
+fn tagged_tickets_wait_while_the_storage_refuses_the_check_of_their_layout() {
+    use ticketd_core::sync::remote::{RemoteError, RemoteKey, RemoteKind, RemoteOp};
+
+    let mut devices = Devices::new(&["Studio", "Laptop"]);
+    devices.workspaces[0]
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    devices.sync(0);
+
+    let studio = &mut devices.workspaces[0];
+    studio
+        .create_ticket_tag_group("Area", &["desktop".into()])
+        .unwrap();
+    let tagged = studio.create_ticket("Waiting for the layout").unwrap();
+    studio.add_tag(&tagged.reference, "desktop").unwrap();
+    let ordinary = studio.create_ticket("Independent ticket").unwrap();
+    // The new layout is stored. Whether it replaced another one stays unknown for two runs.
+    for error in [RemoteError::Offline, RemoteError::Other("refused".into())] {
+        devices.remote.fail(RemoteOp::Revisions, 1, error);
+        devices.try_sync(0);
+    }
+
+    let versions = devices.versions();
+    assert!(!versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &tagged.id)));
+    assert!(versions.contains_key(&RemoteKey::new(RemoteKind::Ticket, &ordinary.id)));
+    assert_eq!(devices.workspaces[0].sync_notices().unwrap().len(), 1);
+
+    devices.sync(0);
+    devices.sync(1);
+    let arrived = devices.workspaces[1]
+        .show_ticket(&tagged.reference)
+        .unwrap();
+    assert_eq!(arrived.tags, ["desktop"]);
+    assert_eq!(devices.workspaces[0].sync_notices().unwrap(), []);
+}
+
+#[test]
 fn a_clear_and_a_competing_value_remain_in_review_when_a_new_group_is_delayed() {
     use ticketd_core::{SyncKind, SyncValue, TicketPatch, sync::remote::RemoteKind};
 

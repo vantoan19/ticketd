@@ -40,6 +40,7 @@ use super::{
 use crate::{
     DocumentRole, Error, InstructionMode, SyncKind, SyncPartKind, SyncRecord, SyncValue,
     TicketTagColor, Workspace,
+    agent_memory::may_keep,
     sync_files::{
         DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection,
         MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS, archive_displaced_evidence,
@@ -49,6 +50,7 @@ use crate::{
 };
 
 mod record_pages;
+mod transfers;
 
 macro_rules! sql_now {
     () => {
@@ -75,6 +77,110 @@ const STATUS_PAIR: [&str; 2] = ["status", PROJECT_STATUS];
 const RESTORE_PAIR: [&str; 2] = ["duplicate_restore", DUPLICATE_RESTORE_PROJECT_STATUS];
 const STATUS_CHOICE: &str = "Status ";
 const PROJECT_STATUS_CHOICE: &str = "Project status ";
+
+enum PreparedUpload {
+    Skipped,
+    Ready(Box<UploadPayload>),
+}
+
+struct UploadTracker<'a> {
+    done: usize,
+    total: usize,
+    observe: &'a mut dyn FnMut(Option<SyncUploadProgress>),
+}
+
+impl UploadTracker<'_> {
+    fn step(&mut self) {
+        self.done += 1;
+        (self.observe)(Some(SyncUploadProgress {
+            done: self.done,
+            total: self.total,
+        }));
+    }
+}
+
+struct UploadPayload {
+    kind: SyncKind,
+    id: String,
+    display_name: String,
+    stored: Stored,
+    local: SyncRecord,
+    text: String,
+    page_evidence_history: bool,
+}
+
+enum RemoteUploadOutcome {
+    Oversized,
+    Written {
+        file: Box<RemoteFile>,
+        /// The text this upload displaced, or why the storage could not say.
+        replaced: Result<Option<String>, Error>,
+        written_paged: bool,
+    },
+    PreconditionFailed {
+        current: Option<Box<RemoteFile>>,
+    },
+}
+
+fn execute_remote_upload(
+    remote: &dyn RemoteStorage,
+    folder: &str,
+    payload: &UploadPayload,
+) -> Result<RemoteUploadOutcome, Error> {
+    let mut text = Cow::Borrowed(payload.text.as_str());
+    if payload.page_evidence_history
+        && let Some(root) = record_pages::write(
+            remote,
+            folder,
+            payload.kind,
+            payload.local.has_ticket_entries(),
+            &payload.text,
+        )?
+    {
+        text = Cow::Owned(root);
+    }
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Ok(RemoteUploadOutcome::Oversized);
+    }
+    let written_paged = record_pages::is_paged(payload.kind, &text);
+    let key = RemoteKey::new(remote_kind(payload.kind), payload.id.clone());
+    let write = |expected: Option<&str>| {
+        remote.write(
+            folder,
+            &key,
+            &payload.display_name,
+            expected,
+            &mut Cursor::new(text.as_bytes()),
+        )
+    };
+    let written = match write(payload.stored.version.as_deref()) {
+        // The file is gone from the storage: put it back.
+        Err(RemoteError::PreconditionFailed { current: None }) => write(None),
+        result => result,
+    };
+    match written {
+        Ok(file) => {
+            let replaced = match payload.stored.version.as_deref() {
+                // A conditional write was refused if anything had slipped in.
+                Some(expected)
+                    if expected != file.version && !remote.capabilities().conditional_writes =>
+                {
+                    replaced_revision(remote, folder, &key, expected, &file.version)
+                }
+                _ => Ok(None),
+            };
+            Ok(RemoteUploadOutcome::Written {
+                file: Box::new(file),
+                replaced,
+                written_paged,
+            })
+        }
+        Err(RemoteError::PreconditionFailed { current }) => {
+            Ok(RemoteUploadOutcome::PreconditionFailed { current })
+        }
+        Err(error) => Err(error.into()),
+    }
+}
 
 fn field_is_on(fields: &Fields, field: &str) -> bool {
     matches!(fields.get(field), Some(SyncValue::Flag(true)))
@@ -424,8 +530,13 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
 }
 
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
-    let text = |record: &Option<SyncRecord>| record.as_ref().map(SyncRecord::to_markdown);
-    let mut base = text(&stored.base);
+    let text = |record: &Option<SyncRecord>| -> Result<Option<String>, Error> {
+        Ok(match record {
+            Some(record) if may_keep(connection, record)? => Some(record.to_markdown()),
+            _ => None,
+        })
+    };
+    let mut base = text(&stored.base)?;
     if stored.paged_evidence
         && let Some(text) = base.as_mut()
     {
@@ -439,9 +550,25 @@ fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> 
     connection.execute(
         "INSERT INTO sync_files (kind, id, version, content, wanted, applied, newer, file, file_created) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version, content = excluded.content, wanted = excluded.wanted, applied = excluded.applied, newer = excluded.newer, file = excluded.file, file_created = excluded.file_created",
-        params![name(kind), id, stored.version, base, text(&stored.wanted), text(&stored.applied), stored.newer, stored.file, stored.file_created],
+        params![name(kind), id, stored.version, base, text(&stored.wanted)?, text(&stored.applied)?, stored.newer, stored.file, stored.file_created],
     )?;
     Ok(())
+}
+
+/// Remember what this upload wrote as the record's last-synced copy. The rest of
+/// the row is read again, so call this in the transaction that records the upload:
+/// another connection may have changed it while the file was on its way.
+fn store_written(connection: &Connection, upload: DisplacedRecord) -> Result<(), Error> {
+    let (kind, file) = (upload.written.kind, upload.published);
+    let id = file.key.id;
+    let mut synced = stored(connection, kind, &id)?;
+    synced.base = Some(upload.written);
+    synced.version = Some(file.version);
+    synced.file = Some(file.file_id);
+    synced.file_created = Some(file.created);
+    synced.paged_evidence = upload.written_paged;
+    synced.named = false;
+    store(connection, kind, &id, &synced)
 }
 
 /// Views poll the change token; conflicts and notices are part of what they show.
@@ -539,6 +666,10 @@ fn is_colliding(connection: &Connection, kind: SyncKind, id: &str) -> Result<boo
 pub(super) const HELD_FILE_IDS: &str = "SELECT id FROM sync_files WHERE newer
     OR EXISTS (SELECT 1 FROM sync_notices WHERE cause = 'identity-collision:' || sync_files.kind || ':' || sync_files.id)";
 
+fn unreadable_cause(kind: SyncKind, file: &RemoteFile) -> String {
+    format!("unreadable:{}:{}:{}", name(kind), file.key.id, file.version)
+}
+
 /// Take back the notices about a record's file in the storage that could not
 /// be read: the file reads again or is gone.
 fn withdraw_unreadable(connection: &Connection, kind: SyncKind, id: &str) -> Result<(), Error> {
@@ -623,12 +754,20 @@ fn source_field<'a>(record: &'a SyncRecord, name: &str) -> Option<&'a str> {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Download {
+    Needed,
+    NotNeeded,
+    /// Unchanged, and a local record still holds the identity it collides with.
+    Held,
+}
+
 /// Read an unchanged collision-held file again when its local blocker changed.
 fn needs_download(
     connection: &Connection,
     kind: SyncKind,
     file: &RemoteFile,
-) -> Result<bool, Error> {
+) -> Result<Download, Error> {
     let mut statement = connection.prepare_cached(
         "SELECT f.version, n.cause IS NOT NULL, n.notice -> '$.collision_holder'
          FROM sync_files f LEFT JOIN sync_notices n ON n.cause = ?3
@@ -645,23 +784,23 @@ fn needs_download(
         )
         .optional()?;
     let Some((Some(version), collision, holder)) = saved else {
-        return Ok(true);
+        return Ok(Download::Needed);
     };
     if version != file.version {
-        return Ok(true);
+        return Ok(Download::Needed);
     }
     if !collision {
-        return Ok(false);
+        return Ok(Download::NotNeeded);
     }
     // An old notice with no holder metadata gets one retry to record its holder.
     let Some(holder) = holder else {
-        return Ok(true);
+        return Ok(Download::Needed);
     };
     match serde_json::from_str::<Option<CollisionHolder>>(&holder) {
-        Ok(Some(holder)) => Ok(!holder.still_blocks(connection)?),
+        Ok(Some(holder)) if holder.still_blocks(connection)? => Ok(Download::Held),
         // A retry failed validation before it could check the identity.
-        Ok(None) => Ok(false),
-        Err(_) => Ok(true),
+        Ok(None) => Ok(Download::NotNeeded),
+        Ok(Some(_)) | Err(_) => Ok(Download::Needed),
     }
 }
 
@@ -1835,6 +1974,50 @@ fn winning_layout(
     Ok(record.filter(|record| record.kind == SyncKind::TicketTagLayout && record.id == key.id))
 }
 
+fn is_layout_file(kind: SyncKind, id: &str) -> bool {
+    kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID
+}
+
+/// When a changed record goes up: one stage after the other, in this order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum UploadStage {
+    /// Before the records that hold its groups and tags.
+    TagLayout,
+    TagAppearance,
+    /// Several at once: none of these has to be in the storage before another.
+    Records,
+    /// After the changed Documents, which this setting can name.
+    Instructions,
+    /// One at a time, each after the Files it names. Last, because a File that
+    /// cannot be stored ends the run.
+    Artifacts,
+}
+
+impl UploadStage {
+    fn of(kind: SyncKind) -> Self {
+        match kind {
+            SyncKind::TicketTagLayout => Self::TagLayout,
+            SyncKind::TicketTagAppearance => Self::TagAppearance,
+            SyncKind::Project
+            | SyncKind::Document
+            | SyncKind::AttachmentTags
+            | SyncKind::Plan
+            | SyncKind::Ticket
+            | SyncKind::AutomationAgent
+            | SyncKind::Automation
+            | SyncKind::AgentMemory
+            | SyncKind::RecordOrigin
+            | SyncKind::Discussion
+            | SyncKind::ProjectStatus
+            | SyncKind::TicketField
+            | SyncKind::TicketFieldOption
+            | SyncKind::ProjectField => Self::Records,
+            SyncKind::WorkspaceInstructions => Self::Instructions,
+            SyncKind::Artifact => Self::Artifacts,
+        }
+    }
+}
+
 /// What the run's listing told the upload step about the storage.
 struct Listed {
     layout: Option<LayoutStatus>,
@@ -1864,7 +2047,6 @@ enum IncomingRevision<'a> {
     Displaced {
         written: &'a SyncRecord,
         written_paged: bool,
-        deferred: bool,
     },
 }
 
@@ -1884,24 +2066,48 @@ struct DisplacedTagAssignments {
 }
 
 // Device-local sync state. Rebinding the device clears it with the merge bases.
-const DISPLACED_PAGED_RECORD: &str = "displaced-paged-record";
+const DISPLACED_RECORD: &str = "displaced-paged-record";
 
+/// An upload that is stored. It is kept as a receipt while the file it displaced
+/// still has to be found or merged: until then the record keeps its old merge
+/// base and waits.
 #[derive(Serialize, Deserialize)]
-struct DisplacedPagedRecord {
-    root: String,
+struct DisplacedRecord {
+    /// The displaced file. `None` while the storage has not said whether there
+    /// is one.
+    root: Option<String>,
     published: RemoteFile,
     written: SyncRecord,
     written_paged: bool,
 }
 
-fn displaced_page_id(kind: SyncKind, id: &str) -> String {
+fn displaced_record_id(kind: SyncKind, id: &str) -> String {
     format!("{}:{id}", name(kind))
 }
 
-fn clear_displaced_pages(connection: &Connection, kind: SyncKind, id: &str) -> Result<(), Error> {
+fn store_displaced_record(connection: &Connection, record: &DisplacedRecord) -> Result<(), Error> {
+    if !may_keep(connection, &record.written)? {
+        return Ok(());
+    }
+    connection.execute(
+        "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)",
+        params![
+            DISPLACED_RECORD,
+            displaced_record_id(record.written.kind, &record.published.key.id),
+            serde_json::to_string(record)?,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn clear_displaced_record(
+    connection: &Connection,
+    kind: SyncKind,
+    id: &str,
+) -> Result<(), Error> {
     connection.execute(
         "DELETE FROM sync_files WHERE kind = ?1 AND id = ?2",
-        params![DISPLACED_PAGED_RECORD, displaced_page_id(kind, id)],
+        params![DISPLACED_RECORD, displaced_record_id(kind, id)],
     )?;
     Ok(())
 }
@@ -1977,7 +2183,7 @@ impl Workspace {
             })
             .map(|file| file.version.clone());
         let payloads = super::artifacts::stored_payloads(self, &listing)?;
-        let held = self.retry_displaced_pages(remote, folder)?;
+        let held = self.retry_displaced_records(remote, folder)?;
         let arrived = self.download(remote, folder, listing, &held)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived)?;
@@ -1997,7 +2203,7 @@ impl Workspace {
         self.upload(remote, folder, device, &mut listed, &held, observe)
     }
 
-    fn retry_displaced_pages(
+    fn retry_displaced_records(
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
@@ -2005,60 +2211,83 @@ impl Workspace {
         let receipts = {
             let mut statement = self
                 .connection
-                .prepare("SELECT id FROM sync_files WHERE kind = ?1 ORDER BY id")?;
+                .prepare("SELECT content FROM sync_files WHERE kind = ?1 ORDER BY id")?;
             statement
-                .query_map([DISPLACED_PAGED_RECORD], |row| row.get::<_, String>(0))?
+                .query_map([DISPLACED_RECORD], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?
         };
         let mut held = BTreeSet::new();
         for receipt in receipts {
-            let content: String = self.connection.query_row(
-                "SELECT content FROM sync_files WHERE kind = ?1 AND id = ?2",
-                params![DISPLACED_PAGED_RECORD, receipt],
-                |row| row.get(0),
-            )?;
-            let saved: DisplacedPagedRecord = serde_json::from_str(&content)?;
-            let kind = saved.written.kind;
-            let result = record_pages::read(remote, folder, kind, &saved.root).and_then(|record| {
-                self.merge_incoming(
-                    kind,
-                    &saved.published,
-                    &record,
-                    &mut BTreeSet::new(),
-                    &mut None,
-                    IncomingRevision::Displaced {
-                        written: &saved.written,
-                        written_paged: saved.written_paged,
-                        deferred: true,
-                    },
-                )
-            });
-            match result {
-                Ok(_) => {}
+            let mut record: DisplacedRecord = serde_json::from_str(&receipt)?;
+            let kind = record.written.kind;
+            let key = record.published.key.clone();
+            let found = if record.root.is_none()
+                && let Some(expected) = stored(&self.connection, kind, &key.id)?.version
+            {
+                let written = &record.published.version;
+                replaced_revision(remote, folder, &key, &expected, written)
+                    .map(|root| record.root = root)
+            } else {
+                Ok(())
+            };
+            match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
+                Ok(true) => {}
+                // Its pages have not arrived yet.
                 Err(Error::Remote(RemoteError::NotFound)) => {
-                    held.insert(saved.published.key);
+                    held.insert(key);
                 }
-                Err(error) if is_file_fault(&error) => {
-                    // The displaced root is invalid. Advance to the published
-                    // copy as an ordinary failed displaced merge would.
-                    self.in_write_scope(|workspace| {
-                        let connection = &workspace.connection;
-                        let id = &saved.published.key.id;
-                        let mut synced = stored(connection, kind, id)?;
-                        synced.version = Some(saved.published.version);
-                        synced.file = Some(saved.published.file_id);
-                        synced.file_created = Some(saved.published.created);
-                        synced.base = Some(saved.written);
-                        synced.paged_evidence = saved.written_paged;
-                        store(connection, kind, id, &synced)?;
-                        mark_dirty(connection, dirty_kind(kind), id)?;
-                        clear_displaced_pages(connection, kind, id)
-                    })?;
+                // The storage fails or refuses for this file: the person is told, and the
+                // run goes on. Without a connection it ends at its next request.
+                Err(Error::Remote(error @ (RemoteError::Offline | RemoteError::Other(_)))) => {
+                    notify(
+                        &self.connection,
+                        &unreadable_cause(kind, &record.published),
+                        &SyncNoticeKind::UnreadableFile {
+                            path: format!("{}/{}", kind.table(), record.published.name),
+                            reason: error.to_string(),
+                        },
+                    )?;
+                    held.insert(key);
                 }
-                Err(error) => return Err(error),
+                Err(error) if !is_file_fault(&error) => return Err(error),
+                // Nothing was displaced, or its root is invalid. Advance to the
+                // published copy as an ordinary failed displaced merge would.
+                Ok(false) | Err(_) => self.in_write_scope(|workspace| {
+                    let connection = &workspace.connection;
+                    store_written(connection, record)?;
+                    mark_dirty(connection, dirty_kind(kind), &key.id)?;
+                    withdraw_unreadable(connection, kind, &key.id)?;
+                    clear_displaced_record(connection, kind, &key.id)
+                })?,
             }
         }
         Ok(held)
+    }
+
+    /// Merge the file that an upload displaced. False when it displaced none.
+    fn merge_displaced(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        record: &DisplacedRecord,
+    ) -> Result<bool, Error> {
+        let Some(root) = &record.root else {
+            return Ok(false);
+        };
+        let kind = record.written.kind;
+        let text = record_pages::read(remote, folder, kind, root)?;
+        self.merge_incoming(
+            kind,
+            &record.published,
+            &text,
+            &mut BTreeSet::new(),
+            &mut None,
+            IncomingRevision::Displaced {
+                written: &record.written,
+                written_paged: record.written_paged,
+            },
+        )?;
+        Ok(true)
     }
 
     fn download(
@@ -2078,13 +2307,25 @@ impl Workspace {
         // Projects, Documents and Plans first, so most relationships find their target.
         files.sort_by(|a, b| (a.0, &a.1.key.id).cmp(&(b.0, &b.1.key.id)));
         let mut layout_confirmed = false;
+        let mut pending = Vec::new();
         for (kind, file) in files {
             if held.contains(&file.key) {
                 continue;
             }
-            let id = file.key.id.as_str();
-            let is_layout = kind == SyncKind::TicketTagLayout && id == ticket_tags::LAYOUT_ID;
-            if !needs_download(&self.connection, kind, &file)? {
+            let is_layout = is_layout_file(kind, &file.key.id);
+            let mut download = needs_download(&self.connection, kind, &file)?;
+            if download == Download::Held && !pending.is_empty() {
+                // The record that holds it may be about to change in this batch.
+                self.download_batch(
+                    remote,
+                    folder,
+                    std::mem::take(&mut pending),
+                    &mut arrived,
+                    &mut layout_confirmed,
+                )?;
+                download = needs_download(&self.connection, kind, &file)?;
+            }
+            if download != Download::Needed {
                 if is_layout {
                     layout_confirmed = ticket_tags::layout_status(&self.connection, &file.version)?
                         == LayoutStatus::Applied;
@@ -2105,13 +2346,57 @@ impl Workspace {
                 )?;
                 continue;
             }
-            let mut bytes = Vec::new();
-            match remote.download(folder, &file.key, &file.version, &mut bytes) {
-                Ok(()) => {}
-                // Replaced since the listing; the next run sees the newer version.
-                Err(RemoteError::NotFound) => continue,
-                Err(error) => return Err(error.into()),
+            pending.push((kind, file));
+            // Apply the layout file immediately so following tag-collection records see it.
+            if pending.len() >= transfers::BATCH || is_layout {
+                self.download_batch(
+                    remote,
+                    folder,
+                    std::mem::take(&mut pending),
+                    &mut arrived,
+                    &mut layout_confirmed,
+                )?;
             }
+        }
+        if !pending.is_empty() {
+            self.download_batch(remote, folder, pending, &mut arrived, &mut layout_confirmed)?;
+        }
+        Ok(arrived)
+    }
+
+    /// Fetch the files of a batch at once, then merge them in their order.
+    fn download_batch(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        batch: Vec<(SyncKind, RemoteFile)>,
+        arrived: &mut BTreeSet<String>,
+        layout_confirmed: &mut bool,
+    ) -> Result<(), Error> {
+        let mut fetched = Vec::with_capacity(batch.len());
+        transfers::run_batch(
+            batch.into_iter().enumerate().collect(),
+            |(_, (_, file))| {
+                let mut bytes = Vec::new();
+                match remote.download(folder, &file.key, &file.version, &mut bytes) {
+                    Ok(()) => Ok(Some(bytes)),
+                    // Replaced since the listing; the next run sees the newer version.
+                    Err(RemoteError::NotFound) => Ok(None),
+                    Err(error) => Err(error.into()),
+                }
+            },
+            |(position, (kind, file)), bytes| {
+                fetched.push((position, kind, file, bytes));
+                Ok(())
+            },
+        )?;
+        fetched.sort_by_key(|(position, ..)| *position);
+        for (_, kind, file, bytes) in fetched {
+            // A failed download ends the run once the files before it are merged.
+            let Some(bytes) = bytes? else {
+                continue;
+            };
+            let is_layout = is_layout_file(kind, &file.key.id);
             let text = String::from_utf8(bytes);
             let mut collision = None;
             let merged = match &text {
@@ -2120,9 +2405,11 @@ impl Workspace {
                         kind,
                         &file,
                         &record,
-                        &mut arrived,
+                        arrived,
                         &mut collision,
-                        IncomingRevision::Listed { layout_confirmed },
+                        IncomingRevision::Listed {
+                            layout_confirmed: *layout_confirmed,
+                        },
                     )
                 }),
                 Err(_) => Err(Error::SyncFile("the file is not UTF-8 text".into())),
@@ -2130,7 +2417,7 @@ impl Workspace {
             match merged {
                 Ok(conflicts) => {
                     if is_layout {
-                        layout_confirmed =
+                        *layout_confirmed =
                             ticket_tags::layout_status(&self.connection, &file.version)?
                                 == LayoutStatus::Applied;
                     }
@@ -2160,7 +2447,7 @@ impl Workspace {
                 Err(error) => return Err(error),
             }
         }
-        Ok(arrived)
+        Ok(())
     }
 
     /// Withdraw the fields in review that an edit on this device has since
@@ -2284,7 +2571,7 @@ impl Workspace {
         let cause = if matches!(error, Error::SyncFileIdentityCollision) {
             identity_collision_cause(kind, id)
         } else {
-            format!("unreadable:{}:{id}:{}", name(kind), file.version)
+            unreadable_cause(kind, file)
         };
         notify(
             &transaction,
@@ -2573,7 +2860,6 @@ impl Workspace {
                 IncomingRevision::Displaced {
                     written,
                     written_paged,
-                    deferred,
                 } => {
                     stored.paged_evidence = written_paged;
                     stored.named = false;
@@ -2591,9 +2877,7 @@ impl Workspace {
                             }),
                         )?;
                     }
-                    if deferred {
-                        clear_displaced_pages(connection, kind, id)?;
-                    }
+                    clear_displaced_record(connection, kind, id)?;
                     written.clone()
                 }
             };
@@ -2971,17 +3255,11 @@ impl Workspace {
                 held.is_empty() || !held.contains(&RemoteKey::new(remote_kind(*kind), &dirty.id))
             })
             .collect();
-        // Publish changed Documents before any setting that can name them.
-        cohort.sort_by_key(|(_, dirty)| dirty.kind == RecordKind::WorkspaceInstructions);
         let total = cohort.len();
         if total == 0 {
             return Ok(0);
         }
-        cohort.sort_by_key(|(kind, _)| match kind {
-            SyncKind::TicketTagLayout => 0,
-            SyncKind::TicketTagAppearance => 1,
-            _ => 2,
-        });
+        cohort.sort_by_key(|(kind, _)| UploadStage::of(*kind));
         let mut held_membership = MembershipHold::Changed(BTreeSet::new());
         if cohort
             .iter()
@@ -3006,34 +3284,114 @@ impl Workspace {
         observe(Some(SyncUploadProgress { done: 0, total }));
         let result = (|| {
             let mut uploaded = 0;
-            for (index, (kind, dirty)) in cohort.into_iter().enumerate() {
-                // Every payload is in the storage before the file that names it.
-                if kind == SyncKind::Artifact
-                    && !super::artifacts::upload_payloads(
-                        self,
+            let mut tracker = UploadTracker {
+                done: 0,
+                total,
+                observe: &mut *observe,
+            };
+            let mut parallel_batch = Vec::new();
+            for (kind, dirty) in cohort {
+                if UploadStage::of(kind) != UploadStage::Records {
+                    if !parallel_batch.is_empty() {
+                        uploaded += self.upload_parallel_batch(
+                            remote,
+                            folder,
+                            device,
+                            std::mem::take(&mut parallel_batch),
+                            &mut held_membership,
+                            &mut tracker,
+                        )?;
+                    }
+                    // Every payload is in the storage before the file that names it.
+                    if kind == SyncKind::Artifact
+                        && !super::artifacts::upload_payloads(
+                            self,
+                            remote,
+                            folder,
+                            &dirty.id,
+                            &mut listed.payloads,
+                        )?
+                    {
+                        tracker.step();
+                        continue;
+                    }
+                    let upload = self.upload_record(
                         remote,
                         folder,
-                        &dirty.id,
-                        &mut listed.payloads,
-                    )?
-                {
-                    continue;
+                        device,
+                        kind,
+                        &dirty,
+                        &mut held_membership,
+                    )?;
+                    tracker.step();
+                    if matches!(upload, RecordUpload::Written) {
+                        uploaded += 1;
+                    }
+                } else {
+                    parallel_batch.push((kind, dirty));
+                    if parallel_batch.len() >= transfers::BATCH {
+                        uploaded += self.upload_parallel_batch(
+                            remote,
+                            folder,
+                            device,
+                            std::mem::take(&mut parallel_batch),
+                            &mut held_membership,
+                            &mut tracker,
+                        )?;
+                    }
                 }
-                let upload =
-                    self.upload_record(remote, folder, device, kind, &dirty, &mut held_membership)?;
-                observe(Some(SyncUploadProgress {
-                    done: index + 1,
-                    total,
-                }));
-                match upload {
-                    RecordUpload::Written => uploaded += 1,
-                    RecordUpload::Skipped => {}
-                }
+            }
+            if !parallel_batch.is_empty() {
+                uploaded += self.upload_parallel_batch(
+                    remote,
+                    folder,
+                    device,
+                    parallel_batch,
+                    &mut held_membership,
+                    &mut tracker,
+                )?;
             }
             Ok(uploaded)
         })();
         observe(None);
         result
+    }
+
+    fn upload_parallel_batch(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        device: &str,
+        batch: Vec<(SyncKind, DirtyRecord)>,
+        held_membership: &mut MembershipHold,
+        tracker: &mut UploadTracker<'_>,
+    ) -> Result<usize, Error> {
+        let mut prepared = Vec::new();
+        for (kind, dirty) in batch {
+            match self.prepare_upload(device, kind, &dirty, held_membership)? {
+                PreparedUpload::Skipped => tracker.step(),
+                PreparedUpload::Ready(payload) => prepared.push((dirty, payload)),
+            }
+        }
+        let mut uploaded = 0;
+        transfers::run_batch(
+            prepared,
+            |(_, payload)| execute_remote_upload(remote, folder, payload),
+            |(dirty, payload), outcome| {
+                let upload = self.commit_remote_upload(
+                    remote,
+                    folder,
+                    &dirty,
+                    payload,
+                    outcome?,
+                    held_membership,
+                )?;
+                tracker.step();
+                uploaded += usize::from(matches!(upload, RecordUpload::Written));
+                Ok(())
+            },
+        )?;
+        Ok(uploaded)
     }
 
     fn upload_record(
@@ -3045,19 +3403,35 @@ impl Workspace {
         dirty: &DirtyRecord,
         held_membership: &mut MembershipHold,
     ) -> Result<RecordUpload, Error> {
-        let mut stored = stored(&self.connection, kind, &dirty.id)?;
+        let PreparedUpload::Ready(payload) =
+            self.prepare_upload(device, kind, dirty, held_membership)?
+        else {
+            return Ok(RecordUpload::Skipped);
+        };
+        let outcome = execute_remote_upload(remote, folder, &payload)?;
+        self.commit_remote_upload(remote, folder, dirty, payload, outcome, held_membership)
+    }
+
+    fn prepare_upload(
+        &mut self,
+        device: &str,
+        kind: SyncKind,
+        dirty: &DirtyRecord,
+        held_membership: &mut MembershipHold,
+    ) -> Result<PreparedUpload, Error> {
+        let stored = stored(&self.connection, kind, &dirty.id)?;
         if stored.newer
             || (ticket_tags::collection(kind).is_some()
                 && has_displaced_tags(&self.connection, kind, &dirty.id)?)
             || is_colliding(&self.connection, kind, &dirty.id)?
             || (kind == SyncKind::TicketTagLayout && stored.wanted.is_some())
         {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         let Some(local) = local_view(&self.connection, kind, &dirty.id, &stored)? else {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
             self.clear_dirty(dirty)?;
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         };
         // The managed manifest publishes the identity before any assignments.
         if kind == SyncKind::AttachmentTags
@@ -3067,7 +3441,7 @@ impl Workspace {
                 |row| row.get::<_, bool>(0),
             )?
         {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         if ticket_tags::collection(kind).is_some()
             && (held_membership.holds(&local)
@@ -3076,7 +3450,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|base| held_membership.holds(base)))
         {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         // Marks over-report; only a real difference is worth a write. A file
         // that is gone from the storage (no version) is always written.
@@ -3096,10 +3470,10 @@ impl Workspace {
         if stored.version.is_some() && same_contents && !stored.named {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
             self.clear_dirty(dirty)?;
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         if ticket_tags::has_ambiguous_choices(&self.connection, &local)? {
-            return Ok(RecordUpload::Skipped);
+            return Ok(PreparedUpload::Skipped);
         }
         let status_origin = match (kind, local.fields.get("status")) {
             (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
@@ -3107,15 +3481,16 @@ impl Workspace {
             }
             _ => None,
         };
-        let mut text = with_header_comments(
+        let text = with_header_comments(
             &self.sync_file_text(&local)?,
             device,
             status_origin.as_deref(),
             kind,
         );
-        if text.len() as u64 > MAX_FILE_BYTES
+        let page_evidence_history = if text.len() as u64 > MAX_FILE_BYTES
             && let Some(without_history) = record_pages::without_evidence_history(&local)
-            && with_header_comments(
+        {
+            with_header_comments(
                 &self.sync_file_text(&without_history)?,
                 device,
                 status_origin.as_deref(),
@@ -3123,149 +3498,151 @@ impl Workspace {
             )
             .len() as u64
                 <= MAX_FILE_BYTES
-            && let Some(root) =
-                record_pages::write(remote, folder, kind, local.has_ticket_entries(), &text)?
-        {
-            text = root;
-        }
+        } else {
+            false
+        };
         // A file the other desktops would skip is not written: the record
         // waits here, and the person is told, until it is short enough.
-        if text.len() as u64 > MAX_FILE_BYTES {
-            notify(
-                &self.connection,
-                &format!("oversized:{}:{}", name(kind), dirty.id),
-                &SyncNoticeKind::OversizedRecord {
-                    path: format!("{}/{}", kind.table(), local.display_name()),
-                    reason: format!(
-                        "larger than {} MiB, the most a record's file may be",
-                        MAX_FILE_BYTES / (1024 * 1024)
-                    ),
-                },
-            )?;
-            if kind == SyncKind::TicketTagLayout
-                && let MembershipHold::Changed(held) = held_membership
-            {
-                held.extend(ticket_tags::unpublished_membership(
-                    &self.connection,
-                    stored.base.as_ref(),
-                )?);
-            }
-            return Ok(RecordUpload::Skipped);
+        if text.len() as u64 > MAX_FILE_BYTES && !page_evidence_history {
+            self.notify_oversized(kind, dirty, &local, &stored, held_membership)?;
+            return Ok(PreparedUpload::Skipped);
         }
-        let written_paged = record_pages::is_paged(kind, &text);
-        let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
-        let write = |expected: Option<&str>| {
-            remote.write(
-                folder,
-                &key,
-                &local.display_name(),
-                expected,
-                &mut Cursor::new(text.as_bytes()),
-            )
-        };
-        let written = match write(stored.version.as_deref()) {
-            // The file is gone from the storage: put it back.
-            Err(RemoteError::PreconditionFailed { current: None }) => write(None),
-            result => result,
-        };
-        match written {
-            Ok(file) => {
+        Ok(PreparedUpload::Ready(Box::new(UploadPayload {
+            kind,
+            id: dirty.id.clone(),
+            display_name: local.display_name(),
+            stored,
+            local,
+            text,
+            page_evidence_history,
+        })))
+    }
+
+    fn notify_oversized(
+        &mut self,
+        kind: SyncKind,
+        dirty: &DirtyRecord,
+        local: &SyncRecord,
+        stored: &Stored,
+        held_membership: &mut MembershipHold,
+    ) -> Result<(), Error> {
+        notify(
+            &self.connection,
+            &format!("oversized:{}:{}", name(kind), dirty.id),
+            &SyncNoticeKind::OversizedRecord {
+                path: format!("{}/{}", kind.table(), local.display_name()),
+                reason: format!(
+                    "larger than {} MiB, the most a record's file may be",
+                    MAX_FILE_BYTES / (1024 * 1024)
+                ),
+            },
+        )?;
+        if kind == SyncKind::TicketTagLayout
+            && let MembershipHold::Changed(held) = held_membership
+        {
+            held.extend(ticket_tags::unpublished_membership(
+                &self.connection,
+                stored.base.as_ref(),
+            )?);
+        }
+        Ok(())
+    }
+
+    fn commit_remote_upload(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        dirty: &DirtyRecord,
+        payload: Box<UploadPayload>,
+        outcome: RemoteUploadOutcome,
+        held_membership: &mut MembershipHold,
+    ) -> Result<RecordUpload, Error> {
+        let UploadPayload {
+            kind,
+            stored,
+            local,
+            ..
+        } = *payload;
+        match outcome {
+            RemoteUploadOutcome::Oversized => {
+                self.notify_oversized(kind, dirty, &local, &stored, held_membership)?;
+                Ok(RecordUpload::Skipped)
+            }
+            RemoteUploadOutcome::Written {
+                file,
+                replaced,
+                written_paged,
+            } => {
                 note_replaced(&self.connection, kind, &dirty.id)?;
                 withdraw_oversized(&self.connection, kind, &dirty.id)?;
-                let replaced = match stored.version.as_deref() {
-                    // A conditional write was refused if anything had slipped in.
-                    Some(expected)
-                        if expected != file.version
-                            && !remote.capabilities().conditional_writes =>
-                    {
-                        replaced_revision(remote, folder, &key, expected, &file.version)?
-                    }
-                    _ => None,
+                let (root, found) = match replaced {
+                    Ok(root) => (root, Ok(())),
+                    Err(error) => (None, Err(error)),
                 };
-                let recovered = if let Some(text) = &replaced {
-                    let merged =
-                        record_pages::read(remote, folder, kind, text).and_then(|record| {
-                            self.merge_incoming(
-                                kind,
-                                &file,
-                                &record,
-                                &mut BTreeSet::new(),
-                                &mut None,
-                                IncomingRevision::Displaced {
-                                    written: &local,
-                                    written_paged,
-                                    deferred: false,
-                                },
-                            )
-                        });
-                    match merged {
-                        Ok(_) => true,
-                        Err(Error::Remote(RemoteError::NotFound)) => {
-                            let receipt = DisplacedPagedRecord {
-                                root: text.to_owned(),
-                                published: file,
-                                written: local,
-                                written_paged,
-                            };
-                            self.connection.execute(
-                                "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)",
-                                params![
-                                    DISPLACED_PAGED_RECORD,
-                                    displaced_page_id(kind, &dirty.id),
-                                    serde_json::to_string(&receipt)?,
-                                ],
-                            )?;
-                            return Ok(RecordUpload::Written);
-                        }
+                let record = DisplacedRecord {
+                    root,
+                    published: *file,
+                    written: local,
+                    written_paged,
+                };
+                let merged =
+                    match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
+                        Ok(merged) => merged,
                         Err(error) if is_file_fault(&error) => false,
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    false
-                };
+                        // The file is stored, so the next run goes on from here.
+                        Err(error) => {
+                            self.in_write_scope(|workspace| {
+                                store_displaced_record(&workspace.connection, &record)
+                            })?;
+                            return match error {
+                                // Pages of the displaced file have not arrived yet.
+                                Error::Remote(RemoteError::NotFound) => Ok(RecordUpload::Written),
+                                error => Err(error),
+                            };
+                        }
+                    };
                 if kind == SyncKind::TicketTagLayout {
-                    *held_membership = MembershipHold::Changed(
-                        ticket_tags::unpublished_membership(&self.connection, Some(&local))?,
-                    );
+                    *held_membership =
+                        MembershipHold::Changed(ticket_tags::unpublished_membership(
+                            &self.connection,
+                            Some(&record.written),
+                        )?);
                 }
-                if !recovered {
-                    stored.version = Some(file.version);
-                    stored.file = Some(file.file_id);
-                    stored.file_created = Some(file.created);
-                    stored.base = Some(local);
-                    stored.paged_evidence = written_paged;
-                    stored.named = false;
-                    store(&self.connection, kind, &dirty.id, &stored)?;
-                }
-                if replaced.is_some() && !recovered {
-                    mark_dirty(&self.connection, dirty.kind, &dirty.id)?;
-                } else if replaced.is_none() {
-                    // False when the record changed during the upload: it stays pending.
-                    self.clear_dirty(dirty)?;
+                if !merged {
+                    self.in_write_scope(|workspace| {
+                        let connection = &workspace.connection;
+                        let displaced = record.root.is_some();
+                        store_written(connection, record)?;
+                        if displaced {
+                            return mark_dirty(connection, dirty.kind, &dirty.id);
+                        }
+                        // False when the record changed during the upload: it stays pending.
+                        workspace.clear_dirty(dirty)?;
+                        Ok(())
+                    })?;
                 }
                 Ok(RecordUpload::Written)
             }
-            // Changed elsewhere since the download: the next run merges it first.
-            Err(RemoteError::PreconditionFailed { current })
-                if kind == SyncKind::TicketTagLayout =>
-            {
-                let layout = match current {
-                    Some(file) => winning_layout(remote, folder, &key, &file)?,
-                    None => None,
-                };
-                *held_membership = if let Some(layout) = layout {
-                    MembershipHold::Changed(ticket_tags::unpublished_membership(
-                        &self.connection,
-                        Some(&layout),
-                    )?)
-                } else {
-                    // The layout could have changed the membership of any tag.
-                    MembershipHold::Unconfirmed
-                };
+            RemoteUploadOutcome::PreconditionFailed { current } => {
+                // Changed elsewhere since the download: the next run merges it first.
+                if kind == SyncKind::TicketTagLayout {
+                    let key = RemoteKey::new(remote_kind(kind), dirty.id.clone());
+                    let layout = match current {
+                        Some(file) => winning_layout(remote, folder, &key, &file)?,
+                        None => None,
+                    };
+                    *held_membership = if let Some(layout) = layout {
+                        MembershipHold::Changed(ticket_tags::unpublished_membership(
+                            &self.connection,
+                            Some(&layout),
+                        )?)
+                    } else {
+                        // The layout could have changed the membership of any tag.
+                        MembershipHold::Unconfirmed
+                    };
+                }
                 Ok(RecordUpload::Skipped)
             }
-            Err(RemoteError::PreconditionFailed { .. }) => Ok(RecordUpload::Skipped),
-            Err(error) => Err(error.into()),
         }
     }
 

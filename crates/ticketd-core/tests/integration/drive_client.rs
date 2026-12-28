@@ -122,7 +122,7 @@ fn an_uploaded_copy_is_created_under_its_reserved_id_with_one_authorization() {
     let sim = sim_with_folder();
     let drive = GoogleDrive::new(CONNECTION, &Vault, &sim);
     let id = drive.reserve_file_id().unwrap();
-    let bytes = vec![7u8; 256 * 1024 + 3];
+    let bytes = vec![7u8; 4 * 1024 * 1024 + 3];
     let mut progress = Vec::new();
     drive
         .upload_blob(
@@ -135,6 +135,10 @@ fn an_uploaded_copy_is_created_under_its_reserved_id_with_one_authorization() {
         )
         .unwrap();
     assert_eq!(progress.last(), Some(&(bytes.len() as u64)));
+    assert!(
+        progress.len() < 10,
+        "chunks grow while the connection is quick: {progress:?}"
+    );
 
     let file = drive.uploaded_file(&id).unwrap().unwrap();
     assert_eq!(file.operation_id.as_deref(), Some("attachment"));
@@ -143,7 +147,7 @@ fn an_uploaded_copy_is_created_under_its_reserved_id_with_one_authorization() {
     assert_eq!(
         sim.count("POST", "/token"),
         1,
-        "reserving, creating, sending two chunks and reading back"
+        "reserving, creating, sending chunks and reading back"
     );
     assert_eq!(drive.uploaded_file("never-created").unwrap(), None);
 }

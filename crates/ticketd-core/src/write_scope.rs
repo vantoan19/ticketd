@@ -15,14 +15,240 @@
 //! Document) runs them inside its own scope, and the outermost one has the last word on
 //! the events.
 
-use std::ops::Deref;
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ops::Deref,
+    time::{Duration, Instant},
+};
 
 use rusqlite::{Connection, OptionalExtension, Savepoint, Transaction, TransactionBehavior};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Error, FailureKind, Workspace, events};
+use crate::{Attachment, Error, FailureKind, Workspace, events};
+
+#[derive(Default)]
+struct DeferredRestores {
+    /// One frame per open `write_scope` savepoint on this connection.
+    frames: Vec<Vec<Attachment>>,
+    /// Restores promoted out of an inner `write_scope` while an enclosing raw
+    /// transaction (such as `Workspace::write`'s `BEGIN IMMEDIATE`) is still open.
+    outer_pending: Vec<Attachment>,
+}
+
+thread_local! {
+    static DEFERRED_RESTORES: RefCell<HashMap<usize, DeferredRestores>> =
+        RefCell::new(HashMap::new());
+}
+
+fn conn_key(connection: &Connection) -> usize {
+    std::ptr::from_ref(connection) as usize
+}
+
+fn push_unique(list: &mut Vec<Attachment>, file: Attachment) {
+    if !list.iter().any(|existing| existing.id == file.id) {
+        list.push(file);
+    }
+}
+
+fn push_frame(connection: &Connection) {
+    let key = conn_key(connection);
+    DEFERRED_RESTORES.with(|cell| {
+        cell.borrow_mut()
+            .entry(key)
+            .or_default()
+            .frames
+            .push(Vec::new());
+    });
+}
+
+fn pop_frame_by_key(key: usize) {
+    DEFERRED_RESTORES.with(|cell| {
+        if let Ok(mut map) = cell.try_borrow_mut()
+            && let Some(entry) = map.get_mut(&key)
+        {
+            entry.frames.pop();
+            if entry.frames.is_empty() && entry.outer_pending.is_empty() {
+                map.remove(&key);
+            }
+        }
+    });
+}
+
+fn discard_deferred_restores_by_key(key: usize) {
+    DEFERRED_RESTORES.with(|cell| {
+        if let Ok(mut map) = cell.try_borrow_mut() {
+            map.remove(&key);
+        }
+    });
+}
+
+/// Releases or rolls back one savepoint's deferred-restore frame, including on unwind.
+struct SavepointGuard {
+    key: usize,
+    active: bool,
+}
+
+fn push_savepoint_frame(connection: &Connection) -> SavepointGuard {
+    push_frame(connection);
+    SavepointGuard {
+        key: conn_key(connection),
+        active: true,
+    }
+}
+
+impl SavepointGuard {
+    fn release(mut self, connection: &Connection) -> Result<(), Error> {
+        self.active = false;
+        let pending = take_frame_for_release(connection);
+        if !pending.is_empty() {
+            crate::attachment_cleanup::execute_deferred_restores(connection, pending)?;
+        }
+        Ok(())
+    }
+
+    fn rollback(mut self) {
+        self.active = false;
+        pop_frame_by_key(self.key);
+    }
+}
+
+impl Drop for SavepointGuard {
+    fn drop(&mut self) {
+        if self.active {
+            pop_frame_by_key(self.key);
+        }
+    }
+}
+
+/// Tracks deferred attachment restores across an outermost transaction, discarding
+/// pending moves if execution unwinds without committing.
+struct OuterTransactionGuard {
+    key: usize,
+    active: bool,
+}
+
+fn begin_outer_transaction(connection: &Connection) -> OuterTransactionGuard {
+    discard_deferred_restores(connection);
+    OuterTransactionGuard {
+        key: conn_key(connection),
+        active: true,
+    }
+}
+
+impl OuterTransactionGuard {
+    fn finish_commit(mut self, connection: &Connection) -> Result<(), Error> {
+        self.active = false;
+        flush_deferred_restores(connection)
+    }
+
+    fn finish_rollback(mut self) {
+        self.active = false;
+        discard_deferred_restores_by_key(self.key);
+    }
+}
+
+impl Drop for OuterTransactionGuard {
+    fn drop(&mut self) {
+        if self.active {
+            discard_deferred_restores_by_key(self.key);
+        }
+    }
+}
+
+fn take_frame_for_release(connection: &Connection) -> Vec<Attachment> {
+    let key = conn_key(connection);
+    DEFERRED_RESTORES.with(|cell| {
+        let mut map = cell.borrow_mut();
+        let Some(entry) = map.get_mut(&key) else {
+            return Vec::new();
+        };
+        let popped = entry.frames.pop().unwrap_or_default();
+        if let Some(parent) = entry.frames.last_mut() {
+            for file in popped {
+                push_unique(parent, file);
+            }
+            return Vec::new();
+        }
+        if !connection.is_autocommit() {
+            for file in popped {
+                push_unique(&mut entry.outer_pending, file);
+            }
+            if entry.frames.is_empty() && entry.outer_pending.is_empty() {
+                map.remove(&key);
+            }
+            return Vec::new();
+        }
+        let mut ready = std::mem::take(&mut entry.outer_pending);
+        for file in popped {
+            push_unique(&mut ready, file);
+        }
+        map.remove(&key);
+        ready
+    })
+}
+
+/// Records a quarantined attachment restore to execute on the filesystem only
+/// after the outermost SQLite transaction commits.
+pub(crate) fn defer_attachment_restore(
+    connection: &Connection,
+    file: Attachment,
+) -> Result<(), Error> {
+    if connection.is_autocommit() {
+        return crate::attachment_cleanup::execute_deferred_restores(connection, vec![file]);
+    }
+    let key = conn_key(connection);
+    DEFERRED_RESTORES.with(|cell| {
+        let mut map = cell.borrow_mut();
+        let entry = map.entry(key).or_default();
+        if let Some(frame) = entry.frames.last_mut() {
+            push_unique(frame, file);
+        } else {
+            push_unique(&mut entry.outer_pending, file);
+        }
+    });
+    Ok(())
+}
+
+/// Runs any attachment file restores promoted from inner write scopes after an
+/// enclosing transaction (such as `Workspace::write`) commits.
+fn flush_deferred_restores(connection: &Connection) -> Result<(), Error> {
+    let key = conn_key(connection);
+    let pending = DEFERRED_RESTORES.with(|cell| {
+        let mut map = cell.borrow_mut();
+        let Some(entry) = map.get_mut(&key) else {
+            return Vec::new();
+        };
+        let pending = std::mem::take(&mut entry.outer_pending);
+        if entry.frames.is_empty() {
+            map.remove(&key);
+        }
+        pending
+    });
+    if pending.is_empty() {
+        return Ok(());
+    }
+    crate::attachment_cleanup::execute_deferred_restores(connection, pending)
+}
+
+/// Discards deferred attachment restores when an enclosing transaction rolls back
+/// or exits without committing.
+pub(crate) fn discard_deferred_restores(connection: &Connection) {
+    discard_deferred_restores_by_key(conn_key(connection));
+}
+
+fn clear_top_frame(connection: &Connection) {
+    let key = conn_key(connection);
+    DEFERRED_RESTORES.with(|cell| {
+        if let Ok(mut map) = cell.try_borrow_mut()
+            && let Some(entry) = map.get_mut(&key)
+            && let Some(frame) = entry.frames.last_mut()
+        {
+            frame.clear();
+        }
+    });
+}
 
 /// A locked, open transaction in which a write reads and changes the Workspace. It derefs
 /// to the connection for the operation's own queries.
@@ -108,9 +334,23 @@ pub(crate) fn run_chat<T>(
             result => result?,
         }
     };
-    let result = operation(&transaction)?;
-    transaction.commit()?;
-    Ok(result)
+    let tx_guard = begin_outer_transaction(&transaction);
+    let result = operation(&transaction);
+    match result {
+        Ok(value) => {
+            if let Err(error) = transaction.commit() {
+                tx_guard.finish_rollback();
+                return Err(error.into());
+            }
+            tx_guard.finish_commit(connection)?;
+            Ok(value)
+        }
+        Err(error) => {
+            drop(transaction);
+            tx_guard.finish_rollback();
+            Err(error)
+        }
+    }
 }
 
 pub(crate) fn request_outcome(
@@ -162,47 +402,57 @@ const ROLL_BACK: &str = "ROLLBACK TO write_scope; RELEASE write_scope";
 
 /// Rewind the innermost scope while leaving it open for a recovery write.
 pub(crate) fn rewind_savepoint(connection: &Connection) -> Result<(), Error> {
-    Ok(connection.execute_batch("ROLLBACK TO write_scope")?)
+    connection.execute_batch("ROLLBACK TO write_scope")?;
+    clear_top_frame(connection);
+    Ok(())
 }
 
 /// A savepoint that has been opened and locked.
 struct Open {
     /// The Workspace event head when the scope opened: events after it are this write's.
     head: i64,
+    frame: SavepointGuard,
 }
 
 fn enter(connection: &Connection) -> Result<Open, Error> {
     // rusqlite's savepoint guard borrows the connection mutably, which would keep a write
     // from calling other writes; a named savepoint nests however deeply they do.
     connection.execute_batch(OPEN)?;
+    let frame = push_savepoint_frame(connection);
     match lock(connection).and_then(|()| events::head(connection)) {
-        Ok(head) => Ok(Open { head }),
+        Ok(head) => Ok(Open { head, frame }),
         Err(error) => {
-            roll_back(connection);
+            roll_back(connection, frame);
             Err(error)
         }
     }
 }
 
-fn roll_back(connection: &Connection) {
+fn roll_back(connection: &Connection, frame: SavepointGuard) {
     // The error that sent the write here is the one worth reporting.
     let _ = connection.execute_batch(ROLL_BACK);
+    frame.rollback();
 }
 
-fn finish<T>(
+fn finish_savepoint<T>(
     connection: &Connection,
+    frame: SavepointGuard,
     result: Result<T, Error>,
-    commit: &str,
-    rollback: &str,
 ) -> Result<T, Error> {
-    let result = result.and_then(|value| {
-        connection.execute_batch(commit)?;
-        Ok(value)
-    });
-    if result.is_err() {
-        let _ = connection.execute_batch(rollback);
+    match result {
+        Ok(value) => {
+            if let Err(error) = connection.execute_batch(RELEASE) {
+                roll_back(connection, frame);
+                return Err(error.into());
+            }
+            frame.release(connection)?;
+            Ok(value)
+        }
+        Err(error) => {
+            roll_back(connection, frame);
+            Err(error)
+        }
     }
-    result
 }
 
 fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Result<T, Error> {
@@ -214,7 +464,7 @@ fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Re
         }
         Ok(value)
     });
-    finish(connection, result, RELEASE, ROLL_BACK)
+    finish_savepoint(connection, open.frame, result)
 }
 
 /// Run `operation` in a write scope on `connection`: committed (released into the
@@ -234,7 +484,8 @@ pub(crate) fn run_savepoint<T>(
     operation: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
     connection.execute_batch(OPEN)?;
-    finish(connection, operation(), RELEASE, ROLL_BACK)
+    let frame = push_savepoint_frame(connection);
+    finish_savepoint(connection, frame, operation())
 }
 
 impl Workspace {
@@ -243,8 +494,9 @@ impl Workspace {
         operation: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.connection.execute_batch(OPEN)?;
+        let frame = push_savepoint_frame(&self.connection);
         let result = operation(self);
-        finish(&self.connection, result, RELEASE, ROLL_BACK)
+        finish_savepoint(&self.connection, frame, result)
     }
 
     /// Keeps domain writes and their replay receipt in one atomic transaction.
@@ -254,8 +506,24 @@ impl Workspace {
         operation: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.connection.execute_batch("BEGIN IMMEDIATE")?;
+        let tx_guard = begin_outer_transaction(&self.connection);
         let result = operation(self);
-        finish(&self.connection, result, "COMMIT", "ROLLBACK")
+        match result {
+            Ok(value) => {
+                if let Err(error) = self.connection.execute_batch("COMMIT") {
+                    let _ = self.connection.execute_batch("ROLLBACK");
+                    tx_guard.finish_rollback();
+                    return Err(error.into());
+                }
+                tx_guard.finish_commit(&self.connection)?;
+                Ok(value)
+            }
+            Err(error) => {
+                let _ = self.connection.execute_batch("ROLLBACK");
+                tx_guard.finish_rollback();
+                Err(error)
+            }
+        }
     }
 
     pub(crate) fn with_chat_busy_timeout<T>(
