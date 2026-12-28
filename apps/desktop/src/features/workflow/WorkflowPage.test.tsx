@@ -538,3 +538,31 @@ test("a name typed while its save runs is saved when the person has left", async
     { name: "Writing copy" },
   ]);
 });
+
+test("Escape on a card drops the typed name, though the box still loses the focus", async () => {
+  open();
+  await card("Drafting");
+  const plus = () => plusBetween("Idea", "Drafting");
+  const typeOnCard = (name: string) => {
+    const box = screen.getByRole("textbox", { name: "Status name" });
+    box.focus();
+    fireEvent.change(box, { target: { value: name } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    return box;
+  };
+
+  fireEvent.click(plus());
+  const fresh = typeOnCard("Printing");
+  await waitFor(() => expect(fresh.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(writes()).toEqual([]);
+
+  fireEvent.keyDown(await card("Drafting"), { key: "F2" });
+  typeOnCard("Writing");
+  const drafting = await card("Drafting");
+  await waitFor(() => expect(document.activeElement).toBe(drafting));
+  expect(writes()).toEqual([]);
+});
