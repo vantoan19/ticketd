@@ -54,6 +54,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::TicketPeekCounts,
         core::TicketFilter,
         core::ProjectStatusColumn,
+        core::ProjectFieldColumn,
+        core::FieldOption,
         core::ProjectStatuses,
         core::ProjectStatusRemovalPreview,
         core::RemovedProjectStatus,

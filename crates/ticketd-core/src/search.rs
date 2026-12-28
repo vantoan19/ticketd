@@ -159,6 +159,10 @@ pub struct TicketRow {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_agent: Option<crate::AssignedAgent>,
+    /// The values of its fields, left out when it has none.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::TicketFieldValue>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -582,10 +586,11 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t"),
                 crate::statuses::ref_sql("t"),
-                crate::assigned_agent::ref_sql("t")
+                crate::assigned_agent::ref_sql("t"),
+                crate::fields::row_sql("t")
             );
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
@@ -619,6 +624,7 @@ impl Workspace {
                         local_number: row.get(9)?,
                         project_status: row.get(10)?,
                         assigned_agent: row.get(11)?,
+                        fields: row.get::<_, crate::fields::RowFields>(12)?.0,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,

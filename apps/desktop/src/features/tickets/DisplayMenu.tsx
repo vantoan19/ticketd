@@ -13,6 +13,8 @@ import {
 import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { setPreference, usePreferences } from "@/lib/preferences";
+import type { ProjectField } from "@/lib/api/client";
+import { OnCards } from "./OnCards";
 import "./display-menu.css";
 
 /**
@@ -23,12 +25,15 @@ export function DisplayMenu({
   onError,
   rowsOnly = false,
   project,
+  fields,
 }: {
   onError: (message: string) => void;
   /** Plans and Trash take their layout elsewhere; only Rows applies there. */
   rowsOnly?: boolean;
   /** The one Project on show, whose workflow the menu can open. */
   project?: string | undefined;
+  /** Its fields, for the Board's cards to choose from. */
+  fields?: readonly ProjectField[] | undefined;
 }) {
   const { ticketLayout, ticketRows } = usePreferences();
   const openWorkflow = useContext(WorkflowNavigation);
@@ -81,6 +86,12 @@ export function DisplayMenu({
               />
             </>
           )}
+          {!rowsOnly &&
+            ticketLayout === "board" &&
+            project &&
+            !!fields?.length && (
+              <OnCards project={project} fields={fields} onError={onError} />
+            )}
           <span id="display-rows">Rows</span>
           <SegmentedControl
             compact

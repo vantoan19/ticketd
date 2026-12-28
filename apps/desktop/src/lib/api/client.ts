@@ -104,9 +104,45 @@ const assignedAgentSchema = lazySchema(() =>
   }),
 );
 export type AssignedAgent = z.infer<typeof assignedAgentSchema>;
+const fieldTypeSchema = lazySchema(() =>
+  z.enum([
+    "text",
+    "number",
+    "date",
+    "link",
+    "checkbox",
+    "single",
+    "multiple",
+    "agent",
+  ]),
+);
+export type FieldType = z.infer<typeof fieldTypeSchema>;
+const fieldOptionSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string(), color: colorSchema }),
+);
+export type FieldOption = z.infer<typeof fieldOptionSchema>;
+/** One field's value on a ticket; a choice carries its options. */
+const fieldValueSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    type: fieldTypeSchema,
+    value: z.union([
+      z.string(),
+      z.number(),
+      z.boolean(),
+      fieldOptionSchema,
+      z.array(fieldOptionSchema),
+    ]),
+  }),
+);
+export type FieldValue = z.infer<typeof fieldValueSchema>;
+/** What a save writes to a field, by its ID; null empties it. */
+export type FieldInput = string | number | boolean | string[] | null;
 export const ticketSchema = lazySchema(() =>
   z.object({
     assigned_agent: assignedAgentSchema.optional(),
+    fields: z.array(fieldValueSchema).optional(),
     id: z.string(),
     /** Core's device-local insertion order; absent in older saved outcomes. */
     local_number: z.number().int().positive().nullish(),
@@ -402,6 +438,19 @@ const projectStatusSchema = lazySchema(() =>
   }),
 );
 export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
+/** One of a Project's fields, without the values tickets hold. */
+const projectFieldSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    type: fieldTypeSchema,
+    on_cards: z.boolean(),
+    /** The ticket types it shows on; empty means all. */
+    types: z.array(z.string()),
+    options: z.array(fieldOptionSchema),
+  }),
+);
+export type ProjectField = z.infer<typeof projectFieldSchema>;
 export const projectSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -412,6 +461,8 @@ export const projectSchema = lazySchema(() =>
     archived: z.boolean().optional(),
     /** Its own statuses in order; absent while it uses the built-in ones. */
     statuses: z.array(projectStatusSchema).optional(),
+    /** Its fields in order; absent while it has none. */
+    fields: z.array(projectFieldSchema).optional(),
   }),
 );
 export type Project = z.infer<typeof projectSchema>;
@@ -527,6 +578,7 @@ const ticketMetadataSchema = lazySchema(() =>
 const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     assigned_agent: ticketSchema.shape.assigned_agent,
+    fields: ticketSchema.shape.fields,
     updated_at: ticketSchema.shape.updated_at,
     tags: ticketSchema.shape.tags,
     local_number: z.number().int().positive(),
@@ -929,6 +981,13 @@ export const client = {
   },
   async listProjects() {
     return z.array(projectSchema).parse(await invoke("list_projects"));
+  },
+  async setProjectFieldOnCards(
+    projectId: string,
+    fieldId: string,
+    onCards: boolean,
+  ) {
+    await invoke("set_project_field_on_cards", { projectId, fieldId, onCards });
   },
   async setProjectArchived(
     id: string,
@@ -1373,6 +1432,9 @@ export const client = {
       /** A saved Agent's ID; null clears it. */
       assigned_agent?: string | null;
       expected_assigned_agent?: string | null;
+      /** Field values by field ID, and what each was when the person began. */
+      fields?: Record<string, FieldInput>;
+      expected_fields?: Record<string, FieldInput>;
     },
     requestId?: string,
   ) {
