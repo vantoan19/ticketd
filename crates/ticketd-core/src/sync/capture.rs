@@ -28,6 +28,8 @@ pub enum RecordKind {
     Artifact,
     Ticket,
     Document,
+    Board,
+    Note,
     WorkspaceInstructions,
     Plan,
     Project,
@@ -52,6 +54,8 @@ impl RecordKind {
             Self::AttachmentTags => "attachment_tags",
             Self::Artifact => "artifact",
             Self::Document => "document",
+            Self::Board => "board",
+            Self::Note => "note",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Project => "project",
@@ -78,6 +82,8 @@ impl FromSql for RecordKind {
             "attachment_tags" => Ok(Self::AttachmentTags),
             "artifact" => Ok(Self::Artifact),
             "document" => Ok(Self::Document),
+            "board" => Ok(Self::Board),
+            "note" => Ok(Self::Note),
             "workspace_instructions" => Ok(Self::WorkspaceInstructions),
             "plan" => Ok(Self::Plan),
             "project" => Ok(Self::Project),
@@ -107,8 +113,8 @@ pub struct DirtyRecord {
 }
 
 use RecordKind::{
-    Attachment, Automation, AutomationAgent, Discussion, Document, Plan, Project, Ticket,
-    WorkspaceInstructions,
+    Attachment, Automation, AutomationAgent, Board, Discussion, Document, Note, Plan, Project,
+    Ticket, WorkspaceInstructions,
 };
 
 /// Each table holding synced content, the record that owns a row, and the
@@ -119,7 +125,7 @@ use RecordKind::{
 /// credentials, whether an Automation is on), indexes derived from bodies, the
 /// bare `tags` vocabulary, and what a tracker refresh rewrites (`source_sync`,
 /// `source_conversation`).
-const CAPTURED: [(&str, RecordKind, &str); 32] = [
+const CAPTURED: [(&str, RecordKind, &str); 36] = [
     ("tickets", Ticket, "id"),
     ("activities", Ticket, "ticket_id"),
     ("evidence", Ticket, "ticket_id"),
@@ -138,6 +144,10 @@ const CAPTURED: [(&str, RecordKind, &str); 32] = [
     ("workspace_instructions", WorkspaceInstructions, "id"),
     ("document_tags", Document, "document_id"),
     ("document_pins", Document, "document_id"),
+    ("boards", Board, "id"),
+    ("notes", Note, "id"),
+    ("note_tags", Note, "note_id"),
+    ("note_links", Note, "note_id"),
     ("plans", Plan, "id"),
     ("plan_documents", Plan, "plan_id"),
     ("plan_updates", Plan, "plan_id"),
@@ -202,7 +212,7 @@ pub(crate) fn capture_table(
     ] {
         connection.execute_batch(&format!(
             "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
-             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
+                 WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
         ))?;
     }
     Ok(())

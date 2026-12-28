@@ -218,6 +218,23 @@ pub fn change_line(change: &ChatAgentChange) -> String {
             format!("Moved {reference} to {word}")
         }
         ChatAgentChange::Update { reference, .. } => format!("Posted an update on {reference}"),
+        ChatAgentChange::NotesAdded {
+            note_ids, beside, ..
+        } => {
+            let beside = if *beside { " beside yours" } else { "" };
+            format!("Added {}{beside}", notes(note_ids.len()))
+        }
+        ChatAgentChange::NotesRewritten { notes: list, .. } => {
+            format!("Rewrote {}", notes(list.len()))
+        }
+    }
+}
+
+fn notes(count: usize) -> String {
+    if count == 1 {
+        "1 note".to_owned()
+    } else {
+        format!("{count} notes")
     }
 }
 

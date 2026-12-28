@@ -79,6 +79,7 @@ mod upgrade_progress;
 mod usage_scheduler;
 mod wake;
 mod webview_report;
+mod whiteboard_commands;
 mod workspace_commands;
 mod workspace_session;
 #[cfg(test)]
@@ -145,7 +146,7 @@ pub(crate) fn attachment_media_allows_webview(label: &str) -> bool {
     label == "main"
 }
 
-/// Identifying owner for per-object desktop features (Terminals and the Chat, ticket and Plan owners of Browser tabs).
+/// Identifying owner for per-object desktop features (Terminals and the Chat, ticket, Plan and board owners of Browser tabs).
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -153,12 +154,13 @@ pub enum MainObjectOwner {
     Chat { id: String },
     Ticket { id: String },
     Plan { id: String },
+    Board { id: String },
 }
 
 impl MainObjectOwner {
     pub(crate) fn id(&self) -> &str {
         match self {
-            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } => id,
+            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } | Self::Board { id } => id,
         }
     }
 

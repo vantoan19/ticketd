@@ -148,7 +148,8 @@ export function TagsPage() {
               >
                 {tag.usage_count +
                   tag.document_usage_count +
-                  tag.file_usage_count ===
+                  tag.file_usage_count +
+                  tag.note_usage_count ===
                 0 ? (
                   <span className="tags-unused">Not used</span>
                 ) : (
@@ -158,6 +159,7 @@ export function TagsPage() {
                       Documents {tag.document_usage_count.toLocaleString()}
                     </span>
                     <span>Files {tag.file_usage_count.toLocaleString()}</span>
+                    <span>Notes {tag.note_usage_count.toLocaleString()}</span>
                   </>
                 )}
               </div>

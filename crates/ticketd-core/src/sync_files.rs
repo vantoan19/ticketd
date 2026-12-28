@@ -18,8 +18,8 @@ use crate::DiscussionAnchor;
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, descriptor};
 use crate::provenance::{self, OriginChannel};
 use crate::{
-    DocumentRole, Error, InstructionMode, Status, TicketTagIcon, Workspace, document_links,
-    history,
+    DocumentRole, Error, InstructionMode, InstructionTopic, Status, TicketTagIcon, Workspace,
+    document_links, history,
     inbox::LOCAL_PERSON,
     instructions, source, statuses,
     sync::{
@@ -50,6 +50,9 @@ pub enum SyncKind {
     TicketFieldOption,
     ProjectField,
     Document,
+    Board,
+    /// After boards, which notes name.
+    Note,
     WorkspaceInstructions,
     Plan,
     /// Before the tickets assigned to one, which may name it, and before
@@ -63,7 +66,7 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -74,6 +77,8 @@ impl SyncKind {
         Self::TicketFieldOption,
         Self::ProjectField,
         Self::Document,
+        Self::Board,
+        Self::Note,
         Self::WorkspaceInstructions,
         Self::Plan,
         Self::AutomationAgent,
@@ -97,6 +102,8 @@ impl SyncKind {
             Self::AttachmentTags => "attachment_tags",
             Self::Artifact => "artifact",
             Self::Document => "document",
+            Self::Board => "board",
+            Self::Note => "note",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
             Self::Ticket => "ticket",
@@ -125,6 +132,8 @@ impl SyncKind {
             Self::AttachmentTags => "attachment_tags",
             Self::Artifact => "artifacts",
             Self::Document => "documents",
+            Self::Board => "boards",
+            Self::Note => "notes",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
             Self::Ticket => "tickets",
@@ -182,18 +191,14 @@ const FILE_FORMAT_WITH_ARTIFACTS: i64 = 17;
 /// A discussion on an Artifact, or with an Artifact as an outcome. A ticketd that reads
 /// other discussions must leave these alone.
 const FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS: i64 = 18;
-/// A ticket file that carries `project_status`, `assigned_agent` or `fields`. Format 19 is
-/// taken by another branch, so this version does not read it.
+/// The Whiteboards instructions Document. A ticketd that does not know the role
+/// would take the file for a mistake and replace it.
+const FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS: i64 = 19;
+/// A ticket file that carries `project_status`, `assigned_agent` or `fields`.
 pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
-/// The highest format this version reads.
+/// The highest format this version reads. A file that says a higher number
+/// is left alone until this desktop runs a ticketd that reads it.
 const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TICKET_ENTRIES;
-
-/// Whether this version reads a file of this number. A file that says any other
-/// positive number is left alone until this desktop runs a ticketd that reads it.
-fn reads_format(format: i64) -> bool {
-    (1..=FILE_FORMAT_WITH_ARTIFACT_DISCUSSIONS).contains(&format)
-        || format == FILE_FORMAT_WITH_TICKET_ENTRIES
-}
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
@@ -368,6 +373,8 @@ enum Type {
     Status,
     Reference,
     Choice(&'static [&'static str]),
+    /// A whole number of canvas pixels, which may be negative.
+    Pixels,
     AutomationHarness,
     DocumentRole,
     Guide,
@@ -636,6 +643,39 @@ const PLAN_ATTACHMENTS: &[Field] = &[("attachments", Type::Ids, false)];
 /// Format 10: a Document whose Details belong to a Plan update.
 const DOCUMENT_PLAN_UPDATE: &[Field] = &[("origin_plan_update", Type::Id, false)];
 const PROJECT: &[Field] = &[("name", Type::Name, true)];
+const BOARD: &[Field] = &[
+    ("name", Type::Name, true),
+    ("created_at", Type::Time, true),
+    ("trashed", Type::Flag, false),
+    // Each `<id> <name>`.
+    ("groups", Type::Texts, false),
+    // A board a move made and Undo took back.
+    ("withdrawn", Type::Flag, false),
+    ("trashed_at", Type::Time, false),
+];
+/// The text after the header is the note's Markdown. `board`, `x` and `y` place it.
+const NOTE: &[Field] = &[
+    ("board", Type::Id, true),
+    ("x", Type::Pixels, true),
+    ("y", Type::Pixels, true),
+    ("width", Type::Count, true),
+    (
+        "color",
+        Type::Choice(&["red", "orange", "yellow", "green", "teal", "purple"]),
+        false,
+    ),
+    ("created_at", Type::Time, true),
+    ("withdrawn", Type::Flag, false),
+    ("tags", Type::Tags, false),
+    ("author", Type::Text, false),
+    // The tickets and Documents made from the note.
+    ("tickets", Type::Ids, false),
+    ("documents", Type::Ids, false),
+    // The group the note is in, and the notes it points at.
+    ("group", Type::Id, false),
+    ("connects", Type::Ids, false),
+    ("trashed_at", Type::Time, false),
+];
 /// One status of a Project. A file without a Project is kept and shown nowhere.
 const PROJECT_STATUS_RECORD: &[Field] = &[
     ("project", Type::Id, false),
@@ -884,6 +924,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::TicketTagAppearance) => (TICKET_TAG_APPEARANCE, false),
         Block::Record(SyncKind::AttachmentTags) => (&[("tags", Type::Tags, false)], false),
         Block::Record(SyncKind::Project) => (PROJECT, false),
+        Block::Record(SyncKind::Board) => (BOARD, false),
+        Block::Record(SyncKind::Note) => (NOTE, true),
         Block::Record(SyncKind::ProjectStatus) => (PROJECT_STATUS_RECORD, false),
         Block::Record(SyncKind::TicketField) => (TICKET_FIELD, false),
         Block::Record(SyncKind::TicketFieldOption) => (TICKET_FIELD_OPTION, false),
@@ -1042,9 +1084,24 @@ fn relation(kind: SyncKind, field: &str) -> Option<Relation> {
             "attachments",
         ),
         (SyncKind::Document, "tags") => ("document_tags", "document_id", "tag_name", None, "tags"),
+        (SyncKind::Note, "tags") => ("note_tags", "note_id", "tag_name", None, "tags"),
         (SyncKind::AttachmentTags, "tags") => {
             ("attachment_tags", "attachment_id", "tag_name", None, "tags")
         }
+        (SyncKind::Note, "tickets") => (
+            "note_links",
+            "note_id",
+            "record_id",
+            Some(("kind", "ticket")),
+            "tickets",
+        ),
+        (SyncKind::Note, "documents") => (
+            "note_links",
+            "note_id",
+            "record_id",
+            Some(("kind", "document")),
+            "documents",
+        ),
         (SyncKind::Plan, "documents") => (
             "plan_documents",
             "plan_id",
@@ -1193,6 +1250,7 @@ fn expected(kind: Type) -> String {
         Type::Tags => "a list of tags".into(),
         Type::Texts => "a list of text items; put each in quotes".into(),
         Type::Count => "a whole number of at least 1".into(),
+        Type::Pixels => "a whole number".into(),
         Type::Edges => {
             "a list of items such as \"<id of the blocking ticket> 2026-11-11T09:30:00Z\"".into()
         }
@@ -1207,7 +1265,7 @@ fn expected(kind: Type) -> String {
         }
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
         Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
-        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence or plans".into(),
+        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans or whiteboards".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
                 .iter()
@@ -1246,6 +1304,7 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         | (Type::FieldValues, _) => false,
         (Type::Count, SyncValue::Text(text)) => text.parse::<u32>().is_ok_and(|count| count > 0),
         (Type::Text, SyncValue::Text(_)) => true,
+        (Type::Pixels, SyncValue::Text(text)) => text.parse::<i32>().is_ok(),
         (Type::OriginLabel, SyncValue::Text(text)) => {
             provenance::label(text).as_deref() == Some(text)
         }
@@ -1390,6 +1449,12 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::Document)
+            if text(fields, "role")
+                == Some(DocumentRole::Instructions(InstructionTopic::Whiteboards).as_str()) =>
+        {
+            FILE_FORMAT_WITH_WHITEBOARD_INSTRUCTIONS
+        }
         Block::Record(SyncKind::Ticket) if fields.keys().any(|name| is_ticket_entry(name)) => {
             FILE_FORMAT_WITH_TICKET_ENTRIES
         }
@@ -1502,7 +1567,7 @@ fn write_block(
         }
         match fields.get(*name) {
             // Checked to be digits when the record was read.
-            Some(SyncValue::Text(text)) if matches!(kind, Type::Count) => {
+            Some(SyncValue::Text(text)) if matches!(kind, Type::Count | Type::Pixels) => {
                 out.push_str(&format!("{name}: {text}\n"));
             }
             Some(SyncValue::Text(text)) => out.push_str(&format!("{name}: {}\n", quote(text))),
@@ -1751,7 +1816,7 @@ fn typed(
             ) => {
                 return Err(invalid());
             }
-            (Type::Count, Raw::Integer(count)) => SyncValue::Text(count.to_string()),
+            (Type::Count | Type::Pixels, Raw::Integer(count)) => SyncValue::Text(count.to_string()),
             (Type::Status, Raw::Text(text)) => {
                 SyncValue::Text(canonical_status(&text).unwrap_or(text))
             }
@@ -1875,7 +1940,7 @@ pub(crate) fn from_newer_version(file: &str) -> bool {
     read_block(&record).is_ok_and(|(entries, _)| {
         entries.iter().any(|(name, value)| {
             name == "format"
-                && matches!(value, Raw::Integer(format) if *format > 0 && !reads_format(*format))
+                && matches!(value, Raw::Integer(format) if *format > LATEST_FILE_FORMAT)
         })
     })
 }
@@ -2020,6 +2085,7 @@ impl SyncRecord {
         let name = match self.kind {
             SyncKind::Ticket => format!("{} {}", field("ref"), field("title")),
             SyncKind::Document => field("title").to_owned(),
+            SyncKind::Note => field("body").lines().next().unwrap_or_default().to_owned(),
             SyncKind::TicketTagLayout => "Ticket tag groups".into(),
             SyncKind::TicketTagAppearance => field("name").to_owned(),
             SyncKind::AttachmentTags => self.id.clone(),
@@ -2032,6 +2098,7 @@ impl SyncRecord {
             SyncKind::Discussion => format!("Discussion {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
+            | SyncKind::Board
             | SyncKind::ProjectStatus
             | SyncKind::AutomationAgent
             | SyncKind::Automation => field("name").to_owned(),
@@ -2073,8 +2140,12 @@ impl SyncRecord {
                     let format = match take("format") {
                         // Files from before the marker are format 1.
                         None | Some(Raw::Null) => 1,
-                        Some(Raw::Integer(format)) if reads_format(format) => format,
-                        Some(Raw::Integer(format)) if format > 0 => {
+                        Some(Raw::Integer(format))
+                            if (1..=LATEST_FILE_FORMAT).contains(&format) =>
+                        {
+                            format
+                        }
+                        Some(Raw::Integer(format)) if format > LATEST_FILE_FORMAT => {
                             return Err(bad(format!(
                                 "the file is in format {format}, which a newer ticketd wrote; update ticketd on this desktop to read it"
                             )));
@@ -2810,6 +2881,17 @@ fn redact_worktree_paths(parts: &mut [SyncPart]) -> Result<(), Error> {
     Ok(())
 }
 
+/// A set kept in a column as a JSON array; an empty one is no field at all.
+fn stored_set(fields: &mut Fields, name: &str) -> Result<(), Error> {
+    let members: BTreeSet<String> = serde_json::from_str(text(fields, name).unwrap_or("[]"))
+        .map_err(|error| Error::SyncFile(error.to_string()))?;
+    fields.remove(name);
+    if !members.is_empty() {
+        fields.insert(name.to_owned(), SyncValue::Set(members));
+    }
+    Ok(())
+}
+
 /// Format 92 reads tickets without the later source presentation fields.
 pub(crate) fn read_ticket_before_source_presentation(
     c: &Connection,
@@ -2872,6 +2954,17 @@ fn read_record_before_source_presentation(
             ],
         )],
         SyncKind::WorkspaceInstructions => &[(READ_GUIDE_SELECTION, &[GUIDE_FIELD])],
+        SyncKind::Board => &[(
+            "SELECT name, created_at, trashed, groups, withdrawn, trashed_at FROM boards WHERE id = ?1",
+            &["name", "created_at", "trashed", "groups", "withdrawn", "trashed_at"],
+        )],
+        SyncKind::Note => &[(
+            "SELECT board_id, CAST(x AS TEXT), CAST(y AS TEXT), CAST(width AS TEXT), color, created_at, body, withdrawn, author, group_id, connects, trashed_at FROM notes WHERE id = ?1",
+            &[
+                "board", "x", "y", "width", "color", "created_at", "body", "withdrawn", "author",
+                "group", "connects", "trashed_at",
+            ],
+        )],
         SyncKind::Plan => &[(
             "SELECT name, purpose, archived, spec_document_id FROM plans WHERE id = ?1",
             &["name", "body", "archived", "spec"],
@@ -3027,6 +3120,8 @@ fn read_record_before_source_presentation(
             let body = crate::automations::file_body(text(&fields, "body").unwrap_or(""))?;
             fields.insert("body".into(), SyncValue::Text(body));
         }
+        SyncKind::Board => stored_set(&mut fields, "groups")?,
+        SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
         | SyncKind::ProjectStatus
         | SyncKind::Document
@@ -3400,6 +3495,20 @@ impl Apply<'_> {
                 // The singleton is installed by the Workspace migration.
                 return Err(rusqlite::Error::QueryReturnedNoRows.into());
             }
+            SyncKind::Board => {
+                c.execute(
+                    "INSERT INTO boards (id, name, created_at) VALUES (?1, ?2, ?3)",
+                    params![id, text(fields, "name"), text(fields, "created_at")],
+                )?;
+            }
+            // Every other field is written next. A board that has not arrived yet is
+            // only named here, so the note waits for it and is not lost.
+            SyncKind::Note => {
+                c.execute(
+                    "INSERT INTO notes (id, board_id, body, x, y, width, created_at) VALUES (?1, ?2, '', 0, 0, ?3, ?4)",
+                    params![id, text(fields, "board"), crate::NOTE_WIDTH, text(fields, "created_at")],
+                )?;
+            }
             SyncKind::Plan => {
                 c.execute(
                     "INSERT INTO plans (id, name) VALUES (?1, ?2)",
@@ -3675,6 +3784,36 @@ impl Apply<'_> {
                     params![id, value],
                 )?;
             }
+            (SyncKind::Note, "body") => {
+                let body = value.unwrap_or("");
+                // Words from another desktop are no Chat's of this one.
+                c.execute(
+                    "UPDATE note_chat_origins SET current = 0
+                     WHERE note_id = ?1 AND (SELECT body FROM notes WHERE id = ?1) IS NOT ?2",
+                    params![id, body],
+                )?;
+                put(c, table, field, id, &body)?;
+                // A picture that has not arrived must not make the note unreadable.
+                crate::embedded_attachments::index_external(c, id, body)?;
+            }
+            (SyncKind::Note, "board") => put(c, table, "board_id", id, &value)?,
+            (SyncKind::Note, "x" | "y" | "width") => {
+                put(
+                    c,
+                    table,
+                    field,
+                    id,
+                    &value.and_then(|value| value.parse::<i64>().ok()),
+                )?;
+            }
+            (SyncKind::Note, "color" | "author") => put(c, table, field, id, &value)?,
+            (SyncKind::Board | SyncKind::Note, "trashed_at") => put(c, table, field, id, &value)?,
+            (SyncKind::Note, "group") => put(c, table, "group_id", id, &value)?,
+            (SyncKind::Note, "connects") | (SyncKind::Board, "groups") => {
+                let members = serde_json::to_string(&set(fields, field))
+                    .map_err(|error| bad(error.to_string()))?;
+                put(c, table, field, id, &members)?;
+            }
             (SyncKind::AutomationAgent, "body") => {
                 put(c, table, "instructions", id, &value.unwrap_or(""))?;
             }
@@ -3743,7 +3882,7 @@ impl Apply<'_> {
                     params![id, flag],
                 )?;
             }
-            (_, "trashed" | "kept" | "archived") => put(c, table, field, id, &flag)?,
+            (_, "trashed" | "kept" | "archived" | "withdrawn") => put(c, table, field, id, &flag)?,
             (SyncKind::Document, "pinned") => {
                 c.execute(
                     if flag {
@@ -4164,6 +4303,8 @@ impl Apply<'_> {
                 }
                 SyncKind::Document | SyncKind::Plan => reindex_mentions(c, &record.id)?,
                 SyncKind::Project
+                | SyncKind::Board
+                | SyncKind::Note
                 | SyncKind::ProjectStatus
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
@@ -4257,7 +4398,9 @@ impl Workspace {
                 Error::NotFound(format!("Workspace instructions {id}"))
             }
             SyncKind::Plan => Error::PlanNotFound(id.to_owned()),
+            SyncKind::Note => Error::NoteNotFound(id.to_owned()),
             SyncKind::Ticket
+            | SyncKind::Board
             | SyncKind::ProjectStatus
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
@@ -4525,16 +4668,6 @@ mod tests {
     }
 
     #[test]
-    fn format_19_is_left_to_the_ticketd_that_wrote_it() {
-        for format in [19, 21] {
-            let file = ticket_file(format, "");
-            assert!(SyncRecord::parse(&file).is_err(), "{format}");
-            assert!(from_newer_version(&file), "{format}");
-        }
-        assert!(!from_newer_version(&ticket_file(20, "")));
-    }
-
-    #[test]
     fn a_long_title_without_spaces_is_cut_mid_word_not_back_to_the_reference() {
         let title = format!("T-KQ43 {}", "日本語".repeat(30));
         assert_eq!(
@@ -4550,6 +4683,8 @@ ticket_tag_appearance: name color description icon
 attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
+board: name created_at trashed groups withdrawn trashed_at
+note: board x y width color created_at withdrawn tags author tickets documents group connects trashed_at
 plan: name archived spec documents
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
 ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
@@ -4599,8 +4734,8 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             "document: title summary created_at",
         );
         let format_6 = format_5.replace(
-            "document: title summary created_at tags origin_activity trashed kept pinned\n",
-            "document: title summary created_at tags origin_activity trashed kept pinned role\nworkspace_instructions: guide\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned\nboard: name created_at trashed groups withdrawn trashed_at\nnote: board x y width color created_at withdrawn tags author tickets documents group connects trashed_at\n",
+            "document: title summary created_at tags origin_activity trashed kept pinned role\nboard: name created_at trashed groups withdrawn trashed_at\nnote: board x y width color created_at withdrawn tags author tickets documents group connects trashed_at\nworkspace_instructions: guide\n",
         );
         let format_7 = format_6.replace(
             "source_provider_name source_provider_icon_svg\n",
@@ -4667,10 +4802,12 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
              <!-- ticketd:artifact_release -->: version created_at origin\n";
         // Format 18 adds an Artifact as a discussion's source and outcome, not a field.
         let format_18 = format_17.clone();
+        // Format 19 adds the Whiteboards instructions role, not a field.
+        let format_19 = format_18.clone();
         // Format 20 is what a ticket with `project_status`, `assigned_agent` or `fields` says, and a
         // status origin that names Project statuses. A record in its own folder says format 1.
-        // Every format reads them, as a hand edit keeps the file's number. 19 is not read here.
-        let format_20 = format_18
+        // Every format reads them, as a hand edit keeps the file's number.
+        let format_20 = format_19
             .replace(
                 "project: name archived workflow_guide\n",
                 "project: name archived workflow_guide\nproject_status: project name status_kind color position default trashed\nticket_field: name type\nticket_field_option: field name color position trashed\nproject_field: project field position on_cards types trashed\n",
@@ -4679,7 +4816,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 "to_status work_action\n",
                 "to_status work_action from_status_id to_status_id\n",
             );
-        assert_ne!(format_20, format_18);
+        assert_ne!(format_20, format_19);
         assert_eq!(LATEST_FILE_FORMAT, 20);
         for (format, expected) in [
             (1, FORMAT_1),
@@ -4700,6 +4837,7 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
             (16, format_16.as_str()),
             (17, format_17.as_str()),
             (18, format_18.as_str()),
+            (19, format_19.as_str()),
             (20, format_20.as_str()),
         ] {
             let parts = [

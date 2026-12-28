@@ -6,6 +6,7 @@ const places: Record<string, string> = {
   document_body: "In a Document",
   activity_brief: "In an update",
   plan_attachment: "Attached to a Plan",
+  note_body: "In a note",
   plan_update_brief: "In a Plan update",
   draft: "In an unsaved draft",
   undo: "Kept for Undo",

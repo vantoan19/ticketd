@@ -142,6 +142,9 @@ pub struct TicketTag {
     pub file_usage_count: u64,
     #[serde(default)]
     pub artifact_usage_count: u64,
+    /// Notes on boards that are not in Trash.
+    #[serde(default)]
+    pub note_usage_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,7 +268,13 @@ impl Workspace {
                             (SELECT count(*) FROM attachment_tags AS assignment
                              WHERE assignment.tag_name = definition.tag_name),
                             (SELECT count(*) FROM artifact_tags AS assignment
-                             WHERE assignment.tag_name = definition.tag_name)
+                             WHERE assignment.tag_name = definition.tag_name),
+                            (SELECT count(*) FROM note_tags AS assignment
+                             JOIN notes ON notes.id = assignment.note_id
+                             JOIN boards ON boards.id = notes.board_id
+                             WHERE assignment.tag_name = definition.tag_name
+                               AND NOT notes.withdrawn AND notes.trashed_at IS NULL
+                               AND NOT boards.trashed)
                      FROM ticket_tag_definitions AS definition ORDER BY tag_name",
                 )?
                 .query_map([], tag_from_row)?
@@ -529,6 +538,7 @@ fn tag_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketTag> {
         document_usage_count: row.get(7)?,
         file_usage_count: row.get(8)?,
         artifact_usage_count: row.get(9)?,
+        note_usage_count: row.get(10)?,
     })
 }
 
@@ -555,7 +565,7 @@ pub(crate) fn create_tag(
     }
     Ok(connection.query_row(
         "UPDATE ticket_tag_definitions SET group_id = ?1 WHERE tag_name = ?2
-         RETURNING id, tag_name, group_id, color, description, icon, 0, 0, 0, 0",
+         RETURNING id, tag_name, group_id, color, description, icon, 0, 0, 0, 0, 0",
         params![group_id, name],
         tag_from_row,
     )?)

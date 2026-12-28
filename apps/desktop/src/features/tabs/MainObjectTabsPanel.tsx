@@ -32,6 +32,7 @@ import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import "@/features/attachments/attachment-preview.css";
 import { DocumentTabStage } from "./DocumentTabStage";
+import { useChatTabs } from "./chat-tab-items";
 import { TabsPanel, type TabsPanelItem } from "./TabsPanel";
 import {
   useMainObjectTabs,
@@ -338,7 +339,12 @@ export function MainObjectTabsPanel({
   const stageRef = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
 
-  const runtime = useOwnerTabsRuntime({ owner, store });
+  const chatTabs = useChatTabs(owner, store);
+  const runtime = useOwnerTabsRuntime({
+    owner,
+    store,
+    plusRows: chatTabs.plusRows,
+  });
 
   useTabsShortcuts({
     enabled: true,
@@ -380,10 +386,11 @@ export function MainObjectTabsPanel({
             ...(tooltip.always && { tooltipAlways: true }),
           }),
           ...tabItem(tab),
+          ...chatTabs.tabItem(tab),
           ...(unsaved[tab.key] && { mark: "unsaved" as const }),
         };
       }),
-    [tabState.open, tabItem, unsaved, hasReads],
+    [tabState.open, tabItem, unsaved, hasReads, chatTabs],
   );
 
   const activeKey = tabState.active ?? items[0]?.key ?? null;
@@ -474,7 +481,8 @@ export function MainObjectTabsPanel({
         canvasWidth={canvasWidth}
         expanded={expanded}
         returnTo={returnTo}
-        keepExpand
+        // At 480 a board shows only the way back and `+`.
+        keepExpand={owner.kind !== "board"}
         onToggleExpand={onToggleExpand}
         onResizeWidth={onWidthChange}
         newTabControl={newTabControl}

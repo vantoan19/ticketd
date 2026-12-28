@@ -211,7 +211,7 @@ pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatPatch,
 };
-pub(crate) use receipt::register_receipt_timestamp;
+pub(crate) use receipt::{record_note_write, register_receipt_timestamp};
 
 /// The harness and actual folder of the Chat writing through this connection.
 /// The Chat this connection writes for, when the CLI prepared one.
@@ -1287,6 +1287,28 @@ pub enum ChatAgentChange {
     },
     /// An Activity posted on a ticket.
     Update { reference: String, excerpt: String },
+    /// Notes added to one board; `beside`: next to notes the person had changed.
+    NotesAdded {
+        board_id: String,
+        note_ids: Vec<String>,
+        beside: bool,
+    },
+    /// Notes of one board rewritten in place, each with the text it had.
+    NotesRewritten {
+        board_id: String,
+        notes: Vec<RewrittenNote>,
+    },
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A note's text before and after the agent's rewrite, for Restore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RewrittenNote {
+    pub id: String,
+    pub before: String,
+    pub after: String,
+    /// Who the earlier text was by.
+    pub mark: crate::NoteMark,
 }
 
 /// Something the host observed that belongs to no other record: a harness warning, a
@@ -3683,6 +3705,15 @@ pub(crate) fn delete_where(
     filter: &str,
     params: &[&dyn rusqlite::ToSql],
 ) -> Result<(), Error> {
+    // What kept the pictures of the notes their messages shared in use.
+    connection.execute(
+        &format!(
+            "DELETE FROM embedded_attachments WHERE source_id IN (
+                 SELECT id FROM chat_input_notes
+                 WHERE chat_id IN (SELECT id FROM chats WHERE {filter}))"
+        ),
+        params,
+    )?;
     // Children before the rows they reference.
     for table in [
         "chat_link_observations",
@@ -3694,6 +3725,9 @@ pub(crate) fn delete_where(
         "chat_changes",
         "chat_context_receipts",
         "chat_agent_requests",
+        "chat_input_notes",
+        "chat_boards",
+        "note_chat_origins",
         "chat_participants",
         "chat_session_resets",
         "chat_session_participants",
@@ -4077,6 +4111,12 @@ impl Workspace {
             connection.execute(
                 "UPDATE chats SET continued_from_chat_id = ?2, continued_from_message_id = ?3 WHERE id = ?1",
                 params![created.id, source_chat_id, source_message_id],
+            )?;
+            // The branch is still beside the board its source was started beside.
+            connection.execute(
+                "INSERT OR IGNORE INTO chat_boards (chat_id, board_id)
+                 SELECT ?1, board_id FROM chat_boards WHERE chat_id = ?2",
+                params![created.id, source_chat_id],
             )?;
             if let Some(settings) = effective_settings {
                 set_effective_settings(connection, &created.id, settings)?;

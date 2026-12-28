@@ -143,6 +143,14 @@ impl Error {
             Self::EmptyRequestId => "empty_request_id",
             Self::EmptyTag => "empty_tag",
             Self::EmptyTitle => "empty_title",
+            Self::EmptyNote => "empty_note",
+            Self::NoteNotFound(_) => "note_not_found",
+            Self::BoardNotFound(_) => "board_not_found",
+            Self::ScratchpadPermanent => "scratchpad_permanent",
+            Self::NotesNotOnOneBoard => "notes_not_on_one_board",
+            Self::NoteChanged => "note_changed",
+            Self::UndoRequiresDesktop => "undo_requires_desktop",
+            Self::UnknownNoteColor(_) => "unknown_note_color",
             Self::EvidenceNotFound(_) => "evidence_not_found",
             Self::ExternalContent { .. } => "external_content",
             Self::ExternalStatus { .. } => "external_status",
@@ -342,6 +350,9 @@ impl Error {
             | Self::TicketTagMoveUndoChanged(_)
             | Self::TicketTagNotInGroup
             | Self::DocumentChanged(_)
+            | Self::NoteChanged
+            | Self::UndoRequiresDesktop
+            | Self::NotesNotOnOneBoard
             | Self::InstructionTargetChanged
             | Self::TopicInstructionsAlreadyExist { .. }
             | Self::RequestConflict(_)
@@ -351,6 +362,8 @@ impl Error {
             | Self::SourceRepositoryNotListed(_) => FailureKind::Conflict,
             Self::NotFound(_)
             | Self::DocumentNotFound(_)
+            | Self::NoteNotFound(_)
+            | Self::BoardNotFound(_)
             | Self::ChatNotFound(_)
             | Self::PlanNotFound(_)
             | Self::TicketTagGroupNotFound
@@ -454,6 +467,9 @@ impl Error {
             | Self::InvalidInstructionMode(_)
             | Self::MissingRelatedTicket
             | Self::EmptyTitle
+            | Self::EmptyNote
+            | Self::UnknownNoteColor(_)
+            | Self::ScratchpadPermanent
             | Self::TitleNotOneLine
             | Self::TitleTooLong(_)
             | Self::InvalidEvidence(_)

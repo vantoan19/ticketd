@@ -16,6 +16,8 @@ import "@/features/sync/review-dialogs.css";
 const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   ticket: "Ticket",
   document: "FileText",
+  board: "Whiteboard",
+  note: "Whiteboard",
   workspace_instructions: "BookOpen",
   plan: "Layers",
   project: "Folder",

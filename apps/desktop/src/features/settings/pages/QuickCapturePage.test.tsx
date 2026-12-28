@@ -36,6 +36,7 @@ function makeClient(
     projects: vi.fn(async () => []),
     plans: vi.fn(async () => []),
     tags: vi.fn(async () => []),
+    noteTags: vi.fn(async () => []),
     submit: vi.fn(),
     hide: vi.fn(async () => {}),
     setBlurGuard: vi.fn(async () => {}),

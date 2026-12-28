@@ -75,6 +75,10 @@ pub struct ContinueChatInput {
     pub attachments: Vec<AttachmentInput>,
     /// Context sections the message leaves out.
     pub excluded: Vec<String>,
+    /// The Whiteboard notes that go with the message.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub notes: Vec<String>,
 }
 
 /// What a new Chat is started for an Agent from: an earlier Chat it continues, or the
@@ -137,6 +141,8 @@ impl Chats {
                 links,
                 message: input.message,
                 attachments: input.attachments,
+                notes: input.notes,
+                board: workspace.chat_board(&earlier.id)?.map(|board| board.id),
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,
@@ -194,6 +200,8 @@ impl Chats {
                 }],
                 message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
                 attachments: Vec::new(),
+                notes: Vec::new(),
+                board: None,
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,

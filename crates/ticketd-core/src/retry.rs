@@ -133,6 +133,110 @@ write_requests! {
     } => WriteResult::Ticket(
         workspace.create_ticket_from_document_following(&id, &title, follow)?,
     ),
+    CreateNote {
+        body: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
+    } => WriteResult::Note(workspace.create_note_tagged(&body, tags)?),
+    TagNotes {
+        ids: Vec<String>,
+        tag: String,
+        present: bool,
+        #[serde(default)]
+        restore: bool,
+    } => WriteResult::Notes(if restore && present {
+        workspace.restore_note_tag(&ids, &tag)?
+    } else {
+        workspace.tag_notes(&ids, &tag, present)?
+    }),
+    SetNoteWithdrawn {
+        id: String,
+        withdrawn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
+    } => {
+        workspace.set_note_withdrawn(&id, withdrawn, was.as_deref())?;
+        WriteResult::NoteWithdrawn(withdrawn)
+    },
+    SetNotesTrashed {
+        ids: Vec<String>,
+        trashed: bool,
+    } => {
+        workspace.set_notes_trashed(&ids, trashed)?;
+        WriteResult::NotesTrashed(trashed)
+    },
+    SetBoardTrashed {
+        id: String,
+        trashed: bool,
+    } => {
+        workspace.set_board_trashed(&id, trashed)?;
+        WriteResult::BoardTrashed(trashed)
+    },
+    SetNoteLink {
+        note_id: String,
+        record: String,
+        linked: bool,
+    } => {
+        workspace.set_note_link(&note_id, &record, linked)?;
+        WriteResult::NoteLinked(linked)
+    },
+    CreateBoard {
+        name: String,
+    } => WriteResult::Board(workspace.create_board(&name)?),
+    RenameBoard {
+        id: String,
+        name: String,
+    } => {
+        workspace.rename_board(&id, &name)?;
+        WriteResult::BoardRenamed
+    },
+    AddNote {
+        board_id: String,
+        note: crate::NewNote,
+    } => WriteResult::Note(workspace.add_note(&board_id, note)?),
+    ChangeNotes {
+        changes: Vec<crate::NoteChange>,
+    } => WriteResult::Notes(workspace.change_notes(changes)?),
+    DuplicateNotes {
+        ids: Vec<String>,
+    } => WriteResult::Notes(workspace.duplicate_notes(&ids)?),
+    BoardBatch {
+        operations: Vec<crate::BoardOperation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    } => WriteResult::BoardBatch(
+        workspace.apply_board_operations(operations, agent.as_deref())?,
+    ),
+    GroupNotes {
+        ids: Vec<String>,
+    } => WriteResult::Group(workspace.group_notes(&ids)?),
+    RenameGroup {
+        board_id: String,
+        id: String,
+        name: String,
+    } => {
+        workspace.rename_group(&board_id, &id, &name)?;
+        WriteResult::GroupRenamed
+    },
+    ConnectNotes {
+        from: String,
+        to: String,
+        connected: bool,
+    } => {
+        workspace.connect_notes(&from, &to, connected)?;
+        WriteResult::NotesConnected(connected)
+    },
+    MoveNotes {
+        ids: Vec<String>,
+        target: crate::MoveTarget,
+    } => WriteResult::NotesMoved(workspace.move_notes(&ids, target)?),
+    SetNoteMove {
+        moved: crate::NoteMove,
+        undone: bool,
+    } => {
+        workspace.set_note_move(&moved, undone)?;
+        WriteResult::NoteMoveSet(undone)
+    },
     CreateDocument {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -821,6 +925,20 @@ pub enum WriteResult {
     RemoteAttachmentRemoved(crate::RemoteAttachmentRemoval),
     Attachment(crate::Attachment),
     Document(Document),
+    Note(crate::Note),
+    NoteWithdrawn(bool),
+    NoteLinked(bool),
+    Notes(Vec<crate::Note>),
+    Board(crate::Board),
+    BoardRenamed,
+    NotesTrashed(bool),
+    BoardTrashed(bool),
+    Group(crate::Group),
+    BoardBatch(Vec<crate::BoardOperationResult>),
+    GroupRenamed,
+    NotesConnected(bool),
+    NotesMoved(crate::NoteMove),
+    NoteMoveSet(bool),
     WorkflowGuideChosen(Option<String>),
     ProjectWorkflowGuideChosen(ProjectWorkflowGuideChoice),
     WorkflowGuideStopped,
@@ -979,6 +1097,13 @@ impl Workspace {
             )
         {
             return Err(Error::InstructionsRequireDesktop);
+        }
+        // Undo takes a note back without Trash, so no one could restore it.
+        if matches!(
+            request,
+            WriteRequest::SetNoteWithdrawn { .. } | WriteRequest::SetNoteMove { .. }
+        ) {
+            return Err(Error::UndoRequiresDesktop);
         }
         self.write_with_access(request_id, request, false)
     }

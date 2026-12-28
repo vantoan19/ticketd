@@ -62,6 +62,7 @@ pub enum TerminalOwner {
     Chat { id: String },
     Ticket { id: String },
     Plan { id: String },
+    Board { id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

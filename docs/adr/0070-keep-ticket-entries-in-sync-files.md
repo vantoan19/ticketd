@@ -4,7 +4,7 @@ Project statuses, fields and assigned Agents are released one at a time. A deskt
 
 ## Decision
 
-One sync file format, 20, covers `project_status`, `duplicate_restore_project_status`, `assigned_agent` and `fields`. All name records by GUID. Format 19 is left to another change.
+One sync file format, 20, covers `project_status`, `duplicate_restore_project_status`, `assigned_agent` and `fields`. All name records by GUID.
 
 A desktop reads, merges and writes these entries before its Workspace stores them. Until then an entry waits like a relationship to a record that has not arrived: sync keeps it beside the last-synced copy and writes it back. The change that stores an entry takes it out of that wait.
 

@@ -1,0 +1,116 @@
+/* Groups and connectors lie between the ground and the notes. */
+.wb-arrangement {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+}
+.wb-group {
+  position: absolute;
+  border-radius: var(--radius-panel);
+  background: var(--column);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-align: start;
+}
+.wb-canvas[data-mode="select"] .wb-group {
+  pointer-events: all;
+  cursor: default;
+}
+.wb-group > b {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  left: 22px;
+  overflow: hidden;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-group > input {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  width: 220px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--background);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+  outline: var(--focus-field-outline-width) solid var(--ring);
+  pointer-events: all;
+  user-select: text;
+}
+.wb-group[data-dimmed] > b {
+  opacity: 0.35;
+}
+.wb-group[data-ring] {
+  box-shadow: inset 0 0 0 1.5px var(--foreground);
+}
+.wb-group[data-aimed] {
+  outline: 1px solid var(--ring);
+  background-image: linear-gradient(var(--ctx-target), var(--ctx-target));
+}
+/* On Scratchpad's dotted desk a group stands a step darker than the ground. */
+.wb-body:not([data-plain]) .wb-group {
+  background-color: color-mix(in srgb, var(--column), var(--foreground) 4%);
+}
+.wb-body:not([data-plain]) .wb-group:not([data-ring]) {
+  box-shadow: var(--shadow-tray);
+}
+.wb-wires {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--muted-foreground);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wb-wires .wb-hot {
+  stroke: var(--foreground);
+  stroke-width: 1.6;
+}
+/* The note a connector being drawn would reach. */
+.wb-body .wb-canvas .wb-node[data-linked] .wb-note::after {
+  box-shadow: inset 0 0 0 1.5px var(--ring);
+}
+.wb-canvas[data-mode="link"],
+.wb-canvas[data-mode="group"],
+.wb-canvas:is([data-mode="link"], [data-mode="group"])
+  :is(.react-flow__pane, .react-flow__node) {
+  cursor: crosshair;
+}
+.wb-lasso {
+  position: absolute;
+  z-index: 4;
+  border-radius: var(--tag-radius);
+  background: var(--ctx-target);
+  box-shadow: inset 0 0 0 1px var(--ring);
+  pointer-events: none;
+}
+/* A board's card: its groups, and its connectors without heads. */
+.wb-pg {
+  position: absolute;
+  border-radius: var(--radius-segment);
+  background: var(--column);
+}
+.wb-preview svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  fill: none;
+  stroke: var(--muted-foreground);
+  stroke-width: 1;
+}

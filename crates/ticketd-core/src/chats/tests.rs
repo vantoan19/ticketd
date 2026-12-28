@@ -909,3 +909,50 @@ fn chat_summaries_batches_pending_observation_resolution_in_constant_queries() {
         }
     }
 }
+
+#[test]
+fn a_deleted_chat_lets_go_of_the_pictures_its_messages_shared() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut workspace = crate::Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let file = workspace
+        .import_attachment_bytes(
+            "image",
+            "tide.png",
+            b"\x89PNG\r\n\x1a\nnot really",
+            |_, _| true,
+        )
+        .unwrap();
+    let body = format!(
+        "![tide.png]({})",
+        workspace.attachment_uri(&file.id).unwrap()
+    );
+    let note = workspace.create_note(&body).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            crate::NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: "/work/app".into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .prepare_chat_input_notes("send-1", &chat.id, std::slice::from_ref(&note.id))
+        .unwrap();
+    let kept = |workspace: &crate::Workspace| {
+        workspace
+            .attachment_usage(&file.id)
+            .unwrap()
+            .protections
+            .iter()
+            .any(|protection| protection.kind == "chat_note")
+    };
+    assert!(kept(&workspace));
+
+    delete_where(&workspace.connection, "id = ?1", &[&chat.id]).unwrap();
+
+    assert!(!kept(&workspace));
+}

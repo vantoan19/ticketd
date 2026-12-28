@@ -46,6 +46,7 @@ const tagSchema = z.object({
   usage_count: z.number().int().nonnegative().default(0),
   document_usage_count: z.number().int().nonnegative().default(0),
   file_usage_count: z.number().int().nonnegative().default(0),
+  note_usage_count: z.number().int().nonnegative().default(0),
 });
 const vocabularySchema = z.object({
   groups: z.array(groupSchema),

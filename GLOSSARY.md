@@ -82,7 +82,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Zero mixing**: The invariant that Plan-owned records (Plan updates, evidence, direct files, Plan events) and ticket-owned records are never merged, counted together, or used as fallbacks for each other.
 
-**Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, Files and Artifacts independently of other relationships.
+**Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, Files, Artifacts and notes independently of other relationships.
 
 **Tag group**: A named set of tags (at most one group per tag) enforcing zero-or-one selection on its scoped collections (e.g. `Type` on Tickets) while remaining freely assignable elsewhere.
 
@@ -108,7 +108,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Workflow guide**: A Document describing a Workspace's conventions and agent reporting workflow. For its new Chats, including those an Automation starts, each Project can use the Workspace default, choose a saved guide, or choose No guide.
 
-**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Workflow guide.
+**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Workflow guide.
 
 **Project topic instructions**: Instructions scoped to a Project, one Document per topic (kept for an Archived Project too). Add to Workspace (`append`) places Project guidance after the Workspace's; Replace Workspace (`replace`) uses the Project's alone.
 
@@ -169,6 +169,20 @@ ticketd organizes workable outcomes and their supporting context.
 | membership | in Plan         | Contains        | In Plan                   |
 | document   | document of     | Has document    | Document of               |
 | spec       | spec of         | Has spec        | Spec of                   |
+
+**Board**: A canvas that holds notes, under a name a person can change. **Scratchpad** is the one board every Workspace always has; it cannot be renamed or moved to Trash, and there is no second one.
+
+**Note** (Whiteboards): A short piece of Markdown, with text or a picture, that lies on exactly one board. Not a Document or an Activity. A note takes ungrouped tags from the shared vocabulary; a `#` in its text is only text until the person picks a tag. A note an agent wrote or rewrote carries the Agent's name until a person writes its text again. Moving it to another board keeps its identity; its group and its connectors to notes left behind stay behind.
+
+**Shared notes**: The notes a person put with a Chat message, kept as they were when it was saved. They stay on the device that holds the Chat. Selecting or filtering notes shares nothing.
+
+**Note link**: The connection from a note to a ticket or Document made from it. The note keeps its text; the link stays through moves, Trash, sync and backup.
+
+**Trash** (Whiteboards): Notes and named boards set aside to be restored, apart from the Trash for tickets. A board takes its notes with it. A note taken back by Undo is **withdrawn**, not in Trash.
+
+**Group** (Whiteboards): Notes of one board held together under a name. They move as one; a note is in one group at most.
+
+**Connector**: A line with an arrowhead from one note to another on the same board. It means nothing to ticketd beyond the two notes it joins.
 
 ### Ticket sources
 
@@ -232,8 +246,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Main object**: The primary record open in the detail workspace (a Chat, ticket, or Plan) that owns its header (`⋯`, `Details`, `Tabs`) and scopes a set of right-hand tabs.
 
-**Tabs panel**: The collapsible right-hand workspace panel toggled beside a Main object (`520px` default width, device-local width and per-object tab state never synced), holding preview and kept tabs—including one italic preview tab per Main object—and folding the Chat list to its rail while open.
+**Tabs panel**: The collapsible right-hand workspace panel toggled beside a Main object (`520px` default width, device-local width and per-object tab state never synced), holding preview and kept tabs—including one italic preview tab per Main object, and Chats beside a board—and folding the Chat list to its rail while open.
 
-**Terminal**: An interactive login shell running in a PTY inside a Main object's Tabs panel, owned by that Chat, ticket, or Plan rather than by a harness Turn; distinct from a **Background task** (agent-launched work in a Chat). Keeps running while the Tabs panel is closed or the person navigates elsewhere, reopens as a fresh shell after app relaunch, and allows scoped read-only CLI inspection (`ticketd terminal list` / `read`) unless marked **Hidden from agents**.
+**Terminal**: An interactive login shell running in a PTY inside a Main object's Tabs panel, owned by that Chat, ticket, Plan, or board rather than by a harness Turn; distinct from a **Background task** (agent-launched work in a Chat). Keeps running while the Tabs panel is closed or the person navigates elsewhere, reopens as a fresh shell after app relaunch, and allows scoped read-only CLI inspection (`ticketd terminal list` / `read`) unless marked **Hidden from agents**.
 
 **Browser**: An isolated OS-native child webview inside a Main object's Tabs panel on macOS and Windows, sharing one persistent device-local browsing store separate from ticketd's own webview and holding zero access to ticketd commands, files, or records; hidden on Linux, where web links open in the default system browser.

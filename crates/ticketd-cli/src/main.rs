@@ -20,6 +20,7 @@ mod artifact_attempt;
 mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
+mod board;
 mod instructions;
 mod output;
 mod retry;
@@ -905,6 +906,11 @@ enum Command {
     Attachment {
         #[command(subcommand)]
         command: AttachmentCommand,
+    },
+    /// Read and change Whiteboards: boards and their notes
+    Board {
+        #[command(subcommand)]
+        command: board::BoardCommand,
     },
     /// Capture and read Documents
     Document {
@@ -2884,6 +2890,7 @@ impl Command {
                     | AttachmentCommand::Rename { request_id, .. },
             } => request_id.as_deref(),
             Self::Artifact { command } => command.request_id(),
+            Self::Board { command } => command.request_id(),
             Self::Work {
                 command:
                     WorkCommand::Start { ticket, .. }
@@ -3062,6 +3069,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     let text = match command {
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
+        Command::Board { command } => board::run(&mut workspace, command)?,
         Command::Artifact { command } => artifact::run(&mut workspace, command, output)?,
         Command::Attachment { command } => attachment_command(&mut workspace, command)?,
         Command::Document { command } => match command {

@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -22,6 +22,8 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Ticket tag appearance   | `ticket_tag_appearances/` | The stored tag name                                   |
 | Managed Attachment tags | `attachment_tags/`        | The Attachment GUID with a `.md` extension            |
 | Record origin           | `record_origins/`         | The record kind and origin GUID                       |
+| Board                   | `boards/`                 | The name                                              |
+| Note                    | `notes/`                  | The first line, or `Untitled.md`                      |
 | Artifact                | `artifacts/`              | The title                                             |
 | Discussion              | `discussions/`            | `Discussion` and its GUID                             |
 
@@ -65,7 +67,7 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, and returns to its earlier format once it has none of them; format 19 is reserved. An Automation that names a Project status or reacts to an assigned Agent uses format 20. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. A Project that follows the Workspace default uses format 4. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, and returns to its earlier format once it has none of them. An Automation that names a Project status or reacts to an assigned Agent uses format 20. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
@@ -435,6 +437,40 @@ recorded. This also converges if the `"trashed <GUID>"` choice arrives before
 the Document's Trash. The choice suppresses the guide immediately and enables
 Restore when the matching trashed Document arrives. A plain Restore makes the
 guide available to choose again.
+
+### Board
+
+| Field        | Value                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| `name`       | Text                                                                                                           |
+| `created_at` | Time                                                                                                           |
+| `trashed`    | `true` or `false`                                                                                              |
+| `withdrawn`  | `true` once Undo has taken back a board that a move made                                                       |
+| `groups`     | A set of `<group GUID> <name>`, one or more for each group; readers take the greatest name. Omitted when empty |
+| `trashed_at` | Time, while in Trash                                                                                           |
+
+When two desktops move the same board or note to Trash, the later `trashed_at` wins and nothing goes to Needs review. A note on a trashed board keeps its own fields.
+
+A board file has no Markdown body. Every desktop creates its own Scratchpad, so it has a file only once it has groups, under the GUID `6b0b1d5e-93a4-4b5f-9a0e-2f4f3f0c7a11`.
+
+### Note
+
+| Field        | Value                                                                        |
+| ------------ | ---------------------------------------------------------------------------- |
+| `board`      | The GUID of the note's board                                                 |
+| `x`, `y`     | Whole canvas pixels; either can be negative                                  |
+| `width`      | Whole canvas pixels                                                          |
+| `color`      | `red`, `orange`, `yellow`, `green`, `teal` or `purple`; omitted for no color |
+| `created_at` | Time                                                                         |
+| `withdrawn`  | `true` once Undo has taken the note off its board; Redo sets it back         |
+| `tags`       | The note's ungrouped tags. Changes from two desktops merge                   |
+| `group`      | The GUID of the note's group; omitted for none                               |
+| `connects`   | A set of the GUIDs of the notes its connectors reach; omitted when empty     |
+| `tickets`    | GUIDs of the tickets made from the note                                      |
+| `documents`  | GUIDs of the Documents made from the note                                    |
+| `trashed_at` | Time, while the note is in Trash; this is not `withdrawn`                    |
+
+The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `width` or `color` differently, the greater value wins on both and nothing goes to Needs review. `board`, `y` and `x` are taken together, from one side. Two values of `group` settle the same way; `connects` and `groups` merge as sets. The name of who wrote a note follows its body and is never a review of its own. A new body beats `withdrawn` only when the two desktops’ bodies differ.
 
 ### Project status
 

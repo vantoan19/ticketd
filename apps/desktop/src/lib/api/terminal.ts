@@ -18,6 +18,7 @@ const mainObjectOwnerSchema = lazySchema(() =>
     z.object({ kind: z.literal("chat"), id: z.string() }),
     z.object({ kind: z.literal("ticket"), id: z.string() }),
     z.object({ kind: z.literal("plan"), id: z.string() }),
+    z.object({ kind: z.literal("board"), id: z.string() }),
   ]),
 );
 

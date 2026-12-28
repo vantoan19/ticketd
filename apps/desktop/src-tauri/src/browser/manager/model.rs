@@ -7,7 +7,7 @@ use crate::BridgeFailure;
 
 use super::{BROWSER_TAB_LABEL_PREFIX, MAIN_WINDOW_LABEL, SCRATCH_WINDOW_LABEL_PREFIX};
 
-/// Who a Browser tab belongs to: a Chat, ticket or Plan in the main window, or one
+/// Who a Browser tab belongs to: a Chat, ticket, Plan or board in the main window, or one
 /// scratch Browser window (`id` is that window's label). Terminals never take this
 /// type, so a scratch owner cannot reach them.
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -17,15 +17,18 @@ pub enum BrowserOwner {
     Chat { id: String },
     Ticket { id: String },
     Plan { id: String },
+    Board { id: String },
     Scratch { id: String },
 }
 
 impl BrowserOwner {
     pub(crate) fn id(&self) -> &str {
         match self {
-            Self::Chat { id } | Self::Ticket { id } | Self::Plan { id } | Self::Scratch { id } => {
-                id
-            }
+            Self::Chat { id }
+            | Self::Ticket { id }
+            | Self::Plan { id }
+            | Self::Board { id }
+            | Self::Scratch { id } => id,
         }
     }
 
@@ -34,6 +37,7 @@ impl BrowserOwner {
             Self::Chat { .. } => "chat",
             Self::Ticket { .. } => "ticket",
             Self::Plan { .. } => "plan",
+            Self::Board { .. } => "board",
             Self::Scratch { .. } => "scratch",
         }
     }
@@ -46,7 +50,9 @@ impl BrowserOwner {
     pub(crate) fn host_window_label(&self) -> &str {
         match self {
             Self::Scratch { id } => id,
-            Self::Chat { .. } | Self::Ticket { .. } | Self::Plan { .. } => MAIN_WINDOW_LABEL,
+            Self::Chat { .. } | Self::Ticket { .. } | Self::Plan { .. } | Self::Board { .. } => {
+                MAIN_WINDOW_LABEL
+            }
         }
     }
 

@@ -103,7 +103,12 @@
   font-weight: 500;
   caret-color: var(--ring);
 }
-/* The title's focus mark stands in the margin, beside the text. */
+/* The title's focus mark stands in the margin, beside the text. A Document
+   filled in from a note wears the same one. */
+.seeded-title {
+  position: relative;
+}
+.seeded-title:has(#document-title:focus-visible)::before,
 .create-form [data-slot="field"]:has(#create-title:focus-visible)::before {
   content: "";
   position: absolute;
