@@ -27,6 +27,7 @@ export { usePrime } from "./use-prime";
 export { useReplaced } from "./use-replaced";
 export {
   attachmentLinkRead,
+  attachmentWorkspaceRead,
   ticketRead,
   ticketTagVocabularyRead,
 } from "./reads";

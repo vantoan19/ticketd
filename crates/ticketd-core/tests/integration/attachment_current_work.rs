@@ -557,8 +557,6 @@ fn folded_current_work_preserves_group_order_counts_and_expanded_rows() {
             workspace
                 .set_attachment_tag(&file.id, "review", true)
                 .unwrap();
-        } else {
-            std::fs::remove_file(workspace.attachment_open_path(&file.id).unwrap()).unwrap();
         }
         ids.push(file.id);
     }
@@ -571,7 +569,6 @@ fn folded_current_work_preserves_group_order_counts_and_expanded_rows() {
     assert_eq!(expanded.current, 4);
     assert_eq!(expanded.groups[0].plan.as_ref().unwrap().id, second_plan.id);
     assert_eq!(expanded.groups[1].plan.as_ref().unwrap().id, first_plan.id);
-    assert!(expanded.groups[1].files[0].missing);
     assert_eq!(expanded.groups[1].files[0].attachment.id, ids[1]);
     assert!(expanded.groups[2].plan.is_none());
 

@@ -34,6 +34,7 @@ import {
 import { libraryFileActions } from "./library-file-actions";
 import { AttachmentThumbnailFrame } from "./AttachmentThumbnail";
 import { FittedFilename } from "./FittedFilename";
+import { useRowMissing } from "./attachment-missing";
 import { useNearStill } from "./attachment-still";
 import {
   fileCaption,
@@ -109,8 +110,15 @@ export function AttachmentRow({
           : null));
   const downloading = availability?.state === "downloading";
   const notDownloaded = availability?.state === "not_downloaded";
-  const missing =
-    Boolean(row.missing) && availabilityKnown && !notDownloaded && !downloading;
+  const { near, ...thumbnail } = useNearStill(
+    file,
+    "picture-or-pdf",
+    thumbnailStorage,
+  );
+  const missing = useRowMissing(
+    file,
+    near && availabilityKnown && !notDownloaded && !downloading,
+  );
   const state = stateWord(file, missing);
   const storage =
     file.kind === "external_reference"
@@ -129,7 +137,6 @@ export function AttachmentRow({
       : notDownloaded && file.kind !== "external_reference"
         ? "Not downloaded"
         : null;
-  const thumbnail = useNearStill(file, "picture-or-pdf", thumbnailStorage);
   const pages =
     ("pdf_pages" in row ? row.pdf_pages : null) ??
     (thumbnail.still?.kind === "pdf" ? thumbnail.still.pages : null);

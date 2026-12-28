@@ -1,4 +1,4 @@
-use ticketd_core::{AttachmentHome, PreviewStatus, Status, Workspace};
+use ticketd_core::{AttachmentHome, PictureSize, PreviewStatus, Status, Workspace};
 
 const PNG: &[u8] =
     b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -187,6 +187,13 @@ fn preview_uses_stored_content_and_workspace_identity_without_trusting_the_filen
     assert_eq!(preview.attachment, file);
     assert_eq!(preview.status, PreviewStatus::Available);
     assert_eq!(preview.media_type.as_deref(), Some("image/png"));
+    assert_eq!(
+        preview.picture,
+        Some(PictureSize {
+            width: 1,
+            height: 1
+        })
+    );
     let mut media = workspace.attachment_media(&identity, &file.id).unwrap();
     assert_eq!(media.read(0, PNG.len() as u64).unwrap(), PNG);
     assert!(
@@ -365,6 +372,11 @@ fn media_allowlist_rejects_active_content_and_bounds_preview_resources() {
         let preview = workspace.attachment_preview(&identity, &file.id).unwrap();
         assert_eq!(preview.media_type.as_deref(), expected, "{request}");
         assert_eq!(
+            preview.picture.is_some(),
+            expected.is_some_and(|media_type| media_type.starts_with("image/")),
+            "{request}"
+        );
+        assert_eq!(
             workspace.attachment_media(&identity, &file.id).is_ok(),
             expected.is_some(),
             "{request}"
@@ -384,6 +396,66 @@ fn media_allowlist_rejects_active_content_and_bounds_preview_resources() {
         PreviewStatus::TooLarge
     );
     assert!(workspace.attachment_media(&identity, &file.id).is_err());
+}
+
+#[test]
+fn a_photo_states_the_size_it_is_shown_at_when_its_camera_lay_on_its_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let identity = workspace.attachment_workspace_id().unwrap();
+    // One Exif entry, the orientation, in either byte order.
+    let little = |turn| {
+        [
+            b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0",
+            &[turn, 0, 0, 0][..],
+        ]
+        .concat()
+    };
+    let big = |turn| {
+        [
+            b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01",
+            &[0, turn, 0, 0][..],
+        ]
+        .concat()
+    };
+    let mut elsewhere = little(6);
+    elsewhere[4..8].fill(0xff);
+    for (name, blocks, turned) in [
+        ("upright", vec![little(1)], false),
+        ("upside down", vec![little(3)], false),
+        ("on its side", vec![little(6)], true),
+        ("on its side, big-endian", vec![big(8)], true),
+        (
+            "two blocks, the first counts",
+            vec![little(1), little(6)],
+            false,
+        ),
+        ("entries past the end", vec![elsewhere], false),
+        ("cut off", vec![little(6)[..12].to_vec()], false),
+        ("empty", vec![Vec::new()], false),
+    ] {
+        let mut photo = b"\xff\xd8".to_vec();
+        for exif in blocks {
+            photo.extend(b"\xff\xe1");
+            photo.extend(u16::try_from(exif.len() + 8).unwrap().to_be_bytes());
+            photo.extend(b"Exif\0\0");
+            photo.extend(exif);
+        }
+        // A frame of 4000 x 3000: its height comes first.
+        photo.extend(b"\xff\xc0\0\x11\x08\x0b\xb8\x0f\xa0\x03");
+        let file = workspace
+            .import_attachment_bytes(name, "photo.jpg", &photo, |_, _| true)
+            .unwrap();
+        let (width, height) = if turned { (3000, 4000) } else { (4000, 3000) };
+        assert_eq!(
+            workspace
+                .attachment_preview(&identity, &file.id)
+                .unwrap()
+                .picture,
+            Some(PictureSize { width, height }),
+            "{name}"
+        );
+    }
 }
 
 #[test]
