@@ -307,21 +307,19 @@ export function SourceCard({
   );
   // A replacement may reuse a field key for plain text. Reconcile before
   // rendering or issuing any requests, retaining only compatible public values.
-  const [draftSchema, setDraftSchema] = useState({ fields, approvalRevision });
+  const [draftFields, setDraftFields] = useState(fields);
   if (
-    draftSchema.approvalRevision !== approvalRevision ||
-    draftSchema.fields.length !== fields.length ||
+    draftFields.length !== fields.length ||
     fields.some(
       ({ key, type }, index) =>
-        draftSchema.fields[index]?.key !== key ||
-        draftSchema.fields[index]?.type !== type,
+        draftFields[index]?.key !== key || draftFields[index]?.type !== type,
     )
   ) {
     const retained = { ...draft };
-    for (const { key, type } of draftSchema.fields) {
+    for (const { key, type } of draftFields) {
       if (type === "secret") delete retained[key];
     }
-    setDraftSchema({ fields, approvalRevision });
+    setDraftFields(fields);
     setDraft(draftFromConfig(fields, retained));
   }
   const [busy, setBusy] = useState<Busy>(null);
