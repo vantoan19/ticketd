@@ -1,8 +1,8 @@
-//! The ticketd-owned engine that runs connectors.
+//! The ticketd-owned engine that runs adapters.
 //!
-//! The engine validates configuration against each connector's schema, drives
+//! The engine validates configuration against each adapter's schema, drives
 //! paging, enforces bounds, and de-duplicates by external identity. It is the
-//! only caller of [`Connector`] methods and holds no database handle: workflows
+//! only caller of [`SourceAdapter`] methods and holds no database handle: workflows
 //! on [`crate::Workspace`] fetch through the engine first and then apply the
 //! result in a short transaction.
 
@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use super::{
     SourceDescription, SummaryPart,
     contract::{
-        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector,
-        ConnectorDescriptor, Conversation, DerivedConfiguration, DiscoveryRequest,
-        ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, FetchedIssue, Publication,
-        PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
+        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
+        DerivedConfiguration, DiscoveryRequest, ExternalIdentity, ExternalIssue, ExternalRef,
+        ExternalState, FetchedIssue, Publication, PublicationCandidates, PublicationSearch,
+        PublishRequest, SkippedPartition, SourceAdapter, SourceDescriptor, SourceError,
         StateCategory,
     },
     extension::{ExtensionApprovals, RegistryApprovals},
@@ -25,7 +25,7 @@ use super::{
 
 /// Issues requested per provider call.
 const PAGE_SIZE: usize = 100;
-/// A connector that keeps returning continuations is stopped after this many pages.
+/// An adapter that keeps returning continuations is stopped after this many pages.
 const MAX_PAGES: usize = 200;
 /// Issues a preview examines before it stops counting.
 const PREVIEW_SCAN_LIMIT: usize = 200;
@@ -40,7 +40,7 @@ const OPTION_LIMIT: usize = 50;
 pub struct PreviewIssue {
     pub display: String,
     /// Short name for the preview table, with the place omitted only as
-    /// directed by the connector.
+    /// directed by the adapter.
     pub label: String,
     pub url: String,
     pub title: String,
@@ -74,14 +74,14 @@ pub struct DiscoverySummary {
     pub seen: usize,
     /// False when the visitor stopped the walk early.
     pub complete: bool,
-    /// Parts of the discovery rules the connector skipped because they could not
+    /// Parts of the discovery rules the adapter skipped because they could not
     /// be read (a repository that is gone, for example).
     pub skipped: Vec<SkippedPartition>,
 }
 
 #[derive(Clone, Default)]
 pub struct Engine {
-    connectors: Vec<std::sync::Arc<dyn Connector>>,
+    adapters: Vec<std::sync::Arc<dyn SourceAdapter>>,
     refresh: Option<super::RefreshControl>,
     extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
 }
@@ -109,21 +109,21 @@ impl Engine {
         Self {
             refresh: self.refresh.clone(),
             extension_approvals: self.extension_approvals.clone(),
-            connectors: self
-                .connectors
+            adapters: self
+                .adapters
                 .iter()
-                .map(|connector| {
-                    if connector.descriptor().provider != provider {
-                        return connector.clone();
+                .map(|adapter| {
+                    if adapter.descriptor().provider != provider {
+                        return adapter.clone();
                     }
-                    let bound = connector
+                    let bound = adapter
                         .for_connection_with_secret_refs(
                             id,
                             config,
                             references.clone(),
                             permitted_env.cloned(),
                         )
-                        .map_or_else(|| connector.clone(), std::sync::Arc::from);
+                        .map_or_else(|| adapter.clone(), std::sync::Arc::from);
                     self.refresh
                         .as_ref()
                         .and_then(|control| bound.for_refresh(control))
@@ -139,12 +139,12 @@ impl Engine {
         config: &ConfigValues,
     ) -> Result<Self, SourceError> {
         self.check_refresh_canceled()?;
-        let connector = self.connector(provider)?;
-        let prepared = with_guidance(connector, connector.with_workflow_credentials(config))?;
+        let adapter = self.adapter(provider)?;
+        let prepared = with_guidance(adapter, adapter.with_workflow_credentials(config))?;
         let mut scoped = self.clone();
         if let Some(prepared) = prepared
             && let Some(bound) = scoped
-                .connectors
+                .adapters
                 .iter_mut()
                 .find(|candidate| candidate.descriptor().provider == provider)
         {
@@ -155,9 +155,9 @@ impl Engine {
 
     /// Scopes progress and cancellation to this refresh and its connection calls.
     pub fn with_refresh_control(mut self, control: super::RefreshControl) -> Self {
-        for connector in &mut self.connectors {
-            if let Some(scoped) = connector.for_refresh(&control) {
-                *connector = scoped.into();
+        for adapter in &mut self.adapters {
+            if let Some(scoped) = adapter.for_refresh(&control) {
+                *adapter = scoped.into();
             }
         }
         self.refresh = Some(control);
@@ -169,7 +169,7 @@ impl Engine {
         progress: impl Fn(Option<super::RefreshProgress>) + Send + Sync + 'static,
     ) -> Self {
         Self {
-            connectors: self.connectors.clone(),
+            adapters: self.adapters.clone(),
             extension_approvals: self.extension_approvals.clone(),
             refresh: Some(
                 self.refresh
@@ -192,22 +192,22 @@ impl Engine {
     }
 
     pub(super) fn effective_site(&self, provider: &str) -> Result<Option<String>, SourceError> {
-        Ok(self.connector(provider)?.effective_site())
+        Ok(self.adapter(provider)?.effective_site())
     }
 
-    /// An engine with no connectors.
+    /// An engine with no adapters.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// An engine with every connector built into ticketd, using ambient
+    /// An engine with every adapter built into ticketd, using ambient
     /// credentials and the real network.
     pub fn builtin() -> Self {
-        // The built-in connector speaks the current contract by construction (a
+        // The built-in adapter speaks the current contract by construction (a
         // test registers it through `register` to prove it), so it is added directly
         // rather than through a check whose failure could only be ignored.
         Self {
-            connectors: super::builtin_connectors(),
+            adapters: super::builtin_sources(),
             refresh: None,
             extension_approvals: None,
         }
@@ -239,10 +239,10 @@ impl Engine {
         ExtensionApprovals::lock(self.extension_approvals(), providers)
     }
 
-    /// Adds a connector, refusing one that speaks another contract version or
+    /// Adds an adapter, refusing one that speaks another contract version or
     /// reuses a provider id.
-    pub fn register(&mut self, connector: Box<dyn Connector>) -> Result<(), SourceError> {
-        let descriptor = connector.descriptor();
+    pub fn register(&mut self, adapter: Box<dyn SourceAdapter>) -> Result<(), SourceError> {
+        let descriptor = adapter.descriptor();
         if descriptor.contract_version != CONTRACT_VERSION {
             return Err(SourceError::IncompatibleContract {
                 provider: descriptor.provider,
@@ -259,30 +259,29 @@ impl Engine {
                 descriptor.provider
             )));
         }
-        if descriptor.capabilities.contains(&Capability::Publish)
-            != connector.publication().is_some()
+        if descriptor.capabilities.contains(&Capability::Publish) != adapter.publication().is_some()
         {
             return Err(SourceError::Protocol(
                 "the source must declare and implement publication together".into(),
             ));
         }
-        self.connectors.push(connector.into());
+        self.adapters.push(adapter.into());
         Ok(())
     }
 
-    pub fn connectors(&self) -> Vec<ConnectorDescriptor> {
-        self.connectors.iter().map(|c| c.descriptor()).collect()
+    pub fn descriptors(&self) -> Vec<SourceDescriptor> {
+        self.adapters.iter().map(|c| c.descriptor()).collect()
     }
 
     pub fn descriptions(&self) -> Vec<SourceDescription> {
-        self.connectors
+        self.adapters
             .iter()
-            .map(|connector| describe(connector.as_ref()))
+            .map(|adapter| describe(adapter.as_ref()))
             .collect()
     }
 
     pub fn description(&self, provider: &str) -> Result<SourceDescription, SourceError> {
-        self.connector(provider).map(describe)
+        self.adapter(provider).map(describe)
     }
 
     /// Metadata available for old workspaces and issues synced from another
@@ -300,14 +299,14 @@ impl Engine {
         provider: &str,
         config: &ConfigValues,
     ) -> Result<Vec<SummaryPart>, SourceError> {
-        Ok(self.connector(provider)?.configuration_summary(config))
+        Ok(self.adapter(provider)?.configuration_summary(config))
     }
 
-    pub fn descriptor(&self, provider: &str) -> Result<ConnectorDescriptor, SourceError> {
-        self.connector(provider).map(|c| c.descriptor())
+    pub fn descriptor(&self, provider: &str) -> Result<SourceDescriptor, SourceError> {
+        self.adapter(provider).map(|c| c.descriptor())
     }
 
-    /// Normalizes `raw` against the connector's schema.
+    /// Normalizes `raw` against the adapter's schema.
     pub fn validate(
         &self,
         provider: &str,
@@ -326,8 +325,8 @@ impl Engine {
         provider: &str,
         raw: &ConfigValues,
     ) -> Result<ConfigValues, SourceError> {
-        let connector = self.connector(provider)?;
-        with_guidance(connector, connector.validate_draft(raw))
+        let adapter = self.adapter(provider)?;
+        with_guidance(adapter, adapter.validate_draft(raw))
     }
 
     /// Verifies credentials and permissions for validated or unvalidated values.
@@ -344,9 +343,9 @@ impl Engine {
         provider: &str,
         raw: &ConfigValues,
     ) -> Result<ConnectionCheck, SourceError> {
-        let connector = self.connector(provider)?;
+        let adapter = self.adapter(provider)?;
         // Connection setup is allowed before the discovery rules are complete.
-        with_guidance(connector, connector.check_connection(raw))
+        with_guidance(adapter, adapter.check_connection(raw))
     }
 
     /// Dynamic options for a selector, narrowed by what the person typed.
@@ -357,8 +356,8 @@ impl Engine {
         query: &str,
         raw: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
-        let connector = self.connector(provider)?;
-        let descriptor = connector.descriptor();
+        let adapter = self.adapter(provider)?;
+        let descriptor = adapter.descriptor();
         let known = descriptor.schema.field(field).map(|f| &f.kind);
         match known {
             Some(FieldKind::MultiSelect {
@@ -371,7 +370,7 @@ impl Engine {
                 ]));
             }
         }
-        let mut options = with_guidance(connector, connector.options(field, query.trim(), raw))?;
+        let mut options = with_guidance(adapter, adapter.options(field, query.trim(), raw))?;
         options.truncate(OPTION_LIMIT);
         Ok(options)
     }
@@ -385,12 +384,12 @@ impl Engine {
         raw: &ConfigValues,
         mut visit: impl FnMut(ExternalIssue) -> ControlFlow<()>,
     ) -> Result<DiscoverySummary, SourceError> {
-        let connector = self.connector(provider)?;
-        let descriptor = connector.descriptor();
+        let adapter = self.adapter(provider)?;
+        let descriptor = adapter.descriptor();
         if !descriptor.capabilities.contains(&Capability::Discover) {
             return Err(SourceError::Unsupported("discovery"));
         }
-        let config = connector.configuration_for_request(raw)?;
+        let config = adapter.configuration_for_request(raw)?;
         let mut seen_identities = HashSet::new();
         let mut seen_cursors = HashSet::new();
         let mut cursor: Option<String> = None;
@@ -399,8 +398,8 @@ impl Engine {
         for _ in 0..MAX_PAGES {
             self.check_refresh_canceled()?;
             let page = with_guidance(
-                connector,
-                connector.discover(DiscoveryRequest {
+                adapter,
+                adapter.discover(DiscoveryRequest {
                     config: &config,
                     cursor: cursor.as_deref(),
                     page_size: PAGE_SIZE,
@@ -552,16 +551,16 @@ impl Engine {
         reference: &ExternalRef,
     ) -> Result<FetchedIssue, SourceError> {
         verify_identity(provider, &reference.identity)?;
-        let connector = self.connector(provider)?;
-        if !connector
+        let adapter = self.adapter(provider)?;
+        if !adapter
             .descriptor()
             .capabilities
             .contains(&Capability::Fetch)
         {
             return Err(SourceError::Unsupported("fetching"));
         }
-        let config = connector.configuration_for_request(raw)?;
-        let fetched = with_guidance(connector, connector.fetch_tracked(&config, reference))?;
+        let config = adapter.configuration_for_request(raw)?;
+        let fetched = with_guidance(adapter, adapter.fetch_tracked(&config, reference))?;
         verify_issue(provider, &fetched.issue)?;
         if fetched.issue.reference.identity != reference.identity
             && fetched.transferred_from.as_ref() != Some(reference)
@@ -572,7 +571,7 @@ impl Engine {
     }
 
     pub(super) fn issue_site(&self, provider: &str) -> Result<Option<&str>, SourceError> {
-        Ok(self.connector(provider)?.issue_site())
+        Ok(self.adapter(provider)?.issue_site())
     }
 
     /// Maps a configured repository or publication destination to a Project remote, offline.
@@ -582,7 +581,7 @@ impl Engine {
         destination: &str,
     ) -> Result<Option<String>, SourceError> {
         Ok(self
-            .connector(provider)?
+            .adapter(provider)?
             .repository_for_destination(destination))
     }
 
@@ -593,7 +592,7 @@ impl Engine {
         first: &str,
         second: &str,
     ) -> Result<bool, SourceError> {
-        Ok(self.connector(provider)?.same_destination(first, second))
+        Ok(self.adapter(provider)?.same_destination(first, second))
     }
 
     /// Whether `provider` declares the optional publication capability.
@@ -621,14 +620,14 @@ impl Engine {
         request: &PublishRequest,
         deadline: Option<std::time::Instant>,
     ) -> Result<ExternalIssue, SourceError> {
-        let connector = self.connector(provider)?;
-        let publication = publication(connector)?;
-        let config = connector.configuration_for_request(raw)?;
+        let adapter = self.adapter(provider)?;
+        let publication = publication(adapter)?;
+        let config = adapter.configuration_for_request(raw)?;
         let result = match deadline {
             Some(deadline) => publication.publish_before(&config, request, deadline),
             None => publication.publish(&config, request),
         };
-        let issue = with_guidance(connector, result)?;
+        let issue = with_guidance(adapter, result)?;
         verify_issue(provider, &issue)?;
         if issue.state.category != StateCategory::Open {
             return Err(SourceError::Protocol(
@@ -647,10 +646,10 @@ impl Engine {
         destination: &str,
         text: &str,
     ) -> Result<ExternalIssue, SourceError> {
-        let connector = self.connector(provider)?;
-        let publication = publication(connector)?;
-        let config = connector.configuration_for_request(raw)?;
-        let issue = with_guidance(connector, publication.locate(&config, destination, text))?;
+        let adapter = self.adapter(provider)?;
+        let publication = publication(adapter)?;
+        let config = adapter.configuration_for_request(raw)?;
+        let issue = with_guidance(adapter, publication.locate(&config, destination, text))?;
         verify_issue(provider, &issue)?;
         Ok(issue)
     }
@@ -662,10 +661,10 @@ impl Engine {
         raw: &ConfigValues,
         search: &PublicationSearch,
     ) -> Result<PublicationCandidates, SourceError> {
-        let connector = self.connector(provider)?;
-        let publication = publication(connector)?;
-        let config = connector.configuration_for_request(raw)?;
-        let found = with_guidance(connector, publication.find_published(&config, search))?;
+        let adapter = self.adapter(provider)?;
+        let publication = publication(adapter)?;
+        let config = adapter.configuration_for_request(raw)?;
+        let found = with_guidance(adapter, publication.find_published(&config, search))?;
         for issue in found.matches.iter().chain(&found.recent) {
             verify_issue(provider, issue)?;
         }
@@ -678,18 +677,18 @@ impl Engine {
         references: &[&ExternalRef],
     ) -> Result<HashSet<ExternalIdentity>, SourceError> {
         const BATCH_SIZE: usize = 25;
-        let connector = self.connector(provider)?;
+        let adapter = self.adapter(provider)?;
         let mut empty = HashSet::new();
         for chunk in references.chunks(BATCH_SIZE) {
             self.check_refresh_canceled()?;
-            empty.extend(connector.empty_conversations(chunk));
+            empty.extend(adapter.empty_conversations(chunk));
         }
         Ok(empty)
     }
 
     /// Reads an issue's conversation with repeated ids dropped, and the comments and
     /// the events each sorted chronologically (they are separate lists; interleaving
-    /// them is the reader's job). `None` when the connector does not declare
+    /// them is the reader's job). `None` when the adapter does not declare
     /// [`Capability::Comments`].
     pub fn conversation(
         &self,
@@ -697,17 +696,16 @@ impl Engine {
         raw: &ConfigValues,
         reference: &ExternalRef,
     ) -> Result<Option<Conversation>, SourceError> {
-        let connector = self.connector(provider)?;
-        if !connector
+        let adapter = self.adapter(provider)?;
+        if !adapter
             .descriptor()
             .capabilities
             .contains(&Capability::Comments)
         {
             return Ok(None);
         }
-        let config = connector.configuration_for_request(raw)?;
-        let mut conversation =
-            with_guidance(connector, connector.conversation(&config, reference))?;
+        let config = adapter.configuration_for_request(raw)?;
+        let mut conversation = with_guidance(adapter, adapter.conversation(&config, reference))?;
         let mut comments = HashSet::new();
         conversation
             .comments
@@ -725,14 +723,14 @@ impl Engine {
         Ok(Some(conversation))
     }
 
-    fn find(&self, provider: &str) -> Option<&dyn Connector> {
-        self.connectors
+    fn find(&self, provider: &str) -> Option<&dyn SourceAdapter> {
+        self.adapters
             .iter()
             .find(|c| c.descriptor().provider == provider)
             .map(AsRef::as_ref)
     }
 
-    pub(super) fn connector(&self, provider: &str) -> Result<&dyn Connector, SourceError> {
+    pub(super) fn adapter(&self, provider: &str) -> Result<&dyn SourceAdapter, SourceError> {
         self.find(provider)
             .ok_or_else(|| SourceError::UnknownProvider(provider.to_owned()))
     }
@@ -793,22 +791,22 @@ pub(super) fn verify_identity(
     Ok(())
 }
 
-fn describe(connector: &dyn Connector) -> SourceDescription {
+fn describe(adapter: &dyn SourceAdapter) -> SourceDescription {
     SourceDescription {
-        descriptor: connector.descriptor(),
-        presentation: connector.presentation(),
+        descriptor: adapter.descriptor(),
+        presentation: adapter.presentation(),
     }
 }
 
 fn with_guidance<T>(
-    connector: &dyn Connector,
+    adapter: &dyn SourceAdapter,
     result: Result<T, SourceError>,
 ) -> Result<T, SourceError> {
-    result.map_err(|error| error.with_sign_in(|| connector.presentation().sign_in))
+    result.map_err(|error| error.with_sign_in(|| adapter.presentation().sign_in))
 }
 
-fn publication(connector: &dyn Connector) -> Result<&dyn Publication, SourceError> {
-    connector
+fn publication(adapter: &dyn SourceAdapter) -> Result<&dyn Publication, SourceError> {
+    adapter
         .publication()
         .ok_or(SourceError::Unsupported("publishing"))
 }

@@ -1,6 +1,6 @@
 //! Source configuration through the workspace workflow boundary, using a
-//! controllable fake connector instead of any provider transport.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! controllable fake adapter instead of any provider transport.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -282,7 +282,7 @@ fn a_large_preview_lists_a_page_and_says_the_count_is_partial() {
 }
 
 #[test]
-fn provider_failures_surface_and_a_looping_connector_is_stopped() {
+fn provider_failures_surface_and_a_looping_adapter_is_stopped() {
     let (fake, engine) = setup();
     let config = values(json!({"repositories": ["o/r"]}));
 
@@ -338,13 +338,13 @@ fn the_engine_visitor_can_stop_early_and_foreign_identities_are_rejected() {
 }
 
 #[test]
-fn a_connector_with_another_contract_version_is_refused() {
+fn a_adapter_with_another_contract_version_is_refused() {
     let fake = FakeSource::default();
     fake.0.lock().unwrap().version = Some(CONTRACT_VERSION + 1);
     let mut engine = Engine::new();
     let error = engine.register(Box::new(fake)).unwrap_err();
     assert_eq!(error.code(), "incompatible_contract");
-    assert!(engine.connectors().is_empty());
+    assert!(engine.descriptors().is_empty());
     assert_eq!(
         engine
             .preview("fake", &ConfigValues::new())

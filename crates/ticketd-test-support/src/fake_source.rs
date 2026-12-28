@@ -10,11 +10,11 @@ use std::{
 
 use super::ticketd_core::source::{
     CONTRACT_VERSION, Capability, ChoiceOption, ConfigSchema, ConfigValues, ConnectionCheck,
-    ConnectionInfo, Connector, ConnectorDescriptor, Conversation, DerivedConfiguration,
-    DestinationRules, DestinationValidation, DiscoveryPage, DiscoveryRequest, ErrorClass,
-    ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, FieldIssue, FieldKind,
-    OptionSource, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
-    SchemaField, SkippedPartition, SourceError, SourcePresentation, StateCategory, ValueFormat,
+    ConnectionInfo, Conversation, DerivedConfiguration, DestinationRules, DestinationValidation,
+    DiscoveryPage, DiscoveryRequest, ErrorClass, ExternalIdentity, ExternalIssue, ExternalRef,
+    ExternalState, FieldIssue, FieldKind, OptionSource, Publication, PublicationCandidates,
+    PublicationSearch, PublishRequest, SchemaField, SkippedPartition, SourceAdapter,
+    SourceDescriptor, SourceError, SourcePresentation, StateCategory, ValueFormat,
 };
 
 pub type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -121,10 +121,10 @@ impl FakeSource {
     }
 }
 
-impl Connector for FakeSource {
-    fn descriptor(&self) -> ConnectorDescriptor {
+impl SourceAdapter for FakeSource {
+    fn descriptor(&self) -> SourceDescriptor {
         let remote = self.0.lock().unwrap();
-        ConnectorDescriptor {
+        SourceDescriptor {
             provider: "fake".into(),
             name: remote.display_name.clone().unwrap_or_else(|| "Fake".into()),
             contract_version: remote.version.unwrap_or(CONTRACT_VERSION),

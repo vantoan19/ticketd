@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Ticket, TicketSource } from "@/lib/api/client";
+import type { Ticket, ExternalSource } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { SourceUnavailableNotice } from "./SourceUnavailableNotice";
 import { TicketProperties } from "./TicketProperties";
@@ -32,7 +32,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
+const source = (overrides: Partial<ExternalSource> = {}): ExternalSource => ({
   provider: "github",
   provider_name: "GitHub",
   place: "acme/api",

@@ -1,6 +1,6 @@
 //! Taking ownership of an unavailable external ticket, through the workspace
-//! workflow boundary with a controllable fake connector.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! workflow boundary with a controllable fake adapter.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -12,8 +12,8 @@ use serde_json::json;
 use ticketd_core::{
     self, Error, Status, TicketFilter, TicketPatch, Workspace, WriteRequest, WriteResult,
     source::{
-        DuplicateTarget, Engine, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
-        Origin, Ownership, RefreshOptions, SourceFilter, StateCategory, TicketSource,
+        DuplicateTarget, Engine, ExternalIdentity, ExternalIssue, ExternalRef, ExternalSource,
+        ExternalState, Origin, Ownership, RefreshOptions, SourceFilter, StateCategory,
     },
 };
 
@@ -86,7 +86,7 @@ impl Fixture {
             .refresh_sources(&self.engine, &RefreshOptions::default())
             .unwrap();
     }
-    fn source(&self, number: u32) -> TicketSource {
+    fn source(&self, number: u32) -> ExternalSource {
         self.workspace
             .show_ticket(&format!("T-KQ{number}"))
             .unwrap()

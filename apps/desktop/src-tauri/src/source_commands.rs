@@ -157,7 +157,8 @@ pub(super) struct SourceEntry {
     #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unavailable: bool,
-    connector: ticketd_core::source::SourceDescription,
+    #[serde(rename = "connector")]
+    source: ticketd_core::source::SourceDescription,
     saved: Option<ticketd_core::source::SavedSource>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,7 +191,7 @@ pub(super) async fn source_task<T: Send + 'static>(
         })?
 }
 
-/// The available connectors and each of their device-local connections.
+/// The available ticket sources and each of their device-local connections.
 #[tauri::command]
 fn list_sources(
     sources: tauri::State<'_, SourceRegistry>,
@@ -200,8 +201,8 @@ fn list_sources(
     let saved = workspace.source_connections_with_presentation(&engine)?;
     let extensions = sources.states()?;
     let mut entries = Vec::new();
-    for connector in engine.descriptions() {
-        let provider = &connector.descriptor.provider;
+    for description in engine.descriptions() {
+        let provider = &description.descriptor.provider;
         let builtin = provider == ticketd_core::source::GITHUB_INTEGRATION;
         let next_id = (!builtin)
             .then(|| workspace.next_source_connection_id(provider))
@@ -226,7 +227,7 @@ fn list_sources(
                 .map(|(source, presentation)| SourceEntry {
                     development,
                     unavailable,
-                    connector: connector.clone(),
+                    source: description.clone(),
                     saved: Some(source.clone()),
                     connection_presentation: Some(presentation.clone()),
                     next_id: next_id.clone(),
@@ -238,7 +239,7 @@ fn list_sources(
             entries.push(SourceEntry {
                 development,
                 unavailable,
-                connector,
+                source: description,
                 saved: None,
                 connection_presentation: None,
                 next_id,
@@ -252,7 +253,7 @@ fn list_sources(
             entries.push(SourceEntry {
                 development: false,
                 unavailable: true,
-                connector: workspace.unavailable_source_description(&source.provider)?,
+                source: workspace.unavailable_source_description(&source.provider)?,
                 connection_presentation: Some(presentation),
                 saved: Some(source),
                 next_id: None,

@@ -27,7 +27,7 @@ use crate::{
     Error, Evidence, Workspace,
     source::{
         SourceError,
-        github::{GH_NOT_INSTALLED, GithubConnector, PULL_REQUEST_HOST},
+        github::{GH_NOT_INSTALLED, GithubSource, PULL_REQUEST_HOST},
     },
 };
 
@@ -361,7 +361,7 @@ impl Workspace {
     pub(crate) fn cached_pull_requests(
         &self,
         scope: TicketPullRequestScope,
-        github: &GithubConnector,
+        github: &GithubSource,
         clock: &dyn Fn() -> DateTime<Utc>,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         let TicketPullRequestScope {
@@ -406,7 +406,7 @@ impl Workspace {
         &self,
         ticket_id: &str,
         pin: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
         fingerprint: [u8; 32],
         clock: &dyn Fn() -> DateTime<Utc>,
         watches: impl IntoIterator<Item = (GithubPullRequest, CachedWatch)>,
@@ -461,7 +461,7 @@ impl Workspace {
             self,
             reference,
             read,
-            &GithubConnector::for_pull_requests(),
+            &GithubSource::for_pull_requests(),
             &on_progress,
         )
     }
@@ -479,7 +479,7 @@ impl Workspace {
         GithubPullRequestRefresher::shared().tick_with_progress(
             self,
             foreground,
-            &GithubConnector::for_pull_requests(),
+            &GithubSource::for_pull_requests(),
             &on_progress,
         )
     }
@@ -489,7 +489,7 @@ impl Workspace {
         &self,
         reference: &str,
         read: GithubPullRequestRead,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         GithubPullRequestRefresher::new(Utc::now).read_ticket_with_progress(
             self,

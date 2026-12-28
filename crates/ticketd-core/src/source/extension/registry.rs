@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
 use super::{
-    Capability, Definition, Host, ProcessConnector, SourceError, host::validate_handshake,
+    Capability, Definition, ExtensionSource, Host, SourceError, host::validate_handshake,
     process::ShutdownError, redaction::Redactions, wire::Description,
 };
 use crate::source::{
@@ -110,7 +110,7 @@ impl ApprovalRejection<'_> {
 }
 
 /// Keep this alive through a local commit. Acquire before starting the SQLite
-/// write, and never call a connector while this guard is held.
+/// write, and never call an adapter while this guard is held.
 pub(in crate::source) struct ExtensionApprovals<'a> {
     approvals: Option<&'a RegistryApprovals>,
     lock: Result<Option<File>, SourceError>,
@@ -524,7 +524,7 @@ struct Cache {
     development: BTreeSet<String>,
 }
 
-/// Holds connector registrations and subprocess sessions for one ticketd
+/// Holds adapter registrations and subprocess sessions for one ticketd
 /// process. Construct one on desktop and one for the duration of a CLI command.
 pub struct ExtensionRegistry {
     folder: Arc<Path>,
@@ -616,8 +616,8 @@ impl ExtensionRegistry {
                     let record = decode_record(path.file_stem().and_then(OsStr::to_str), bytes)?;
                     let id = record.launch.manifest.id.clone();
                     let development = record.launch.is_development();
-                    let (connector, approval) = self.connector(record)?;
-                    engine.register(Box::new(connector))?;
+                    let (adapter, approval) = self.adapter(record)?;
+                    engine.register(Box::new(adapter))?;
                     approvals.insert(id.clone(), approval);
                     Ok((id, development))
                 })();
@@ -1109,7 +1109,7 @@ impl ExtensionRegistry {
                 "the extension description is too large".into(),
             ));
         }
-        validation.register(Box::new(self.connector(record)?.0))?;
+        validation.register(Box::new(self.adapter(record)?.0))?;
         fs::create_dir_all(&self.folder).map_err(storage_error)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.folder).map_err(storage_error)?;
         file.write_all(&bytes).map_err(storage_error)?;
@@ -1139,7 +1139,7 @@ impl ExtensionRegistry {
         }
     }
 
-    fn connector(&self, record: Record) -> Result<(ProcessConnector, Approval), SourceError> {
+    fn adapter(&self, record: Record) -> Result<(ExtensionSource, Approval), SourceError> {
         record.launch.manifest.validate()?;
         validate_handshake(&record.launch, &record.hello)?;
         let mut description = record.hello.description.clone().ok_or_else(|| {
@@ -1174,7 +1174,7 @@ impl ExtensionRegistry {
             launch: launch.clone(),
         };
         Ok((
-            ProcessConnector {
+            ExtensionSource {
                 definition: Definition {
                     launch,
                     approval: Some(approval.clone()),
@@ -1580,7 +1580,7 @@ mod bundled_tests {
 
     fn fixture_description() -> crate::source::SourceDescription {
         crate::source::SourceDescription {
-            descriptor: crate::source::ConnectorDescriptor {
+            descriptor: crate::source::SourceDescriptor {
                 provider: "fixture-source".into(),
                 name: "Fixture Source".into(),
                 contract_version: CONTRACT_VERSION,

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Error, Workspace, embedded_attachments,
-    source::github::{GithubConnector, PULL_REQUEST_HOST},
+    source::github::{GithubSource, PULL_REQUEST_HOST},
 };
 
 type Candidates = HashMap<Option<String>, HashMap<GithubPullRequest, HashSet<String>>>;
@@ -32,7 +32,7 @@ impl Workspace {
         self.read_ticket_pull_request_attention(
             references,
             Utc::now(),
-            &GithubConnector::for_pull_requests(),
+            &GithubSource::for_pull_requests(),
         )
     }
 
@@ -40,7 +40,7 @@ impl Workspace {
         &self,
         references: &[String],
         now: DateTime<Utc>,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<Vec<GithubPullRequestAttention>, Error> {
         if references.is_empty() {
             return Ok(Vec::new());

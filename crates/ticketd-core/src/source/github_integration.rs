@@ -1359,7 +1359,7 @@ pub(super) fn refresh_jobs(connection: &Connection) -> Result<Vec<ConfiguredSour
         };
         let revision = serde_json::to_string(&(&host, &login, &account_key))?;
         let mut source = workflow_source(&host, login, account_key, &[name], revision);
-        // A connector request still needs a schema-valid configuration; this
+        // An adapter request still needs a schema-valid configuration; this
         // job owns only the issues explicitly bound to it.
         source.derived.partitions.clear();
         source.saved.id = job.id();

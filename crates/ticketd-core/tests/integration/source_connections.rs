@@ -1343,8 +1343,8 @@ struct NamedFakeSource {
     inner: fake_source::FakeSource,
 }
 
-impl ticketd_core::source::Connector for NamedFakeSource {
-    fn descriptor(&self) -> ticketd_core::source::ConnectorDescriptor {
+impl ticketd_core::source::SourceAdapter for NamedFakeSource {
+    fn descriptor(&self) -> ticketd_core::source::SourceDescriptor {
         let mut descriptor = self.inner.descriptor();
         descriptor.provider = self.provider.into();
         descriptor

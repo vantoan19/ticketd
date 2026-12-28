@@ -215,7 +215,7 @@ pub enum TargetProblem {
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The external side of a ticket, as the clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TicketSource {
+pub struct ExternalSource {
     pub provider: String,
     /// What people call the provider, as shown in settings.
     pub provider_name: String,
@@ -868,7 +868,7 @@ pub(crate) fn populate(connection: &Connection, ticket: &mut Ticket) -> Result<(
         }
         _ => None,
     };
-    ticket.source = Some(TicketSource {
+    ticket.source = Some(ExternalSource {
         provider_name: row.provider_name.unwrap_or(provider_name),
         provider_icon_svg: row.provider_icon_svg.or_else(|| {
             description.and_then(|description| description.presentation.icon_svg.clone())
@@ -1080,7 +1080,7 @@ struct DiscoveryRead {
     full_refresh: bool,
 }
 
-/// An issue found by the connector, or the reason a tracked one could not be read.
+/// An issue found by the adapter, or the reason a tracked one could not be read.
 #[derive(Default)]
 struct Gathered {
     conversation_engine: Option<Engine>,
@@ -1164,7 +1164,7 @@ impl Workspace {
     /// Imports issues matching each saved source's discovery rules and refreshes
     /// every externally owned ticket, whether or not it still matches them.
     ///
-    /// Connectors are called first, with no database transaction open. Everything
+    /// Source adapters are called first, with no database transaction open. Everything
     /// they returned is then applied in one short atomic write, which re-reads
     /// each ticket's ownership: a concurrent refresh, local edit or takeover
     /// changes what is applied, never the identity of a ticket. A provider that
@@ -1394,7 +1394,7 @@ impl Workspace {
         engine.check_refresh_canceled()?;
         // Each batch belongs to a single provider. Drop the whole batch if its
         // approval changed, including failures, coverage and retry deadlines.
-        // Acquire the approval gate after all connector work and before SQLite.
+        // Acquire the approval gate after all adapter work and before SQLite.
         let approvals = engine.lock_extension_approvals_for(
             gathered
                 .iter()
@@ -1503,7 +1503,7 @@ impl Workspace {
     }
 }
 
-// Limit simultaneous connector work while preserving the saved connection order.
+// Limit simultaneous adapter work while preserving the saved connection order.
 fn gather_pairs<T: Send, R: Send>(
     mut jobs: impl Iterator<Item = T>,
     gather: impl Fn(T) -> Result<R, Error> + Sync,
@@ -1915,7 +1915,7 @@ fn gather_conversations(
     // batch needs a conversation from its own account.
     let mut seen = HashSet::new();
     let mut eligible = Vec::new();
-    // Bound each read lock and release it before any connector call.
+    // Bound each read lock and release it before any adapter call.
     for issues in gathered.issues.chunks(100) {
         let mut collect = |connection: &Connection| {
             let mut routes = RefreshRoutes::new(connection);
@@ -2129,7 +2129,7 @@ impl Workspace {
             .map(|ticket| (ticket.provider.as_str(), ticket.external_id.as_str()))
             .collect();
         crate::write_scope::run(&self.connection, |transaction| {
-            // Configuration can change while the connector is on the network.
+            // Configuration can change while the adapter is on the network.
             // Re-read it under the same write lock as the results: old discovery
             // cannot import new tickets or describe the rules saved afterwards.
             let mut replaced = HashSet::new();

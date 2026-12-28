@@ -186,7 +186,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Source state category**: ticketd's typed interpretation of tracker states (`open`, `completed`, `not planned`, `duplicate`, `unknown`); only the three terminal categories imply a terminal ticket status.
 
-**GitHub integration / GitHub Project login**: Built-in device-local GitHub Issues connector using the user's `gh` CLI, with optional per-Project login selection per host.
+**GitHub integration / GitHub Project login**: Built-in device-local GitHub Issues adapter using the user's `gh` CLI, with optional per-Project login selection per host.
 
 **Ticket source extension / Source connection / Conformance suite**: Out-of-process program implementing ticketd's versioned source contract (`extension`), its device-local account/site config (`Source connection`), and shared contract verification tests (`Conformance suite`).
 

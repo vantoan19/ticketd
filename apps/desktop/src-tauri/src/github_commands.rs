@@ -242,21 +242,21 @@ mod tests {
         Workspace,
         source::{
             CONTRACT_VERSION, ChoiceOption, ConfigSchema, ConfigValues, ConnectionCheck,
-            ConnectionInfo, Connector, ConnectorDescriptor, DerivedConfiguration, DiscoveryPage,
-            DiscoveryRequest, ExternalIssue, ExternalRef, GITHUB_INTEGRATION, GithubReadiness,
+            ConnectionInfo, DerivedConfiguration, DiscoveryPage, DiscoveryRequest, ExternalIssue,
+            ExternalRef, GITHUB_INTEGRATION, GithubReadiness, SourceAdapter, SourceDescriptor,
             SourceError,
         },
     };
 
     use super::*;
 
-    struct CountingGithubConnector {
+    struct CountingGithubSource {
         checks: Arc<AtomicUsize>,
     }
 
-    impl Connector for CountingGithubConnector {
-        fn descriptor(&self) -> ConnectorDescriptor {
-            ConnectorDescriptor {
+    impl SourceAdapter for CountingGithubSource {
+        fn descriptor(&self) -> SourceDescriptor {
+            SourceDescriptor {
                 provider: GITHUB_INTEGRATION.into(),
                 name: "GitHub".into(),
                 contract_version: CONTRACT_VERSION,
@@ -307,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_repositories_command_makes_zero_network_or_connector_calls() {
+    fn saved_repositories_command_makes_zero_network_or_adapter_calls() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
         let mut workspace = Workspace::open(&path).unwrap();
@@ -350,7 +350,7 @@ mod tests {
         let checks = Arc::new(AtomicUsize::new(0));
         let mut engine = Engine::new();
         engine
-            .register(Box::new(CountingGithubConnector {
+            .register(Box::new(CountingGithubSource {
                 checks: Arc::clone(&checks),
             }))
             .unwrap();

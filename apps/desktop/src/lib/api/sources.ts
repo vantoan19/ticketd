@@ -103,7 +103,7 @@ const summaryPartSchema = lazySchema(() =>
 );
 export type SummaryPart = z.infer<typeof summaryPartSchema>;
 
-const connectorSchema = lazySchema(() =>
+const sourceDescriptionSchema = lazySchema(() =>
   z.object({
     provider: z.string(),
     name: z.string(),
@@ -113,7 +113,7 @@ const connectorSchema = lazySchema(() =>
     presentation: presentationSchema.optional(),
   }),
 );
-export type Connector = z.infer<typeof connectorSchema>;
+export type SourceDescription = z.infer<typeof sourceDescriptionSchema>;
 
 /** Validated configuration values as the core stores them. */
 const configSchema = lazySchema(() => z.record(z.string(), z.unknown()));
@@ -181,7 +181,7 @@ export const FOLDER_REFUSALS = [
 
 const sourceEntrySchema = lazySchema(() =>
   z.object({
-    connector: connectorSchema,
+    connector: sourceDescriptionSchema,
     saved: savedSourceSchema.nullable(),
     connection_presentation: z
       .object({

@@ -116,13 +116,13 @@ fn setup_at(api: &str, token: Option<&'static str>) -> (Arc<Fixture>, Engine) {
     let fixture = Arc::new(Fixture::default());
     let mut engine = Engine::new();
     engine
-        .register(Box::new(connector_at(api, &fixture, token)))
+        .register(Box::new(adapter_at(api, &fixture, token)))
         .unwrap();
     (fixture, engine)
 }
 
-fn connector_at(api: &str, fixture: &Arc<Fixture>, token: Option<&'static str>) -> GithubConnector {
-    GithubConnector::new(
+fn adapter_at(api: &str, fixture: &Arc<Fixture>, token: Option<&'static str>) -> GithubSource {
+    GithubSource::new(
         api,
         Box::new(Shared(fixture.clone())),
         Box::new(Token(token)),
@@ -188,8 +188,8 @@ fn repository_picker_filters_paginated_results_from_github() {
             _ => panic!("unexpected GitHub endpoint: {endpoint}"),
         }
     });
-    let connector = GithubConnector::using_api(DEFAULT_API_URL.into(), api);
-    let options = connector
+    let adapter = GithubSource::using_api(DEFAULT_API_URL.into(), api);
+    let options = adapter
         .options("repositories", "WIDGET", &ConfigValues::new())
         .unwrap();
     assert_eq!(options.len(), 1);
@@ -256,13 +256,13 @@ fn configured_repositories_use_the_github_web_host_without_network_access() {
         ),
     ] {
         let fixture = Arc::new(Fixture::default());
-        let connector = GithubConnector::new(
+        let adapter = GithubSource::new(
             api,
             Box::new(Shared(fixture.clone())),
             Box::new(Token(None)),
         );
         let mut engine = Engine::new();
-        engine.register(Box::new(connector)).unwrap();
+        engine.register(Box::new(adapter)).unwrap();
         assert_eq!(
             engine
                 .repository_for_destination("github", "Owner/Name")
@@ -292,7 +292,7 @@ fn a_legacy_publication_holds_matching_github_issues_without_project_remote_prov
         .unwrap();
     let mut workspace = crate::Workspace::open(&path).unwrap();
 
-    // The connector can identify this host even though Project remotes reject it.
+    // The adapter can identify this host even though Project remotes reject it.
     let api = "https://git_hub.example.test";
     let (fixture, engine) = setup_at(api, Some(TOKEN));
     assert_eq!(
@@ -1473,18 +1473,19 @@ fn workspace_refresh_follows_a_github_transfer_that_changes_the_issue_id() {
 
 /// A transport fixture that binds each test connection to its own account.
 struct AccountFixtures {
-    first: GithubConnector,
+    first: GithubSource,
     second: Arc<Fixture>,
 }
 
-impl Connector for AccountFixtures {
-    fn descriptor(&self) -> ConnectorDescriptor {
+impl SourceAdapter for AccountFixtures {
+    fn descriptor(&self) -> SourceDescriptor {
         self.first.descriptor()
     }
 
-    fn for_connection(&self, id: &str, _: &ConfigValues) -> Option<Box<dyn Connector>> {
+    fn for_connection(&self, id: &str, _: &ConfigValues) -> Option<Box<dyn SourceAdapter>> {
         (id == "github-2").then(|| {
-            Box::new(connector_at(DEFAULT_API_URL, &self.second, Some(TOKEN))) as Box<dyn Connector>
+            Box::new(adapter_at(DEFAULT_API_URL, &self.second, Some(TOKEN)))
+                as Box<dyn SourceAdapter>
         })
     }
 
@@ -1548,7 +1549,7 @@ fn a_transfer_observed_by_two_connections_keeps_one_ticket() {
         let mut engine = Engine::new();
         engine
             .register(Box::new(AccountFixtures {
-                first: connector_at(DEFAULT_API_URL, &original, Some(TOKEN)),
+                first: adapter_at(DEFAULT_API_URL, &original, Some(TOKEN)),
                 second: destination.clone(),
             }))
             .unwrap();
@@ -1630,7 +1631,7 @@ fn a_conflicting_legacy_github_account_does_not_abort_another_connections_refres
     let mut engine = Engine::new();
     engine
         .register(Box::new(AccountFixtures {
-            first: connector_at(DEFAULT_API_URL, &legacy, Some(TOKEN)),
+            first: adapter_at(DEFAULT_API_URL, &legacy, Some(TOKEN)),
             second: healthy.clone(),
         }))
         .unwrap();
@@ -1740,7 +1741,7 @@ fn a_destination_only_refresh_defers_a_move_and_imports_unrelated_issues() {
         let mut engine = Engine::new();
         engine
             .register(Box::new(AccountFixtures {
-                first: connector_at(DEFAULT_API_URL, &original, Some(TOKEN)),
+                first: adapter_at(DEFAULT_API_URL, &original, Some(TOKEN)),
                 second: destination.clone(),
             }))
             .unwrap();
@@ -2141,14 +2142,10 @@ fn failures_are_classified_and_never_contain_the_token() {
 }
 
 #[test]
-fn the_built_in_connector_is_accepted_by_the_registration_check_it_skips() {
+fn the_built_in_adapter_is_accepted_by_the_registration_check_it_skips() {
     let mut engine = Engine::new();
-    assert!(
-        engine
-            .register(Box::new(GithubConnector::ambient()))
-            .is_ok()
-    );
-    assert_eq!(Engine::builtin().connectors().len(), 1);
+    assert!(engine.register(Box::new(GithubSource::ambient())).is_ok());
+    assert_eq!(Engine::builtin().descriptors().len(), 1);
 }
 
 #[test]
@@ -2314,13 +2311,13 @@ fn a_credential_requires_a_valid_https_api_address() {
         );
     }
     let fixture = Arc::new(Fixture::default());
-    let connector = GithubConnector::new(
+    let adapter = GithubSource::new(
         "http://ghe.corp.example/api/v3",
         Box::new(Shared(fixture.clone())),
         Box::new(Token(Some(TOKEN))),
     );
     let mut engine = Engine::new();
-    engine.register(Box::new(connector)).unwrap();
+    engine.register(Box::new(adapter)).unwrap();
     let error = engine
         .check_connection("github", &config(json!({"repositories": ["o/one"]})))
         .unwrap_err();
@@ -2809,15 +2806,14 @@ fn only_duplicate_closures_ask_for_a_canonical_issue() {
 
 #[test]
 fn enterprise_graphql_lives_beside_the_rest_root() {
-    let connector = |api: &str| {
-        GithubConnector::new(api, Box::new(Shared(Arc::default())), Box::new(Token(None)))
-    };
+    let adapter =
+        |api: &str| GithubSource::new(api, Box::new(Shared(Arc::default())), Box::new(Token(None)));
     assert_eq!(
-        connector("https://ghe.example/api/v3/").graphql_url(),
+        adapter("https://ghe.example/api/v3/").graphql_url(),
         "https://ghe.example/api/graphql"
     );
     assert_eq!(
-        connector("https://api.github.com").graphql_url(),
+        adapter("https://api.github.com").graphql_url(),
         "https://api.github.com/graphql"
     );
 }
@@ -3039,7 +3035,7 @@ fn conversation_failures_are_classified_and_never_follow_foreign_links() {
 fn github_declares_that_it_reads_comments() {
     let (_, engine) = setup(Some(TOKEN));
     assert!(
-        engine.connectors()[0]
+        engine.descriptors()[0]
             .capabilities
             .contains(&Capability::Comments)
     );
@@ -3363,7 +3359,7 @@ fn a_create_is_not_sent_when_credentials_take_past_the_dispatch_window() {
     let fixture = Arc::new(Fixture::default());
     let read = Arc::new(AtomicBool::new(false));
     let deadline = Instant::now() + Duration::from_secs(1);
-    let github = GithubConnector::new(
+    let github = GithubSource::new(
         API,
         Box::new(Shared(fixture.clone())),
         Box::new(LateToken {
@@ -3559,7 +3555,7 @@ fn removing_a_rule_during_auth_preflight_prevents_dispatch_without_a_project_des
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -3672,7 +3668,7 @@ fn publication_keeps_its_verified_login_and_recovers_a_redirect_without_repeatin
     );
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -3757,7 +3753,7 @@ fn a_project_publication_syncs_without_discovering_issues_until_a_rule_is_saved(
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -3878,7 +3874,7 @@ fn the_project_account_resolver_uses_a_pin_without_an_import_rule_and_can_clear_
     );
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -3973,7 +3969,7 @@ fn a_migrated_ticket_still_refreshes_after_its_issue_moved_outside_import_rules(
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4078,7 +4074,7 @@ fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4175,7 +4171,7 @@ fn matching_github_rest_entries_do_not_prove_the_other_list_is_empty() {
 
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4246,7 +4242,7 @@ fn the_https_transport_confirms_each_permanent_hop_of_a_transferred_issue() {
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4327,7 +4323,7 @@ fn removing_a_repository_during_refresh_preserves_its_tickets_and_leaves_the_oth
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4428,8 +4424,8 @@ fn a_custom_port_uses_a_stored_token_and_the_exact_api_url() {
             Ok(recorded_response(200, &json!({"id": 1, "login": "octo"})))
         },
     );
-    let connector = GithubConnector::using_api("https://git.example:8443/api/v3".into(), api);
-    let check = connector
+    let adapter = GithubSource::using_api("https://git.example:8443/api/v3".into(), api);
+    let check = adapter
         .check_connection(&config(json!({"repositories": ["o/r"]})))
         .unwrap();
     assert_eq!(check.connection.account, "octo");
@@ -4446,7 +4442,7 @@ fn an_explicit_github_destination_can_publish_without_a_rule_or_project() {
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4506,7 +4502,7 @@ fn recovering_without_the_original_github_login_tracks_the_issue_and_allows_repl
     });
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4550,7 +4546,7 @@ fn an_explicit_github_destination_keeps_the_configured_allowlist_across_hosts() 
     let api = test_api(|_| panic!("an ineligible preview or publication called GitHub"));
     let mut engine = Engine::new();
     engine
-        .register(Box::new(GithubConnector::using_api(
+        .register(Box::new(GithubSource::using_api(
             DEFAULT_API_URL.into(),
             api,
         )))
@@ -4614,8 +4610,8 @@ fn an_explicit_github_destination_keeps_the_configured_allowlist_across_hosts() 
 #[test]
 fn github_connection_status_names_repositories_without_ambiguous_short_names() {
     let (_, engine) = setup(None);
-    let connector = engine.connector("github").unwrap();
-    let distinct = connector.connection_presentation(
+    let adapter = engine.adapter("github").unwrap();
+    let distinct = adapter.connection_presentation(
         "github.example.com",
         &config(json!({"repositories": ["Acme/Tracker", "Acme/Website"]})),
         Default::default(),
@@ -4628,7 +4624,7 @@ fn github_connection_status_names_repositories_without_ambiguous_short_names() {
     assert_eq!(distinct.target_plural.as_deref(), Some("Repositories"));
     assert_eq!(distinct.target_labels["Acme/Tracker"], "Tracker");
 
-    let ambiguous = connector.connection_presentation(
+    let ambiguous = adapter.connection_presentation(
         "github.com",
         &config(json!({"repositories": ["Acme/Tracker", "Beta/Tracker"]})),
         Default::default(),

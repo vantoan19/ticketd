@@ -7,10 +7,10 @@
 //!    `in_flight`, with the exact title, description, destination and host. At
 //!    most one attempt per ticket may be open (a unique partial index), which is
 //!    what coordinates concurrent and replayed requests.
-//! 2. No transaction is open while the connector makes the remote create call.
+//! 2. No transaction is open while the adapter makes the remote create call.
 //! 3. A second short write settles the attempt, in the same transaction that
 //!    links the confirmed external issue and transfers ownership:
-//!    - `succeeded`: the connector returned the created issue.
+//!    - `succeeded`: the adapter returned the created issue.
 //!    - `failed`: the provider definitely refused ([`SourceError::ruled_out_creation`]),
 //!      so nothing exists. The ticket stays local and a new attempt is allowed.
 //!    - `unresolved`: the outcome is unknown (timeout, dropped connection, server
@@ -247,7 +247,7 @@ pub struct PublicationPreview {
 pub struct PublishOptions {
     /// The saved connection ID. Defaults to the sole connection that can publish.
     pub connection: Option<String>,
-    /// Connector-defined destination such as `owner/name`. Defaults to the
+    /// Adapter-defined destination such as `owner/name`. Defaults to the
     /// listed Project remote, or to the sole listed destination.
     pub destination: Option<String>,
     /// The time to record, as RFC 3339; the database clock when absent.
@@ -938,7 +938,7 @@ fn publication_attachment_links(
         .collect()
 }
 
-/// What must exist before anything can be published to `provider`: a connector
+/// What must exist before anything can be published to `provider`: an adapter
 /// that can create issues and a saved configuration to publish with.
 fn require_target<'a>(
     can_publish: bool,
@@ -1093,7 +1093,7 @@ impl Workspace {
     /// Publishes a locally owned Todo, In progress or In review ticket as one
     /// ordinary issue, then makes the issue's source its owner.
     ///
-    /// The attempt is saved before the connector is called and no transaction is
+    /// The attempt is saved before the adapter is called and no transaction is
     /// open during the call. Ownership transfers only when the created issue is
     /// returned and recorded. See the module documentation for the three
     /// outcomes; a definite failure is [`PublicationError::Failed`], an unknown
@@ -1669,7 +1669,7 @@ enum AttachmentProof<'a> {
 /// discovery can never both win.
 impl Workspace {
     /// Records an independently verified original site for a legacy unresolved
-    /// attempt. The connector must already use that site. This performs no
+    /// attempt. The adapter must already use that site. This performs no
     /// network calls and leaves the attempt unresolved.
     pub fn confirm_publication_host(
         &mut self,
@@ -2566,7 +2566,7 @@ fn search_for(
     })
 }
 
-/// An attempt that has been persisted and is about to call the connector.
+/// An attempt that has been persisted and is about to call the adapter.
 struct Started {
     attempt_id: String,
     reference: String,

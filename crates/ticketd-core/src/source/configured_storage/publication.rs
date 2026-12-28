@@ -99,7 +99,7 @@ pub(super) fn check_recovery_host(
     let current = configured_destination_site(engine, &attempt.provider, &attempt.destination)?;
     let message = match (attempt.destination_host.as_deref(), current.as_deref()) {
         (Some(original), Some(current)) if original == current => return Ok(()),
-        // Connectors that have no repository mapping do not use a host here.
+        // Adapters that have no repository mapping do not use a host here.
         (None, None) if attempt.provider != source::github::PROVIDER => return Ok(()),
         (Some(original), Some(current)) => format!(
             "This publication was sent to {original}, but the current source uses {current}. Connect to {original} before resolving it."
@@ -177,7 +177,7 @@ pub(super) fn publication_target(
             .as_deref()
             .and_then(|repository| repository.split_once('/').map(|(_, name)| name))
             .unwrap_or(destination);
-        // The connector needs the repository for its authenticated preflight.
+        // The adapter needs the repository for its authenticated preflight.
         // Eligibility still uses the saved destinations from the offline preview.
         target
             .saved
@@ -466,7 +466,7 @@ pub(crate) fn awaited_by_open_attempt(
         {
             let configuration: source::DerivedConfiguration = serde_json::from_str(&configuration)?;
             let rules = &configuration.publication;
-            // Only use a partition as evidence when the connector's saved
+            // Only use a partition as evidence when the adapter's saved
             // discovery parts actually identify the publication destination.
             if configuration
                 .partitions

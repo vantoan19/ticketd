@@ -1676,9 +1676,9 @@ impl FindArgs {
         if let Some(source) = self.source.as_deref().filter(|source| *source != "local") {
             let known: Vec<String> = ExtensionRegistry::device()?
                 .engine()?
-                .connectors()
+                .descriptors()
                 .into_iter()
-                .map(|connector| connector.provider)
+                .map(|descriptor| descriptor.provider)
                 .collect();
             if !known.iter().any(|provider| provider == source) {
                 return Err(format!(
@@ -4137,14 +4137,14 @@ fn source_command(
                     sources.push(output::SourceListing {
                         development: registry.is_development(&description.descriptor.provider),
                         unavailable: false,
-                        connector: description,
+                        source: description,
                         saved: None,
                     });
                 } else {
                     sources.extend(connections.into_iter().map(|saved| output::SourceListing {
                         development: registry.is_development(&description.descriptor.provider),
                         unavailable: false,
-                        connector: description.clone(),
+                        source: description.clone(),
                         saved: Some(saved),
                     }));
                 }
@@ -4154,7 +4154,7 @@ fn source_command(
                     sources.push(output::SourceListing {
                         development: false,
                         unavailable: true,
-                        connector: workspace.unavailable_source_description(&source.provider)?,
+                        source: workspace.unavailable_source_description(&source.provider)?,
                         saved: Some(source),
                     });
                 }

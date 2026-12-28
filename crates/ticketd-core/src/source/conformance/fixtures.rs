@@ -1,5 +1,5 @@
 //! One suite for the fake and every ticket source adapter. The driver controls
-//! what the provider reports. Each check observes the public connector contract
+//! what the provider reports. Each check observes the public adapter contract
 //! or, for configuration and de-duplication, the Engine that enforces it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -10,14 +10,14 @@ use std::{collections::BTreeMap, ops::ControlFlow};
 use serde_json::json;
 
 use super::super::{
-    Capability, ConfigValues, Connector, Conversation, DiscoveryRequest, Engine, ErrorClass,
-    ExternalComment, ExternalIssue, ExternalRef, ExternalState, PublicationSearch, PublishRequest,
+    Capability, ConfigValues, Conversation, DiscoveryRequest, Engine, ErrorClass, ExternalComment,
+    ExternalIssue, ExternalRef, ExternalState, PublicationSearch, PublishRequest, SourceAdapter,
     StateCategory,
 };
 
 use crate as ticketd_core;
 
-// This unit suite exercises the local Connector trait, which is distinct from
+// This unit suite exercises the local SourceAdapter trait, which is distinct from
 // the compiled library trait used by integration tests.
 #[path = "../../../../ticketd-test-support/src/fake_source.rs"]
 mod fake_source;
@@ -32,25 +32,22 @@ pub(in crate::source) const RECENT: &str = "Recent issue with different content"
 pub(in crate::source) const SEARCH_SINCE: &str = "2026-01-01T00:00:00Z";
 
 pub(in crate::source) struct Fixture<T> {
-    pub connector: Box<dyn Connector>,
+    pub adapter: Box<dyn SourceAdapter>,
     pub config: ConfigValues,
     pub data: T,
 }
 
 impl<T> Fixture<T> {
     fn engine(self) -> (Engine, String, ConfigValues) {
-        let provider = self.connector.descriptor().provider;
+        let provider = self.adapter.descriptor().provider;
         let mut engine = Engine::new();
-        engine.register(self.connector).unwrap();
+        engine.register(self.adapter).unwrap();
         (engine, provider, self.config)
     }
 
     fn require(&self, capability: Capability) {
         assert!(
-            self.connector
-                .descriptor()
-                .capabilities
-                .contains(&capability),
+            self.adapter.descriptor().capabilities.contains(&capability),
             "fixture requires {capability:?}"
         );
     }
@@ -105,10 +102,10 @@ pub(in crate::source) fn run_check(name: &str, skip_reason: Option<&str>, check:
 
 pub(in crate::source) fn paging_keeps_an_empty_continuation<D: Driver>() {
     let Fixture {
-        connector, config, ..
+        adapter, config, ..
     } = D::discovery();
     let page = |cursor| {
-        connector
+        adapter
             .discover(DiscoveryRequest {
                 config: &config,
                 cursor,
@@ -135,11 +132,11 @@ pub(in crate::source) fn paging_keeps_an_empty_continuation<D: Driver>() {
 
 pub(in crate::source) fn a_cursor_past_the_end_returns_no_issues_or_continuation<D: Driver>() {
     let Fixture {
-        connector,
+        adapter,
         config,
         data: past_end,
     } = D::discovery();
-    super::check_past_end(connector.as_ref(), &config, &past_end).unwrap();
+    super::check_past_end(adapter.as_ref(), &config, &past_end).unwrap();
 }
 
 pub(in crate::source) fn discovery_delivers_each_identity_once<D: Driver>() {
@@ -174,12 +171,12 @@ pub(in crate::source) fn issue_ids_are_stable_across_runs_and_fetch<D: Driver>()
 
 pub(in crate::source) fn discovered_refs_name_the_parts_returned_by_check<D: Driver>() {
     let fixture = D::discovery();
-    let checked = fixture.connector.check_connection(&fixture.config).unwrap();
+    let checked = fixture.adapter.check_connection(&fixture.config).unwrap();
     assert_eq!(checked.connection.account, "octo");
     assert_eq!(checked.derived.partitions.len(), 1);
     assert_eq!(checked.derived.publication.destinations, ["o/r"]);
     let first = fixture
-        .connector
+        .adapter
         .discover(DiscoveryRequest {
             config: &fixture.config,
             cursor: None,
@@ -204,23 +201,23 @@ pub(in crate::source) fn invalid_configuration_is_a_configuration_error<D: Drive
 
 pub(in crate::source) fn closure_requires_positive_tracker_state<D: Driver>() {
     let Fixture {
-        connector,
+        adapter,
         config,
         data,
     } = D::closures();
-    super::check_closures(connector.as_ref(), &config, &data).unwrap();
+    super::check_closures(adapter.as_ref(), &config, &data).unwrap();
 }
 
 pub(in crate::source) fn comment_ids_survive_repeated_reads_and_edits<D: Driver>() {
     let fixture = D::comments();
     fixture.require(Capability::Comments);
     let Fixture {
-        connector,
+        adapter,
         config,
         data,
     } = fixture;
     let read = || {
-        let comments = connector
+        let comments = adapter
             .conversation(&config, &data.reference)
             .unwrap()
             .comments;
@@ -251,7 +248,7 @@ pub(in crate::source) fn failed_publication_classifies_creation_honestly<D: Driv
         let fixture = D::publish_failure(failure);
         fixture.require(Capability::Publish);
         let error = fixture
-            .connector
+            .adapter
             .publication()
             .unwrap()
             .publish(&fixture.config, &fixture.data)
@@ -269,7 +266,7 @@ pub(in crate::source) fn uncertain_search_distinguishes_matches_recent_and_incom
     let fixture = D::publication_search(true);
     fixture.require(Capability::Publish);
     let result = fixture
-        .connector
+        .adapter
         .publication()
         .unwrap()
         .find_published(&fixture.config, &fixture.data)
@@ -282,7 +279,7 @@ pub(in crate::source) fn uncertain_search_distinguishes_matches_recent_and_incom
 
     let fixture = D::publication_search(false);
     let result = fixture
-        .connector
+        .adapter
         .publication()
         .unwrap()
         .find_published(&fixture.config, &fixture.data)
@@ -467,7 +464,7 @@ impl Driver for FakeDriver {
 
 fn fake_fixture<T>(fake: FakeSource, data: T) -> Fixture<T> {
     Fixture {
-        connector: Box::new(fake),
+        adapter: Box::new(fake),
         config: json!({"repositories": ["o/r"]})
             .as_object()
             .unwrap()

@@ -1,7 +1,7 @@
 //! The versioned contract between the ticketd engine and a ticket source
-//! connector.
+//! adapter.
 //!
-//! A connector translates one provider's operations into the neutral types
+//! An adapter translates one provider's operations into the neutral types
 //! below. It never touches the workspace database: ticketd's engine decides
 //! when to call it, and ticketd's workflows persist whatever it returns.
 //!
@@ -13,11 +13,12 @@ use std::{error::Error, io, ops::Deref, sync::Arc};
 use super::schema::{ChoiceOption, ConfigValues, FieldIssue};
 use super::{SignInGuidance, SourcePresentation, SummaryPart};
 pub use ticketd_source_sdk::{
-    CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, ConnectorDescriptor,
-    Conversation, DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
-    DiscoveryRequest, ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind,
-    ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, PublicationCandidates,
-    PublicationSearch, PublishRequest, SkippedPartition, StateCategory, Surface,
+    CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo,
+    ConnectorDescriptor as SourceDescriptor, Conversation, DerivedConfiguration, DestinationRules,
+    DestinationValidation, DiscoveryPage, DiscoveryRequest, ErrorClass, ExternalComment,
+    ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
+    PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, StateCategory,
+    Surface,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -367,7 +368,7 @@ impl SourceError {
         }
     }
 
-    /// Adds connector guidance at the engine boundary so all callers can format
+    /// Adds adapter guidance at the engine boundary so all callers can format
     /// a credential error for their own surface.
     pub(crate) fn with_sign_in(self, guidance: impl FnOnce() -> SignInGuidance) -> Self {
         match self {
@@ -423,7 +424,7 @@ fn describe_issues(issues: &[FieldIssue]) -> String {
         .join("; ")
 }
 
-/// The latest issue and the reference a built-in connector proved it moved from.
+/// The latest issue and the reference a built-in adapter proved it moved from.
 #[doc(hidden)]
 pub struct FetchedIssue {
     pub(crate) issue: ExternalIssue,
@@ -432,10 +433,10 @@ pub struct FetchedIssue {
 
 /// A provider integration. Every method is synchronous and may block on the
 /// network; the engine never calls one while holding a database transaction.
-pub trait Connector: Send + Sync {
-    fn descriptor(&self) -> ConnectorDescriptor;
+pub trait SourceAdapter: Send + Sync {
+    fn descriptor(&self) -> SourceDescriptor;
 
-    /// Normalize settings before a connector operation. The process adapter
+    /// Normalize settings before an adapter operation. The process adapter
     /// does this after resolving its credentials in the operation itself.
     #[doc(hidden)]
     fn configuration_for_request(&self, raw: &ConfigValues) -> Result<ConfigValues, SourceError> {
@@ -445,8 +446,8 @@ pub trait Connector: Send + Sync {
             .map_err(SourceError::InvalidConfiguration)
     }
 
-    /// Supplies connection-specific credentials where the connector supports them.
-    fn for_connection(&self, _id: &str, _config: &ConfigValues) -> Option<Box<dyn Connector>> {
+    /// Supplies connection-specific credentials where the adapter supports them.
+    fn for_connection(&self, _id: &str, _config: &ConfigValues) -> Option<Box<dyn SourceAdapter>> {
         None
     }
 
@@ -458,7 +459,7 @@ pub trait Connector: Send + Sync {
         config: &ConfigValues,
         _references: std::collections::BTreeMap<String, uuid::Uuid>,
         _permitted_env: Option<std::collections::HashSet<String>>,
-    ) -> Option<Box<dyn Connector>> {
+    ) -> Option<Box<dyn SourceAdapter>> {
         self.for_connection(id, config)
     }
 
@@ -468,16 +469,16 @@ pub trait Connector: Send + Sync {
     fn with_workflow_credentials(
         &self,
         _config: &ConfigValues,
-    ) -> Result<Option<Box<dyn Connector>>, SourceError> {
+    ) -> Result<Option<Box<dyn SourceAdapter>>, SourceError> {
         Ok(None)
     }
 
-    /// Attaches controls to a connection-scoped connector that supports them.
-    fn for_refresh(&self, _control: &super::RefreshControl) -> Option<Box<dyn Connector>> {
+    /// Attaches controls to a connection-scoped adapter that supports them.
+    fn for_refresh(&self, _control: &super::RefreshControl) -> Option<Box<dyn SourceAdapter>> {
         None
     }
 
-    /// Site known locally before credentials are used, when the connector can tell.
+    /// Site known locally before credentials are used, when the adapter can tell.
     fn effective_site(&self) -> Option<String> {
         None
     }
@@ -578,7 +579,7 @@ pub trait Connector: Send + Sync {
     }
 
     /// The Project remote of a configured repository or publication destination.
-    /// An offline answer for connectors that can map repositories.
+    /// An offline answer for adapters that can map repositories.
     fn repository_for_destination(&self, _destination: &str) -> Option<String> {
         None
     }
@@ -599,7 +600,7 @@ pub trait Connector: Send + Sync {
         Err(SourceError::Unsupported("comments"))
     }
 
-    /// A built-in connector can prove that selected conversations are empty
+    /// A built-in adapter can prove that selected conversations are empty
     /// in a single request. The default keeps the existing per-issue read.
     #[doc(hidden)]
     fn empty_conversations(&self, _references: &[&ExternalRef]) -> Vec<ExternalIdentity> {
@@ -613,7 +614,7 @@ pub trait Connector: Send + Sync {
     }
 }
 
-/// Publication is optional as a whole. A connector that offers it must
+/// Publication is optional as a whole. An adapter that offers it must
 /// implement both creation and recovery.
 pub trait Publication: Send + Sync {
     /// Creates an ordinary open issue and returns it as the provider now reports

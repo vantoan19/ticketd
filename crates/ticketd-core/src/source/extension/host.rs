@@ -1,4 +1,4 @@
-//! Synchronous connector calls backed by asynchronous, connection-scoped pipes.
+//! Synchronous adapter calls backed by asynchronous, connection-scoped pipes.
 //! A single runtime thread serves the whole registry and owns no Workspace.
 
 use std::{
@@ -225,7 +225,7 @@ impl Endpoint {
         if let Ok(guard) = serial.clone().try_lock_owned() {
             return Ok(guard);
         }
-        // The caller owns a blocking connector interface and may already be
+        // The caller owns a blocking adapter interface and may already be
         // inside another Tokio runtime. Wait on the host runtime's queue.
         let (ready, result) = blocking::sync_channel(1);
         let mut closing = self.closing.clone();

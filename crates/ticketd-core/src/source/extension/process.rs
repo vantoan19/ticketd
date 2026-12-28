@@ -552,7 +552,7 @@ impl Lines {
 }
 
 pub(in crate::source) fn password_output(args: Vec<String>) -> Result<String, ()> {
-    // Keep the blocking connector interface callable regardless of whether its
+    // Keep the blocking adapter interface callable regardless of whether its
     // caller already runs on a Tokio runtime.
     std::thread::Builder::new()
         .name("source-password-command".into())

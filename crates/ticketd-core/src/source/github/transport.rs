@@ -1,4 +1,4 @@
-//! The HTTP seam under the GitHub connector. Tests substitute fixtures here;
+//! The HTTP seam under the GitHub adapter. Tests substitute fixtures here;
 //! nothing above this file knows which transport is in use.
 
 use std::{collections::BTreeMap, time::Duration};
@@ -102,7 +102,7 @@ impl UreqTransport {
                     .build(),
             )
             .http_status_as_error(false)
-            // Only the connector can follow a redirect after validating the target.
+            // Only the adapter can follow a redirect after validating the target.
             .max_redirects(0)
             .max_redirects_will_error(false)
             .build()

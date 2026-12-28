@@ -9,8 +9,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Capability, ConfigValues, Connector, Conversation, DiscoveryRequest, Engine, ErrorClass,
-    ExternalIssue, ExternalRef, FieldKind, OptionSource, PublicationSearch, PublishRequest,
+    Capability, ConfigValues, Conversation, DiscoveryRequest, Engine, ErrorClass, ExternalIssue,
+    ExternalRef, FieldKind, OptionSource, PublicationSearch, PublishRequest, SourceAdapter,
     SourceError, StateCategory,
     engine::{verify_identity, verify_issue_timestamps},
     publication::check_destination,
@@ -190,7 +190,7 @@ pub(super) fn run(
             return Ok(report);
         }
     };
-    let connector = engine.connector(provider)?;
+    let adapter = engine.adapter(provider)?;
     let checked = engine
         .validate_configuration(provider, raw)
         .and_then(|config| engine.check(provider, &config).map(|check| (config, check)));
@@ -271,7 +271,7 @@ pub(super) fn run(
     }
 
     let control = super::RefreshControl::cancellation_probe();
-    if let Some(cancellable) = connector.for_refresh(&control) {
+    if let Some(cancellable) = adapter.for_refresh(&control) {
         let canceled = cancellable.discover(DiscoveryRequest {
             config: &config,
             cursor: None,
@@ -294,7 +294,7 @@ pub(super) fn run(
         }
     }
 
-    let paging = probe_pages(connector, &config);
+    let paging = probe_pages(adapter, &config);
     match paging {
         Ok(true) => report.pass("empty_continuation"),
         Ok(false) => report.unobserved(
@@ -305,10 +305,7 @@ pub(super) fn run(
         Err(error) => report.fail("empty_continuation", error),
     }
     match options.past_end_cursor.as_deref() {
-        Some(cursor) => report.result(
-            "past_end_cursor",
-            check_past_end(connector, &config, cursor),
-        ),
+        Some(cursor) => report.result("past_end_cursor", check_past_end(adapter, &config, cursor)),
         None => report.unobserved(
             "past_end_cursor",
             "a valid cursor beyond the tracker data requires a seeded fixture",
@@ -354,7 +351,7 @@ pub(super) fn run(
         );
     } else {
         match first {
-            Ok(issues) => match verify_conversation(connector, &config, &issues) {
+            Ok(issues) => match verify_conversation(adapter, &config, &issues) {
                 Ok(ConversationCheck::Stable) => report.pass("conversation"),
                 Ok(ConversationCheck::Changed) => report.unobserved(
                     "conversation",
@@ -376,7 +373,7 @@ pub(super) fn run(
         }
     }
     match options.closure_probes.as_ref() {
-        Some(probes) => report.result("typed_closure", check_closures(connector, &config, probes)),
+        Some(probes) => report.result("typed_closure", check_closures(adapter, &config, probes)),
         None => report.unobserved(
             "typed_closure",
             "known tracker states require a seeded fixture",
@@ -410,11 +407,11 @@ pub(super) fn run(
 }
 
 fn check_past_end(
-    connector: &dyn Connector,
+    adapter: &dyn SourceAdapter,
     config: &ConfigValues,
     cursor: &str,
 ) -> Result<(), SourceError> {
-    let page = connector.discover(DiscoveryRequest {
+    let page = adapter.discover(DiscoveryRequest {
         config,
         cursor: Some(cursor),
         page_size: SAMPLE_SIZE,
@@ -426,7 +423,7 @@ fn check_past_end(
 }
 
 fn check_closures(
-    connector: &dyn Connector,
+    adapter: &dyn SourceAdapter,
     config: &ConfigValues,
     probes: &ClosureProbes,
 ) -> Result<(), SourceError> {
@@ -436,7 +433,7 @@ fn check_closures(
         (&probes.no_reason, StateCategory::Unknown),
         (&probes.unknown_reason, StateCategory::Unknown),
     ] {
-        let issue = connector.fetch(config, reference)?;
+        let issue = adapter.fetch(config, reference)?;
         require(
             issue.reference.identity == reference.identity,
             "a closure probe returned a different issue ID",
@@ -450,19 +447,19 @@ fn check_closures(
     }
     for reference in [&probes.missing, &probes.unreadable] {
         require(
-            connector.fetch(config, reference).is_err(),
+            adapter.fetch(config, reference).is_err(),
             "a missing or unreadable issue must return a failure",
         )?;
     }
     Ok(())
 }
 
-fn probe_pages(connector: &dyn Connector, config: &ConfigValues) -> Result<bool, SourceError> {
+fn probe_pages(adapter: &dyn SourceAdapter, config: &ConfigValues) -> Result<bool, SourceError> {
     let mut cursor = None;
     let mut seen = HashSet::new();
     let mut empty_continuation = false;
     for _ in 0..PROBE_PAGES {
-        let page = connector.discover(DiscoveryRequest {
+        let page = adapter.discover(DiscoveryRequest {
             config,
             cursor: cursor.as_deref(),
             page_size: 1,
@@ -546,18 +543,18 @@ enum ConversationCheck {
 }
 
 fn verify_conversation(
-    connector: &dyn Connector,
+    adapter: &dyn SourceAdapter,
     config: &ConfigValues,
     issues: &[ExternalIssue],
 ) -> Result<ConversationCheck, SourceError> {
     let mut observed = ConversationCheck::Empty;
     for issue in issues {
         let reference = &issue.reference;
-        let initial = connector.conversation(config, reference)?;
+        let initial = adapter.conversation(config, reference)?;
         if initial.comments.is_empty() && initial.events.is_empty() {
             continue;
         }
-        let repeated = connector.conversation(config, reference)?;
+        let repeated = adapter.conversation(config, reference)?;
         if compare_conversation(&initial, &repeated)? {
             return Ok(ConversationCheck::Stable);
         }

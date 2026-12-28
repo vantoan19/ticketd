@@ -17,8 +17,8 @@ use crate::{
 };
 
 use super::{
-    Api, ConnectionInfo, DEFAULT_API_URL, GithubConnector, RequestError, SourceError,
-    api::Operation, classify, response_json,
+    Api, ConnectionInfo, DEFAULT_API_URL, GithubSource, RequestError, SourceError, api::Operation,
+    classify, response_json,
 };
 
 pub(crate) const HOST: &str = "github.com";
@@ -98,7 +98,7 @@ impl crate::Workspace {
         self.read_linked_pull_requests(
             reference,
             crate::GithubPullRequestRead::Refresh,
-            &GithubConnector::using_api(DEFAULT_API_URL.into(), api),
+            &GithubSource::using_api(DEFAULT_API_URL.into(), api),
         )
     }
 }
@@ -128,7 +128,7 @@ impl PullRequestRead {
 
     pub(crate) fn complete(
         mut self,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<GithubPullRequestObservation, RequestError> {
         if let Some(pages) = self.pages
             && let Some(checks) = self.observation.checks.as_mut()
@@ -169,7 +169,7 @@ fn apply_check_items(
     }
 }
 
-impl GithubConnector {
+impl GithubSource {
     pub(crate) fn for_pull_requests() -> Self {
         // The linked URL selects the public API, regardless of GH_HOST.
         Self::using_api(DEFAULT_API_URL.into(), Api::system())

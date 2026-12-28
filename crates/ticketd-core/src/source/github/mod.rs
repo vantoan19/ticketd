@@ -1,6 +1,6 @@
-//! The built-in GitHub Issues connector.
+//! The built-in GitHub Issues adapter.
 //!
-//! It translates GitHub's API into the neutral connector contract. It
+//! It translates GitHub's API into the neutral adapter contract. It
 //! uses the person's own GitHub credential and permissions, sends nothing
 //! ticketd-specific to GitHub, and never touches the workspace database.
 
@@ -25,12 +25,12 @@ use super::{
     FieldPresentation, IssueName, PullRequestLink, SignInGuidance, SourcePresentation, SummaryPart,
     TargetPresentation,
     contract::{
-        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector,
-        ConnectorDescriptor, Conversation, DerivedConfiguration, DestinationRules,
-        DestinationValidation, DiscoveryPage, DiscoveryRequest, ExternalComment, ExternalEvent,
-        ExternalEventKind, ExternalIdentity, ExternalIssue, ExternalRef, ExternalState,
-        FetchedIssue, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
-        SkippedPartition, SourceError, StateCategory, check_publication_deadline,
+        CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
+        DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
+        DiscoveryRequest, ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity,
+        ExternalIssue, ExternalRef, ExternalState, FetchedIssue, Publication,
+        PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceAdapter,
+        SourceDescriptor, SourceError, StateCategory, check_publication_deadline,
     },
     schema::{
         ChoiceOption, ConfigSchema, ConfigValues, FieldIssue, FieldKind, FieldPattern,
@@ -55,7 +55,7 @@ const CONVERSATION_PAGES: usize = 50;
 /// Pages (of 100) read when looking for a publication's issue before giving up.
 const SEARCH_PAGES: usize = 5;
 
-pub(crate) struct GithubConnector {
+pub(crate) struct GithubSource {
     api_url: String,
     web_site: Option<String>,
     api: Option<Api>,
@@ -63,7 +63,7 @@ pub(crate) struct GithubConnector {
     fixture: Option<(Box<dyn HttpTransport>, Box<dyn CredentialSource>)>,
 }
 
-impl GithubConnector {
+impl GithubSource {
     /// The application uses the active GitHub CLI account for its configured host.
     pub(crate) fn ambient() -> Self {
         Self::using_api(
@@ -540,8 +540,8 @@ impl GithubConnector {
     }
 }
 
-impl Connector for GithubConnector {
-    fn for_connection(&self, _id: &str, config: &ConfigValues) -> Option<Box<dyn Connector>> {
+impl SourceAdapter for GithubSource {
+    fn for_connection(&self, _id: &str, config: &ConfigValues) -> Option<Box<dyn SourceAdapter>> {
         let api = self.api.as_ref()?.for_account(configured_account(config));
         let api_url = config
             .get(SITE_CONFIG)
@@ -554,7 +554,7 @@ impl Connector for GithubConnector {
     fn with_workflow_credentials(
         &self,
         config: &ConfigValues,
-    ) -> Result<Option<Box<dyn Connector>>, SourceError> {
+    ) -> Result<Option<Box<dyn SourceAdapter>>, SourceError> {
         let Some(api) = &self.api else {
             return Ok(None);
         };
@@ -574,8 +574,8 @@ impl Connector for GithubConnector {
         self.web_site.as_deref()
     }
 
-    fn descriptor(&self) -> ConnectorDescriptor {
-        ConnectorDescriptor {
+    fn descriptor(&self) -> SourceDescriptor {
+        SourceDescriptor {
             provider: PROVIDER.into(),
             name: DISPLAY_NAME.into(),
             contract_version: CONTRACT_VERSION,
@@ -1019,7 +1019,7 @@ impl Connector for GithubConnector {
     }
 }
 
-impl Publication for GithubConnector {
+impl Publication for GithubSource {
     fn publish(
         &self,
         _config: &ConfigValues,
@@ -1153,7 +1153,7 @@ impl Publication for GithubConnector {
     }
 }
 
-impl GithubConnector {
+impl GithubSource {
     /// Derived answers also keep older saved settings usable before the first
     /// successful connection check under the new contract.
     fn derived_configuration(config: &ConfigValues, host: Option<&str>) -> DerivedConfiguration {
@@ -1528,7 +1528,7 @@ pub(super) fn legacy_derived_configuration(
 ) -> Option<DerivedConfiguration> {
     (provider == PROVIDER).then(|| {
         let host = if site.is_empty() { "github.com" } else { site };
-        GithubConnector::derived_configuration(config, Some(host))
+        GithubSource::derived_configuration(config, Some(host))
     })
 }
 
@@ -1778,7 +1778,7 @@ canonical { __typename ... on Issue { databaseId number url repository { nameWit
 /// An issue named as canonical, or `None` for anything ticketd cannot track
 /// (a pull request, or a target the credential cannot read).
 fn canonical_reference(
-    connector: &GithubConnector,
+    adapter: &GithubSource,
     canonical: &Value,
 ) -> Option<(ExternalRef, Option<String>)> {
     if canonical.get("__typename").and_then(Value::as_str) != Some("Issue") {
@@ -1793,9 +1793,9 @@ fn canonical_reference(
         .map(str::to_owned);
     Some((
         ExternalRef {
-            identity: connector.issue_identity(id).ok()?,
+            identity: adapter.issue_identity(id).ok()?,
             locator: format!("{repository}#{number}"),
-            partition: partition_name(connector.web_site.as_deref(), repository),
+            partition: partition_name(adapter.web_site.as_deref(), repository),
         },
         url,
     ))
@@ -1961,7 +1961,7 @@ fn next_link(header: &str) -> Option<String> {
 /// Translates one item of GitHub's issues list. Pull requests, which that
 /// endpoint also returns, are not tickets and yield `None`.
 fn translate_issue(
-    connector: &GithubConnector,
+    adapter: &GithubSource,
     item: &Value,
     requested_repository: &str,
 ) -> Result<Option<ExternalIssue>, SourceError> {
@@ -1992,13 +1992,13 @@ fn translate_issue(
     let display = format!("{repository}#{number}");
     Ok(Some(ExternalIssue {
         reference: ExternalRef {
-            identity: connector.issue_identity(id)?,
+            identity: adapter.issue_identity(id)?,
             locator: display.clone(),
-            partition: partition_name(connector.web_site.as_deref(), repository),
+            partition: partition_name(adapter.web_site.as_deref(), repository),
         },
         display,
         url: text("html_url").unwrap_or_default().to_owned(),
-        repository: connector.repository_for_destination(repository),
+        repository: adapter.repository_for_destination(repository),
         title: title.to_owned(),
         body: text("body").unwrap_or_default().to_owned(),
         state,

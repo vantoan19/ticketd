@@ -1,6 +1,6 @@
 //! Importing and refreshing externally owned tickets through the workspace
-//! workflow boundary, with a controllable fake connector and no transport.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! workflow boundary, with a controllable fake adapter and no transport.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -2619,7 +2619,7 @@ fn closed_at_uses_only_fresh_latest_closures_and_never_an_observed_time() {
     assert_eq!(f.ticket(1).source.unwrap().closed_at, None);
     let mut legacy = serde_json::to_value(f.ticket(1).source.unwrap()).unwrap();
     legacy.as_object_mut().unwrap().remove("closed_at");
-    let source: ticketd_core::source::TicketSource = serde_json::from_value(legacy).unwrap();
+    let source: ticketd_core::source::ExternalSource = serde_json::from_value(legacy).unwrap();
     assert_eq!(source.closed_at, None);
     f.remote(|remote| {
         let issue = remote.issues.get_mut(&1).unwrap();

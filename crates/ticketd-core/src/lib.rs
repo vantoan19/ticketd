@@ -967,7 +967,7 @@ pub struct Ticket {
     pub duplicate_redirect: Option<String>,
     /// The external issue this ticket is or was, with current ownership and freshness.
     #[serde(default)]
-    pub source: Option<source::TicketSource>,
+    pub source: Option<source::ExternalSource>,
     /// The publication attempt that is running or whose outcome is unknown. While
     /// it is set the ticket cannot be published again.
     #[serde(default)]

@@ -17,7 +17,7 @@ use crate::{
     Error, Status, Workspace, embedded_attachments, relationships,
     source::{
         SourceError,
-        github::{GithubConnector, RequestError},
+        github::{GithubSource, RequestError},
     },
 };
 
@@ -44,7 +44,7 @@ struct ScheduledPresentation {
 
 struct Scope<'a> {
     cache: cache::Account,
-    github: &'a GithubConnector,
+    github: &'a GithubSource,
     fingerprint: Fingerprint,
     pin: Option<&'a str>,
     on_progress: &'a dyn Fn(),
@@ -115,7 +115,7 @@ impl GithubPullRequestRefresher {
         &self,
         workspace: &Workspace,
         foreground: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<bool, Error> {
         self.tick_with_progress(workspace, foreground, github, &|| {})
     }
@@ -124,7 +124,7 @@ impl GithubPullRequestRefresher {
         &self,
         workspace: &Workspace,
         foreground: Option<&str>,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
     ) -> Result<bool, Error> {
         let groups = scheduled_links(workspace, foreground)?;
@@ -268,7 +268,7 @@ impl GithubPullRequestRefresher {
             .is_none_or(|next| *next <= now + REQUEST_SPACING * (BURST - requests))
     }
 
-    fn with_budget(&self, github: GithubConnector, fingerprint: Fingerprint) -> GithubConnector {
+    fn with_budget(&self, github: GithubSource, fingerprint: Fingerprint) -> GithubSource {
         let clock = Arc::clone(&self.budget_clock);
         let budgets = Arc::clone(&self.budgets);
         github.with_pull_request_budget(move |stop| {
@@ -361,7 +361,7 @@ impl GithubPullRequestRefresher {
         workspace: &Workspace,
         reference: &str,
         read: GithubPullRequestRead,
-        github: &GithubConnector,
+        github: &GithubSource,
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         self.read_ticket_with_progress(workspace, reference, read, github, &|| {})
     }
@@ -371,7 +371,7 @@ impl GithubPullRequestRefresher {
         workspace: &Workspace,
         reference: &str,
         read: GithubPullRequestRead,
-        github: &GithubConnector,
+        github: &GithubSource,
         on_progress: &dyn Fn(),
     ) -> Result<Vec<GithubPullRequestWatch>, Error> {
         let ticket = workspace.read(|_| {

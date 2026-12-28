@@ -1,8 +1,8 @@
 //! GitHub's driver translates the shared scenarios into recorded GitHub HTTP responses.
 
 use super::{
-    API, Cursor, Fixture as TransportFixture, GithubConnector, TOKEN, TransportError, config,
-    created, gh_comment, issue, json, ok, ok_with, status,
+    API, Cursor, Fixture as TransportFixture, GithubSource, TOKEN, TransportError, config, created,
+    gh_comment, issue, json, ok, ok_with, status,
 };
 use crate::source::{
     ExternalIdentity, ExternalRef, PublicationSearch, PublishRequest,
@@ -176,7 +176,7 @@ impl Driver for GitHubDriver {
 
 fn github_fixture<T>(transport: &Arc<TransportFixture>, data: T) -> Fixture<T> {
     Fixture {
-        connector: Box::new(GithubConnector::using_api(
+        adapter: Box::new(GithubSource::using_api(
             API.into(),
             super::Api::new(
                 |host, account, _| {

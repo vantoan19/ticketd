@@ -1,4 +1,4 @@
-//! Device-local development links and the process connector.
+//! Device-local development links and the process adapter.
 
 mod add;
 mod host;
@@ -16,11 +16,11 @@ use std::{borrow::Cow, sync::Arc};
 use serde::de::DeserializeOwned;
 
 use super::{
-    CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck, Connector,
-    ConnectorDescriptor, Conversation, DiscoveryPage, DiscoveryRequest, ExternalIssue, ExternalRef,
-    FieldIssue, FieldKind, Publication, PublicationCandidates, PublicationSearch, PublishRequest,
-    RefreshControl, SourceDescription, SourceError, SourcePresentation, credentials,
-    engine::verify_issue_timestamps,
+    CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck, Conversation,
+    DiscoveryPage, DiscoveryRequest, ExternalIssue, ExternalRef, FieldIssue, FieldKind,
+    Publication, PublicationCandidates, PublicationSearch, PublishRequest, RefreshControl,
+    SourceAdapter, SourceDescription, SourceDescriptor, SourceError, SourcePresentation,
+    credentials, engine::verify_issue_timestamps,
 };
 use host::{Definition, Host};
 use registry::Launch;
@@ -40,7 +40,7 @@ pub fn contract_schema() -> schemars::Schema {
 }
 
 #[derive(Clone)]
-struct ProcessConnector {
+struct ExtensionSource {
     definition: Definition,
     description: SourceDescription,
     connection_id: Option<String>,
@@ -51,7 +51,7 @@ struct ProcessConnector {
     refresh: Option<RefreshControl>,
 }
 
-impl ProcessConnector {
+impl ExtensionSource {
     fn request<'a, T: DeserializeOwned>(
         &'a self,
         config: &'a ConfigValues,
@@ -158,8 +158,8 @@ impl ProcessConnector {
     }
 }
 
-impl Connector for ProcessConnector {
-    fn descriptor(&self) -> ConnectorDescriptor {
+impl SourceAdapter for ExtensionSource {
+    fn descriptor(&self) -> SourceDescriptor {
         self.description.descriptor.clone()
     }
 
@@ -171,7 +171,7 @@ impl Connector for ProcessConnector {
         Ok(raw.clone())
     }
 
-    fn for_connection(&self, id: &str, config: &ConfigValues) -> Option<Box<dyn Connector>> {
+    fn for_connection(&self, id: &str, config: &ConfigValues) -> Option<Box<dyn SourceAdapter>> {
         self.for_connection_with_secret_refs(id, config, Default::default(), None)
     }
 
@@ -181,7 +181,7 @@ impl Connector for ProcessConnector {
         _config: &ConfigValues,
         credentials: credentials::References,
         permitted_env: Option<std::collections::HashSet<String>>,
-    ) -> Option<Box<dyn Connector>> {
+    ) -> Option<Box<dyn SourceAdapter>> {
         Some(Box::new(Self {
             connection_id: Some(id.to_owned()),
             credentials,
@@ -248,7 +248,7 @@ impl Connector for ProcessConnector {
     fn with_workflow_credentials(
         &self,
         config: &ConfigValues,
-    ) -> Result<Option<Box<dyn Connector>>, SourceError> {
+    ) -> Result<Option<Box<dyn SourceAdapter>>, SourceError> {
         if self.workflow_credentials.is_some() {
             return Ok(None);
         }
@@ -265,7 +265,7 @@ impl Connector for ProcessConnector {
         })))
     }
 
-    fn for_refresh(&self, control: &RefreshControl) -> Option<Box<dyn Connector>> {
+    fn for_refresh(&self, control: &RefreshControl) -> Option<Box<dyn SourceAdapter>> {
         Some(Box::new(Self {
             refresh: Some(control.clone()),
             ..self.clone()
@@ -344,7 +344,7 @@ impl Connector for ProcessConnector {
     }
 }
 
-impl Publication for ProcessConnector {
+impl Publication for ExtensionSource {
     fn publish(
         &self,
         config: &ConfigValues,

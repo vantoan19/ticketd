@@ -136,7 +136,8 @@ pub struct SourceListing<D: Serialize, S: Serialize> {
     pub development: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unavailable: bool,
-    pub connector: D,
+    #[serde(rename = "connector")]
+    pub source: D,
     pub saved: S,
 }
 

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, GithubPullRequestCheckStatus, GithubPullRequestProblem, GithubPullRequestReviewDecision,
     GithubPullRequestRevision, GithubPullRequestState, GithubPullRequestWatch, Status, Workspace,
-    relationships, source::github::GithubConnector, ticket_from_row,
+    relationships, source::github::GithubSource, ticket_from_row,
 };
 
 const PAGE: usize = 20;
@@ -595,7 +595,7 @@ impl Workspace {
             let next_offset = (scope.keys.len() > PAGE).then(|| options.offset + PAGE as u32);
             scope.keys.truncate(PAGE);
             let watches =
-                self.cached_pull_requests(scope, &GithubConnector::for_pull_requests(), &Utc::now)?;
+                self.cached_pull_requests(scope, &GithubSource::for_pull_requests(), &Utc::now)?;
             let now = Utc::now();
             let items = watches
                 .into_iter()

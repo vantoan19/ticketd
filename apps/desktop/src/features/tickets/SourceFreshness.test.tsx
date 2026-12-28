@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Ticket, TicketSource } from "@/lib/api/client";
+import type { Ticket, ExternalSource } from "@/lib/api/client";
 import type { SourceStatus } from "@/lib/api/sources";
 import { SourceFilter, SourceRefresh } from "./SourceFilter";
 import { SourceRail } from "./SourceRail";
@@ -72,7 +72,7 @@ function withActivity(activity: Partial<SourceActivity>, children: ReactNode) {
   );
 }
 
-const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
+const source = (overrides: Partial<ExternalSource> = {}): ExternalSource => ({
   provider: "github",
   provider_name: "GitHub",
   place: "acme/api",
@@ -95,7 +95,7 @@ const source = (overrides: Partial<TicketSource> = {}): TicketSource => ({
   duplicate_target: null,
   ...overrides,
 });
-const unavailableSource = (overrides: Partial<TicketSource> = {}) =>
+const unavailableSource = (overrides: Partial<ExternalSource> = {}) =>
   source({
     last_error: { code: "unavailable", message: "Network is down." },
     unavailable: {

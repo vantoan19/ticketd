@@ -101,7 +101,7 @@ fn a_completed_first_save_cannot_commit_under_a_removed_approval() {
     let workspace = Workspace::open(&database).unwrap();
     let config = configuration("valid");
 
-    // All discovery pages have returned through the real connector before retirement.
+    // All discovery pages have returned through the real adapter before retirement.
     let prepared = workspace
         .prepare_source_write(&engine, PROVIDER, PROVIDER, None, &config)
         .unwrap();

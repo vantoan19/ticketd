@@ -62,7 +62,7 @@ Read the matching subsystem page before changing its invariants:
 
 - [Writes, persistence, and projections](writes-and-storage.md) — warm sessions, write/read scopes, replayable requests, migration ladder, Plan records, scoped tags, and graph bounds.
 - [Workspace sync](workspace-sync.md) — Google Drive and S3 storage adapters, three-way merging, device codes, and version history.
-- [Ticket sources and extensions](ticket-sources.md) — connector layers, GitHub CLI integration, out-of-process extensions, external ownership, and publication recovery.
+- [Ticket sources and extensions](ticket-sources.md) — source adapter layers, GitHub CLI integration, out-of-process extensions, external ownership, and publication recovery.
 - [Native Chats, Automations, and Tray](chats-automations.md) — supervisor, harness adapters, sub-agents, background tasks, autonomous linking, unattended permissions, managed worktrees, and Quick Capture.
 - [Attachments, previews, and drafts](attachments-drafts.md) — local snapshots, quarantine/purge, isolated loopback HTML previews, Drive references/uploads, and durable drafts.
 - [Structured logging and CI](logging-and-ci.md) — `tracing` event standard, privacy boundaries, CI change plan, shards, and visual lane.

@@ -18,7 +18,7 @@ import {
   tauriBridge,
 } from "@/features/chats/host-client";
 import { createMockChatClient } from "@/features/chats/mock-client";
-import type { FindFilter, Ticket, TicketSource } from "@/lib/api/client";
+import type { FindFilter, Ticket, ExternalSource } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { applyTokens, rootTokens } from "@/test/motion-tokens";
 import { spring } from "@/lib/motion-tokens";
@@ -81,7 +81,7 @@ function ticket(id: number, status = "Todo"): Ticket {
     prerequisites: [],
   };
 }
-function external(overrides: Partial<TicketSource> = {}): TicketSource {
+function external(overrides: Partial<ExternalSource> = {}): ExternalSource {
   return {
     provider: "github",
     provider_name: "GitHub",

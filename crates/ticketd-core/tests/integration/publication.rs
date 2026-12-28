@@ -1,5 +1,5 @@
 //! Publishing a local ticket once, through the workspace workflow boundary, with a
-//! controllable fake connector. The failure scenarios are the point: every one
+//! controllable fake adapter. The failure scenarios are the point: every one
 //! of them must leave the ticket local, and every one that might have created an
 //! issue must block another create.
 // Fixture helpers unwrap so a broken setup fails the test loudly.
@@ -168,7 +168,7 @@ fn publication_uses_the_last_successful_connection_answers_offline() {
     let mut f = Fixture::new();
     let ticket = f.workspace.create_ticket("Ship this").unwrap();
     f.fake.0.lock().unwrap().publish_destinations = Some(vec!["o/alternate".into()]);
-    // A connector can derive a destination other than the literal repository setting.
+    // An adapter can derive a destination other than the literal repository setting.
     f.workspace
         .save_source(&f.engine, "fake", &values(json!({"repositories": ["o/r"]})))
         .unwrap();

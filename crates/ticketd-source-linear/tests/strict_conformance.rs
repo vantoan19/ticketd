@@ -43,7 +43,7 @@ fn linear_passes_strict_conformance_through_the_host() {
     // extension must receive it through its ordinary manifest environment.
     if let Ok(endpoint) = std::env::var("LINEAR_CONFORMANCE_CHILD") {
         assert_eq!(std::env::var(ENDPOINT).unwrap(), endpoint);
-        return verify_connector();
+        return verify_adapter();
     }
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
@@ -86,7 +86,7 @@ fn linear_passes_strict_conformance_through_the_host() {
     assert_eq!(lost.unwrap()["id"], LOST);
 }
 
-fn verify_connector() {
+fn verify_adapter() {
     let root = tempfile::tempdir().unwrap();
     let package = root.path().join("extension");
     std::fs::create_dir(&package).unwrap();
@@ -160,7 +160,7 @@ fn verify_connector() {
     assert!(workspace.saved_sources().unwrap().is_empty());
     assert_conformance(&registry, &config, None);
 
-    let connector = engine.for_connection("linear", "linear", &config);
+    let adapter = engine.for_connection("linear", "linear", &config);
     let mut bare_teams = config;
     bare_teams.remove("assignee");
     assert_conformance(&registry, &bare_teams, None);
@@ -171,20 +171,20 @@ fn verify_connector() {
         body: String::new(),
         destination: TEAM_TWO.into(),
     };
-    let error = connector
+    let error = adapter
         .publish("linear", &bare_teams, &request)
         .unwrap_err();
     assert_eq!(error.code(), "rejected");
     assert!(error.ruled_out_creation());
 
     request.destination = "bad-destination".into();
-    let error = connector
+    let error = adapter
         .publish("linear", &bare_teams, &request)
         .unwrap_err();
     assert_eq!(error.code(), "unavailable");
     assert!(error.ruled_out_creation());
 
-    let incomplete = connector
+    let incomplete = adapter
         .find_published(
             "linear",
             &bare_teams,

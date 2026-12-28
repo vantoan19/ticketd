@@ -1,6 +1,6 @@
 //! Automatic refresh, freshness, and the Source unavailable state, through the
-//! workspace workflow boundary with a controllable fake connector and a manual clock.
-// Clippy exempts #[test] functions but not the fake connector and fixture helpers they
+//! workspace workflow boundary with a controllable fake adapter and a manual clock.
+// Clippy exempts #[test] functions but not the fake adapter and fixture helpers they
 // share; those unwrap so a broken setup fails the test loudly.
 #![allow(clippy::unwrap_used)]
 
@@ -18,9 +18,9 @@ use serde_json::json;
 use ticketd_core::{
     self, Status, Workspace,
     source::{
-        Clock, Engine, ExternalIssue, ExternalState, FailureScope, RefreshCoordinator,
-        RefreshOptions, RefreshPolicy, RefreshReport, Run, Skip, SourceHealth, StateCategory,
-        TicketSource,
+        Clock, Engine, ExternalIssue, ExternalSource, ExternalState, FailureScope,
+        RefreshCoordinator, RefreshOptions, RefreshPolicy, RefreshReport, Run, Skip, SourceHealth,
+        StateCategory,
     },
 };
 
@@ -90,7 +90,7 @@ impl Fixture {
             )
             .unwrap()
     }
-    fn source(&self, number: u32) -> TicketSource {
+    fn source(&self, number: u32) -> ExternalSource {
         self.workspace
             .show_ticket(&format!("T-KQ{number}"))
             .unwrap()

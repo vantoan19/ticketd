@@ -71,7 +71,7 @@ pub(crate) const NOT_INSTALLED: &str =
 const TIMED_OUT: &str = "the GitHub CLI request timed out";
 
 fn run(args: &[&str], auth: Authentication, timeout: Duration) -> Result<Output, SourceError> {
-    // The connector is synchronous, including when called by a Tokio worker.
+    // The adapter is synchronous, including when called by a Tokio worker.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("github-cli".into())

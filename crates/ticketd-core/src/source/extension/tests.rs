@@ -37,12 +37,12 @@ fn the_published_schema_matches_the_source_contract() {
     );
 }
 
-fn fixture_connector(host: Arc<Host>, connection: &str) -> ProcessConnector {
+fn fixture_adapter(host: Arc<Host>, connection: &str) -> ExtensionSource {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/source-extension");
     let launch = Arc::new(Launch::load(&folder).unwrap());
     let probe = Host::default();
     let hello = probe.probe(launch.clone(), &[CONTRACT_VERSION]).unwrap();
-    ProcessConnector {
+    ExtensionSource {
         description: hello.description.clone().unwrap(),
         definition: Definition {
             approval: None,
@@ -77,7 +77,7 @@ struct ProcessDriver;
 
 fn fixture<T>(mode: &str, data: T) -> Fixture<T> {
     Fixture {
-        connector: Box::new(fixture_connector(Arc::new(Host::default()), "fixture")),
+        adapter: Box::new(fixture_adapter(Arc::new(Host::default()), "fixture")),
         config: configuration(mode),
         data,
     }
@@ -165,8 +165,8 @@ fn registration_reports_that_a_future_field_kind_needs_a_newer_host() {
 
 #[test]
 fn a_process_issue_requires_both_timestamps() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
-    let disclosure = connector.discover(DiscoveryRequest {
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    let disclosure = adapter.discover(DiscoveryRequest {
         config: &configuration("missing_creation"),
         cursor: None,
         page_size: 10,
@@ -176,7 +176,7 @@ fn a_process_issue_requires_both_timestamps() {
         Err(SourceError::Protocol(message)) if message.contains("created_at")
     ));
 
-    let issue = connector.fetch(&configuration("malformed_update"), &reference(1));
+    let issue = adapter.fetch(&configuration("malformed_update"), &reference(1));
     assert!(matches!(
         issue,
         Err(SourceError::Protocol(message)) if message.contains("updated_at")
@@ -185,8 +185,8 @@ fn a_process_issue_requires_both_timestamps() {
 
 #[test]
 fn a_future_event_kind_does_not_hide_known_conversation_entries() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
-    let conversation = connector
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    let conversation = adapter
         .conversation(&configuration("future_events"), &reference(1))
         .unwrap();
     assert_eq!(conversation.comments.len(), 2);
@@ -296,8 +296,8 @@ fn a_rate_limited_receipt_after_creation_leaves_one_unresolved_attempt() {
 
 #[test]
 fn malformed_and_oversized_stdout_fail_without_poisoning_the_next_call() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
-    let malformed = connector
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    let malformed = adapter
         .check_connection(&configuration("broken"))
         .unwrap_err();
     assert!(matches!(malformed, SourceError::Unavailable(_)));
@@ -307,26 +307,26 @@ fn malformed_and_oversized_stdout_fail_without_poisoning_the_next_call() {
             .contains("unexpected source extension stdout")
     );
     assert!(!malformed.to_string().contains("not a protocol message"));
-    let large = connector
+    let large = adapter
         .check_connection(&configuration("oversized"))
         .unwrap_err();
     assert!(matches!(large, SourceError::Unavailable(_)));
     assert!(large.to_string().contains("line exceeds"));
-    let checked = connector.check_connection(&configuration("noisy")).unwrap();
+    let checked = adapter.check_connection(&configuration("noisy")).unwrap();
     assert_eq!(checked.connection.account, "octo");
 }
 
 #[test]
 fn framing_faults_interrupt_the_source_and_count_toward_its_crash_latch() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
     for _ in 0..5 {
-        let error = connector
+        let error = adapter
             .check_connection(&configuration("broken"))
             .unwrap_err();
         assert!(error.failure_code().interrupts_source());
         assert_eq!(error.code(), "unavailable");
     }
-    let error = connector
+    let error = adapter
         .check_connection(&configuration("valid"))
         .unwrap_err();
     assert!(matches!(error, SourceError::ExtensionCrashLimit));
@@ -334,9 +334,9 @@ fn framing_faults_interrupt_the_source_and_count_toward_its_crash_latch() {
 
 #[test]
 fn idle_stdout_restarts_the_process_without_failing_the_next_request() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
     let account = |mode| {
-        connector
+        adapter
             .check_connection(&configuration(mode))
             .unwrap()
             .connection
@@ -385,8 +385,8 @@ fn progress_keeps_a_slow_discovery_call_alive() {
         request: Duration::from_millis(350),
         ..Limits::default()
     }));
-    let connector = fixture_connector(host, "first");
-    let page = connector
+    let adapter = fixture_adapter(host, "first");
+    let page = adapter
         .discover(DiscoveryRequest {
             config: &configuration("slow_progress"),
             cursor: None,
@@ -404,17 +404,17 @@ fn progress_cannot_extend_discovery_past_its_hard_limit() {
         // Keep the normal grace for the child to read and answer the cancel.
         ..Limits::default()
     }));
-    let connector = fixture_connector(host, "first");
-    let process = |connector: &dyn Connector| {
-        connector
+    let adapter = fixture_adapter(host, "first");
+    let process = |adapter: &dyn SourceAdapter| {
+        adapter
             .check_connection(&configuration("session"))
             .unwrap()
             .connection
             .account
     };
-    let before = process(&connector);
+    let before = process(&adapter);
     let started = Instant::now();
-    let error = connector
+    let error = adapter
         .discover(DiscoveryRequest {
             config: &configuration("cooperative"),
             cursor: None,
@@ -423,7 +423,7 @@ fn progress_cannot_extend_discovery_past_its_hard_limit() {
         .unwrap_err();
     assert!(error.to_string().contains("timed out"), "{error}");
     assert!((Duration::from_millis(600)..Duration::from_secs(3)).contains(&started.elapsed()));
-    assert_eq!(process(&connector), before);
+    assert_eq!(process(&adapter), before);
 }
 
 #[tokio::test]
@@ -444,9 +444,9 @@ async fn a_canceled_discovery_restarts_a_process_that_ignores_cancel() {
 
 async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String) {
     let host = Arc::new(Host::with_limits(limits));
-    let connector = fixture_connector(host, "first");
+    let adapter = fixture_adapter(host, "first");
     let process = || {
-        connector
+        adapter
             .check_connection(&configuration("session"))
             .unwrap()
             .connection
@@ -455,7 +455,7 @@ async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String
     let before = process();
     let control = RefreshControl::default();
     let mut progress = control.progress();
-    let controlled = connector.for_refresh(&control).unwrap();
+    let controlled = adapter.for_refresh(&control).unwrap();
     let operation = tokio::task::spawn_blocking(move || {
         controlled.discover(DiscoveryRequest {
             config: &configuration(mode),
@@ -479,8 +479,8 @@ async fn cancel_discovery(mode: &'static str, limits: Limits) -> (String, String
 
 #[test]
 fn a_request_larger_than_the_pipe_reaches_a_reading_extension() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
-    connector
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
+    adapter
         .options(
             "field",
             &"a".repeat(2 * 1024 * 1024),
@@ -495,28 +495,28 @@ fn a_timeout_covers_reads_and_blocked_writes() {
         request: Duration::from_millis(300),
         ..Limits::default()
     }));
-    let connector = fixture_connector(host, "first");
-    let read = connector
+    let adapter = fixture_adapter(host, "first");
+    let read = adapter
         .check_connection(&configuration("hang"))
         .unwrap_err();
     assert!(read.to_string().contains("timed out"));
-    connector
+    adapter
         .check_connection(&configuration("stop_reading"))
         .unwrap();
-    let output = connector.options(
+    let output = adapter.options(
         "field",
         &"a".repeat(2 * 1024 * 1024),
         &configuration("valid"),
     );
     let error = output.unwrap_err();
     assert!(error.to_string().contains("timed out"), "{error:?}");
-    assert!(connector.check_connection(&configuration("valid")).is_ok());
+    assert!(adapter.check_connection(&configuration("valid")).is_ok());
 }
 
 #[test]
 fn a_crash_latch_is_specific_to_one_connection_and_retry_clears_it() {
     let host = Arc::new(Host::default());
-    let first = fixture_connector(host.clone(), "first");
+    let first = fixture_adapter(host.clone(), "first");
     let second = first
         .for_connection("second", &configuration("valid"))
         .unwrap();
@@ -538,9 +538,9 @@ fn slow_calls_reset_the_timeout_counter_on_success_or_extension_error() {
         hard: Duration::from_millis(350),
         ..Limits::default()
     }));
-    let connector = fixture_connector(host, "first");
+    let adapter = fixture_adapter(host, "first");
     let cooperative = || {
-        connector
+        adapter
             .discover(DiscoveryRequest {
                 config: &configuration("cooperative"),
                 cursor: None,
@@ -550,27 +550,27 @@ fn slow_calls_reset_the_timeout_counter_on_success_or_extension_error() {
     };
 
     for _ in 0..2 {
-        let error = connector
+        let error = adapter
             .check_connection(&configuration("hang"))
             .unwrap_err();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
-    assert!(connector.check_connection(&configuration("valid")).is_ok());
+    assert!(adapter.check_connection(&configuration("valid")).is_ok());
 
     for _ in 0..2 {
         let error = cooperative();
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
-    let error = connector
+    let error = adapter
         .fetch(&configuration("closure"), &reference(5))
         .unwrap_err();
     assert!(matches!(error, SourceError::NotFound(_)), "{error}");
 
     let error = cooperative();
     assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
-    let error = connector
+    let error = adapter
         .publication()
         .unwrap()
         .publish(
@@ -586,7 +586,7 @@ fn slow_calls_reset_the_timeout_counter_on_success_or_extension_error() {
         assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
         assert!(error.to_string().contains("timed out"), "{error}");
     }
-    assert!(connector.check_connection(&configuration("valid")).is_ok());
+    assert!(adapter.check_connection(&configuration("valid")).is_ok());
 }
 
 #[test]
@@ -596,7 +596,7 @@ fn three_unresponsive_timeouts_latch_off_the_extension_until_retry() {
         grace: Duration::from_millis(100),
         ..Limits::default()
     }));
-    let first = fixture_connector(host.clone(), "first");
+    let first = fixture_adapter(host.clone(), "first");
     let second = first
         .for_connection("second", &configuration("valid"))
         .unwrap();
@@ -634,23 +634,23 @@ fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
         grace: Duration::from_millis(100),
         ..Limits::default()
     }));
-    let connector = fixture_connector(host.clone(), "first");
+    let adapter = fixture_adapter(host.clone(), "first");
 
     for fault_mode in ["crash", "broken"] {
         for _ in 0..2 {
-            let error = connector
+            let error = adapter
                 .check_connection(&configuration("hang"))
                 .unwrap_err();
             assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
             assert!(error.to_string().contains("timed out"), "{error}");
         }
-        let fault = connector
+        let fault = adapter
             .check_connection(&configuration(fault_mode))
             .unwrap_err();
         assert!(matches!(fault, SourceError::Unavailable(_)), "{fault}");
         assert!(!fault.to_string().contains("timed out"), "{fault}");
 
-        let third_timeout = connector
+        let third_timeout = adapter
             .check_connection(&configuration("hang"))
             .unwrap_err();
         assert!(
@@ -663,7 +663,7 @@ fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
         );
 
         let started = Instant::now();
-        let latched = connector
+        let latched = adapter
             .check_connection(&configuration("valid"))
             .unwrap_err();
         assert!(
@@ -676,7 +676,7 @@ fn two_timeouts_then_a_crash_then_one_timeout_latches_off_the_extension() {
         );
 
         host.retry("first");
-        assert!(connector.check_connection(&configuration("valid")).is_ok());
+        assert!(adapter.check_connection(&configuration("valid")).is_ok());
     }
 }
 
@@ -687,9 +687,9 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
         hard: Duration::from_millis(350),
         ..Limits::default()
     }));
-    let connector = fixture_connector(host.clone(), "first");
+    let adapter = fixture_adapter(host.clone(), "first");
     let session_pid = || {
-        connector
+        adapter
             .check_connection(&configuration("session"))
             .unwrap()
             .connection
@@ -697,7 +697,7 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
     };
     let pid_before = session_pid();
     for _ in 0..2 {
-        let error = connector
+        let error = adapter
             .discover(DiscoveryRequest {
                 config: &configuration("cooperative"),
                 cursor: None,
@@ -714,7 +714,7 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
     );
 
     for _ in 0..3 {
-        let error = connector
+        let error = adapter
             .discover(DiscoveryRequest {
                 config: &configuration("cooperative"),
                 cursor: None,
@@ -726,7 +726,7 @@ fn three_cancel_acked_timeouts_latch_off_the_extension_until_retry() {
     }
 
     let started = Instant::now();
-    let error = connector
+    let error = adapter
         .check_connection(&configuration("valid"))
         .unwrap_err();
     assert!(
@@ -778,7 +778,7 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
             },
             ..Limits::default()
         }));
-        let connector = ProcessConnector {
+        let adapter = ExtensionSource {
             description: hello.description.clone().unwrap(),
             definition: Definition {
                 approval: None,
@@ -794,7 +794,7 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
         };
         std::fs::write(&hang_flag, mode).unwrap();
         for _ in 0..3 {
-            let error = connector
+            let error = adapter
                 .check_connection(&configuration("valid"))
                 .unwrap_err();
             assert!(
@@ -805,7 +805,7 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
         }
         std::fs::remove_file(&hang_flag).unwrap();
         let started = Instant::now();
-        let error = connector
+        let error = adapter
             .check_connection(&configuration("valid"))
             .unwrap_err();
         assert!(
@@ -815,7 +815,7 @@ fn three_handshake_timeouts_latch_off_the_extension_until_retry() {
         assert!(started.elapsed() < Duration::from_millis(200), "{mode}");
         host.retry("first");
         host.set_limits(Limits::default());
-        connector.check_connection(&configuration("valid")).unwrap();
+        adapter.check_connection(&configuration("valid")).unwrap();
     }
 }
 
@@ -825,11 +825,11 @@ fn connections_reuse_their_own_process_until_idle() {
         idle: Duration::from_millis(500),
         ..Limits::default()
     }));
-    let first = fixture_connector(host, "first");
+    let first = fixture_adapter(host, "first");
     let config = configuration("session");
     let second = first.for_connection("second", &config).unwrap();
-    let account = |connector: &dyn Connector| {
-        connector
+    let account = |adapter: &dyn SourceAdapter| {
+        adapter
             .check_connection(&config)
             .unwrap()
             .connection
@@ -850,7 +850,7 @@ fn connections_reuse_their_own_process_until_idle() {
 
 #[test]
 fn an_exited_leader_is_unavailable_and_its_descendant_is_stopped() {
-    let connector = fixture_connector(Arc::new(Host::default()), "first");
+    let adapter = fixture_adapter(Arc::new(Host::default()), "first");
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut config = configuration("orphan");
     config.insert(
@@ -858,7 +858,7 @@ fn an_exited_leader_is_unavailable_and_its_descendant_is_stopped() {
         listener.local_addr().unwrap().port().to_string().into(),
     );
     let start = Instant::now();
-    let error = connector.check_connection(&config).unwrap_err();
+    let error = adapter.check_connection(&config).unwrap_err();
     assert!(matches!(error, SourceError::Unavailable(_)), "{error}");
     assert!(
         start.elapsed() < Duration::from_secs(4),

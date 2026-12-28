@@ -1,11 +1,11 @@
-//! Ticket sources: the connector contract, the engine that runs connectors,
+//! Ticket sources: the adapter contract, the engine that runs adapters,
 //! and the persisted source configuration.
 //!
 //! Layering, outermost last:
-//! - [`contract`]: provider-neutral types and the [`Connector`] trait.
+//! - [`contract`]: provider-neutral types and the [`SourceAdapter`] trait.
 //! - [`schema`]: configuration fields, selectors and validation.
-//! - [`engine`]: runs connectors, pages, bounds and de-duplicates.
-//! - [`github`]: the built-in connector and its GitHub CLI transport.
+//! - [`engine`]: runs adapters, pages, bounds and de-duplicates.
+//! - [`github`]: the built-in adapter and its GitHub CLI transport.
 //! - this module: `Workspace` workflows that persist configuration. They call
 //!   the engine first and write in one short transaction afterwards, so no
 //!   network I/O ever happens while the database is locked.
@@ -83,8 +83,8 @@ mod schema;
 mod takeover;
 pub(crate) mod tracking;
 
-fn builtin_connectors() -> Vec<std::sync::Arc<dyn Connector>> {
-    vec![std::sync::Arc::new(github::GithubConnector::ambient())]
+fn builtin_sources() -> Vec<std::sync::Arc<dyn SourceAdapter>> {
+    vec![std::sync::Arc::new(github::GithubSource::ambient())]
 }
 
 use std::borrow::Cow;
@@ -100,12 +100,12 @@ pub use connect_source::{
     ProjectSourceCandidate,
 };
 pub use contract::{
-    CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Connector, ConnectorDescriptor,
-    Conversation, DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage,
-    DiscoveryRequest, ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind,
-    ExternalIdentity, ExternalIssue, ExternalRef, ExternalState, Publication,
-    PublicationCandidates, PublicationSearch, PublishRequest, SkippedPartition, SourceError,
-    StateCategory, Surface,
+    CONTRACT_VERSION, Capability, ConnectionCheck, ConnectionInfo, Conversation,
+    DerivedConfiguration, DestinationRules, DestinationValidation, DiscoveryPage, DiscoveryRequest,
+    ErrorClass, ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue,
+    ExternalRef, ExternalState, Publication, PublicationCandidates, PublicationSearch,
+    PublishRequest, SkippedPartition, SourceAdapter, SourceDescriptor, SourceError, StateCategory,
+    Surface,
 };
 #[doc(hidden)]
 pub use contract::{ExtensionLifecycleFailure, FetchedIssue};
@@ -148,9 +148,9 @@ pub use schema::{
 };
 pub(crate) use tracking::duplicate_target;
 pub use tracking::{
-    DuplicateTarget, FailureScope, Origin, Ownership, RefreshFailure, RefreshOptions,
-    RefreshReport, SourceAvailability, SourceCounts, SourceFailure, SourceFilter, TargetProblem,
-    TicketSource,
+    DuplicateTarget, ExternalSource, FailureScope, Origin, Ownership, RefreshFailure,
+    RefreshOptions, RefreshReport, SourceAvailability, SourceCounts, SourceFailure, SourceFilter,
+    TargetProblem,
 };
 
 use crate::{Error, Workspace};
@@ -237,7 +237,7 @@ pub(crate) fn migrate_github_issue_sites(connection: &Connection) -> Result<(), 
     publication::migrate_destination_sites(connection)
 }
 
-/// Derive a repository from existing external identity without a connector or network access.
+/// Derive a repository from existing external identity without an adapter or network access.
 pub(crate) fn repository_from_saved_issue(
     provider: &str,
     locator: &str,
@@ -753,8 +753,8 @@ impl Workspace {
             .into_iter()
             .map(|source| {
                 let target_labels = source.derived.publication.destination_labels;
-                let presentation = if let Ok(connector) = engine.connector(&source.saved.provider) {
-                    connector.connection_presentation(
+                let presentation = if let Ok(adapter) = engine.adapter(&source.saved.provider) {
+                    adapter.connection_presentation(
                         &source.site,
                         &source.saved.config,
                         target_labels,
@@ -777,7 +777,7 @@ impl Workspace {
     ) -> Result<SourceDescription, Error> {
         let mut description = cached_description(&self.connection, provider)?.map_or_else(
             || SourceDescription {
-                descriptor: ConnectorDescriptor {
+                descriptor: SourceDescriptor {
                     provider: provider.to_owned(),
                     name: provider.to_owned(),
                     contract_version: CONTRACT_VERSION,
