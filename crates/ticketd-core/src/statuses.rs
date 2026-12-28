@@ -358,6 +358,16 @@ pub(crate) fn belongs(
         .query_row(params![id, project_id, kind.to_string()], |row| row.get(0))?)
 }
 
+/// The kind of a status, deleted ones too.
+pub(crate) fn kind_of(connection: &Connection, id: &str) -> Result<Option<Status>, Error> {
+    connection
+        .prepare_cached("SELECT kind FROM project_statuses WHERE id = ?1")?
+        .query_row([id], |row| row.get::<_, String>(0))
+        .optional()?
+        .map(|kind| kind.parse())
+        .transpose()
+}
+
 /// The ID the ticket stores and the ID it shows.
 pub(crate) fn of_ticket(
     connection: &Connection,

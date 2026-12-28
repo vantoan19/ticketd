@@ -1440,6 +1440,13 @@ fn write_block(
         {
             FILE_FORMAT_WITH_AGENT_PROFILE
         }
+        // An older ticketd would replace a definition it cannot read with its next
+        // edit; only a number it does not read makes it leave the file alone.
+        Block::Record(SyncKind::Automation)
+            if crate::automations::has_newer_shape(text(fields, "body").unwrap_or("")) =>
+        {
+            FILE_FORMAT_WITH_TICKET_ENTRIES
+        }
         Block::Record(SyncKind::AgentMemory) => FILE_FORMAT_WITH_AGENT_MEMORY,
         Block::Record(SyncKind::Discussion)
         | Block::Part(SyncPartKind::Comment | SyncPartKind::Outcome) => {
@@ -4167,7 +4174,7 @@ impl Apply<'_> {
         }
         if matches!(
             record.kind,
-            SyncKind::AutomationAgent | SyncKind::Automation
+            SyncKind::AutomationAgent | SyncKind::Automation | SyncKind::ProjectStatus
         ) {
             crate::automations::switch_off_unfinished(c)?;
         }
