@@ -310,6 +310,7 @@ export function TicketCommandPicker({
       <ConfirmLeaveDuplicate
         canonical={ticket.duplicate_of ?? ""}
         status={actions.leaving}
+        name={actions.leavingName}
         returnFocus={returnFocus}
         onCancel={() => actions.setLeaving(null)}
         onConfirm={(status) => {
