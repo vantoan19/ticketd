@@ -3954,7 +3954,9 @@ impl Supervisor {
                         address,
                     )?;
                 }
-                if unattended.is_none() {
+                // A busy Workspace is tried again with nothing recorded. Any other failure
+                // to keep the note records the input and settles it as not sent, below.
+                let noted = if unattended.is_none() {
                     note_lost_work(
                         core,
                         chat,
@@ -3963,8 +3965,16 @@ impl Supervisor {
                         resend,
                         #[cfg(test)]
                         before_note_write,
-                    )?;
-                }
+                    )
+                } else {
+                    Ok(())
+                };
+                let noted = match noted {
+                    Err(error) if error.kind() == FailureKind::WorkspaceLocked => {
+                        return Err(error);
+                    }
+                    noted => noted,
+                };
                 let message = if let Some(agent) = unattended {
                     let Some(message) = core.record_automation_chat_submission(
                         chat,
@@ -4010,7 +4020,7 @@ impl Supervisor {
                     message,
                     attachments,
                     shared,
-                    guide,
+                    noted.and(guide),
                     agent,
                     address,
                 )))
