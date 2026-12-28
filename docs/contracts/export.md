@@ -148,11 +148,9 @@ empty for all) and `trashed`. `ticket_field_values` holds `ticket_id`,
 `{"number":"12.5"}`. A `ticket_history` row of kind `field:<field id>` records
 one change of a value, empty for none.
 
-**Export Markdown with files** of a ticket with field values starts the file
-with a YAML header that lists them by field name under `fields`, a choice by its
-option names, after
-`assigned_agent` when there is one. Copying a ticket's text leaves the header
-out.
+**Export Markdown with files** and **Copy Markdown** of a ticket with field values
+start with a YAML header that lists them by field name under `fields`, a choice by
+its option names, after `assigned_agent` when there is one.
 
 IDs are strings; `ticket_id`, `project_id`,
 `plan_id`, `child_id`, `parent_id`, `blocker_id`, and `dependent_id` refer to
