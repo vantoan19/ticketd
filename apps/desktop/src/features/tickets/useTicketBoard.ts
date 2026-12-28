@@ -223,7 +223,13 @@ function advanceFreshTracker(
 }
 
 /** The core's immutable local number orders a column, independent of device references. */
-function slotOf(column: readonly BrowseTicket[], ticket: BrowseTicket) {
+function slotOf(
+  column: readonly BrowseTicket[],
+  ticket: BrowseTicket,
+  sorted: boolean,
+) {
+  // A chosen order is the core's to give: first, until the column is read again.
+  if (sorted) return 0;
   const number = ticket.local_number;
   // Older saved outcomes carry no order. Do not infer it from their references.
   if (number == null || column.some((item) => item.local_number == null))
@@ -473,6 +479,7 @@ function applyColumnPatches(
   baseColumns: readonly ColumnRead[],
   patches: ReadonlyMap<string, PendingPlacement>,
   baseSignature: string,
+  sorted: boolean,
 ): BoardColumn[] {
   const allSettled = baseColumns.every((column) => !column.loading);
   const activePatches = new Map<string, PendingPlacement>();
@@ -502,7 +509,7 @@ function applyColumnPatches(
   for (const patch of activePatches.values()) {
     const target = result.find((column) => column.id === patch.column);
     if (!target) continue;
-    const slot = patch.at ?? slotOf(target.tickets, patch.ticket);
+    const slot = patch.at ?? slotOf(target.tickets, patch.ticket, sorted);
     target.tickets = [
       ...target.tickets.slice(0, slot),
       patch.ticket,
@@ -571,8 +578,14 @@ export function useTicketBoard(
   if (advancedTracker !== freshTracker) setFreshTracker(advancedTracker);
 
   const displayed = useMemo(
-    () => applyColumnPatches(rawColumns, patches, baseSignature),
-    [rawColumns, patches, baseSignature],
+    () =>
+      applyColumnPatches(
+        rawColumns,
+        patches,
+        baseSignature,
+        Boolean(requestFilter.sort),
+      ),
+    [rawColumns, patches, baseSignature, requestFilter],
   );
 
   const latestRef = useRef({
@@ -726,7 +739,9 @@ export function useTicketBoard(
             }),
           );
         } else if (wasOnBoard) {
-          const insertAt = existingAt ?? slotOf(col.tickets, ticket);
+          const insertAt =
+            existingAt ??
+            slotOf(col.tickets, ticket, Boolean(requestFilter.sort));
           let remaining = insertAt;
           let inserted = false;
           fills.push(

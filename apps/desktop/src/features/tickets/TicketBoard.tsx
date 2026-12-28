@@ -351,7 +351,11 @@ export function TicketBoard({
   // A kind without a status of the Project has a column only while it has tickets.
   const shownColumns = workspace.board.columns.filter(
     (column) =>
-      !column.hideWhenEmpty || column.total || column.tickets.length > 0,
+      // A column that failed to load stays, to say so and offer Retry.
+      !column.hideWhenEmpty ||
+      column.failed ||
+      column.total ||
+      column.tickets.length > 0,
   );
   // Some Project on this Board has statuses of its own, so its names need room.
   const customized =

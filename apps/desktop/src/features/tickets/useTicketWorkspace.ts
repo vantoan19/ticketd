@@ -1067,6 +1067,12 @@ export function useTicketWorkspace(
     for (const column of board.columns) {
       if (column.total === null) return null;
       next[statusCountKey[column.status]] += column.total;
+      // A Project's own status is counted by itself, too.
+      if (column.id !== column.status)
+        next.project_statuses = {
+          ...next.project_statuses,
+          [column.id]: column.total,
+        };
       summed += column.total;
     }
     next.total = summed;
