@@ -298,7 +298,7 @@ fn each_type_filters_by_its_values_and_by_empty() {
     let cleared = world.field("Cleared", FieldType::Checkbox);
     let print = world.option("Channel", "Print");
     let blog = world.option("Channel", "Blog");
-    // Weeks start on Monday.
+    // Weeks start on Monday where the filter says so.
     let today = Local::now().date_naive();
     let monday = today - Days::new(today.weekday().num_days_from_monday().into());
     let iso = |day: NaiveDate| json!(day.to_string());
@@ -325,8 +325,16 @@ fn each_type_filters_by_its_values_and_by_empty() {
     world.assign(&now, &folio);
 
     use FieldTest as Is;
-    assert_eq!(world.matching(&day, &[(Is::ThisWeek, "")]), ["now"]);
-    assert_eq!(world.matching(&day, &[(Is::NextWeek, "")]), ["next"]);
+    assert_eq!(world.matching(&day, &[(Is::ThisWeek, "1")]), ["now"]);
+    assert_eq!(world.matching(&day, &[(Is::NextWeek, "1")]), ["next"]);
+    // Else they start on Sunday, so next Monday is this week's on a Sunday.
+    let sunday = today.weekday() == chrono::Weekday::Sun;
+    assert_eq!(
+        world
+            .matching(&day, &[(Is::ThisWeek, "")])
+            .contains(&"next".to_owned()),
+        sunday
+    );
     let month = world.matching(&day, &[(Is::ThisMonth, "")]);
     assert_eq!(
         month.contains(&"next".to_owned()),
@@ -368,7 +376,7 @@ fn each_type_filters_by_its_values_and_by_empty() {
     let mut filter = world.filter();
     let workspace = &world.workspace;
     workspace
-        .filter_field(&mut filter, "publish date", "this week")
+        .filter_field(&mut filter, "publish date", "before 2999-01-01")
         .unwrap();
     workspace
         .filter_field(&mut filter, "channel", "print")

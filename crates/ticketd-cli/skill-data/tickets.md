@@ -24,7 +24,7 @@ includes tickets without a value; `--assigned-agent AGENT` and
 `--no-assigned-agent` do the same for the Agent. Repeating a field finds any of
 the values, and different fields must all match. A date also takes `this week`,
 `next week`, `this month`, `before YYYY-MM-DD` and `after YYYY-MM-DD` (weeks
-start on Monday); a number `at least N` and `at most N`; text `contains TEXT`;
+start on Sunday); a number `at least N` and `at most N`; text `contains TEXT`;
 a checkbox `yes` or `no`. `--sort NAME` orders by `updated`, `created` or a
 field, latest times and first values first, tickets without a value last;
 `--reverse` turns it round.

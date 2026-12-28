@@ -20,8 +20,8 @@ use crate::{Error, TicketFilter, Workspace, assigned_agent};
 /// Project shows it among its fields.
 const AGENT: &str = "agent";
 
-/// How a ticket's value is compared. This week and next week run from Monday to Sunday,
-/// counted from the day the list is read here.
+/// How a ticket's value is compared. This week, next week and this month are counted
+/// from the day the list is read here.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,7 +42,8 @@ pub enum FieldTest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketFieldCondition {
     pub is: FieldTest,
-    /// An option's or Agent's ID, text, a number or a day. Empty where the test needs none.
+    /// An option's or Agent's ID, text, a number or a day. For this week and next week,
+    /// the day weeks start on, `0` for Sunday (also when empty) to `6`. Else empty.
     #[serde(default)]
     pub value: String,
 }
@@ -134,14 +135,15 @@ const CHOSEN: &str = "FROM ticket_field_values fv JOIN json_tree(fv.value) j
     JOIN ticket_field_options o ON o.id = j.value AND o.field_id = fv.field_id AND o.trashed = 0
     WHERE fv.ticket_id = t.id AND fv.field_id = ?";
 
-/// The first and last day of this week, next week or this month, from `today`.
-fn period(test: FieldTest, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
-    let monday =
-        today.checked_sub_days(Days::new(today.weekday().num_days_from_monday().into()))?;
+/// The first and last day of this week, next week or this month, from `today`. Weeks
+/// start on `first_day`, counted from Sunday.
+fn period(test: FieldTest, today: NaiveDate, first_day: u32) -> Option<(NaiveDate, NaiveDate)> {
+    let into_week = (today.weekday().num_days_from_sunday() + 7 - first_day % 7) % 7;
+    let start = today.checked_sub_days(Days::new(into_week.into()))?;
     let week = |from: NaiveDate| Some((from, from.checked_add_days(Days::new(6))?));
     match test {
-        FieldTest::ThisWeek => week(monday),
-        FieldTest::NextWeek => week(monday.checked_add_days(Days::new(7))?),
+        FieldTest::ThisWeek => week(start),
+        FieldTest::NextWeek => week(start.checked_add_days(Days::new(7))?),
         FieldTest::ThisMonth => {
             let first = today.with_day(1)?;
             let next = first.checked_add_months(Months::new(1))?;
@@ -232,12 +234,15 @@ fn condition(
                 vec![given.to_owned().into()],
             )
         }),
-        (FieldType::Date, test) => period(test, Local::now().date_naive()).map(|(from, to)| {
-            row(
-                " AND fv.value ->> '$.text' BETWEEN ? AND ?",
-                vec![from.to_string().into(), to.to_string().into()],
-            )
-        }),
+        (FieldType::Date, test) => {
+            let first_day = given.parse().unwrap_or(0);
+            period(test, Local::now().date_naive(), first_day).map(|(from, to)| {
+                row(
+                    " AND fv.value ->> '$.text' BETWEEN ? AND ?",
+                    vec![from.to_string().into(), to.to_string().into()],
+                )
+            })
+        }
         _ => None,
     })
 }

@@ -3,6 +3,7 @@ import type { FieldTest } from "./FieldTest";
 
 export type TicketFieldCondition = { is: FieldTest,
 /**
- * An option's or Agent's ID, text, a number or a day. Empty where the test needs none.
+ * An option's or Agent's ID, text, a number or a day. For this week and next week,
+ * the day weeks start on, `0` for Sunday (also when empty) to `6`. Else empty.
  */
 value: string, };
