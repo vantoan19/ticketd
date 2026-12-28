@@ -144,9 +144,14 @@ function startHtmlPreviewBridge({
     return changed;
   }
 
+  let drawn = false;
   const resize = new ResizeObserver(scheduleLayout);
   function scheduleLayout() {
-    if (!animation) animation = requestAnimationFrame(() => reportLayout());
+    if (!animation)
+      animation = requestAnimationFrame(() => {
+        drawn = true;
+        reportLayout();
+      });
   }
 
   function countRightEdgeBoxes(body, clientWidth) {
@@ -628,6 +633,9 @@ function startHtmlPreviewBridge({
       return;
     }
     if (data.type === "measure-layout") {
+      // Before its style sheets are in, a report can look far wider than it is.
+      // The first frame or `load` answers instead; a hidden window has only `load`.
+      if (!drawn && document.readyState !== "complete") return;
       if (animation) cancelAnimationFrame(animation);
       reportLayout(true);
       return;
