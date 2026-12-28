@@ -207,7 +207,7 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         if let Some(last) = last {
-            if self.live(&last.chat_id).activity != Activity::Idle {
+            if last.working || self.live(&last.chat_id).activity != Activity::Idle {
                 return Ok(Created {
                     chat_id: last.chat_id,
                     send_error: None,
