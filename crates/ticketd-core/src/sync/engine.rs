@@ -321,6 +321,8 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Automation => RemoteKind::Automation,
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::ProjectStatus => RemoteKind::ProjectStatus,
+        SyncKind::TicketField => RemoteKind::TicketField,
+        SyncKind::ProjectField => RemoteKind::ProjectField,
         SyncKind::RecordOrigin => RemoteKind::RecordOrigin,
         SyncKind::Discussion => RemoteKind::Discussion,
     }
@@ -341,6 +343,8 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Automation => RecordKind::Automation,
         SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::ProjectStatus => RecordKind::ProjectStatus,
+        SyncKind::TicketField => RecordKind::TicketField,
+        SyncKind::ProjectField => RecordKind::ProjectField,
         SyncKind::RecordOrigin => RecordKind::RecordOrigin,
         SyncKind::Discussion => RecordKind::Discussion,
     }
@@ -3298,6 +3302,12 @@ impl Workspace {
                     crate::artifacts::grouping::sync::title(&self.connection, id)?
                 }
                 SyncKind::Discussion => "Discussion".into(),
+                SyncKind::ProjectField => self.connection.query_row(
+                    "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+                      WHERE p.id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )?,
                 SyncKind::AttachmentTags => self.connection.query_row(
                     "SELECT display_name FROM attachments WHERE id = ?1",
                     [id],

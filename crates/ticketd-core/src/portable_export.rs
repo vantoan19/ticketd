@@ -133,6 +133,13 @@ fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
         let name = serde_json::to_string(&agent.name)?;
         entries.push_str(&format!("assigned_agent: {name}\n"));
     }
+    if !ticket.fields.is_empty() {
+        entries.push_str("fields:\n");
+        for field in &ticket.fields {
+            let name = serde_json::to_string(&field.name)?;
+            entries.push_str(&format!("  {name}: {}\n", field.value));
+        }
+    }
     Ok(if entries.is_empty() {
         entries
     } else {

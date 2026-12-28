@@ -146,6 +146,33 @@ those in Trash too, and the command prints which. A Project keeps at least one
 Todo and one Done status. A ticket that changes Project keeps a status with the
 same name and kind, else it takes the kind's default.
 
+## Fields
+
+A Project can define fields of type `text`, `number`, `date`, `link` or
+`checkbox`. Ticket output adds `fields` when a ticket has values.
+
+```sh
+ticketd project fields PROJECT_ID
+ticketd project field add PROJECT_ID "Publish date" --type date --on-cards
+ticketd project field add PROJECT_ID Budget --type number --types feature
+ticketd project field edit PROJECT_ID Budget --name "Ad budget" --all-types
+ticketd project field move PROJECT_ID "Ad budget" --before "Publish date"
+ticketd project field delete PROJECT_ID "Ad budget"
+ticketd project field restore PROJECT_ID "Ad budget"
+ticketd create "Film the reel" --project PROJECT_ID --field "Publish date=2026-12-04"
+ticketd change T-KQ1 --field "Ad budget=1200" --clear-field "Publish date"
+```
+
+In `write` and `batch` JSON, `"fields": {"Budget": 1200, "Publish date": null}`
+sets and empties values by field name or ID, and `expected_fields` of the same
+shape refuses a change based on older values. A date is a calendar day as
+`YYYY-MM-DD`, a link is `http`, `https` or `ticketd://`, a number has at most 15
+significant digits, and a checkbox takes `true` or `false`. `--types` names tags
+of the Type group; it says where the app offers the field and never blocks a
+value. A value stays when the ticket's type or Project changes. `delete` prints
+how many tickets use the field, keeps their values and `restore` brings them back.
+Fields of tickets from GitHub or Linear stay in ticketd.
+
 ## Projects and trash
 
 `project create NAME PATH` creates a project and registers its existing checkout.

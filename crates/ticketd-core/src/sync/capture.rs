@@ -36,6 +36,8 @@ pub enum RecordKind {
     Automation,
     AutomationAgent,
     AgentMemory,
+    TicketField,
+    ProjectField,
     RecordOrigin,
     Discussion,
 }
@@ -57,6 +59,8 @@ impl RecordKind {
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
             Self::AgentMemory => "agent_memory",
+            Self::TicketField => "ticket_field",
+            Self::ProjectField => "project_field",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
         }
@@ -80,6 +84,8 @@ impl FromSql for RecordKind {
             "automation_agent" => Ok(Self::AutomationAgent),
             "agent_memory" => Ok(Self::AgentMemory),
             "project_status" => Ok(Self::ProjectStatus),
+            "ticket_field" => Ok(Self::TicketField),
+            "project_field" => Ok(Self::ProjectField),
             "record_origin" => Ok(Self::RecordOrigin),
             "discussion" => Ok(Self::Discussion),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
@@ -248,6 +254,28 @@ pub(crate) fn migrate_project_status_capture(connection: &Connection) -> Result<
          CREATE TRIGGER IF NOT EXISTS sync_capture_project_statuses_update AFTER UPDATE ON project_statuses
          WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;"
     ))?;
+    Ok(())
+}
+
+/// Fields are never deleted, only trashed. A value has no file of its own: it travels in
+/// its ticket's.
+pub(crate) fn migrate_field_capture(connection: &Connection) -> Result<(), Error> {
+    for (table, record, column) in [
+        ("ticket_fields", RecordKind::TicketField, "id"),
+        ("project_fields", RecordKind::ProjectField, "id"),
+        ("ticket_field_values", RecordKind::Ticket, "ticket_id"),
+    ] {
+        let kind = record.as_str();
+        let (old, new) = (mark(kind, "OLD", column), mark(kind, "NEW", column));
+        connection.execute_batch(&format!(
+            "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON {table}
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+             CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_update AFTER UPDATE ON {table}
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
+             CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_delete AFTER DELETE ON {table}
+             WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
+        ))?;
+    }
     Ok(())
 }
 

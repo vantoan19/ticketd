@@ -52,7 +52,7 @@ const PENDING_PAGE: usize = 50;
 /// a higher number is not rewritten from here.
 const SHARED_FORMAT: u64 = 1;
 /// The `sync_files.kind` values of records, as opposed to the shared files.
-const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'project_status', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
+const RECORDS: &str = "('ticket', 'document', 'plan', 'project', 'project_status', 'ticket_field', 'project_field', 'automation_agent', 'automation', 'agent_memory', 'ticket_tag_layout', 'ticket_tag_appearance', 'attachment_tags', 'artifact', 'record_origin', 'discussion')";
 
 pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
     connection.execute_batch(
@@ -980,6 +980,10 @@ named_pending_records! {
         "SELECT NULL, name FROM projects WHERE id = ?1",
     ProjectStatus("project_status", "d.id IN (SELECT id FROM project_statuses)") =>
         "SELECT NULL, name FROM project_statuses WHERE id = ?1",
+    TicketField("ticket_field", "d.id IN (SELECT id FROM ticket_fields)") =>
+        "SELECT NULL, name FROM ticket_fields WHERE id = ?1",
+    ProjectField("project_field", "d.id IN (SELECT id FROM project_fields)") =>
+        "SELECT NULL, f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id WHERE p.id = ?1",
     Automation("automation", "d.id IN (SELECT id FROM automations)") =>
         "SELECT NULL, name FROM automations WHERE id = ?1",
     AutomationAgent("automation_agent", "d.id IN (SELECT id FROM automation_agents)") =>
@@ -1472,7 +1476,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM project_statuses) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM project_statuses) + (SELECT COUNT(*) FROM ticket_fields) + (SELECT COUNT(*) FROM project_fields) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?

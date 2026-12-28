@@ -22,6 +22,8 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   project_status: "CircleDot",
   automation_agent: "Bot",
   agent_memory: "Bot",
+  ticket_field: "ListChecks",
+  project_field: "ListChecks",
   ticket_tag_layout: "Tags",
   ticket_tag_appearance: "Tags",
   automation: "Workflow",

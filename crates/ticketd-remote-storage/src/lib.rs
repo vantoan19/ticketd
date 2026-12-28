@@ -25,6 +25,8 @@ pub enum RemoteKind {
     AutomationAgent,
     AgentMemory,
     ProjectStatus,
+    TicketField,
+    ProjectField,
     RecordOrigin,
     Discussion,
     /// Raw managed Attachment bytes, stored under `attachments/`.
@@ -34,7 +36,7 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -48,6 +50,8 @@ impl RemoteKind {
         Self::AutomationAgent,
         Self::AgentMemory,
         Self::ProjectStatus,
+        Self::TicketField,
+        Self::ProjectField,
         Self::RecordOrigin,
         Self::Discussion,
         Self::Attachment,
@@ -69,6 +73,8 @@ impl RemoteKind {
             Self::AutomationAgent => "automation_agent",
             Self::AgentMemory => "agent_memory",
             Self::ProjectStatus => "project_status",
+            Self::TicketField => "ticket_field",
+            Self::ProjectField => "project_field",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
             Self::Attachment => "attachment",
