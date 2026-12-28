@@ -803,6 +803,13 @@ export function StatusFlow({
                 setRefused(null);
               }}
               onNamed={(how) => commit(step.key, how)}
+              onRevert={
+                step.key === draft?.key
+                  ? dropDraft
+                  : typing?.key === step.key
+                    ? stopNaming
+                    : undefined
+              }
               onChange={(edit) => patch(step, edit)}
               onDelete={() => askDelete(step)}
               starts={

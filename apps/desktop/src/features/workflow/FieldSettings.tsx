@@ -36,6 +36,7 @@ import {
 import { plural } from "@/lib/format";
 import { isChoice } from "./field-types";
 import { TypeNames } from "./FieldLooks";
+import { chooseOnClick } from "./StepPanels";
 
 /** A save that the core refused answers with its words. */
 export type Saved = Promise<string | null>;
@@ -455,6 +456,7 @@ function Swatch({
             <RadioGroup.Item
               key={item}
               value={item}
+              onFocus={chooseOnClick}
               aria-label={item}
               title={item[0]!.toUpperCase() + item.slice(1)}
               className="wf-swatch"
