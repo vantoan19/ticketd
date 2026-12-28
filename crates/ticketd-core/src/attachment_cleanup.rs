@@ -1,4 +1,7 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -44,9 +47,29 @@ pub(crate) fn purge_unavailable(file: &Attachment) -> String {
     }
 }
 
+struct ReviewStatus {
+    review: AttachmentCleanupReview,
+    in_quarantine: bool,
+}
+
 fn review(tx: &Connection, id: &str) -> Result<AttachmentCleanupReview, Error> {
+    Ok(review_status(tx, id)?.review)
+}
+
+fn review_status(tx: &Connection, id: &str) -> Result<ReviewStatus, Error> {
     let attachment = attachments::read_attachment(tx, id)?;
     let usage = crate::attachment_retention::read_usage(tx, id)?;
+    let validated = (attachment.kind == AttachmentKind::LocalSnapshot
+        && attachment.purge_state == AttachmentPurgeState::Retained)
+        .then(|| attachments::validate_attachment_bytes(tx, &attachment));
+    let in_quarantine = if attachment.quarantined
+        && let Some(Ok(source)) = &validated
+    {
+        let root = attachments::attachment_directory(tx)?.canonicalize()?;
+        *source == root.join(quarantine_locator(&attachment.locator))
+    } else {
+        false
+    };
     let (eligible, reason) = if attachment.kind != AttachmentKind::LocalSnapshot {
         (
             false,
@@ -65,12 +88,18 @@ fn review(tx: &Connection, id: &str) -> Result<AttachmentCleanupReview, Error> {
             false,
             "Protected by saved references, recoverable drafts, Undo or Trash.".into(),
         )
-    } else if let Err(error) = attachments::validate_attachment_bytes(tx, &attachment) {
+    } else if let Some(Err(error)) = &validated {
         (false, error.to_string())
-    } else if attachment.quarantined {
+    } else if attachment.quarantined && in_quarantine {
         (
             false,
             "Quarantined · Restore to reuse, or explicitly purge permanently.".into(),
+        )
+    } else if attachment.quarantined {
+        (
+            true,
+            "Quarantine move is incomplete · Run quarantine again to move stored bytes into quarantine."
+                .into(),
         )
     } else {
         (
@@ -80,17 +109,20 @@ fn review(tx: &Connection, id: &str) -> Result<AttachmentCleanupReview, Error> {
     };
     let purge_eligible = attachment.kind == AttachmentKind::LocalSnapshot
         && (attachment.purge_state == AttachmentPurgeState::Pending
-            || (attachment.quarantined
+            || (in_quarantine
                 && attachment.purge_state == AttachmentPurgeState::Retained
                 && usage.eligible
-                && attachments::validate_attachment_bytes(tx, &attachment).is_ok()));
-    Ok(AttachmentCleanupReview {
-        remove_eligible: attachment.kind == AttachmentKind::ExternalReference && usage.eligible,
-        attachment,
-        eligible,
-        purge_eligible,
-        reason,
-        usage,
+                && validated.as_ref().is_some_and(Result::is_ok)));
+    Ok(ReviewStatus {
+        review: AttachmentCleanupReview {
+            remove_eligible: attachment.kind == AttachmentKind::ExternalReference && usage.eligible,
+            attachment,
+            eligible,
+            purge_eligible,
+            reason,
+            usage,
+        },
+        in_quarantine,
     })
 }
 
@@ -257,11 +289,14 @@ impl Workspace {
     pub(crate) fn quarantine_attachment_locked(&mut self, id: &str) -> Result<Attachment, Error> {
         crate::write_scope::run(&self.connection, |tx| {
             crate::attachment_revisions::merge::ensure_unmerged(tx, id)?;
-            let current = review(tx, id)?;
+            let ReviewStatus {
+                review: current,
+                in_quarantine,
+            } = review_status(tx, id)?;
             if current.attachment.purge_state == AttachmentPurgeState::Purged {
                 return Err(Error::Attachment(purge_unavailable(&current.attachment)));
             }
-            if current.attachment.quarantined {
+            if current.attachment.quarantined && in_quarantine {
                 return Ok(current.attachment);
             }
             if !current.eligible {
@@ -323,7 +358,25 @@ pub(crate) fn remove_payload(root: &Path, file: &Attachment, location: &str) -> 
     }
 }
 
+/// Reconciles a replayed `RestoreAttachment` request when the database already
+/// committed `quarantined = 0` but the post-commit byte move previously failed.
+pub(crate) fn reconcile_replayed_restore(tx: &Connection, id: &str) -> Result<(), Error> {
+    match attachments::read_attachment(tx, id) {
+        Ok(current)
+            if current.purge_state == AttachmentPurgeState::Retained && !current.quarantined =>
+        {
+            restore_reference(tx, id)
+        }
+        Ok(_) | Err(Error::NotFound(_)) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// The caller already holds the SQLite writer lock. Never acquire the upload lock here.
+/// Validates the restore, revokes live HTML/ZIP preview authorizations under the writer
+/// lock (ADR 0052), and flips `quarantined = 0` inside the transaction, while deferring
+/// the filesystem rename until the outermost write commits so a later rollback never leaves
+/// a quarantined attachment's bytes sitting in active storage.
 pub(crate) fn restore_reference(tx: &Connection, id: &str) -> Result<(), Error> {
     let file = attachments::read_attachment(tx, id)?;
     if file.purge_state != AttachmentPurgeState::Retained {
@@ -334,20 +387,51 @@ pub(crate) fn restore_reference(tx: &Connection, id: &str) -> Result<(), Error> 
     }
     let root = attachments::attachment_directory(tx)?;
     let quarantined_bytes = root.join(quarantine_locator(&file.locator)).try_exists()?;
-    let needs_restore = file.kind == AttachmentKind::LocalSnapshot
-        && (file.quarantined || (!root.join(&file.locator).try_exists()? && quarantined_bytes));
+    let needs_restore =
+        file.quarantined || (!root.join(&file.locator).try_exists()? && quarantined_bytes);
     if needs_restore {
-        move_bytes(tx, &file, false)?;
+        prepare_move_bytes(tx, &file, false)?;
+        authorization::revoke(tx, &file.id, true)?;
         tx.execute("UPDATE attachments SET quarantined=0 WHERE id=?1", [id])?;
+        crate::write_scope::defer_attachment_restore(tx, file)?;
     }
     Ok(())
+}
+
+pub(crate) fn execute_deferred_restores(
+    connection: &Connection,
+    files: Vec<Attachment>,
+) -> Result<(), Error> {
+    let mut failures = Vec::new();
+    for file in files {
+        if let Err(error) = move_bytes(connection, &file, false) {
+            failures.push(format!("'{}': {error}", file.id));
+        }
+    }
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Attachment(format!(
+        "The workspace change was saved, but moving restored attachment bytes out of quarantine failed ({}). Retry restoring the attachment after checking managed storage.",
+        failures.join("; ")
+    )))
 }
 
 pub(crate) fn quarantine_locator(locator: &str) -> String {
     locator.replacen("/bytes/", "/quarantine/", 1)
 }
 
-fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<(), Error> {
+struct PreparedMove {
+    source: PathBuf,
+    destination: PathBuf,
+    parent: PathBuf,
+}
+
+fn prepare_move_bytes(
+    tx: &Connection,
+    file: &Attachment,
+    quarantine: bool,
+) -> Result<Option<PreparedMove>, Error> {
     if file.kind != AttachmentKind::LocalSnapshot {
         return Err(Error::Attachment(
             "Only local snapshots have reclaimable bytes.".into(),
@@ -364,28 +448,55 @@ fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<()
     let destination = root.canonicalize()?.join(relative);
     let parent = destination
         .parent()
-        .ok_or_else(|| Error::Attachment("invalid managed destination".into()))?;
-    fs::create_dir_all(parent)?;
-    // Reject redirections at the destination as well as at the source.
-    crate::attachment_previews::reject_link(parent)
-        .map_err(|error| Error::Attachment(error.message))?;
+        .ok_or_else(|| Error::Attachment("invalid managed destination".into()))?
+        .to_path_buf();
+    if fs::symlink_metadata(&parent).is_ok() {
+        crate::attachment_previews::reject_link(&parent)
+            .map_err(|error| Error::Attachment(error.message))?;
+    }
     if fs::symlink_metadata(&destination).is_ok() {
         crate::attachment_previews::reject_link(&destination)
             .map_err(|error| Error::Attachment(error.message))?;
     }
     if source == destination {
-        return authorization::revoke(tx, &file.id, true);
+        return Ok(None);
     }
     if destination.try_exists()? {
         return Err(Error::Attachment("Both retained byte locations exist; preserve both files and review storage before retrying.".into()));
     }
-    // A later restore can put these exact bytes back at the same path. Revoke
-    // before the move, even if a subsequent sync or commit needs recovery.
-    authorization::revoke(tx, &file.id, true)?;
+    Ok(Some(PreparedMove {
+        source,
+        destination,
+        parent,
+    }))
+}
+
+fn move_bytes(tx: &Connection, file: &Attachment, quarantine: bool) -> Result<(), Error> {
+    let Some(PreparedMove {
+        source,
+        destination,
+        parent,
+    }) = prepare_move_bytes(tx, file, quarantine)?
+    else {
+        return if quarantine {
+            authorization::revoke(tx, &file.id, true)
+        } else {
+            Ok(())
+        };
+    };
+    fs::create_dir_all(&parent)?;
+    // Reject redirections created between planning and creating the directory.
+    crate::attachment_previews::reject_link(&parent)
+        .map_err(|error| Error::Attachment(error.message))?;
+    if quarantine {
+        // A later restore can put these exact bytes back at the same path. Revoke
+        // under SQLite's writer lock before the move; restores revoke in `restore_reference`.
+        authorization::revoke(tx, &file.id, true)?;
+    }
     fs::rename(&source, &destination)?;
-    crate::backup_archive::sync_directory(parent)?;
-    if let Some(parent) = source.parent() {
-        crate::backup_archive::sync_directory(parent)?;
+    crate::backup_archive::sync_directory(&parent)?;
+    if let Some(source_parent) = source.parent() {
+        crate::backup_archive::sync_directory(source_parent)?;
     }
     Ok(())
 }
