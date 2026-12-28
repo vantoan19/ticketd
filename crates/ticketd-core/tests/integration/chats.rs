@@ -7932,26 +7932,31 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     // Branched Chat persists continued_from_* and omits Edit on its first local message.
     let board = workspace.create_board("Spring").unwrap().id;
     workspace.set_chat_board(&claude_chat.id, &board).unwrap();
-    let branched = workspace
-        .create_chat_for_branch(
-            "branch-cmd-1",
-            ticketd_core::NewBranchChat {
-                chat: NewChat {
-                    title: Some("Two edited".into()),
-                    harness: "claude-code".into(),
-                    execution_folder: "/work/app".into(),
-                    folder_managed: false,
-                    links: Vec::new(),
+    let mut branch = || {
+        workspace
+            .create_chat_for_branch(
+                "branch-cmd-1",
+                ticketd_core::NewBranchChat {
+                    chat: NewChat {
+                        title: Some("Two edited".into()),
+                        harness: "claude-code".into(),
+                        execution_folder: "/work/app".into(),
+                        folder_managed: false,
+                        links: Vec::new(),
+                    },
+                    source_chat_id: &claude_chat.id,
+                    source_message_id: &cu3.id,
+                    forked_native_session_id: Some("claude-sess-fork"),
+                    codex_account: None,
+                    effective_settings: claude_chat.effective_settings.as_deref(),
+                    worktree_id: None,
                 },
-                source_chat_id: &claude_chat.id,
-                source_message_id: &cu3.id,
-                forked_native_session_id: Some("claude-sess-fork"),
-                codex_account: None,
-                effective_settings: claude_chat.effective_settings.as_deref(),
-                worktree_id: None,
-            },
-        )
-        .unwrap();
+            )
+            .unwrap()
+    };
+    let branched = branch();
+    // A retry of the same command answers with the same Chat.
+    assert_eq!(branch().id, branched.id);
     assert_eq!(
         branched.continued_from_chat_id.as_deref(),
         Some(claude_chat.id.as_str())
