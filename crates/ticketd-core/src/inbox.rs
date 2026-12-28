@@ -160,6 +160,7 @@ fn review_identities(
                     to_project_status: None,
                     from_agent: None,
                     to_agent: None,
+                    field: None,
                     kind: "status".into(),
                     from_value: row.get(2)?,
                     to_value: row.get(3)?,
@@ -611,6 +612,7 @@ impl Workspace {
                             to_project_status: row.get(9)?,
                             from_agent: None,
                             to_agent: None,
+                            field: None,
                         }),
                         None => None,
                     };
