@@ -230,26 +230,20 @@ test("every search entry's title and description are on the page it opens", asyn
     for (const entry of SETTINGS_ENTRIES.filter(
       (candidate) => candidate.section === section.id,
     )) {
+      const target = findSetting(container, entry.title);
       // A setting shown under another live value (a stop on the Workspace sync rail)
       // identifies itself via `data-setting` instead of repeating its search title/copy.
-      const marked = Array.from(
-        container.querySelectorAll("[data-setting]"),
-      ).find(
-        (element) =>
-          !element.closest("[hidden]") &&
-          plain(element.getAttribute("data-setting") ?? "") ===
-            plain(entry.title),
-      );
-      if (marked) continue;
+      if (
+        target &&
+        plain(target.getAttribute("data-setting") ?? "") === plain(entry.title)
+      )
+        continue;
       if (!page.includes(plain(entry.title)))
         drifted.push(`${section.id}: title "${entry.title}"`);
       // Search opens the page and shows this element.
       // (A row that is the page itself, such as Command line, has no element
       // of its own: Search just opens the page.)
-      if (
-        plain(entry.title) !== plain(section.label) &&
-        !findSetting(container, entry.title)
-      )
+      if (plain(entry.title) !== plain(section.label) && !target)
         drifted.push(`${section.id}: title "${entry.title}" is no element`);
       if (!page.includes(plain(entry.description)))
         drifted.push(

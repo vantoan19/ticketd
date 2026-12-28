@@ -17,6 +17,10 @@ export interface SettingsEntry {
   keywords?: string;
   /** The page that holds the setting. */
   section: SettingsPageId;
+  /** Shown only on macOS. */
+  macOnly?: boolean;
+  /** Shown only when Workspace sync is connected (on the connected rail or its options). */
+  syncConnectedOnly?: boolean;
 }
 
 /**
@@ -92,6 +96,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "browser",
   },
   {
+    title: "Open Quick Capture",
+    description: "Works in any app. Also listed in Help › Keyboard shortcuts.",
+    keywords: "global shortcut hotkey keybinding quick capture ticket document",
+    section: "quick-capture",
+  },
+  {
     title: "Show icon in menu bar",
     description:
       "Left-click opens Quick Capture. Right-click opens the ticketd menu.",
@@ -106,17 +116,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "quick-capture",
   },
   {
-    title: "Open Quick Capture",
-    description: "Works in any app. Also listed in Help › Keyboard shortcuts.",
-    keywords: "global shortcut hotkey keybinding quick capture ticket document",
-    section: "quick-capture",
-  },
-  {
     title: "Screen Recording permission",
     description: "Required on macOS to capture windows and selected regions.",
     keywords:
       "screenshot screen capture permission privacy macos system settings",
     section: "quick-capture",
+    macOnly: true,
   },
   {
     title: "Location",
@@ -248,12 +253,14 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "rename name this computer desktop device ticket code last change",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Check for changes every",
     description: "Your own changes upload right after each save.",
     keywords: "check interval seconds poll sync frequency options",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Files from your other computers",
@@ -261,6 +268,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "attachments download automatically every file works offline saves disk space files",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Stop syncing on this computer",
@@ -268,6 +276,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "disconnect google drive s3 sign out account remove unlink stop syncing",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Ticket sources",

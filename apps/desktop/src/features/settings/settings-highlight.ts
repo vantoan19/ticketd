@@ -38,9 +38,17 @@ function ownText(element: Element) {
  */
 export function findSetting(root: ParentNode, title: string) {
   const wanted = plain(title);
+  if (!wanted) return null;
   const candidates = Array.from(root.querySelectorAll("*")).filter(
     (element) => !element.closest(`[hidden], ${PAGE_HEADING}`),
   );
+  // A setting shown under another name (a stop on the sync rail) says which one it is.
+  const marked = candidates.find(
+    (element) =>
+      element.hasAttribute("data-setting") &&
+      plain(element.getAttribute("data-setting")) === wanted,
+  );
+  if (marked) return marked;
   let found: Element | null = null;
   for (const element of candidates) {
     if (found && !found.contains(element)) continue;
