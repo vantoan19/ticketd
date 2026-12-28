@@ -75,25 +75,26 @@ fn attachment_home_sql() -> String {
 /// One home per used attachment in the caller's `attachment_ids(id)` CTE.
 /// The winning reference is retained alongside its home for ordering files within a home.
 /// Reference rowids preserve addition order even when a reference has no recorded date.
+/// The cross joins start from the caller's files: SQLite would rather walk every Ticket.
 pub(crate) fn home_ctes() -> String {
     format!(
         "home_embeds AS (
              SELECT a.attachment_id, a.source_id, a.uri, a.rowid AS reference_order
-             FROM embedded_attachments a JOIN attachment_ids f ON f.id = a.attachment_id
+             FROM attachment_ids f CROSS JOIN embedded_attachments a ON a.attachment_id = f.id
          ), home_candidates AS (
              SELECT a.attachment_id, t.id AS ticket_id, NULL AS document_id, 0 AS priority,
                     a.rowid AS reference_order, 0 AS source_order, t.id AS source_id, NULL AS source_uri
-             FROM ticket_attachments a
-             JOIN attachment_ids f ON f.id = a.attachment_id
-             JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
+             FROM attachment_ids f
+             CROSS JOIN ticket_attachments a ON a.attachment_id = f.id
+             CROSS JOIN tickets t ON t.id = a.ticket_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, t.id, NULL, 1, a.reference_order, 0, a.source_id, a.uri
              FROM home_embeds a CROSS JOIN tickets t ON t.id = a.source_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
              FROM home_embeds a
-             JOIN activities n ON n.id = a.source_id
-             JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
+             CROSS JOIN activities n ON n.id = a.source_id
+             CROSS JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, t.id, NULL, 2, a.reference_order, n.rowid, a.source_id, a.uri
              FROM home_embeds a
@@ -102,7 +103,7 @@ pub(crate) fn home_ctes() -> String {
              CROSS JOIN tickets t ON t.id = n.ticket_id AND t.trashed = 0
              UNION ALL
              SELECT a.attachment_id, NULL, d.id, 3, a.reference_order, 0, a.source_id, a.uri
-             FROM home_embeds a JOIN documents d ON d.id = a.source_id AND d.trashed = 0
+             FROM home_embeds a CROSS JOIN documents d ON d.id = a.source_id AND d.trashed = 0
              WHERE {ordinary}
          ), ranked_attachment_homes AS (
              SELECT *, row_number() OVER (
