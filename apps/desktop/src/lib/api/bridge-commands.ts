@@ -369,6 +369,7 @@ export type BridgeCommand =
   | "mark_plan_updates_read"
   | "merge_attachment"
   | "merge_duplicate_attachment_group"
+  | "missing_attachments"
   | "move_plan_tickets"
   | "move_ticket_tag_group"
   | "note_chats"

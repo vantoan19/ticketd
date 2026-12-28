@@ -418,7 +418,7 @@ fn ensure_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .always_on_top(true)
     .skip_taskbar(true)
     .visible(false);
-    builder.build()
+    crate::with_main_browser_args(app, builder).build()
 }
 
 /// Centers Quick Capture on the display currently holding the pointer, falling

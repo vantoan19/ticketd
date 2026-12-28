@@ -1354,8 +1354,7 @@
   animation: overlay-leave var(--dur-exit) var(--ease-in);
 }
 /* Design frame D shows nothing of the empty detail behind a modal scrim. */
-body:has([data-slot="dialog-overlay"])
-  [data-slot="empty-state"][data-size="hint"] {
+body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   visibility: hidden;
 }
 .ui-popover,
@@ -2657,6 +2656,13 @@ body:has([data-slot="dialog-overlay"])
 .q-scroll::-webkit-scrollbar-thumb:hover {
   border-width: 2px;
   background: var(--scrollbar-thumb-active) padding-box;
+}
+/* Chromium draws a thumb again only when its scroller changes, not when just the thumb's own
+   rule does. So these states also change a property that shows nothing here. */
+.q-scroll:hover,
+.q-scroll.is-scrolling,
+.sidebar-body:is(:hover, :focus-within) {
+  column-rule-color: transparent;
 }
 /* Windows draws its own title bar: a clear strip above the workspace that
    drags the window and holds the caption buttons. */
