@@ -11,6 +11,8 @@ Workspace sync writes every ticket, Document, Plan, project, Automation, Automat
 | Workflow guide choice   | `workspace_instructions/` | `Workflow guide.md`                                   |
 | Plan                    | `plans/`                  | The name                                              |
 | Project                 | `projects/`               | The name                                              |
+| Ticket field            | `ticket_fields/`          | The name                                              |
+| Project field           | `project_fields/`         | The field's name                                      |
 | Automation              | `automations/`            | The name, or `Untitled.md`                            |
 | Automation agent        | `automation_agents/`      | The name, or `Untitled.md`                            |
 | Agent memory            | `agent_memories/`         | `Agent memory <GUID>.md`                              |
@@ -112,6 +114,8 @@ Every relationship is written in exactly one file, as the GUID of the other reco
 | Attachments                       | The ticket or Plan: `attachments`                  |
 | Ordinary ticket and Document tags | The tagged record: `tags`                          |
 | Grouped tags                      | The tagged record's `group_values`                 |
+| Field value                       | The ticket: `fields`                               |
+| A Project's field                 | The Project field: `project`, `field`              |
 | Supporting Document               | The Activity: `document`                           |
 | Originating Activity              | The Document: `origin_activity`                    |
 | Originating Plan update           | The Document: `origin_plan_update`                 |
@@ -197,6 +201,8 @@ A value under `fields` takes one of these forms. The type is checked only by a d
 | Checkbox        | `true`; an unticked box has no line                               |
 | Single choice   | The option's GUID, in quotes                                      |
 | Multiple choice | A list of option GUIDs                                            |
+
+ticketd writes each field's name as a comment after its value, and reading ignores it. A desktop stores a value as soon as it arrives, with or without its field. One that knows the field rejects a file whose value has the wrong form; a link is `http`, `https` or `ticketd://`, a date is a real day, a number is at most 10^18 either way, and text is one line. Each field's value merges on its own.
 
 Each field merges on its own. Lists combine both desktops' changes. Any other value changed on two desktops goes to Needs review. `status` and `project_status` are one value: both come from the same desktop, or they go to Needs review together.
 
@@ -411,6 +417,31 @@ An `artifact_release` section records that cleanup gave up a version's contents:
 A version, a choice, an acceptance, a release and a grouping fact never change, so two desktops combine their sections by ID and none is removed. Which version is current is not stored: each desktop derives it from the sections. Versions saved apart from the same base leave it unresolved until a choice names them all.
 
 Every payload a version names is stored in `attachments/` under its payload ID before the file that names it is written, and the File's identity is in `attachments.json`. A file whose payloads cannot be offered from a desktop waits there. A desktop that reads an Artifact before the identities of its Files keeps the whole record waiting and applies it when they arrive. A desktop that downloads Files automatically fetches the payloads it is missing and checks each against its SHA-256. Older desktops do not read `artifacts/`. No Chat, draft or path on a disk is written.
+
+### Ticket field
+
+| Field     | Value                                                                       |
+| --------- | --------------------------------------------------------------------------- |
+| `name`    | Required, not blank.                                                        |
+| `type`    | Required: `text`, `number`, `date`, `link` or `checkbox`; it never changes. |
+| `trashed` | Whether every Project has removed the field.                                |
+
+A new record kind has its own folder, so these files and Project field files say format 1. There is no text after the header.
+
+### Project field
+
+One Project's use of a field. Its ID is a version 5 UUID of the Project ID and the field ID, so two desktops make the same file.
+
+| Field      | Value                                                                       |
+| ---------- | --------------------------------------------------------------------------- |
+| `project`  | GUID of the Project. A file without it is kept and shown nowhere.           |
+| `field`    | Required. GUID of the ticket field.                                         |
+| `position` | A whole number in quotes; lower comes first.                                |
+| `on_cards` | Whether the Project's cards show the field.                                 |
+| `types`    | Names of the tags of the Type group it is limited to; empty means all.      |
+| `trashed`  | Whether the Project has removed the field. Values on tickets are unchanged. |
+
+A field removed from a Project is never deleted: sync does not remove files.
 
 ### Automation agent
 

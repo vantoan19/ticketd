@@ -122,12 +122,24 @@ fn ticket_markdown(ticket: &crate::Ticket) -> String {
 /// The entries an export with files starts with, using names, when the ticket has
 /// any. Copying a ticket's text leaves them out.
 fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
-    Ok(match &ticket.assigned_agent {
-        Some(agent) if !agent.name.is_empty() => format!(
-            "---\nassigned_agent: {}\n---\n\n",
-            serde_json::to_string(&agent.name)?
-        ),
-        _ => String::new(),
+    let mut entries = String::new();
+    if let Some(agent) = &ticket.assigned_agent
+        && !agent.name.is_empty()
+    {
+        let name = serde_json::to_string(&agent.name)?;
+        entries.push_str(&format!("assigned_agent: {name}\n"));
+    }
+    if !ticket.fields.is_empty() {
+        entries.push_str("fields:\n");
+        for field in &ticket.fields {
+            let name = serde_json::to_string(&field.name)?;
+            entries.push_str(&format!("  {name}: {}\n", field.value));
+        }
+    }
+    Ok(if entries.is_empty() {
+        entries
+    } else {
+        format!("---\n{entries}---\n\n")
     })
 }
 

@@ -413,25 +413,46 @@ fn tag_group_labels(
     workspace: &Workspace,
     fields: &[ticketd_core::sync::SyncConflictField],
 ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+    let mut labels = ticket_field_labels(workspace, fields);
     if !fields
         .iter()
         .any(|field| field.ticket_tag_group_id().is_some())
     {
-        return Ok(std::collections::BTreeMap::new());
+        return Ok(labels);
     }
     let vocabulary = workspace.ticket_tag_vocabulary()?;
-    Ok(fields
+    labels.extend(fields.iter().filter_map(|field| {
+        let group_id = field.ticket_tag_group_id()?;
+        let name = vocabulary
+            .groups
+            .iter()
+            .find(|group| group.id == group_id)
+            .map_or("Tag group", |group| group.name.as_str());
+        Some((field.field.clone(), name.to_owned()))
+    }));
+    Ok(labels)
+}
+
+/// A field's value is reviewed under the field's name, not its ID.
+fn ticket_field_labels(
+    workspace: &Workspace,
+    fields: &[ticketd_core::sync::SyncConflictField],
+) -> std::collections::BTreeMap<String, String> {
+    fields
         .iter()
         .filter_map(|field| {
-            let group_id = field.ticket_tag_group_id()?;
-            let name = vocabulary
-                .groups
-                .iter()
-                .find(|group| group.id == group_id)
-                .map_or("Tag group", |group| group.name.as_str());
-            Some((field.field.clone(), name.to_owned()))
+            let id = field.field.strip_prefix("field_")?;
+            let name = workspace
+                .export_sync_record(SyncKind::TicketField, id)
+                .ok()
+                .and_then(|record| match record.fields.get("name") {
+                    Some(SyncValue::Text(name)) => Some(name.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "Field".into());
+            Some((field.field.clone(), name))
         })
-        .collect())
+        .collect()
 }
 
 fn conflict_title(
