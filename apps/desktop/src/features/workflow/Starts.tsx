@@ -2,6 +2,7 @@
 import { use, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,8 +17,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Automation } from "@/features/automations/client";
 import { AutomationNavigation } from "@/features/automations/navigation";
-import { agentsStarted } from "./starts-at";
-import { WORDS, type Agent, type Does } from "./use-starts";
+import { WorkflowNavigation } from "./navigation";
+import { agentsStarted, startsAt } from "./starts-at";
+import { useStarts, WORDS, type Agent, type Does } from "./use-starts";
+import type { TicketStatus } from "@/lib/statuses";
 import "./workflow.css";
 
 /** An Automation as a face or an icon and a few words. */
@@ -211,4 +214,41 @@ export function PanelStarts({
       </StartMenu>
     </div>
   );
+}
+
+/**
+ * On one Project's Board: the Agents that start when a card lands in this
+ * column. Each opens that step of the workflow.
+ */
+export function ColumnStarts({
+  projectId,
+  column,
+}: {
+  projectId: string;
+  /** A built-in column's id is its kind's name. */
+  column: { id: string; kind: TicketStatus };
+}) {
+  const { automations, agents } = useStarts();
+  const open = use(WorkflowNavigation);
+  const starting = new Set(
+    startsAt(automations, {
+      projectId,
+      id: column.id === column.kind ? null : column.id,
+      kind: column.kind,
+    })
+      .filter(({ enabled }) => enabled)
+      .flatMap(agentsStarted),
+  );
+  return agents
+    .filter(({ id }) => starting.has(id))
+    .map((agent) => (
+      <span key={agent.id} className="board-column-starts">
+        <IconButton
+          label={`${agent.name} starts when a ticket gets here`}
+          onClick={() => open?.(projectId, column.id)}
+        >
+          <AgentFace agent={agent} size={18} />
+        </IconButton>
+      </span>
+    ));
 }

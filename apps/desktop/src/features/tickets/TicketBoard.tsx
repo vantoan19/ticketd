@@ -87,6 +87,7 @@ import {
   isPromoteClick,
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
+import { ColumnStarts } from "@/features/workflow/Starts";
 import { StatusIcon } from "./StatusIcon";
 import { AssignedFace } from "./AgentPicker";
 import { assignedName } from "./agent-picking";
@@ -339,6 +340,10 @@ export function TicketBoard({
   const { conflicts } = useConflicts();
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
+  );
+  // Who starts where is said on one Project's Board only.
+  const oneProject = workspace.projects.find(
+    (item) => item.id === workspace.navigation.project,
   );
   const source = workspace.board.source ?? builtInBoardColumns;
   const ownColumns = Boolean(source.defaultColumn);
@@ -956,6 +961,12 @@ export function TicketBoard({
                         >
                           {total ?? "…"}
                         </Count>
+                        {oneProject && (
+                          <ColumnStarts
+                            projectId={oneProject.id}
+                            column={{ id: status, kind }}
+                          />
+                        )}
                         {allowed === false && (
                           // Said where the card is, while dragging over refusal.
                           <span className="board-column-refused">
