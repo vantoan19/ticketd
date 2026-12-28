@@ -400,9 +400,18 @@ impl Def {
 
     /// The stored form of a value from a ticket's file. An option id is kept even when
     /// the option is deleted or has not arrived yet.
-    fn arriving(&self, value: &SyncValue) -> Result<Option<SyncValue>, Error> {
+    pub(crate) fn arriving(&self, value: &SyncValue) -> Result<Option<SyncValue>, Error> {
         if !self.is_choice() {
-            return self.normalize(&input_of(value));
+            // By hand, `yes` and `no` can only mean a tick and no tick.
+            let input = match (self.kind, value) {
+                (FieldType::Checkbox, SyncValue::Text(text))
+                    if text.eq_ignore_ascii_case("yes") || text.eq_ignore_ascii_case("no") =>
+                {
+                    Value::Bool(text.eq_ignore_ascii_case("yes"))
+                }
+                _ => input_of(value),
+            };
+            return self.normalize(&input);
         }
         let given = members(value);
         if given.is_empty() || (self.kind == FieldType::Single && given.len() > 1) {
@@ -599,7 +608,7 @@ pub(crate) fn by_id(connection: &Connection, field_id: &str) -> Result<Option<De
 
 /// The field a caller names on a ticket: by id, then by name among the fields of the
 /// ticket's Project, then among those the ticket holds a value for.
-fn find(
+pub(crate) fn find(
     connection: &Connection,
     ticket_id: &str,
     project_id: Option<&str>,

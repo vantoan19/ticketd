@@ -29,6 +29,9 @@ use crate::{
     },
 };
 
+mod by_hand;
+pub(crate) use by_hand::resolve_ticket_names;
+
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// The record kinds that each have their own sync file, in an order that applies a
 /// relationship's target before its owner where the kinds allow it.
@@ -49,9 +52,10 @@ pub enum SyncKind {
     Document,
     WorkspaceInstructions,
     Plan,
-    Ticket,
-    /// Before Automations, whose steps name agents.
+    /// Before the tickets assigned to one, which may name it, and before
+    /// Automations, whose steps name agents.
     AutomationAgent,
+    Ticket,
     Automation,
     AgentMemory,
     RecordOrigin,
@@ -72,8 +76,8 @@ impl SyncKind {
         Self::Document,
         Self::WorkspaceInstructions,
         Self::Plan,
-        Self::Ticket,
         Self::AutomationAgent,
+        Self::Ticket,
         Self::Automation,
         Self::AgentMemory,
         Self::RecordOrigin,
@@ -1200,7 +1204,7 @@ fn expected(kind: Type) -> String {
         Type::Reference => "a Ticket reference such as T-KQ43".into(),
         Type::Choice(options) => format!("one of {}", options.join(", ")),
         Type::FieldValues => {
-            "field ids with values: text in quotes, a number of at most 15 significant digits, true, or a list of option ids".into()
+            "fields by id or name with values: text in quotes, a number of at most 15 significant digits, true, or a list of options".into()
         }
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
         Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
@@ -1294,7 +1298,17 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
             ticket_tags::validate_choice(name, value)?;
             continue;
         }
-        if matches!(block, "ticket") && field_id(name).is_some() {
+        // A ticket's file may name these; `resolve_ticket_names` turns names into ids.
+        if block == "ticket"
+            && matches!(
+                name.as_str(),
+                "status" | PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT
+            )
+            && matches!(value, SyncValue::Text(text) if !text.trim().is_empty())
+        {
+            continue;
+        }
+        if block == "ticket" && name.starts_with(FIELD_PREFIX) {
             let valid = match value {
                 SyncValue::Text(_) | SyncValue::Flag(true) => true,
                 SyncValue::Number(number) => number
@@ -1302,7 +1316,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
                     .ok()
                     .and_then(canonical_number)
                     .is_some_and(|canonical| canonical == *number),
-                SyncValue::Set(options) => options.iter().all(|id| is_guid(id)),
+                SyncValue::Set(options) => options.iter().all(|option| !option.trim().is_empty()),
                 SyncValue::Flag(false) => false,
             };
             if !valid {
@@ -1689,8 +1703,13 @@ fn typed(
             (_, Raw::Null) => continue,
             (Type::FieldValues, Raw::Map(values)) => {
                 for (field, value) in values {
-                    let value = field_value(value).ok_or_else(invalid)?;
-                    if !is_guid(&field) {
+                    let value = field_value(value).ok_or_else(|| {
+                        bad(format!(
+                            "line 'fields: {field}' must be {}",
+                            expected(Type::FieldValues)
+                        ))
+                    })?;
+                    if field.trim().is_empty() {
                         return Err(invalid());
                     }
                     if let Some(value) = value {
@@ -4358,6 +4377,11 @@ impl Workspace {
     ) -> Result<Vec<MissingTarget>, Error> {
         record.validate()?;
         record.validate_agent_command_policy()?;
+        if record.holds_names() {
+            return Err(bad(
+                "a ticket's record names something in place of its id; sync looks names up",
+            ));
+        }
         crate::write_scope::run(&self.connection, |transaction| {
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;
@@ -4476,13 +4500,7 @@ mod tests {
         for empty in ["false", "[]", "null"] {
             assert_eq!(read(empty).unwrap(), None, "{empty}");
         }
-        for wrong in [
-            "1234567890123456",
-            ".nan",
-            "{a: 1}",
-            "[1]",
-            "[\"Newsletter\"]",
-        ] {
+        for wrong in ["1234567890123456", ".nan", "{a: 1}", "[1]", "[\" \"]"] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
     }
@@ -4538,8 +4556,8 @@ attachment_tags: tags group_values
 project: name
 document: title created_at tags origin_activity trashed kept pinned
 plan: name archived spec documents
-ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation_agent: name harness model turn_limit time_limit_minutes read_files edit_files run_commands any_command allowed_commands use_web trashed
+ticket: ref title status project_status project assigned_agent fields plan parent blocked_by blocked_since blocked_by_removed parent_removed related discovered duplicate_of duplicate_restore duplicate_restore_project_status tags documents attachments trashed following reminder source_provider source_external_id source_locator source_display source_url source_origin source_linked_at source_authority source_authority_changed_at source_state source_closure_reason source_updated_at
 automation: name trashed
 record_origin: record_kind record_id ticket_id created_at actor device_label checkout_label channel source_label from_status to_status work_action
 <!-- ticketd:activity -->: reported_at updated_at agent document
