@@ -29,6 +29,13 @@ pub(crate) fn trimmed<'a>(
     Ok(name)
 }
 
+/// The position a sync file gives, `0` without one. None when it is not a whole number, or
+/// so large that no row could be put beside it.
+pub(crate) fn read_position(value: Option<&str>) -> Option<i64> {
+    let position: i64 = value.unwrap_or("0").parse().ok()?;
+    (position.unsigned_abs() < 1 << 52).then_some(position)
+}
+
 /// The position of a row that goes to `index` among `others`, their ids and positions in
 /// order. Only when no gap is left there are they numbered again, through `renumber`.
 pub(crate) fn position_at(
@@ -50,4 +57,23 @@ pub(crate) fn position_at(
         (None, Some(&(_, above))) => above - GAP,
         (None, None) => GAP,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_position;
+
+    #[test]
+    fn a_position_from_a_file_leaves_room_beside_it() {
+        assert_eq!(read_position(None), Some(0));
+        assert_eq!(read_position(Some("-1500")), Some(-1500));
+        for refused in [
+            "1.5",
+            "first",
+            "9223372036854775807",
+            "-9223372036854775808",
+        ] {
+            assert_eq!(read_position(Some(refused)), None, "{refused}");
+        }
+    }
 }

@@ -3574,12 +3574,13 @@ impl Apply<'_> {
             ) => put(c, table, field, id, &flag)?,
             (SyncKind::ProjectField, "project") => put(c, table, "project_id", id, &value)?,
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
-            (SyncKind::TicketFieldOption | SyncKind::ProjectField, "position") => {
-                let position: i64 = value
-                    .unwrap_or("0")
-                    .parse()
-                    .map_err(|_| bad("field 'position' must be a whole number"))?;
-                put(c, table, field, id, &position)?
+            (
+                SyncKind::ProjectStatus | SyncKind::TicketFieldOption | SyncKind::ProjectField,
+                "position",
+            ) => {
+                let position = crate::ordered_names::read_position(value)
+                    .ok_or_else(|| bad("field 'position' must be a whole number"))?;
+                put(c, table, field, id, &position)?;
             }
             (SyncKind::ProjectField, "on_cards") => put(c, table, field, id, &flag)?,
             (SyncKind::ProjectField, "types") => put(
@@ -3711,13 +3712,6 @@ impl Apply<'_> {
             }
             (SyncKind::ProjectStatus, "status_kind") => put(c, table, "kind", id, &value)?,
             (SyncKind::ProjectStatus, "color") => put(c, table, field, id, &value)?,
-            (SyncKind::ProjectStatus, "position") => {
-                let position: i64 = value
-                    .unwrap_or("0")
-                    .parse()
-                    .map_err(|_| bad("field 'position' must be a whole number"))?;
-                put(c, table, field, id, &position)?;
-            }
             (SyncKind::ProjectStatus, "default") => put(c, table, "is_default", id, &flag)?,
             (_, "name" | "title" | "status" | "created_at") => put(c, table, field, id, &value)?,
             (SyncKind::Project, "archived") => {

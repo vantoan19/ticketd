@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used)] // Setup and sync runs that fail must fail the test.
 
 use ticketd_core::{
-    MarkdownExportSource, ProjectStatusEdit, ProjectStatuses, Status, StatusPlace, SyncKind,
-    SyncValue, TicketPatch, TicketTagColor, Workspace,
+    MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status, StatusPlace,
+    SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -99,9 +99,15 @@ impl Two {
             .unwrap()
     }
 
+    /// The Project's own statuses. The list also ends with the built-in Canceled.
+    fn own(&self, device: usize) -> Vec<ProjectStatus> {
+        let mut statuses = self.statuses(device).statuses;
+        statuses.retain(|status| status.id.is_some());
+        statuses
+    }
+
     fn names(&self, device: usize) -> Vec<String> {
-        self.statuses(device)
-            .statuses
+        self.own(device)
             .into_iter()
             .map(|status| status.name)
             .collect()
@@ -211,7 +217,7 @@ fn a_rename_a_recolor_and_two_reorders_combine() {
                 "Writing"
             ]
         );
-        let writing = two.statuses(1).statuses.pop().unwrap();
+        let writing = two.own(1).pop().unwrap();
         assert_eq!(writing.color, TicketTagColor::Red);
         two.assert_same(&[]);
     }
@@ -441,7 +447,7 @@ fn two_statuses_of_one_name_both_stay_and_the_name_picks_neither() {
         .unwrap_err();
     assert!(error.to_string().contains("two statuses"), "{error}");
     // Either one stays editable.
-    let second = two.statuses(0).statuses.pop().unwrap().id.unwrap();
+    let second = two.own(0).pop().unwrap().id.unwrap();
     two.edit(
         0,
         &second,
