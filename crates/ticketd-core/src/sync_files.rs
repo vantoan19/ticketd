@@ -2406,6 +2406,17 @@ fn read_record(c: &Connection, kind: SyncKind, id: &str) -> Result<Option<SyncRe
     }
     let mut record = read_record_before_source_presentation(c, kind, id)?;
     if let Some(record) = &mut record {
+        // Read here and not with the record's row: migrations read older tables.
+        if kind == SyncKind::Ticket {
+            for (sql, name) in [(
+                "SELECT assigned_agent_id FROM tickets WHERE id = ?1",
+                ASSIGNED_AGENT,
+            )] {
+                for values in rows(c, sql, id, &[name])? {
+                    record.fields.extend(values);
+                }
+            }
+        }
         for part in &mut record.parts {
             if part.kind != SyncPartKind::Evidence {
                 continue;
@@ -2775,10 +2786,6 @@ fn read_record_before_source_presentation(
                     "trashed",
                     "following",
                 ],
-            ),
-            (
-                "SELECT assigned_agent_id FROM tickets WHERE id = ?1",
-                &[ASSIGNED_AGENT],
             ),
             (
                 "SELECT parent_id FROM ticket_parents WHERE child_id = ?1",

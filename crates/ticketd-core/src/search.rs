@@ -582,9 +582,10 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t"),
-                crate::statuses::ref_sql("t")
+                crate::statuses::ref_sql("t"),
+                crate::assigned_agent::ref_sql("t")
             );
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
@@ -617,7 +618,7 @@ impl Workspace {
                         availability: row.get(8)?,
                         local_number: row.get(9)?,
                         project_status: row.get(10)?,
-                        assigned_agent: None,
+                        assigned_agent: row.get(11)?,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
