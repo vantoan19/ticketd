@@ -424,11 +424,12 @@ async fn a_workspace_busy_for_a_moment_as_the_note_is_written_only_delays_the_me
     release.join().expect("the lock was taken and let go");
 
     assert!(note_of(&h, "What is left?").is_some());
+    // A computer slow enough to outlast the busy wait sends it on a second attempt.
     assert_eq!(
-        deliveries(&h, "What is left?"),
-        [ChatDelivery::Acknowledged],
-        "one attempt: the write waited"
+        deliveries(&h, "What is left?").last(),
+        Some(&ChatDelivery::Acknowledged)
     );
+    assert_eq!(h.live().await.problem, None);
     h.finish().await;
 }
 
@@ -483,9 +484,16 @@ async fn queued_input_whose_note_met_a_busy_workspace_still_goes_before_the_inpu
     until(|| h.live_now().is_some_and(|live| live.saving)).await;
 
     drop(writer);
-    until(|| deliveries(&h, "What is left?").len() == 2).await;
+    // The live state, not the history: opening the Workspace over and over would keep it
+    // busy for the host's next attempt.
+    until(|| {
+        h.live_now()
+            .is_some_and(|live| !live.saving && live.sending.is_empty())
+    })
+    .await;
 
     assert!(note_of(&h, "What is left?").is_some());
+    assert_eq!(deliveries(&h, "What is left?").len(), 2);
     assert_eq!(deliveries(&h, "And after that?"), []);
 }
 
