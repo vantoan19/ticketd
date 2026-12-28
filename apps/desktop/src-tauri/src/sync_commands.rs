@@ -801,8 +801,25 @@ struct Content {
     body: String,
 }
 
-/// A version that names only its kind shows that kind's default, so it equals one
-/// that names a status.
+/// The default status of each kind in a record's Project, as (kind, ID): what a
+/// version that names only its kind shows.
+type Defaults = Vec<(String, String)>;
+
+fn defaults(workspace: &Workspace, record: &SyncRecord) -> Defaults {
+    Some(text(record, "project"))
+        .filter(|project| !project.is_empty())
+        .and_then(|project| workspace.project_statuses(&project).ok())
+        .map(|listed| {
+            listed
+                .statuses
+                .into_iter()
+                .filter(|status| status.default)
+                .filter_map(|status| Some((status.kind.to_string(), status.id?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 impl PartialEq for Content {
     fn eq(&self, other: &Self) -> bool {
         self.title == other.title && self.body == other.body && self.same_status(other)
@@ -810,20 +827,29 @@ impl PartialEq for Content {
 }
 
 impl Content {
-    fn of(kind: RecordKind, record: &SyncRecord) -> Self {
+    fn of(kind: RecordKind, record: &SyncRecord, defaults: &Defaults) -> Self {
         Self {
             title: text(record, "title"),
             status: (kind == RecordKind::Ticket).then(|| text(record, "status")),
             project_status: Some(text(record, "project_status")).filter(|id| !id.is_empty()),
             body: text(record, "body"),
         }
+        .shown(defaults)
+    }
+
+    /// Name the status a version that names only its kind shows.
+    fn shown(mut self, defaults: &Defaults) -> Self {
+        if self.project_status.is_none() {
+            self.project_status = self.status.as_ref().and_then(|status| {
+                let found = defaults.iter().find(|(kind, _)| kind == status);
+                found.map(|(_, id)| id.clone())
+            });
+        }
+        self
     }
 
     fn same_status(&self, other: &Self) -> bool {
-        self.status == other.status
-            && (self.project_status.is_none()
-                || other.project_status.is_none()
-                || self.project_status == other.project_status)
+        self.status == other.status && self.project_status == other.project_status
     }
 
     fn fields(self) -> Vec<(&'static str, String)> {
@@ -833,13 +859,14 @@ impl Content {
         fields
     }
 
-    fn saved(version: Version) -> Self {
+    fn saved(version: Version, defaults: &Defaults) -> Self {
         Self {
             title: version.title.unwrap_or_default(),
             status: version.status.map(|status| status.to_string()),
             project_status: version.project_status.map(|status| status.id),
             body: version.body,
         }
+        .shown(defaults)
     }
 
     /// The fields whose value is not the one `current` has, with both values.
@@ -886,6 +913,7 @@ fn versions(
 ) -> Outcome<Vec<VersionEntry>> {
     // Also what rejects an id that is not a record of this kind.
     let record = workspace.export_sync_record(sync_kind(kind), id)?;
+    let defaults = defaults(workspace, &record);
     if let Some(storage) = source.storage() {
         // Without sync there is simply nothing earlier.
         let Some(bound) = bound else {
@@ -906,8 +934,16 @@ fn versions(
         // the current content is listed and shows as unchanged when selected.
         revisions.reverse();
         if let Some(newest) = revisions.first() {
-            let held = version_content(workspace, Some(bound), kind, id, source, &newest.version)
-                .is_ok_and(|content| content == Content::of(kind, &record));
+            let held = version_content(
+                workspace,
+                Some(bound),
+                kind,
+                id,
+                source,
+                &newest.version,
+                &defaults,
+            )
+            .is_ok_and(|content| content == Content::of(kind, &record, &defaults));
             if held {
                 revisions.remove(0);
             }
@@ -915,7 +951,7 @@ fn versions(
         // A version this desktop holds is also what the storage got when it uploaded
         // it: that revision is the same version, so it is listed once, as this desktop's.
         let kept = kept_here(workspace, kind, id, &record)?;
-        let revisions = unheld(bound, kind, id, storage, revisions, kept);
+        let revisions = unheld(bound, kind, id, storage, revisions, kept, &defaults);
         // ponytail: who wrote a revision and what it changed would cost a download
         // each; fetch them if the Drive list needs more than times.
         return Ok(revisions
@@ -941,8 +977,8 @@ fn versions(
         .enumerate()
         .map(|(index, version)| {
             // A row names what selecting it shows: where the version differs from now.
-            let changed = Content::saved(workspace.version(version.id)?)
-                .differences(Content::of(kind, &record), workspace)
+            let changed = Content::saved(workspace.version(version.id)?, &defaults)
+                .differences(Content::of(kind, &record, &defaults), workspace)
                 .into_iter()
                 .map(|difference| difference.field.to_owned())
                 .collect();
@@ -982,10 +1018,11 @@ fn kept_here(
         RecordKind::Ticket => text(record, "ref"),
         RecordKind::Document => id.to_owned(),
     };
+    let defaults = defaults(workspace, record);
     workspace
         .versions(kind, &reference)?
         .iter()
-        .map(|version| Ok(Content::saved(workspace.version(version.id)?)))
+        .map(|version| Ok(Content::saved(workspace.version(version.id)?, &defaults)))
         .collect()
 }
 
@@ -1005,6 +1042,7 @@ fn unheld(
     storage: &str,
     revisions: Vec<RemoteRevision>,
     mut kept: Vec<Content>,
+    defaults: &Defaults,
 ) -> Vec<RemoteRevision> {
     let mut read = 0;
     revisions
@@ -1015,7 +1053,7 @@ fn unheld(
             }
             read += 1;
             // A revision that cannot be read is listed; opening it says why.
-            let Ok(content) = stored_content(bound, kind, id, storage, revision) else {
+            let Ok(content) = stored_content(bound, kind, id, storage, revision, defaults) else {
                 return true;
             };
             match kept.iter().position(|held| *held == content) {
@@ -1037,6 +1075,7 @@ fn version_content(
     id: &str,
     source: Source,
     version: &str,
+    defaults: &Defaults,
 ) -> Outcome<Content> {
     let missing = || rejected("This version is no longer available");
     match source {
@@ -1048,7 +1087,7 @@ fn version_content(
             if saved.kind != kind || saved.record_id != id {
                 return missing();
             }
-            Ok(Content::saved(saved))
+            Ok(Content::saved(saved, defaults))
         }
         Source::Drive | Source::S3 => {
             let storage = source.storage().unwrap_or_default();
@@ -1073,7 +1112,7 @@ fn version_content(
             let Some(revision) = revisions.iter().find(|known| known.version == version) else {
                 return missing();
             };
-            stored_content(bound, kind, id, storage, revision)
+            stored_content(bound, kind, id, storage, revision, defaults)
         }
     }
 }
@@ -1085,6 +1124,7 @@ fn stored_content(
     id: &str,
     storage: &str,
     revision: &RemoteRevision,
+    defaults: &Defaults,
 ) -> Outcome<Content> {
     let missing = || rejected("This version is no longer available");
     let version = revision.version.as_str();
@@ -1114,7 +1154,7 @@ fn stored_content(
     if record.holds_names() {
         return rejected("This version was edited by hand with names and cannot be shown");
     }
-    Ok(Content::of(kind, &record))
+    Ok(Content::of(kind, &record, defaults))
 }
 
 fn version_detail(
@@ -1125,8 +1165,10 @@ fn version_detail(
     source: Source,
     version: &str,
 ) -> Outcome<VersionDetail> {
-    let current = Content::of(kind, &workspace.export_sync_record(sync_kind(kind), id)?);
-    let earlier = version_content(workspace, bound, kind, id, source, version)?;
+    let record = workspace.export_sync_record(sync_kind(kind), id)?;
+    let defaults = defaults(workspace, &record);
+    let current = Content::of(kind, &record, &defaults);
+    let earlier = version_content(workspace, bound, kind, id, source, version, &defaults)?;
     Ok(VersionDetail {
         fields: earlier.differences(current, workspace),
     })
@@ -1147,7 +1189,8 @@ fn restore(
 ) -> Outcome<()> {
     check_request_id(request_id)?;
     let record = workspace.export_sync_record(sync_kind(kind), id)?;
-    let earlier = version_content(workspace, bound, kind, id, source, version)?;
+    let defaults = defaults(workspace, &record);
+    let earlier = version_content(workspace, bound, kind, id, source, version, &defaults)?;
     let request = match (source, kind) {
         (Source::Local, _) => match version.parse() {
             Ok(id) => WriteRequest::RestoreVersion { id },
@@ -2400,6 +2443,68 @@ mod tests {
             ),
             ("Editing", "In progress")
         );
+    }
+
+    #[test]
+    fn a_version_from_before_the_project_had_statuses_means_the_default_of_its_kind() {
+        let mut desks = desks();
+        let folder = desks._directory.path().to_str().unwrap().to_owned();
+        let project = desks.there.create_project("Web", &folder).unwrap().id;
+        let ticket = desks
+            .there
+            .create_ticket_in_project("Fix login", Some(&project))
+            .unwrap();
+        let reference = ticket.reference.as_str();
+        let started = TicketPatch {
+            status: Some(Status::InProgress),
+            ..Default::default()
+        };
+        desks.there.change_ticket(reference, started).unwrap();
+        desks.remote.set_now("2026-03-01T09:00:00Z");
+        desks.sync_there();
+        desks
+            .there
+            .add_project_status(
+                &project,
+                "Drafting",
+                Status::InProgress,
+                ticketd_core::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        let named = TicketPatch {
+            project_status: Some("Drafting".into()),
+            ..Default::default()
+        };
+        desks.there.change_ticket(reference, named).unwrap();
+        desks.remote.set_now("2026-03-02T09:00:00Z");
+        desks.sync_there();
+        desks.sync_here();
+        let (kind, id) = (RecordKind::Ticket, ticket.id.as_str());
+
+        let bound = Some(&desks.bound);
+        let list = versions(&desks.here, bound, kind, id, Source::S3).unwrap();
+        let detail = version_detail(&desks.here, bound, kind, id, Source::S3, &list[0].id).unwrap();
+        assert_eq!(
+            detail.fields,
+            [VersionField {
+                field: "status",
+                value: "In progress".into(),
+                current: "Drafting".into()
+            }]
+        );
+        restore(
+            &mut desks.here,
+            bound,
+            kind,
+            id,
+            Source::S3,
+            &list[0].id,
+            "r",
+        )
+        .unwrap();
+        let restored = desks.here.show_ticket(reference).unwrap();
+        assert_eq!(restored.project_status.unwrap().name, "In progress");
     }
 
     #[test]

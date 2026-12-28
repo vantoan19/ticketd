@@ -32,6 +32,7 @@ import {
   formatNumber,
   parseDay,
   parseNumber,
+  withScheme,
 } from "./fields";
 import { MonthGrid } from "./MonthGrid";
 import { RailRow } from "./RailSection";
@@ -158,16 +159,22 @@ function InlineValue(props: Props) {
     if (busy.current) return;
     if (!current.failure && current.draft === current.initial)
       return close(focus);
+    const typed = current.draft.trim();
     const next =
       field.type === "number"
         ? parseNumber(current.draft)
-        : current.draft.trim() || null;
+        : (field.type === "link" ? withScheme(typed) : typed) || null;
     busy.current = true;
     try {
       await save(next, base);
-      close(focus);
+      // Text typed since stays, against the value just saved. No entry: Escape.
+      const typed = unsaved.get(key)?.draft;
+      if (typed === undefined) return;
+      if (typed === current.draft) return close(focus);
+      keep({ draft: typed, initial: current.draft, base: next });
     } catch (reason) {
-      keep({ ...current, failure: describe(reason, field) });
+      const draft = unsaved.get(key)?.draft ?? current.draft;
+      keep({ ...current, draft, failure: describe(reason, field) });
     } finally {
       busy.current = false;
     }
@@ -292,13 +299,22 @@ function DateValue(props: Props) {
   });
   const busy = useRef(false);
   const cancelled = useRef(false);
+  // Whether the person typed since the running save began.
+  const retyped = useRef(false);
 
   /** `typed` is what the box shows; a day picked in the month has none. */
   async function commit(next: FieldInput, base = edit.base) {
     if (busy.current) return;
     busy.current = true;
+    retyped.current = false;
     try {
       await save(next, base);
+      if (retyped.current) {
+        const initial = next ? formatDay(String(next), { weekday: true }) : "";
+        setEdit(({ draft }) => ({ draft, initial, base: next }));
+        setOpen(true);
+        return;
+      }
       setEdit((current) => ({ ...current, draft: current.initial }));
       setOpen(false);
     } catch (reason) {
@@ -365,7 +381,10 @@ function DateValue(props: Props) {
         <MonthGrid
           value={day}
           text={edit.draft}
-          onText={(draft) => setEdit({ ...edit, draft })}
+          onText={(draft) => {
+            retyped.current = true;
+            setEdit({ ...edit, draft });
+          }}
           onSubmit={() => submit()}
           onPick={(picked) => {
             // The box says what is being saved, so that Retry sends it.

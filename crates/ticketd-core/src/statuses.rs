@@ -107,10 +107,13 @@ pub(crate) fn default_sql(project: &str, kind: &str) -> String {
     )
 }
 
-/// The id of the Project status the ticket row `row` shows, empty for a built-in one.
+/// The id of the Project status the ticket row `row` shows, empty for a built-in one. A
+/// ticket that names a deleted status shows what one that names only its kind would.
 pub(crate) fn shown_sql(row: &str) -> String {
     format!(
-        "COALESCE({row}.project_status_id, {})",
+        "COALESCE(CASE WHEN EXISTS (SELECT 1 FROM project_statuses ps_g
+                 WHERE ps_g.id = {row}.project_status_id AND ps_g.trashed = 1)
+             THEN NULL ELSE {row}.project_status_id END, {})",
         default_sql(&format!("{row}.project_id"), &format!("{row}.status"))
     )
 }
@@ -196,7 +199,8 @@ fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
          DROP TRIGGER IF EXISTS ticket_status_pair_update;
          CREATE TRIGGER ticket_status_pair_insert BEFORE INSERT ON tickets WHEN {pair} BEGIN {refuse} END;
          CREATE TRIGGER ticket_status_pair_update BEFORE UPDATE OF status, project_id, project_status_id ON tickets
-         WHEN {pair} BEGIN {refuse} END;
+         WHEN (OLD.status IS NOT NEW.status OR OLD.project_id IS NOT NEW.project_id
+             OR OLD.project_status_id IS NOT NEW.project_status_id) AND {pair} BEGIN {refuse} END;
 
          DROP TRIGGER IF EXISTS workspace_event_ticket_status_changed;
          CREATE TRIGGER workspace_event_ticket_status_changed AFTER UPDATE OF status, project_status_id ON tickets
@@ -408,6 +412,14 @@ pub(crate) fn kind_of(connection: &Connection, id: &str) -> Result<Option<Status
         .optional()?
         .map(|kind| kind.parse::<Status>())
         .transpose()?)
+}
+
+/// The name of a status, deleted ones too.
+pub(crate) fn name_of(connection: &Connection, id: &str) -> Option<String> {
+    connection
+        .prepare_cached("SELECT name FROM project_statuses WHERE id = ?1")
+        .and_then(|mut read| read.query_row([id], |row| row.get(0)))
+        .ok()
 }
 
 /// The ID the ticket stores and the ID it shows.
@@ -624,6 +636,12 @@ fn find<'a>(rows: &'a [Row], text: &str) -> Result<Option<&'a Row>, Error> {
 
 fn required<'a>(rows: &'a [Row], text: &str) -> Result<&'a Row, Error> {
     find(rows, text)?.ok_or_else(|| {
+        // The list shows the built-in status of a kind the Project has none of.
+        if let Some(kind) = Status::parse_loose(text.trim())
+            && rows.iter().all(|row| row.kind != kind)
+        {
+            return Error::ProjectStatus(format!("'{kind}' is built in and can't be changed"));
+        }
         let choices: Vec<_> = rows.iter().map(|row| row.name.as_str()).collect();
         Error::ProjectStatus(format!(
             "'{text}' is not a status of this Project; choose one of: {}",
@@ -660,10 +678,18 @@ fn valid_kind(kind: Status) -> Result<(), Error> {
     Ok(())
 }
 
-fn insert(connection: &Connection, project_id: &str, row: &Row) -> Result<(), Error> {
+fn insert(
+    connection: &Connection,
+    project_id: &str,
+    row: &Row,
+    on_conflict: &str,
+) -> Result<(), Error> {
     connection.execute(
-        "INSERT INTO project_statuses (id, project_id, name, kind, color, position, is_default)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        &format!(
+            "INSERT INTO project_statuses
+                 (id, project_id, name, kind, color, position, is_default)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) {on_conflict}"
+        ),
         params![
             row.id,
             project_id,
@@ -746,8 +772,17 @@ fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error
     if !existing.is_empty() {
         return Ok(existing);
     }
+    // Their IDs are fixed. Two desktops can between them have deleted all four, so bring
+    // the rows back where they are still there.
     for row in first_rows(project_id) {
-        insert(connection, project_id, &row)?;
+        insert(
+            connection,
+            project_id,
+            &row,
+            "ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
+                 color = excluded.color, position = excluded.position,
+                 is_default = excluded.is_default, trashed = 0",
+        )?;
     }
     rows(connection, project_id)
 }
@@ -861,9 +896,21 @@ fn keep_one(
     Ok(())
 }
 
+/// Whether tickets of a deleted `row` need no new status: the built-in Canceled is always
+/// there, so the last Canceled status of a Project leaves them with it.
+fn falls_back(all: &[Row], row: &Row) -> bool {
+    row.kind == Status::Canceled
+        && all
+            .iter()
+            .all(|other| other.id == row.id || other.kind != row.kind)
+}
+
 /// Where the app suggests that tickets go: a status of the same kind, the default first,
-/// else the one before it in the order, else the one after it.
+/// else the one before it in the order, else the one after it. None when they need none.
 fn suggested(all: &[Row], row: &Row) -> Option<ProjectStatusRef> {
+    if falls_back(all, row) {
+        return None;
+    }
     let index = all.iter().position(|other| other.id == row.id)?;
     let others = || all.iter().filter(|other| other.id != row.id);
     others()
@@ -915,6 +962,8 @@ fn change_kind(
         .prepare("SELECT reference FROM tickets WHERE project_status_id = ?1 ORDER BY number")?
         .query_map([&row.id], |ticket| ticket.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    let own_actor = events::actor(scope)?;
+    events::set_actor(scope, Some(Acting::StatusSetup))?;
     for reference in tickets {
         move_ticket(
             scope,
@@ -924,6 +973,7 @@ fn change_kind(
             None,
         )?;
     }
+    events::set_actor(scope, own_actor)?;
     keep_default(scope, project_id, row.kind)?;
     keep_default(scope, project_id, kind)
 }
@@ -1031,6 +1081,7 @@ impl Workspace {
                     color,
                     position,
                 },
+                "",
             )?;
             list(scope, project_id)
         })
@@ -1121,7 +1172,7 @@ impl Workspace {
             keep_default(scope, project_id, row.kind)?;
             let switched_off = automations::enabled_using_status(scope, &row.id)?;
             let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusRemoval))?;
+            events::set_actor(scope, Some(Acting::StatusSetup))?;
             let mut tickets = Vec::new();
             match target {
                 Some(target) => {
@@ -1139,7 +1190,7 @@ impl Workspace {
                         });
                     }
                 }
-                None if !references.is_empty() => {
+                None if !references.is_empty() && !falls_back(&existing, row) => {
                     return Err(Error::ProjectStatus(format!(
                         "{} has {} ticket{}; name the status they move to, for example '{}'",
                         row.name,
@@ -1235,7 +1286,7 @@ impl Workspace {
                 params![default, id],
             )?;
             let own_actor = events::actor(scope)?;
-            events::set_actor(scope, Some(Acting::StatusRemoval))?;
+            events::set_actor(scope, Some(Acting::StatusSetup))?;
             let mut skipped = Vec::new();
             for ticket in &removal.tickets {
                 // The history row is the receipt: it must be this removal's move, and

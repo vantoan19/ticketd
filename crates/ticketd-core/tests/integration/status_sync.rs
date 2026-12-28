@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used)] // Setup and sync runs that fail must fail the test.
 
 use ticketd_core::{
-    MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status, StatusPlace,
-    SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
+    FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status,
+    StatusPlace, SyncKind, SyncValue, TicketPatch, TicketTagColor, Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
@@ -686,4 +686,232 @@ fn a_kind_chosen_while_the_status_is_waiting_replaces_it() {
     let key = RemoteKey::new(RemoteKind::Ticket, shown.id);
     let file = String::from_utf8(two.devices.desks.file(&key).1).unwrap();
     assert!(!file.contains(&drafting), "{file}");
+}
+
+#[test]
+fn every_status_deleted_between_two_desktops_leaves_a_project_that_can_start_again() {
+    let mut two = two();
+    two.add(0, "Backlog", Status::Todo);
+    two.add(0, "Shipped", Status::Done);
+    two.settle(FIRST);
+    // Each desktop keeps a Todo and a Done status; the other one deletes those.
+    two.delete(0, "Todo", "Backlog");
+    two.delete(0, "Done", "Shipped");
+    two.delete(1, "Backlog", "Todo");
+    two.delete(1, "Shipped", "Done");
+    two.delete(0, "In progress", "Backlog");
+    two.delete(0, "In review", "Backlog");
+    two.settle(FIRST);
+    assert_eq!(two.names(0), [""; 0]);
+
+    two.add(0, "Drafting", Status::InProgress);
+    two.settle(FIRST);
+    assert_eq!(
+        two.names(1),
+        ["Todo", "In progress", "In review", "Done", "Drafting"]
+    );
+    two.assert_same(&[]);
+}
+
+#[test]
+fn two_desktops_that_move_the_same_status_agree_and_nothing_waits_for_review() {
+    for order in ORDERS {
+        let mut two = two();
+        two.add(0, "Drafting", Status::InProgress);
+        two.settle(FIRST);
+        for (device, place) in [
+            (0, StatusPlace::Before("Todo")),
+            (1, StatusPlace::After("Todo")),
+        ] {
+            two.devices.workspaces[device]
+                .move_project_status(&two.project, "Done", place)
+                .unwrap();
+        }
+        two.settle(order);
+        two.assert_same(&[]);
+    }
+}
+
+/// The desk's Workspace as `backup` left it, connected to the folder again.
+fn restore_the_desk(devices: &mut Devices, backup: &std::path::Path) {
+    let path = devices.desks.directory.path().join("desk");
+    drop(devices.workspaces.remove(0));
+    Workspace::restore(&path, backup).unwrap();
+    let mut desk = Workspace::open(&path).unwrap();
+    desk.sync_reconnect(&devices.remote).unwrap();
+    devices.workspaces.insert(0, desk);
+}
+
+/// Two desktops whose journal lets one be restored, sharing a Project.
+fn restorable() -> (Devices, String, tempfile::TempDir) {
+    let mut devices = Devices::with_rollback_journal(&["desk", "laptop"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let project = devices.workspaces[0]
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    for device in [0, 1] {
+        devices.sync(device);
+    }
+    (devices, project, checkout)
+}
+
+fn both(devices: &mut Devices) {
+    for device in [0, 1, 0, 1] {
+        devices.sync(device);
+    }
+}
+
+fn rename(workspace: &mut Workspace, project: &str, from: &str, to: &str) {
+    let edit = ProjectStatusEdit {
+        name: Some(to.into()),
+        ..Default::default()
+    };
+    workspace.edit_project_status(project, from, edit).unwrap();
+}
+
+fn status_names(workspace: &Workspace, project: &str) -> Vec<String> {
+    let listed = workspace.project_statuses(project).unwrap();
+    listed
+        .statuses
+        .into_iter()
+        .map(|status| status.name)
+        .collect()
+}
+
+/// What waits for review on the desk: the records' kinds, and their fields' names.
+fn in_review(workspace: &Workspace) -> Vec<(SyncKind, Vec<String>)> {
+    let mut waiting: Vec<_> = workspace
+        .sync_conflicts()
+        .unwrap()
+        .into_iter()
+        .map(|conflict| {
+            let mut fields: Vec<_> = conflict.fields.into_iter().map(|f| f.field).collect();
+            fields.sort();
+            (conflict.kind, fields)
+        })
+        .collect();
+    waiting.sort_by_key(|(_, fields)| fields.clone());
+    waiting
+}
+
+#[test]
+fn a_restored_older_name_of_a_built_in_status_goes_to_review() {
+    let (mut devices, project, _checkout) = restorable();
+    rename(&mut devices.workspaces[0], &project, "Todo", "Ideas");
+    both(&mut devices);
+    let backup = devices.desks.directory.path().join("backup.sqlite3");
+    devices.workspaces[0].backup(&backup).unwrap();
+    rename(&mut devices.workspaces[0], &project, "Ideas", "Todo");
+    both(&mut devices);
+
+    restore_the_desk(&mut devices, &backup);
+    both(&mut devices);
+
+    // As with any field, the restored desktop keeps its value and is asked.
+    assert_eq!(
+        in_review(&devices.workspaces[0]),
+        [(SyncKind::ProjectStatus, vec!["name".to_owned()])]
+    );
+}
+
+#[test]
+fn a_backup_older_than_a_rename_and_a_deletion_asks_about_each_difference() {
+    let (mut devices, project, _checkout) = restorable();
+    let desk = &mut devices.workspaces[0];
+    desk.add_project_status(
+        &project,
+        "Drafting",
+        Status::InProgress,
+        TicketTagColor::Red,
+        None,
+    )
+    .unwrap();
+    desk.add_project_field(&project, "Channel", FieldType::Single, false, &[], None)
+        .unwrap();
+    for option in ["Print", "Blog"] {
+        desk.add_field_option(&project, "Channel", option, TicketTagColor::Neutral, None)
+            .unwrap();
+    }
+    both(&mut devices);
+    let backup = devices.desks.directory.path().join("backup.sqlite3");
+    devices.workspaces[0].backup(&backup).unwrap();
+    let desk = &mut devices.workspaces[0];
+    rename(desk, &project, "Drafting", "Writing");
+    desk.delete_project_status(&project, "In review", Some("Done"), None)
+        .unwrap();
+    desk.edit_field_option(&project, "Channel", "Print", Some("Paper"), None)
+        .unwrap();
+    desk.delete_field_option(&project, "Channel", "Blog")
+        .unwrap();
+    both(&mut devices);
+
+    restore_the_desk(&mut devices, &backup);
+    both(&mut devices);
+
+    // The restored desktop keeps what it has, and is asked about each.
+    let waiting = in_review(&devices.workspaces[0]);
+    for expected in [
+        (SyncKind::ProjectStatus, "name"),
+        (SyncKind::ProjectStatus, "trashed"),
+        (SyncKind::TicketFieldOption, "name"),
+        (SyncKind::TicketFieldOption, "trashed"),
+    ] {
+        assert!(
+            waiting.iter().any(|(kind, fields)| *kind == expected.0
+                && fields.iter().any(|field| field == expected.1)),
+            "{expected:?} is missing from {waiting:?}"
+        );
+    }
+}
+
+#[test]
+fn a_backup_from_before_a_project_had_statuses_and_fields_takes_the_shared_ones() {
+    let (mut devices, project, _checkout) = restorable();
+    let reference = devices.workspaces[0]
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap()
+        .reference;
+    both(&mut devices);
+    let backup = devices.desks.directory.path().join("backup.sqlite3");
+    devices.workspaces[0].backup(&backup).unwrap();
+    let desk = &mut devices.workspaces[0];
+    desk.add_project_status(
+        &project,
+        "Drafting",
+        Status::InProgress,
+        TicketTagColor::Red,
+        None,
+    )
+    .unwrap();
+    desk.add_project_field(&project, "Budget", FieldType::Number, false, &[], None)
+        .unwrap();
+    desk.change_ticket(
+        &reference,
+        TicketPatch {
+            project_status: Some("Drafting".into()),
+            fields: [("Budget".to_owned(), 10.into())].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    both(&mut devices);
+
+    restore_the_desk(&mut devices, &backup);
+    both(&mut devices);
+
+    // The ticket's kind changed since the backup, so the desk is asked about it.
+    let waiting = in_review(&devices.workspaces[0]);
+    assert!(
+        matches!(waiting.as_slice(), [(SyncKind::Ticket, fields)]
+            if fields.iter().any(|field| field == "status")),
+        "{waiting:?}"
+    );
+    for workspace in &devices.workspaces {
+        assert!(status_names(workspace, &project).contains(&"Drafting".to_owned()));
+        assert_eq!(workspace.project_fields(&project).unwrap().len(), 1);
+    }
+    // What only the folder had is taken.
+    let desk = devices.workspaces[0].show_ticket(&reference).unwrap();
+    assert_eq!(desk.fields[0].value, 10);
 }

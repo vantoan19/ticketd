@@ -240,6 +240,31 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
     assert_eq!(listed["statuses"][0]["name"], "Drafting");
     assert_eq!(listed["statuses"][0]["default"], true);
     assert_eq!(json(&["project", "statuses", p]), listed);
+    json(&[
+        "project",
+        "status",
+        "add",
+        p,
+        "Waiting",
+        "--kind",
+        "in-progress",
+    ]);
+    let moved = json(&[
+        "project",
+        "status",
+        "edit",
+        p,
+        "Waiting",
+        "--kind",
+        "in-review",
+    ]);
+    assert!(
+        moved["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|status| status["name"] == "Waiting" && status["kind"] == "In review")
+    );
 
     let reference = json(&["create", "Film the reel", "--project", p])["reference"]
         .as_str()
@@ -293,6 +318,23 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
         "{}",
         stderr(&output)
     );
+
+    // The list shows Canceled, which is built in.
+    for args in [
+        &["edit", p, "canceled", "--color", "teal"][..],
+        &["move", p, "Canceled", "--before", "Todo"][..],
+        &["delete", p, "Canceled"][..],
+    ] {
+        let output = run(&workspace, &[&["project", "status"], args].concat(), "");
+        assert!(
+            stderr(&output).contains("'Canceled' is built in and can't be changed"),
+            "{}",
+            stderr(&output)
+        );
+    }
+    let output = run(&workspace, &["project", "field", "delete", "--help"], "");
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("The field's name or ID"), "{help}");
 }
 
 #[test]

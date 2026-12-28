@@ -351,7 +351,11 @@ export function TicketBoard({
   // A kind without a status of the Project has a column only while it has tickets.
   const shownColumns = workspace.board.columns.filter(
     (column) =>
-      !column.hideWhenEmpty || column.total || column.tickets.length > 0,
+      // A column that failed to load stays, to say so and offer Retry.
+      !column.hideWhenEmpty ||
+      column.failed ||
+      column.total ||
+      column.tickets.length > 0,
   );
   // Some Project on this Board has statuses of its own, so its names need room.
   const customized =
@@ -1720,30 +1724,36 @@ const BoardCard = memo(function BoardCard({
             />
           </span>
         )}
-        {ticket.assigned_agent && (
-          <Tooltip
-            content={
-              ticket.assigned_agent.available
-                ? assignedName(ticket.assigned_agent)
-                : `${assignedName(ticket.assigned_agent)} is unavailable`
-            }
-          >
-            <span
-              className="board-card-agent"
-              // The face lies over the card, so a click on it is a click on the card.
-              onClick={(event) =>
-                event.currentTarget.parentElement
-                  ?.querySelector("button")
-                  ?.click()
+        {/* The Agent field, where a Project has it, rules the face. */}
+        {ticket.assigned_agent &&
+          !projects
+            .find(({ id }) => id === ticket.project_id)
+            ?.fields?.some(
+              (field) => field.type === "agent" && !field.on_cards,
+            ) && (
+            <Tooltip
+              content={
+                ticket.assigned_agent.available
+                  ? assignedName(ticket.assigned_agent)
+                  : `${assignedName(ticket.assigned_agent)} is unavailable`
               }
             >
-              <AssignedFace agent={ticket.assigned_agent} size={20} />
-              <span className="sr-only">
-                {assignedName(ticket.assigned_agent)}
+              <span
+                className="board-card-agent"
+                // The face lies over the card, so a click on it is a click on the card.
+                onClick={(event) =>
+                  event.currentTarget.parentElement
+                    ?.querySelector("button")
+                    ?.click()
+                }
+              >
+                <AssignedFace agent={ticket.assigned_agent} size={20} />
+                <span className="sr-only">
+                  {assignedName(ticket.assigned_agent)}
+                </span>
               </span>
-            </span>
-          </Tooltip>
-        )}
+            </Tooltip>
+          )}
         {footerTags.length > 0 && (
           <span className="board-card-tags" data-multi={manyTags || undefined}>
             <RowTags

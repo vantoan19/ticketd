@@ -138,7 +138,7 @@ may have been removed, or be on another desktop. An `assigned_agent`
 `ticket_history` row holds the IDs before and after in `from_value` and
 `to_value`, empty for nobody.
 
-`ticket_fields` holds the fields: `id`, `name`, `type` and `trashed`.
+`ticket_fields` holds the fields: `id`, `name` and `type`.
 `ticket_field_options` holds the options of choice fields: `id`, `field_id`,
 `name`, `color`, `position` and `trashed`. A choice value names them by `id`.
 `project_fields` holds each Project's use of one: `id`, `project_id`,

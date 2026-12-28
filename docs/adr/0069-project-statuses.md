@@ -24,7 +24,8 @@ that customize one Project apart create the same four rows.
 
 A move within a kind is a real change: history, Versions, the event log and the
 save guard record it. Its history row has equal kinds, so readers that wait for
-a kind skip it. It carries no record origin, so it is not uploaded.
+a kind skip it. It syncs its record of origin like any status change, and the
+Inbox is not told.
 
 ## Consequences
 
@@ -48,4 +49,11 @@ moves every ticket showing it in one transaction, Trash included, as ordinary
 status changes. A source that decides a ticket's kind can refuse the whole
 deletion. Undo restores the row, then moves back each ticket whose last status
 change is still that move. The history row is the proof, so Undo needs no stored
-receipt.
+receipt. The last Canceled status can be deleted without a target: nothing is
+written, and its tickets show the built-in Canceled. Tickets moved by deleting a
+status, by its Undo or by changing its kind start no Automation.
+
+A desktop that has finished a sync run takes the four first statuses as the
+ancestor of two first changes. After a restore or a reconnect there is none, so a
+difference goes to Needs review. A status's position is never reviewed: the file's
+is taken.

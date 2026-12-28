@@ -1,5 +1,5 @@
-//! The Agent assigned to a ticket. Assigning saves the choice and starts nothing:
-//! no workspace event, Automation, Chat or review request reacts to it.
+//! The Agent assigned to a ticket. Assigning saves the choice, its history row and a
+//! `ticket.assigned` event, which an Automation can react to. It starts no Chat.
 //!
 //! `tickets.assigned_agent_id` has no foreign key, because a ticket can arrive
 //! before its Agent (ADR 0072).
@@ -149,6 +149,44 @@ pub(crate) fn change(
         patch.editing_agent.as_deref(),
     )?;
     Ok(true)
+}
+
+/// The Agent a filter names: a saved one, or a removed one that some ticket still has.
+pub(crate) fn resolve_for_filter(connection: &Connection, text: &str) -> Result<String, Error> {
+    let unsaved = match resolve(connection, "", text) {
+        Ok(id) => return Ok(id),
+        Err(error) => error,
+    };
+    let wanted = text.trim().to_lowercase();
+    let handle = wanted.trim_start_matches('@');
+    let held = connection
+        .prepare(
+            "SELECT DISTINCT t.assigned_agent_id, COALESCE(a.name, ''), COALESCE(a.handle, '')
+               FROM tickets t LEFT JOIN automation_agents a ON a.id = t.assigned_agent_id
+              WHERE t.assigned_agent_id IS NOT NULL AND COALESCE(a.trashed, 1) = 1",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let named: Vec<&String> = held
+        .iter()
+        .filter(|(id, name, saved)| {
+            id == text || name.to_lowercase() == wanted || (!saved.is_empty() && saved == handle)
+        })
+        .map(|(id, _, _)| id)
+        .collect();
+    match named[..] {
+        [id] => Ok(id.clone()),
+        [] => Err(unsaved),
+        _ => Err(Error::AssignedAgent(format!(
+            "'{text}' fits more than one removed Agent. Give its ID."
+        ))),
+    }
 }
 
 /// The ID of the saved Agent with this ID, name or handle. An ID the ticket has held

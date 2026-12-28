@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenuCheckboxItem,
@@ -14,9 +14,10 @@ import type { ProjectField } from "@/lib/api/client";
 import { X } from "@/lib/icons";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { FIELD_ICONS } from "./field-look";
-import { parseDay, parseNumber } from "./fields";
+import { isDay, parseDay, parseNumber } from "./fields";
 import { conditionLabel, type TicketFieldCondition } from "./field-views";
 import { MonthGrid } from "./MonthGrid";
+import "./agent-picker.css";
 import "./fields.css";
 
 type Asked = "before" | "after" | "at_least" | "at_most" | "contains";
@@ -27,6 +28,8 @@ const ASKS: Record<Asked, string> = {
   at_most: "At most…",
   contains: "Contains…",
 };
+
+const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
 
 /** One field's submenu in the Filters menu. */
 export function FieldFilterSub({
@@ -48,6 +51,12 @@ export function FieldFilterSub({
 }) {
   const [asking, setAsking] = useState<Asked | null>(null);
   const [text, setText] = useState("");
+  const [unread, setUnread] = useState(false);
+  const reason = useId();
+  const type_ = (next: string) => {
+    setText(next);
+    setUnread(false);
+  };
   const type = field.type;
   const glyph = <DesktopIcon name={FIELD_ICONS[type]} size={14} />;
   const agentName = (id: string) =>
@@ -103,7 +112,17 @@ export function FieldFilterSub({
                 item(
                   { is: "equals", value: agent.id },
                   agent.name,
-                  <AgentFace agent={agent} size={18} />,
+                  "available" in agent && agent.available === false ? (
+                    <span
+                      className="agent-gone"
+                      data-size={18}
+                      aria-hidden="true"
+                    >
+                      <DesktopIcon name="Bot" size="inherit" />
+                    </span>
+                  ) : (
+                    <AgentFace agent={agent} size={18} />
+                  ),
                 ),
               )
             : [];
@@ -126,16 +145,23 @@ export function FieldFilterSub({
         { is: asking, value },
       ]);
     setAsking(null);
-    setText("");
+    type_("");
   };
-  const submit = () =>
-    answer(
+  // What can't be read stays in the box, to be corrected.
+  const submit = () => {
+    const value =
       type === "date"
         ? parseDay(text)
         : type === "number"
           ? parseNumber(text)
-          : text.trim() || null,
-    );
+          : text.trim() || null;
+    if (value && type === "date" && !isDay(value)) setUnread(true);
+    else if (value && type === "number" && !NUMBER.test(value)) setUnread(true);
+    else answer(value);
+  };
+  const invalid = unread
+    ? { "aria-invalid": true, "aria-describedby": reason }
+    : {};
   return (
     <DropdownMenuSub
       {...sub}
@@ -171,7 +197,8 @@ export function FieldFilterSub({
               <MonthGrid
                 value={null}
                 text={text}
-                onText={setText}
+                onText={type_}
+                invalid={invalid}
                 onSubmit={submit}
                 onPick={answer}
               />
@@ -181,11 +208,18 @@ export function FieldFilterSub({
                 aria-label={`${field.name}: ${ASKS[asking].slice(0, -1)}`}
                 inputMode={type === "number" ? "decimal" : undefined}
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => type_(event.target.value)}
+                {...invalid}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") submit();
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                    submit();
                 }}
               />
+            )}
+            {unread && (
+              <p id={reason} className="filters-menu-unread" role="alert">
+                {type === "date" ? "Not a day" : "Not a number"}
+              </p>
             )}
           </div>
         ) : (

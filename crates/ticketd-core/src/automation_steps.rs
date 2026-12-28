@@ -22,6 +22,14 @@ struct Fields {
     tag: String,
 }
 
+/// The ticket's status as a person reads it: its Project's name for it, else the kind.
+fn status_word(ticket: &crate::Ticket) -> String {
+    ticket
+        .project_status
+        .as_ref()
+        .map_or_else(|| ticket.status.to_string(), |own| own.name.clone())
+}
+
 /// `text` with each field reference replaced by its value. Anything else in double
 /// braces is not a reference and stays as written.
 fn resolve(text: &str, fields: &Fields) -> String {
@@ -86,9 +94,9 @@ impl Workspace {
             | WorkspaceEventType::TicketAssigned => None,
         });
         Ok(Fields {
+            status: status_word(&ticket),
             reference: ticket.reference,
             title: ticket.title,
-            status: ticket.status.to_string(),
             tag: values
                 .and_then(|values| values["tag"].as_str())
                 .unwrap_or_default()
@@ -257,9 +265,9 @@ impl Workspace {
         Ok(Some(resolve(
             text,
             &Fields {
+                status: status_word(&ticket),
                 reference: ticket.reference,
                 title: ticket.title,
-                status: ticket.status.to_string(),
                 tag: tag.unwrap_or_default().to_owned(),
             },
         )))

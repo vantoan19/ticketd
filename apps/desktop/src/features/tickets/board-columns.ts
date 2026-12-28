@@ -62,7 +62,12 @@ export const builtInBoardColumns: BoardColumnSource = {
     name: status,
   })),
   columnOf: (ticket) => ticket.status,
-  move: (ticket, column) => ({ ...ticket, status: column.kind }),
+  move(ticket, column) {
+    const moved = { ...ticket, status: column.kind };
+    // A Project's status belongs to the kind the ticket leaves.
+    if (ticket.status !== column.kind) delete moved.project_status;
+    return moved;
+  },
   filterFor: (column, filter) => ({ ...filter, status: column.kind }),
   total: (counts, column) => counts[countKey(column.id)],
   recount(counts, from, to) {

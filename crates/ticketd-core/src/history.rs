@@ -223,8 +223,8 @@ pub(crate) fn record_at(
     timestamp: Option<&str>,
 ) -> Result<(), Error> {
     let agent = clean_agent(agent);
-    // A move within a kind keeps the two kinds equal. It is history, but not a
-    // change other desktops or the Inbox are told about.
+    // A move within a kind keeps the two kinds equal. It is history, and syncs like
+    // any status change, but the Inbox is not told.
     let moved_within = kind == "status" && from == to;
     if kind == "status"
         && !matches!(

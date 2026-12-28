@@ -66,9 +66,10 @@ pub enum WorkspaceActor {
     /// there. It starts no Automation here: each desktop reacts only to changes
     /// made on it and to its ticket sources (ADR 0012; provisional).
     WorkspaceSync,
-    /// A ticket moved because its status was deleted, or moved back by the Undo. It
-    /// starts no Automation: one deletion could otherwise start dozens of Agents.
-    StatusRemoval,
+    /// A ticket moved because a Project's statuses were set up: its status was deleted,
+    /// moved back by the Undo, or given another kind. It starts no Automation: one change
+    /// could otherwise start dozens of Agents.
+    StatusSetup,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -176,7 +177,7 @@ fn created_values(row: &str) -> String {
 pub(crate) enum Acting {
     Automation,
     Sync,
-    StatusRemoval,
+    StatusSetup,
     /// Log nothing: the first import of a ticket source.
     Silent,
 }
@@ -186,7 +187,7 @@ impl Acting {
         match self {
             Self::Automation => "automation",
             Self::Sync => "sync",
-            Self::StatusRemoval => "status_removal",
+            Self::StatusSetup => "status_setup",
             Self::Silent => "silent",
         }
     }
@@ -210,7 +211,7 @@ pub(crate) fn actor(connection: &Connection) -> Result<Option<Acting>, Error> {
     Ok(kind.map(|kind| match kind.as_str() {
         "automation" => Acting::Automation,
         "sync" => Acting::Sync,
-        "status_removal" => Acting::StatusRemoval,
+        "status_setup" => Acting::StatusSetup,
         _ => Acting::Silent,
     }))
 }

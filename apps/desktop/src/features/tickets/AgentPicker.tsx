@@ -151,6 +151,7 @@ function Choices({ ticket, refresh, close }: Props) {
       onKeyDownCapture={(event) => {
         if (
           event.key !== "Enter" ||
+          event.nativeEvent.isComposing ||
           !(event.target instanceof HTMLInputElement)
         )
           return;

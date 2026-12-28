@@ -233,6 +233,8 @@ export function TagAppearancePage({
                   <RadioGroup.Item
                     key={color}
                     value={color}
+                    // Arrows only move the focus: each choice is saved at once.
+                    onFocus={(event) => event.preventDefault()}
                     aria-label={tagColorName(color)}
                     title={tagColorName(color)}
                     className="grid size-7 shrink-0 place-items-center rounded-full data-[state=checked]:inset-ring-2 data-[state=checked]:inset-ring-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"

@@ -151,7 +151,7 @@ Wherever a status is accepted by `change`, `write` and `batch`, an exact name
 in the ticket's Project wins, then a kind. An unknown name lists the choices.
 Naming only a kind leaves a ticket of that kind unchanged. A new ticket gets the
 default Todo status. Changing a status's kind moves its tickets with it. These
-statuses stay on this computer for now. `list --status` and `search --status` take a
+`list --status` and `search --status` take a
 name too: a kind covers all its statuses, and any other name finds the tickets that
 show it, in the `--project` or in every project.
 

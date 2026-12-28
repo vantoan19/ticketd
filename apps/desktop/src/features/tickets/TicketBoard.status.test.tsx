@@ -359,3 +359,99 @@ test("a kept draft of another Project sends no status of the column's", async ()
   expect(sent).toMatchObject({ status: "In progress", projectId: "vault" });
   expect(sent.projectStatus).toBeUndefined();
 });
+
+async function openPressBoard() {
+  await openBoard();
+  fireEvent.click(screen.getByRole("button", { name: /^Press kit/ }));
+  await settle(20);
+}
+/** Answers the bridge as before, except where `answer` says. */
+function answering(
+  answer: (command: string, filter?: FindFilter) => Promise<unknown> | null,
+) {
+  const usual = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    (command: string, args?: { filter?: FindFilter }) =>
+      answer(command, args?.filter) ?? usual(command, args),
+  );
+}
+const unanswered = (command: string) =>
+  command === "change_ticket" ? new Promise<never>(() => {}) : null;
+
+test("Filters counts a Project's own statuses on its Board", async () => {
+  await openPressBoard();
+  const flush = () => settle(20);
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Filters/ }), {
+    key: "Enter",
+  });
+  await flush();
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: /^Status/ }), {
+    key: "ArrowRight",
+  });
+  await flush();
+  expect(
+    screen.getByRole("menuitemradio", { name: /^Drafting/ }).textContent,
+  ).toBe("Drafting1");
+});
+
+test("a column that failed to load stays, with its Retry", async () => {
+  answering((command, filter) =>
+    command === "find_ticket_rows" && filter?.status === "In review"
+      ? Promise.reject({ code: "failed", message: "no" })
+      : null,
+  );
+  // Its count is unknown, too: the counts fail with it.
+  answering((command) =>
+    command === "count_tickets"
+      ? Promise.reject({ code: "failed", message: "no" })
+      : null,
+  );
+  await openPressBoard();
+  expect(
+    within(column("In review")).getByRole("button", { name: /Retry/ }),
+  ).toBeTruthy();
+});
+
+test("a card moved across kinds drops the status it left at once", async () => {
+  answering(unanswered);
+  await openBoard();
+  await hold("Done")();
+  expect(within(column("Done")).getByText("Ticket 1")).toBeTruthy();
+  expect(column("Done").querySelector(".board-card-own")).toBeNull();
+});
+
+test("on a sorted Board a moved card stands first until the column is read", async () => {
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({
+      ticketSort: { press: { by: "due", name: "Due", descending: false } },
+    }),
+  );
+  saved.push(ticket(5, "In progress", "Scheduled"));
+  answering((command) =>
+    command === "list_projects"
+      ? Promise.resolve([
+          {
+            ...project,
+            fields: [
+              {
+                id: "due",
+                name: "Due",
+                type: "date",
+                on_cards: false,
+                types: [],
+                options: [],
+              },
+            ],
+          },
+          vault,
+        ])
+      : unanswered(command),
+  );
+  await openPressBoard();
+  await hold("Scheduled")();
+  const cards = [
+    ...column("Scheduled").textContent!.matchAll(/Ticket \d/g),
+  ].map(([name]) => name);
+  expect([...new Set(cards)]).toEqual(["Ticket 1", "Ticket 5"]);
+});

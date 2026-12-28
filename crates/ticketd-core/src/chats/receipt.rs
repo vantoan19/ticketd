@@ -499,7 +499,7 @@ pub(super) fn read_changes(
                           AND created.ticket_id = changes.ticket_id
                           AND json_extract(created.current, '$.id') = changes.activity_id
                         ORDER BY created.id DESC LIMIT 1
-                    ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation', 'status_removal')
+                    ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation', 'status_setup')
                 )))
              AND NOT EXISTS (
                  SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id

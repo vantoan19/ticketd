@@ -6,7 +6,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import {
@@ -388,4 +390,85 @@ test("Workflow… in the narrow navigation closes it", async () => {
 
   expect(openWorkflow).toHaveBeenCalledWith("p1");
   expect(setOpenMobile).toHaveBeenCalledWith(false);
+});
+
+test("Esc in the panel's Name box takes back a new status or a rename", async () => {
+  open();
+  await card("Drafting");
+  const box = () =>
+    screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+
+  fireEvent.click(await card("Drafting"));
+  fireEvent.change(box(), { target: { value: "Writing" } });
+  fireEvent.keyDown(box(), { key: "Escape" });
+  expect(box().value).toBe("Drafting");
+  fireEvent.blur(box());
+
+  fireEvent.click(plusBetween("Idea", "Drafting"));
+  fireEvent.change(box(), { target: { value: "Review" } });
+  fireEvent.keyDown(box(), { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
+  expect(
+    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+  ).toHaveLength(4);
+  expect(writes()).toEqual([]);
+});
+
+test("arrow keys move between kinds and colors, and only a choice saves", async () => {
+  const user = userEvent.setup();
+  open();
+  await user.click(await card("Drafting"));
+  for (const group of ["Kind", "Color"]) {
+    const radios = within(
+      screen.getByRole("radiogroup", { name: group }),
+    ).getAllByRole("radio");
+    const checked = radios.findIndex(
+      (radio) => radio.getAttribute("aria-checked") === "true",
+    );
+    radios[checked]!.focus();
+    const before = writes().length;
+    await user.keyboard("{ArrowRight>2/}");
+    // Radix chooses a moment after the focus moves.
+    await act(() => new Promise((done) => setTimeout(done, 10)));
+    expect(writes()).toHaveLength(before);
+    expect(document.activeElement).not.toBe(radios[checked]);
+    await user.keyboard(" ");
+    await waitFor(() => expect(writes()).toHaveLength(before + 1));
+  }
+});
+
+test("the last Canceled status is deleted at once, and its tickets show Canceled", async () => {
+  const rejected = status("Rejected", "Canceled", { tickets: 3 });
+  statuses = { own: true, statuses: [...marketing, rejected] };
+  bridge.answer = (command) => {
+    if (command === "project_status_removal")
+      return { tickets: 3, suggested: null };
+    if (command !== "delete_project_status") return statuses;
+    statuses = { own: true, statuses: marketing };
+    return {
+      project_id: "p1",
+      status: { id: "rejected", name: "Rejected", color: "neutral" },
+      target: null,
+      tickets: [],
+      previous_order: [],
+    };
+  };
+  open();
+  fireEvent.click(await card("Rejected"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
+  expect(
+    await screen.findByText("Deleted Rejected. 3 tickets now show Canceled."),
+  ).toBeTruthy();
+  expect(writes()).toContainEqual([
+    "delete_project_status",
+    { projectId: "p1", status: "rejected", to: null },
+  ]);
+});
+
+test("closing a panel by keyboard puts the focus back on the step", async () => {
+  const user = userEvent.setup();
+  open();
+  (await card("Drafting")).focus();
+  await user.keyboard("{Enter}{Escape}");
+  expect(document.activeElement).toBe(await card("Drafting"));
 });

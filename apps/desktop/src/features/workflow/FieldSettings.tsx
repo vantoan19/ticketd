@@ -36,6 +36,7 @@ import {
 import { plural } from "@/lib/format";
 import { isChoice } from "./field-types";
 import { TypeNames } from "./FieldLooks";
+import { chooseOnClick } from "./choose-on-click";
 
 /** A save that the core refused answers with its words. */
 export type Saved = Promise<string | null>;
@@ -297,7 +298,7 @@ function NameBox({
       }}
       onBlur={() => void commit()}
       onKeyDown={(event) => {
-        if (event.key === "Enter") {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           void commit();
           onEnter?.();
@@ -455,6 +456,7 @@ function Swatch({
             <RadioGroup.Item
               key={item}
               value={item}
+              onFocus={chooseOnClick}
               aria-label={item}
               title={item[0]!.toUpperCase() + item.slice(1)}
               className="wf-swatch"

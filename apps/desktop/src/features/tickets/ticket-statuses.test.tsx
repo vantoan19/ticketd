@@ -420,3 +420,22 @@ test("an Inbox update says the Project's words", () => {
     }),
   ).toBe("Status Todo → Drafting");
 });
+
+test("the question before leaving Duplicate names the Project's status", async () => {
+  await import("@/app/CommandPalette");
+  saved.push({ ...ticket(5, "Duplicate"), duplicate_of: "T-KQ1" });
+  await open(/^Press kit/);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await settle(500);
+  const card = document.querySelector<HTMLElement>(
+    `[data-ticket-reference="T-KQ5"]`,
+  )!;
+  card.focus();
+  fireEvent.keyDown(card, { key: "s" });
+  await settle(20);
+  fireEvent.click(screen.getByRole("option", { name: /^Scheduled/ }));
+  await settle(20);
+  expect(
+    screen.getByRole("heading", { name: "Change the status to Scheduled?" }),
+  ).toBeTruthy();
+});

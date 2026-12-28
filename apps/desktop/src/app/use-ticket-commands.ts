@@ -530,6 +530,11 @@ export function useTicketCommands({
     duplicate,
     setDuplicate,
     leaving,
+    // `leaving` is what a choice saves; the question says its name.
+    leavingName:
+      flowTicket &&
+      ticketStatusOptions(flowTicket, projects).find(({ id }) => id === leaving)
+        ?.name,
     setLeaving,
   };
 }

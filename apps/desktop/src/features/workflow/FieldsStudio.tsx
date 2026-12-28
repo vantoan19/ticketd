@@ -735,7 +735,10 @@ export function FieldsStudio({
           key={field.id}
           title={field.name}
           icon={<DesktopIcon name={FIELD_ICONS[field.type]} />}
-          onClose={() => open(null)}
+          onClose={() => {
+            open(null);
+            focusAfter.current = `[data-field-row="${field.id}"]`;
+          }}
           onDelete={() =>
             field.tickets ? setConfirming(true) : remove(field, project)
           }

@@ -331,3 +331,103 @@ test("a second click waits for the first save", async () => {
   fireEvent.click(box);
   expect(change).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  ["saves", false],
+  ["fails", true],
+])("text typed while a save runs stays when it %s", async (_, fails) => {
+  let settle!: () => void;
+  const change = saves().mockImplementationOnce(
+    () =>
+      new Promise((resolve, reject) => {
+        settle = () =>
+          fails
+            ? reject({ code: "disk_full", message: "disk full" })
+            : resolve(ticketWith({ id: `typing-${fails}` }));
+      }),
+  );
+  render(line(ticketWith({ id: `typing-${fails}` })));
+  fireEvent.click(row("Headline: Old words"));
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Headline",
+  });
+  fireEvent.change(input, { target: { value: "First" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.change(input, { target: { value: "First and more" } });
+  await act(async () => settle());
+  expect(input.isConnected).toBe(true);
+  expect(input.value).toBe("First and more");
+  expect(!!screen.queryByRole("alert")).toBe(fails);
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { h: "First and more" },
+    expected_fields: { h: fails ? "Old words" : "First" },
+  });
+});
+
+test("a day typed while a save runs stays in the box", async () => {
+  let settle!: () => void;
+  const change = saves().mockImplementationOnce(
+    () => new Promise((resolve) => (settle = () => resolve(ticketWith()))),
+  );
+  render(line(ticketWith()));
+  fireEvent.click(row("Publish date: Empty"));
+  const box = screen.getByRole<HTMLInputElement>("textbox", { name: "Date" });
+  fireEvent.change(box, { target: { value: "2026-12-30" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.change(box, { target: { value: "2026-12-31" } });
+  await act(async () => settle());
+  expect(box.isConnected).toBe(true);
+  expect(box.value).toBe("2026-12-31");
+  await act(async () => {
+    fireEvent.keyDown(box, { key: "Enter" });
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { p: "2026-12-31" },
+    expected_fields: { p: "2026-12-30" },
+  });
+});
+
+test("Enter that ends a composed word saves no date", () => {
+  const change = saves();
+  render(line(ticketWith()));
+  fireEvent.click(row("Publish date: Empty"));
+  const box = screen.getByRole("textbox", { name: "Date" });
+  fireEvent.change(box, { target: { value: "2026-12-31" } });
+  fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+  expect(change).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["docs.example/paper-weights", "https://docs.example/paper-weights"],
+  ["docs.example:8080?page=2", "https://docs.example:8080?page=2"],
+  ["ticketd://document/abc", "ticketd://document/abc"],
+  // No address: the core says what a link takes.
+  ["see notes", "see notes"],
+  ["me@docs.example", "me@docs.example"],
+  ["3.5", "3.5"],
+])("the link %j is saved as %j", async (typed, saved) => {
+  const change = saves();
+  render(
+    <StatusLineRegion>
+      <TicketFieldValue
+        rail
+        ticket={ticketWith({ id: typed, fields: [] })}
+        field={def("l", "Brief", { type: "link" })}
+        refresh={async () => {}}
+      />
+    </StatusLineRegion>,
+  );
+  fireEvent.click(row("Brief: Empty"));
+  const input = screen.getByRole("textbox", { name: "Brief" });
+  fireEvent.change(input, { target: { value: typed } });
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { l: saved },
+    expected_fields: { l: null },
+  });
+});

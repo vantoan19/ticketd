@@ -1,6 +1,7 @@
 /** The two panels beside the line: one status, and where a deleted one's tickets go. */
 import { useId, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
+import { chooseOnClick } from "./choose-on-click";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
@@ -45,6 +46,7 @@ export function StepSettings({
   needed,
   onName,
   onNamed,
+  onRevert,
   onChange,
   onDelete,
   starts,
@@ -59,6 +61,8 @@ export function StepSettings({
   needed: boolean;
   onName: (text: string) => void;
   onNamed: (how: "enter" | "leave") => void;
+  /** Takes back what is being typed; absent when there is nothing to take back. */
+  onRevert: (() => void) | undefined;
   onChange: (edit: StatusEdit) => void;
   onDelete: () => void;
 }) {
@@ -76,7 +80,13 @@ export function StepSettings({
           onChange={(event) => onName(event.currentTarget.value)}
           onBlur={() => onNamed("leave")}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onNamed("enter");
+            if (event.key === "Enter" && !event.nativeEvent.isComposing)
+              onNamed("enter");
+            // Without something to take back, Escape closes the panel.
+            if (event.key === "Escape" && onRevert) {
+              event.stopPropagation();
+              onRevert();
+            }
           }}
         />
         {refused && (
@@ -97,6 +107,7 @@ export function StepSettings({
             <RadioGroup.Item
               key={kind}
               value={kind}
+              onFocus={chooseOnClick}
               className="wf-kind"
               disabled={needed && kind !== item.kind}
             >
@@ -133,6 +144,7 @@ export function StepSettings({
               <RadioGroup.Item
                 key={color}
                 value={color}
+                onFocus={chooseOnClick}
                 aria-label={label}
                 title={label}
                 className="wf-swatch wf-tone"

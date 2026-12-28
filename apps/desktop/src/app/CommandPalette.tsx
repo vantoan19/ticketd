@@ -1613,6 +1613,7 @@ export function CommandPalette({
       <ConfirmLeaveDuplicate
         canonical={actions.ticket?.duplicate_of ?? ""}
         status={actions.leaving}
+        name={actions.leavingName}
         returnFocus={returnFocus}
         onCancel={() => actions.setLeaving(null)}
         onConfirm={(status) => {

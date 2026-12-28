@@ -39,7 +39,7 @@ pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent)
     match event.actor {
         WorkspaceActor::Automation
         | WorkspaceActor::WorkspaceSync
-        | WorkspaceActor::StatusRemoval => return false,
+        | WorkspaceActor::StatusSetup => return false,
         WorkspaceActor::Person | WorkspaceActor::Sync => {}
     }
     if event_kind(trigger) != Some(event.kind) {

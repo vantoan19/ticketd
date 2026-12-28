@@ -452,8 +452,8 @@ fn a_filter_or_order_that_no_longer_applies_hides_nothing() {
         fields: vec![TicketFieldFilter {
             field: channel,
             conditions: vec![TicketFieldCondition {
-                is: FieldTest::Empty,
-                value: String::new(),
+                is: FieldTest::Equals,
+                value: blog,
             }],
         }],
         ..TicketFilter::default()
@@ -496,4 +496,85 @@ fn a_sorted_list_keeps_its_status_groups() {
         .map(|row| row.title)
         .collect();
     assert_eq!(found, ["doing", "todo 2", "todo 1"]);
+}
+
+#[test]
+fn a_day_that_is_not_one_filters_nothing() {
+    let mut world = world();
+    let day = world.field("Publish date", FieldType::Date);
+    world.ticket("one", &[("Publish date", json!("2026-12-04"))]);
+    world.ticket("two", &[]);
+    assert_eq!(
+        world.matching(&day, &[(FieldTest::Before, "tomorrow")]),
+        ["one", "two"]
+    );
+}
+
+#[test]
+fn one_agent_is_one_filter_across_projects_and_after_it_is_removed() {
+    let mut world = world();
+    let other = tempfile::tempdir().unwrap();
+    let elsewhere = world
+        .workspace
+        .create_project("Studio", other.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    for project in [world.project.clone(), elsewhere.clone()] {
+        world
+            .workspace
+            .add_project_field(&project, "Agent", FieldType::Agent, false, &[], None)
+            .unwrap();
+    }
+    let folio = world.agent("Folio");
+    let here = world.ticket("here", &[]);
+    let there = world
+        .workspace
+        .create_ticket_in_project("there", Some(&elsewhere))
+        .unwrap()
+        .reference;
+    world.ticket("nobody", &[]);
+    world.assign(&here, &folio);
+    world.assign(&there, &folio);
+
+    let titles = |world: &World, filter: &TicketFilter| -> HashSet<String> {
+        world
+            .rows(filter)
+            .into_iter()
+            .map(|row| row.title)
+            .collect()
+    };
+    let assigned = HashSet::from(["here".to_owned(), "there".to_owned()]);
+    let everywhere = || TicketFilter {
+        limit: 100,
+        ..TicketFilter::default()
+    };
+    let mut filter = everywhere();
+    world
+        .workspace
+        .filter_field(&mut filter, "Agent", "Folio")
+        .unwrap();
+    assert_eq!(titles(&world, &filter), assigned);
+    let mut empty = everywhere();
+    world
+        .workspace
+        .filter_empty_field(&mut empty, "Agent")
+        .unwrap();
+    assert_eq!(titles(&world, &empty), HashSet::from(["nobody".to_owned()]));
+
+    world.workspace.delete_automation_agent(&folio).unwrap();
+    for name in ["folio", "@folio", folio.as_str()] {
+        let mut filter = everywhere();
+        world
+            .workspace
+            .filter_assigned_agent(&mut filter, Some(name))
+            .unwrap();
+        assert_eq!(titles(&world, &filter), assigned, "{name}");
+    }
+    let mut unknown = everywhere();
+    assert!(
+        world
+            .workspace
+            .filter_assigned_agent(&mut unknown, Some("Nobody"))
+            .is_err()
+    );
 }

@@ -110,11 +110,12 @@ fn target(
         return Ok(Some(Target::Agent));
     }
     let kind: Option<String> = connection
-        .prepare_cached(
-            "SELECT f.type FROM ticket_fields f WHERE f.id = ?1 AND f.trashed = 0
+        .prepare_cached(&format!(
+            "SELECT f.type FROM ticket_fields f WHERE f.id = ?1 AND {}
                 AND (?2 IS NULL OR EXISTS (SELECT 1 FROM project_fields p
                       WHERE p.project_id = ?2 AND p.field_id = f.id AND p.trashed = 0))",
-        )?
+            fields::used_sql("f.id")
+        ))?
         .query_row(params![field, project], |row| row.get(0))
         .optional()?;
     Ok(kind
@@ -228,7 +229,7 @@ fn condition(
                 vec![number.into()],
             )
         }),
-        (FieldType::Date, _) if !operator.is_empty() => (!given.is_empty()).then(|| {
+        (FieldType::Date, _) if !operator.is_empty() => fields::is_day(given).then(|| {
             row(
                 &format!(" AND fv.value ->> '$.text' {operator} ?"),
                 vec![given.to_owned().into()],
@@ -397,10 +398,11 @@ fn named(connection: &Connection, project: Option<&str>, name: &str) -> Result<D
         connection,
         &format!(
             "SELECT f.id, f.name, f.type, {} FROM ticket_fields f
-              WHERE f.trashed = 0 AND EXISTS (SELECT 1 FROM project_fields p
-                    WHERE p.field_id = f.id AND p.trashed = 0 AND (?1 IS NULL OR p.project_id = ?1))
+              WHERE {} AND (?1 IS NULL OR EXISTS (SELECT 1 FROM project_fields p
+                    WHERE p.field_id = f.id AND p.trashed = 0 AND p.project_id = ?1))
               ORDER BY f.name, f.id",
-            fields::options_sql("f.id")
+            fields::options_sql("f.id"),
+            fields::used_sql("f.id")
         ),
         [project],
     )?;
@@ -410,6 +412,10 @@ fn named(connection: &Connection, project: Option<&str>, name: &str) -> Result<D
     let mut choices: Vec<String> = used.iter().map(|def| def.name.clone()).collect();
     let wanted = name.trim().to_lowercase();
     used.retain(|def| def.name.to_lowercase() == wanted);
+    // Each Project has an Agent field of its own, and all of them are one thing.
+    if used.iter().all(|def| def.kind == FieldType::Agent) {
+        used.truncate(1);
+    }
     if used.len() > 1 {
         let ids: Vec<&str> = used.iter().map(|def| def.id.as_str()).collect();
         return Err(Error::TicketField(format!(
@@ -455,16 +461,18 @@ fn asked(connection: &Connection, def: &Def, text: &str) -> Result<TicketFieldCo
         FieldType::Text | FieldType::Link => after(text, "contains ")
             .map(|part| (Is::Contains, part))
             .unwrap_or((Is::Equals, text)),
-        FieldType::Checkbox if text.eq_ignore_ascii_case("yes") => (Is::Equals, "true"),
-        FieldType::Checkbox if text.eq_ignore_ascii_case("no") => (Is::Equals, "false"),
         _ => (Is::Equals, text),
     };
     let value = match (def.kind, is) {
         (_, Is::ThisWeek | Is::NextWeek | Is::ThisMonth) => String::new(),
-        (FieldType::Agent, _) => assigned_agent::resolve(connection, "", given)?,
+        (FieldType::Agent, _) => assigned_agent::resolve_for_filter(connection, given)?,
         // Text is searched for as written, and a link's part need not be a link.
         (FieldType::Text | FieldType::Link, _) => given.to_owned(),
-        (FieldType::Checkbox, _) if given.eq_ignore_ascii_case("false") => "false".into(),
+        // An unticked box is stored as nothing, and is asked for as `false`.
+        (FieldType::Checkbox, _) if !given.is_empty() => def
+            .normalize(&Json::String(given.to_owned()))?
+            .is_some()
+            .to_string(),
         _ => match def.normalize(&Json::String(given.to_owned()))? {
             Some(SyncValue::Text(value) | SyncValue::Number(value)) => value,
             Some(SyncValue::Flag(flag)) => flag.to_string(),
@@ -479,6 +487,15 @@ fn asked(connection: &Connection, def: &Def, text: &str) -> Result<TicketFieldCo
         )));
     }
     Ok(TicketFieldCondition { is, value })
+}
+
+/// How a filter names a field. The Agent's is the same whichever Project's was named.
+fn filtered_as(def: &Def) -> &str {
+    if def.kind == FieldType::Agent {
+        AGENT
+    } else {
+        &def.id
+    }
 }
 
 fn require(filter: &mut TicketFilter, field: &str, condition: TicketFieldCondition) {
@@ -506,7 +523,7 @@ impl Workspace {
     ) -> Result<(), Error> {
         let def = named(&self.connection, filter.project.as_deref(), name)?;
         let condition = asked(&self.connection, &def, text)?;
-        require(filter, &def.id, condition);
+        require(filter, filtered_as(&def), condition);
         Ok(())
     }
 
@@ -517,7 +534,7 @@ impl Workspace {
             is: FieldTest::Empty,
             value: String::new(),
         };
-        require(filter, &def.id, empty);
+        require(filter, filtered_as(&def), empty);
         Ok(())
     }
 
@@ -530,7 +547,7 @@ impl Workspace {
         let condition = match agent {
             Some(agent) => TicketFieldCondition {
                 is: FieldTest::Equals,
-                value: assigned_agent::resolve(&self.connection, "", agent)?,
+                value: assigned_agent::resolve_for_filter(&self.connection, agent)?,
             },
             None => TicketFieldCondition {
                 is: FieldTest::Empty,
@@ -564,7 +581,7 @@ impl Workspace {
                         def.name
                     )));
                 }
-                Ok(def) => def.id,
+                Ok(def) => filtered_as(&def).to_owned(),
                 Err(_) if wanted == AGENT => AGENT.to_owned(),
                 Err(error) => return Err(error),
             },

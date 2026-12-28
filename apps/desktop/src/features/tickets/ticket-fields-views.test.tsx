@@ -168,6 +168,11 @@ test("sorting by a field ends each row with its value, empty as a dash", async (
     expect.stringContaining("Dec 4"),
     expect.stringContaining("—"),
   ]);
+  // A screen reader hears whose value it is.
+  expect(rows).toEqual([
+    expect.stringContaining("Publish date: Dec 4"),
+    expect.stringContaining("Publish date: Empty"),
+  ]);
   // Links aren't sorted by.
   fireEvent.click(screen.getByRole("combobox", { name: /^Sort by/ }));
   await settle();
@@ -192,3 +197,132 @@ test("a saved order on a field that is gone says so and sorts nothing", async ()
     screen.getByRole("combobox", { name: /^Sort by/ }).textContent,
   ).toContain("Budget (deleted)");
 });
+
+/** The Press kit with more, and an assigned Agent on each ticket. */
+function assigned(more: object[], agent: { available: boolean }) {
+  listed = [{ ...project, fields: [...project.fields, ...(more as [])] }];
+  const usual = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(
+    async (
+      command: string,
+      args?: { filter?: FindFilter; withContinuation?: boolean },
+    ) => {
+      if (command === "agent_list") return [];
+      if (command === "ticket_tag_vocabulary")
+        return {
+          groups: [{ id: "area", name: "Area" }],
+          tags: [{ id: "docs", name: "docs", group_id: "area" }],
+          read_only: false,
+        };
+      if (command !== "find_ticket_rows") return usual(command, args);
+      const found = (args?.filter?.status ?? "Todo") === "Todo";
+      const rows = (found ? [1, 2] : []).map((n) =>
+        compactFixture({
+          ...ticket(n),
+          assigned_agent: {
+            id: "folio",
+            name: "Folio",
+            handle: "folio",
+            avatar: "",
+            ...agent,
+          },
+        }),
+      );
+      return args?.withContinuation ? { rows, next_offset: null } : rows;
+    },
+  );
+}
+async function board() {
+  // The menu stays open after a choice in it.
+  if (!screen.queryByRole("radio", { name: "Board" })) {
+    fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
+    await settle();
+  }
+  fireEvent.click(screen.getByRole("radio", { name: "Board" }));
+  await settle();
+}
+/** Opens a field's submenu and asks it for a day. */
+async function askDay(item: "Before…" | "After…", day: string) {
+  const press = async (name: RegExp, key: string) => {
+    fireEvent.keyDown(
+      screen.queryByRole("menuitem", { name }) ??
+        screen.getByRole("button", { name }),
+      { key },
+    );
+    await settle();
+  };
+  await press(/^Filters/, "Enter");
+  await press(/^Publish date/, "ArrowRight");
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+  await settle();
+  const box = screen.getByRole("textbox", { name: "Date" });
+  fireEvent.change(box, { target: { value: day } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await settle();
+  for (let open = 0; open < 3; open++) {
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await settle();
+  }
+}
+
+test("a sorted Board is filtered by a field's days and by Empty", async () => {
+  await openProject();
+  await chooseSort("Publish date");
+  await board();
+
+  await askDay("Before…", "2026-12-31");
+  await askDay("After…", "2026-12-01");
+  await chooseFilter("Publish date", "Empty");
+  await settle();
+
+  expect(lastFilter()).toMatchObject({
+    sort: { by: "publish", descending: false },
+    fields: [
+      {
+        field: "publish",
+        conditions: [
+          { is: "before", value: "2026-12-31" },
+          { is: "after", value: "2026-12-01" },
+          { is: "empty", value: "" },
+        ],
+      },
+    ],
+  });
+});
+
+test("fields stand after the tag groups, and a removed Agent can still be chosen", async () => {
+  assigned([field("agent", "Agent", "agent")], { available: false });
+  await openProject();
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Filters/ }), {
+    key: "Enter",
+  });
+  await settle();
+  const names = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  const at = (name: string) => names.findIndex((one) => one?.startsWith(name));
+  expect(at("Area")).toBeGreaterThan(-1);
+  expect(at("Publish date")).toBeGreaterThan(at("Area"));
+  expect(at("Tags")).toBeGreaterThan(at("Agent"));
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await settle();
+
+  await chooseFilter("Agent", "Folio \\(unavailable\\)");
+  await settle();
+  expect(lastFilter().fields).toEqual([
+    { field: "agent", conditions: [{ is: "equals", value: "folio" }] },
+  ]);
+});
+
+test.each([
+  ["on", true, 2],
+  ["off", false, 0],
+])(
+  "with the Agent field's Show on cards %s, a card has its face or not",
+  async (_, on_cards, faces) => {
+    assigned([{ ...field("agent", "Agent", "agent"), on_cards }], {
+      available: true,
+    });
+    await openProject();
+    await board();
+    expect(document.querySelectorAll(".board-card-agent")).toHaveLength(faces);
+  },
+);

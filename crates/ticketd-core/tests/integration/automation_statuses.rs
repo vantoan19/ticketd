@@ -404,3 +404,155 @@ fn an_assignment_made_here_starts_what_waits_for_an_agent() {
         .collect();
     assert_eq!(assigned.len(), 2);
 }
+
+#[test]
+fn a_run_tells_its_agent_and_its_steps_the_projects_status_names() {
+    let mut world = world();
+    let drafting = add(&mut world.workspace, &world.project, "Drafting");
+    let editing = add(&mut world.workspace, &world.project, "Editing");
+    let reference = create(&mut world, "Film the reel");
+    to(&mut world.workspace, &reference, &drafting);
+    let agent = world
+        .workspace
+        .create_automation_agent(ticketd_core::AutomationAgentSettings::default())
+        .unwrap();
+    let automation = world
+        .workspace
+        .create_automation(definition(
+            reaches(&editing),
+            vec![step(
+                "edit",
+                StepAction::RunAgent {
+                    agent_id: Some(agent.id),
+                    execution_folder: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+                    on_failure: None,
+                },
+            )],
+        ))
+        .unwrap();
+    world
+        .workspace
+        .set_automation_enabled(&automation.id, true)
+        .unwrap();
+    to(&mut world.workspace, &reference, &editing);
+    world.workspace.queue_automation_runs().unwrap();
+    let run = world.workspace.start_automation_runs(1).unwrap().remove(0);
+
+    let RunAction::RunAgent(start) = world
+        .workspace
+        .advance_automation_run(&run.id, None)
+        .unwrap()
+    else {
+        panic!("the run begins with its agent");
+    };
+    let ticketd_core::StartedBy::Ticket { data, .. } = start.started_by else {
+        panic!("a ticket started the run");
+    };
+    assert!(
+        data.to_string()
+            .ends_with("What changed: Status changed from Drafting to Editing"),
+        "{data}"
+    );
+    assert_eq!(
+        world
+            .workspace
+            .preview_automation_text("Now {{ticket.status}}", None, true)
+            .unwrap()
+            .as_deref(),
+        Some("Now Editing")
+    );
+}
+
+#[test]
+fn changing_a_statuss_kind_moves_its_tickets_and_starts_nothing() {
+    let mut world = world();
+    let drafting = add(&mut world.workspace, &world.project, "Drafting");
+    for title in ["Film the reel", "Cut the reel"] {
+        let reference = create(&mut world, title);
+        to(&mut world.workspace, &reference, &drafting);
+    }
+    let review = on(&mut world.workspace, reaches_kind(Status::InReview));
+    world
+        .workspace
+        .edit_project_status(
+            &world.project,
+            &drafting,
+            ticketd_core::ProjectStatusEdit {
+                kind: Some(Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(started(&mut world.workspace, &review).is_empty());
+}
+
+#[test]
+fn deleting_a_status_that_only_a_step_names_switches_the_automation_off_until_undo() {
+    let mut world = world();
+    let editing = add(&mut world.workspace, &world.project, "Editing");
+    let drafting = add(&mut world.workspace, &world.project, "Drafting");
+    let set = || StepChange::SetStatus {
+        status: Status::InProgress,
+        project_status: Some(drafting.clone()),
+    };
+    let change = |change: StepChange, on_failure: Option<Vec<Step>>| {
+        step(
+            "move",
+            StepAction::ChangeTicket {
+                change: Some(change),
+                on_failure,
+            },
+        )
+    };
+    let check = step(
+        "check",
+        StepAction::If {
+            checks: vec![Check::Status {
+                status: Some(Status::InProgress),
+                project_status: Some(drafting.clone()),
+                is: true,
+            }],
+            yes: vec![notify("tell")],
+            no: Vec::new(),
+        },
+    );
+    let failure = change(
+        StepChange::AddTag { tag: "seen".into() },
+        Some(vec![step(
+            "back",
+            StepAction::ChangeTicket {
+                change: Some(set()),
+                on_failure: None,
+            },
+        )]),
+    );
+    let automations = [check, change(set(), None), failure].map(|first| {
+        let automation = world
+            .workspace
+            .create_automation(definition(
+                Trigger::TagAdded { tag: "go".into() },
+                vec![first],
+            ))
+            .unwrap();
+        world
+            .workspace
+            .set_automation_enabled(&automation.id, true)
+            .unwrap()
+            .id
+    });
+
+    let removal = world
+        .workspace
+        .delete_project_status(&world.project, &drafting, Some(&editing), None)
+        .unwrap();
+    for id in &automations {
+        assert!(!world.workspace.automation(id).unwrap().enabled, "{id}");
+    }
+    world
+        .workspace
+        .undo_project_status_removal(&removal)
+        .unwrap();
+    for id in &automations {
+        assert!(world.workspace.automation(id).unwrap().enabled, "{id}");
+    }
+}

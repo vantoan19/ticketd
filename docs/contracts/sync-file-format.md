@@ -450,7 +450,10 @@ One file per status that a Project owns, in format 1. A desktop that does not kn
 | `default`     | Whether it is the default status of its kind.                 |
 | `trashed`     | Whether it is deleted. A status file is never removed.        |
 
-Each field merges on its own. Any value changed on two desktops goes to Needs review. The four statuses a Project's first change creates have fixed IDs, made from the Project's ID and the kind, so two desktops that first change one Project apart merge them from how they started. Two desktops can each add a status of one name; both stay.
+Each field merges on its own. Any value changed on two desktops goes to Needs review. The four statuses a Project's first change creates have fixed IDs, made from the Project's ID and the kind, so two desktops that first change one Project apart merge them from how they started. A desktop that has not finished a sync run since a restore
+or a reconnect sends the difference to Needs review instead. `position`, here and
+on options and Project fields, never goes to review: the file's is taken. Two
+desktops can each add a status of one name; both stay.
 
 ### Artifact
 
@@ -478,11 +481,10 @@ Every payload a version names is stored in `attachments/` under its payload ID b
 
 ### Ticket field
 
-| Field     | Value                                                                                                      |
-| --------- | ---------------------------------------------------------------------------------------------------------- |
-| `name`    | Required, not blank.                                                                                       |
-| `type`    | Required: `text`, `number`, `date`, `link`, `checkbox`, `single`, `multiple` or `agent`; it never changes. |
-| `trashed` | Whether every Project has removed the field.                                                               |
+| Field  | Value                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------- |
+| `name` | Required, not blank.                                                                                       |
+| `type` | Required: `text`, `number`, `date`, `link`, `checkbox`, `single`, `multiple` or `agent`; it never changes. |
 
 A new record kind has its own folder, so these files and Project field files say format 1. There is no text after the header.
 
