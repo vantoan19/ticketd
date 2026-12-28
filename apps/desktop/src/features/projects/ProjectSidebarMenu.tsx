@@ -15,6 +15,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { SidebarContext } from "@/components/ui/use-sidebar";
 import { ProjectActionRows } from "./ProjectActionRows";
 import { ProjectFormDialog } from "./ProjectFormDialog";
 import { useProjectLifecycle } from "./useProjectLifecycle";
@@ -48,6 +49,7 @@ export function ProjectSidebarMenu({
   const { requestChat } = useChatRequests();
   const openSettings = useContext(SettingsNavigation);
   const openWorkflow = useContext(WorkflowNavigation);
+  const sidebar = useContext(SidebarContext);
   const lifecycle = useProjectLifecycle(onChange, onCommitted);
   const lastArchive = useRef(0);
   const anchor = useRef<HTMLElement | null>(null);
@@ -113,7 +115,11 @@ export function ProjectSidebarMenu({
                     openSettings("instructions", { projectId: project.id }),
                 }),
                 ...(openWorkflow && {
-                  workflow: () => openWorkflow(project.id),
+                  workflow: () => {
+                    // The menu row is no sidebar button: close the narrow sheet here.
+                    sidebar?.setOpenMobile(false);
+                    openWorkflow(project.id);
+                  },
                 }),
               }),
               copyId: () =>

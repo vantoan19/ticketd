@@ -1,7 +1,8 @@
 /* A Project's workflow page. Header and panel are the Automation editor's (automations.css). */
-html[data-wf-dragging],
-html[data-wf-dragging] * {
-  cursor: grabbing !important;
+/* The doubled :root outranks the cursor of every card and button while a step is held. */
+:root:root[data-wf-dragging],
+:root:root[data-wf-dragging] * {
+  cursor: grabbing;
   user-select: none;
 }
 .wf-page .chat-head-title {

@@ -9,6 +9,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import {
+  SidebarContext,
+  type SidebarContextProps,
+} from "@/components/ui/use-sidebar";
+import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
 import type { Project } from "@/lib/api/client";
 import type { ProjectStatus } from "@/lib/api/project-statuses";
@@ -357,4 +362,28 @@ test("the Display menu of one Project opens its workflow", async () => {
   fireEvent.click(await screen.findByText("Edit workflow…"));
 
   expect(openWorkflow).toHaveBeenCalledWith("p1");
+});
+
+test("Workflow… in the narrow navigation closes it", async () => {
+  const openWorkflow = vi.fn();
+  const setOpenMobile = vi.fn();
+  render(
+    <SidebarContext value={{ setOpenMobile } as unknown as SidebarContextProps}>
+      <WorkflowNavigation value={openWorkflow}>
+        <ProjectSidebarMenu
+          project={project}
+          active={false}
+          onOpen={() => {}}
+          onChange={async () => {}}
+        >
+          <button type="button">Marketing</button>
+        </ProjectSidebarMenu>
+      </WorkflowNavigation>
+    </SidebarContext>,
+  );
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Marketing" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Workflow…" }));
+
+  expect(openWorkflow).toHaveBeenCalledWith("p1");
+  expect(setOpenMobile).toHaveBeenCalledWith(false);
 });
