@@ -83,10 +83,13 @@ exact executable, arguments, working directory, provider ID, version and
 declared hosts before running it. Review the package, its dependencies and any
 interpreter it launches. Extensions run as your OS user with access to its
 files and network. The host list informs approval. The installed copy must
-contain regular files and directories, and a PATH executable resolves to an
-absolute path when approved. ticketd checks the installed folder's hash before
-use and blocks a changed copy until you add it again. A linked folder runs its
-current contents without that hash check.
+contain regular files and directories. For a bare command, ticketd checks the
+package, then absolute folders on the launch PATH. On macOS, if neither finds
+the program, ticketd also checks absolute folders on the login shell's PATH.
+It keeps the resolved absolute path you approve, even if PATH changes later.
+ticketd checks the installed folder's hash before use and blocks a changed
+copy until you add it again. A linked folder runs its current contents
+without that hash check.
 
 ## Speak Contract 2
 

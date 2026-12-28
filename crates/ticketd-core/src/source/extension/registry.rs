@@ -1379,11 +1379,22 @@ fn installed_executable(
     // A PATH executable is an external runtime such as Node. Resolve it now
     // so neither a later PATH change nor a file outside the copied package
     // added to its original folder can change the program we approved.
-    let path = std::env::var_os("PATH").ok_or_else(missing)?;
-    let executable = std::env::split_paths(&path)
-        .filter(|directory| directory.is_absolute())
-        .find_map(|directory| executable_file(&directory.join(name)))
-        .ok_or_else(missing)?;
+    let search = |path: &OsStr| {
+        std::env::split_paths(path)
+            .filter(|directory| directory.is_absolute())
+            .find_map(|directory| executable_file(&directory.join(name)))
+    };
+    let executable = std::env::var_os("PATH").as_deref().and_then(search);
+    // Finder and the Dock may omit the user's shell profile. Only probe on a
+    // miss, so an explicit launch PATH still selects the runtime to approve.
+    #[cfg(target_os = "macos")]
+    let executable = executable.or_else(|| {
+        ticketd_process::terminal::cached_terminal_path()
+            .as_deref()
+            .map(OsStr::new)
+            .and_then(search)
+    });
+    let executable = executable.ok_or_else(missing)?;
     if executable.starts_with(source) || executable.starts_with(registry) {
         return Err(SourceError::Protocol(
             "a PATH executable inside an extension folder must be included in the copied package"
@@ -1409,16 +1420,7 @@ fn executable_file(path: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let metadata = fs::metadata(path).ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 == 0 {
-            return None;
-        }
-    }
-    metadata
-        .is_file()
+    ticketd_process::terminal::is_executable(path)
         .then(|| path.canonicalize().ok())
         .flatten()
 }

@@ -21,10 +21,11 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
+use ticketd_process::terminal::is_executable;
 use tokio::sync::watch;
 
 use crate::codex::discovery::{platform_triple, triple_path, windows_npm_package};
-use crate::install::{LaunchEnvironment, Os, is_executable};
+use crate::install::{LaunchEnvironment, Os};
 use crate::{AppliesFrom, HarnessOptions, ModelChoice, PermissionKind, Setting, SettingOption};
 
 const CACHE_FILE_NAME: &str = "harness-locator-v1.json";

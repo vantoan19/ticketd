@@ -331,6 +331,77 @@ fn installs_only_after_consent_and_refuses_a_changed_install() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn add_finds_node_from_a_dock_launch_and_refresh_keeps_the_approved_program() {
+    use std::{fs, io::Write, os::unix::fs::symlink, process::Stdio};
+
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path();
+    let bin = home.join("terminal bin");
+    fs::create_dir(&bin).unwrap();
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(node.status.success());
+    let node = String::from_utf8(node.stdout).unwrap();
+    symlink(node.trim(), bin.join("node")).unwrap();
+    // Neither an empty nor a relative entry may select a program in the working folder.
+    for name in ["node", "printenv"] {
+        symlink("/usr/bin/false", home.join(name)).unwrap();
+    }
+    fs::write(
+        home.join(".zprofile"),
+        r#"export PATH=":.:$HOME/terminal bin:/usr/bin:/bin""#,
+    )
+    .unwrap();
+
+    let cli = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .current_dir(home)
+            .env("TICKETD_TEST_WORKSPACE", home.join("workspace.sqlite3"))
+            .env("TICKETD_SOURCE_EXTENSIONS_DIR", home.join("extensions"))
+            .env("HOME", home)
+            .env("ZDOTDIR", home)
+            .env("SHELL", "/bin/zsh")
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        command
+    };
+    let example =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ticket-source-example-ts");
+    let mut add = cli()
+        .args(["source", "extension", "add"])
+        .arg(example)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    add.stdin.take().unwrap().write_all(b"yes\n").unwrap();
+    let output = add.wait_with_output().unwrap();
+    let prompt = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{prompt}");
+    assert!(prompt.contains(node.trim()), "{prompt}");
+
+    fs::remove_file(bin.join("node")).unwrap();
+    symlink("/usr/bin/false", bin.join("node")).unwrap();
+    let run = |args: &[&str]| {
+        let output = cli().args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    run(&["source", "add", "example-tracker", "--set", "board=Demo"]);
+    let refreshed = run(&["source", "example-tracker", "refresh"]);
+    assert_eq!(refreshed["imported"].as_array().unwrap().len(), 2);
+    assert_eq!(refreshed["failures"], serde_json::json!([]));
+}
+
 #[test]
 fn an_extension_credential_is_resolved_for_each_cli_invocation() {
     let directory = tempfile::tempdir().unwrap();
