@@ -290,3 +290,48 @@ fn only_an_automation_that_names_a_status_needs_a_newer_ticketd() {
     assert_eq!(arrived.definition, named.definition);
     assert!(arrived.problems.is_empty(), "{:?}", arrived.problems);
 }
+
+#[test]
+fn deleting_a_status_pauses_what_names_it_and_its_moves_start_nothing_until_after_undo() {
+    let mut world = world();
+    let drafting = add(&mut world.workspace, &world.project, "Drafting");
+    let editing = add(&mut world.workspace, &world.project, "Editing");
+    let reference = create(&mut world, "Film the reel");
+    to(&mut world.workspace, &reference, &drafting);
+    let named = on(&mut world.workspace, reaches(&drafting));
+    let arriving = on(&mut world.workspace, reaches(&editing));
+    let review = on(&mut world.workspace, reaches_kind(Status::InReview));
+    assert_eq!(
+        world
+            .workspace
+            .project_status_removal(&world.project, &drafting)
+            .unwrap()
+            .automations,
+        1
+    );
+
+    let removal = world
+        .workspace
+        .delete_project_status(&world.project, &drafting, Some(&editing), None)
+        .unwrap();
+
+    let paused = world.workspace.automation(&named.id).unwrap();
+    assert!(!paused.enabled);
+    assert_eq!(paused.problems[0].message, "The status Drafting was deleted");
+    assert_eq!(removal.switched_off, std::slice::from_ref(&named.id));
+    assert!(started(&mut world.workspace, &arriving).is_empty());
+    assert!(started(&mut world.workspace, &review).is_empty());
+
+    world
+        .workspace
+        .undo_project_status_removal(&removal)
+        .unwrap();
+
+    let back = world.workspace.automation(&named.id).unwrap();
+    assert!(back.enabled, "{:?}", back.problems);
+    assert!(started(&mut world.workspace, &named).is_empty());
+    assert!(started(&mut world.workspace, &arriving).is_empty());
+    to(&mut world.workspace, &reference, &editing);
+    to(&mut world.workspace, &reference, &drafting);
+    assert_eq!(started(&mut world.workspace, &named), [reference]);
+}
