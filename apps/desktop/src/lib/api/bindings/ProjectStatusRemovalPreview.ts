@@ -8,4 +8,8 @@ export type ProjectStatusRemovalPreview = {
 /**
  * The tickets that would move, those in Trash included.
  */
-tickets: number, suggested: ProjectStatusRef | null, };
+tickets: number,
+/**
+ * The Automations on this computer that the deletion would switch off.
+ */
+automations: number, suggested: ProjectStatusRef | null, };

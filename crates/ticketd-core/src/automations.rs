@@ -230,8 +230,12 @@ impl StepAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum StepChange {
-    AddTag { tag: String },
-    RemoveTag { tag: String },
+    AddTag {
+        tag: String,
+    },
+    RemoveTag {
+        tag: String,
+    },
     SetStatus {
         status: Status,
         /// One Project's status, by ID. `status` is then its kind.
@@ -239,7 +243,9 @@ pub enum StepChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project_status: Option<String>,
     },
-    PostUpdate { text: String },
+    PostUpdate {
+        text: String,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]

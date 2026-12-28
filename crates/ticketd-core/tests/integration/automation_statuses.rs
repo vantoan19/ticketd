@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used)] // Setup that fails must fail the test.
 
 use ticketd_core::{
-    AgentChanges, Automation, AutomationDefinition, Check, RunAction, Status, Step, StepAction, StepChange, SyncKind,
-    TicketPatch, TicketTagColor, Trigger, Workspace, WorkspaceEventType,
+    AgentChanges, Automation, AutomationDefinition, Check, RunAction, Status, Step, StepAction,
+    StepChange, SyncKind, TicketPatch, TicketTagColor, Trigger, Workspace, WorkspaceEventType,
 };
 
 use crate::support::sync_desks::Devices;
@@ -31,7 +31,13 @@ fn world() -> World {
 /// Add an In progress status and return its ID.
 fn add(workspace: &mut Workspace, project: &str, name: &str) -> String {
     workspace
-        .add_project_status(project, name, Status::InProgress, TicketTagColor::Teal, None)
+        .add_project_status(
+            project,
+            name,
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
         .unwrap()
         .statuses
         .into_iter()
@@ -157,10 +163,7 @@ fn a_move_within_a_kind_starts_what_names_the_status_once_and_not_what_names_the
     to(&mut world.workspace, &reference, &editing);
     to(&mut world.workspace, &reference, &editing);
 
-    assert_eq!(
-        started(&mut world.workspace, &named),
-        [reference.as_str()]
-    );
+    assert_eq!(started(&mut world.workspace, &named), [reference.as_str()]);
     assert!(started(&mut world.workspace, &kind).is_empty());
     assert!(started(&mut world.workspace, &out_of_todo).is_empty());
     let fresh = create(&mut world, "Write the notes");
@@ -229,14 +232,20 @@ fn a_check_and_a_change_name_a_status_and_follow_it_into_another_project() {
     // The check names one Project's status, which only its own ticket is in.
     let mut answers = Vec::new();
     for run in world.workspace.start_automation_runs(2).unwrap() {
-        let action = world.workspace.advance_automation_run(&run.id, None).unwrap();
+        let action = world
+            .workspace
+            .advance_automation_run(&run.id, None)
+            .unwrap();
         let RunAction::Notify { step_id, .. } = action else {
             panic!("no answer: {action:?}");
         };
         answers.push((run.ticket.unwrap().reference, step_id));
     }
     answers.sort();
-    let mut expected = [(here.clone(), "yes".to_owned()), (there.clone(), "no".to_owned())];
+    let mut expected = [
+        (here.clone(), "yes".to_owned()),
+        (there.clone(), "no".to_owned()),
+    ];
     expected.sort();
     assert_eq!(answers, expected);
 
@@ -261,10 +270,7 @@ fn only_an_automation_that_names_a_status_needs_a_newer_ticketd() {
         .id;
     let editing = add(desk, &project, "Editing");
     let plain = desk
-        .create_automation(definition(
-            reaches_kind(Status::Done),
-            vec![notify("tell")],
-        ))
+        .create_automation(definition(reaches_kind(Status::Done), vec![notify("tell")]))
         .unwrap();
     let named = desk
         .create_automation(definition(reaches(&editing), vec![notify("tell")]))
@@ -317,7 +323,10 @@ fn deleting_a_status_pauses_what_names_it_and_its_moves_start_nothing_until_afte
 
     let paused = world.workspace.automation(&named.id).unwrap();
     assert!(!paused.enabled);
-    assert_eq!(paused.problems[0].message, "The status Drafting was deleted");
+    assert_eq!(
+        paused.problems[0].message,
+        "The status Drafting was deleted"
+    );
     assert_eq!(removal.switched_off, std::slice::from_ref(&named.id));
     assert!(started(&mut world.workspace, &arriving).is_empty());
     assert!(started(&mut world.workspace, &review).is_empty());
@@ -351,16 +360,15 @@ fn an_assignment_made_here_starts_what_waits_for_an_agent() {
     let reference = desk.create_ticket("Film the reel").unwrap().reference;
     devices.sync(0);
     devices.sync(1);
-    let watching = [0, 1].map(|device| {
-        on(&mut devices.workspaces[device], Trigger::AgentAssigned)
-    });
+    let watching = [0, 1].map(|device| on(&mut devices.workspaces[device], Trigger::AgentAssigned));
     let assign = |agent: Option<&str>| TicketPatch {
         assigned_agent: Some(agent.map(Into::into)),
         ..Default::default()
     };
 
     let desk = &mut devices.workspaces[0];
-    desk.change_ticket(&reference, assign(Some(&folio))).unwrap();
+    desk.change_ticket(&reference, assign(Some(&folio)))
+        .unwrap();
     assert_eq!(started(desk, &watching[0]), [reference.as_str()]);
     // The Automation asks for a newer ticketd, on the file too.
     let record = desk
