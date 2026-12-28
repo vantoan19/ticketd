@@ -519,6 +519,16 @@ test.each(["Headline", "Date"] as const)(
   },
 );
 
+test("a day that fails to save after Escape says so, though the box was opened again", async () => {
+  const { held, box, opener } = typeWhileSaving("Date", "reopened-day");
+  fireEvent.keyDown(box, { key: "Escape" });
+  fireEvent.click(row(opener));
+  await act(async () => held.settle("fails"));
+  expect(screen.getAllByText(/The disk is full/)).toHaveLength(1);
+  expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("");
+  expect(screen.queryByText(/Not saved/)).toBeNull();
+});
+
 test("Escape that ends a composed word keeps the box", () => {
   render(line(ticketWith({ id: "composing" })));
   fireEvent.click(row(/^Headline/));

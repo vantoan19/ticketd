@@ -342,8 +342,8 @@ function DateValue(props: Props) {
     } catch (reason) {
       if (!escaped.current)
         put({ ...latest.current, failure: describe(reason, field) });
-      // A closed popover has nowhere to show it, and stays closed.
-      if (!isOpen.current) report(reason);
+      // A closed popover has nowhere to show it, and one opened after Escape shows another text.
+      if (escaped.current || !isOpen.current) report(reason);
     } finally {
       busy.current = false;
     }
