@@ -183,7 +183,8 @@ import { RunNavigation } from "@/features/automations/navigation";
 import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/use-chats";
-import { lazyView } from "./lazy-view";
+import { lazyView, type PreloadableView } from "./lazy-view";
+import { usePreparedView } from "./use-prepared-view";
 
 // Each view behind the view switch loads on its first visit; the likely next
 // ones load while idle after the first paint (PREFETCHED).
@@ -262,21 +263,66 @@ const PREFETCHED = [
   CommandPalette,
   Inbox,
   Documents,
+  ArtifactsPage,
   AttachmentLibrary,
   PlanList,
   Projects,
   SettingsView,
   SettingsNav,
+  ChatsView,
+  AgentsView,
+  AutomationsView,
+  ContextGraph,
 ];
+
+function viewsForDestination(
+  view: View,
+  graphOrigin: string | null,
+): readonly PreloadableView[] {
+  if (graphOrigin !== null) {
+    return [graphOrigin === WORKSPACE_GRAPH ? WorkspaceGraph : ContextGraph];
+  }
+  switch (view) {
+    case "settings":
+      return [SettingsView, SettingsNav];
+    case "artifacts":
+      return [ArtifactsPage];
+    case "attachments":
+      return [AttachmentLibrary];
+    case "projects":
+    case "archived-projects":
+      return [Projects];
+    case "plans":
+    case "archived-plans":
+      return [PlanList];
+    case "documents":
+      return [Documents];
+    case "chats":
+      return [ChatsView];
+    case "agents":
+      return [AgentsView];
+    case "automations":
+      return [AutomationsView];
+    case "workflow":
+      return [WorkflowPage];
+    case "inbox":
+      return [Inbox];
+    case "tickets":
+      return [];
+  }
+}
 
 /** Loads the likely next views and the editor once the first paint is done. */
 function usePrefetch() {
   useEffect(() => {
     const prefetch = () => {
-      for (const view of PREFETCHED) void view.preload().catch(() => {});
+      for (const view of PREFETCHED)
+        void view.preload({ speculative: true }).catch(() => {});
       // CodeMirror follows the editor: source mode is its less common path.
       void import("@/features/markdown/MarkdownEditor")
-        .then((editor) => editor.LazySourceEditor.preload())
+        .then((editor) =>
+          editor.LazySourceEditor.preload({ speculative: true }),
+        )
         .catch(() => {});
     };
     if ("requestIdleCallback" in window) {
@@ -402,14 +448,30 @@ function AppContent() {
   const arrive = useRef<(place: Place) => void>(undefined);
   const nav = useNavigation({ onArrive: (place) => arrive.current?.(place) });
   const { view, graphOrigin } = nav.place;
+  const destinationKey = `${view}:${graphOrigin ?? ""}`;
+  const placeSnapshotKey = `${destinationKey}:${nav.place.key ?? ""}:${nav.place.record ?? ""}:${nav.graph.local ?? ""}:${nav.graph.localDependencies ? "1" : "0"}:${nav.graph.workspaceOpen ? "1" : "0"}:${nav.graph.workspaceMounted ? "1" : "0"}:${nav.graph.workspacePlan ?? ""}:${nav.wayBack?.to ?? ""}:${nav.wayBack?.name ?? ""}:${nav.wayBack?.label ?? ""}:${nav.wayBack?.preferReturnCrumb ? "1" : "0"}:${nav.wayBack?.key ?? ""}:${nav.wayBack?.record ?? ""}`;
+  const prepared = usePreparedView(
+    { place: nav.place, graph: nav.graph, wayBack: nav.wayBack },
+    destinationKey,
+    (destination) =>
+      viewsForDestination(
+        destination.place.view,
+        destination.place.graphOrigin,
+      ),
+    placeSnapshotKey,
+  );
+  const preparedPlace = prepared.place;
+  const shownView = preparedPlace.view;
+  const shownGraphOrigin = preparedPlace.graphOrigin;
+  const shownWayBack = prepared.wayBack;
   const {
-    local: localGraphOrigin,
-    localDependencies: graphDependencies,
-    workspaceOpen: workspaceGraphOpen,
-    workspaceMounted: workspaceGraphMounted,
-    workspacePlan: workspaceGraphPlan,
-  } = nav.graph;
-  useEffect(() => setReportedRoute(view), [view]);
+    local: shownLocalGraphOrigin,
+    localDependencies: shownGraphDependencies,
+    workspaceOpen: shownWorkspaceGraphOpen,
+    workspaceMounted: shownWorkspaceGraphMounted,
+    workspacePlan: shownWorkspaceGraphPlan,
+  } = prepared.graph;
+  useEffect(() => setReportedRoute(shownView), [shownView]);
   const chat = useChatRequests();
   const mainObjectTabs = useMainObjectTabs();
   // A clicked Chat notification shows the Chats screen; it opens the Chat itself.
@@ -474,13 +536,13 @@ function AppContent() {
   // Settings replaces the sidebar; its way back returns to the view it left.
   // Evidence recovery returns to the same Inbox reading position.
   const [inboxPausedForEvidence, setInboxPausedForEvidence] = useState(false);
-  const preserveInbox = view === "settings" && inboxPausedForEvidence;
+  const preserveInbox = shownView === "settings" && inboxPausedForEvidence;
   // Leaving Settings unmounts its navigation, so focus returns to the sidebar
   // entry that opened it.
   const returnToSettingsEntry = useRef(false);
   const settingsEvidenceOrigin = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (view !== "settings" && returnToSettingsEntry.current) {
+    if (shownView !== "settings" && returnToSettingsEntry.current) {
       returnToSettingsEntry.current = false;
       const evidence = settingsEvidenceOrigin.current;
       settingsEvidenceOrigin.current = null;
@@ -517,7 +579,7 @@ function AppContent() {
         release();
       };
     }
-  }, [view]);
+  }, [shownView]);
   const [documentListRequest, setDocumentListRequest] = useState(0);
   const [fullWidthTicketRequest, setFullWidthTicketRequest] = useState(0);
   const [creatingPlan, setCreatingPlan] = useState(false);
@@ -612,8 +674,8 @@ function AppContent() {
   const [initialRecoveryGen] = useState(() => recoveryGeneration);
   const coldStartTicketSkeleton =
     coldStartPending &&
-    view === "tickets" &&
-    graphOrigin === null &&
+    shownView === "tickets" &&
+    shownGraphOrigin === null &&
     launches === 0 &&
     recoveryGeneration === initialRecoveryGen;
   if (coldStartPending && !coldStartTicketSkeleton) {
@@ -753,19 +815,19 @@ function AppContent() {
   }, [workspaceProblem]);
   const workspace = useTicketWorkspace(nav.goTo, setCreating, {
     places: nav.places,
-    active: view === "tickets",
+    active: shownView === "tickets",
     // Opening beside the Inbox Chat is a history step tied to that Chat;
     // triage list selection itself keeps Inbox as the place.
     onOpen: (record, key) => {
-      if (view === "tickets") nav.openRecord("tickets", { key, record });
-      else if (view === "inbox" && inboxSelection?.kind === "chat")
+      if (shownView === "tickets") nav.openRecord("tickets", { key, record });
+      else if (shownView === "inbox" && inboxSelection?.kind === "chat")
         nav.openRecord("inbox", {
           key: inboxSelection.chat.id,
           record,
         });
     },
     onWalk: (record) => {
-      if (view === "tickets") nav.walk(record);
+      if (shownView === "tickets") nav.walk(record);
     },
   });
   const {
@@ -808,7 +870,7 @@ function AppContent() {
   }, [view, navigation.project, navigation.plan]);
   // The place on screen, for the way back a jump or link leaves.
   const placeName =
-    view === "tickets" ? workspace.scopeName : destinationName(view);
+    shownView === "tickets" ? workspace.scopeName : destinationName(shownView);
   useEffect(() => {
     arrive.current = (place) => {
       if (place.view === "tickets") workspace.restore(place.key, place.record);
@@ -832,7 +894,7 @@ function AppContent() {
   const { walk, back, forward } = nav;
   const closeInboxBeside = useCallback(() => walk(null), [walk]);
   useHistoryKeys(() => {
-    if (view === "settings") returnToSettingsEntry.current = true;
+    if (shownView === "settings") returnToSettingsEntry.current = true;
     back();
   }, forward);
   // Workspace info excludes Trash. Join the existing Trash read before
@@ -924,8 +986,10 @@ function AppContent() {
   // guide goes and the list arrives in its place, which `ViewRegion` plays as a
   // switch.
   const ticketsShown =
-    (view === "tickets" || view === "inbox") && graphOrigin === null;
-  const guideShown = firstRun && view === "tickets" && graphOrigin === null;
+    (shownView === "tickets" || shownView === "inbox") &&
+    shownGraphOrigin === null;
+  const guideShown =
+    firstRun && shownView === "tickets" && shownGraphOrigin === null;
   // Before the guide or the list can be chosen, the list shows neither its
   // placeholders nor "No tickets yet": in a new Workspace the guide is the first
   // thing seen. A Workspace the info says has tickets, documents, projects or
@@ -949,8 +1013,8 @@ function AppContent() {
     !workspace.availability &&
     workspace.source === "all";
   const firstRunPending =
-    view === "tickets" &&
-    graphOrigin === null &&
+    shownView === "tickets" &&
+    shownGraphOrigin === null &&
     !firstRun &&
     firstRunScope &&
     workspace.tickets.length === 0 &&
@@ -982,7 +1046,7 @@ function AppContent() {
       focused?.dataset.ticketReference ??
       focused?.dataset.boardReference ??
       focused?.dataset.overviewReference ??
-      (view === "tickets" ? workspace.selected : null)
+      (shownView === "tickets" ? workspace.selected : null)
     );
   }
   function openPalette(
@@ -1034,7 +1098,7 @@ function AppContent() {
       if (
         matchesShortcut(event, "ticket-update") &&
         editingBlockedReason(workspaceProblem) === null &&
-        view === "tickets" &&
+        shownView === "tickets" &&
         workspace.selected === reference
       ) {
         requestTicketUpdate(reference, undefined, true);
@@ -1245,10 +1309,10 @@ function AppContent() {
     hasWorkspaceBand,
     contentPanel,
     JSON.stringify([
-      view,
+      shownView,
       workspace.selected,
       settingsSection,
-      graphOrigin,
+      shownGraphOrigin,
       navigation,
     ]),
   );
@@ -1296,7 +1360,7 @@ function AppContent() {
   // The Ticket the Inbox selection is about, for the Inbox commands, and the
   // one the palette is acting on. Both share the open Ticket's read.
   const inboxReference =
-    view === "inbox" && inboxSelection?.kind === "entry"
+    shownView === "inbox" && inboxSelection?.kind === "entry"
       ? inboxSelection.entry.reference
       : null;
   // Undefined until read, null once the Ticket is gone.
@@ -1306,12 +1370,15 @@ function AppContent() {
   const paletteTicket =
     useTicket(paletteOpen ? paletteReference : null).value ?? undefined;
   // Hidden views mount on their first visit, then stay to keep their state.
+  // Delay mounting until the destination's lazy view chunk is ready so the
+  // pane never shows an empty suspense fallback.
   const paletteMounted = useVisited(paletteOpen);
-  const projectsShown = view === "projects" || view === "archived-projects";
+  const projectsShown =
+    shownView === "projects" || shownView === "archived-projects";
   const projectsMounted = useVisited(projectsShown);
-  const documentsMounted = useVisited(view === "documents" || capture);
-  const chatsMounted = useVisited(view === "chats");
-  const filesShown = view === "attachments" && graphOrigin === null;
+  const documentsMounted = useVisited(shownView === "documents" || capture);
+  const chatsMounted = useVisited(shownView === "chats");
+  const filesShown = shownView === "attachments" && shownGraphOrigin === null;
   const filesMounted = useVisited(filesShown);
   // Whether, not which: moving between Chats must not draw the whole app again.
   const [chatOpen, setChatOpen] = useState(false);
@@ -1324,19 +1391,19 @@ function AppContent() {
   // New Chat draft, Documents library, or Settings closes the panel cleanly
   // without clearing saved per-object tabs.
   const activeMainObjectKind =
-    graphOrigin !== null
+    shownGraphOrigin !== null
       ? null
-      : view === "chats"
+      : shownView === "chats"
         ? chatOpen
           ? "chat"
           : null
-        : view === "tickets"
+        : shownView === "tickets"
           ? workspace.selected
             ? "ticket"
             : !workspace.trash && navigation.plan
               ? "plan"
               : null
-          : view === "inbox"
+          : shownView === "inbox"
             ? workspace.selected
               ? "ticket"
               : inboxSelection?.kind === "chat"
@@ -1355,8 +1422,8 @@ function AppContent() {
     if (target.recordKind === "ticket") {
       openExternal(target.reference);
       if (
-        view === "chats" ||
-        (view === "tickets" && Boolean(navigation.plan))
+        shownView === "chats" ||
+        (shownView === "tickets" && Boolean(navigation.plan))
       ) {
         setFullWidthTicketRequest((count) => count + 1);
       }
@@ -1364,7 +1431,7 @@ function AppContent() {
         key: ticketsKey,
         record: target.reference,
         from:
-          view === "tickets" && workspace.selected
+          shownView === "tickets" && workspace.selected
             ? workspace.selected
             : placeName,
         promote: true,
@@ -1381,7 +1448,7 @@ function AppContent() {
       key: planKey,
       record: null,
       from:
-        view === "tickets" && workspace.selected
+        shownView === "tickets" && workspace.selected
           ? workspace.selected
           : placeName,
       promote: true,
@@ -1445,7 +1512,7 @@ function AppContent() {
             }}
             settings={(page, target) => {
               const evidence =
-                view !== "settings" && page === "source-control" && target
+                shownView !== "settings" && page === "source-control" && target
                   ? [
                       ...document.querySelectorAll<HTMLElement>(
                         "#ticket-evidence-heading",
@@ -1473,7 +1540,7 @@ function AppContent() {
                   return;
                 }
                 openExternal(reference);
-                if (view === "chats")
+                if (shownView === "chats")
                   setFullWidthTicketRequest((count) => count + 1);
                 nav.openRecord("tickets", {
                   key: ticketsKey,
@@ -1527,19 +1594,19 @@ function AppContent() {
                           origin: {
                             label:
                               backLabel ??
-                              (view === "tickets" && workspace.selected
+                              (shownView === "tickets" && workspace.selected
                                 ? `Back to ${workspace.selected}`
                                 : null),
                             // The Plan's links name their actual return destination.
                             preferReturnCrumb:
-                              view === "tickets" && !!backLabel,
+                              shownView === "tickets" && !!backLabel,
                           },
                         });
                       }}
                     >
                       <SourceActivityContext.Provider value={sourceActivity}>
                         <SettingsStateProvider
-                          active={view === "settings"}
+                          active={shownView === "settings"}
                           onOpenPage={setSettingsSection}
                           needsPageRef={needsPageRef}
                         >
@@ -1564,7 +1631,7 @@ function AppContent() {
                                   // About already shows the update inline. While nothing
                                   // can be saved, the card waits for the Retry.
                                   suppressed={
-                                    (view === "settings" &&
+                                    (shownView === "settings" &&
                                       settingsSection === "about") ||
                                     editingBlockedReason(workspaceProblem) !==
                                       null
@@ -1581,7 +1648,7 @@ function AppContent() {
                                   <PagePalette
                                     pageZoom={pageZoom}
                                     inboxCommands={
-                                      view === "inbox" && inboxSelection
+                                      shownView === "inbox" && inboxSelection
                                         ? (() => {
                                             const entry =
                                               inboxSelection.kind === "entry"
@@ -1708,7 +1775,7 @@ function AppContent() {
                                         : null
                                     }
                                     writeUpdate={
-                                      view === "tickets" &&
+                                      shownView === "tickets" &&
                                       workspace.selected === paletteReference &&
                                       editingBlockedReason(workspaceProblem) ===
                                         null
@@ -1720,10 +1787,14 @@ function AppContent() {
                                     automationCount={
                                       counts?.runs_needing_you ?? null
                                     }
-                                    page={graphOrigin === null ? view : null}
+                                    page={
+                                      shownGraphOrigin === null
+                                        ? shownView
+                                        : null
+                                    }
                                     currentPlan={navigation.plan || null}
                                     workspaceGraphActive={
-                                      graphOrigin === WORKSPACE_GRAPH
+                                      shownGraphOrigin === WORKSPACE_GRAPH
                                     }
                                     createDisabledReason={createDisabledReason}
                                     create={(kind) => {
@@ -1778,8 +1849,8 @@ function AppContent() {
                                       // Files reads its place only when it opens.
                                       const commands = attachmentCommands.get();
                                       if (
-                                        view === "attachments" &&
-                                        graphOrigin === null &&
+                                        shownView === "attachments" &&
+                                        shownGraphOrigin === null &&
                                         commands
                                       ) {
                                         commands.show(file);
@@ -1816,28 +1887,28 @@ function AppContent() {
                               <div
                                 ref={workspaceRoot}
                                 className={
-                                  view === "settings"
+                                  shownView === "settings"
                                     ? "workspace settings-open"
                                     : "workspace"
                                 }
                               >
-                                {view === "settings" ? (
+                                {shownView === "settings" ? (
                                   <SettingsNav
                                     resolveReturnFocus={resolveSettingsFocus}
                                     selected={settingsSection}
                                     onSelect={setSettingsSection}
-                                    {...(nav.wayBack && {
+                                    {...(shownWayBack && {
                                       // Tickets: the step's open ticket, else its scope name.
                                       origin:
-                                        nav.wayBack.to === "tickets"
+                                        shownWayBack.to === "tickets"
                                           ? ticketsWayBackName(
-                                              nav.wayBack.key,
-                                              nav.wayBack.record,
+                                              shownWayBack.key,
+                                              shownWayBack.record,
                                               projects,
                                               plans,
-                                              nav.wayBack.name,
+                                              shownWayBack.name,
                                             )
-                                          : nav.wayBack.name,
+                                          : shownWayBack.name,
                                     })}
                                     onBack={() => {
                                       returnToSettingsEntry.current = true;
@@ -1910,7 +1981,7 @@ function AppContent() {
                                         }
                                         nav={
                                           isMobile &&
-                                          view !== "settings" && (
+                                          shownView !== "settings" && (
                                             <NarrowNav
                                               onOpenPalette={(origin) =>
                                                 openPalette(null, origin)
@@ -1925,34 +1996,34 @@ function AppContent() {
                                           )
                                         }
                                         crumb={
-                                          (workspaceGraphOpen ||
-                                            localGraphOrigin) &&
-                                          graphOrigin === null ? (
+                                          (shownWorkspaceGraphOpen ||
+                                            shownLocalGraphOrigin) &&
+                                          shownGraphOrigin === null ? (
                                             <ReturnCrumb
                                               origin={
-                                                localGraphOrigin
+                                                shownLocalGraphOrigin
                                                   ? "Graph"
                                                   : "Workspace graph"
                                               }
                                               label={
-                                                localGraphOrigin
+                                                shownLocalGraphOrigin
                                                   ? "Back to graph"
                                                   : "Back to workspace graph"
                                               }
                                               onReturn={() =>
                                                 nav.showGraph(
-                                                  localGraphOrigin ??
+                                                  shownLocalGraphOrigin ??
                                                     WORKSPACE_GRAPH,
                                                 )
                                               }
                                             />
                                           ) : (
-                                            view === "tickets" &&
-                                            nav.wayBack && (
+                                            shownView === "tickets" &&
+                                            shownWayBack && (
                                               // A jump or link replaced a place: the
                                               // list header names it, and does what Back does.
                                               <ReturnCrumb
-                                                origin={nav.wayBack.name}
+                                                origin={shownWayBack.name}
                                                 separator={false}
                                                 onReturn={nav.back}
                                               />
@@ -2087,10 +2158,10 @@ function AppContent() {
                                             />
                                           )}
                                         <ViewRegion
-                                          page={`${view}:${graphOrigin ?? ""}:${guideShown ? "first-run" : hideForFirstRunPending ? "pending" : ""}`}
+                                          page={`${shownView}:${shownGraphOrigin ?? ""}:${guideShown ? "first-run" : hideForFirstRunPending ? "pending" : ""}`}
                                         >
-                                          {view === "settings" &&
-                                            graphOrigin === null && (
+                                          {shownView === "settings" &&
+                                            shownGraphOrigin === null && (
                                               <SettingsView
                                                 selected={settingsSection}
                                                 instructionProjectId={
@@ -2135,11 +2206,11 @@ function AppContent() {
                                                 })}
                                               />
                                             )}
-                                          {view === "artifacts" &&
-                                            graphOrigin === null && (
+                                          {shownView === "artifacts" &&
+                                            shownGraphOrigin === null && (
                                               <ArtifactsPage
                                                 places={nav.places}
-                                                record={nav.place.record}
+                                                record={preparedPlace.record}
                                                 target={artifactTarget}
                                                 onRecord={nav.walk}
                                                 onOpenChat={(id) =>
@@ -2202,25 +2273,25 @@ function AppContent() {
                                               className="management-host"
                                               hidden={
                                                 !projectsShown ||
-                                                graphOrigin !== null
+                                                shownGraphOrigin !== null
                                               }
                                             >
                                               <ChatFeatureWhileShown
                                                 shown={
                                                   projectsShown &&
-                                                  graphOrigin === null
+                                                  shownGraphOrigin === null
                                                 }
                                               >
                                                 <Kept
                                                   shown={
                                                     projectsShown &&
-                                                    graphOrigin === null
+                                                    shownGraphOrigin === null
                                                   }
                                                 >
                                                   <Projects
                                                     projects={projects}
                                                     archived={
-                                                      view ===
+                                                      shownView ===
                                                       "archived-projects"
                                                     }
                                                     onArchivedChange={(
@@ -2267,16 +2338,16 @@ function AppContent() {
                                               </ChatFeatureWhileShown>
                                             </div>
                                           )}
-                                          {(view === "plans" ||
-                                            view === "archived-plans") &&
-                                            graphOrigin === null && (
+                                          {(shownView === "plans" ||
+                                            shownView === "archived-plans") &&
+                                            shownGraphOrigin === null && (
                                               <PlanList
                                                 plans={plans}
                                                 known={workspace.plansKnown}
                                                 failure={workspace.plansFailure}
                                                 retry={workspace.refreshPlans}
                                                 archived={
-                                                  view === "archived-plans"
+                                                  shownView === "archived-plans"
                                                 }
                                                 onOpen={(id) =>
                                                   scope("all", "all", id)
@@ -2295,15 +2366,15 @@ function AppContent() {
                                             <div
                                               className="context-view-wrapper"
                                               hidden={
-                                                view !== "documents" ||
-                                                graphOrigin !== null
+                                                shownView !== "documents" ||
+                                                shownGraphOrigin !== null
                                               }
                                             >
                                               <Kept
                                                 key={`documents:${recoveryGeneration}`}
                                                 shown={
-                                                  view === "documents" &&
-                                                  graphOrigin === null
+                                                  shownView === "documents" &&
+                                                  shownGraphOrigin === null
                                                 }
                                                 inUse={capture}
                                               >
@@ -2313,8 +2384,8 @@ function AppContent() {
                                                     documentCommands.set
                                                   }
                                                   active={
-                                                    view === "documents" &&
-                                                    graphOrigin === null
+                                                    shownView === "documents" &&
+                                                    shownGraphOrigin === null
                                                   }
                                                   listRequest={
                                                     documentListRequest
@@ -2323,20 +2394,23 @@ function AppContent() {
                                                   // The step takes the Document opened
                                                   // from the list, as it takes a ticket.
                                                   onOpened={(id) => {
-                                                    if (view === "documents")
+                                                    if (
+                                                      shownView === "documents"
+                                                    )
                                                       walk(id);
                                                   }}
                                                   onDropped={() => {
-                                                    if (view === "documents")
+                                                    if (
+                                                      shownView === "documents"
+                                                    )
                                                       walk(null);
                                                   }}
                                                   backLabel={
-                                                    nav.wayBack?.label ??
+                                                    shownWayBack?.label ??
                                                     "Back to Documents"
                                                   }
                                                   preferReturnCrumb={
-                                                    nav.wayBack
-                                                      ?.preferReturnCrumb ??
+                                                    shownWayBack?.preferReturnCrumb ??
                                                     false
                                                   }
                                                   capture={capture}
@@ -2344,7 +2418,7 @@ function AppContent() {
                                                     openCapture()
                                                   }
                                                   currentTicket={
-                                                    view === "tickets"
+                                                    shownView === "tickets"
                                                       ? workspace.selected
                                                       : null
                                                   }
@@ -2374,24 +2448,27 @@ function AppContent() {
                                               </Kept>
                                             </div>
                                           )}
-                                          {workspaceGraphMounted && (
+                                          {shownWorkspaceGraphMounted && (
                                             <div
                                               className="context-view-wrapper"
                                               hidden={
-                                                graphOrigin !== WORKSPACE_GRAPH
+                                                shownGraphOrigin !==
+                                                WORKSPACE_GRAPH
                                               }
                                             >
                                               <Kept
                                                 shown={
-                                                  graphOrigin ===
+                                                  shownGraphOrigin ===
                                                   WORKSPACE_GRAPH
                                                 }
                                               >
                                                 <WorkspaceGraph
                                                   projects={projects}
-                                                  planId={workspaceGraphPlan}
+                                                  planId={
+                                                    shownWorkspaceGraphPlan
+                                                  }
                                                   active={
-                                                    graphOrigin ===
+                                                    shownGraphOrigin ===
                                                     WORKSPACE_GRAPH
                                                   }
                                                   revision={revision}
@@ -2409,39 +2486,40 @@ function AppContent() {
                                               </Kept>
                                             </div>
                                           )}
-                                          {localGraphOrigin && (
+                                          {shownLocalGraphOrigin && (
                                             <div
                                               className="context-view-wrapper"
                                               hidden={
-                                                graphOrigin !== localGraphOrigin
+                                                shownGraphOrigin !==
+                                                shownLocalGraphOrigin
                                               }
                                             >
                                               <Kept
-                                                key={`${localGraphOrigin}:${graphDependencies}`}
+                                                key={`${shownLocalGraphOrigin}:${shownGraphDependencies}`}
                                                 shown={
-                                                  graphOrigin ===
-                                                  localGraphOrigin
+                                                  shownGraphOrigin ===
+                                                  shownLocalGraphOrigin
                                                 }
                                               >
                                                 <ContextGraph
                                                   active={
-                                                    graphOrigin ===
-                                                    localGraphOrigin
+                                                    shownGraphOrigin ===
+                                                    shownLocalGraphOrigin
                                                   }
-                                                  origin={localGraphOrigin}
+                                                  origin={shownLocalGraphOrigin}
                                                   dependencies={
-                                                    graphDependencies
+                                                    shownGraphDependencies
                                                   }
                                                   revision={revision}
                                                   projects={projects}
                                                   plans={plans}
-                                                  {...(workspaceGraphOpen && {
+                                                  {...(shownWorkspaceGraphOpen && {
                                                     originLabel:
                                                       "Workspace graph",
                                                   })}
                                                   onBack={(origin) => {
                                                     nav.closeGraph("local");
-                                                    if (workspaceGraphOpen)
+                                                    if (shownWorkspaceGraphOpen)
                                                       nav.showGraph(
                                                         WORKSPACE_GRAPH,
                                                       );
@@ -2471,21 +2549,21 @@ function AppContent() {
                                             <div
                                               className="context-view-wrapper"
                                               hidden={
-                                                view !== "chats" ||
-                                                graphOrigin !== null
+                                                shownView !== "chats" ||
+                                                shownGraphOrigin !== null
                                               }
                                             >
                                               <ChatFeatureWhileShown
                                                 shown={
-                                                  view === "chats" &&
-                                                  graphOrigin === null
+                                                  shownView === "chats" &&
+                                                  shownGraphOrigin === null
                                                 }
                                               >
                                                 <Kept
                                                   key={chatWorkspace}
                                                   shown={
-                                                    view === "chats" &&
-                                                    graphOrigin === null
+                                                    shownView === "chats" &&
+                                                    shownGraphOrigin === null
                                                   }
                                                 >
                                                   <ChatsView
@@ -2495,8 +2573,8 @@ function AppContent() {
                                                     projects={projects}
                                                     plans={plans}
                                                     active={
-                                                      view === "chats" &&
-                                                      graphOrigin === null
+                                                      shownView === "chats" &&
+                                                      shownGraphOrigin === null
                                                     }
                                                     onOpenChatChange={
                                                       noteOpenChat
@@ -2504,13 +2582,13 @@ function AppContent() {
                                                     // A ticket beside a Chat is a step of
                                                     // the window history, tied to that Chat.
                                                     beside={
-                                                      view === "chats"
-                                                        ? nav.place.record
+                                                      shownView === "chats"
+                                                        ? preparedPlace.record
                                                         : null
                                                     }
                                                     besideChat={
-                                                      view === "chats"
-                                                        ? nav.place.key
+                                                      shownView === "chats"
+                                                        ? preparedPlace.key
                                                         : null
                                                     }
                                                     onBeside={(
@@ -2518,7 +2596,7 @@ function AppContent() {
                                                       how,
                                                       chatId,
                                                     ) => {
-                                                      if (view !== "chats")
+                                                      if (shownView !== "chats")
                                                         return;
                                                       if (
                                                         reference &&
@@ -2540,18 +2618,20 @@ function AppContent() {
                                               </ChatFeatureWhileShown>
                                             </div>
                                           )}
-                                          {view === "agents" && (
+                                          {shownView === "agents" && (
                                             <div
                                               className="context-view-wrapper"
-                                              hidden={graphOrigin !== null}
+                                              hidden={shownGraphOrigin !== null}
                                             >
                                               <ChatPresentationVisible
-                                                value={graphOrigin === null}
+                                                value={
+                                                  shownGraphOrigin === null
+                                                }
                                               >
                                                 <AgentsView
                                                   projects={projects}
                                                   route={agentRouteOf(
-                                                    nav.place.key,
+                                                    preparedPlace.key,
                                                   )}
                                                   onRoute={openAgents}
                                                   onOpenChats={() =>
@@ -2564,24 +2644,26 @@ function AppContent() {
                                               </ChatPresentationVisible>
                                             </div>
                                           )}
-                                          {view === "workflow" &&
-                                            graphOrigin === null && (
+                                          {shownView === "workflow" &&
+                                            shownGraphOrigin === null && (
                                               <WorkflowPage
                                                 projects={projects}
                                                 known={workspace.projectsKnown}
-                                                projectId={nav.place.key}
+                                                projectId={preparedPlace.key}
                                                 onTickets={(id) =>
                                                   scope("all", id)
                                                 }
                                               />
                                             )}
-                                          {view === "automations" && (
+                                          {shownView === "automations" && (
                                             <div
                                               className="context-view-wrapper"
-                                              hidden={graphOrigin !== null}
+                                              hidden={shownGraphOrigin !== null}
                                             >
                                               <ChatPresentationVisible
-                                                value={graphOrigin === null}
+                                                value={
+                                                  shownGraphOrigin === null
+                                                }
                                               >
                                                 <AutomationsView
                                                   openRun={runTarget}
@@ -2603,7 +2685,7 @@ function AppContent() {
                                               shown={
                                                 ticketsShown ||
                                                 (preserveInbox &&
-                                                  graphOrigin === null)
+                                                  shownGraphOrigin === null)
                                               }
                                             >
                                               <Kept
@@ -2611,7 +2693,7 @@ function AppContent() {
                                                 shown={ticketsShown}
                                                 inUse={
                                                   preserveInbox &&
-                                                  graphOrigin === null
+                                                  shownGraphOrigin === null
                                                 }
                                               >
                                                 <SteadyProvider
@@ -2650,7 +2732,9 @@ function AppContent() {
                                                     />
                                                   )}
                                                   <InboxTriageProvider
-                                                    active={view === "inbox"}
+                                                    active={
+                                                      shownView === "inbox"
+                                                    }
                                                     preserveSelection={
                                                       preserveInbox
                                                     }
@@ -2671,10 +2755,9 @@ function AppContent() {
                                                         fullWidthTicketRequest
                                                       }
                                                       wayBack={
-                                                        nav.wayBack
+                                                        shownWayBack
                                                           ? {
-                                                              name: nav.wayBack
-                                                                .name,
+                                                              name: shownWayBack.name,
                                                               back: nav.back,
                                                             }
                                                           : undefined
@@ -2700,10 +2783,14 @@ function AppContent() {
                                                       hidden={
                                                         ((firstRun ||
                                                           hideForFirstRunPending) &&
-                                                          view === "tickets") ||
-                                                        (view !== "tickets" &&
-                                                          view !== "inbox") ||
-                                                        graphOrigin !== null
+                                                          shownView ===
+                                                            "tickets") ||
+                                                        (shownView !==
+                                                          "tickets" &&
+                                                          shownView !==
+                                                            "inbox") ||
+                                                        shownGraphOrigin !==
+                                                          null
                                                       }
                                                       coldStartSkeleton={
                                                         coldStartTicketSkeleton
@@ -2716,23 +2803,26 @@ function AppContent() {
                                                         clearColdStartTicketSkeleton
                                                       }
                                                       inboxTarget={inboxTarget}
-                                                      {...(view === "inbox" && {
+                                                      {...(shownView ===
+                                                        "inbox" && {
                                                         inboxBesideRecord:
-                                                          nav.place.record,
+                                                          preparedPlace.record,
                                                         inboxBesideChat:
-                                                          nav.place.key,
+                                                          preparedPlace.key,
                                                         onCloseInboxBeside:
                                                           closeInboxBeside,
                                                       })}
                                                       // The Inbox is a triage split: entries open
                                                       // beside it, without leaving the view (S6).
-                                                      {...((view === "inbox" ||
+                                                      {...((shownView ===
+                                                        "inbox" ||
                                                         preserveInbox) && {
                                                         inbox: (
                                                           <Inbox
                                                             places={nav.places}
                                                             active={
-                                                              view === "inbox"
+                                                              shownView ===
+                                                              "inbox"
                                                             }
                                                             revision={revision}
                                                             selected={

@@ -1,4 +1,5 @@
 import { invoke } from "@/lib/api/bridge-failure";
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { historyEntrySchema } from "@/lib/api/history";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { askForNotifications } from "@/lib/notification-permission";
@@ -16,6 +17,8 @@ const entrySchema = lazySchema(() =>
     kind: z.string(),
     from_value: z.string(),
     to_value: z.string(),
+    from_project_status: projectStatusRefSchema.optional(),
+    to_project_status: projectStatusRefSchema.optional(),
     timestamp: z.string(),
     read: z.boolean(),
     deleted: z.boolean().optional(),
@@ -32,6 +35,7 @@ const reviewStateSchema = lazySchema(() =>
   z.object({
     reference: z.string(),
     status: z.enum(ticketStatuses),
+    project_status: projectStatusRefSchema.optional(),
     latest_status_change: historyEntrySchema.nullable(),
     status_history_number: z.number().int().positive().optional(),
     current_review_entry_id: z.number().int().positive().nullish(),

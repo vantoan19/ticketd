@@ -21,7 +21,7 @@ import {
 import { describeFailure } from "@/lib/api/describe-failure";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { shortcutLabel } from "@/lib/shortcuts";
-import { directStatuses } from "@/lib/statuses";
+import { bulkStatusOptions } from "./bulk-status-options";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
 import { TagChoiceIcon } from "./TagChoiceIcon";
@@ -33,7 +33,10 @@ import {
 } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
 
-type Detail = Pick<BrowseTicket, "status" | "project_id" | "plan_id" | "tags">;
+type Detail = Pick<
+  BrowseTicket,
+  "reference" | "status" | "project_status" | "project_id" | "plan_id" | "tags"
+>;
 
 /**
  * What each selected ticket has now, by reference: the listed copy at once,
@@ -168,10 +171,10 @@ export function BulkActions({
   ]
     .filter((name) => !groupedNames.has(name))
     .sort();
+  const statuses = bulkStatusOptions(details, count, projects);
   const selectedStatus =
-    directStatuses.find(
-      (status) => details.filter((t) => t.status === status).length === count,
-    ) ?? "";
+    statuses.choices.find((choice) => statuses.having(choice) === count)?.id ??
+    "";
   const noProjectCount = details.filter((ticket) => !ticket.project_id).length;
   const selectedProject =
     activeProjects.find(
@@ -243,19 +246,22 @@ export function BulkActions({
         <SubContent indicators>
           <RadioGroup
             value={selectedStatus}
-            onValueChange={(status) =>
-              void bulk.applyStatus(
-                status,
-                `Set ${ticketsLabel(count)} to ${status}`,
-              )
-            }
+            onValueChange={(id) => {
+              const choice = statuses.choices.find((item) => item.id === id);
+              if (choice)
+                void bulk.applyStatus(
+                  choice.kind,
+                  `Set ${ticketsLabel(count)} to ${choice.name}`,
+                  ...statuses.write(choice),
+                );
+            }}
           >
-            {directStatuses.map((status) =>
+            {statuses.choices.map((choice) =>
               radioChoice(
-                status,
-                details.filter((ticket) => ticket.status === status).length,
-                <StatusIcon status={status} decorative />,
-                status,
+                choice.id,
+                statuses.having(choice),
+                <StatusIcon status={choice.kind} decorative />,
+                choice.name,
               ),
             )}
           </RadioGroup>

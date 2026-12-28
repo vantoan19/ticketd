@@ -236,18 +236,25 @@ fn bulk_status(
     references: Vec<String>,
     status: Status,
     request_id: String,
+    project_status: Option<String>,
+    expected: Option<std::collections::HashMap<String, String>>,
 ) -> Result<Vec<Ticket>, BridgeFailure> {
     let operations = references
         .into_iter()
-        .map(|ticket| BatchOperation::Change {
-            ticket,
-            change: Box::new(TicketChange {
-                patch: TicketPatch {
-                    status: Some(status),
+        .map(|ticket| {
+            let expected_project_status = expected.as_ref().and_then(|e| e.get(&ticket).cloned());
+            BatchOperation::Change {
+                ticket,
+                change: Box::new(TicketChange {
+                    patch: TicketPatch {
+                        status: Some(status),
+                        project_status: project_status.clone(),
+                        expected_project_status,
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            }),
+                }),
+            }
         })
         .collect();
     match open_workspace()

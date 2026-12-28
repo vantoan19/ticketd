@@ -21,8 +21,13 @@ import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   externalSource,
-  ticketStatusChoices,
+  ticketStatusOptions,
 } from "@/features/tickets/ticket-source";
+import {
+  namedStatus,
+  type BoardColumnSpec,
+} from "@/features/tickets/board-columns";
+import { statusWord } from "@/lib/statuses";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
 import type { TicketCommandScope } from "@/lib/ticket-command-actions";
 import {
@@ -39,7 +44,9 @@ type Option = {
   group?: string;
   groupId?: string;
   change?: TicketTagChoice;
-  color?: TicketTagColor;
+  color?: TicketTagColor | undefined;
+  /** A status choice: what it writes, and the icon's kind. */
+  status?: BoardColumnSpec;
   artwork?: TicketTagIcon | null;
 };
 export function useTicketCommands({
@@ -181,15 +188,17 @@ export function useTicketCommands({
   let options: Option[] = [];
   if (ticket) {
     if (scope === "Status")
-      options = ticketStatusChoices(ticket).map((value) => ({
-        value,
+      options = ticketStatusOptions(ticket, projects).map((status) => ({
+        value: status.id,
         label:
-          value === "Duplicate"
+          status.id === "Duplicate"
             ? ticket.status === "Duplicate"
               ? "Change canonical ticket…"
               : "Mark as duplicate…"
-            : value,
-        selected: ticket.status === value,
+            : status.name,
+        selected: (ticket.project_status?.id ?? ticket.status) === status.id,
+        color: status.color,
+        status,
       }));
     if (scope === "Project")
       options = [
@@ -260,7 +269,7 @@ export function useTicketCommands({
       return;
     if (
       (scope === "Status" &&
-        subject.status === value &&
+        (subject.project_status?.id ?? subject.status) === value &&
         (value !== "Duplicate" || externalSource(subject))) ||
       (scope === "Project" && value === (subject.project_id ?? ""))
     ) {
@@ -314,20 +323,59 @@ export function useTicketCommands({
     let message: string | undefined;
     let failureAction = `change ${scope.toLowerCase()}`;
     switch (scope) {
-      case "Status":
-        forward = () => client.changeTicket(reference, { status: value });
-        undo = () => client.changeTicket(reference, { status: subject.status });
-        message = `Moved ${reference} to ${value}`;
+      case "Status": {
+        const chosen = ticketStatusOptions(subject, projects).find(
+          (status) => status.id === value,
+        );
+        const own = chosen && namedStatus(chosen);
+        let saved: Ticket | undefined;
+        const guard = (from: BrowseTicket | undefined) =>
+          from?.project_status && {
+            expected_project_status: from.project_status.id,
+          };
+        forward = async () =>
+          (saved = await client.changeTicket(reference, {
+            status: chosen?.kind ?? value,
+            ...(own && { project_status: own.id }),
+            ...guard(subject),
+          }));
+        undo = () =>
+          client.changeTicket(reference, {
+            status: subject.status,
+            ...(subject.project_status && {
+              project_status: subject.project_status.id,
+            }),
+            ...guard(saved),
+          });
+        message = `Moved ${reference} to ${chosen?.name ?? value}`;
         break;
+      }
       case "Project": {
         const destination =
           projects.find((project) => project.id === value)?.name ??
           "No project";
         failureAction = `move ${reference} to ${destination}`;
-        forward = () =>
-          client.changeTicket(reference, { project_id: value || null });
+        let moved: Ticket | undefined;
+        forward = async () =>
+          (moved = await client.changeTicket(reference, {
+            project_id: value || null,
+          }));
+        // Moving back alone would give the kind's default, so name the status.
         undo = () =>
-          client.changeTicket(reference, { project_id: subject.project_id });
+          client.changeTicket(reference, {
+            project_id: subject.project_id,
+            ...(moved &&
+              (subject.project_status || moved.project_status) && {
+                status: subject.status,
+                expected_status: moved.status,
+                ...(subject.project_status && {
+                  project_status: subject.project_status.id,
+                }),
+                ...(moved.project_status && {
+                  expected_project_status: moved.project_status.id,
+                }),
+              }),
+          });
         message = `Moved ${reference} to ${destination}`;
         break;
       }
@@ -408,6 +456,13 @@ export function useTicketCommands({
     setPendingOpening(opening);
     try {
       const written = await forward();
+      // A status belongs to one Project, so a move can change the ticket's.
+      if (
+        scope === "Project" &&
+        written &&
+        statusWord(written) !== statusWord(subject)
+      )
+        message = `Moved to ${projects.find((project) => project.id === value)?.name ?? "No project"}. ${statusWord(subject)} is now ${statusWord(written)}.`;
       if (currentOpening.current === opening) {
         setRetry(null);
         setError("");

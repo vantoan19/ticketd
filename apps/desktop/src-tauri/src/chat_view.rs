@@ -5928,6 +5928,8 @@ mod tests {
             title: "Demo".to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
+            from_project_status: None,
+            to_project_status: None,
         };
         // The turn's last call carries the whole turn, netted; its own change stays raw.
         let (raw, net) = read(&second);
@@ -6036,6 +6038,8 @@ mod tests {
                 title: "Demo".to_owned(),
                 from: from.to_owned(),
                 to: to.to_owned(),
+                from_project_status: None,
+                to_project_status: None,
             };
             assert_eq!(
                 net(&first),

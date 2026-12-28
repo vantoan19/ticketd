@@ -288,6 +288,56 @@ fn a_ticket_moved_into_a_status_deleted_elsewhere_takes_the_default() {
     }
 }
 
+/// One desktop moves a ticket to another Project while the other puts it into a status of
+/// the Project it left.
+#[test]
+fn a_status_of_the_project_a_ticket_left_follows_the_rule_for_moving_it() {
+    let mut two = two();
+    two.add(0, "Drafting", Status::InProgress);
+    let folder = tempfile::tempdir().unwrap();
+    let projects = ["Blog", "Shop"].map(|name| {
+        let path = folder.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        two.devices.workspaces[0]
+            .create_project(name, path.to_str().unwrap())
+            .unwrap()
+            .id
+    });
+    // The shop has a status of the same name, the blog has only the built-in ones.
+    two.devices.workspaces[0]
+        .add_project_status(
+            &projects[1],
+            "Drafting",
+            Status::InProgress,
+            TicketTagColor::Red,
+            None,
+        )
+        .unwrap();
+    let tickets = ["Write the story", "Film the reel"].map(|title| two.ticket(0, title));
+    two.settle(FIRST);
+    for (reference, project) in tickets.iter().zip(&projects) {
+        two.change(
+            0,
+            reference,
+            TicketPatch {
+                project_id: Some(Some(project.clone())),
+                ..Default::default()
+            },
+        );
+        two.change(1, reference, named("Drafting"));
+    }
+    two.settle([1, 0]);
+    // The move took the shop's own Todo, so for that ticket the two values compete.
+    two.take_theirs(0);
+    two.settle(FIRST);
+    two.assert_same(&[
+        (&tickets[0], (Status::InProgress, None)),
+        (&tickets[1], is(Status::InProgress, "Drafting")),
+    ]);
+    let shown = two.devices.workspaces[1].show_ticket(&tickets[1]).unwrap();
+    assert_eq!(shown.project_status.unwrap().color, TicketTagColor::Red);
+}
+
 #[test]
 fn a_status_that_changes_kind_keeps_the_ticket_moved_into_it_in_its_kind() {
     for order in ORDERS {

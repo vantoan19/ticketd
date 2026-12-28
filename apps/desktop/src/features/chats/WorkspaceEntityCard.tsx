@@ -19,6 +19,8 @@ export type WorkspaceEntityCardProps = {
   reference: string;
   title?: string | undefined;
   status?: string | undefined;
+  /** The status's name and color in the ticket's Project. */
+  projectStatus?: { name: string; color: string } | undefined;
   project?: string | undefined;
   summary?: string | undefined;
   gone?: Gone | null | undefined;
@@ -31,6 +33,7 @@ function WorkspaceEntityCardView({
   reference,
   title,
   status,
+  projectStatus,
   project,
   summary,
   gone,
@@ -51,12 +54,17 @@ function WorkspaceEntityCardView({
       aria-label={`${reference} ${resolvedTitle}`}
     >
       <span className="rich-entity-icon" aria-hidden="true">
-        <StatusIcon status={resolvedStatus} size={16} decorative />
+        <StatusIcon
+          status={resolvedStatus}
+          own={projectStatus}
+          size={16}
+          decorative
+        />
       </span>
       <div className="rich-entity-body">
         <div className="rich-entity-meta">
           <Reference>{reference}</Reference>
-          {status && <span>{status}</span>}
+          {status && <span>{projectStatus?.name ?? status}</span>}
           {project && <span className="rich-entity-project">{project}</span>}
           {goneSuffix && <span>{goneSuffix}</span>}
         </div>
@@ -95,6 +103,9 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
   const title = props.title ?? ticket?.title;
   const status = props.status ?? ticket?.status;
   const summary = props.summary ?? ticket?.progress_summary?.brief?.text;
+  const projectStatus = props.status
+    ? props.projectStatus
+    : ticket?.project_status;
 
   return (
     <WorkspaceEntityCardView
@@ -102,6 +113,7 @@ function EnrichedWorkspaceEntityCard(props: WorkspaceEntityCardProps) {
       onOpen={props.onOpen}
       className={props.className}
       project={props.project}
+      projectStatus={projectStatus}
       {...(title !== undefined && { title })}
       {...(status !== undefined && { status })}
       {...(summary !== undefined && { summary })}
@@ -128,6 +140,9 @@ export function WorkspaceEntityCard(props: WorkspaceEntityCardProps) {
     (linkedTicket && trashed.includes(linkedTicket.id) ? "trashed" : undefined);
   const title = props.title ?? linkedTicket?.title;
   const status = props.status ?? linkedTicket?.status;
+  const projectStatus = props.status
+    ? props.projectStatus
+    : linkedTicket?.project_status;
 
   if (hasReads) {
     return (
@@ -135,6 +150,7 @@ export function WorkspaceEntityCard(props: WorkspaceEntityCardProps) {
         {...props}
         {...(title !== undefined && { title })}
         {...(status !== undefined && { status })}
+        projectStatus={projectStatus}
         {...(gone !== undefined && { gone })}
       />
     );
@@ -145,6 +161,7 @@ export function WorkspaceEntityCard(props: WorkspaceEntityCardProps) {
       {...props}
       {...(title !== undefined && { title })}
       {...(status !== undefined && { status })}
+      projectStatus={projectStatus}
       {...(gone !== undefined && { gone })}
     />
   );

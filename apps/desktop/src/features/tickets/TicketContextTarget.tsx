@@ -14,6 +14,7 @@ import { Duplicates } from "./Duplicates";
 import { useTicketChanged } from "./open-ticket";
 import { PublishDialog } from "./PublishToSource";
 import { TicketActions } from "./ticket-actions";
+import type { BoardColumnSpec } from "./board-columns";
 import { ticketsLabel, type PlanChoice } from "./ticket-actions-support";
 import { useTicketTrash } from "./use-ticket-trash";
 import type { BulkEdit } from "./useBulkEdit";
@@ -54,7 +55,7 @@ export function TicketContextTarget({
   open?: boolean;
   ring?: ContextRing;
   /** Changes the status the host's own way; see TicketActions. */
-  onChooseStatus?: (status: string) => void;
+  onChooseStatus?: (status: BoardColumnSpec) => void;
   /** The menu opened or closed, for a host that reads more once it is open. */
   onOpenChange?: (open: boolean) => void;
   children: ReactElement;

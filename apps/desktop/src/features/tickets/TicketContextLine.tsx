@@ -53,6 +53,7 @@ import { BlockerList } from "./BlockerList";
 import { RailRow, TicketRailToggle } from "./RailSection";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
+import { statusWord } from "@/lib/statuses";
 import { LinkedChats } from "@/features/chats/LinkedChats";
 import { useLinkedChats } from "@/features/chats/use-chats";
 import type { AddableKind } from "./linked-work";
@@ -122,7 +123,13 @@ export function TicketBlockersPopover({
             {(row) => (
               <>
                 <RailRow
-                  icon={<StatusIcon status={row.status} decorative />}
+                  icon={
+                    <StatusIcon
+                      status={row.status}
+                      own={row.project_status}
+                      decorative
+                    />
+                  }
                   onClick={(event) => {
                     setOpen(false);
                     if (isPromoteClick(event)) {
@@ -136,7 +143,7 @@ export function TicketBlockersPopover({
                     {row.reference} {row.title}
                   </span>
                   {/* The icon shows the status; it is read out in words. */}
-                  <span className="sr-only"> · {row.status}</span>
+                  <span className="sr-only"> · {statusWord(row)}</span>
                   {row.trashed && (
                     <span className="text-muted-foreground"> · In Trash</span>
                   )}
@@ -389,7 +396,7 @@ export function TicketContextLine({
         <RailRow
           icon={<StatusIcon status={ticket.status} decorative />}
           className={rail ? "ticket-rail-field" : undefined}
-          aria-label={`Status: ${ticket.status}`}
+          aria-label={`Status: ${statusWord(ticket)}`}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
           disabled={readOnly}
           readOnly={readOnly}
@@ -405,7 +412,7 @@ export function TicketContextLine({
             ),
           })}
         >
-          <CrossfadeText>{ticket.status}</CrossfadeText>
+          <CrossfadeText>{statusWord(ticket)}</CrossfadeText>
         </RailRow>
       }
     />,

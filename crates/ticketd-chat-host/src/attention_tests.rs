@@ -84,6 +84,8 @@ fn a_seen_idle_row_says_its_last_outcome_by_priority() {
         title: "Demo".to_owned(),
         from: "Todo".to_owned(),
         to: "In review".to_owned(),
+        from_project_status: None,
+        to_project_status: None,
     };
     // A record the agent changed comes first, then the files, then the reply.
     let mut all = facts(&chat, &live, Some(&ended));
@@ -109,6 +111,8 @@ fn moved(reference: &str, from: &str, to: &str) -> ChatAgentChange {
         title: "Demo".to_owned(),
         from: from.to_owned(),
         to: to.to_owned(),
+        from_project_status: None,
+        to_project_status: None,
     }
 }
 
@@ -800,4 +804,34 @@ fn a_working_row_counts_the_sub_agents_that_run_in_words() {
         ..facts(&chat(0), &live, None)
     });
     assert!(!status.line().contains("sub-agent"), "{}", status.line());
+}
+
+#[test]
+fn moves_inside_one_kind_net_by_their_project_statuses() {
+    let named = |name: &str| {
+        Some(ticketd_core::ProjectStatusRef {
+            id: name.to_lowercase(),
+            name: name.to_owned(),
+            color: ticketd_core::TicketTagColor::Teal,
+        })
+    };
+    let within = |from: &str, to: &str| ChatAgentChange::Status {
+        reference: "T-12".to_owned(),
+        title: "Demo".to_owned(),
+        from: "In progress".to_owned(),
+        to: "In progress".to_owned(),
+        from_project_status: named(from),
+        to_project_status: named(to),
+    };
+    let net = net_changes(&[within("Drafting", "Review"), within("Review", "Scheduled")]);
+    assert_eq!(net, [within("Drafting", "Scheduled")]);
+    assert_eq!(change_line(&net[0]), "Moved T-12 to Scheduled");
+    // Back where it began is nothing.
+    assert_eq!(
+        net_changes(&[
+            within("Drafting", "Scheduled"),
+            within("Scheduled", "Drafting")
+        ]),
+        []
+    );
 }

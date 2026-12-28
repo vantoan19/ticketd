@@ -246,6 +246,7 @@ function TicketListBody({
     scopeKey: listScopeKey,
     grouped,
     counts,
+    columns: workspace.columnSource,
     trash,
     project: navigation.project,
     plan: navigation.plan,
@@ -257,6 +258,7 @@ function TicketListBody({
     (settledList.scopeKey !== listScopeKey ||
       settledList.grouped !== grouped ||
       settledList.counts !== counts ||
+      settledList.columns !== workspace.columnSource ||
       settledList.trash !== trash ||
       settledList.project !== navigation.project ||
       settledList.plan !== navigation.plan ||
@@ -268,6 +270,7 @@ function TicketListBody({
       scopeKey: listScopeKey,
       grouped,
       counts,
+      columns: workspace.columnSource,
       trash,
       project: navigation.project,
       plan: navigation.plan,
@@ -892,6 +895,7 @@ function TicketListBody({
                         settledList.counts && {
                           grouping: {
                             counts: settledList.counts,
+                            source: settledList.columns,
                             ...(scopedPlan && {
                               done: {
                                 open: planListDone[scopedPlan.id] ?? false,
@@ -1129,6 +1133,7 @@ function filterPropsOf(w: TicketWorkspace) {
     total: w.total,
     scopeTotal: w.scopeTotal,
     counts: w.counts,
+    columns: w.columnSource,
   };
 }
 

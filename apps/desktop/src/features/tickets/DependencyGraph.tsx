@@ -9,6 +9,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { statusWord } from "@/lib/statuses";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -83,8 +84,13 @@ type NodeData = {
 };
 
 /** "Todo", or "Todo · In Trash": the status word a card and a row show. */
-function statusMeta(ticket: { status: string; trashed?: boolean }) {
-  return ticket.trashed ? `${ticket.status} · In Trash` : ticket.status;
+function statusMeta(ticket: {
+  status: string;
+  project_status?: Ticket["project_status"];
+  trashed?: boolean;
+}) {
+  const word = statusWord(ticket);
+  return ticket.trashed ? `${word} · In Trash` : word;
 }
 
 /** The rows of a ticket card's right-click menu; the canvas provides them. */
@@ -97,7 +103,14 @@ function TicketNode({ data }: NodeProps<Node<NodeData>>) {
   const menu = use(NodeMenuContext);
   const card = (
     <GraphNodeCard
-      icon={<StatusIcon status={ticket.status} size={14} decorative />}
+      icon={
+        <StatusIcon
+          status={ticket.status}
+          own={ticket.project_status}
+          size={14}
+          decorative
+        />
+      }
       reference={ticket.reference}
       meta={statusMeta(ticket)}
       trailing={<AvailabilityMark availability={ticket.availability} />}
@@ -443,7 +456,12 @@ function Canvas({
   );
 }
 
-type Linked = { reference: string; title: string; status?: string };
+type Linked = {
+  reference: string;
+  title: string;
+  status?: string;
+  project_status?: Ticket["project_status"];
+};
 
 /**
  * One relationship list in the panel. A row selects its ticket when the graph
@@ -464,19 +482,27 @@ function LinkedRows({
     <ul className="tgraph-rows">
       {byReference(tickets).map((ticket) => {
         const drawn = nodes.find((node) => node.reference === ticket.reference);
-        const status = drawn?.status ?? ticket.status;
+        const { status, project_status } = drawn ?? ticket;
         return (
           <li key={ticket.reference}>
             <GraphRow
               icon={
                 status ? (
-                  <StatusIcon status={status} size={16} decorative />
+                  <StatusIcon
+                    status={status}
+                    own={project_status}
+                    size={16}
+                    decorative
+                  />
                 ) : (
                   <span />
                 )
               }
               reference={ticket.reference}
-              caption={drawn?.availability ?? status ?? ""}
+              caption={
+                drawn?.availability ??
+                (status ? statusWord({ status, project_status }) : "")
+              }
               title={ticket.title}
               onClick={() => onRow(ticket.reference)}
               trailing={rowAction?.(ticket.reference)}
@@ -584,6 +610,7 @@ export function SelectionPanel({
       reference: item.reference,
       title: item.title.text,
       status: item.status,
+      project_status: item.project_status,
     })) ?? [];
   const more = ready?.blocks.next_offset ?? null;
   const showMore = async () => {
@@ -658,7 +685,14 @@ export function SelectionPanel({
         </Button>
       )}
       <GraphPanelHead
-        icon={<StatusIcon status={ticket.status} size={14} decorative />}
+        icon={
+          <StatusIcon
+            status={ticket.status}
+            own={ticket.project_status}
+            size={14}
+            decorative
+          />
+        }
         eyebrow={<Reference>{ticket.reference}</Reference>}
         title={ticket.title}
         caption={caption}
@@ -739,7 +773,14 @@ function TicketRows({
         {byReference(graph.nodes).map((ticket) => (
           <li key={ticket.reference}>
             <GraphRow
-              icon={<StatusIcon status={ticket.status} size={16} decorative />}
+              icon={
+                <StatusIcon
+                  status={ticket.status}
+                  own={ticket.project_status}
+                  size={16}
+                  decorative
+                />
+              }
               reference={ticket.reference}
               caption={[statusMeta(ticket), ticket.availability]
                 .filter(Boolean)
