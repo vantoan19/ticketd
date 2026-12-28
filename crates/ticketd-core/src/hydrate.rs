@@ -24,10 +24,6 @@ impl Ids {
             &ids.into_iter().collect::<Vec<_>>(),
         )?))
     }
-
-    pub(crate) fn json(&self) -> &str {
-        &self.0
-    }
 }
 
 /// Rows of `sql`, which selects a ticket id first, grouped by that id in the order read.
@@ -220,14 +216,13 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     let mut children = children(connection, &ids)?;
     let mut duplicate_of = duplicate_of(connection, &ids)?;
     let mut duplicates = duplicates(connection, &ids)?;
-    let mut assigned = crate::assigned_agent::of_tickets(connection, &ids)?;
     let mut latest = grouped(
         connection,
         &format!("SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
                 (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
-                {}
+                {}, {}
            FROM json_each(?1) j JOIN tickets t ON t.id = j.value
-           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)", crate::statuses::ref_sql("t")),
+           LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)", crate::statuses::ref_sql("t"), crate::assigned_agent::ref_sql("t")),
         &ids,
         |row| {
             let update = match row.get::<_, Option<String>>(2)? {
@@ -243,6 +238,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
                 update,
                 row.get::<_, Option<i64>>(5)?,
                 row.get::<_, Option<crate::ProjectStatusRef>>(6)?,
+                row.get::<_, Option<crate::AssignedAgent>>(7)?,
             ))
         },
     )?;
@@ -256,7 +252,6 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     for ticket in tickets.iter_mut() {
         let id = ticket.id.as_str();
         ticket.tags = all(&mut tags, id);
-        ticket.assigned_agent = assigned.remove(id);
         ticket.prerequisites = all(&mut prerequisites, id);
         ticket.parent = first(&mut parents, id);
         ticket.children = all(&mut children, id);
@@ -272,6 +267,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             ticket.latest_update,
             ticket.status_history_number,
             ticket.project_status,
+            ticket.assigned_agent,
         ) = first(&mut latest, id).unwrap_or_default();
         ticket.source = None;
         if sourced.iter().any(|sourced| sourced == id) {
@@ -282,7 +278,12 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             crate::source::populate_publication(connection, ticket)?;
         }
     }
-    Ok(())
+    crate::assigned_agent::derive_handles(
+        connection,
+        tickets
+            .iter_mut()
+            .filter_map(|ticket| ticket.assigned_agent.as_mut()),
+    )
 }
 
 struct RowSource {
@@ -360,7 +361,6 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
     let mut duplicate_of = duplicate_of(connection, &ids)?;
     let mut latest = updates(connection, &ids, crate::activities::PROGRESS_ELIGIBILITY)?;
     let mut covers = cover_images(connection, &ids)?;
-    let mut assigned = crate::assigned_agent::of_tickets(connection, &ids)?;
     let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
     let mut pills = grouped(
         connection,
@@ -429,7 +429,6 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
         row.latest_update = first(&mut latest, id);
         row.publication_pending = publishing.iter().any(|publishing| publishing == id);
         row.cover_image = covers.remove(id);
-        row.assigned_agent = assigned.remove(id);
         row.source = if let Some(RowSource {
             provider,
             locator,
@@ -461,7 +460,11 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
             None
         };
     }
-    Ok(())
+    crate::assigned_agent::derive_handles(
+        connection,
+        rows.iter_mut()
+            .filter_map(|row| row.assigned_agent.as_mut()),
+    )
 }
 
 /// The one ticket `reference`, with everything shown about it.

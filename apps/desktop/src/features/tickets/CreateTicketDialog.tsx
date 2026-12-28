@@ -34,6 +34,8 @@ type Draft = {
   title: string;
   body: string;
   status: string;
+  /** A status of `project`, by ID, of the kind in `status`. */
+  projectStatus?: string | undefined;
   project: string;
   plan: string;
   tags: string[];
@@ -47,6 +49,7 @@ const draftSchema = z.object({
   title: z.string(),
   body: z.string(),
   status: z.string(),
+  projectStatus: z.string().optional(),
   project: z.string(),
   plan: z.string(),
   tags: z.array(z.string()),
@@ -82,6 +85,7 @@ type CreateTicketDialogProps = {
     requestId?: string,
     followCreated?: boolean,
     blockers?: string[],
+    projectStatus?: string,
   ) => Promise<string>;
 };
 
@@ -161,6 +165,15 @@ function RecoveredCreateTicketDialog({
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
+  // A Board column of a Project's own status starts the ticket in that one.
+  const startingIn = (value: string) => {
+    const own = projects
+      .flatMap((project) => project.statuses ?? [])
+      .find((status) => status.id === value);
+    return own
+      ? { status: own.kind, projectStatus: own.id }
+      : { status: value, projectStatus: undefined };
+  };
   // Opening from a status group's Add action sets that status, even on a
   // draft kept from an earlier close.
   const [wasOpen, setWasOpen] = useState(open);
@@ -168,12 +181,12 @@ function RecoveredCreateTicketDialog({
     setWasOpen(open);
     if (open) setClosingDraft(null);
     if (open && savedDraft && initialStatus && !savedDraft.requestId)
-      setDraft({ ...savedDraft, status: initialStatus });
+      setDraft({ ...savedDraft, ...startingIn(initialStatus) });
   }
   const blankDraft = (): Draft => ({
     title: "",
     body: "",
-    status: initialStatus ?? "Todo",
+    ...startingIn(initialStatus ?? "Todo"),
     project:
       projects.find(
         (project) => project.id === navigation.project && !project.archived,
@@ -201,6 +214,8 @@ function RecoveredCreateTicketDialog({
               ...base,
               body: seed.body,
               project: project?.id ?? base.project,
+              ...(project &&
+                project.id !== base.project && { projectStatus: undefined }),
               restored: false,
             },
       );
@@ -232,6 +247,9 @@ function RecoveredCreateTicketDialog({
     : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });
+  const ownStatus = projects
+    .find((project) => project.id === draft.project)
+    ?.statuses?.find((status) => status.id === draft.projectStatus);
   function close() {
     if (completedCreation) return;
     const dirty = !!(
@@ -273,6 +291,11 @@ function RecoveredCreateTicketDialog({
           followCreated:
             currentDraft.followCreated ?? loadPreferences().followCreated,
           createMore,
+          // A kept draft may name a status its Project never had or lost. Decided with
+          // the request ID, so a retry sends exactly what the first try sent.
+          projectStatus: currentDraft.requestId
+            ? currentDraft.projectStatus
+            : ownStatus?.id,
         };
         setDraft(submission);
         recovery.retry();
@@ -283,6 +306,12 @@ function RecoveredCreateTicketDialog({
         );
         await recovery.flush();
         creationAttempted = true;
+        const extra: [blockers?: string[], projectStatus?: string] =
+          submission.projectStatus
+            ? [submission.blockers ?? [], submission.projectStatus]
+            : submission.blockers?.length
+              ? [submission.blockers]
+              : [];
         const reference = await create(
           submission.title,
           submission.body,
@@ -293,7 +322,7 @@ function RecoveredCreateTicketDialog({
           createMore,
           submission.requestId,
           submission.followCreated,
-          ...(submission.blockers?.length ? [submission.blockers] : []),
+          ...extra,
         );
         submittedCreation = { reference, createMore };
         setCompletedCreation(submittedCreation);
@@ -310,6 +339,7 @@ function RecoveredCreateTicketDialog({
           title: "",
           body: "",
           status: submission.status,
+          projectStatus: submission.projectStatus,
           project: submission.project,
           plan: submission.plan,
           tags: submission.tags,
@@ -564,12 +594,20 @@ function RecoveredCreateTicketDialog({
           >
             <DraftPropertyPicker
               label="Status"
-              display={draft.status}
-              icon={<StatusIcon status={draft.status} decorative />}
+              display={ownStatus?.name ?? draft.status}
+              icon={
+                <StatusIcon
+                  status={draft.status}
+                  color={ownStatus?.color}
+                  decorative
+                />
+              }
               selected={draft.status}
               disabled={fieldsLocked}
               shortcut="ticket-status"
-              onSelect={(status) => update({ status })}
+              onSelect={(status) =>
+                update({ status, projectStatus: undefined })
+              }
               options={directStatuses.map((status) => ({
                 value: status,
                 label: status,
@@ -586,7 +624,10 @@ function RecoveredCreateTicketDialog({
               selected={draft.project}
               disabled={fieldsLocked}
               shortcut="ticket-project"
-              onSelect={(project) => update({ project })}
+              // A status belongs to one Project.
+              onSelect={(project) =>
+                update({ project, projectStatus: undefined })
+              }
               options={[
                 ...projects
                   .filter((project) => !project.archived)

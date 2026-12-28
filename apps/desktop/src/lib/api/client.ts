@@ -7,6 +7,7 @@ import { plainLabel } from "@/lib/plain-text";
 import { invoke, structured } from "@/lib/api/bridge-failure";
 import { publicationAttemptSchema } from "@/lib/api/publication";
 import { ticketStatuses } from "@/lib/statuses";
+import { colorSchema } from "./ticket-tag-groups";
 import { creditedSubAgentSchema } from "@/lib/api/credit";
 
 export type { PublicationAttempt } from "@/lib/api/publication";
@@ -112,6 +113,7 @@ export const ticketSchema = lazySchema(() =>
     reference: z.string(),
     title: z.string(),
     status: z.string(),
+    project_status: projectStatusRefSchema.optional(),
     status_history_number: z.number().int().positive().optional(),
     body: z.string(),
     updated_at: z.string().nullish(),
@@ -383,6 +385,20 @@ export type DependencyDecision = {
   choice: "replace" | "remove" | "retain";
 };
 
+/** One of a Project's own statuses; `kind` is what the rules read. */
+const projectStatusSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    kind: statusSchema,
+    color: colorSchema,
+    default: z.boolean(),
+  }),
+);
+export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
+const projectStatusRefSchema = lazySchema(() =>
+  z.object({ id: z.string(), name: z.string(), color: z.string() }),
+);
 export const projectSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -391,6 +407,8 @@ export const projectSchema = lazySchema(() =>
     paths: z.array(z.string()),
     remote: z.string().nullish(),
     archived: z.boolean().optional(),
+    /** Its own statuses in order; absent while it uses the built-in ones. */
+    statuses: z.array(projectStatusSchema).optional(),
   }),
 );
 export type Project = z.infer<typeof projectSchema>;
@@ -491,6 +509,7 @@ const ticketMetadataSchema = lazySchema(() =>
       reference: true,
       title: true,
       status: true,
+      project_status: true,
       trashed: true,
       project_id: true,
       plan_id: true,
@@ -560,6 +579,8 @@ export type FindFilter = {
   unlinked: boolean;
   plan: string | null;
   status: string | null;
+  /** Project statuses by ID; a ticket passes with `status` or one of these. */
+  project_statuses?: string[];
   tags: string[];
   tag_ids?: string[];
   tag_groups?: TicketTagGroupFilter[];
@@ -574,7 +595,12 @@ export type FindFilter = {
 };
 export const statusCountsSchema = lazySchema(() =>
   z.object({
-    counted: z.record(z.string(), statusSchema.nullable()).optional(),
+    /** The column each pending card was counted in: its status on kind columns. */
+    counted: z.record(z.string(), z.string().nullable()).optional(),
+    /** The Project status each `counted` ticket shows, on a Board of them. */
+    counted_statuses: z.record(z.string(), z.string()).optional(),
+    /** How many tickets show each status of the one filtered Project. */
+    project_statuses: z.record(z.string(), z.number()).optional(),
     todo: z.number().int().nonnegative(),
     in_progress: z.number().int().nonnegative(),
     in_review: z.number().int().nonnegative(),
@@ -1249,6 +1275,7 @@ export const client = {
     follow: boolean,
     requestId?: string,
     blockers: string[] = [],
+    projectStatus?: string,
   ) {
     return ticketSchema.parse(
       await invoke("create_ticket", {
@@ -1261,6 +1288,7 @@ export const client = {
         follow,
         ...(blockers.length > 0 && { blockers }),
         ...(requestId && { requestId }),
+        ...(projectStatus && { projectStatus }),
       }),
     );
   },
@@ -1329,6 +1357,9 @@ export const client = {
       expected_status_history_number?: number;
       project_id?: string | null;
       status?: string;
+      /** A status of the ticket's Project, by ID. */
+      project_status?: string;
+      expected_project_status?: string;
       /** A saved Agent's ID; null clears it. */
       assigned_agent?: string | null;
       expected_assigned_agent?: string | null;

@@ -77,6 +77,8 @@ pub struct TicketFilter {
     pub unlinked: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
+    /// Project statuses by ID; a ticket passes with the kind above or one of these.
+    pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
     /// Individual tag identities remain valid across membership and appearance changes.
     pub tag_ids: Vec<String>,
@@ -97,6 +99,7 @@ impl Default for TicketFilter {
             unlinked: false,
             plan: None,
             status: None,
+            project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
             tag_groups: vec![],
@@ -441,9 +444,14 @@ impl Workspace {
             sql.push_str(" AND t.plan_id = ?");
             values.push(plan.clone().into());
         }
-        if let Some(status) = filter.status {
-            sql.push_str(" AND t.status = ?");
-            values.push(status.to_string().into());
+        if filter.status.is_some() || !filter.project_statuses.is_empty() {
+            let (any, more) = crate::status_columns::condition(
+                &self.connection,
+                filter.status,
+                &filter.project_statuses,
+            )?;
+            sql.push_str(&any);
+            values.extend(more);
         }
         for tag in &filter.tags {
             let tag = tag.trim().to_lowercase();
@@ -574,9 +582,10 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t"),
-                crate::statuses::ref_sql("t")
+                crate::statuses::ref_sql("t"),
+                crate::assigned_agent::ref_sql("t")
             );
             match filter.order {
                 TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
@@ -609,7 +618,7 @@ impl Workspace {
                         availability: row.get(8)?,
                         local_number: row.get(9)?,
                         project_status: row.get(10)?,
-                        assigned_agent: None,
+                        assigned_agent: row.get(11)?,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
@@ -751,14 +760,7 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut counts = StatusCounts::default();
             for (status, count) in rows {
-                match status.parse::<Status>()? {
-                    Status::Todo => counts.todo = count,
-                    Status::InProgress => counts.in_progress = count,
-                    Status::InReview => counts.in_review = count,
-                    Status::Done => counts.done = count,
-                    Status::Canceled => counts.canceled = count,
-                    Status::Duplicate => counts.duplicate = count,
-                }
+                counts.add(status.parse()?, count);
             }
             Ok(counts)
         })

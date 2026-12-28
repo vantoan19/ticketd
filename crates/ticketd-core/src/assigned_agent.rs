@@ -4,14 +4,14 @@
 //! `tickets.assigned_agent_id` has no foreign key, because a ticket can arrive
 //! before its Agent (ADR 0072).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
-use crate::hydrate::Ids;
 use crate::write_scope::WriteScope;
 use crate::{Error, TicketPatch, Workspace, agents, automations, history};
 
@@ -49,45 +49,39 @@ pub struct AssignedAgent {
     pub available: bool,
 }
 
-/// The assigned Agent of each of these tickets that has one.
-pub(crate) fn of_tickets(
+impl FromSql for AssignedAgent {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?).map_err(|error| FromSqlError::Other(Box::new(error)))
+    }
+}
+
+/// The assigned Agent of the ticket row `row`, read as an [`AssignedAgent`]. Pass what
+/// was read to [`derive_handles`].
+pub(crate) fn ref_sql(row: &str) -> String {
+    format!(
+        "(SELECT json_object('id', {row}.assigned_agent_id, 'name', COALESCE(aa.name, ''), \
+         'handle', COALESCE(aa.handle, ''), 'avatar', COALESCE(aa.avatar, ''), \
+         'available', json(iif(aa.trashed = 0, 'true', 'false'))) \
+         FROM (SELECT 1) LEFT JOIN automation_agents aa ON aa.id = {row}.assigned_agent_id \
+         WHERE {row}.assigned_agent_id IS NOT NULL)"
+    )
+}
+
+/// An Agent from before handles has none saved: it goes by the derived one.
+pub(crate) fn derive_handles<'a>(
     connection: &Connection,
-    ids: &Ids,
-) -> Result<HashMap<String, AssignedAgent>, Error> {
-    let mut statement = connection.prepare_cached(
-        "SELECT t.id, t.assigned_agent_id, a.name, a.handle, a.avatar, a.trashed = 0
-           FROM tickets t LEFT JOIN automation_agents a ON a.id = t.assigned_agent_id
-          WHERE t.id IN (SELECT value FROM json_each(?1)) AND t.assigned_agent_id IS NOT NULL",
-    )?;
-    let mut found = statement
-        .query_map([ids.json()], |row| {
-            let text = |index| {
-                row.get::<_, Option<String>>(index)
-                    .map(Option::unwrap_or_default)
-            };
-            Ok((
-                row.get::<_, String>(0)?,
-                AssignedAgent {
-                    id: row.get(1)?,
-                    name: text(2)?,
-                    handle: text(3)?,
-                    avatar: text(4)?,
-                    available: row.get::<_, Option<bool>>(5)?.unwrap_or(false),
-                },
-            ))
-        })?
-        .collect::<Result<HashMap<_, _>, _>>()?;
-    // An Agent from before handles has none saved: it goes by the derived one.
-    if found
-        .values()
-        .any(|agent| agent.available && agent.handle.is_empty())
-    {
+    assigned: impl Iterator<Item = &'a mut AssignedAgent>,
+) -> Result<(), Error> {
+    let mut unnamed = assigned
+        .filter(|agent| agent.available && agent.handle.is_empty())
+        .peekable();
+    if unnamed.peek().is_some() {
         let handles = agents::handles(connection)?;
-        for agent in found.values_mut().filter(|agent| agent.handle.is_empty()) {
+        for agent in unnamed {
             agent.handle = handles.get(&agent.id).cloned().unwrap_or_default();
         }
     }
-    Ok(found)
+    Ok(())
 }
 
 /// Make the assignment a patch asks for. True when the ticket's Agent changed.

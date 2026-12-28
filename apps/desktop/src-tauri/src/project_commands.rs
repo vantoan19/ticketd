@@ -1,10 +1,30 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
-use ticketd_core::{Project, ProjectArchiveOutcome, ProjectRemoteChange};
+use ticketd_core::{Project, ProjectArchiveOutcome, ProjectRemoteChange, ProjectStatusColumn};
+
+/// A Project with its own statuses, which the Board shows as columns.
+#[derive(serde::Serialize)]
+struct ListedProject {
+    #[serde(flatten)]
+    project: Project,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    statuses: Vec<ProjectStatusColumn>,
+}
 
 #[tauri::command]
-fn list_projects() -> Result<Vec<Project>, BridgeFailure> {
+fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.list_projects())
+        .and_then(|w| {
+            w.read(|w| {
+                let mut statuses = w.project_status_columns()?;
+                Ok(w.list_projects()?
+                    .into_iter()
+                    .map(|project| ListedProject {
+                        statuses: statuses.remove(&project.id).unwrap_or_default(),
+                        project,
+                    })
+                    .collect())
+            })
+        })
         .map_err(BridgeFailure::from)
 }
 

@@ -483,6 +483,9 @@ write_requests! {
         follow: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         blockers: Vec<String>,
+        /// The Project status it starts in, of the same kind as `status`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_status: Option<String>,
     } => {
         let mut tickets = workspace.apply_batch_following(
             vec![
@@ -497,6 +500,7 @@ write_requests! {
                         patch: TicketPatch {
                             body: Some(body),
                             status: Some(status),
+                            project_status,
                             plan_id: plan_id.map(Some),
                             ..Default::default()
                         },
