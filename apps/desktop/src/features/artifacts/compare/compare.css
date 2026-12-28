@@ -97,9 +97,10 @@
   background: var(--recessed);
 }
 /* A sheet on the stage: its own corners and one edge. */
-.artifact-compare-view .attachment-preview-image,
+.artifact-compare-view .attachment-preview-image:not([data-loading]),
 .artifact-compare-view .attachment-pdf-page,
-.artifact-preview:has(> .artifact-view-foot) .attachment-preview-image {
+.artifact-preview:has(> .artifact-view-foot)
+  .attachment-preview-image:not([data-loading]) {
   border-radius: unset;
   box-shadow: 0 0 0 1px var(--input);
 }
