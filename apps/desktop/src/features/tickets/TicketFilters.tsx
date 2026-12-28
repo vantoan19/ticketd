@@ -39,8 +39,15 @@ import {
 import {
   client,
   type StatusCounts,
+  type ProjectField,
   type TicketTagGroupFilter,
 } from "@/lib/api/client";
+import { FieldFilterSub } from "./FieldFilterSub";
+import {
+  conditionLabel,
+  type FieldChoice,
+  type TicketFieldCondition,
+} from "./field-views";
 import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
 import {
@@ -84,6 +91,14 @@ type Props = {
   setAvailability: (value: string) => void;
   family: string;
   setFamily: (value: string) => void;
+  /** The fields the list in view can be filtered by. */
+  fields: ProjectField[];
+  fieldChoices: FieldChoice[];
+  setFieldChoices: (value: FieldChoice[]) => void;
+  /** Why a chosen field filters nothing here, or null when it does. */
+  fieldMissing: (id: string) => string | null;
+  /** The saved Agents, where the list can filter by them. */
+  agents?: { id: string; name: string; avatar: string }[] | undefined;
   plans: { id: string; name: string; archived: boolean }[];
   /** Starts the list again at its first page. */
   resetPaging: () => void;
@@ -118,7 +133,7 @@ function formatTagFilterValues(values: string[], conjunction: "and" | "or") {
 const groupDimension = (id: string): Dimension => `tag-group:${id}`;
 
 /** Which dimensions apply in this view, and the value each has now. */
-function dimensions(p: Props) {
+function dimensions(p: Props, agentName: (id: string) => string | undefined) {
   const tagList = p.tags
     .split(",")
     .map((tag) => tag.trim())
@@ -182,6 +197,26 @@ function dimensions(p: Props) {
       },
     });
   }
+  for (const choice of p.fieldChoices) {
+    const field = p.fields.find(({ id }) => id === choice.field);
+    const missing = p.fieldMissing(choice.field);
+    const labels = choice.conditions
+      .map((condition) => conditionLabel(field, condition, agentName))
+      .filter(Boolean);
+    chips.push({
+      dimension: `field:${choice.field}`,
+      label: field?.name ?? choice.name,
+      value: missing
+        ? missing.charAt(0).toUpperCase() + missing.slice(1)
+        : formatTagFilterValues(labels, "or") || "Option deleted",
+      clear: () => {
+        p.setFieldChoices(
+          p.fieldChoices.filter((item) => item.field !== choice.field),
+        );
+        p.resetPaging();
+      },
+    });
+  }
   // One chip for all ordinary tag choices (list F-08).
   if (tagList.length)
     chips.push({
@@ -210,10 +245,28 @@ function dimensions(p: Props) {
  *   fit, then "Clear filters", which clears the filters and nothing else.
  *   Clicking a chip reopens its submenu.
  */
-export function TicketFilters(p: Props) {
+export function TicketFilters({
+  fields = [],
+  fieldChoices = [],
+  setFieldChoices = () => {},
+  fieldMissing = () => null,
+  ...rest
+}: Omit<Props, "fields" | "fieldChoices" | "setFieldChoices" | "fieldMissing"> &
+  // Left out by a list that offers no field filters.
+  Partial<
+    Pick<Props, "fields" | "fieldChoices" | "setFieldChoices" | "fieldMissing">
+  >) {
+  const p: Props = {
+    ...rest,
+    fields,
+    fieldChoices,
+    setFieldChoices,
+    fieldMissing,
+  };
   const own = useFiltersMenu();
   const menu = p.menu ?? own;
-  const { chips } = dimensions(p);
+  const agents = filterAgents(p);
+  const { chips } = dimensions(p, agents.name);
   if (p.part === "chips") return <FilterChips {...p} menu={menu} />;
   return (
     <span className="list-controls">
@@ -221,6 +274,14 @@ export function TicketFilters(p: Props) {
       {p.part !== "controls" && <FilterChips {...p} menu={menu} />}
     </span>
   );
+}
+
+/** The saved Agents, and an Agent's name by its ID. */
+function filterAgents({ agents = [] }: Props) {
+  return {
+    list: agents,
+    name: (id: string) => agents.find((agent) => agent.id === id)?.name,
+  };
 }
 
 function FiltersMenu(
@@ -235,6 +296,7 @@ function FiltersMenu(
     tags: applied.tags,
     tagGroups: applied.tagGroups,
     family: applied.family,
+    fieldChoices: applied.fieldChoices,
   };
   const [draft, setDraft] = useState(current);
   const [wasOpen, setWasOpen] = useState(menu.open);
@@ -251,6 +313,8 @@ function FiltersMenu(
     if (draft.tagGroups !== applied.tagGroups)
       applied.setTagGroups(draft.tagGroups);
     if (draft.family !== applied.family) applied.setFamily(draft.family);
+    if (draft.fieldChoices !== applied.fieldChoices)
+      applied.setFieldChoices(draft.fieldChoices);
     if (
       Object.keys(draft).some(
         (key) =>
@@ -282,9 +346,22 @@ function FiltersMenu(
     setTags: (value: string) => stage("tags", value),
     setTagGroups: (value: TicketTagGroupFilter[]) => stage("tagGroups", value),
     setFamily: (value: string) => stage("family", value),
+    setFieldChoices: (value: FieldChoice[]) => stage("fieldChoices", value),
     resetPaging: () => {},
   };
-  const { shown, tagList, update } = dimensions(p);
+  const agents = filterAgents(p);
+  const { shown, tagList, update } = dimensions(p, agents.name);
+  const chooseField = (
+    field: ProjectField,
+    conditions: TicketFieldCondition[],
+  ) => {
+    const others = p.fieldChoices.filter((item) => item.field !== field.id);
+    p.setFieldChoices(
+      conditions.length
+        ? [...others, { field: field.id, name: field.name, conditions }]
+        : others,
+    );
+  };
   const [fallbackTags, setFallbackTags] = useState<string[]>([]);
   useEffect(() => {
     if (!menu.open || applied.tagVocabulary?.tags.length) return;
@@ -558,6 +635,20 @@ function FiltersMenu(
             </DropdownMenuSub>
           );
         })}
+        {p.fields.map((field) => (
+          <FieldFilterSub
+            key={field.id}
+            field={field}
+            conditions={
+              p.fieldChoices.find((item) => item.field === field.id)
+                ?.conditions ?? []
+            }
+            onChange={(conditions) => chooseField(field, conditions)}
+            agents={agents.list}
+            sub={sub(`field:${field.id}`)}
+            onFocusOutside={keepSubmenuOnParentFocus}
+          />
+        ))}
         <DropdownMenuSub {...sub("Tags")}>
           <DropdownMenuSubTrigger>
             <Tag aria-hidden="true" />
@@ -659,7 +750,8 @@ function MenuCount({ value }: { value: number | undefined }) {
  * a row's height; while it closes it still shows the chips it had.
  */
 function FilterChips(p: Props & { menu: FiltersMenuState }) {
-  const { chips } = dimensions(p);
+  const agents = filterAgents(p);
+  const { chips } = dimensions(p, agents.name);
   const query = p.query.trim();
   const current: (Omit<(typeof chips)[number], "dimension"> & {
     dimension: Dimension | "Search";

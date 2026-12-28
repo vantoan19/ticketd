@@ -11,3 +11,33 @@
 .ui-popover .display-foot {
   margin: 12px -16px -16px;
 }
+
+/* "Sort by" needs room for a field's name beside its direction. */
+.ui-popover:has(> .display-menu > .display-sort) {
+  width: 304px;
+}
+
+.display-menu:has(> .display-sort) {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px 16px;
+}
+
+.display-menu:has(> .display-sort) > span {
+  white-space: nowrap;
+}
+
+.display-sort {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.display-sort .ui-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-popover .display-foot {
+  margin: 12px -16px -16px;
+}

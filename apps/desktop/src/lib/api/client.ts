@@ -9,6 +9,8 @@ import { invoke, structured } from "@/lib/api/bridge-failure";
 import { publicationAttemptSchema } from "@/lib/api/publication";
 import { ticketStatuses } from "@/lib/statuses";
 import { colorSchema } from "./ticket-tag-groups";
+import type { TicketFieldFilter } from "./bindings/TicketFieldFilter";
+import type { TicketSort } from "./bindings/TicketSort";
 import { creditedSubAgentSchema } from "@/lib/api/credit";
 
 export type { PublicationAttempt } from "@/lib/api/publication";
@@ -579,6 +581,8 @@ const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     assigned_agent: ticketSchema.shape.assigned_agent,
     fields: ticketSchema.shape.fields,
+    /** What a list sorted by a field ends this row with. */
+    sort_value: z.string().optional(),
     updated_at: ticketSchema.shape.updated_at,
     tags: ticketSchema.shape.tags,
     local_number: z.number().int().positive(),
@@ -643,6 +647,10 @@ export type FindFilter = {
   family: string | null;
   /** Only tickets a provider owns, or only local ones; null for all. */
   source?: "Local" | { Provider: string } | null;
+  /** What fields and the assigned Agent must hold. */
+  fields?: TicketFieldFilter[];
+  /** The order within `order`; unset is newest first. */
+  sort?: TicketSort;
   /** "Workflow" pages through In progress, In review, Todo, Done, Canceled, Duplicate. */
   order?: "Newest" | "Workflow";
   limit: number;

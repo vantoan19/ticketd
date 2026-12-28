@@ -1,3 +1,12 @@
+import { agentsRead } from "@/features/agents/reads";
+import {
+  AGENT,
+  appliedFilters,
+  fieldMissing,
+  listFields,
+  type FieldChoice,
+  type ListSort,
+} from "./field-views";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { combineGithubIntegration } from "@/lib/api/github";
 import { useGithubChecks } from "@/features/settings/github-checks";
@@ -36,7 +45,11 @@ import {
   type SourceHealth,
 } from "@/lib/api/sources";
 import { statusCountKey, ticketStatuses } from "@/lib/statuses";
-import { loadPreferences, usePreferences } from "@/lib/preferences";
+import {
+  loadPreferences,
+  setPreference,
+  usePreferences,
+} from "@/lib/preferences";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
@@ -289,6 +302,7 @@ export function useTicketWorkspace(
   }, [groupChoices, tagVocabulary]);
   const [availability, setAvailabilityFilter] = useState("");
   const [family, setFamilyFilter] = useState("");
+  const [fieldChoices, setFieldChoiceState] = useState<FieldChoice[]>([]);
   // "all", "local", or a provider id such as "github".
   const [source, setSourceFilter] = useState("all");
   // The connectors and what is saved for each. The source filter appears once one is saved.
@@ -485,6 +499,10 @@ export function useTicketWorkspace(
     () => wrapFilterSetter(setFamilyFilter),
     [wrapFilterSetter],
   );
+  const setFieldChoices = useMemo(
+    () => wrapFilterSetter(setFieldChoiceState),
+    [wrapFilterSetter],
+  );
   const setTrash = useMemo(
     () => wrapFilterSetter(setTrashState),
     [wrapFilterSetter],
@@ -538,8 +556,20 @@ export function useTicketWorkspace(
       tagGroups: groupChoices,
       family,
       source,
+      // Kept only when there is one, so a place without field filters is as before.
+      ...(fieldChoices.length > 0 && { fieldChoices }),
     };
-  }, [query, plan, status, availability, tags, groupChoices, family, source]);
+  }, [
+    query,
+    plan,
+    status,
+    availability,
+    tags,
+    groupChoices,
+    family,
+    source,
+    fieldChoices,
+  ]);
   // The place is written as the person works, while the workspace is on screen.
   // Leaving to the Inbox clears the open ticket without touching the place.
   useEffect(() => {
@@ -701,6 +731,7 @@ export function useTicketWorkspace(
     setTagsFilter(filters.tags);
     setTagGroupChoices(filters.tagGroups);
     setFamilyFilter(filters.family);
+    setFieldChoiceState(filters.fieldChoices ?? []);
     setSourceFilter(filters.source);
     setSearchQuery(filters.query);
     setPages(nextPages);
@@ -742,6 +773,50 @@ export function useTicketWorkspace(
     () => tagCriteria(tags, tagGroups, tagDefinitions),
     [tags, tagGroups, tagDefinitions],
   );
+  const missingField = useCallback(
+    (id: string) => (projectsKnown ? fieldMissing(id, projects, filter) : null),
+    [projectsKnown, projects, filter],
+  );
+  const fields = useMemo(
+    () => listFields(projects, filter),
+    [projects, filter],
+  );
+  const fieldFilters = useMemo(
+    () => appliedFilters(fieldChoices, (id) => missingField(id) !== null),
+    [fieldChoices, missingField],
+  );
+  // Agents are read only where the list can filter by them.
+  const agents = useRead(
+    agentsRead,
+    fields.some(({ type }) => type === "agent") ||
+      fieldChoices.some(({ field }) => field === AGENT)
+      ? null
+      : skip,
+  ).value;
+  // Each Project keeps its own order. A Plan's lists keep the usual one.
+  const { ticketSort } = usePreferences();
+  const chosenSort =
+    !trash && !navigation.plan ? (ticketSort?.[filter] ?? null) : null;
+  const sortMissing =
+    chosenSort && !["updated", "created"].includes(chosenSort.by)
+      ? missingField(chosenSort.by)
+      : null;
+  const sortBy = sortMissing ? undefined : chosenSort?.by;
+  const sortDescending = chosenSort?.descending ?? true;
+  const sortedBy = fields.find(({ id }) => id === sortBy);
+  function setSort(next: ListSort) {
+    const rest = { ...ticketSort };
+    delete rest[filter];
+    // Newest created first is every list's own order: nothing to keep.
+    const usual = next.by === "created" && next.descending;
+    if (
+      !setPreference("ticketSort", usual ? rest : { ...rest, [filter]: next })
+    )
+      setError(
+        "Couldn't remember the sort order. This window can't store preferences right now.",
+      );
+    resetPaging();
+  }
   const filterArgs = useMemo<FindFilter>(
     () => ({
       query,
@@ -753,11 +828,27 @@ export function useTicketWorkspace(
       availability: availability || null,
       family: family || null,
       source: sourceCriterion(source),
+      ...(fieldFilters.length > 0 && { fields: fieldFilters }),
+      ...(sortBy && {
+        sort: { by: sortBy, descending: sortDescending },
+      }),
       order: query ? "Newest" : "Workflow",
       limit: PAGE_SIZE,
       offset: 0,
     }),
-    [query, filter, plan, status, tagFilters, availability, family, source],
+    [
+      query,
+      filter,
+      plan,
+      status,
+      tagFilters,
+      availability,
+      family,
+      source,
+      fieldFilters,
+      sortBy,
+      sortDescending,
+    ],
   );
   const boardLimits = useCallback(() => parts.current.board?.limits, []);
   const boardActive =
@@ -898,6 +989,7 @@ export function useTicketWorkspace(
       tags: [],
       ...(filterArgs.tag_ids && { tag_ids: [] }),
       ...(filterArgs.tag_groups && { tag_groups: [] }),
+      ...(filterArgs.fields && { fields: [] }),
       availability: scopeKind === "ready" ? "Ready" : null,
       family: null,
       order: "Workflow",
@@ -1435,6 +1527,7 @@ export function useTicketWorkspace(
     setTagsFilter("");
     setTagGroupChoices([]);
     setFamilyFilter("");
+    setFieldChoiceState([]);
     setPages(1);
   }
   function scope(
@@ -1576,6 +1669,10 @@ export function useTicketWorkspace(
       ["tags", tagCriteria(kept.tags, [], definitions)],
       ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
       ["family", { family: kept.family || null }],
+      [
+        "fieldChoices",
+        { fields: appliedFilters(kept.fieldChoices ?? [], () => false) },
+      ],
       ["source", { source: sourceCriterion(kept.source) }],
     ];
     const narrowed = narrowing.filter(
@@ -1759,6 +1856,15 @@ export function useTicketWorkspace(
     scope,
     navigation,
     clearFilters,
+    fields,
+    fieldChoices,
+    setFieldChoices,
+    fieldMissing: missingField,
+    agents,
+    sort: chosenSort,
+    sortMissing,
+    sortedBy,
+    setSort,
     queryError,
     refreshFailed,
   };

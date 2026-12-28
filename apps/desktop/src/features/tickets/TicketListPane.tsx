@@ -198,6 +198,7 @@ function TicketListBody({
     status,
     tags,
     workspace.tagGroups,
+    workspace.fieldChoices,
     availability,
     family,
     source,
@@ -210,6 +211,7 @@ function TicketListBody({
     status,
     tags,
     workspace.tagGroups,
+    workspace.fieldChoices,
     availability,
     family,
     source,
@@ -371,6 +373,7 @@ function TicketListBody({
     status !== (navigation.kind === "progress" ? "In progress" : "") ||
     availability !== (navigation.kind === "ready" ? "Ready" : "") ||
     Boolean(query || tags || family || workspace.tagGroups.length) ||
+    (workspace.fieldChoices?.length ?? 0) > 0 ||
     source !== "all";
   const filterCount =
     [
@@ -379,7 +382,9 @@ function TicketListBody({
       navigation.kind !== "ready" ? availability : "",
       family,
       tags,
-    ].filter(Boolean).length + workspace.tagGroups.length;
+    ].filter(Boolean).length +
+    workspace.tagGroups.length +
+    (workspace.fieldChoices?.length ?? 0);
   // Empty unfiltered scopes share one rule; filtered empty scopes keep a way back.
   const bare =
     !loading &&
@@ -717,6 +722,12 @@ function TicketListBody({
                   onError={workspace.setError}
                   project={scopedProject?.id}
                   rowsOnly={trash || Boolean(navigation.plan)}
+                  sorting={{
+                    sort: workspace.sort,
+                    missing: workspace.sortMissing,
+                    fields: workspace.fields,
+                    onSort: workspace.setSort,
+                  }}
                 />
               )}
             </>
@@ -887,6 +898,7 @@ function TicketListBody({
                       {...(navigator !== undefined && { navigator })}
                       readyView={settledList.readyView}
                       trashView={settledList.trash}
+                      sortedBy={workspace.sortedBy}
                       simple={ticketRows === "simple"}
                       // A status filter keeps its group header (board C); only the
                       // dedicated Ready and In progress views drop it.
@@ -1120,6 +1132,11 @@ function filterPropsOf(w: TicketWorkspace) {
     setTags: w.setTags,
     tagGroups: w.tagGroups,
     setTagGroups: w.setTagGroups,
+    fields: w.fields,
+    fieldChoices: w.fieldChoices,
+    setFieldChoices: w.setFieldChoices,
+    fieldMissing: w.fieldMissing,
+    agents: w.agents,
     tagVocabulary: w.tagVocabulary,
     availability: w.availability,
     setAvailability: w.setAvailability,
