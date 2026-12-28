@@ -40,6 +40,8 @@ const removedSchema = lazySchema(() =>
       z.object({ reference: z.string(), history_number: z.number() }),
     ),
     previous_order: z.array(z.string()),
+    // Undo sends this back, so the Automations it paused switch on again.
+    switched_off: z.array(z.string()).optional(),
   }),
 );
 export type RemovedProjectStatus = z.infer<typeof removedSchema>;

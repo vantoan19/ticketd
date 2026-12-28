@@ -117,6 +117,12 @@ const TICKET_TRIGGERS = [
     note: "Someone posts an update",
     icon: MessageSquare,
   },
+  {
+    kind: "agent_assigned",
+    label: "Agent assigned",
+    note: "You or a command assigns one",
+    icon: Bot,
+  },
 ] as const;
 /** The triggers that start a run without a ticket, under their own heading. */
 const OTHER_TRIGGERS = [
@@ -659,7 +665,7 @@ export function FlowCanvas({
   const { nodes, edges } = useMemo(() => {
     const cards = new Map(
       [
-        triggerCard(trigger, only),
+        triggerCard(trigger, only, projects),
         ...everyStep(steps).map((step) =>
           stepCard(step, agents, projects, catalog),
         ),

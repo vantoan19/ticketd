@@ -507,6 +507,8 @@ fn review_automation(workspace: &mut Workspace) -> Automation {
             trigger: Some(Trigger::StatusChanged {
                 to: Some(Status::InReview),
                 from: None,
+                to_project_status: None,
+                from_project_status: None,
             }),
             conditions: Vec::new(),
             steps: vec![Step {

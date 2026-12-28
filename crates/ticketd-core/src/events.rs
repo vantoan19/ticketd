@@ -46,6 +46,9 @@ pub enum WorkspaceEventType {
     /// An authored update was posted on the ticket.
     #[serde(rename = "activity.created")]
     ActivityCreated,
+    /// The assigned Agent changed, or was cleared.
+    #[serde(rename = "ticket.assigned")]
+    TicketAssigned,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -63,6 +66,9 @@ pub enum WorkspaceActor {
     /// there. It starts no Automation here: each desktop reacts only to changes
     /// made on it and to its ticket sources (ADR 0012; provisional).
     WorkspaceSync,
+    /// A ticket moved because its status was deleted, or moved back by the Undo. It
+    /// starts no Automation: one deletion could otherwise start dozens of Agents.
+    StatusRemoval,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -170,6 +176,7 @@ fn created_values(row: &str) -> String {
 pub(crate) enum Acting {
     Automation,
     Sync,
+    StatusRemoval,
     /// Log nothing: the first import of a ticket source.
     Silent,
 }
@@ -179,6 +186,7 @@ impl Acting {
         match self {
             Self::Automation => "automation",
             Self::Sync => "sync",
+            Self::StatusRemoval => "status_removal",
             Self::Silent => "silent",
         }
     }
@@ -202,6 +210,7 @@ pub(crate) fn actor(connection: &Connection) -> Result<Option<Acting>, Error> {
     Ok(kind.map(|kind| match kind.as_str() {
         "automation" => Acting::Automation,
         "sync" => Acting::Sync,
+        "status_removal" => Acting::StatusRemoval,
         _ => Acting::Silent,
     }))
 }
@@ -257,7 +266,7 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     let created = created_values("tickets");
     connection
         .prepare_cached(
-            "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed')
+            "DELETE FROM workspace_events WHERE id > ?1 AND type IN ('ticket.updated', 'ticket.status_changed', 'ticket.assigned')
              AND ticket_id IN (SELECT ticket_id FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')",
         )?
         .execute([since])?;
