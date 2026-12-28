@@ -631,16 +631,18 @@ pub(crate) fn feed(
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
     let activity_origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
     let status_origin = provenance::projection(Kind::Status, "h.origin_id", "h.ticket_id");
+    let field = crate::fields::history_sql("h");
     let mut statement = conn.prepare(&format!(
         "SELECT * FROM (
             SELECT 1 AS kind, number AS seq, id, brief, reported_at, updated_at,
-                   editing_agent, NULL, NULL, supporting_document_id, {activity_origin}, NULL, NULL
+                   editing_agent, NULL, NULL, supporting_document_id, {activity_origin}, NULL, NULL, NULL
               FROM activities a WHERE ticket_id=?1
             UNION ALL
             SELECT 0, number, kind, NULL, timestamp, NULL, editing_agent,
                    from_value, to_value, NULL, {status_origin},
                    (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
+                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+                   {field}
               FROM visible_ticket_history h WHERE ticket_id=?1
          ) ORDER BY reported_at DESC, kind DESC, seq DESC LIMIT ?2 OFFSET ?3"
     ))?;
@@ -671,6 +673,7 @@ pub(crate) fn feed(
                         editing_agent: row.get(6)?,
                         from_project_status: row.get(11)?,
                         to_project_status: row.get(12)?,
+                        field: row.get(13)?,
                     },
                 })
             }

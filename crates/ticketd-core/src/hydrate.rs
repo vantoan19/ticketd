@@ -211,6 +211,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     }
     let ids = Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
     let mut tags = tags(connection, &ids)?;
+    let mut fields = crate::fields::of_tickets(connection, &ids.0)?;
     let mut prerequisites = prerequisites(connection, &ids)?;
     let mut parents = parents(connection, &ids)?;
     let mut children = children(connection, &ids)?;
@@ -251,6 +252,7 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     for ticket in tickets.iter_mut() {
         let id = ticket.id.as_str();
         ticket.tags = all(&mut tags, id);
+        ticket.fields = all(&mut fields, id);
         ticket.prerequisites = all(&mut prerequisites, id);
         ticket.parent = first(&mut parents, id);
         ticket.children = all(&mut children, id);

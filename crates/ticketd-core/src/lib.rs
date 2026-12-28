@@ -55,9 +55,14 @@ pub use office::{
     read_spreadsheet,
 };
 mod agent_memory;
+mod fields;
 pub use agent_memory::{
     AgentMemory, MAX_MEMORY_CHARS, MemoryRecall, MemoryScope, MemoryStatus, MemoryVersion,
     NewAgentMemory, memory_offering_chat, memory_recall_isolated, owner_memory_access,
+};
+pub use fields::{
+    FieldType, ProjectField, ProjectFieldEdit, ProjectFieldRemoval, TicketFieldRef,
+    TicketFieldValue,
 };
 mod backlinks;
 pub use backlinks::{
@@ -439,6 +444,8 @@ pub enum Error {
     /// A Project status that cannot be named, or a change to one that is refused.
     #[error("{0}")]
     ProjectStatus(String),
+    #[error("{0}")]
+    TicketField(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -908,6 +915,10 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<ProjectStatusRef>,
+    /// The values of its fields, left out when it has none.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<TicketFieldValue>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// Device-local identity of the latest status change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -981,6 +992,26 @@ pub struct TicketPatch {
     /// The id of the Project status a person acted on, checked like `expected_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_status: Option<String>,
+    #[cfg_attr(
+        feature = "desktop-bindings",
+        ts(
+            optional,
+            type = "{ [key in string]?: string | number | boolean | null }"
+        )
+    )]
+    /// Field values to set, each by field name or id; null empties a field.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fields: std::collections::BTreeMap<String, serde_json::Value>,
+    #[cfg_attr(
+        feature = "desktop-bindings",
+        ts(
+            optional,
+            type = "{ [key in string]?: string | number | boolean | null }"
+        )
+    )]
+    /// The field values a person acted on, each checked like `expected_title`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub expected_fields: std::collections::BTreeMap<String, serde_json::Value>,
     pub editing_agent: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(
@@ -1010,6 +1041,10 @@ struct PatchInput {
     status: Option<String>,
     project_status: Option<String>,
     expected_project_status: Option<String>,
+    #[serde(default)]
+    fields: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    expected_fields: std::collections::BTreeMap<String, serde_json::Value>,
     editing_agent: Option<String>,
     #[serde(default, deserialize_with = "deserialize_project_patch")]
     project_id: Option<Option<String>>,
@@ -1043,6 +1078,8 @@ impl TryFrom<PatchInput> for TicketPatch {
             status,
             project_status,
             expected_project_status: input.expected_project_status,
+            fields: input.fields,
+            expected_fields: input.expected_fields,
             editing_agent: input.editing_agent,
             project_id: input.project_id,
             plan_id: input.plan_id,
@@ -1959,6 +1996,7 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
             )
         })?,
         project_status: None,
+        fields: Vec::new(),
         status_history_number: None,
         body: row.get(4)?,
         updated_at: None,

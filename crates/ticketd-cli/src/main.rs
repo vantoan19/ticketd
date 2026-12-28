@@ -8,10 +8,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use std::io::{Read, Write};
 use ticketd_core::{
     ActivityPatch, AdviceState, Availability, BatchOperation, ContextOptions, DiscussionSource,
-    DocumentPatch, EvidenceInput, EvidenceKind, FileLocator, LibraryTagFilter, MemoryScope,
-    NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectRemoteChange, ProjectStatusEdit,
-    RestoreOutcome, Status, StatusPlace, TagCollection, TicketFilter, TicketPatch, TicketTagColor,
-    TicketTagGroupFilter, TicketWorkAction, Workspace, WriteRequest, WriteResult,
+    DocumentPatch, EvidenceInput, EvidenceKind, FieldType, FileLocator, LibraryTagFilter,
+    MemoryScope, NewAdvice, NewAgentMemory, NewSelection, OutcomeTicket, ProjectFieldEdit,
+    ProjectRemoteChange, ProjectStatusEdit, RestoreOutcome, Status, StatusPlace, TagCollection,
+    TicketFilter, TicketPatch, TicketTagColor, TicketTagGroupFilter, TicketWorkAction, Workspace,
+    WriteRequest, WriteResult,
 };
 
 mod artifact;
@@ -1018,6 +1019,9 @@ enum Command {
         /// Add the new ticket to this Plan ID
         #[arg(long)]
         plan: Option<String>,
+        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable
+        #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
+        fields: Vec<String>,
     },
     /// Patch ticket content; use --body-file - to read stdin
     Change {
@@ -1038,6 +1042,12 @@ enum Command {
         project: Option<String>,
         #[arg(long)]
         clear_project: bool,
+        /// Set a field of the ticket's Project, as NAME=VALUE; repeatable
+        #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
+        fields: Vec<String>,
+        /// Empty a field; repeatable
+        #[arg(long = "clear-field", value_name = "NAME")]
+        clear_fields: Vec<String>,
     },
     /// List trashed tickets
     TrashList,
@@ -1884,6 +1894,13 @@ enum ProposalCommand {
 enum ProjectCommand {
     /// List the statuses a project uses, in order
     Statuses { project: String },
+    /// List the fields of a project, in order
+    Fields { project: String },
+    /// Add or change a project's fields
+    Field {
+        #[command(subcommand)]
+        command: FieldCommand,
+    },
     /// Add or change a project's own statuses
     Status {
         #[command(subcommand)]
@@ -1957,6 +1974,63 @@ enum ProjectCommand {
         /// The registered checkout folder to remove
         path: String,
     },
+}
+
+/// Each change prints the fields of the project as they are afterwards.
+#[derive(Subcommand)]
+enum FieldCommand {
+    /// Add a field, at the end unless placed. Its type never changes
+    Add {
+        project: String,
+        name: String,
+        /// text, number, date, link or checkbox
+        #[arg(long = "type", value_parser = parse_field_type)]
+        kind: FieldType,
+        /// Show it on the project's cards
+        #[arg(long)]
+        on_cards: bool,
+        /// Limit it to these ticket types, tags of the Type group
+        #[arg(long, value_delimiter = ',')]
+        types: Vec<String>,
+        /// Put it before this field
+        #[arg(long, conflicts_with = "after")]
+        before: Option<String>,
+        /// Put it after this field
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Rename a field, or change where it shows
+    Edit {
+        project: String,
+        /// The field's name or ID
+        field: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Whether cards show it
+        #[arg(long)]
+        on_cards: Option<bool>,
+        /// Limit it to these ticket types
+        #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
+        types: Vec<String>,
+        /// Show it on tickets of every type
+        #[arg(long)]
+        all_types: bool,
+    },
+    /// Put a field before or after another one
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["before", "after"])))]
+    Move {
+        project: String,
+        /// The field's name or ID
+        field: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Remove a field from a project and print how many tickets use it. Values are kept
+    Delete { project: String, field: String },
+    /// Undo a delete: the field returns with its values
+    Restore { project: String, field: String },
 }
 
 /// Each change prints the statuses of the project as they are afterwards. A project's
@@ -2324,6 +2398,42 @@ fn parse_color(value: &str) -> Result<TicketTagColor, String> {
     serde_json::from_value(value.to_lowercase().into()).map_err(|_| {
         format!("'{value}' is not a color; choose one of: neutral, red, orange, yellow, green, teal, purple")
     })
+}
+
+fn parse_field_type(value: &str) -> Result<FieldType, String> {
+    FieldType::parse(&value.to_lowercase()).ok_or_else(|| {
+        let valid: Vec<&str> = FieldType::ALL.iter().map(|kind| kind.as_str()).collect();
+        format!(
+            "'{value}' is not a field type; choose one of: {}",
+            valid.join(", ")
+        )
+    })
+}
+
+/// `--field` and `--clear-field` as the values a change sets.
+fn field_values(
+    set: Vec<String>,
+    clear: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, serde_json::Value>, String> {
+    let mut values = std::collections::BTreeMap::new();
+    let set = set
+        .iter()
+        .map(|given| {
+            let (name, value) = given
+                .split_once('=')
+                .ok_or_else(|| format!("--field takes NAME=VALUE, not '{given}'"))?;
+            Ok((name.to_owned(), serde_json::Value::from(value)))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let clear = clear
+        .into_iter()
+        .map(|name| (name, serde_json::Value::Null));
+    for (name, value) in set.into_iter().chain(clear) {
+        if values.insert(name.clone(), value).is_some() {
+            return Err(format!("the field '{name}' is given twice"));
+        }
+    }
+    Ok(values)
 }
 
 fn status_place<'a>(
@@ -3323,6 +3433,58 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             ProjectCommand::Statuses { project } => {
                 serde_json::to_string(&workspace.project_statuses(&project)?)?
             }
+            ProjectCommand::Fields { project } => {
+                serde_json::to_string(&workspace.project_fields(&project)?)?
+            }
+            ProjectCommand::Field { command } => match command {
+                FieldCommand::Add {
+                    project,
+                    name,
+                    kind,
+                    on_cards,
+                    types,
+                    before,
+                    after,
+                } => serde_json::to_string(&workspace.add_project_field(
+                    &project,
+                    &name,
+                    kind,
+                    on_cards,
+                    &types,
+                    status_place(&before, &after),
+                )?)?,
+                FieldCommand::Edit {
+                    project,
+                    field,
+                    name,
+                    on_cards,
+                    types,
+                    all_types,
+                } => serde_json::to_string(&workspace.edit_project_field(
+                    &project,
+                    &field,
+                    ProjectFieldEdit {
+                        name,
+                        on_cards,
+                        types: (all_types || !types.is_empty()).then_some(types),
+                    },
+                )?)?,
+                FieldCommand::Move {
+                    project,
+                    field,
+                    before,
+                    after,
+                } => {
+                    let place = status_place(&before, &after).ok_or("name a place")?;
+                    serde_json::to_string(&workspace.move_project_field(&project, &field, place)?)?
+                }
+                FieldCommand::Delete { project, field } => {
+                    serde_json::to_string(&workspace.delete_project_field(&project, &field)?)?
+                }
+                FieldCommand::Restore { project, field } => {
+                    serde_json::to_string(&workspace.restore_project_field(&project, &field)?)?
+                }
+            },
             ProjectCommand::Status { command } => {
                 serde_json::to_string(&match command {
                     StatusCommand::Add {
@@ -3477,6 +3639,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             title,
             project,
             plan,
+            fields,
         } => {
             let inferred = if project.is_none() {
                 workspace.resolve_project(&std::env::current_dir()?)?
@@ -3486,10 +3649,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let project = project
                 .as_deref()
                 .or_else(|| inferred.as_ref().map(|p| p.id.as_str()));
-            serde_json::to_string(&workspace.create_ticket_in_context(
+            serde_json::to_string(&workspace.create_ticket_with_fields(
                 &title,
                 project,
                 plan.as_deref(),
+                field_values(fields, Vec::new())?,
             )?)?
         }
         Command::Change {
@@ -3501,6 +3665,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             agent,
             project,
             clear_project,
+            fields,
+            clear_fields,
         } => {
             let body = match body_file {
                 Some(path) if path == "-" => {
@@ -3517,6 +3683,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     title,
                     body,
                     project_status: status,
+                    fields: field_values(fields, clear_fields)?,
                     editing_agent: agent,
                     plan_id: None,
                     project_id: if clear_project {

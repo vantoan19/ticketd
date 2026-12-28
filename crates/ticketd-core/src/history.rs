@@ -138,6 +138,10 @@ pub struct HistoryEntry {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_project_status: Option<crate::ProjectStatusRef>,
+    /// The field of a `field:<id>` change.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<crate::TicketFieldRef>,
 }
 
 impl Status {
@@ -334,9 +338,11 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
         "h.origin_id",
         "h.ticket_id",
     );
+    let field = crate::fields::history_sql("h");
     let mut statement = connection.prepare(&format!("SELECT kind, from_value, to_value, timestamp, editing_agent, {origin},
             (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
+            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+            {field}
            FROM visible_ticket_history h WHERE ticket_id = ?1 ORDER BY timestamp, number"))?;
     let entries = statement
         .query_map([ticket_id], |row| {
@@ -349,6 +355,7 @@ pub(crate) fn read(connection: &Connection, ticket_id: &str) -> Result<Vec<Histo
                 origin: crate::provenance::projected(row, 5)?,
                 from_project_status: row.get(6)?,
                 to_project_status: row.get(7)?,
+                field: row.get(8)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

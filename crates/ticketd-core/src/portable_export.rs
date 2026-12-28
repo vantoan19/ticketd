@@ -110,6 +110,24 @@ fn with_summary(body: &str, summary: Option<&str>) -> String {
     format!("{summary}\n\n{body}")
 }
 
+/// The entries an exported ticket file starts with: its field values, by name. Empty
+/// when the ticket has none, so its file is as before.
+fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
+    let mut entries = String::new();
+    if !ticket.fields.is_empty() {
+        entries.push_str("fields:\n");
+        for field in &ticket.fields {
+            let name = serde_json::to_string(&field.name)?;
+            entries.push_str(&format!("  {name}: {}\n", field.value));
+        }
+    }
+    Ok(if entries.is_empty() {
+        entries
+    } else {
+        format!("---\n{entries}---\n\n")
+    })
+}
+
 fn ticket_markdown(ticket: &crate::Ticket) -> String {
     format!(
         "# {} · {}\n\n{}",
@@ -173,7 +191,11 @@ impl Workspace {
                 let ids = query
                     .query_map([&ticket.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
-                (ticket_markdown(&ticket), ids, None)
+                (
+                    export_header(&ticket)? + &ticket_markdown(&ticket),
+                    ids,
+                    None,
+                )
             }
             MarkdownExportSource::Instructions => {
                 let export = InstructionExport::read(&tx)?;
