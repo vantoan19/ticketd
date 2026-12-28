@@ -95,8 +95,8 @@ const SESSION_NOTICE =
   "The system keyring is unavailable. These credentials last until ticketd closes.";
 
 function CredentialDialog({
-  entry,
-  saved,
+  entry: currentEntry,
+  saved: currentSaved,
   onClose,
   onSaved,
 }: {
@@ -105,6 +105,11 @@ function CredentialDialog({
   onClose: () => void;
   onSaved: (saved: SavedSource) => void;
 }) {
+  // Catalog refreshes must not retarget credentials while the dialog is open.
+  const [{ entry, saved }] = useState({
+    entry: currentEntry,
+    saved: currentSaved,
+  });
   const fields = entry.connector.schema.fields;
   const [draft, setDraft] = useState(() =>
     draftFromConfig(fields, saved.config),
@@ -139,7 +144,15 @@ function CredentialDialog({
     setBusy(true);
     setFailure(null);
     try {
-      onSaved(await sourcesClient.signIn(saved.id, credentials));
+      onSaved(
+        await sourcesClient.signIn(
+          saved.id,
+          credentials,
+          saved.provider,
+          entry.connection_revision,
+          entry.extension?.approval_revision,
+        ),
+      );
     } catch (reason) {
       setFailure(toSourceFailure(reason));
     } finally {

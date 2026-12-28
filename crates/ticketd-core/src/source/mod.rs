@@ -748,7 +748,7 @@ impl Workspace {
     pub fn source_connections_with_presentation(
         &self,
         engine: &Engine,
-    ) -> Result<Vec<(SavedSource, SourceConnectionPresentation)>, Error> {
+    ) -> Result<Vec<(SavedSource, SourceConnectionPresentation, String)>, Error> {
         Ok(configured_sources(&self.connection)?
             .into_iter()
             .map(|source| {
@@ -765,7 +765,7 @@ impl Workspace {
                         ..Default::default()
                     }
                 };
-                (source.saved, presentation)
+                (source.saved, presentation, source.revision)
             })
             .collect())
     }
@@ -1109,8 +1109,36 @@ impl Workspace {
         id: &str,
         secrets: &ConfigValues,
     ) -> Result<SavedSource, Error> {
+        self.replace_source_credentials(engine, id, secrets, None)
+    }
+
+    /// A form may outlive its connection settings. Reject a changed provider
+    /// or revision before resolving credentials or contacting the tracker.
+    pub fn update_source_credentials_for_revision(
+        &mut self,
+        engine: &Engine,
+        provider: &str,
+        id: &str,
+        revision: &str,
+        secrets: &ConfigValues,
+    ) -> Result<SavedSource, Error> {
+        self.replace_source_credentials(engine, id, secrets, Some((provider, revision)))
+    }
+
+    fn replace_source_credentials(
+        &mut self,
+        engine: &Engine,
+        id: &str,
+        secrets: &ConfigValues,
+        expected: Option<(&str, &str)>,
+    ) -> Result<SavedSource, Error> {
         let previous =
             configured_source(&self.connection, id)?.ok_or_else(|| unknown_connection(id))?;
+        if let Some((provider, revision)) = expected
+            && (provider != previous.saved.provider || revision != previous.revision)
+        {
+            return Err(stale_source());
+        }
         let provider = &previous.saved.provider;
         let schema = engine.descriptor(provider)?.schema;
         for key in secrets.keys() {

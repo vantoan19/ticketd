@@ -193,6 +193,7 @@ const sourceEntrySchema = lazySchema(() =>
       .optional(),
     next_id: z.string().optional(),
     integration_revision: z.string().optional(),
+    connection_revision: z.string().optional(),
     development: z.boolean().optional(),
     unavailable: z.boolean().optional(),
     extension: extensionStateSchema.optional(),
@@ -757,10 +758,22 @@ export const sourcesClient = {
       ),
     );
   },
-  async signIn(connection: string, credentials: SourceConfig) {
+  async signIn(
+    connection: string,
+    credentials: SourceConfig,
+    provider: string,
+    connectionRevision: string | undefined,
+    approvalRevision: string | undefined,
+  ) {
     return savedSourceSchema.parse(
       await structured(
-        invoke("update_source_credentials", { connection, credentials }),
+        invoke("update_source_credentials", {
+          connection,
+          credentials,
+          provider,
+          connectionRevision,
+          approvalRevision,
+        }),
       ),
     );
   },

@@ -1272,6 +1272,41 @@ fn an_unsaved_address_change_requires_the_key_again() {
 }
 
 #[test]
+fn credentials_for_an_earlier_connection_revision_never_reach_the_provider() {
+    let scratch = tempfile::tempdir().unwrap();
+    let registry = ExtensionRegistry::new(scratch.path().join("extensions"));
+    install_fixture(&registry, &fixture_folder());
+    let engine = registry.engine().unwrap();
+    let mut workspace = crate::Workspace::open(scratch.path().join("workspace.sqlite3")).unwrap();
+    let mut config = configuration("valid");
+    config.insert("address".into(), "one.example".into());
+    workspace
+        .add_source_connection(&engine, "scripted", None, None, &config)
+        .unwrap();
+    let displayed = workspace
+        .source_connections_with_presentation(&engine)
+        .unwrap()
+        .pop()
+        .unwrap();
+    config.insert("address".into(), "two.example".into());
+    workspace
+        .update_source_connection(&engine, &displayed.0.id, &config)
+        .unwrap();
+    let mut secrets = crate::source::ConfigValues::new();
+    secrets.insert("fixture_key".into(), "private-first".into());
+    let error = workspace
+        .update_source_credentials_for_revision(
+            &engine,
+            "scripted",
+            &displayed.0.id,
+            &displayed.2,
+            &secrets,
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("connection changed"), "{error}");
+}
+
+#[test]
 fn retired_discovery_cannot_save_connection_settings() {
     retired_settings_verification("discover");
 }

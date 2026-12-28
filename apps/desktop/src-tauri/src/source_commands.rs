@@ -165,6 +165,9 @@ pub(super) struct SourceEntry {
     integration_revision: Option<String>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
+    connection_revision: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
     connection_presentation: Option<ticketd_core::source::SourceConnectionPresentation>,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,12 +226,13 @@ fn list_sources(
         entries.extend(
             saved
                 .iter()
-                .filter(|(source, _)| &source.provider == provider)
-                .map(|(source, presentation)| SourceEntry {
+                .filter(|(source, _, _)| &source.provider == provider)
+                .map(|(source, presentation, revision)| SourceEntry {
                     development,
                     unavailable,
                     source: description.clone(),
                     saved: Some(source.clone()),
+                    connection_revision: Some(revision.clone()),
                     connection_presentation: Some(presentation.clone()),
                     next_id: next_id.clone(),
                     integration_revision: None,
@@ -241,6 +245,7 @@ fn list_sources(
                 unavailable,
                 source: description,
                 saved: None,
+                connection_revision: None,
                 connection_presentation: None,
                 next_id,
                 integration_revision,
@@ -248,13 +253,14 @@ fn list_sources(
             });
         }
     }
-    for (source, presentation) in saved {
+    for (source, presentation, revision) in saved {
         if engine.description(&source.provider).is_err() {
             entries.push(SourceEntry {
                 development: false,
                 unavailable: true,
                 source: workspace.unavailable_source_description(&source.provider)?,
                 connection_presentation: Some(presentation),
+                connection_revision: Some(revision),
                 saved: Some(source),
                 next_id: None,
                 integration_revision: None,
@@ -493,14 +499,20 @@ async fn add_source_connection(
 
 #[tauri::command]
 async fn update_source_credentials(
+    provider: String,
+    approval_revision: Option<String>,
     connection: String,
+    connection_revision: String,
     credentials: ticketd_core::source::ConfigValues,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::SavedSource, SourceFailure> {
     source_task(sources, move |registry| {
-        Ok(open_workspace()?.update_source_credentials(
-            &registry.engine()?,
+        let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
+        Ok(open_workspace()?.update_source_credentials_for_revision(
+            &engine,
+            &provider,
             &connection,
+            &connection_revision,
             &credentials,
         )?)
     })

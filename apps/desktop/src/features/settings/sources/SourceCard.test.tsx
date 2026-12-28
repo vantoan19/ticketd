@@ -1158,7 +1158,7 @@ test("credential replacement stays signed in through an unavailable health read"
   const readHealth = vi
     .fn(async () => {})
     .mockRejectedValueOnce(new Error("Health read failed"));
-  function Fixture() {
+  function Fixture({ revision }: { revision: string }) {
     const [shown, setShown] = useState(true);
     const [verifiedCredentials, setVerifiedCredentials] = useState(
       new Map<string, { account: string; read: number }>(),
@@ -1222,13 +1222,25 @@ test("credential replacement stays signed in through an unavailable health read"
                 },
               },
               saved,
+              connection_revision: revision,
+              extension: {
+                id: "github",
+                version: "1",
+                path: "/fixture",
+                approval_revision: revision + "-approval",
+                development: false,
+                hosts: [],
+                command: "example",
+                stopped: false,
+                bundled: false,
+              },
             }}
           />
         )}
       </SourceActivityContext.Provider>
     );
   }
-  render(<Fixture />);
+  const { rerender } = render(<Fixture revision="displayed" />);
   await screen.findByText("Needs sign-in");
   fireEvent.click(screen.getByRole("button", { name: "Re-enter credentials" }));
   const dialog = within(
@@ -1243,6 +1255,7 @@ test("credential replacement stays signed in through an unavailable health read"
   fireEvent.change(input, {
     target: { value: "synthetic replacing credential" },
   });
+  rerender(<Fixture revision="changed" />);
   fireEvent.click(dialog.getByRole("button", { name: "Save credentials" }));
   await screen.findByText(/credentials last until ticketd closes/);
   expect(readHealth).toHaveBeenCalledOnce();
@@ -1252,9 +1265,15 @@ test("credential replacement stays signed in through an unavailable health read"
       new SourceFailure("unauthenticated", "The prior token expired"),
     );
   });
-  expect(sourcesClient.signIn).toHaveBeenCalledWith("credential-example", {
-    api_key: "synthetic replacing credential",
-  });
+  expect(sourcesClient.signIn).toHaveBeenCalledWith(
+    "credential-example",
+    {
+      api_key: "synthetic replacing credential",
+    },
+    "github",
+    "displayed",
+    "displayed-approval",
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("Needs sign-in")).toBeNull();
   expect(
