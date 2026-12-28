@@ -13,7 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useRef } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { BoardChatContext } from "@/features/chats/board-chat";
-import { chatLink, startChatTab } from "@/features/chats/chat-tab";
+import { chatLink, openChatTab, startChatTab } from "@/features/chats/chat-tab";
 import { useBoardChat } from "@/features/chats/use-board-chat";
 import { ChatDetail, type ChatTabBarInfo } from "@/features/chats/ChatDetail";
 import { useChatClient } from "@/features/chats/client";
@@ -214,6 +214,7 @@ export function ChatTabStage({
                   onReturn={nothing}
                   onClose={close}
                   onNewChat={() => startChatTab(client, store)}
+                  onBranched={(chatId) => openChatTab(store, chatId, "Chat")}
                   tabBar={({ chat, working, retention }) => (
                     <ChatTabBar
                       title={chat?.title ?? tab.title}
