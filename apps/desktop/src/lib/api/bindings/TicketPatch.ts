@@ -43,4 +43,12 @@ assigned_agent?: string | null,
  * The id of the Agent a person saw assigned, or null for none, checked like
  * `expected_status`.
  */
-expected_assigned_agent?: string | null, editing_agent: string | null, project_id?: string | null, plan_id?: string | null, };
+expected_assigned_agent?: string | null,
+/**
+ * Field values to set, each by field name or id; null empties a field.
+ */
+fields?: { [key in string]?: string | number | boolean | null },
+/**
+ * The field values a person acted on, each checked like `expected_title`.
+ */
+expected_fields?: { [key in string]?: string | number | boolean | null }, editing_agent: string | null, project_id?: string | null, plan_id?: string | null, };

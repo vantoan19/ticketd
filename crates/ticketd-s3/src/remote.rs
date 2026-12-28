@@ -51,6 +51,8 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::Automation => "automations",
         RemoteKind::AutomationAgent => "automation_agents",
         RemoteKind::AgentMemory => "agent_memories",
+        RemoteKind::TicketField => "ticket_fields",
+        RemoteKind::ProjectField => "project_fields",
         RemoteKind::TicketTagLayout => "ticket_tag_layouts",
         RemoteKind::AttachmentTags => "attachment_tags",
         RemoteKind::Artifact => "artifacts",
@@ -75,6 +77,8 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
         | RemoteKind::AgentMemory
+        | RemoteKind::TicketField
+        | RemoteKind::ProjectField
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::Artifact
@@ -96,6 +100,8 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::WorkspaceInstructions
         | RemoteKind::AutomationAgent
         | RemoteKind::AgentMemory
+        | RemoteKind::TicketField
+        | RemoteKind::ProjectField
         | RemoteKind::TicketTagLayout
         | RemoteKind::AttachmentTags
         | RemoteKind::Artifact

@@ -145,6 +145,7 @@ mod ticket_change;
 mod ticket_creation;
 mod ticket_discussions;
 mod ticket_documents;
+mod ticket_fields;
 mod ticket_peek_counts;
 mod ticket_search;
 mod ticket_tag_group_organizing;

@@ -34,6 +34,7 @@ const RECORDS: &[Storage] = &[
     crate::artifact_library::STORAGE,
     crate::advice::STORAGE,
     crate::agent_memory::STORAGE,
+    crate::fields::STORAGE,
     crate::agent_home::STORAGE,
     crate::attachment_current_work::STORAGE,
     crate::attachment_retention::STORAGE,

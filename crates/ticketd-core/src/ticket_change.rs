@@ -30,8 +30,8 @@ use uuid::Uuid;
 use crate::write_scope::{self, WriteScope};
 use crate::{
     Activity, Error, Status, Ticket, TicketPatch, TicketTagGroupSelection, Workspace, activities,
-    assigned_agent, device, document_links, duplicates, hierarchy, history, inbox, plans, projects,
-    provenance, read_ticket, relationships, source, statuses, tags, ticket_from_row,
+    assigned_agent, device, document_links, duplicates, fields, hierarchy, history, inbox, plans,
+    projects, provenance, read_ticket, relationships, source, statuses, tags, ticket_from_row,
 };
 
 impl WriteScope<'_> {
@@ -366,9 +366,20 @@ pub(crate) fn edit(
         status = asked.kind;
     }
     let moved = status != ticket.status || after != before;
+    // In the Project the ticket is in after this change.
+    let values_changed = fields::change(
+        scope,
+        &ticket.id,
+        reference,
+        project.as_deref(),
+        &patch.fields,
+        &patch.expected_fields,
+        patch.editing_agent.as_deref(),
+    )?;
     let delta = PatchAutoLinkDelta {
         status_changed: moved,
-        other_ticket_field_changed: reassigned
+        other_ticket_field_changed: values_changed
+            || reassigned
             || title.is_some_and(|new| new != ticket.title)
             || patch.body.as_deref().is_some_and(|new| new != ticket.body)
             || patch
@@ -847,9 +858,28 @@ impl Workspace {
         project_id: Option<&str>,
         plan_id: Option<&str>,
     ) -> Result<Ticket, Error> {
+        self.create_ticket_with_fields(title, project_id, plan_id, Default::default())
+    }
+
+    /// Create a ticket and set field values on it, all or nothing.
+    pub fn create_ticket_with_fields(
+        &mut self,
+        title: &str,
+        project_id: Option<&str>,
+        plan_id: Option<&str>,
+        fields: std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> Result<Ticket, Error> {
         non_empty_title(title)?;
         write_scope::run(&self.connection, |scope| {
-            let ticket = create(scope, title, project_id, plan_id)?;
+            let mut ticket = create(scope, title, project_id, plan_id)?;
+            if !fields.is_empty() {
+                let patch = TicketPatch {
+                    fields,
+                    ..TicketPatch::default()
+                };
+                let _ = edit(scope, &ticket.reference, &patch, Mode::Single)?;
+                ticket = read_ticket(scope, &ticket.reference)?;
+            }
             crate::chats::auto_link::record_write(
                 scope,
                 crate::ChatLinkKind::Ticket,

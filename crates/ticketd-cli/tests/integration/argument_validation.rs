@@ -332,3 +332,108 @@ fn an_agent_is_assigned_and_cleared_from_the_command_line() {
     assert_eq!(history[0]["from_agent"], serde_json::Value::Null);
     assert_eq!(history[0]["to_agent"], "Folio");
 }
+
+#[test]
+fn a_project_field_is_managed_and_filled_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let refused = |args: &[&str], words: &str| {
+        let output = run(&workspace, args, "");
+        assert!(!output.status.success(), "{args:?}");
+        assert!(
+            stderr(&output).contains(words),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+    };
+    let folder = dir.path().to_str().unwrap();
+    let project = json(&["project", "create", "Press kit", folder])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let p = project.as_str();
+    json(&[
+        "project",
+        "field",
+        "add",
+        p,
+        "Publish date",
+        "--type",
+        "date",
+    ]);
+    json(&[
+        "project",
+        "field",
+        "add",
+        p,
+        "Budget",
+        "--type",
+        "number",
+        "--on-cards",
+    ]);
+    let listed = json(&[
+        "project",
+        "field",
+        "move",
+        p,
+        "Budget",
+        "--before",
+        "Publish date",
+    ]);
+    assert_eq!(listed[0]["name"], "Budget");
+    assert_eq!(listed[0]["on_cards"], true);
+    json(&[
+        "project",
+        "field",
+        "edit",
+        p,
+        "budget",
+        "--name",
+        "Ad budget",
+        "--on-cards",
+        "false",
+    ]);
+    assert_eq!(json(&["project", "fields", p])[0]["name"], "Ad budget");
+
+    let created = json(&[
+        "create",
+        "Film the reel",
+        "--project",
+        p,
+        "--field",
+        "Publish date=2026-12-04",
+    ]);
+    let reference = created["reference"].as_str().unwrap().to_owned();
+    assert_eq!(created["fields"][0]["value"], "2026-12-04");
+    let changed = json(&[
+        "change",
+        &reference,
+        "--field",
+        "Ad budget=-12.50",
+        "--clear-field",
+        "Publish date",
+    ]);
+    assert_eq!(changed["fields"][0]["value"], -12.5);
+    assert_eq!(changed["fields"].as_array().unwrap().len(), 1);
+    refused(
+        &["change", &reference, "--field", "Ad budget=soon"],
+        "a number",
+    );
+    refused(
+        &["change", &reference, "--field", "Reach=1"],
+        "Publish date",
+    );
+
+    assert_eq!(
+        json(&["project", "field", "delete", p, "Ad budget"])["tickets"],
+        1
+    );
+    assert!(json(&["show", &reference]).get("fields").is_none());
+    json(&["project", "field", "restore", p, "Ad budget"]);
+    assert_eq!(json(&["show", &reference])["fields"][0]["value"], -12.5);
+}

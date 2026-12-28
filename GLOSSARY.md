@@ -36,6 +36,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Project status**: A named, colored status that a Project owns, with one status kind other than `Duplicate`.
 
+**Field**: A named, typed piece of information that a Project adds to its tickets: text, number, date, link or checkbox. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
+
 **Default status**: The Project status a ticket gets when something names only its kind.
 
 **In review**: Implementation is finished and awaiting review; remains an unresolved blocker for dependent tickets.
