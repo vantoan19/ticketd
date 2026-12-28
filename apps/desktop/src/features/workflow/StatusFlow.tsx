@@ -40,7 +40,7 @@ import "./workflow.css";
 import { NameInput } from "./NameInput";
 import { statusesRead, useSteps, type Step } from "./steps";
 import { PanelStarts, StatusStarts } from "./Starts";
-import { useStartActions, useStarts } from "./use-starts";
+import { useStartActions, useStarts, type Does } from "./use-starts";
 import { startsAt } from "./starts-at";
 import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
 
@@ -203,6 +203,17 @@ export function StatusFlow({
       tone: "error",
       message: toFailure(reason).message,
       details: failure.details,
+    });
+  }
+
+  /** ⚡. A status still being named or saved gets its ID first. */
+  function start(item: Step, does: Does) {
+    select(item.key);
+    void queue.current.then(() => {
+      const id = ids.current.get(item.key) ?? item.id;
+      // A name the core refused leaves nothing to start at.
+      if (id || item.key !== draft?.key)
+        return add({ ...placeOf(item), id }, does);
     });
   }
 
@@ -677,14 +688,11 @@ export function StatusFlow({
                         </button>
                       )}
                       <StatusStarts
-                        name={item.key === draft?.key ? "" : item.name}
+                        name={name}
                         automations={startsOf(item)}
                         agents={agents}
                         {...(!readOnly && {
-                          onAdd: (does) => {
-                            select(item.key);
-                            void add(placeOf(item), does);
-                          },
+                          onAdd: (does) => start(item, does),
                         })}
                       />
                       <Column

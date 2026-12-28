@@ -98,14 +98,16 @@ const at = (name: string) => ({
 });
 
 let automations: Record<string, unknown>[];
+let shown: typeof statuses;
 let other: (command: string, args: Args) => unknown;
 beforeEach(() => {
   automations = [];
+  shown = statuses;
   bridge.calls = [];
   other = () => undefined;
   bridge.answer = (command, args) =>
     command === "project_statuses"
-      ? statuses
+      ? shown
       : command === "automation_list"
         ? automations
         : command === "agent_list"
@@ -275,4 +277,52 @@ test("an empty status deletes at once and says what paused", async () => {
   fireEvent.click(screen.getByRole("button", { name: /^Delete status/ }));
 
   await screen.findByText("Deleted Drafting. 1 Automation paused.");
+});
+
+test("⚡ on a status still being named waits for it to be saved", async () => {
+  const added = {
+    own: true,
+    statuses: [
+      ...statuses.statuses.slice(0, 1),
+      status("Editing", "In progress"),
+      ...statuses.statuses.slice(1),
+    ],
+  };
+  other = (command) => {
+    if (command === "add_project_status") return (shown = added);
+    if (command === "edit_project_status") return added;
+    if (command === "automation_create")
+      return {
+        ...automation("new", {}, { enabled: false, steps: [] }),
+        trigger: null,
+      };
+    if (command === "automation_update")
+      return automation("new", at("Editing"));
+    return undefined;
+  };
+  open();
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Add a status between Idea and Drafting",
+    }),
+  );
+  await user.type(
+    screen.getByRole("textbox", { name: "Status name" }),
+    "Editing",
+  );
+  await user.click(
+    screen.getByRole("button", {
+      name: "Choose what happens when a ticket gets to Editing",
+    }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Notify me" }));
+
+  await waitFor(() =>
+    expect(
+      bridge.calls.find(([command]) => command === "automation_update")?.[1],
+    ).toMatchObject({
+      definition: { trigger: { to_project_status: "editing" } },
+    }),
+  );
 });
