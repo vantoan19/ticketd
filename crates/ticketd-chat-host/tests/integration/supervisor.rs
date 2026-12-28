@@ -1788,7 +1788,7 @@ async fn process_loss_after_the_write_leaves_the_attempt_uncertain_and_nothing_i
 
 #[tokio::test(start_paused = true)]
 async fn a_crash_between_recording_and_writing_is_uncertain_after_restart_and_not_sent() {
-    let f = Fixture::new(FakeAdapter::codex());
+    let mut f = Fixture::new(FakeAdapter::codex());
     let mut core = f.core();
     let input = core.save_chat_input(None, &f.chat.id, "hello").unwrap();
     core.record_chat_submission(&f.chat.id, &input.id, "a1", ChatSubmissionIntent::NewTurn)
@@ -1803,8 +1803,9 @@ async fn a_crash_between_recording_and_writing_is_uncertain_after_restart_and_no
         .unwrap();
     drop(core);
 
-    let restarted = start_durable_host(&f.path, &f.storage_up, &f.fake);
-    let (view, _subscription) = restarted.attach(&f.chat.id).await.unwrap();
+    // The fixture's host from here on, so that `emit` waits for this one's saves.
+    f.host = start_durable_host(&f.path, &f.storage_up, &f.fake);
+    let (view, _subscription) = f.host.attach(&f.chat.id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3_600)).await;
 
     assert_eq!(view.live.activity, Activity::Idle);
@@ -1818,7 +1819,9 @@ async fn a_crash_between_recording_and_writing_is_uncertain_after_restart_and_no
 
     // Later work carries the queued and the new input, in the order they were saved,
     // never the input whose delivery is uncertain.
-    let after = restarted.send(&f.chat.id, None, "after the restart", SendMode::Auto);
+    let after = f
+        .host
+        .send(&f.chat.id, None, "after the restart", SendMode::Auto);
     after.await.unwrap();
     settle(&f.host).await;
     f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
