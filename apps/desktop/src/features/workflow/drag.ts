@@ -1,5 +1,9 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 
+/** How much the page around an element is zoomed, so a pointer's distance and a transform agree. */
+export const zoomOf = (element: HTMLElement) =>
+  element.getBoundingClientRect().width / element.offsetWidth || 1;
+
 /** A drag starts after 5 px and ends on release. Escape puts everything back. A plain click stays a click. */
 export function dragFrom(
   event: ReactPointerEvent,
@@ -7,7 +11,7 @@ export function dragFrom(
     move,
     end,
   }: {
-    move: (by: { dx: number; dy: number }) => void;
+    move: (at: { x: number; y: number; dx: number; dy: number }) => void;
     end: (keep: boolean) => void;
   },
 ) {
@@ -23,7 +27,7 @@ export function dragFrom(
       document.documentElement.dataset.wfDragging = "";
       getSelection()?.removeAllRanges();
     }
-    move({ dx, dy });
+    move({ x: next.clientX, y: next.clientY, dx, dy });
   };
   const stop = (keep: boolean) => {
     removeEventListener("pointermove", over);
@@ -56,11 +60,16 @@ export function dragFrom(
 
 type Place = { start: number; size: number };
 
-/** Where a lifted item lands. A neighbor steps aside once the lifted item's middle reaches its near edge. */
+/**
+ * Where a lifted item lands. A neighbor steps aside once the lifted item's middle reaches
+ * its near edge. A new item (`from` -1) goes by the middles.
+ */
 export const landing = (places: Place[], from: number, middle: number) =>
   places.reduce(
     (count, { start, size }, index) =>
-      index !== from && (index < from ? start + size : start) < middle
+      index !== from &&
+      (from < 0 ? start + size / 2 : index < from ? start + size : start) <
+        middle
         ? count + 1
         : count,
     0,
