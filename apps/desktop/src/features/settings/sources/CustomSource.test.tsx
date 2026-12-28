@@ -196,7 +196,9 @@ test("the consent says what it costs first, then the facts, and adds nothing unt
   expect(
     within(dialog).getByText("sam-team.atlassian.net, api.atlassian.com"),
   ).toBeTruthy();
-  expect(within(dialog).getByText("~/Downloads/ticketd-jira")).toBeTruthy();
+  expect(
+    within(dialog).getByText("/Users/sam/Downloads/ticketd-jira"),
+  ).toBeTruthy();
   expect(within(dialog).getByText("Add only programs you trust.")).toBeTruthy();
   expect(sourcesClient.addExtension).not.toHaveBeenCalled();
 

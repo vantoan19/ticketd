@@ -34,7 +34,9 @@ export function ProgramFacts({
       </dd>
       <dt>Runs</dt>
       <dd>
-        <span className="cli-code">{extension.command}</span>
+        <span className="cli-code whitespace-pre-wrap">
+          {extension.command}
+        </span>
       </dd>
       <dt>Connects to</dt>
       <dd>
@@ -49,7 +51,9 @@ export function ProgramFacts({
           <dt>{fromLabel}</dt>
           <dd>
             <span className="cli-code">
-              {homeRelative(withoutVerbatim(extension.origin))}
+              {fromLabel === "From"
+                ? extension.origin
+                : homeRelative(withoutVerbatim(extension.origin))}
             </span>
           </dd>
         </>
