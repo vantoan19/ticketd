@@ -4,6 +4,7 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
+import { defaultQuickCaptureClient } from "@/features/quick-capture/client";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
 import { SettingsView } from "@/features/settings/SettingsView";
@@ -162,10 +163,15 @@ beforeEach(() => {
   vi.mocked(syncApi.status).mockResolvedValue(syncStatus());
   vi.mocked(syncApi.settings).mockResolvedValue(syncSettings());
   vi.mocked(syncApi.devices).mockResolvedValue([]);
+  vi.spyOn(
+    defaultQuickCaptureClient,
+    "screenCapturePermission",
+  ).mockResolvedValue({ supported: true, status: "unknown" });
 });
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 /** Text as people read it: one case, one kind of quote, one run of spaces. */

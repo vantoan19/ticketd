@@ -65,6 +65,77 @@
   opacity: 0;
 }
 
+/* Picture choices: one compact tile size for Theme, Open tickets and Open links. */
+.settings-page .pic-choices > [data-slot="choice-tiles"] {
+  gap: 8px;
+}
+.settings-page
+  .pic-choices
+  > [data-slot="choice-tiles"]
+  > [data-slot="choice-tile"][data-slot="choice-tile"] {
+  gap: 8px;
+  padding: 4px 4px 10px;
+  min-height: 0;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.settings-page
+  .pic-choices
+  > [data-slot="choice-tiles"]
+  > [data-slot="choice-tile"][data-state="unchecked"]:enabled:hover {
+  background: var(--hover);
+}
+.settings-page
+  .pic-choices
+  > [data-slot="choice-tiles"]
+  > [data-slot="choice-tile"][data-state="checked"][data-state="checked"] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.settings-page
+  .pic-choices
+  > [data-slot="choice-tiles"]
+  > [data-slot="choice-tile"]
+  > span:last-child {
+  gap: 8px;
+  padding-inline: 6px;
+}
+.settings-page
+  .pic-choices
+  > [data-slot="choice-tiles"]
+  [data-slot="choice-tile"]
+  [data-slot="choice-tile-radio"] {
+  margin-top: 1px;
+}
+.settings-page .pic-choices [data-slot="choice-tile"] .text-xs {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.pic-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: auto;
+  height: 92px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--foreground);
+}
+.pic-stage .pic-window {
+  width: 135px;
+  height: 76px;
+}
+.mark-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Lines between things: dashed is not yet, solid works, a badge is where it breaks. */
 .map-link {
   position: relative;
@@ -210,6 +281,30 @@
 }
 
 @container cfg-column (width < 560px) {
+  .settings-page
+    .pic-choices
+    > [data-slot="choice-tiles"][data-slot="choice-tiles"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page
+    .pic-choices
+    > [data-slot="choice-tiles"]
+    > [data-slot="choice-tile"][data-slot="choice-tile"] {
+    flex-direction: row;
+    align-items: center;
+    padding: 4px;
+  }
+  .pic-choices [data-slot="choice-tile-preview"] {
+    flex: none;
+    width: 112px;
+  }
+  .pic-choices .pic-stage {
+    height: 64px;
+  }
+  .pic-choices .pic-stage .pic-window {
+    width: 96px;
+    height: 54px;
+  }
   .pic-hero {
     gap: 8px;
     padding-inline: 8px;

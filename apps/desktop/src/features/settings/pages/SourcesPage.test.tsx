@@ -9,7 +9,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { SourcesPage } from "@/features/settings/pages/SourcesPage";
-import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
+import {
+  githubSourceRow,
+  sourceSettingsPageId,
+} from "@/features/settings/sources/source-rows";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
 import type { SourceEntry, SourceStatus } from "@/lib/api/sources";
 import type { ComponentProps } from "react";
@@ -171,9 +174,9 @@ function open(
   );
 }
 
-function row(name: RegExp | string) {
-  const button = screen.getByRole("button", { name });
-  return within(button.closest("tr")!);
+function row(name: string) {
+  const button = screen.getByRole("button", { name: `Open ${name}` });
+  return within(button.closest('[role="listitem"]') as HTMLElement);
 }
 
 const connected = githubIntegration();
@@ -186,7 +189,7 @@ const withRepositories = {
   })),
 };
 
-test("a table shows each source's status, sign-in and what it brings in", () => {
+test("a list shows each source's logo row, status and what it brings in", () => {
   open(
     [
       connectedGithub,
@@ -204,31 +207,34 @@ test("a table shows each source's status, sign-in and what it brings in", () => 
     undefined,
     withRepositories,
   );
-  expect(
-    screen.getAllByRole("columnheader").map((header) => header.textContent),
-  ).toEqual(["Source", "Status", "Signs in with", "Brings in", "Open"]);
 
-  expect(screen.getAllByRole("button", { name: /^GitHub/ })).toHaveLength(1);
-  const gh = row(/^GitHub/);
-  expect(gh.getByText("Built in")).toBeTruthy();
+  const list = screen.getByRole("list", { name: "Ticket sources" });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Open GitHub" })).toHaveLength(
+    1,
+  );
+
+  const gh = row("GitHub");
+  expect(gh.getByText("GitHub")).toBeTruthy();
   expect(gh.getByText("Connected")).toBeTruthy();
-  expect(gh.getByText("Your gh login")).toBeTruthy();
-  expect(gh.getByText("3 repositories")).toBeTruthy();
-  expect(gh.getByText("Refreshed 4 min ago")).toBeTruthy();
+  expect(gh.getByText("3 repositories · Refreshed 4 min ago")).toBeTruthy();
 
-  const lin = row(/^Linear/);
-  expect(lin.getByText("Built in")).toBeTruthy();
+  const lin = row("Linear");
+  expect(lin.getByText("Linear")).toBeTruthy();
   expect(lin.getByText("Not connected")).toBeTruthy();
-  expect(lin.getByText("An API key")).toBeTruthy();
   expect(lin.getByText("Nothing yet")).toBeTruthy();
 
-  const custom = row(/^Jira/);
-  expect(custom.getByText("Custom")).toBeTruthy();
+  const custom = row("Jira");
+  expect(custom.getByText("Jira")).toBeTruthy();
   expect(custom.getByText("Development")).toBeTruthy();
   expect(custom.getByText("Connected")).toBeTruthy();
-  expect(custom.getByText("An API token")).toBeTruthy();
-  expect(custom.getByText("2 projects")).toBeTruthy();
-  expect(custom.getByText("Refreshed 12 min ago")).toBeTruthy();
+  expect(custom.getByText("2 projects · Refreshed 12 min ago")).toBeTruthy();
+
+  for (const item of within(list).getAllByRole("listitem")) {
+    expect(item.classList.contains("agent-overview-row")).toBe(true);
+    expect(item.querySelector('[data-slot="icon-tile"]')).toBeTruthy();
+  }
 
   expect(
     screen.getByText(
@@ -237,7 +243,7 @@ test("a table shows each source's status, sign-in and what it brings in", () => 
   ).toBeTruthy();
 });
 
-test("a first visit names the available gh login with every source Not connected", async () => {
+test("a first visit shows every source Not connected and Nothing yet while keeping the gh login", async () => {
   vi.mocked(invoke)
     .mockResolvedValueOnce({
       id: connected.id,
@@ -253,15 +259,12 @@ test("a first visit names the available gh login with every source Not connected
     getGithubRepositories(),
     getGithubReadiness(),
   ]);
-  open(
-    [github, linear],
-    [],
-    undefined,
-    combineGithubIntegration(saved, readiness),
-  );
+  const combined = combineGithubIntegration(saved, readiness);
+  expect(githubSourceRow(combined, Date.now()).signsInWith).toBe("octo");
+  open([github, linear], [], undefined, combined);
   expect(screen.getAllByText("Not connected")).toHaveLength(2);
-  expect(row(/^GitHub/).getByText("octo")).toBeTruthy();
-  expect(screen.getAllByText("Nothing yet")).toHaveLength(2);
+  expect(row("GitHub").getByText(/Nothing yet/)).toBeTruthy();
+  expect(row("Linear").getByText("Nothing yet")).toBeTruthy();
   expect(screen.queryByText(/No connections yet/)).toBeNull();
 });
 
@@ -283,8 +286,8 @@ test("a rejected sign-in reads Needs sign-in and a missing program reads Unavail
     undefined,
     githubIntegration("not_signed_in"),
   );
-  expect(row(/^GitHub/).getByText("Needs sign-in")).toBeTruthy();
-  expect(row(/^Jira/).getByText("Unavailable")).toBeTruthy();
+  expect(row("GitHub").getByText("Needs sign-in")).toBeTruthy();
+  expect(row("Jira").getByText("Unavailable")).toBeTruthy();
 });
 
 test("a source that is only unreachable stays Connected", () => {
@@ -299,7 +302,7 @@ test("a source that is only unreachable stays Connected", () => {
     undefined,
     connected,
   );
-  expect(row(/^GitHub/).getByText("Connected")).toBeTruthy();
+  expect(row("GitHub").getByText("Connected")).toBeTruthy();
 });
 
 test("selecting a row opens that source's page, saved or not", () => {
@@ -313,9 +316,9 @@ test("selecting a row opens that source's page, saved or not", () => {
     [],
     onOpen,
   );
-  fireEvent.click(screen.getByRole("button", { name: /^GitHub/ }));
-  fireEvent.click(screen.getByRole("button", { name: /^Linear/ }));
-  fireEvent.click(screen.getByText("2 projects"));
+  fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open Linear" }));
+  fireEvent.click(screen.getByText(/2 projects/));
   expect(onOpen.mock.calls.map(([id]) => id)).toEqual([
     "source-github",
     "source-provider:linear",
@@ -337,11 +340,11 @@ test("a connection with its own name shows that name", () => {
       },
     },
   ]);
-  const named = row(/^Linear · Design/);
-  expect(named.getByText("1 team")).toBeTruthy();
+  const named = row("Linear · Design");
+  expect(named.getByText(/1 team/)).toBeTruthy();
 });
 
-test("GitHub readiness failure renders its alert with Retry while the sources table stays visible", () => {
+test("GitHub readiness failure renders its alert with Retry while the sources list stays visible", () => {
   const checkGithubReadiness = vi.fn();
   open(
     [connectedGithub, linear],
@@ -357,8 +360,8 @@ test("GitHub readiness failure renders its alert with Retry while the sources ta
     },
   );
   expect(screen.getByText("Couldn't check GitHub sign-in.")).toBeTruthy();
-  expect(row(/^GitHub/).getByText("Connected")).toBeTruthy();
-  expect(row(/^Linear/).getByText("Not connected")).toBeTruthy();
+  expect(row("GitHub").getByText("Connected")).toBeTruthy();
+  expect(row("Linear").getByText("Not connected")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(checkGithubReadiness).toHaveBeenCalledOnce();
 });

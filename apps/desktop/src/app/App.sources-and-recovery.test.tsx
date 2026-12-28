@@ -177,7 +177,7 @@ test("Settings renders the registered providers' display data as text and an iso
     await screen.findByRole("button", { name: "Ticket sources" }),
   );
   fireEvent.click(
-    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+    await screen.findByRole("button", { name: "Open Beacon Tracker" }),
   );
   const heading = await screen.findByRole("heading", {
     name: "Beacon Tracker",
@@ -239,7 +239,7 @@ test("a new connection can be configured while the shared source list is refresh
   );
   // A source with no connection yet is a row like any other; its page connects it.
   fireEvent.click(
-    await screen.findByRole("button", { name: /^Beacon Tracker/ }),
+    await screen.findByRole("button", { name: "Open Beacon Tracker" }),
   );
   fireEvent.change(screen.getByPlaceholderText("e.g. PLATFORM"), {
     target: { value: source.config.team },

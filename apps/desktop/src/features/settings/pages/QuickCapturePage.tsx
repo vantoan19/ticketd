@@ -183,43 +183,6 @@ export function QuickCapturePage({
         </Alert>
       )}
 
-      <SettingsSection title="Menu bar">
-        <SettingsList>
-          <SettingsRow
-            variant="top"
-            title="Show icon in menu bar"
-            titleId="qc-tray-enabled-label"
-            description="Left-click opens Quick Capture. Right-click opens the ticketd menu."
-            trailing={
-              <Switch
-                aria-labelledby="qc-tray-enabled-label"
-                checked={settings.trayEnabled}
-                disabled={controlsDisabled}
-                onCheckedChange={(trayEnabled) =>
-                  void persist({ ...settings, trayEnabled })
-                }
-              />
-            }
-          />
-          <SettingsRow
-            variant="top"
-            title="Keep running in tray when closing the window"
-            titleId="qc-keep-running-label"
-            description="Closing the window hides ticketd. Active work always stays in the tray."
-            trailing={
-              <Switch
-                aria-labelledby="qc-keep-running-label"
-                checked={settings.keepInTrayOnClose}
-                disabled={controlsDisabled}
-                onCheckedChange={(keepInTrayOnClose) =>
-                  void persist({ ...settings, keepInTrayOnClose })
-                }
-              />
-            }
-          />
-        </SettingsList>
-      </SettingsSection>
-
       <SettingsSection title="Global shortcut">
         <SettingsList>
           <SettingsRow
@@ -301,13 +264,50 @@ export function QuickCapturePage({
         </SettingsList>
       </SettingsSection>
 
-      <SettingsSection title="Screen capture">
+      <SettingsSection title="Menu bar">
         <SettingsList>
           <SettingsRow
-            title="Screen Recording permission"
-            description="Required on macOS to capture windows and selected regions."
+            variant="top"
+            title="Show icon in menu bar"
+            titleId="qc-tray-enabled-label"
+            description="Left-click opens Quick Capture. Right-click opens the ticketd menu."
             trailing={
-              permission.supported ? (
+              <Switch
+                aria-labelledby="qc-tray-enabled-label"
+                checked={settings.trayEnabled}
+                disabled={controlsDisabled}
+                onCheckedChange={(trayEnabled) =>
+                  void persist({ ...settings, trayEnabled })
+                }
+              />
+            }
+          />
+          <SettingsRow
+            variant="top"
+            title="Keep running in tray when closing the window"
+            titleId="qc-keep-running-label"
+            description="Closing the window hides ticketd. Active work always stays in the tray."
+            trailing={
+              <Switch
+                aria-labelledby="qc-keep-running-label"
+                checked={settings.keepInTrayOnClose}
+                disabled={controlsDisabled}
+                onCheckedChange={(keepInTrayOnClose) =>
+                  void persist({ ...settings, keepInTrayOnClose })
+                }
+              />
+            }
+          />
+        </SettingsList>
+      </SettingsSection>
+
+      {permission.supported && (
+        <SettingsSection title="Screen capture">
+          <SettingsList>
+            <SettingsRow
+              title="Screen Recording permission"
+              description="Required on macOS to capture windows and selected regions."
+              trailing={
                 <div className="quick-capture-permission-controls">
                   {permission.status === "granted" && (
                     <StatusLabel tone="ready">
@@ -328,13 +328,11 @@ export function QuickCapturePage({
                     Open System Settings
                   </Button>
                 </div>
-              ) : (
-                <span className="quick-capture-shortcut-hint">macOS only</span>
-              )
-            }
-          />
-        </SettingsList>
-      </SettingsSection>
+              }
+            />
+          </SettingsList>
+        </SettingsSection>
+      )}
     </SettingsPage>
   );
 }

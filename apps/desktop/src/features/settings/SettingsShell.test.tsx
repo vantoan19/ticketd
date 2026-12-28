@@ -305,7 +305,7 @@ test("opening a connection shows it in place under Ticket sources, and Back and 
   });
   render(<Settings initial="ticket-sources" />);
   await act(async () => {});
-  fireEvent.click(await screen.findByRole("button", { name: /^GitHub/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open GitHub" }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "GitHub" }),
   ).toBeTruthy();
@@ -321,7 +321,7 @@ test("opening a connection shows it in place under Ticket sources, and Back and 
     await screen.findByRole("heading", { level: 1, name: "Ticket sources" }),
   ).toBeTruthy();
 
-  fireEvent.click(await screen.findByRole("button", { name: /^GitHub/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open GitHub" }));
   await screen.findByRole("heading", { level: 1, name: "GitHub" });
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(
@@ -646,7 +646,9 @@ test("a connection's result opens Ticket sources and shows its row", async () =>
   });
 
   await screen.findByRole("heading", { level: 1, name: "Ticket sources" });
-  await vi.waitFor(() => expect(found()?.tagName).toBe("TR"));
+  await vi.waitFor(() =>
+    expect(found()?.getAttribute("role")).toBe("listitem"),
+  );
   expect(found()?.textContent).toContain("GitHub");
 });
 

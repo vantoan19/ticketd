@@ -1923,7 +1923,7 @@ test.each(["linked", "installed"] as const)(
     const first = render(
       <CollidingSettingsHarness initialEntries={[desk, deskNext]} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Desk Next/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Desk Next" }));
     await waitFor(() =>
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1),
     );
@@ -1989,7 +1989,7 @@ test.each(["linked", "installed"] as const)(
       preview: { ...preview, provider: "desk", account: "studio" },
     });
     render(<CollidingSettingsHarness initialEntries={[desk, deskNext]} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Desk Studio/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Desk Studio" }));
     await waitFor(() =>
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1),
     );
