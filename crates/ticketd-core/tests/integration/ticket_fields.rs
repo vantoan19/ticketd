@@ -129,6 +129,7 @@ fn values_are_checked_by_type_and_read_back_in_the_projects_order() {
         ("Publish date", json!("2026-02-30")),
         ("Publish date", json!("2026-2-3")),
         ("Publish date", json!("2026-12-04T00:00:00Z")),
+        ("Publish date", json!("+12026-01-01")),
         ("Brief", json!("javascript:alert(1)")),
         ("Brief", json!("example.com")),
         ("Cleared", json!("yes")),

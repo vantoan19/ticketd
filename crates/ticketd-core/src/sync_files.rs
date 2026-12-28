@@ -4442,7 +4442,10 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
         let format_18 = format_17.clone();
         // Format 20 is what a ticket with `project_status`, `assigned_agent` or `fields` says.
         // Every format reads them, as a hand edit keeps the file's number. 19 is not read here.
-        let format_20 = format_18.clone();
+        let format_20 = format_18.replace(
+            "project: name archived workflow_guide\n",
+            "project: name archived workflow_guide\nticket_field: name type trashed\nproject_field: project field position on_cards types trashed\n",
+        );
         assert_eq!(LATEST_FILE_FORMAT, 20);
         for (format, expected) in [
             (1, FORMAT_1),
@@ -4483,6 +4486,9 @@ record_origin: record_kind record_id ticket_id created_at actor device_label che
                 .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
                 .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
+                .filter(|kind| {
+                    !matches!(*kind, SyncKind::TicketField | SyncKind::ProjectField) || format >= 20
+                })
                 .map(|kind| (kind.name().to_owned(), Block::Record(kind)))
                 .chain(parts.into_iter().map(|kind| {
                     (

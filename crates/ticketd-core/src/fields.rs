@@ -146,7 +146,7 @@ impl FromSql for TicketFieldRef {
 pub(crate) fn history_sql(row: &str) -> String {
     format!(
         "(SELECT json_object('id', tf.id, 'name', tf.name) FROM ticket_fields tf
-          WHERE {row}.kind = 'field:' || tf.id)"
+          WHERE tf.id = substr({row}.kind, 7) AND {row}.kind LIKE 'field:%')"
     )
 }
 
@@ -216,6 +216,8 @@ impl Def {
             }
             .map(SyncValue::Number),
             FieldType::Date => text
+                // Ten characters: chrono also reads a signed, longer year.
+                .filter(|text| text.len() == 10)
                 .filter(|text| {
                     chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
                         .is_ok_and(|day| day.format("%Y-%m-%d").to_string() == **text)
@@ -556,15 +558,6 @@ pub(crate) fn of_tickets(
     Ok(values)
 }
 
-fn holding(connection: &Connection, project_id: &str, field_id: &str) -> Result<u64, Error> {
-    Ok(connection.query_row(
-        "SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
-          WHERE t.project_id = ?1 AND t.trashed = 0 AND v.field_id = ?2",
-        [project_id, field_id],
-        |row| row.get(0),
-    )?)
-}
-
 /// The Project's fields in order, or the removed ones.
 fn list(
     connection: &Connection,
@@ -574,7 +567,9 @@ fn list(
     projects::find(connection, project_id)?;
     let rows = connection
         .prepare_cached(
-            "SELECT f.id, f.name, f.type, p.on_cards, p.types
+            "SELECT f.id, f.name, f.type, p.on_cards, p.types,
+                    (SELECT COUNT(*) FROM ticket_field_values v JOIN tickets t ON t.id = v.ticket_id
+                      WHERE v.field_id = f.id AND t.project_id = ?1 AND t.trashed = 0)
                FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
               WHERE p.project_id = ?1 AND p.trashed = ?2 AND (f.trashed = 0 OR ?2)
               ORDER BY p.position, f.id",
@@ -586,16 +581,17 @@ fn list(
                 row.get::<_, String>(2)?,
                 row.get::<_, bool>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, u64>(5)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut fields = Vec::new();
-    for (id, name, kind, on_cards, types) in rows {
+    for (id, name, kind, on_cards, types, tickets) in rows {
         let Some(kind) = FieldType::parse(&kind) else {
             continue;
         };
         fields.push(ProjectField {
-            tickets: holding(connection, project_id, &id)?,
+            tickets,
             types: serde_json::from_str(&types)?,
             id,
             name,
