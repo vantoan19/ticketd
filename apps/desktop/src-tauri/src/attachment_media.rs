@@ -169,7 +169,7 @@ pub(crate) fn byte_range(header: Option<&str>, total: u64) -> Result<Option<(u64
 }
 
 /// A whole File is read into memory, so only this many are read at once.
-static READS: Semaphore = Semaphore::const_new(2);
+static READS: Semaphore = Semaphore::const_new(4);
 
 pub(crate) fn handle(request: Request<Vec<u8>>, responder: tauri::UriSchemeResponder) {
     tauri::async_runtime::spawn(in_turn(move || {
@@ -222,8 +222,8 @@ mod tests {
             })
             .collect();
         drop(answer);
-        // Two hold every place while the others arrive.
-        while active.load(Ordering::SeqCst) < 2 {
+        // Four hold every place while the others arrive.
+        while active.load(Ordering::SeqCst) < 4 {
             std::thread::yield_now();
         }
         drop(held);
@@ -233,7 +233,7 @@ mod tests {
         let (mut answered, reading): (Vec<_>, Vec<_>) = answers.iter().unzip();
         answered.sort_unstable();
         assert_eq!(answered, [0, 1, 2, 3, 4, 5]);
-        assert_eq!(reading.into_iter().max(), Some(2));
+        assert_eq!(reading.into_iter().max(), Some(4));
     }
 
     #[test]

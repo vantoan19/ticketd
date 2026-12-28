@@ -20,12 +20,14 @@ import {
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import {
   attachmentLinkRead,
+  attachmentWorkspaceRead,
   skip,
   useRead,
   useVisible,
 } from "@/lib/workspace-reads";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { syncApi } from "@/lib/sync-api";
+import { shownPicture } from "./card-preview";
 import { purged } from "./file-words";
 import type { Size } from "./image-layout";
 
@@ -61,6 +63,9 @@ export function usePreview(
   const id = "id" in target ? target.id : undefined;
   const uri = "uri" in target ? target.uri : undefined;
   const initial = "initial" in target ? (target.initial ?? null) : null;
+  // Known from an earlier open, so the first answer needed is the file's own.
+  const owner = useRead(attachmentWorkspaceRead, null, { active });
+  const workspace = owner.value ?? "";
   const link = useRead(attachmentLinkRead, uri ?? skip, { active });
   const linkedFile = link.value;
   const pinned = linkedFile?.kept_version;
@@ -73,7 +78,8 @@ export function usePreview(
   const [file, setFile] = useState<Attachment | null>(initialFile);
   const [lastLinkedFile, setLastLinkedFile] = useState(linkedFile);
   const [info, setInfo] = useState<PreviewInfo | null>(prefetched);
-  const [pictureSize, setPictureSize] = useState<Size | null>(null);
+  // The size of a loaded picture whose header did not say it. It holds for one stored copy.
+  const [measured, setMeasured] = useState<{ locator: string; size: Size }>();
   const [bundle, setBundle] = useState<{
     scope: symbol;
     locator: string;
@@ -86,13 +92,9 @@ export function usePreview(
     [scope],
   );
   const [copy, setCopy] = useState<DriveCopyInspection | null>(null);
-  const [workspace, setWorkspace] = useState("");
   const [attempt, setAttempt] = useState(0);
   const refreshDrive = useCallback(() => setAttempt((value) => value + 1), []);
   const [failed, setFailed] = useState(false);
-  const [resolveError, setResolveError] = useState<FailureDescription | null>(
-    null,
-  );
   const [inspectError, setInspectError] = useState<FailureDescription | null>(
     null,
   );
@@ -129,12 +131,9 @@ export function usePreview(
     setVisit((value) => value + 1);
     setFile(replaced ? null : initialFile);
     setLastLinkedFile(linkedFile);
-    setWorkspace("");
     setInfo(replaced ? null : prefetched);
-    setPictureSize(null);
     setCopy(null);
     setFailed(false);
-    setResolveError(null);
     setInspectError(null);
     setError(null);
     setBusy(false);
@@ -144,7 +143,6 @@ export function usePreview(
       setFile(linkedFile);
       if (linkedFile?.locator !== lastLinkedFile?.locator) {
         setInfo(null);
-        setPictureSize(null);
         setFailed(false);
       }
     }
@@ -198,7 +196,7 @@ export function usePreview(
         : previewError?.failure) ??
       (linkedFile ? null : link.failure) ??
       (linkedFile === null ? missingLink : null) ??
-      resolveError ??
+      (workspace ? null : owner.failure) ??
       (file && !availabilityOmitted ? null : inspectError));
   const absent =
     visible &&
@@ -251,23 +249,6 @@ export function usePreview(
           });
       });
   }, [absent, download, visit]);
-  // Identify the owning Workspace before probing payload bytes.
-  useEffect(() => {
-    if (!visible) return;
-    let active = true;
-    void (async () => {
-      const owningWorkspace = await attachments.workspaceId();
-      if (!active) return;
-      setWorkspace(owningWorkspace);
-      setResolveError(null);
-    })().catch((reason: unknown) => {
-      if (active) setResolveError(describeFailure(reason, "load the preview"));
-    });
-    return () => {
-      active = false;
-    };
-  }, [identity, attempt, scope, visible]);
-
   const linkedLocator = linkedFile?.locator;
 
   // An ID-only caller may need metadata to describe a remote file. This
@@ -314,6 +295,8 @@ export function usePreview(
       if (generation.current !== current) return;
       setFile(preview.attachment);
       setInfo(preview);
+      // A picture drawn before this answer may have failed for what it now explains.
+      setFailed(false);
       setError((previous) => (previous?.source === "action" ? previous : null));
       read = true;
       setCopy(null);
@@ -367,8 +350,7 @@ export function usePreview(
   }
   function mediaFailed() {
     setFailed(true);
-    setPictureSize(null);
-    if (!file || !workspace || !canReadBytes) return;
+    if (!file || !workspace || !canReadBytes || !info) return;
     const current = generation.current;
     // A decode error alone cannot distinguish unsupported codecs from lost bytes.
     void attachments
@@ -384,10 +366,9 @@ export function usePreview(
   /** Reads the file again: after a transient failure, or a change elsewhere. */
   function retry() {
     if (uri) void link.retry();
+    if (owner.failure) void owner.retry();
     setInfo(null);
-    setPictureSize(null);
     setFailed(false);
-    setResolveError(null);
     setInspectError(null);
     setError(null);
     setAttempt((value) => value + 1);
@@ -404,6 +385,11 @@ export function usePreview(
       previous ? { ...previous, attachment: next } : null,
     );
   }
+  // A picture its thumbnail showed is drawn while the file is read.
+  const known =
+    workspace && !info && !error && !failed && initial
+      ? shownPicture(initial.id, initial.locator)
+      : undefined;
   const external = file?.kind === "external_reference";
   const uploadedCopy =
     file?.uploaded_copy === true ||
@@ -412,9 +398,17 @@ export function usePreview(
   return {
     file,
     pinned,
-    info,
-    pictureSize,
-    setPictureSize,
+    // The file is addressed by its Workspace: facts known sooner wait for that id.
+    info: workspace ? info : null,
+    known,
+    pictureSize: failed
+      ? null
+      : ((measured && measured.locator === file?.locator
+          ? measured.size
+          : info?.picture) ?? null),
+    setPictureSize: (size: Size) => {
+      if (file) setMeasured({ locator: file.locator, size });
+    },
     recordBundle,
     bundlePages: (locator: string) =>
       bundle?.scope === scope && bundle.locator === locator
@@ -424,7 +418,7 @@ export function usePreview(
     workspace,
     attempt,
     refreshDrive,
-    failed,
+    failed: failed && info !== null,
     mediaFailed,
     retry,
     retryIfShown,
@@ -462,6 +456,7 @@ export type Preview = ReturnType<typeof usePreview>;
 
 /** Reads the neighbors' previews ahead of a step, so the next file shows at once. */
 export function useReadAhead(
+  workspace: string,
   ids: string[],
   ready: boolean,
   warm: Map<string, PreviewInfo>,
@@ -479,25 +474,22 @@ export function useReadAhead(
     return () => warm.clear();
   }, [scope, warm]);
   useEffect(() => {
-    if (!visible || !eligible) return;
+    if (!visible || !workspace || !eligible) return;
     let active = true;
-    void attachments
-      .workspaceId()
-      .then(async (workspace) => {
-        for (const id of eligible.split("\n")) {
-          if (!active || warm.has(id)) continue;
-          // One neighbor that will not read does not stop the others.
-          try {
-            const info = await attachments.preview(workspace, id);
-            if (active) warm.set(id, info);
-          } catch {
-            // A step to it reads it again and shows why.
-          }
+    void (async () => {
+      for (const id of eligible.split("\n")) {
+        if (!active || warm.has(id)) continue;
+        // One neighbor that will not read does not stop the others.
+        try {
+          const info = await attachments.preview(workspace, id);
+          if (active) warm.set(id, info);
+        } catch {
+          // A step to it reads it again and shows why.
         }
-      })
-      .catch(() => {});
+      }
+    })();
     return () => {
       active = false;
     };
-  }, [eligible, scope, visible, warm]);
+  }, [workspace, eligible, scope, visible, warm]);
 }

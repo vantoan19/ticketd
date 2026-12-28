@@ -49,9 +49,11 @@ impl BrowserManager {
         .visible(false);
         #[cfg(target_os = "macos")]
         let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
-        builder.build().map_err(|error| {
-            BridgeFailure::plain(&format!("Could not open the Browser window: {error}"))
-        })?;
+        crate::with_main_browser_args(app, builder)
+            .build()
+            .map_err(|error| {
+                BridgeFailure::plain(&format!("Could not open the Browser window: {error}"))
+            })?;
         tracing::info!(window_label = %label, origin = %sanitize_url_for_log(&parsed_url), "opened scratch browser window");
         Ok(())
     }

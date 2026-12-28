@@ -1153,7 +1153,6 @@ impl ParityFixture {
             attachment: attachment.clone(),
             tags,
             family,
-            missing: false,
             pdf_pages: None,
             home,
             used_in: 1,

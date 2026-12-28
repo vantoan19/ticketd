@@ -16,9 +16,8 @@ pub(crate) const CONTEXT_MENTIONS_TARGET_SEARCHES: &[&str] = &[
 ];
 pub(crate) const TICKETS_PK_SEARCH: &str = "SEARCH t USING INDEX sqlite_autoindex_tickets_1 (id=?)";
 pub(crate) const PLANS_PK_SEARCH: &str = "SEARCH p USING INDEX sqlite_autoindex_plans_1 (id=?)";
-/// Forbidden `EXPLAIN QUERY PLAN` substrings for attachment/current-work statements whose
-/// unrelated CTEs still use `tickets_recent` (`attachment_home`) and `SCAN t`
-/// (`attachment_retention`).
+/// Forbidden `EXPLAIN QUERY PLAN` substrings for attachment/current-work statements, one of
+/// whose unrelated CTEs still uses `SCAN t` (`attachment_retention`).
 pub(crate) const FORBIDDEN_ATTACHMENT_LINK_PLAN_DETAILS: &[&str] = &[
     "numeric_mentions",
     "tickets_reference",

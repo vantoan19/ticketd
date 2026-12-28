@@ -132,3 +132,21 @@ it("its size transition is declared only for that moment", () => {
     expect(rule.body).toMatch(/height var\(--spring-smooth-t\)/);
   }
 });
+
+it("marks the body while any dialog covers the page", () => {
+  const dialogs = (first: boolean, second: boolean) =>
+    [first, second].map((open, index) => (
+      <Dialog key={index} open={open}>
+        <DialogContent>
+          <DialogTitle>New ticket</DialogTitle>
+          <DialogDescription>Create</DialogDescription>
+        </DialogContent>
+      </Dialog>
+    ));
+  const { rerender } = render(dialogs(true, true));
+  expect(document.body.dataset.dialogOpen).toBe("");
+  rerender(dialogs(false, true));
+  expect(document.body.dataset.dialogOpen).toBe("");
+  rerender(dialogs(false, false));
+  expect(document.body.dataset.dialogOpen).toBeUndefined();
+});

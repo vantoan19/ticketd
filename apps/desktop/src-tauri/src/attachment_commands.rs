@@ -684,6 +684,13 @@ pub fn search_files(
 }
 
 #[tauri::command]
+pub fn missing_attachments(ids: Vec<String>) -> Result<Vec<String>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.missing_attachments(&ids))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 pub fn attachment_home_set(
     id: String,
 ) -> Result<Vec<ticketd_core::AttachmentBrowseRow>, BridgeFailure> {
@@ -1024,6 +1031,7 @@ command_family![
     record_attachment_pdf_pages: blocking,
     current_work_attachments: blocking,
     search_files: blocking,
+    missing_attachments: blocking,
     attachment_home_set: blocking,
     attachment_contact_sheet: blocking,
     browse_attachments: blocking,

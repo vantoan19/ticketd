@@ -113,7 +113,7 @@ impl Workspace {
             if page.rows.is_empty() && row.get("has_more")? {
                 page.next_offset = Some(offset.saturating_add(limit));
             }
-            page.rows.push(self.browse_row(row)?);
+            page.rows.push(Self::browse_row(row)?);
         }
         Ok(page)
     }
