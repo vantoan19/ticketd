@@ -180,6 +180,7 @@ import {
 } from "@/features/agents/route";
 import { ChatFeatureWhileShown } from "@/features/chats/ChatFeatureWhileShown";
 import { RunNavigation } from "@/features/automations/navigation";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { lazyView } from "./lazy-view";
@@ -243,6 +244,11 @@ const ConnectProjectSource = lazyView(() =>
 );
 const AgentsView = lazyView(() =>
   import("@/features/agents/AgentsView").then((module) => module.AgentsView),
+);
+const WorkflowPage = lazyView(() =>
+  import("@/features/workflow/WorkflowPage").then(
+    (module) => module.WorkflowPage,
+  ),
 );
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
@@ -554,6 +560,8 @@ function AppContent() {
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
   };
+  const openWorkflow = (projectId: string) =>
+    nav.openRecord("workflow", { key: projectId });
   function reviewProjectSource(projectId: string, connection?: string) {
     setProjectSource({
       mode: "review",
@@ -1399,7 +1407,7 @@ function AppContent() {
       registry={mainObjectTabs.registry}
       extensions={recordTabExtensions}
     >
-      <SteadyProvider context={RunNavigation} value={openRun}>
+      <PageNavigation run={openRun} workflow={openWorkflow}>
         <SaveAsArtifactProvider
           onSaved={(saved, overtaken) => {
             nav.places.remember("artifacts", ARTIFACTS_PLACE_KEY, {
@@ -1847,6 +1855,9 @@ function AppContent() {
                                       (counts?.total ?? 0) > 0
                                     }
                                     view={view}
+                                    workflowProject={
+                                      view === "workflow" ? nav.place.key : null
+                                    }
                                     agentRoute={
                                       view === "agents"
                                         ? agentRouteOf(nav.place.key)
@@ -2553,6 +2564,17 @@ function AppContent() {
                                               </ChatPresentationVisible>
                                             </div>
                                           )}
+                                          {view === "workflow" &&
+                                            graphOrigin === null && (
+                                              <WorkflowPage
+                                                projects={projects}
+                                                known={workspace.projectsKnown}
+                                                projectId={nav.place.key}
+                                                onTickets={(id) =>
+                                                  scope("all", id)
+                                                }
+                                              />
+                                            )}
                                           {view === "automations" && (
                                             <div
                                               className="context-view-wrapper"
@@ -2773,7 +2795,7 @@ function AppContent() {
             </SteadyProvider>
           </ShellNavigation>
         </SaveAsArtifactProvider>
-      </SteadyProvider>
+      </PageNavigation>
     </MainObjectTabsProvider>
   );
 }
@@ -2804,6 +2826,25 @@ function PreferenceFailure({
     return () => line.dismiss();
   }, [line, message]);
   return null;
+}
+
+/** The pages a view can jump to: an Automation's run and a Project's workflow. */
+function PageNavigation({
+  run,
+  workflow,
+  children,
+}: {
+  run: (runId: string) => void;
+  workflow: (projectId: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <SteadyProvider context={RunNavigation} value={run}>
+      <SteadyProvider context={WorkflowNavigation} value={workflow}>
+        {children}
+      </SteadyProvider>
+    </SteadyProvider>
+  );
 }
 
 /** The shell's two ways out of a view: a context graph, and one Settings page. */

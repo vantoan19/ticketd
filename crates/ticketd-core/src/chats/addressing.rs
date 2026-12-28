@@ -259,23 +259,7 @@ impl Workspace {
         chat_id: &str,
         next: Option<&str>,
     ) -> Result<bool, Error> {
-        self.chat_write(|connection| {
-            if participant(connection, chat_id)?.as_deref() == next {
-                return Ok(false);
-            }
-            match next {
-                Some(next) => connection.execute(
-                    "INSERT INTO chat_participants (chat_id, participant) VALUES (?1, ?2)
-                     ON CONFLICT (chat_id) DO UPDATE SET participant = excluded.participant",
-                    params![chat_id, next],
-                )?,
-                None => connection.execute(
-                    "DELETE FROM chat_participants WHERE chat_id = ?1",
-                    [chat_id],
-                )?,
-            };
-            Ok(true)
-        })
+        self.chat_write(|connection| set_participant(connection, chat_id, next))
     }
 
     /// Keep which section versions `attempt_id` is about to supply. Repeating it changes
@@ -454,6 +438,29 @@ pub(crate) fn forget_restored_sessions(connection: &Connection) -> Result<(), Er
         [UNKNOWN_SESSION],
     )?;
     Ok(())
+}
+
+/// [`Workspace::set_chat_participant`] in a write that is already open.
+pub(crate) fn set_participant(
+    connection: &Connection,
+    chat_id: &str,
+    next: Option<&str>,
+) -> Result<bool, Error> {
+    if participant(connection, chat_id)?.as_deref() == next {
+        return Ok(false);
+    }
+    match next {
+        Some(next) => connection.execute(
+            "INSERT INTO chat_participants (chat_id, participant) VALUES (?1, ?2)
+             ON CONFLICT (chat_id) DO UPDATE SET participant = excluded.participant",
+            params![chat_id, next],
+        )?,
+        None => connection.execute(
+            "DELETE FROM chat_participants WHERE chat_id = ?1",
+            [chat_id],
+        )?,
+    };
+    Ok(true)
 }
 
 pub(super) fn participant(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {

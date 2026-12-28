@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::chat::Recipient;
-use crate::chats::{QUEUED_CHAT_INPUT, journal::workspace_generation};
+use crate::chats::{QUEUED_CHAT_INPUT, addressing::set_participant, journal::workspace_generation};
 use crate::events::{self, Acting};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::write_scope::request_outcome;
@@ -99,7 +99,7 @@ impl Workspace {
             )?;
             // The first session opens before the first message, so it must be theirs.
             let (participant, _) = workspace.guest_scope(chat_id, &agent, &[])?;
-            workspace.set_chat_participant(chat_id, Some(&participant))?;
+            set_participant(&workspace.connection, chat_id, Some(&participant))?;
             Ok(())
         })?;
         self.prepare_chat_input(request_id, chat_id, Some(agent_id), &[])
