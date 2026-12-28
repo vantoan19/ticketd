@@ -477,6 +477,51 @@ fn an_extension_credential_is_resolved_for_each_cli_invocation() {
 }
 
 #[test]
+fn a_hidden_environment_override_blocks_an_address_change() {
+    let directory = tempfile::tempdir().unwrap();
+    let extension = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ticketd-core/tests/fixtures/source-extension");
+    let name = "TICKETD_SOURCE_SCRIPTED_PAGE_KEY";
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .env(
+                "TICKETD_TEST_WORKSPACE",
+                directory.path().join("workspace.sqlite3"),
+            )
+            .env(
+                "TICKETD_SOURCE_EXTENSIONS_DIR",
+                directory.path().join("extensions"),
+            )
+            .env(name, "synthetic-hidden-key")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["source", "extension", "link", extension.to_str().unwrap()][..],
+        &[
+            "source",
+            "add",
+            "scripted",
+            "--set",
+            "mode=ok",
+            "--set",
+            "address=old.example",
+        ],
+    ] {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let output = run(&["source", "scripted", "edit", "--set", "address=new.example"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && error.contains(name), "{error}");
+}
+
+#[test]
 fn a_publication_uses_the_same_credential_as_its_account_check() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = directory.path().join("workspace.sqlite3");

@@ -168,7 +168,7 @@ pub(super) fn check_draft_address(
     current: &super::ConfiguredSource,
     draft: &ConfigValues,
 ) -> Result<(), SourceError> {
-    let mut overrides = Vec::new();
+    let mut active_override = None;
     let mut effective = draft.clone();
     for field in &schema.fields {
         if !matches!(field.kind, FieldKind::Secret) {
@@ -184,7 +184,7 @@ pub(super) fn check_draft_address(
             effective.insert(field.key.clone(), "present".into());
         }
         if let Some(name) = name {
-            overrides.push((field, name));
+            active_override.get_or_insert((field, name));
         }
     }
     let changed = schema.fields.iter().any(|field| {
@@ -208,15 +208,12 @@ pub(super) fn check_draft_address(
     }
     // Overrides would take precedence again on the next refresh, even if
     // the person entered a new credential for this request.
-    for (field, name) in overrides {
-        if schema.is_active(field, &effective) {
-            return Err(invalid(
-                &field.key,
-                &format!(
-                    "uses {name}. Unset it and enter the credential again for the new address"
-                ),
-            ));
-        }
+    // Even a hidden field can become visible again on the new site.
+    if let Some((field, name)) = active_override {
+        return Err(invalid(
+            &field.key,
+            &format!("uses {name}. Unset it and enter the credential again for the new address"),
+        ));
     }
     for key in current.credentials.keys() {
         if !schema.field(key).is_some_and(|field| {

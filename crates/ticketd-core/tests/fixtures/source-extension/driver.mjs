@@ -53,6 +53,12 @@ const schema = {
     { key: "port", label: "Fixture port", type: "text" },
     { key: "hold_page", label: "Discovery page to hold", type: "text" },
     {
+      key: "page_key",
+      label: "Page key",
+      type: "secret",
+      show_if: "hold_page",
+    },
+    {
       key: "fixture_key",
       label: "Fixture key",
       type: "secret",
