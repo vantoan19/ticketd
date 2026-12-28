@@ -51,6 +51,7 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   automation_agent: "Agent",
   agent_memory: "Agent memory",
   ticket_field: "Field",
+  ticket_field_option: "Field option",
   project_field: "Project field",
   automation: "Automation",
   ticket_tag_layout: "Tag layout",

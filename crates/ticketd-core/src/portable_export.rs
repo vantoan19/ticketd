@@ -137,7 +137,16 @@ fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
         entries.push_str("fields:\n");
         for field in &ticket.fields {
             let name = serde_json::to_string(&field.name)?;
-            entries.push_str(&format!("  {name}: {}\n", field.value));
+            // A choice by its option names.
+            let value = match &field.value {
+                serde_json::Value::Object(option) => option["name"].clone(),
+                serde_json::Value::Array(options) => options
+                    .iter()
+                    .map(|option| option["name"].clone())
+                    .collect(),
+                value => value.clone(),
+            };
+            entries.push_str(&format!("  {name}: {value}\n"));
         }
     }
     Ok(if entries.is_empty() {

@@ -472,6 +472,29 @@ fn ticket_field_labels(
         .collect()
 }
 
+/// A choice field's value is reviewed by its options' names; `None` for another value.
+fn option_names(workspace: &Workspace, field: &str, value: Option<&SyncValue>) -> Option<String> {
+    field.strip_prefix("field_")?;
+    let members: Vec<&String> = match value? {
+        SyncValue::Text(member) => vec![member],
+        SyncValue::Set(members) => members.iter().collect(),
+        _ => return None,
+    };
+    let names: Vec<_> = members
+        .into_iter()
+        .filter_map(|id| {
+            let record = workspace
+                .export_sync_record(SyncKind::TicketFieldOption, id)
+                .ok()?;
+            match record.fields.get("name") {
+                Some(SyncValue::Text(name)) => Some(name.clone()),
+                _ => None,
+            }
+        })
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 fn conflict_title(
     workspace: &Workspace,
     record: &SyncRecord,
@@ -562,6 +585,9 @@ fn conflict(
                         && field.field == "icon"
                     {
                         return tag_icon_display(value);
+                    }
+                    if let Some(names) = option_names(workspace, &field.field, value) {
+                        return (names, None);
                     }
                     let text = match (label, value) {
                         (Some(group), None) => format!("No {}", group.to_lowercase()),

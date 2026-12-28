@@ -436,4 +436,26 @@ fn a_project_field_is_managed_and_filled_from_the_command_line() {
     assert!(json(&["show", &reference]).get("fields").is_none());
     json(&["project", "field", "restore", p, "Ad budget"]);
     assert_eq!(json(&["show", &reference])["fields"][0]["value"], -12.5);
+
+    // A multiple choice repeats the flag, so a name may hold a comma.
+    json(&["project", "field", "add", p, "Topics", "--type", "multiple"]);
+    for name in ["paper", "Yes, later"] {
+        json(&["project", "field", "option", "add", p, "Topics", name]);
+    }
+    let chosen = json(&[
+        "change",
+        &reference,
+        "--field",
+        "Topics=Yes, later",
+        "--field",
+        "Topics=paper",
+    ]);
+    assert_eq!(chosen["fields"][1]["value"][1]["name"], "Yes, later");
+    let removal = json(&["project", "field", "option", "delete", p, "Topics", "paper"]);
+    assert_eq!(removal["tickets"], 1);
+    json(&["project", "field", "add", p, "Agent", "--type", "agent"]);
+    refused(
+        &["change", &reference, "--field", "Agent=folio"],
+        "--assigned-agent",
+    );
 }

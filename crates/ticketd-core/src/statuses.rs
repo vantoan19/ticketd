@@ -13,14 +13,10 @@ use uuid::Uuid;
 
 use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::ordered_names::{self, GAP};
 use crate::sync_files::{SyncRecord, SyncValue};
 use crate::write_scope::{self, WriteScope};
 use crate::{Error, Status, TicketTagColor, Workspace, history, inbox, projects, source};
-
-/// The longest name a status may have.
-pub(crate) const MAX_NAME: usize = 80;
-/// The space left between two positions, so that moving a status changes one row.
-const GAP: i64 = 1000;
 
 const TICKETS: Table = Table::exported(
     "tickets",
@@ -586,17 +582,8 @@ fn required<'a>(rows: &'a [Row], text: &str) -> Result<&'a Row, Error> {
 
 /// The trimmed name, if a status of `kind` other than `id` may have it.
 fn valid_name(rows: &[Row], id: &str, name: &str, kind: Status) -> Result<String, Error> {
-    let name = name.trim();
     let refuse = |why: String| Err(Error::ProjectStatus(why));
-    if name.is_empty() {
-        return refuse("a status name cannot be empty".into());
-    }
-    if name.contains(['\n', '\r']) {
-        return refuse("a status name is one line".into());
-    }
-    if name.chars().count() > MAX_NAME {
-        return refuse(format!("a status name has at most {MAX_NAME} characters"));
-    }
+    let name = ordered_names::trimmed("status", name, None).map_err(Error::ProjectStatus)?;
     if let Some(other) = Status::parse_loose(name).filter(|other| *other != kind) {
         return refuse(format!(
             "'{name}' names the kind {other}, so a status of kind {kind} cannot use it"
@@ -713,49 +700,36 @@ fn own_rows(connection: &Connection, project_id: &str) -> Result<Vec<Row>, Error
     rows(connection, project_id)
 }
 
-/// The position beside another status, renumbering only when no gap is left.
+/// The position beside another status.
 fn position_at(
     connection: &Connection,
     project_id: &str,
     moving: &str,
     place: StatusPlace<'_>,
 ) -> Result<i64, Error> {
-    let mut renumbered = false;
-    loop {
-        let mut others = rows(connection, project_id)?;
-        others.retain(|row| row.id != moving);
-        let (name, after) = match place {
-            StatusPlace::Before(name) => (name, false),
-            StatusPlace::After(name) => (name, true),
-        };
-        let target = required(&others, name)?.id.clone();
-        let index = others
-            .iter()
-            .position(|row| row.id == target)
-            .unwrap_or_default()
-            + usize::from(after);
-        let below = index.checked_sub(1).map(|i| others[i].position);
-        let above = others.get(index).map(|row| row.position);
-        let position = match (below, above) {
-            (Some(below), Some(above)) => (above - below > 1).then(|| below + (above - below) / 2),
-            (Some(below), None) => Some(below + GAP),
-            (None, Some(above)) => Some(above - GAP),
-            (None, None) => Some(GAP),
-        };
-        match position {
-            Some(position) => return Ok(position),
-            None if !renumbered => {
-                for (index, row) in (1..).zip(rows(connection, project_id)?) {
-                    connection.execute(
-                        "UPDATE project_statuses SET position = ?1 WHERE id = ?2",
-                        params![index * GAP, row.id],
-                    )?;
-                }
-                renumbered = true;
-            }
-            None => return Err(Error::ProjectStatus("no room left in the order".into())),
-        }
-    }
+    let mut others = rows(connection, project_id)?;
+    others.retain(|row| row.id != moving);
+    let (name, after) = match place {
+        StatusPlace::Before(name) => (name, false),
+        StatusPlace::After(name) => (name, true),
+    };
+    let target = &required(&others, name)?.id;
+    let index = others
+        .iter()
+        .position(|row| &row.id == target)
+        .unwrap_or_default()
+        + usize::from(after);
+    let order: Vec<_> = others
+        .iter()
+        .map(|row| (row.id.as_str(), row.position))
+        .collect();
+    ordered_names::position_at(&order, index, |id, position| {
+        connection.execute(
+            "UPDATE project_statuses SET position = ?1 WHERE id = ?2",
+            params![position, id],
+        )?;
+        Ok(())
+    })
 }
 
 /// Write the ID that tickets naming only `kind` show now, before something changes which
