@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -30,6 +30,7 @@ Element.prototype.hasPointerCapture = () => false;
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -98,7 +99,7 @@ function setup(
       </ChatClientContext>
     </TooltipProvider>,
   );
-  return { client, store };
+  return { client, store, registry };
 }
 
 const existing = () =>
@@ -116,6 +117,33 @@ async function newChat(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Chat tabs beside a board", () => {
+  test.each([board, { kind: "ticket" as const, id: "T-1", label: "T-1" }])(
+    "a Chat beside a $kind stays on screen when its own Tabs were left open",
+    async (owner) => {
+      // The width of a side panel: too narrow for a second panel inside it.
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(410);
+      const { store, registry } = setup(existing(), owner);
+      // As the Chats screen leaves it: its Tabs open, with something in them.
+      const own = registry.forOwner({ kind: "chat", id: "c1" });
+      own.open({
+        kind: "record",
+        recordKind: "ticket",
+        id: "T-2",
+        reference: "T-2",
+        title: "T-2",
+      });
+      own.setPanelOpen(true);
+      registry.setPanelOpen(true);
+      act(() => {
+        store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+        store.setPanelOpen(true);
+      });
+
+      const box = await screen.findByRole("textbox", { name: /message/i });
+      expect(box.closest("[inert]")).toBeNull();
+    },
+  );
+
   test("a new Chat takes the place of an unused one; a written one stays, with its words", async () => {
     const user = userEvent.setup();
     const { store } = setup();
