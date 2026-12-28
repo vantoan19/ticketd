@@ -420,11 +420,11 @@ Every payload a version names is stored in `attachments/` under its payload ID b
 
 ### Ticket field
 
-| Field     | Value                                                                 |
-| --------- | --------------------------------------------------------------------- |
-| `name`    | Required, not blank.                                                  |
+| Field     | Value                                                                       |
+| --------- | --------------------------------------------------------------------------- |
+| `name`    | Required, not blank.                                                        |
 | `type`    | Required: `text`, `number`, `date`, `link` or `checkbox`; it never changes. |
-| `trashed` | Whether every Project has removed the field.                          |
+| `trashed` | Whether every Project has removed the field.                                |
 
 A new record kind has its own folder, so these files and Project field files say format 1. There is no text after the header.
 
