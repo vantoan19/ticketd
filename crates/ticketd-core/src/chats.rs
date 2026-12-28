@@ -5656,6 +5656,22 @@ impl Workspace {
         })
     }
 
+    /// Saved input of the Main Chat as it is now; `None` once it is gone.
+    pub fn chat_input(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<Option<ChatMessage>, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            if !owned(connection, "chat_messages", chat_id, message_id)? {
+                return Ok(None);
+            }
+            Ok(read_message(connection, message_id)?.filter(|message| {
+                message.role == ChatRole::User && message.owner == ChatOwner::Main
+            }))
+        })
+    }
+
     /// Saves a direct sub-agent message and its possible submission before transport.
     /// It cannot enter the Main Chat queue, including after a crash.
     pub fn begin_chat_sub_agent_input(

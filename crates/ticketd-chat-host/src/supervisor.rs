@@ -15,6 +15,7 @@ mod views;
 #[cfg(test)]
 use link_context::MAX_PENDING_CONTEXTS;
 use link_context::{ContextRefreshScope, LinkContext, SessionContext};
+use sub_agents::note_lost_work;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
@@ -27,7 +28,7 @@ use ticketd_core::{
     AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
     ChatContextRecord, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatMessageNoteKind,
-    ChatObservation, ChatObservationBatch, ChatOwner, ChatRole, ChatSessionOrigin, ChatSubAgent,
+    ChatObservation, ChatObservationBatch, ChatOwner, ChatSessionOrigin, ChatSubAgent,
     ChatSubAgentInputOutcome, ChatSubAgentState, ChatSubAgentStopper, ChatSubmissionIntent,
     ChatToolState, ChatTurnOrigin, ChatTurnReceipt, ChatTurnStarter, ChatTurnState,
     ContextSectionKind, Error, FailureKind, SessionModel,
@@ -456,8 +457,6 @@ enum DispatchProgress {
     },
     Skipped,
     WorkspaceBusy,
-    /// As `WorkspaceBusy`, after the attempt was recorded and then recorded as not sent.
-    Unsent,
     NeedsNewTurn,
 }
 
@@ -3748,17 +3747,10 @@ impl Supervisor {
                     self.queue_read_retry_at = Some(Instant::now());
                     return;
                 }
-                progress @ (DispatchProgress::WorkspaceBusy | DispatchProgress::Unsent) => {
-                    // Recording the attempt moved queued input behind the rest of the
-                    // queue: it is held here so that it still goes first.
-                    let held = matches!(progress, DispatchProgress::Unsent)
-                        && resend.is_none()
-                        && direct.is_none();
+                DispatchProgress::WorkspaceBusy => {
                     self.resend = resend;
                     if let Some((index, input)) = direct {
                         self.direct.insert(index.min(self.direct.len()), input);
-                    } else if held {
-                        self.direct.push_front((input, DirectSend::AfterTurn));
                     }
                     self.queue_read_retry_at = Some(Instant::now() + QUEUE_READ_RETRY);
                     return;
@@ -3884,6 +3876,12 @@ impl Supervisor {
             || !self.sub_agents.is_empty()
             || self.has_pending_sub_agent_start();
         let turn_context = self.turn_context.clone();
+        let resume = self
+            .adapter
+            .as_ref()
+            .is_some_and(|adapter| adapter.harness().sub_agents.resume);
+        #[cfg(test)]
+        let before_note_write = self.journal.before_note_write.take();
         let recorded = self
             .write_input_off_task(Duration::ZERO, move |core| {
                 let chat = &prepare_chat;
@@ -3954,6 +3952,17 @@ impl Supervisor {
                         attempt,
                         native_session.as_ref().map(|id| id.0.as_str()),
                         address,
+                    )?;
+                }
+                if unattended.is_none() {
+                    note_lost_work(
+                        core,
+                        chat,
+                        message_id,
+                        resume,
+                        resend,
+                        #[cfg(test)]
+                        before_note_write,
                     )?;
                 }
                 let message = if let Some(agent) = unattended {
@@ -4055,14 +4064,7 @@ impl Supervisor {
         };
         // Settle a recorded attempt as unsent if its context cannot be prepared.
         // Anything this input would have used stays for the next one.
-        let context = match guide.and_then(|guide| Ok((guide, agent?))) {
-            Ok((guide, agent)) => self
-                .lost_sub_agents_note(&message)
-                .await
-                .map(|note| (guide, agent, note)),
-            Err(error) => Err(HostError::Core(error)),
-        };
-        let (guide, agent, note) = match context {
+        let (guide, agent) = match guide.and_then(|guide| Ok((guide, agent?))) {
             Ok(context) => context,
             Err(error) => {
                 let detail = format!("ticketd could not record what it tells the harness: {error}");
@@ -4071,21 +4073,19 @@ impl Supervisor {
                     attempt_id: attempt,
                     detail: Some(detail.clone()),
                 }]);
-                match error {
-                    HostError::Working => return DispatchProgress::Unsent,
-                    HostError::Core(error) if error.kind() == FailureKind::WorkspaceLocked => {
-                        return DispatchProgress::Unsent;
-                    }
-                    HostError::Core(error) if is_refusal(&error) => {
-                        self.notice(format!("A message was not sent: {detail}"));
-                        let _ = self.stage_pause();
-                    }
-                    HostError::Core(error) => self.mark_storage_failed(&error),
-                    _ => {}
+                if is_refusal(&error) {
+                    self.notice(format!("A message was not sent: {detail}"));
+                    let _ = self.stage_pause();
+                } else {
+                    self.mark_storage_failed(&error);
                 }
                 return DispatchProgress::Finished;
             }
         };
+        let note = message.note.clone();
+        if note.is_some() {
+            self.views.history_changed();
+        }
         let expected_turn = match &kind {
             SubmissionKind::StartTurn => None,
             SubmissionKind::Steer { expected_turn } => Some(expected_turn),
@@ -7021,7 +7021,6 @@ mod tests {
 
         assert_eq!(supervisor.views.retired_through(), 1);
         let cursor = supervisor.views.cursor();
-        let committed = supervisor.journal.confirmation().committed;
         let (late, _) = supervisor.attach(None, false).await.unwrap();
         assert!(!checkout_attempted.load(Ordering::SeqCst));
         assert_eq!(late.snapshot.sequence, cursor);
@@ -7179,7 +7178,6 @@ mod tests {
         });
         supervisor.journal.set_confirmations(receiver);
         let cursor = supervisor.views.cursor();
-        let committed = supervisor.journal.confirmation().committed;
         supervisor.publish();
         assert_eq!(supervisor.views.retired_through(), 1);
         let mut snapshot = supervisor.views.cached_window(None).unwrap();

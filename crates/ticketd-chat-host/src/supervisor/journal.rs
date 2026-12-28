@@ -584,21 +584,6 @@ impl Supervisor {
         }
     }
 
-    /// Waits as a person's input does, and leaves a failed write to the caller.
-    pub(super) async fn run_input_storage<T: Send + 'static>(
-        &mut self,
-        call: impl FnOnce(&mut Workspace) -> Result<T, Error> + Send + 'static,
-    ) -> Result<T, HostError> {
-        self.run_workspace_io(
-            INPUT_CHECKOUT_TIMEOUT,
-            WorkspaceAccess::Write,
-            Some(SEND_INPUT_BUSY_TIMEOUT),
-            call,
-        )
-        .await?
-        .map_err(Into::into)
-    }
-
     async fn run_workspace_io<T: Send + 'static>(
         &mut self,
         checkout_timeout: Duration,
