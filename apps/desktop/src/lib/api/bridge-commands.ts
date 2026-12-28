@@ -492,6 +492,7 @@ export type BridgeCommand =
   | "set_plan_purpose"
   | "set_plan_spec"
   | "set_project_archived"
+  | "set_project_field_on_cards"
   | "set_project_topic_mode"
   | "set_quick_capture_settings"
   | "set_reminder"
