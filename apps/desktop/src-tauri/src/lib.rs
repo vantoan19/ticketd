@@ -49,6 +49,7 @@ mod perf_agent;
 mod plan_commands;
 mod plan_record_commands;
 mod project_commands;
+mod project_status_commands;
 mod proposal_commands;
 mod pull_request_refresh;
 mod quick_capture;

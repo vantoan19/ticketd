@@ -1,12 +1,16 @@
+import { useContext } from "react";
 import { Columns3, List } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeaderButton } from "@/components/ui/list-header";
 import {
   Popover,
   PopoverContent,
+  PopoverFooter,
+  PopoverFooterRow,
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import "./display-menu.css";
@@ -18,12 +22,16 @@ import "./display-menu.css";
 export function DisplayMenu({
   onError,
   rowsOnly = false,
+  project,
 }: {
   onError: (message: string) => void;
   /** Plans and Trash take their layout elsewhere; only Rows applies there. */
   rowsOnly?: boolean;
+  /** The one Project on show, whose workflow the menu can open. */
+  project?: string | undefined;
 }) {
   const { ticketLayout, ticketRows } = usePreferences();
+  const openWorkflow = useContext(WorkflowNavigation);
   // Where the menu also picks the layout, its button names the one in use.
   const layout = ticketLayout === "board" ? "Board" : "List";
   return (
@@ -90,6 +98,15 @@ export function DisplayMenu({
             ]}
           />
         </div>
+        {!rowsOnly && project && openWorkflow && (
+          <div className="display-foot">
+            <PopoverFooter>
+              <PopoverFooterRow onClick={() => openWorkflow(project)}>
+                Edit workflow…
+              </PopoverFooterRow>
+            </PopoverFooter>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

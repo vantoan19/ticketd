@@ -386,7 +386,8 @@ export type View =
   | "attachments"
   | "chats"
   | "agents"
-  | "automations";
+  | "automations"
+  | "workflow";
 export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   view: viewName,
   workspaceGraphOpen = false,
@@ -405,10 +406,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onProjectChange,
   onProjectCommitted,
   agentRoute = null,
+  workflowProject = null,
   onOpenAgents,
 }: {
   /** The Agents page on screen, if Agents is. */
   agentRoute?: AgentRoute | null;
+  /** The Project whose workflow page is open. */
+  workflowProject?: string | null;
   onOpenAgents?: ((route: AgentRoute) => void) | undefined;
   navigation: {
     kind: "all" | "ready" | "progress" | "trash";
@@ -506,7 +510,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       .map((p) => ({
         key: p.id,
         label: p.name,
-        active: navigation.project === p.id && view === "tickets",
+        active:
+          (navigation.project === p.id && view === "tickets") ||
+          workflowProject === p.id,
         icon: projectIcon(),
         onSelect: () => scope("all", p.id),
       })),

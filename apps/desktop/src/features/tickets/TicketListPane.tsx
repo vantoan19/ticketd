@@ -712,6 +712,7 @@ function TicketListBody({
               {(!bare || archivedProject) && (
                 <DisplayMenu
                   onError={workspace.setError}
+                  project={scopedProject?.id}
                   rowsOnly={trash || Boolean(navigation.plan)}
                 />
               )}
