@@ -159,6 +159,13 @@ pub(crate) fn resolve_for_filter(connection: &Connection, text: &str) -> Result<
     };
     let wanted = text.trim().to_lowercase();
     let handle = wanted.trim_start_matches('@');
+    // A name that several saved Agents have is ambiguous, not a removed Agent's.
+    if agents::read_agents(connection)?
+        .iter()
+        .any(|agent| agent.name.to_lowercase() == wanted || agent.handle == handle)
+    {
+        return Err(unsaved);
+    }
     let held = connection
         .prepare(
             "SELECT DISTINCT t.assigned_agent_id, COALESCE(a.name, ''), COALESCE(a.handle, '')

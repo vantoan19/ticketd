@@ -431,3 +431,98 @@ test.each([
     expected_fields: { l: null },
   });
 });
+
+/** The first save waits until `settle` is called. */
+function slowSave() {
+  const held = { settle: (() => {}) as (how?: "fails") => void };
+  const change = saves().mockImplementationOnce(
+    () =>
+      new Promise((resolve, reject) => {
+        held.settle = (fails) =>
+          fails
+            ? reject({ code: "disk_full", message: "disk full" })
+            : resolve(ticketWith());
+      }),
+  );
+  return { change, held };
+}
+
+/** A box with "First" being saved and "Second" typed since. */
+function typeWhileSaving(name: "Headline" | "Date", ticket: string) {
+  const slow = slowSave();
+  const [first, second] =
+    name === "Date" ? ["2026-12-30", "2026-12-31"] : ["First", "Second"];
+  render(line(ticketWith({ id: ticket })));
+  const opener = name === "Date" ? "Publish date: Empty" : /^Headline/;
+  fireEvent.click(row(opener));
+  const box = screen.getByRole<HTMLInputElement>("textbox", { name });
+  fireEvent.change(box, { target: { value: first } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.change(box, { target: { value: second } });
+  return { ...slow, box, opener, first, second };
+}
+
+test("text typed during a save is saved when the person has left", async () => {
+  const { change, held, box } = typeWhileSaving("Headline", "left-text");
+  act(() => box.blur());
+  await act(async () => held.settle());
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { h: "Second" },
+    expected_fields: { h: "First" },
+  });
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("a day typed during a save is saved when the popover was closed", async () => {
+  const { change, held, opener } = typeWhileSaving("Date", "left-day");
+  fireEvent.click(row(opener));
+  await act(async () => held.settle());
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { p: "2026-12-31" },
+    expected_fields: { p: "2026-12-30" },
+  });
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test.each([
+  ["Headline", "saves"],
+  ["Headline", "fails"],
+  ["Date", "saves"],
+  ["Date", "fails"],
+] as const)(
+  "Escape in the %s box drops what isn't saved yet, when the save %s",
+  async (name, how) => {
+    const { change, held, box } = typeWhileSaving(name, `escape-${name}${how}`);
+    fireEvent.keyDown(box, { key: "Escape" });
+    await act(async () => held.settle(how === "fails" ? "fails" : undefined));
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("textbox")).toBeNull();
+  },
+);
+
+test.each(["Headline", "Date"] as const)(
+  "a failure after the person left the %s box keeps the text",
+  async (name) => {
+    const typed = typeWhileSaving(name, `gone-${name}`);
+    if (name === "Date") fireEvent.click(row(typed.opener));
+    else act(() => typed.box.blur());
+    await act(async () => typed.held.settle("fails"));
+    expect(typed.change).toHaveBeenCalledTimes(1);
+    // The day's popover stays closed; the text box stands where it was.
+    if (name === "Date") {
+      expect(screen.queryByRole("textbox")).toBeNull();
+      fireEvent.click(row(typed.opener));
+    }
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name }).value).toBe(
+      typed.second,
+    );
+  },
+);
+
+test("Escape that ends a composed word keeps the box", () => {
+  render(line(ticketWith({ id: "composing" })));
+  fireEvent.click(row(/^Headline/));
+  const box = screen.getByRole("textbox", { name: "Headline" });
+  fireEvent.keyDown(box, { key: "Escape", isComposing: true });
+  expect(box.isConnected).toBe(true);
+});

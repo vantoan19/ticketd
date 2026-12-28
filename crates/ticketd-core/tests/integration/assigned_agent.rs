@@ -174,6 +174,25 @@ fn a_removed_agent_stays_named_and_unavailable_and_undo_can_write_it_back() {
 }
 
 #[test]
+fn a_filter_name_that_two_saved_agents_have_stays_ambiguous() {
+    let (_dir, mut workspace) = workspace();
+    let gone = agent(&mut workspace, "Folio");
+    let reference = workspace.create_ticket("Film the reel").unwrap().reference;
+    workspace
+        .change_ticket(&reference, assign(Some(&gone)))
+        .unwrap();
+    workspace.delete_automation_agent(&gone).unwrap();
+    agent(&mut workspace, "Folio");
+    agent(&mut workspace, "Folio");
+
+    let refused = workspace
+        .filter_assigned_agent(&mut TicketFilter::default(), Some("Folio"))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("fits more than one Agent"), "{refused}");
+}
+
+#[test]
 fn the_project_lists_the_agents_its_tickets_and_automations_use() {
     let (dir, mut workspace) = workspace();
     let project = workspace

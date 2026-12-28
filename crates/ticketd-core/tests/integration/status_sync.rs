@@ -477,6 +477,31 @@ fn undoing_a_deletion_brings_back_the_ticket_moved_into_the_status_elsewhere() {
 }
 
 #[test]
+fn deleting_the_last_canceled_status_reaches_the_other_desktop_and_so_does_undo() {
+    let mut two = two();
+    two.add(0, "Rejected", Status::Canceled);
+    let ticket = two.ticket(0, "Film the reel");
+    two.change(0, &ticket, named("Rejected"));
+    two.settle(FIRST);
+    let removal = two.devices.workspaces[0]
+        .delete_project_status(&two.project, "Rejected", None, None)
+        .unwrap();
+    two.settle(FIRST);
+    two.assert_same(&[(&ticket, (Status::Canceled, None))]);
+    let id = two.devices.workspaces[0].show_ticket(&ticket).unwrap().id;
+    let (_, file) = two
+        .devices
+        .desks
+        .file(&RemoteKey::new(RemoteKind::Ticket, id));
+    assert!(!String::from_utf8(file).unwrap().contains("project_status"));
+    two.devices.workspaces[0]
+        .undo_project_status_removal(&removal)
+        .unwrap();
+    two.settle(FIRST);
+    two.assert_same(&[(&ticket, is(Status::Canceled, "Rejected"))]);
+}
+
+#[test]
 fn two_statuses_of_one_name_both_stay_and_the_name_picks_neither() {
     let mut two = two();
     two.add(0, "Drafting", Status::InProgress);
@@ -863,6 +888,54 @@ fn a_backup_older_than_a_rename_and_a_deletion_asks_about_each_difference() {
             "{expected:?} is missing from {waiting:?}"
         );
     }
+}
+
+#[test]
+fn a_restore_does_not_ask_about_a_deleted_status_a_ticket_waits_for() {
+    let (mut devices, project, _checkout) = restorable();
+    let desk = &mut devices.workspaces[0];
+    desk.add_project_status(
+        &project,
+        "Drafting",
+        Status::InProgress,
+        TicketTagColor::Red,
+        None,
+    )
+    .unwrap();
+    let ticket = desk
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap()
+        .reference;
+    both(&mut devices);
+    devices.workspaces[0]
+        .change_ticket(&ticket, named("Drafting"))
+        .unwrap();
+    let removal = devices.workspaces[1]
+        .delete_project_status(&project, "Drafting", None, None)
+        .unwrap();
+    both(&mut devices);
+    both(&mut devices);
+    let shown = |devices: &Devices| {
+        [0, 1].map(|device| {
+            let ticket = devices.workspaces[device].show_ticket(&ticket).unwrap();
+            ticket.project_status.unwrap().name
+        })
+    };
+    assert_eq!(shown(&devices), ["In progress", "In progress"]);
+
+    let backup = devices.desks.directory.path().join("backup.sqlite3");
+    devices.workspaces[0].backup(&backup).unwrap();
+    restore_the_desk(&mut devices, &backup);
+    both(&mut devices);
+
+    assert_eq!(in_review(&devices.workspaces[0]), []);
+    assert_eq!(shown(&devices), ["In progress", "In progress"]);
+    // The desk was still waiting for the status.
+    devices.workspaces[1]
+        .undo_project_status_removal(&removal)
+        .unwrap();
+    both(&mut devices);
+    assert_eq!(shown(&devices), ["Drafting", "Drafting"]);
 }
 
 #[test]

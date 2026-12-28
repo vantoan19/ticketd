@@ -327,7 +327,8 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
     ] {
         let output = run(&workspace, &[&["project", "status"], args].concat(), "");
         assert!(
-            stderr(&output).contains("'Canceled' is built in and can't be changed"),
+            stderr(&output)
+                .contains("'Canceled' is built in, so it isn't one of this Project's own statuses"),
             "{}",
             stderr(&output)
         );

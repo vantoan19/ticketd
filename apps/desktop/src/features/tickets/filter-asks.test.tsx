@@ -80,6 +80,13 @@ test.each([
     expect(screen.getByRole("alert").textContent).toBe(
       type === "date" ? "Not a day" : "Not a number",
     );
+    // Under the box: below a month it would be out of sight.
+    const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+    const alert = screen.getByRole("alert");
+    expect(box.compareDocumentPosition(alert) & follows).toBeTruthy();
+    const days = screen.queryByRole("group", { name: "Days" });
+    if (days)
+      expect(alert.compareDocumentPosition(days) & follows).toBeTruthy();
     enter(box, good);
     expect(changed).toHaveBeenLastCalledWith([{ is, value: good }]);
   },

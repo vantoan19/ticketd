@@ -77,40 +77,42 @@ const plain = (text: string) =>
 // A letter carries its marks: Thai vowels are marks.
 const WORD = /\p{L}[\p{L}\p{M}]*/gu;
 
-/** A language's own words around a day: month names, weekday names and the rest. */
+/** A language's own words around a day: weekday names, what names a month, and the rest. */
 function dayWords(locale: string | undefined) {
   const months = new Map<string, number>();
   const weekdays = new Set<string>();
-  const fillers = new Set<string>();
-  const tokens = (text: string) => plain(text).match(WORD) ?? [];
-  for (const where of ["en-US", locale])
-    for (const style of ["short", "long"] as const)
-      // Twelve month starts name every month; January's first twelve every weekday.
-      for (const date of Array.from({ length: 12 }, (_, index) => [
-        new Date(Date.UTC(2026, index, 1)),
-        new Date(Date.UTC(2026, 0, 1 + index)),
-      ]).flat()) {
-        const parts = new Intl.DateTimeFormat(where, {
-          ...STORED_DAYS,
-          timeZone: "UTC",
-          year: "numeric",
-          month: style,
-          day: "numeric",
-          weekday: style,
-        }).formatToParts(date);
-        for (const { type, value } of parts)
-          if (type === "weekday") weekdays.add(plain(value));
-          // A month written with a number ("thg 12", "5月") is read as that number.
-          else if (type === "month" && !/\d/.test(value))
-            for (const word of tokens(value))
-              months.set(word, date.getUTCMonth() + 1);
-          else if (type === "month")
-            for (const word of tokens(value)) fillers.add(word);
-          else if (type === "literal")
-            for (const word of tokens(value)) fillers.add(word);
-      }
   // "4th" is read, too.
-  for (const ordinal of ["st", "nd", "rd", "th"]) fillers.add(ordinal);
+  const fillers = new Set(["st", "nd", "rd", "th"]);
+  for (const where of ["en-US", locale]) {
+    const seen = new Map<string, Set<number>>();
+    for (const style of ["short", "long"] as const) {
+      const base = {
+        ...STORED_DAYS,
+        timeZone: "UTC",
+        month: style,
+        day: "numeric",
+      } as const;
+      const named = new Intl.DateTimeFormat(where, { ...base, weekday: style });
+      for (let day = 1; day <= 7; day++)
+        for (const { type, value } of named.formatToParts(
+          Date.UTC(2026, 0, day),
+        ))
+          if (type === "weekday") weekdays.add(plain(value));
+      for (const format of [
+        new Intl.DateTimeFormat(where, base),
+        new Intl.DateTimeFormat(where, { ...base, year: "numeric" }),
+      ])
+        for (let month = 1; month <= 12; month++)
+          for (const word of plain(
+            format.format(Date.UTC(2026, month - 1, 1)),
+          ).match(WORD) ?? [])
+            seen.set(word, (seen.get(word) ?? new Set()).add(month));
+    }
+    // A word of one month names it ("gen"); one that several share doesn't ("de", "月").
+    for (const [word, of] of seen)
+      if (of.size === 1) months.set(word, [...of][0]!);
+      else fillers.add(word);
+  }
   return { months, weekdays, fillers };
 }
 
@@ -121,55 +123,69 @@ const DIGITS = /^\d+$/;
  * typed, so that the core says what it accepts.
  */
 export function parseDay(text: string, locale?: string): string | null {
-  const typed = text.trim();
+  const typed = plain(text);
   if (!typed) return null;
   const { months, weekdays, fillers } = dayWords(locale);
-  let rest = plain(typed);
-  // A weekday's name can hold a number, so it goes first.
-  for (const name of [...weekdays].sort((a, b) => b.length - a.length)) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const found = new RegExp(`(?<![\\p{L}\\d])${escaped}(?![\\p{L}\\d])`, "u");
-    if (!found.test(rest)) continue;
-    rest = rest.replace(found, " ");
-    break;
+  const read = (words: string): string | null => {
+    let month: number | undefined;
+    const numbers: string[] = [];
+    for (const word of words.match(/\p{L}[\p{L}\p{M}]*|\d+/gu) ?? []) {
+      if (DIGITS.test(word)) numbers.push(word);
+      else if (month === undefined && months.has(word))
+        month = months.get(word);
+      else if (!fillers.has(word)) return null;
+    }
+    let year: string | undefined;
+    let day: number;
+    const fourFirst = numbers[0]?.length === 4;
+    if (month !== undefined) {
+      if (numbers.length < 1 || numbers.length > 2) return null;
+      if (fourFirst) year = numbers.shift();
+      day = Number(numbers[0]);
+      year ??= numbers[1];
+    } else if (fourFirst) {
+      if (numbers.length !== 3) return null;
+      year = numbers[0];
+      month = Number(numbers[1]);
+      day = Number(numbers[2]);
+    } else {
+      if (numbers.length < 2 || numbers.length > 3) return null;
+      // The order of day and month is the person's, and with words ("1月3日") the
+      // language's: Hong Kong writes 3/1 and 1月3日.
+      const order = new Intl.DateTimeFormat(locale, {
+        ...STORED_DAYS,
+        day: "numeric",
+        month: /\p{L}/u.test(words) ? "short" : "numeric",
+      })
+        .formatToParts(new Date(2026, 0, 2))
+        .find(({ type }) => type === "day" || type === "month")?.type;
+      const [first, second] = [Number(numbers[0]), Number(numbers[1])];
+      [month, day] = order === "month" ? [first, second] : [second, first];
+      year = numbers[2];
+    }
+    if (year?.length === 2) year = `20${year}`;
+    year ??= localToday().slice(0, 4);
+    if (year.length !== 4 || !(month! >= 1 && month! <= 12)) return null;
+    if (!(day >= 1 && day <= 31)) return null;
+    return `${year}-${pad(month!)}-${pad(day)}`;
+  };
+  // As it stands first: "mar" is March as well as Tuesday in Spanish. Then without a
+  // weekday, wherever it stands: Chinese writes it against the day.
+  // Its letters can stand in a month's name too: "szept. 11., P".
+  const cut = (name: string, at: number) =>
+    `${typed.slice(0, at)} ${typed.slice(at + name.length)}`;
+  const names = [...weekdays]
+    .filter((name) => typed.includes(name))
+    .sort((a, b) => b.length - a.length);
+  for (const words of [
+    typed,
+    ...names.map((name) => cut(name, typed.indexOf(name))),
+    ...names.map((name) => cut(name, typed.lastIndexOf(name))),
+  ]) {
+    const day = read(words);
+    if (day) return day;
   }
-  let month: number | undefined;
-  const numbers: string[] = [];
-  for (const word of rest.match(/\p{L}[\p{L}\p{M}]*|\d+/gu) ?? []) {
-    if (DIGITS.test(word)) numbers.push(word);
-    else if (fillers.has(word)) continue;
-    else if (month === undefined && months.has(word)) month = months.get(word);
-    else return text;
-  }
-  let year: string | undefined;
-  let day: number;
-  const fourFirst = numbers[0]?.length === 4;
-  if (month !== undefined) {
-    if (numbers.length < 1 || numbers.length > 2) return text;
-    if (fourFirst) year = numbers.shift();
-    day = Number(numbers[0]);
-    year ??= numbers[1];
-  } else if (fourFirst) {
-    if (numbers.length !== 3) return text;
-    year = numbers[0];
-    month = Number(numbers[1]);
-    day = Number(numbers[2]);
-  } else {
-    if (numbers.length < 2 || numbers.length > 3) return text;
-    // The order of day and month is the person's.
-    const order = new Intl.DateTimeFormat(locale, STORED_DAYS)
-      .formatToParts(new Date(2026, 0, 2))
-      .find(({ type }) => type === "day" || type === "month")?.type;
-    const [first, second] = [Number(numbers[0]), Number(numbers[1])];
-    [month, day] = order === "month" ? [first, second] : [second, first];
-    year = numbers[2];
-  }
-  if (year?.length === 2) year = `20${year}`;
-  year ??= localToday().slice(0, 4);
-  if (year.length !== 4 || !(month >= 1 && month <= 12)) return text;
-  if (!(day >= 1 && day <= 31)) return text;
-  // Not through Date, which would roll Feb 30 into March.
-  return `${year}-${pad(month)}-${pad(day)}`;
+  return text;
 }
 
 /** The heads of a month's columns: two letters, unless two of them would read alike. */
@@ -201,9 +217,12 @@ export function formatNumber(
   }).format(value);
 }
 
+// Right-to-left languages write a number's sign with marks nobody types.
+const MARKS = /[\u061c\u200e\u200f\u2066-\u2069]/g;
+
 /** The number typed in the person's format, in the form the core reads. */
 export function parseNumber(text: string, locale?: string): string | null {
-  const typed = text.trim();
+  const typed = text.replace(MARKS, "").trim().replace("\u2212", "-");
   if (!typed) return null;
   const parts = new Intl.NumberFormat(locale, {
     numberingSystem: STORED_DAYS.numberingSystem,

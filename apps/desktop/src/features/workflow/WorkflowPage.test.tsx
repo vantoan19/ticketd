@@ -449,15 +449,21 @@ test("the last Canceled status is deleted at once, and its tickets show Canceled
       project_id: "p1",
       status: { id: "rejected", name: "Rejected", color: "neutral" },
       target: null,
-      tickets: [],
+      tickets: ["T-1", "T-2", "T-3"].map((reference) => ({
+        reference,
+        history_number: 1,
+      })),
       previous_order: [],
+      switched_off: ["a1"],
     };
   };
   open();
   fireEvent.click(await card("Rejected"));
   fireEvent.click(screen.getByRole("button", { name: "Delete status…" }));
   expect(
-    await screen.findByText("Deleted Rejected. 3 tickets now show Canceled."),
+    await screen.findByText(
+      "Deleted Rejected. 3 tickets now show Canceled. 1 Automation paused.",
+    ),
   ).toBeTruthy();
   expect(writes()).toContainEqual([
     "delete_project_status",
@@ -471,4 +477,64 @@ test("closing a panel by keyboard puts the focus back on the step", async () => 
   (await card("Drafting")).focus();
   await user.keyboard("{Enter}{Escape}");
   expect(document.activeElement).toBe(await card("Drafting"));
+});
+
+test("a new status that goes without a name gives its + the focus back", async () => {
+  open();
+  await card("Drafting");
+  const plus = () => plusBetween("Idea", "Drafting");
+  const box = () => screen.queryByRole("textbox", { name: "Status name" });
+
+  fireEvent.click(plus());
+  // An input method's Escape only drops the word being composed.
+  for (const name of ["Status name", "Name"]) {
+    fireEvent.keyDown(screen.getByRole("textbox", { name }), {
+      key: "Escape",
+      isComposing: true,
+    });
+    expect(box()).toBeTruthy();
+  }
+  fireEvent.keyDown(box()!, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+
+  plus().blur();
+  fireEvent.click(plus());
+  fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await waitFor(() => expect(document.activeElement).toBe(plus()));
+  expect(box()).toBeNull();
+});
+
+test("a name typed while its save runs is saved when the person has left", async () => {
+  let land!: () => void;
+  const renamed = (name: string) => ({
+    own: true,
+    statuses: marketing.map((one) =>
+      one.name === "Drafting" ? { ...one, name } : one,
+    ),
+  });
+  bridge.answer = (command) => {
+    if (command !== "edit_project_status") return statuses;
+    if (statuses.statuses.some((one) => one.name === "Drafting"))
+      return new Promise((done) => {
+        land = () => done((statuses = renamed("Writing")));
+      });
+    return (statuses = renamed("Writing copy"));
+  };
+  open();
+  fireEvent.keyDown(await card("Drafting"), { key: "F2" });
+  const box = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Status name",
+  });
+  box.focus();
+  fireEvent.change(box, { target: { value: "Writing" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  fireEvent.change(box, { target: { value: "Writing copy" } });
+  act(() => box.blur());
+  await act(async () => land());
+  await waitFor(() => expect(writes()).toHaveLength(2));
+  expect(writes()[1]).toMatchObject([
+    "edit_project_status",
+    { name: "Writing copy" },
+  ]);
 });

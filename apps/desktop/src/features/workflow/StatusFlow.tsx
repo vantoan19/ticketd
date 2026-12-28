@@ -97,6 +97,11 @@ export function StatusFlow({
   const [refused, setRefused] = useState<{ key: string; why: string } | null>(
     null,
   );
+  // As a running save reads it when it lands.
+  const latest = useRef(typing);
+  useLayoutEffect(() => {
+    latest.current = typing;
+  });
   const [leaving, setLeaving] = useState<{
     key: string;
     to: string;
@@ -118,7 +123,11 @@ export function StatusFlow({
   const ids = useRef(new Map<string, string>());
   useLayoutEffect(() => {
     if (!focusAfter.current) return;
-    const target = flow.current?.querySelector<HTMLElement>(focusAfter.current);
+    // The last one: a card that is still leaving has a + of the same name before it.
+    const target = [
+      ...(flow.current?.querySelectorAll<HTMLElement>(focusAfter.current) ??
+        []),
+    ].at(-1);
     if (!target) return;
     target.focus();
     focusAfter.current = null;
@@ -243,7 +252,10 @@ export function StatusFlow({
     });
   }
 
-  function dropDraft() {
+  /** A new status goes. The focus returns to the + it came from. */
+  function dropDraft(focus = true) {
+    if (draft && focus)
+      focusAfter.current = `[data-add-after="${draft.after}"]`;
     setDraft(null);
     setGlide((n) => n + 1);
     if (selected === draft?.key) setSelected(null);
@@ -306,10 +318,31 @@ export function StatusFlow({
       saving.current.delete(key);
       if (!done) return;
       if (isNew) setDraft((one) => (one?.key === key ? null : one));
-      setNaming((one) => (one === key ? null : one));
-      setTyping((one) => (one?.key === key ? null : one));
       setRefused((one) => (one?.key === key ? null : one));
       say(isNew ? `Added ${text}.` : `Renamed ${item.name} to ${text}.`);
+      const stop = () => {
+        setNaming((one) => (one === key ? null : one));
+        setTyping((one) => (one?.key === key ? null : one));
+      };
+      // Typed while this one saved: with the person still in the box it waits for
+      // them, and else it is saved now.
+      const later = latest.current?.key === key ? latest.current.text : "";
+      const newer = later.trim();
+      const id = ids.current.get(key) ?? item.id;
+      if (newer && newer !== text && id) {
+        const box = document.activeElement;
+        if (box instanceof HTMLInputElement && box.value === later) return;
+        void change(
+          () => client.edit(project.id, id, { name: newer }),
+          (reason) => setRefused({ key, why: toFailure(reason).message }),
+        ).then((saved) => {
+          if (!saved) return;
+          stop();
+          say(`Renamed ${text} to ${newer}.`);
+        });
+        return;
+      }
+      stop();
       if (how === "enter")
         focusAfter.current = isNew
           ? `[data-add-after="${key}"]`
@@ -327,7 +360,8 @@ export function StatusFlow({
     if (draft && key !== draft.key) {
       if (typing?.key === draft.key && typing.text.trim() && !refused)
         commit(draft.key, "leave");
-      else dropDraft();
+      // Another card was chosen: the focus stays there.
+      else dropDraft(key === null);
     } else if (typing && typing.key !== key && !saving.current.has(typing.key))
       stopNaming();
     setSelected(key);
@@ -384,10 +418,10 @@ export function StatusFlow({
     if (item.key === draft?.key) return dropDraft();
     void change(async () => {
       const preview = await client.removal(project.id, refOf(item));
-      // Without a suggestion nothing moves: the last Canceled status's tickets
-      // show the built-in one.
+      // Without a suggestion there is nothing to ask: the last Canceled status's
+      // tickets show the built-in one.
       if (!preview.tickets || !preview.suggested) {
-        await remove(item, null, preview.tickets);
+        await remove(item, null);
         return;
       }
       const suggested = preview.suggested;
@@ -404,7 +438,7 @@ export function StatusFlow({
     });
   }
   /** Runs inside a queued change. */
-  async function remove(item: Step, to: Step | null, shown = 0) {
+  async function remove(item: Step, to: Step | null) {
     setGlide((n) => n + 1);
     setOverride(base.filter(({ key }) => key !== item.key));
     // Focus goes to the step that takes this one's place.
@@ -422,17 +456,19 @@ export function StatusFlow({
     const count = removal.tickets.length;
     ids.current.set(item.key, removal.status.id);
     setClaims((old) => ({ ...old, [removal.status.id]: item.key }));
-    // With no tickets there was no panel to say what pauses.
-    const paused = removal.switched_off?.length;
+    const moved = !count
+      ? ""
+      : removal.target
+        ? ` ${plural(count, "ticket")} moved to ${removal.target.name}.`
+        : ` ${plural(count, "ticket")} now ${count === 1 ? "shows" : "show"} Canceled.`;
+    // Without a target there was no panel to say what pauses.
+    const off = removal.switched_off?.length;
+    const paused = !to && off ? ` ${plural(off, "Automation")} paused.` : "";
     line.show({
       message:
-        count && removal.target
-          ? `Deleted ${item.name}. ${plural(count, "ticket")} moved to ${removal.target.name}.`
-          : shown
-            ? `Deleted ${item.name}. ${plural(shown, "ticket")} now ${shown === 1 ? "shows" : "show"} Canceled.`
-            : paused
-              ? `Deleted ${item.name}. ${plural(paused, "Automation")} paused.`
-              : `Deleted ${item.name}`,
+        moved || paused
+          ? `Deleted ${item.name}.${moved}${paused}`
+          : `Deleted ${item.name}`,
       undo: async () => {
         const left = await client.undoRemoval(removal);
         setGlide((n) => n + 1);
@@ -793,8 +829,8 @@ export function StatusFlow({
             title={nameOf(step) || "New status"}
             icon={<ColorIcon item={step} />}
             onClose={() => {
-              select(null);
               // A new status that never got a name goes, card and all.
+              select(null);
               if (step.key !== draft?.key)
                 focusAfter.current = `[data-card="${step.key}"]`;
             }}
@@ -817,7 +853,7 @@ export function StatusFlow({
               onNamed={(how) => commit(step.key, how)}
               onRevert={
                 step.key === draft?.key
-                  ? dropDraft
+                  ? () => dropDraft()
                   : typing?.key === step.key
                     ? stopNaming
                     : undefined

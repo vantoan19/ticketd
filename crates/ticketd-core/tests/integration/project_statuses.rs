@@ -4,8 +4,8 @@
 use serde_json::json;
 use ticketd_core::{
     Automation, AutomationDefinition, BatchOperation, Error, ProjectStatusEdit, ProjectStatusRef,
-    RecordKind, Status, StatusPlace, Step, StepAction, Ticket, TicketPatch, TicketTagColor,
-    Trigger, Workspace, WriteRequest, WriteResult,
+    RecordKind, Status, StatusPlace, Step, StepAction, Ticket, TicketFilter, TicketPatch,
+    TicketTagColor, Trigger, Workspace, WriteRequest, WriteResult,
 };
 
 use crate::support::sync_desks::Devices;
@@ -995,7 +995,9 @@ fn the_last_canceled_status_goes_without_a_target_and_its_tickets_show_canceled(
         .workspace
         .delete_project_status(&world.project, "Rejected", None, None)
         .unwrap();
-    assert!(removal.tickets.is_empty());
+    // The answer names it, as a deletion with a target does.
+    let moved: Vec<_> = removal.tickets.iter().map(|t| &t.reference).collect();
+    assert_eq!(moved, [&reference]);
     assert_eq!(world.shown(&reference), (Status::Canceled, None));
     // It can still be edited, and nothing lists the deleted name.
     world
@@ -1017,6 +1019,24 @@ fn the_last_canceled_status_goes_without_a_target_and_its_tickets_show_canceled(
         .iter()
         .find(|status| status.kind == Status::Canceled);
     assert_eq!(canceled.unwrap().tickets, 1);
+
+    // Its row names no status, so a new Canceled status takes it, everywhere.
+    world.add("Dropped", Status::Canceled);
+    assert_eq!(world.shown(&reference), is(Status::Canceled, "Dropped"));
+    let dropped = world.ticket(&reference).project_status.unwrap().id;
+    let filter = TicketFilter {
+        project: Some(world.project.clone()),
+        project_statuses: vec![dropped.clone()],
+        limit: 100,
+        ..Default::default()
+    };
+    assert_eq!(world.workspace.find_ticket_rows(&filter).unwrap().len(), 1);
+    let board = TicketFilter {
+        project: Some(world.project.clone()),
+        ..Default::default()
+    };
+    let (_, counted) = world.workspace.count_board(&board).unwrap();
+    assert_eq!(counted.get(&dropped), Some(&1));
 
     world
         .workspace

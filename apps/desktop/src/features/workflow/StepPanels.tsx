@@ -83,7 +83,11 @@ export function StepSettings({
             if (event.key === "Enter" && !event.nativeEvent.isComposing)
               onNamed("enter");
             // Without something to take back, Escape closes the panel.
-            if (event.key === "Escape" && onRevert) {
+            if (
+              event.key === "Escape" &&
+              !event.nativeEvent.isComposing &&
+              onRevert
+            ) {
               event.stopPropagation();
               onRevert();
             }

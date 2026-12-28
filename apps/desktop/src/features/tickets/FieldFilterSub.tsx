@@ -162,6 +162,11 @@ export function FieldFilterSub({
   const invalid = unread
     ? { "aria-invalid": true, "aria-describedby": reason }
     : {};
+  const why = unread && (
+    <p id={reason} className="filters-menu-unread" role="alert">
+      {type === "date" ? "Not a day" : "Not a number"}
+    </p>
+  );
   return (
     <DropdownMenuSub
       {...sub}
@@ -181,8 +186,11 @@ export function FieldFilterSub({
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent
         aria-label={field.name}
-        className="max-h-80"
+        // The box with its month needs more than the lists' height.
+        className={asking ? undefined : "max-h-80"}
         onFocusOutside={onFocusOutside}
+        // An input method's Escape only drops the word being composed.
+        onEscapeKeyDown={(event) => event.isComposing && event.preventDefault()}
       >
         {asking ? (
           // The box owns its keys: typing must not jump between menu rows.
@@ -199,6 +207,7 @@ export function FieldFilterSub({
                 text={text}
                 onText={type_}
                 invalid={invalid}
+                reason={why}
                 onSubmit={submit}
                 onPick={answer}
               />
@@ -216,11 +225,7 @@ export function FieldFilterSub({
                 }}
               />
             )}
-            {unread && (
-              <p id={reason} className="filters-menu-unread" role="alert">
-                {type === "date" ? "Not a day" : "Not a number"}
-              </p>
-            )}
+            {type !== "date" && why}
           </div>
         ) : (
           <>

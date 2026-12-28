@@ -1701,6 +1701,38 @@ fn settle_statuses(connection: &Connection, status_id: &str) -> Result<(), Error
     Ok(())
 }
 
+/// Without a last-synced copy, which a restore and a disconnect forget, a ticket that
+/// shows what the file's status would be shown as here still means that status, and
+/// waits for it again. The local one must not win: the deletion that took the status
+/// may have been undone elsewhere since.
+fn wait_for_status_again(
+    connection: &Connection,
+    local: &mut SyncRecord,
+    incoming: &SyncRecord,
+) -> Result<(), Error> {
+    let text = |record: &SyncRecord, field: &str| match record.fields.get(field) {
+        Some(SyncValue::Text(value)) => Some(value.clone()),
+        _ => None,
+    };
+    let (Some(wanted), Some(kind)) = (text(incoming, PROJECT_STATUS), text(local, "status")) else {
+        return Ok(());
+    };
+    let project = text(local, "project");
+    if text(incoming, "status").as_ref() != Some(&kind) || text(incoming, "project") != project {
+        return Ok(());
+    }
+    let (kind, project) = (kind.parse()?, project.as_deref());
+    if !crate::statuses::belongs(connection, &wanted, project, kind)?
+        && crate::statuses::carried(connection, Some(&wanted), project, kind)?
+            == text(local, PROJECT_STATUS)
+    {
+        local
+            .fields
+            .insert(PROJECT_STATUS.into(), SyncValue::Text(wanted));
+    }
+    Ok(())
+}
+
 /// The record this device means to hold: what the Workspace holds, plus any
 /// relationship still waiting for its target.
 fn local_view(
@@ -2666,6 +2698,12 @@ impl Workspace {
                 None
             };
             let mut local = local_view(&workspace.connection, kind, id, &stored)?;
+            if kind == SyncKind::Ticket
+                && stored.base.is_none()
+                && let Some(local) = &mut local
+            {
+                wait_for_status_again(&workspace.connection, local, &remote)?;
+            }
             let mut deferred_assignment_base = None;
             if let (Some(local), Some((incoming, Some(base))), Some(previous_remote)) =
                 (&mut local, &mut projected, &stored.base)
@@ -4007,8 +4045,7 @@ mod tests {
         }
     }
 
-    // Nothing stores field values yet, so no desktop can edit one: two sides
-    // that both differ from the last-synced copy are only made here.
+    // The merge needs no desktops: both sides and the last-synced copy are made here.
     #[test]
     fn each_entry_merges_on_its_own_and_several_choices_combine() {
         let text = |value: &str| SyncValue::Text(value.into());
