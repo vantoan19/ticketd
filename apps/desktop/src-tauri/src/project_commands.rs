@@ -1,6 +1,7 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
 use ticketd_core::{
-    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectRemoteChange, ProjectStatusColumn,
+    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectRemoteChange,
+    ProjectStatusColumn,
 };
 
 /// A Project with its own statuses, which the Board shows as columns, and its fields.
@@ -31,6 +32,23 @@ fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
                     .collect())
             })
         })
+        .map_err(BridgeFailure::from)
+}
+
+/// Show a field on the Project's cards, or stop showing it.
+#[tauri::command]
+fn set_project_field_on_cards(
+    project_id: String,
+    field_id: String,
+    on_cards: bool,
+) -> Result<(), BridgeFailure> {
+    let edit = ProjectFieldEdit {
+        on_cards: Some(on_cards),
+        ..Default::default()
+    };
+    open_workspace()
+        .and_then(|mut w| w.edit_project_field(&project_id, &field_id, edit))
+        .map(drop)
         .map_err(BridgeFailure::from)
 }
 
@@ -118,5 +136,6 @@ command_family![
     create_project: blocking,
     edit_project: blocking,
     set_project_archived: blocking,
+    set_project_field_on_cards: blocking,
     project_icon: blocking,
 ];

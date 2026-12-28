@@ -1,11 +1,29 @@
+import type { FieldType } from "@/lib/api/client";
 import type { Entry } from "@/lib/api/history";
+import { formatDay, formatNumber, shortLink } from "./fields";
 
 type Lookups = {
   /** Resolve a Project or Plan id to its name; unknown ids fall through. */
   project: (id: string) => string | undefined;
   plan: (id: string) => string | undefined;
   source?: (id: string) => string;
+  /** What a field holds; unknown once no Project has it. */
+  fieldType?: (id: string) => FieldType | undefined;
 };
+
+/** A field's stored value, as its row writes it. */
+function fieldText(type: FieldType | undefined, value: string): string {
+  if (!value) return "";
+  if (type === "date") return formatDay(value);
+  if (type === "number") return formatNumber(Number(value));
+  if (type === "checkbox") return "Yes";
+  return type === "link" ? shortLink(value) : value;
+}
+
+function fieldChange(name: string, from: string, to: string): string {
+  if (!to) return `${name} cleared`;
+  return from ? `${name}: ${from} → ${to}` : `${name}: ${to}`;
+}
 
 const quote = (value: string) => `“${value}”`;
 
@@ -16,6 +34,14 @@ const noLookups: Lookups = {
 
 /** Plain-language sentence for one recorded change, never an event key. */
 export function historySentence(entry: Entry, lookups: Lookups): string {
+  if (entry.kind.startsWith("field:")) {
+    const type = lookups.fieldType?.(entry.kind.slice("field:".length));
+    return fieldChange(
+      entry.field?.name ?? "A field",
+      fieldText(type, entry.from_value),
+      fieldText(type, entry.to_value),
+    );
+  }
   // The values are Agent IDs; the entry names the Agents it knows.
   const named = (
     value: string,
@@ -189,6 +215,10 @@ export function changeSummary(changes: Entry[]): string {
     }
     if (kind === "plan") return "Plan";
     if (kind === "assigned_agent") return "Agent";
+    if (kind.startsWith("field:"))
+      return (
+        changes.find((entry) => entry.kind === kind)?.field?.name ?? "field"
+      );
     if (kind === "project") return "project";
     if (kind === "tag") return `${count} ${count === 1 ? "tag" : "tags"}`;
     if (kind === "trash")

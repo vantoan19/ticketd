@@ -594,8 +594,12 @@ fn options_at(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Vec<Ch
             Box::new(error),
         )
     })?;
-    options.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+    in_order(&mut options);
     Ok(options)
+}
+
+fn in_order(options: &mut [Choice]) {
+    options.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
 }
 
 pub(crate) fn defs(
@@ -822,42 +826,121 @@ pub(crate) fn apply_file_value(
     store(connection, ticket_id, field_id, value.as_ref())
 }
 
-/// The values each ticket of a page shows, in its Project's order. A field removed from
-/// the ticket's Project is left out; one the Project never had still shows.
+/// The values the ticket row `row` shows, read as [`RowFields`] with the row's own query.
+/// A field removed from the ticket's Project is left out; one the Project never had
+/// still shows.
+pub(crate) fn row_sql(row: &str) -> String {
+    format!(
+        "(SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type,
+             'position', p.position, 'options', json({}), 'value', v.value))
+            FROM ticket_field_values v
+            JOIN ticket_fields f ON f.id = v.field_id AND f.trashed = 0
+            LEFT JOIN project_fields p ON p.project_id = {row}.project_id AND p.field_id = f.id
+           WHERE v.ticket_id = {row}.id AND COALESCE(p.trashed, 0) = 0)",
+        options_sql("f.id")
+    )
+}
+
+/// The values of one ticket, in its Project's order.
+pub(crate) struct RowFields(pub Vec<TicketFieldValue>);
+
+impl FromSql for RowFields {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        #[derive(Deserialize)]
+        struct Held {
+            id: String,
+            name: String,
+            #[serde(rename = "type")]
+            kind: String,
+            position: Option<i64>,
+            options: Vec<Choice>,
+            value: String,
+        }
+        let parse = |error| FromSqlError::Other(Box::new(error));
+        let mut held: Vec<Held> = serde_json::from_str(value.as_str()?).map_err(parse)?;
+        // Fields the Project lists first, in its order.
+        held.sort_by(|a, b| {
+            (a.position.is_none(), a.position, &a.name, &a.id).cmp(&(
+                b.position.is_none(),
+                b.position,
+                &b.name,
+                &b.id,
+            ))
+        });
+        let mut values = Vec::new();
+        for mut field in held {
+            // A type a later ticketd added is left alone.
+            let Some(kind) = FieldType::parse(&field.kind) else {
+                continue;
+            };
+            in_order(&mut field.options);
+            let def = Def {
+                id: field.id,
+                name: field.name,
+                kind,
+                options: field.options,
+            };
+            let stored: SyncValue = serde_json::from_str(&field.value).map_err(parse)?;
+            if let Some(value) = def.shown(&stored) {
+                values.push(TicketFieldValue {
+                    id: def.id,
+                    name: def.name,
+                    kind,
+                    value,
+                });
+            }
+        }
+        Ok(Self(values))
+    }
+}
+
+/// The values each ticket of a page shows.
 pub(crate) fn of_tickets(
     connection: &Connection,
     ids: &str,
 ) -> Result<HashMap<String, Vec<TicketFieldValue>>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT v.ticket_id, f.id, f.name, f.type, {}, v.value
-           FROM ticket_field_values v
-           JOIN ticket_fields f ON f.id = v.field_id AND f.trashed = 0
-           JOIN tickets t ON t.id = v.ticket_id
-           LEFT JOIN project_fields p ON p.project_id = t.project_id AND p.field_id = f.id
-          WHERE v.ticket_id IN (SELECT value FROM json_each(?1)) AND COALESCE(p.trashed, 0) = 0
-          ORDER BY p.position IS NULL, p.position, f.name, f.id",
+        "SELECT t.id, {} FROM tickets t WHERE t.id IN (SELECT value FROM json_each(?1))",
+        row_sql("t")
+    ))?;
+    let values = statement
+        .query_map([ids], |row| {
+            Ok((row.get(0)?, row.get::<_, RowFields>(1)?.0))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(values)
+}
+
+/// The fields of every Project that has any, without their counts of tickets.
+fn columns(connection: &Connection) -> Result<BTreeMap<String, Vec<ProjectFieldColumn>>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT p.project_id, f.id, f.name, f.type, {}, p.on_cards, p.types
+           FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE p.trashed = 0 AND f.trashed = 0 AND p.project_id IS NOT NULL
+          ORDER BY p.project_id, p.position, f.id",
         options_sql("f.id")
     ))?;
-    let mut rows = statement.query([ids])?;
-    let mut values: HashMap<String, Vec<TicketFieldValue>> = HashMap::new();
+    let mut rows = statement.query([])?;
+    let mut projects: BTreeMap<String, Vec<_>> = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let Some(def) = def_at(row, 1)? else {
             continue;
         };
-        let stored: SyncValue = serde_json::from_str(&row.get::<_, String>(5)?)?;
-        if let Some(value) = def.shown(&stored) {
-            values
-                .entry(row.get(0)?)
-                .or_default()
-                .push(TicketFieldValue {
-                    id: def.id,
-                    name: def.name,
-                    kind: def.kind,
-                    value,
-                });
-        }
+        let options = def.live().map(Choice::shown).collect();
+        let types: String = row.get(6)?;
+        projects
+            .entry(row.get(0)?)
+            .or_default()
+            .push(ProjectFieldColumn {
+                options,
+                id: def.id,
+                name: def.name,
+                kind: def.kind,
+                on_cards: row.get(5)?,
+                types: serde_json::from_str(&types)?,
+            });
     }
-    Ok(values)
+    Ok(projects)
 }
 
 /// The fields of every Project that has any, without their counts of tickets.
