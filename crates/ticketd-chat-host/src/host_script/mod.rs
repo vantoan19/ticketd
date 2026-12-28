@@ -837,7 +837,11 @@ impl HostScript {
         match played {
             Ok(Played::Mark(name)) => Some(name),
             Ok(Played::End) => None,
-            Err(message) => panic!("{message}"),
+            // The Chat's state says why nothing came: a held queue, a problem, a pending save.
+            Err(message) => panic!(
+                "{message}\nThe Chat then: {:?}",
+                self.host.live().get(&self.chat.id)
+            ),
         }
     }
 
