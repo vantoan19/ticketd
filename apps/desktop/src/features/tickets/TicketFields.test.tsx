@@ -399,3 +399,35 @@ test("Enter that ends a composed word saves no date", () => {
   fireEvent.keyDown(box, { key: "Enter", isComposing: true });
   expect(change).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["docs.example/paper-weights", "https://docs.example/paper-weights"],
+  ["docs.example:8080?page=2", "https://docs.example:8080?page=2"],
+  ["ticketd://document/abc", "ticketd://document/abc"],
+  // No address: the core says what a link takes.
+  ["see notes", "see notes"],
+  ["me@docs.example", "me@docs.example"],
+  ["3.5", "3.5"],
+])("the link %j is saved as %j", async (typed, saved) => {
+  const change = saves();
+  render(
+    <StatusLineRegion>
+      <TicketFieldValue
+        rail
+        ticket={ticketWith({ id: typed, fields: [] })}
+        field={def("l", "Brief", { type: "link" })}
+        refresh={async () => {}}
+      />
+    </StatusLineRegion>,
+  );
+  fireEvent.click(row("Brief: Empty"));
+  const input = screen.getByRole("textbox", { name: "Brief" });
+  fireEvent.change(input, { target: { value: typed } });
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { l: saved },
+    expected_fields: { l: null },
+  });
+});

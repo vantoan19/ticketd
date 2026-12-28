@@ -221,6 +221,12 @@ export function parseNumber(text: string, locale?: string): string | null {
     .replace(new RegExp(point), ".");
 }
 
+/** An address typed without a scheme gets one; other text goes on as typed. */
+export const withScheme = (text: string) =>
+  /^[^\s/?#@:]+\.\p{L}[^\s/?#@:.]*(:\d+)?([/?#]\S*)?$/u.test(text)
+    ? `https://${text}`
+    : text;
+
 /** A link without the scheme every web address has. */
 export const shortLink = (link: string) => link.replace(/^https?:\/\//, "");
 

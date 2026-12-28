@@ -32,6 +32,7 @@ import {
   formatNumber,
   parseDay,
   parseNumber,
+  withScheme,
 } from "./fields";
 import { MonthGrid } from "./MonthGrid";
 import { RailRow } from "./RailSection";
@@ -158,10 +159,11 @@ function InlineValue(props: Props) {
     if (busy.current) return;
     if (!current.failure && current.draft === current.initial)
       return close(focus);
+    const typed = current.draft.trim();
     const next =
       field.type === "number"
         ? parseNumber(current.draft)
-        : current.draft.trim() || null;
+        : (field.type === "link" ? withScheme(typed) : typed) || null;
     busy.current = true;
     try {
       await save(next, base);
