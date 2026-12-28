@@ -133,7 +133,7 @@ impl World {
             .map(|row| row.title)
             .collect();
         assert_eq!(
-            self.workspace.count_tickets(&filter).unwrap().total as usize,
+            self.workspace.count_tickets(&filter).unwrap().total() as usize,
             titles.len()
         );
         titles.sort();
@@ -182,13 +182,12 @@ fn every_order_reads_as_people_expect_with_empty_values_last_both_ways() {
             ("Cleared", json!(true)),
         ],
     );
-    let c = world.ticket("c", &[("Headline", json!("apple"))]);
+    world.ticket("c", &[("Headline", json!("apple"))]);
     world.ticket("d", &[]);
     let zoe = world.agent("zoe");
     let bea = world.agent("Béa");
     world.assign(&a, &zoe);
     world.assign(&b, &bea);
-    let _ = c;
 
     let text = world.sorted(&headline, false);
     assert_eq!(titles(&text), ["c", "a", "b", "d"]);

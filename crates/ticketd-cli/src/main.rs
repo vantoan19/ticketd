@@ -37,6 +37,8 @@ struct Arguments {
 }
 
 #[derive(Subcommand)]
+// Parsed once a run, so the size of the largest variant costs nothing.
+#[allow(clippy::large_enum_variant)]
 enum CliCommand {
     /// Read bundled CLI guides or install the agent discovery skill (no workspace access)
     Skills {
