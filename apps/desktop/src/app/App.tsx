@@ -2926,7 +2926,10 @@ function AppContent() {
                                                       case "chat":
                                                         nav.openRecord(
                                                           "chats",
-                                                          { record: id },
+                                                          {
+                                                            key: id,
+                                                            record: null,
+                                                          },
                                                         );
                                                         break;
                                                       case "document":

@@ -24,7 +24,7 @@ vi.mock(
 );
 
 import { ChatClientContext } from "@/features/chats/client";
-import { createMockChatClient } from "@/features/chats/mock-client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import type { PlanningSettings } from "@/lib/api/today";
 import { updateClient } from "@/features/updates/client";
 import {
@@ -2528,6 +2528,79 @@ test("opens on Today by default for an existing Workspace and keeps the queue sh
   );
   fireEvent.click(await screen.findByRole("option", { name: "Today" }));
   expect(await screen.findByRole("tab", { name: "Today" })).toBeTruthy();
+});
+
+test("Open Chat on a Today planning reply opens the planning transcript", async () => {
+  const chatId = "planning-chat";
+  const at = "2026-12-26T10:00:00Z";
+  const reply =
+    "The paper order comes first. Ask the shop about rush delivery.";
+  const settings: PlanningSettings = {
+    helper: { kind: "app", id: "codex" },
+    fallback_app: "codex",
+    weekday: false,
+    weekday_minute: 480,
+    hidden: false,
+    start_on_today: true,
+  };
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "workspace_info")
+      return { ...(bridgeDefault(command, args) as object), tickets: 1 };
+    if (command === "show_ticket" && args?.reference === chatId) return null;
+    if (command === "today_planning_settings") return settings;
+    if (command === "today_planning")
+      return {
+        settings,
+        turn: {
+          id: "plan",
+          chat_id: chatId,
+          state: "finished",
+          started_at: Date.parse(at) / 1000,
+          question: null,
+          suggested: false,
+          message: "Help me plan for the fair",
+        },
+        suggestions: [],
+        step: null,
+        resets_at: null,
+        conversation: {
+          reply: "The paper order comes first.",
+          options: [],
+          next_step: null,
+          changes: [],
+          actions: [],
+          can_undo: false,
+        },
+      };
+    return bridgeDefault(command, args);
+  });
+  const chats = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: chatId,
+          title: "Plan for Saturday",
+          harness: { id: "codex", name: "Codex" },
+        }),
+        items: [
+          { id: "reply", at, kind: "response", text: reply, state: "complete" },
+        ],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={chats}>
+      <App />
+    </ChatClientContext>,
+  );
+  const planning = await screen.findByRole("region", {
+    name: "Planning conversation",
+  });
+  fireEvent.click(within(planning).getByRole("button", { name: "Open Chat" }));
+  expect(await screen.findByText(reply)).toBeTruthy();
+  expect(bridge.invoke).not.toHaveBeenCalledWith("show_ticket", {
+    reference: chatId,
+  });
 });
 
 test("Today explains the queue move once and dismissing the hint survives reopening", async () => {
