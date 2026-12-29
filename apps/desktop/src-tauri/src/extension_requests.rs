@@ -1,6 +1,6 @@
 //! The shared loopback channel can ask for a review. Only the main window
 //! receives the review token and can answer through the desktop bridge.
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use tauri::{Emitter, Manager};
 use ticketd_core::{
@@ -15,15 +15,20 @@ use crate::terminal::registry::OpenWorkspaceFn;
 pub(crate) struct ExtensionDialogs {
     pub(crate) sources: Arc<ExtensionRegistry>,
     pub(crate) pending: Arc<PendingExtensions>,
+    pub(crate) open_plugin: Arc<dyn Fn(PathBuf) -> Result<(), String> + Send + Sync>,
     pub(crate) notify: Arc<dyn Fn(bool) -> bool + Send + Sync>,
 }
 
 impl ExtensionDialogs {
     pub(crate) fn new(app: &tauri::AppHandle) -> Self {
         let app = app.clone();
+        let plugin_app = app.clone();
         Self {
             sources: app.state::<Arc<ExtensionRegistry>>().inner().clone(),
             pending: app.state::<Arc<PendingExtensions>>().inner().clone(),
+            open_plugin: Arc::new(move |folder| {
+                crate::plugin_folder_commands::open_request(&plugin_app, folder)
+            }),
             notify: Arc::new(move |show| {
                 if show {
                     crate::tray::show_main_window(&app);

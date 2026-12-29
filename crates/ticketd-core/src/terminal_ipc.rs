@@ -311,6 +311,28 @@ pub fn request_extension(
     })?
 }
 
+/// Requests the desktop's Add plugin dialog. The reply only acknowledges
+/// that the window received a request and contains no approval material.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginFolderIpcRequest {
+    pub token: String,
+    pub plugin_folder: PathBuf,
+}
+
+pub fn request_plugin_folder(workspace: &Path, plugin_folder: PathBuf) -> Result<(), String> {
+    let closed = "Open ticketd for this workspace and run the command again.";
+    let endpoint = read_endpoint_metadata(&endpoint_path_for_workspace(workspace)).ok_or(closed)?;
+    let request = PluginFolderIpcRequest {
+        token: endpoint.token.clone(),
+        plugin_folder,
+    };
+    exchange(&endpoint, &request, IO_TIMEOUT).map_err(|error| match error {
+        TerminalIpcError::DesktopNotRunning => closed.to_owned(),
+        _ => "Could not open Add plugin. Try from Settings in ticketd.".to_owned(),
+    })?
+}
+
 fn exchange<R: serde::de::DeserializeOwned>(
     metadata: &TerminalEndpointMetadata,
     request: &impl Serialize,

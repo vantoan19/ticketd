@@ -48,8 +48,8 @@ impl ReadServer for Development {
         vec![
             ReadTool {
                 connector: DEVELOPMENT_CONNECTOR.into(),
-                tool: "search_notes",
-                description: "Search the development connector's synthetic notes.",
+                tool: "search_notes".into(),
+                description: "Search the development connector's synthetic notes.".into(),
                 input: json!({
                     "type": "object", "additionalProperties": false,
                     "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 1000}},
@@ -58,8 +58,8 @@ impl ReadServer for Development {
             },
             ReadTool {
                 connector: DEVELOPMENT_CONNECTOR.into(),
-                tool: "read_note",
-                description: "Read a synthetic note by id. Use delay_ms or repeat to exercise result pickup and paging.",
+                tool: "read_note".into(),
+                description: "Read a synthetic note by id. Use delay_ms or repeat to exercise result pickup and paging.".into(),
                 input: json!({
                     "type": "object", "additionalProperties": false,
                     "properties": {
@@ -93,7 +93,7 @@ impl ReadServer for Development {
                     });
                 }
                 Ok(PreparedRead {
-                    tool: "read_note",
+                    tool: "read_note".into(),
                     target: TITLE.into(),
                     input: Input::from_iter([
                         ("id".into(), json!(NOTE_ID)),
@@ -110,7 +110,7 @@ impl ReadServer for Development {
                     return Err(bad());
                 }
                 Ok(PreparedRead {
-                    tool: "search_notes",
+                    tool: "search_notes".into(),
                     target: "notes".into(),
                     input: Input::from_iter([("query".into(), json!(query.to_ascii_lowercase()))]),
                 })
@@ -201,8 +201,8 @@ impl DevelopmentChanges for Development {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
             connector: DEVELOPMENT_CONNECTOR.into(),
-            tool: CHANGE_TOOL,
-            description: "Replace the contents of a synthetic note in this development app.",
+            tool: CHANGE_TOOL.into(),
+            description: "Replace the contents of a synthetic note in this development app.".into(),
             input: json!({
                 "type": "object", "additionalProperties": false,
                 "properties": {
@@ -231,7 +231,7 @@ impl DevelopmentChanges for Development {
         Ok(PreparedChange {
             action: "update a note".into(),
             comparison: Some(ComparisonSource {
-                tool: "read_note",
+                tool: "read_note".into(),
                 input: Input::from_iter([("id".into(), json!(NOTE_ID))]),
             }),
             preview: Some(ConnectorApprovalPreview::Change {

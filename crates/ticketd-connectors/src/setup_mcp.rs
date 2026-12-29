@@ -62,23 +62,38 @@ pub(crate) async fn inspect<T>(
     key: &str,
     verify: impl AsyncFnOnce(&Peer<RoleClient>, Vec<Tool>) -> Result<T, SignInError>,
 ) -> Result<T, SignInError> {
-    inspect_inner(client, endpoint, key, verify)
+    inspect_inner(client, endpoint, Some(key), verify)
         .with_subscriber(NoSubscriber::default())
         .await
+}
+
+pub(crate) async fn inspect_folder(
+    client: &Client,
+    endpoint: &str,
+) -> Result<Vec<Tool>, SignInError> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        inspect_inner(client, endpoint, None, |_, tools| async move { Ok(tools) })
+            .with_subscriber(NoSubscriber::default()),
+    )
+    .await
+    .map_err(|_| SignInError::Timeout)?
 }
 
 async fn inspect_inner<T>(
     client: &Client,
     endpoint: &str,
-    key: &str,
+    key: Option<&str>,
     verify: impl AsyncFnOnce(&Peer<RoleClient>, Vec<Tool>) -> Result<T, SignInError>,
 ) -> Result<T, SignInError> {
     let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint.to_owned())
-        .auth_header(key)
         .max_json_response_size(RESPONSE_LIMIT)
         .max_sse_event_size(RESPONSE_LIMIT)
         .max_error_response_size(0)
         .reinit_on_expired_session(false);
+    if let Some(key) = key {
+        config = config.auth_header(key);
+    }
     config.retry_config = Arc::new(NeverRetry::default());
     let line = SignInClient
         .serve(StreamableHttpClientTransport::with_client(
@@ -122,7 +137,7 @@ pub(crate) fn checked_shapes(
     Ok(tools)
 }
 
-async fn list_tools(line: &Peer<RoleClient>, key: &str) -> Result<Vec<Tool>, SignInError> {
+async fn list_tools(line: &Peer<RoleClient>, key: Option<&str>) -> Result<Vec<Tool>, SignInError> {
     let mut tools = Vec::new();
     let mut cursor = None;
     let mut names = HashSet::new();
@@ -143,7 +158,7 @@ async fn list_tools(line: &Peer<RoleClient>, key: &str) -> Result<Vec<Tool>, Sig
             if name.len() > 128
                 || name.is_empty()
                 || !names.insert(name.to_owned())
-                || encoded.contains(key)
+                || key.is_some_and(|key| encoded.contains(key))
                 || encoded.len() > bytes_left
             {
                 return Err(SignInError::UnexpectedReply);

@@ -60,8 +60,8 @@ impl DevelopmentChanges for Service {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
             connector: DEVELOPMENT_CONNECTOR.into(),
-            tool: "update_note",
-            description: "Change a fixture note",
+            tool: "update_note".into(),
+            description: "Change a fixture note".into(),
             input: json!({"type": "object", "properties": {
                 "id": {"type": "string"}, "text": {"type": "string"}
             }}),
@@ -885,7 +885,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         agent_id: None,
         advice_lead_chat_id: None,
         connector: DEVELOPMENT_CONNECTOR.into(),
-        tool: "update_note",
+        tool: "update_note".into(),
         review: review.clone(),
         fingerprint: [fingerprint; 32],
         place: place.into(),
@@ -1112,7 +1112,7 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
             agent_id: None,
             advice_lead_chat_id: None,
             connector: DEVELOPMENT_CONNECTOR.into(),
-            tool: "update_note",
+            tool: "update_note".into(),
             review,
             fingerprint: [0; 32],
             place: "competing place".into(),
@@ -1368,7 +1368,7 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
         agent_id: None,
         advice_lead_chat_id: None,
         connector: DEVELOPMENT_CONNECTOR.into(),
-        tool: "update_note",
+        tool: "update_note".into(),
         review: review.clone(),
         fingerprint: [fingerprint; 32],
         place: "same note".into(),

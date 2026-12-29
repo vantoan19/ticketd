@@ -16,7 +16,36 @@ use super::{Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool
 pub trait RemoteConnector: Send + Sync {
     fn id(&self) -> ConnectorId;
     fn address(&self) -> &str;
-    fn service(&self) -> &'static str;
+    fn service(&self) -> &str;
+
+    fn alias(&self) -> Option<&str> {
+        None
+    }
+
+    fn binding_address(&self) -> &str {
+        self.address()
+    }
+
+    fn uses_bearer(&self) -> bool {
+        true
+    }
+
+    fn headers(&self, _: &ConnectorCredential) -> Result<reqwest::header::HeaderMap, ReadError> {
+        Ok(reqwest::header::HeaderMap::new())
+    }
+
+    fn while_approved(&self, effect: &mut dyn FnMut()) -> bool {
+        effect();
+        true
+    }
+
+    fn classify_live(&self, _: &Tool) -> Option<ToolKind> {
+        None
+    }
+
+    fn safe_projection(&self, _: &Value) -> bool {
+        true
+    }
 
     fn read_tools(&self) -> Vec<ReadTool>;
     fn change_tools(&self) -> Vec<ReadTool>;
@@ -122,7 +151,7 @@ pub(super) enum Delivery {
 }
 
 pub(super) async fn open_line(
-    address: &str,
+    adapter: Arc<dyn RemoteConnector>,
     credentials: Arc<ConnectorCredentials>,
     secret: &ConnectorCredential,
     previous: Option<&ConnectorCredential>,
@@ -130,15 +159,18 @@ pub(super) async fn open_line(
     write: Option<Arc<WriteDispatch>>,
 ) -> Result<(RunningService<RoleClient, InventoryClient>, Vec<Tool>), Fault> {
     let inventory_changed = Arc::new(AtomicBool::new(false));
-    let mut config = StreamableHttpClientTransportConfig::with_uri(address.to_owned())
-        .auth_header(secret.access_token())
+    let mut config = StreamableHttpClientTransportConfig::with_uri(adapter.address().to_owned())
         .max_json_response_size(RESPONSE_LIMIT)
         .max_sse_event_size(RESPONSE_LIMIT)
         .max_error_response_size(0)
         .reinit_on_expired_session(false);
+    if adapter.uses_bearer() {
+        config = config.auth_header(secret.access_token());
+    }
     config.retry_config = Arc::new(NeverRetry::default());
     let client = Client::builder()
         .no_proxy()
+        .default_headers(adapter.headers(secret)?)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
@@ -152,6 +184,7 @@ pub(super) async fn open_line(
                 credentials,
                 inventory_changed: inventory_changed.clone(),
                 write,
+                adapter,
             },
             config,
         );
@@ -178,7 +211,7 @@ impl RemoteRead {
         tools
             .into_iter()
             .filter_map(|tool| {
-                let kind = self.adapter.kind(tool.tool);
+                let kind = self.adapter.kind(&tool.tool);
                 if tool.connector != id.as_str() {
                     return None;
                 }
@@ -186,7 +219,7 @@ impl RemoteRead {
                     .iter()
                     .find(|saved| saved.name == tool.tool && saved.kind == kind)?;
                 self.adapter
-                    .supports(tool.tool, &schema.input)
+                    .supports(&tool.tool, &schema.input)
                     .then(|| (tool, schema.clone()))
             })
             .collect()
@@ -194,7 +227,7 @@ impl RemoteRead {
 
     fn policy(&self, workspace: &Workspace, tools: Vec<ReadTool>) -> Vec<ReviewedConnectorTool> {
         let Ok(Some(checked)) =
-            workspace.connector_tool_inventory(self.adapter.id(), self.adapter.address())
+            workspace.connector_tool_inventory(self.adapter.id(), self.adapter.binding_address())
         else {
             return Vec::new();
         };
@@ -203,8 +236,8 @@ impl RemoteRead {
             .map(|(tool, schema)| {
                 ReviewedConnectorTool::new(
                     &tool.connector,
-                    tool.tool,
-                    tool.description,
+                    &tool.tool,
+                    &tool.description,
                     schema.kind,
                     &json!({"input": schema.input, "output": schema.output}),
                 )
@@ -219,7 +252,7 @@ impl RemoteRead {
     async fn credentials(&self) -> Result<Arc<ConnectorCredentials>, ReadError> {
         let workspace = self.workspace.clone();
         let id = self.adapter.id();
-        let address = self.adapter.address().to_owned();
+        let address = self.adapter.binding_address().to_owned();
         tokio::task::spawn_blocking(move || {
             let workspace = workspace().map_err(|_| unavailable())?;
             workspace
@@ -251,6 +284,10 @@ impl RemoteRead {
                     .and_then(|hints| hints.read_only_hint);
                 matching.next().is_none()
                     && !(saved.kind == ToolKind::Read && read_only == Some(false))
+                    && self
+                        .adapter
+                        .classify_live(actual)
+                        .is_none_or(|kind| kind == saved.kind)
                     && saved.input.as_object() == Some(actual.input_schema.as_ref())
                     && saved.output.as_ref().and_then(Value::as_object)
                         == actual.output_schema.as_deref()
@@ -293,7 +330,7 @@ impl RemoteRead {
 
     pub(super) async fn write(
         &self,
-        tool: &'static str,
+        tool: &str,
         call: PreparedChange,
         permit: ReadPermit,
         pin: CredentialPin,
@@ -301,7 +338,7 @@ impl RemoteRead {
     ) -> Delivery {
         let write = Arc::new(WriteDispatch::new(tool, call.input.clone(), effect));
         let (line, inventory) = match open_line(
-            self.adapter.address(),
+            self.adapter.clone(),
             pin.binding.clone(),
             &pin.secret,
             None,
@@ -381,7 +418,7 @@ impl RemoteRead {
             };
             value = response;
         }
-        let safe = safe_value(&value, &pin.secret, None);
+        let safe = safe_value(&value, &pin.secret, None) && self.adapter.safe_projection(&value);
         match self.adapter.project_change(&call, value) {
             Ok(answer) if safe && safe_answer(&answer, &pin.secret, None) => {
                 Delivery::Confirmed(Some(answer))
@@ -399,7 +436,7 @@ impl RemoteRead {
         call: Option<&PreparedRead>,
     ) -> Result<ResultOfRead, Fault> {
         let (line, inventory) = open_line(
-            self.adapter.address(),
+            self.adapter.clone(),
             pin.binding.clone(),
             &pin.secret,
             previous,
@@ -432,7 +469,7 @@ impl RemoteRead {
             .map_err(|_| unavailable())??;
         let response = line
             .call_tool_once(
-                CallToolRequestParams::new(call.tool).with_arguments(call.input.clone()),
+                CallToolRequestParams::new(call.tool.clone()).with_arguments(call.input.clone()),
             )
             .await
             .map_err(service_fault)?;
@@ -445,7 +482,8 @@ impl RemoteRead {
         };
         let failed = response.is_error == Some(true);
         let response = serde_json::to_value(response).map_err(|_| unexpected())?;
-        if !safe_value(&response, &pin.secret, previous) {
+        if !safe_value(&response, &pin.secret, previous) || !self.adapter.safe_projection(&response)
+        {
             return Err(withheld().into());
         }
         if failed {
@@ -495,11 +533,11 @@ impl RemoteRead {
 
 async fn call_once(
     line: &RunningService<RoleClient, InventoryClient>,
-    tool: &'static str,
+    tool: &str,
     input: Input,
 ) -> Result<Value, ReadError> {
     let result = line
-        .call_tool_once(CallToolRequestParams::new(tool).with_arguments(input))
+        .call_tool_once(CallToolRequestParams::new(tool.to_owned()).with_arguments(input))
         .await
         .map_err(|error| service_fault(error).guidance())?;
     let CallToolResponse::Complete(response) = result else {
@@ -542,6 +580,10 @@ fn safe_answer(
 }
 
 impl ReadServer for RemoteRead {
+    fn display_name(&self) -> Option<&str> {
+        Some(self.adapter.service())
+    }
+
     fn tools(&self) -> Vec<ReadTool> {
         self.adapter.read_tools()
     }
@@ -565,7 +607,7 @@ impl ReadServer for RemoteRead {
         tool: &str,
     ) -> Result<(), ReadError> {
         let inventory = workspace
-            .connector_tool_inventory(self.adapter.id(), self.adapter.address())
+            .connector_tool_inventory(self.adapter.id(), self.adapter.binding_address())
             .map_err(|_| unavailable())?
             .unwrap_or_default();
         let entry = inventory
@@ -577,7 +619,7 @@ impl ReadServer for RemoteRead {
     }
 
     fn unavailable_policy(&self, workspace: &Workspace) -> ReadError {
-        match workspace.connector_credentials(self.adapter.id(), self.adapter.address()) {
+        match workspace.connector_credentials(self.adapter.id(), self.adapter.binding_address()) {
             Ok(_) => changed_tool(),
             Err(error) => credential_error(error),
         }

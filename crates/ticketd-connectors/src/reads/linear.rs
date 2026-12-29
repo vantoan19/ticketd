@@ -92,8 +92,8 @@ impl KnownRead {
     fn offered(&self, input: Value) -> ReadTool {
         ReadTool {
             connector: CONNECTOR.into(),
-            tool: self.name,
-            description: self.description,
+            tool: self.name.into(),
+            description: self.description.into(),
             input,
         }
     }
@@ -324,7 +324,7 @@ impl ReadServer for LinearRead {
             .ok_or_else(changed)?;
         // Chat Steps save local labels only. Both arguments and service replies may contain secrets.
         Ok(PreparedRead {
-            tool: tool.name,
+            tool: tool.name.into(),
             target: tool.target.into(),
             input,
         })
@@ -535,7 +535,7 @@ async fn dispatch(
 
 // Only the credential-checked argument of a completed read becomes a label.
 fn issue_reference(call: &PreparedRead) -> Option<String> {
-    let field = match call.tool {
+    let field = match call.tool.as_ref() {
         "get_issue" => "id",
         "list_comments" => "issueId",
         _ => return None,

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -8,27 +8,39 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_connectors::{
-    BrowserConnector, BrowserSignIn, Linear, check_sign_in, reads::ReadBroker,
+    BrowserConnector, BrowserSignIn, FolderRemote, Linear, check_sign_in, reads::ReadBroker,
 };
 use ticketd_core::connector_calls::{
     ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
 };
 use ticketd_core::connector_setup::{
-    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId, ToolKind,
+    BrowserSignInError, FolderConnectorView, PendingBrowserSignIn, PluginConnector,
+    PluginConnectorId, ToolKind,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
-    BridgeFailure, command_dispatch::blocking, github_commands::GithubReadinessChecks,
-    open_workspace, source_commands::SourceRegistry,
+    BridgeFailure,
+    command_dispatch::blocking,
+    github_commands::GithubReadinessChecks,
+    open_workspace,
+    plugin_folder_commands::{self, FolderChanges},
+    source_commands::SourceRegistry,
 };
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ConnectorView {
+    BuiltIn(PluginConnector),
+    Folder(FolderConnectorView),
+}
 
 #[tauri::command]
 fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
-) -> Result<Vec<PluginConnector>, BridgeFailure> {
+) -> Result<Vec<ConnectorView>, BridgeFailure> {
     let (linear, notion) = {
         let workspace = open_workspace()?;
         (
@@ -48,12 +60,18 @@ fn list_plugin_connectors(
         connectors.push(development);
         connectors
     };
+    let mut connectors: Vec<_> = connectors.into_iter().map(ConnectorView::BuiltIn).collect();
+    connectors.extend(
+        plugin_folder_commands::online_views(&sources.plugins())?
+            .into_iter()
+            .map(ConnectorView::Folder),
+    );
     Ok(connectors)
 }
 
 #[tauri::command]
 fn list_connector_tool_settings(
-    connector_id: PluginConnectorId,
+    connector_id: String,
     broker: State<'_, Arc<ReadBroker>>,
 ) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
     broker
@@ -63,7 +81,7 @@ fn list_connector_tool_settings(
 
 #[tauri::command]
 fn choose_connector_tool_settings(
-    connector_id: PluginConnectorId,
+    connector_id: String,
     kind: ToolKind,
     tool: Option<ConnectorToolKey>,
     choice: ToolChoice,
@@ -76,7 +94,7 @@ fn choose_connector_tool_settings(
 
 #[tauri::command]
 fn list_recent_connector_calls(
-    connector_id: PluginConnectorId,
+    connector_id: String,
 ) -> Result<Vec<RecentConnectorCall>, BridgeFailure> {
     Ok(open_workspace()?.recent_connector_calls(connector_id.as_str())?)
 }
@@ -96,9 +114,56 @@ async fn connect_plugin_connector(
 }
 
 #[tauri::command]
+async fn connect_folder_connector(
+    connector_id: String,
+    values: BTreeMap<String, String>,
+    sources: State<'_, SourceRegistry>,
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
+) -> Result<FolderConnectorView, BridgeFailure> {
+    let registry = sources.plugins();
+    let find = registry.clone();
+    let (plugin, entry, pending) = blocking(move || {
+        let (plugin, entry) = plugin_folder_commands::find_online(&find, &connector_id)?;
+        let pending =
+            open_workspace()?.begin_folder_connector_sign_in(plugin.clone(), &entry, values)?;
+        Ok::<_, BridgeFailure>((plugin, entry, pending))
+    })
+    .await??;
+    let adapter = FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
+        .ok_or("The plugin connector is unavailable.")?;
+    let checked = adapter.check_sign_in(pending).await.map_err(|error| {
+        let message =
+            "Could not connect to the plugin’s server. Check the address and sign-in values.";
+        BridgeFailure::coded(error.bridge_code(), message)
+    })?;
+    let broker = broker.inner().clone();
+    let changes_recovered = changes.0;
+    blocking(move || {
+        let view = open_workspace()?.complete_folder_connector_sign_in(checked, &registry)?;
+        plugin_folder_commands::register(&broker, &registry, plugin, entry, changes_recovered)?;
+        Ok(view)
+    })
+    .await?
+}
+
+#[tauri::command]
 fn disconnect_plugin_connector(
-    connector_id: PluginConnectorId,
-) -> Result<PluginConnector, BridgeFailure> {
+    connector_id: String,
+    sources: State<'_, SourceRegistry>,
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
+) -> Result<ConnectorView, BridgeFailure> {
+    if connector_id.starts_with("plugin:") {
+        let registry = sources.plugins();
+        let (plugin, entry) = plugin_folder_commands::find_online(&registry, &connector_id)?;
+        let view = open_workspace()?.disconnect_folder_connector(&plugin, &entry)?;
+        plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
+        return Ok(ConnectorView::Folder(view));
+    }
+    let connector_id: PluginConnectorId =
+        serde_json::from_value(serde_json::Value::String(connector_id))
+            .map_err(|_| BridgeFailure::rejected("The connector is unavailable."))?;
     let (connector, revoke) =
         open_workspace()?.disconnect_plugin_connector_with_grant(connector_id)?;
     if let Some(revoke) = revoke {
@@ -108,7 +173,7 @@ fn disconnect_plugin_connector(
             revoke.revoke()
         }));
     }
-    Ok(connector)
+    Ok(ConnectorView::BuiltIn(connector))
 }
 
 #[derive(Default)]
@@ -312,6 +377,7 @@ command_family![
     choose_connector_tool_settings: blocking,
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
+    connect_folder_connector,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,
     open_plugin_connector_browser: blocking,

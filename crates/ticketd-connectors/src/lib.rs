@@ -1,7 +1,9 @@
 //! Connector service endpoints. A sign-in check cannot call a changing tool.
 
 mod browser;
+mod folder;
 pub use browser::{BrowserConnector, BrowserSignIn};
+pub use folder::FolderRemote;
 mod linear;
 mod notion;
 pub mod reads;

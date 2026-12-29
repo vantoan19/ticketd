@@ -1,6 +1,8 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
 mod credentials;
+mod folder;
+pub use folder::{CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderSignIn};
 mod notion;
 pub use notion::{NotionTool, notion_tool};
 mod storage;
@@ -430,6 +432,8 @@ struct Binding {
     browser_account: Option<Account>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     key_refused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<Vec<FolderTool>>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -555,6 +559,7 @@ impl PendingBrowserSignIn {
                 browser_tools: Some(tools),
                 browser_account: account,
                 key_refused: false,
+                folder: None,
             },
             key: Key::new(key),
         })
@@ -569,6 +574,7 @@ impl Binding {
             browser_tools: None,
             browser_account: None,
             key_refused: false,
+            folder: None,
         }
     }
 }
@@ -797,6 +803,7 @@ impl Workspace {
                     browser_tools: None,
                     browser_account: None,
                     key_refused: false,
+                    folder: None,
                 },
                 None,
             )?;

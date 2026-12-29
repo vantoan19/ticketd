@@ -1,0 +1,299 @@
+use std::{collections::BTreeMap, path::PathBuf};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    Error, Workspace,
+    connector_calls::{ReviewedConnectorTool, policy},
+    keys::{self, Key, KeychainError},
+    plugins::{ApprovedPlugin, PluginRegistry, ServerEntry, SignInField},
+};
+
+use super::{
+    API_KEY, Binding, ConnectorFailure, ConnectorId, PluginConnectorAccount, PluginConnectorSignIn,
+    PluginConnectorStatus, Snapshot, ToolShape, connector_workspace_path, contains_key, storage,
+};
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct FolderTool {
+    pub shape: ToolShape,
+    pub description: String,
+}
+
+impl Binding {
+    pub(super) fn inventory(self) -> Option<Vec<ToolShape>> {
+        self.browser_tools
+            .or_else(|| self.sign_in.map(|sign_in| sign_in.tools))
+            .or_else(|| {
+                self.folder
+                    .map(|tools| tools.into_iter().map(|tool| tool.shape).collect())
+            })
+    }
+}
+
+#[derive(Serialize)]
+pub struct FolderConnectorView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub plugin_name: String,
+    pub plugin_display_name: String,
+    pub host: Option<String>,
+    pub opens: &'static str,
+    pub reads: &'static str,
+    pub asks: &'static str,
+    pub sign_in: PluginConnectorSignIn,
+    pub sign_in_fields: Vec<SignInField>,
+    pub uses_browser: bool,
+    pub status: PluginConnectorStatus,
+    pub account: Option<PluginConnectorAccount>,
+    pub last_used_at: Option<String>,
+}
+
+pub struct PendingFolderSignIn {
+    workspace: PathBuf,
+    id: ConnectorId,
+    before: Snapshot,
+    plugin: ApprovedPlugin,
+    server: String,
+    values: BTreeMap<String, String>,
+}
+
+pub struct CheckedFolderSignIn {
+    pending: PendingFolderSignIn,
+    tools: Vec<FolderTool>,
+}
+
+impl PendingFolderSignIn {
+    pub fn values(&self) -> &BTreeMap<String, String> {
+        &self.values
+    }
+
+    pub fn check(self, tools: Vec<FolderTool>) -> Result<CheckedFolderSignIn, Error> {
+        let projection = serde_json::to_value(&tools)?;
+        if tools.is_empty()
+            || serde_json::to_vec(&projection)?.len() > 2 * 1024 * 1024
+            || self
+                .values
+                .values()
+                .any(|value| contains_key(&projection, value))
+        {
+            return Err(ConnectorFailure::Service(super::SignInError::UnexpectedReply).into());
+        }
+        Ok(CheckedFolderSignIn {
+            pending: self,
+            tools,
+        })
+    }
+}
+
+impl Workspace {
+    pub fn folder_connector_view(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<FolderConnectorView, Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        let saved = storage::read(&self.connection, &id)?;
+        let mut status = PluginConnectorStatus::Disconnected;
+        if saved.address.as_deref() == Some(plugin.revision.as_str())
+            && let Some(binding) = &saved.binding
+            && binding.folder.is_some()
+        {
+            status = if binding.key_refused {
+                PluginConnectorStatus::SignInAgain
+            } else if saved.reference.is_none() {
+                PluginConnectorStatus::Connected
+            } else {
+                self.connector_status(&saved)
+            };
+        }
+        let host = server.hosts.first().cloned();
+        let name = if plugin.folder.servers.len() == 1 {
+            plugin.folder.display_name.clone()
+        } else {
+            server.name.clone()
+        };
+        Ok(FolderConnectorView {
+            id: id.as_str().into(),
+            name,
+            description: format!("From {}", plugin.folder.display_name),
+            plugin_name: plugin.folder.name.clone(),
+            plugin_display_name: plugin.folder.display_name.clone(),
+            host: host.clone(),
+            opens: "The service and data available to this connector.",
+            reads: "Agents can use the service’s read tools.",
+            asks: "Agents ask before sending or changing anything unless you allow it.",
+            sign_in: if server.sign_in_fields.is_empty() {
+                PluginConnectorSignIn::NoneRequired
+            } else {
+                PluginConnectorSignIn::ApiKey
+            },
+            sign_in_fields: server.sign_in_fields.clone(),
+            uses_browser: false,
+            status,
+            account: (status == PluginConnectorStatus::Connected
+                || status == PluginConnectorStatus::SessionOnly)
+                .then(|| PluginConnectorAccount {
+                    name: host.unwrap_or_else(|| server.name.clone()),
+                    details: server.address.clone(),
+                }),
+            last_used_at: self.connector_last_used_at(id.as_str())?,
+        })
+    }
+
+    pub fn folder_connector_tools(
+        &self,
+        id: &ConnectorId,
+        approved_revision: &str,
+    ) -> Result<Vec<FolderTool>, Error> {
+        let saved = storage::read(&self.connection, id)?;
+        if saved.address.as_deref() != Some(approved_revision) {
+            return Ok(Vec::new());
+        }
+        Ok(saved
+            .binding
+            .and_then(|binding| binding.folder)
+            .unwrap_or_default())
+    }
+
+    pub fn begin_folder_connector_sign_in(
+        &self,
+        plugin: ApprovedPlugin,
+        server: &ServerEntry,
+        values: BTreeMap<String, String>,
+    ) -> Result<PendingFolderSignIn, Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        if values.len() != server.sign_in_fields.len()
+            || server.sign_in_fields.iter().any(|field| {
+                values.get(&field.key).is_none_or(|value| {
+                    value.trim().is_empty()
+                        || value.len() > 4096
+                        || value.chars().any(char::is_control)
+                })
+            })
+            || serde_json::to_vec(&values)?.len() > ticketd_source_sdk::VALUE_LIMIT
+        {
+            return Err(ConnectorFailure::Service(super::SignInError::InvalidKey).into());
+        }
+        Ok(PendingFolderSignIn {
+            workspace: connector_workspace_path(&self.connection)?,
+            before: storage::read(&self.connection, &id)?,
+            id,
+            plugin,
+            server: server.name.clone(),
+            values,
+        })
+    }
+
+    pub fn complete_folder_connector_sign_in(
+        &self,
+        checked: CheckedFolderSignIn,
+        registry: &PluginRegistry,
+    ) -> Result<FolderConnectorView, Error> {
+        let CheckedFolderSignIn { pending, tools } = checked;
+        if connector_workspace_path(&self.connection)? != pending.workspace {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        let values = if pending.values.is_empty() {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([(
+                API_KEY.to_owned(),
+                Key::new(serde_json::to_string(&pending.values)?),
+            )])
+        };
+        let reviewed = tools
+            .iter()
+            .map(|tool| {
+                ReviewedConnectorTool::new(
+                    pending.id.as_str(),
+                    &tool.shape.name,
+                    &tool.description,
+                    tool.shape.kind,
+                    &serde_json::json!({"input": tool.shape.input, "output": tool.shape.output}),
+                )
+            })
+            .collect::<Vec<_>>();
+        let binding = Binding {
+            revision: Uuid::new_v4(),
+            sign_in: None,
+            browser_tools: None,
+            browser_account: None,
+            key_refused: false,
+            folder: Some(tools),
+        };
+        let _writer = self.keys.save_with(
+            &self.connection,
+            values,
+            |_, error| match error {
+                KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()).into(),
+                _ => ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
+            },
+            |tx, staged| {
+                registry
+                    .with_current(&pending.plugin, || {
+                        let current = storage::read(tx, &pending.id)?;
+                        if current != pending.before {
+                            return Err(ConnectorFailure::Changed.into());
+                        }
+                        let reference = staged.get(API_KEY).map(|reference| (API_KEY, *reference));
+                        storage::replace(
+                            tx,
+                            &pending.id,
+                            &pending.plugin.revision,
+                            &binding,
+                            reference,
+                        )?;
+                        policy::review(tx, pending.id.as_str(), &reviewed, true)?;
+                        Ok(current.reference.into_iter().collect())
+                    })
+                    .map_err(|_| ConnectorFailure::Damaged)?
+                    .ok_or_else(|| ConnectorFailure::Changed.into())?
+            },
+        )?;
+        let server = pending
+            .plugin
+            .folder
+            .servers
+            .iter()
+            .find(|server| server.name == pending.server)
+            .ok_or(ConnectorFailure::Damaged)?;
+        self.folder_connector_view(&pending.plugin, server)
+    }
+
+    pub fn disconnect_folder_connector(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<FolderConnectorView, Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        let before = storage::read(&self.connection, &id)?;
+        let _writer = keys::lock_writer(&self.connection)?;
+        self.keys.unlink_with(&self.connection, |tx| {
+            let current = storage::read(tx, &id)?;
+            if current != before {
+                return Err(ConnectorFailure::Changed.into());
+            }
+            // A new disconnected revision prevents an in-flight Connect from
+            // restoring this connection after Disconnect.
+            let binding = Binding {
+                revision: Uuid::new_v4(),
+                sign_in: None,
+                browser_tools: None,
+                browser_account: None,
+                key_refused: false,
+                folder: None,
+            };
+            storage::replace(tx, &id, &plugin.revision, &binding, None)?;
+            policy::forget(tx, id.as_str())?;
+            Ok(((), current.reference.into_iter().collect()))
+        })?;
+        self.keys.clean_pending(&self.connection);
+        self.folder_connector_view(plugin, server)
+    }
+}

@@ -33,10 +33,10 @@ impl ReadBroker {
     pub fn automation_connectors(&self, agent: &str) -> Result<Vec<AutomationConnector>, Error> {
         let mut workspace = (self.open_workspace)()?;
         let choices = workspace.automation_connector_choices(agent)?;
-        let ids: BTreeSet<_> = self
-            .servers
+        let servers = self.servers();
+        let ids: BTreeSet<_> = servers
             .keys()
-            .copied()
+            .map(String::as_str)
             .chain(choices.iter().map(|choice| choice.connector.as_str()))
             .collect();
         ids.into_iter()
@@ -120,7 +120,7 @@ impl ReadBroker {
         workspace: &Workspace,
         id: &str,
     ) -> Result<(String, PluginConnectorStatus), Error> {
-        if !self.servers.contains_key(id) {
+        if self.server(id).is_none() {
             return Ok((id.to_owned(), PluginConnectorStatus::Unavailable));
         }
         match id {
