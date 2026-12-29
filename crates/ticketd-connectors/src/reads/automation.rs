@@ -23,7 +23,7 @@ pub struct AutomationConnector {
 struct AutomationConnectorTool {
     #[serde(flatten)]
     key: ConnectorToolKey,
-    description: &'static str,
+    description: String,
     enabled: bool,
     blocked: bool,
     can_read_back: bool,
