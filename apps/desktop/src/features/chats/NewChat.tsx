@@ -75,6 +75,7 @@ import {
 import { ProblemNotice } from "@/features/chats/ChatDetail";
 import {
   AgentHomeIntro,
+  AgentHomeStarts,
   type HomeProfile,
 } from "@/features/chats/AgentHomeIntro";
 import {
@@ -684,22 +685,21 @@ export function NewChat({
           ),
           pick: pendingCreate.pick,
         }
-      : home?.model
-        ? {
-            targetKey: pickTargetKey(home.harness, null),
-            pick: { ...NO_PICK, model: home.model },
-          }
-        : null,
+      : null,
   );
   const restored =
     restoredPick?.targetKey === targetKey ? restoredPick?.pick : undefined;
+  const defaultPick = (id: string, account: string | null | undefined): Pick =>
+    home
+      ? { ...NO_PICK, model: id === home.harness ? home.model : null }
+      : rememberedPick(id, account);
   const { offered, optionsReady, stale, pick } = resolveNewChatSelection({
     catalog,
     pick:
       targetKey && pickedHarness
         ? (restored ??
           picks[targetKey] ??
-          rememberedPick(pickedHarness, accountId))
+          defaultPick(pickedHarness, accountId))
         : NO_PICK,
     usable: Boolean(usableHarness),
     coldPending: isColdPending,
@@ -736,7 +736,7 @@ export function NewChat({
     if (codex && accountId !== undefined) setAccountPick(accountId);
     setRestoredPick(null);
     setPicks((known) => ({ ...known, [targetKey]: next }));
-    rememberPick(pickedHarness, next, accountId);
+    if (!home) rememberPick(pickedHarness, next, accountId);
   };
   const chooseHarnessModel = (nextHarnessId: string, nextModelId: string) => {
     const nextAccountId = nextHarnessId === "codex" ? codexAccountId : null;
@@ -747,15 +747,15 @@ export function NewChat({
             .options ?? undefined);
     const nextTargetKey = pickTargetKey(nextHarnessId, nextAccountId);
     const basePick =
-      picks[nextTargetKey] ?? rememberedPick(nextHarnessId, nextAccountId);
+      picks[nextTargetKey] ?? defaultPick(nextHarnessId, nextAccountId);
     const nextPick = nextOptions
       ? withModel(nextOptions, basePick, nextModelId)
       : { ...basePick, model: nextModelId };
     setHarnessId(nextHarnessId);
-    rememberHarness(nextHarnessId);
+    if (!home) rememberHarness(nextHarnessId);
     setRestoredPick(null);
     setPicks((known) => ({ ...known, [nextTargetKey]: nextPick }));
-    rememberPick(nextHarnessId, nextPick, nextAccountId);
+    if (!home) rememberPick(nextHarnessId, nextPick, nextAccountId);
   };
   const folderName = selectedWorktree?.branch
     ? worktreeName(selectedWorktree.branch)
@@ -1089,13 +1089,7 @@ export function NewChat({
         >
           <div>
             {home ? (
-              <AgentHomeIntro
-                home={home}
-                onStart={(prompt) => {
-                  draft.setText(prompt, []);
-                  input.current?.focus();
-                }}
-              />
+              <AgentHomeIntro home={home} />
             ) : (
               <h2>{compose?.heading ?? "What should we work on?"}</h2>
             )}
@@ -1116,7 +1110,14 @@ export function NewChat({
               }}
             >
               <AgentChatContext
-                value={{ homeAgentId: home?.agentId, homeMenu }}
+                value={{
+                  homeAgent: home && {
+                    id: home.agentId,
+                    name: home.name,
+                    avatar: home.avatar,
+                  },
+                  homeMenu,
+                }}
               >
                 <Composer
                   key={composerKey}
@@ -1161,7 +1162,7 @@ export function NewChat({
                       onHarness={(id) => {
                         if (id !== harness?.id) setRestoredPick(null);
                         setHarnessId(id);
-                        rememberHarness(id);
+                        if (!home) rememberHarness(id);
                       }}
                       options={offered}
                       pick={pick}
@@ -1344,6 +1345,14 @@ export function NewChat({
                 />
               </AgentChatContext>
             </div>
+            {home && (
+              <AgentHomeStarts
+                disabled={saving}
+                onStart={(prompt) => {
+                  if (draft.setText(prompt, [])) input.current?.focus();
+                }}
+              />
+            )}
             <div className="chat-chips">
               <div
                 className="flex min-w-0 max-w-full items-center gap-1"

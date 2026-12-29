@@ -1,7 +1,7 @@
 /** What a Chat that involves saved Agents shows beyond an ordinary Chat. */
 import { useMemo } from "react";
 import { AdviceCard, AdviceFold } from "@/features/chats/AdviceFold";
-import type { AgentChat } from "@/features/chats/agent-chat-context";
+import type { AgentChat, HomeAgent } from "@/features/chats/agent-chat-context";
 import type { ChatState, TranscriptItem } from "@/features/chats/client";
 import { turnRuns } from "@/features/chats/model";
 import type { ChatAgents } from "@/features/chats/recipient";
@@ -42,10 +42,10 @@ export function useAgentChatParts(
   chat: ChatState,
   items: readonly TranscriptItem[],
   chatAgents: ChatAgents | undefined,
-  homeAgentId: string | undefined,
+  homeAgent: HomeAgent | undefined,
 ) {
   const involved = Boolean(
-    chatAgents?.answering || chatAgents?.inputs.length || homeAgentId,
+    chatAgents?.answering || chatAgents?.inputs.length || homeAgent,
   );
   const id = involved ? chat.id : null;
   const agents = useAgentRecords(involved);
@@ -69,7 +69,7 @@ export function useAgentChatParts(
   const value = useMemo<AgentChat>(
     () => ({
       agents,
-      homeAgentId,
+      homeAgent,
       references: new Map(references?.map((each) => [each.message_id, each])),
       adviceByAnswer: placed.byAnswer,
       onAdviceChange: reload,
@@ -77,7 +77,7 @@ export function useAgentChatParts(
     }),
     // `reload` only asks for another read, so an older one does the same.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [agents, homeAgentId, references, placed, cutOff],
+    [agents, homeAgent, references, placed, cutOff],
   );
   const lead = (each: Advice) => ({
     id: each.lead_agent_id,

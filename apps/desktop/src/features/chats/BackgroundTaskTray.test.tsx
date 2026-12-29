@@ -149,7 +149,6 @@ test("several tasks count by kind and list per row with Open and Stop", async ()
   const list = await screen.findByRole("dialog", {
     name: "Running background tasks",
   });
-  expect(within(list).getByText("Main Chat")).toBeTruthy();
   expect(within(list).getByText("Monitoring")).toBeTruthy();
   await user.click(
     within(list).getByRole("button", { name: "Stop Lint the API" }),

@@ -1,6 +1,8 @@
-import { useAskedPlace } from "@/features/chats/use-agent-records";
-import type { AgentWork } from "@/lib/api/agent-work";
+import { AgentFace } from "@/features/agents/AgentFace";
 import { AgentSourceComments } from "@/features/chats/AgentSourceQuote";
+import { useAgentRecords, useAskedPlace } from "@/features/chats/use-agent-records";
+import type { AgentWork } from "@/lib/api/agent-work";
+import "./chat-navigation.css";
 import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
 import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
 import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
@@ -190,10 +192,12 @@ import {
   type ComposerContext,
 } from "@/features/chats/recipient";
 import { useChatAgents } from "@/features/chats/use-chat-agents";
-import { AgentChatContext } from "@/features/chats/agent-chat-context";
+import {
+  AgentChatContext,
+  type HomeAgent,
+} from "@/features/chats/agent-chat-context";
 import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
 import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
-import { AgentWorking } from "@/features/chats/AgentWorking";
 import { ContinuedLink } from "@/features/chats/ContinuedLink";
 import { useAgentChatParts } from "@/features/chats/agent-chat-parts";
 import type { ComposerMentions } from "@/features/chats/ComposerField";
@@ -868,14 +872,14 @@ function Conversation({
   onBranched,
   visible,
   chatAgents,
-  homeAgentId,
+  homeAgent,
   quote,
   onDiscussion,
   discussionId,
   openResultTicket,
 }: {
   chatAgents: ChatAgents | undefined;
-  homeAgentId: string | undefined;
+  homeAgent: HomeAgent | undefined;
   quote: ((place: AgentWork) => ReactNode) | undefined;
   onDiscussion: (() => void) | undefined;
   discussionId: string | undefined;
@@ -1199,7 +1203,7 @@ function Conversation({
     Boolean(permission?.changeable && shownOf(permission)),
   );
   const { links, commands: reportedCommands } = chat;
-  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
+  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgent);
   const addressed = useMemo(
     () => addressedItems(all, recipientsByMessage(chatAgents)),
     [all, chatAgents],
@@ -2245,7 +2249,7 @@ function Conversation({
             <div
               ref={setBody}
               className="chat-body"
-              data-home={showComposer && homeAgentId ? "" : undefined}
+              data-home={showComposer && homeAgent ? "" : undefined}
               data-discussion={showComposer && discussion ? "" : undefined}
               onKeyDown={onPaneKey}
             >
@@ -2465,10 +2469,9 @@ function Conversation({
                       chatAgents?.answering &&
                       turnRuns(chat) &&
                       pending.length === 0 && (
-                        <AgentWorking
-                          agent={chatAgents.answering}
-                          onStop={canStopFromComposer ? stop : undefined}
-                        />
+                        <span role="status" className="sr-only">
+                          {chatAgents.answering.name} is working
+                        </span>
                       )}
                     {(() => {
                       // T-UB837 (variant B): what still runs floats as one pill per
@@ -2712,7 +2715,7 @@ function Conversation({
                           words === `Queue for ${name}`;
                         if (!plain) return words;
                         // An Agent's Home is one running Chat, not replies.
-                        if (homeAgentId) return `Message ${name}…`;
+                        if (homeAgent) return `Message ${name}…`;
                         if (discussion && chat.activity === "failed")
                           return `Write to ${name}…`;
                         return lastInput
@@ -2975,7 +2978,6 @@ function Conversation({
                       stopping={chat.stopping || unconfirmedStart}
                       leading={
                         <ComposerControls
-                          hideModel={discussion}
                           agentName={onlyAgent(chatAgents)}
                           chat={editingBranch ? branchChat : chat}
                           inputRef={messageBox}
@@ -3002,7 +3004,7 @@ function Conversation({
                         chat.harness.id === "codex" &&
                         chat.codex_account?.name &&
                         !discussion &&
-                        !homeAgentId
+                        !homeAgent
                       ) {
                         whisper.push(
                           <span
@@ -3121,7 +3123,7 @@ export const ChatDetail = memo(function ChatDetail({
   visible = true,
   heading,
   headerActions,
-  homeAgentId,
+  homeAgent,
   quote,
   onDiscussion,
   discussionId,
@@ -3158,7 +3160,6 @@ export const ChatDetail = memo(function ChatDetail({
   visible?: boolean;
   /** Ticket opened from this Chat to render in the right Artifact Inspector. */
   besideTicket?: BesideTicketProps | undefined;
-  onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
   onNewChat?: () => void;
   /** Shows the Chat an edited message started; Chats opens it otherwise. */
@@ -3167,7 +3168,7 @@ export const ChatDetail = memo(function ChatDetail({
   heading?: ReactNode;
   headerActions?: ReactNode;
   /** The Agent whose Home Chat this is. */
-  homeAgentId?: string | undefined;
+  homeAgent?: HomeAgent | undefined;
   /** Draws the quoted source above the scrolling transcript. */
   quote?: (place: AgentWork) => ReactNode;
   /** Back to the discussion this Chat answers. */
@@ -3267,7 +3268,10 @@ export const ChatDetail = memo(function ChatDetail({
   );
   // Who the header names: the Agent words with no recipient go to, which is who
   // the composer shows until the person picks another.
-  const headerHandle = chatAgents?.answering?.handle;
+  const answering = chatAgents?.answering;
+  const headerAgents = useAgentRecords(Boolean(answering && !heading));
+  const headerAgent = answering && headerAgents?.get(answering.id);
+  const headerHandle = answering?.handle;
   const backgroundTasks = chat?.background_tasks;
   const harnessName = chat?.harness.name ?? "";
   const taskContext = useMemo<BackgroundTasks>(
@@ -3640,7 +3644,15 @@ export const ChatDetail = memo(function ChatDetail({
 
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
-  const showLinkedStrip = compactLinks || narrowLinksViewport;
+  const linkedTickets = chat?.links.filter((link) => link.kind === "ticket");
+  const headerTicket =
+    !tabBar &&
+    !beside &&
+    chat?.retention !== "trashed" &&
+    (chatRecordTabsEnabled || outerOpenTicket) &&
+    linkedTickets?.[0];
+  const showLinkedStrip =
+    !headerTicket && (compactLinks || narrowLinksViewport);
   const compact = detailsDocked;
   const [prevDetailsDocked, setPrevDetailsDocked] = useState(detailsDocked);
   const [prevTabsPanelOpen, setPrevTabsPanelOpen] = useState(tabsPanelOpen);
@@ -4143,6 +4155,7 @@ export const ChatDetail = memo(function ChatDetail({
       <div
         className={barShown ? "hidden" : "detail-header"}
         data-chat-header=""
+        data-chat-navigation={!heading && !view ? "" : undefined}
         data-chat-compact={compactHeader ? "" : undefined}
       >
         <div className="detail-title-group">
@@ -4168,16 +4181,26 @@ export const ChatDetail = memo(function ChatDetail({
                 />
               )}
               {heading}
-              {!heading && chat && (
-                <HarnessMark
-                  harness={chat.harness.id}
-                  {...(chat.harness.mark_id && {
-                    markId: chat.harness.mark_id,
-                  })}
-                  name={chat.harness.name}
-                  className="chat-head-mark"
-                />
-              )}
+              {!heading &&
+                chat &&
+                (headerAgent ? (
+                  <span
+                    className="chat-head-mark"
+                    role="img"
+                    aria-label={headerAgent.name}
+                  >
+                    <AgentFace agent={headerAgent} size={18} />
+                  </span>
+                ) : (
+                  <HarnessMark
+                    harness={chat.harness.id}
+                    {...(chat.harness.mark_id && {
+                      markId: chat.harness.mark_id,
+                    })}
+                    name={chat.harness.name}
+                    className="chat-head-mark"
+                  />
+                ))}
               {/* The full title, only while the header cuts it. */}
               {!heading && (
                 <Tooltip
@@ -4194,7 +4217,9 @@ export const ChatDetail = memo(function ChatDetail({
                 </Tooltip>
               )}
               {!heading && headerHandle && (
-                <span className="chat-recipient">@{headerHandle}</span>
+                <span className={headerAgent ? "sr-only" : "chat-recipient"}>
+                  @{headerHandle}
+                </span>
               )}
               {headerStatus && !onDiscussion && (
                 <span
@@ -4227,15 +4252,13 @@ export const ChatDetail = memo(function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
-          {!view && headerActions}
-          {retentionActions}
           {!view && chat ? (
             <>
               <ChatActionsMenu
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
-                {...((onDiscussion || homeAgentId) && {
+                {...((onDiscussion || homeAgent) && {
                   extra: (
                     <AgentSettingsMenu
                       chat={chat}
@@ -4283,6 +4306,22 @@ export const ChatDetail = memo(function ChatDetail({
                 onReturn,
                 onClose,
               })}
+            />
+          )}
+          {!view && headerActions}
+          {retentionActions}
+          {!view && headerTicket && (
+            <RecordChip
+              record={headerTicket}
+              headerTicket={{
+                extra: (linkedTickets?.length ?? 1) - 1,
+                active:
+                  besideTicket?.reference === headerTicket.reference ||
+                  (activeTab?.kind === "record" &&
+                    activeTab.recordKind === "ticket" &&
+                    activeTab.reference === headerTicket.reference),
+                onDismiss: returnFromTabs,
+              }}
             />
           )}
           {!beside && snapshot && (
@@ -4477,10 +4516,13 @@ export const ChatDetail = memo(function ChatDetail({
               showSubAgent={showSubAgent}
               openPreview={openPreview}
               searchClosedAt={searchClosedAt}
-              showLinkedStrip={showLinkedStrip}
+              showLinkedStrip={
+                showLinkedStrip ||
+                Boolean(view && (compactLinks || narrowLinksViewport))
+              }
               inspectorMaximized={maximized}
               chatAgents={chatAgents}
-              homeAgentId={homeAgentId}
+              homeAgent={homeAgent}
               quote={quote}
               onDiscussion={onDiscussion}
               discussionId={discussionId}

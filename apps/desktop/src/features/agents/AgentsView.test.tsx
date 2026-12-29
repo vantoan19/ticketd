@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentsView } from "@/features/agents/AgentsView";
 import { LONG_LIST } from "@/features/agents/Requests";
@@ -18,6 +19,7 @@ import { DocumentNavigation } from "@/features/documents/navigation";
 import {
   chatState,
   createMockChatClient,
+  HARNESS_OPTIONS,
   type MockChatClient,
 } from "@/features/chats/mock-client";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -184,6 +186,72 @@ test("a new Home Chat introduces the Agent, and a starter waits unsent in the bo
   expect(client.created).toHaveLength(0);
 });
 
+test("the first Home message uses the chosen settings on the Agent's saved harness", async () => {
+  const user = userEvent.setup();
+  show();
+  await openScout();
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Scout…",
+  });
+  await user.type(box, "Check the limiter");
+  await user.click(
+    await screen.findByRole("button", { name: /Claude Code, model Opus/ }),
+  );
+  const models = screen.getByRole("dialog", { name: "Harness and model" });
+  expect(screen.getByRole("img", { name: "Sending to Scout" })).toBeTruthy();
+  await user.type(
+    within(models).getByRole("textbox", { name: "Search models" }),
+    "Sonnet{Enter}{Escape}",
+  );
+  expect(document.activeElement).toBe(box);
+  expect(box.value).toBe("Check the limiter");
+
+  await user.click(
+    screen.getByRole("button", { name: "Permissions: Ask before edits" }),
+  );
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: /Accept edits/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]).toMatchObject({
+    harness_id: "claude-code",
+    message: "Check the limiter",
+    model: "sonnet",
+    permission: "acceptEdits",
+    home: { agent_id: scout.id, replaces: null },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "View Agent profile" }));
+  expect(await screen.findByText("Claude Code", { exact: true })).toBeTruthy();
+  expect(bridge.calls.some(([command]) => command === "agent_update")).toBe(
+    false,
+  );
+});
+
+test("a first Home Chat can still start on an explicitly chosen harness", async () => {
+  show();
+  await openScout();
+  const box = await screen.findByRole("textbox", { name: "Message Scout…" });
+  fireEvent.change(box, { target: { value: "Check with Codex" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Claude Code, model Opus/ }),
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
+  await screen.findByRole("radio", { name: /GPT-5\.5 Codex/ });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Search models" }), {
+    key: "Escape",
+  });
+  const send = screen.getByRole("button", { name: "Send" });
+  await waitFor(() => expect(send).toHaveProperty("disabled", false));
+  fireEvent.click(send);
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]).toMatchObject({
+    harness_id: "codex",
+    message: "Check with Codex",
+    home: { agent_id: scout.id, replaces: null },
+  });
+});
+
 test("the first words of a Home Chat show saved memory and leave out what is unticked", async () => {
   const memory = {
     id: "memory:m1",
@@ -262,6 +330,59 @@ test("a deleted Agent leaves the directory without waiting for the change poll",
     expect(
       screen.queryByRole("button", { name: "Start Chat with Scout @scout" }),
     ).toBeNull(),
+  );
+});
+
+test("a running Home Chat keeps its recipient and marks a permission held for the next Turn", async () => {
+  const { permission } = HARNESS_OPTIONS.find(
+    (harness) => harness.harness_id === "claude-code",
+  )!;
+  client = createMockChatClient({
+    chats: [
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Scout",
+          harness: { id: "claude-code", name: "Claude Code" },
+          activity: "working",
+          settings: { permission: { ...permission!, current: "default" } },
+        }),
+      },
+    ],
+  });
+  const change = vi.spyOn(client, "changeSetting");
+  bridge.home = {
+    chat_id: "c1",
+    chat_harness: "claude-code",
+    earlier_chat_ids: [],
+  };
+  show();
+  await openScout();
+  expect(
+    await screen.findByRole("img", { name: "Sending to Scout" }),
+  ).toBeTruthy();
+  const model = screen.getByRole("button", { name: "Claude Code" });
+  fireEvent.click(model);
+  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Search models" }), {
+    key: "Escape",
+  });
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: "Permissions: Ask before edits" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: /^Accept edits/ }),
+  );
+  expect(
+    await screen.findByRole("button", {
+      name: "Permissions: Accept edits, applies on the next turn",
+    }),
+  ).toBeTruthy();
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    "c1",
+    "permission",
+    "acceptEdits",
   );
 });
 
