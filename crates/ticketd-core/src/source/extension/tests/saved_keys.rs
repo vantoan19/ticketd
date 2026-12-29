@@ -779,7 +779,9 @@ fn replace_while_tracker_refuses(
         .update_source_credentials(
             &writer_engine,
             id,
-            &ConfigValues::from([("fixture_key".into(), "private-second".into())]),
+            &[("fixture_key".into(), "private-second".into())]
+                .into_iter()
+                .collect(),
         )
         .unwrap();
     reply.shutdown(std::net::Shutdown::Write).unwrap();
