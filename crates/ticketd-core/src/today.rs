@@ -598,7 +598,7 @@ impl Workspace {
                     source,
                 ));
             }
-            let mut restored = change.previous_tick.unwrap_or_else(|| TodayTick {
+            let mut restored = change.previous_tick.unwrap_or(TodayTick {
                 done: false,
                 ..tick
             });
