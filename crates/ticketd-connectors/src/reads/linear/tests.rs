@@ -1014,7 +1014,7 @@ async fn a_change_uses_the_rotated_credential_after_the_person_approves() {
         ask: Arc::new(move |approval| {
             let (answer, answered) = tokio::sync::oneshot::channel();
             asked.send((approval, answer)).unwrap();
-            Box::pin(async move { answered.await.ok() })
+            Box::pin(async move { Ok(answered.await.ok()) })
         }),
     });
     let command = write_comment("rotated", "notion");

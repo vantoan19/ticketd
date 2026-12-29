@@ -559,7 +559,7 @@ mod programs {
 
     use serde_json::Map;
 
-    use super::{ExtensionRegistry, folder};
+    use super::{ExtensionRegistry, approval_workspace, folder};
     use crate::plugins::{
         Answer, ApprovedPlugin, Fault, Given, PluginRegistry, Purpose, StartError,
     };

@@ -163,7 +163,7 @@ impl ReadPermit {
         let Some(policy) = &self.policy else {
             return binding
                 .dispatch_current(write)
-                .map_err(remote::credential_error)?;
+                .map_err(remote::mcp::credential_error)?;
         };
         let caller = &self.admission.caller;
         let workspace = policy.check(caller)?;
@@ -187,7 +187,7 @@ impl ReadPermit {
         };
         workspace
             .dispatch_connected_read(&authority, binding, write)
-            .map_err(remote::credential_error)?
+            .map_err(remote::mcp::credential_error)?
             .ok_or_else(|| {
                 if automation.is_some() {
                     automation_blocked()

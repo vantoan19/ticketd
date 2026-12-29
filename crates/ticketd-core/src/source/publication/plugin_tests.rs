@@ -316,7 +316,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             .publish_ticket_from_shell(&engine, &tracker.reference, &options(&tracker.connection))
             .is_err()
     );
-    let plugin = connect(&mut workspace, &registry);
+    connect(&mut workspace, &registry);
     let chat = workspace
         .create_chat(
             None,

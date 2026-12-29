@@ -882,7 +882,7 @@ async fn unanswered_read_approvals_do_not_use_service_capacity() {
     caller.change_approval.as_mut().unwrap().ask = Arc::new(move |_| {
         let (answer, decision) = tokio::sync::oneshot::channel();
         waiting.send(answer).unwrap();
-        Box::pin(async move { decision.await.ok() })
+        Box::pin(async move { Ok(decision.await.ok()) })
     });
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut pending = Vec::new();

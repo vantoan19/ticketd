@@ -8,6 +8,7 @@ use std::{
 
 use super::*;
 use crate::keys::{Keychain, Keys};
+use crate::source::ExtensionRegistry;
 use crate::sync::remote::{FakeRemote, RemoteStorage};
 
 const PLANTED: &str = "lin_api_p3_planted_credential";
