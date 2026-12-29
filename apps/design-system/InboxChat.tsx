@@ -36,9 +36,29 @@ const questions = [
   },
 ];
 type Topic = (typeof questions)[number];
+type RequestExample = "question" | "split approval" | "described approval";
+const approvalOptions = [
+  { id: "once", label: "Allow once" },
+  { id: "session", label: "Allow for this session" },
+  { id: "deny", label: "Deny" },
+];
+const approvalTopic: Topic = {
+  id: "lint",
+  title: "Check the release notes",
+  prompt: "Lint the release notes before publishing.",
+  response: "I found a local script that checks headings and links.",
+  subject: "Run the release note checks",
+  choices: [],
+};
 const at = "2026-12-14T12:00:00Z";
 
-export function InboxChat({ start }: { start: "inbox" | "chat" }) {
+export function InboxChat({
+  start,
+  example = "question",
+}: {
+  start: "inbox" | "chat";
+  example?: RequestExample;
+}) {
   const [client] = useState(() => createMockChatClient());
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [unread, setUnread] = useState<Record<string, boolean>>({});
@@ -151,14 +171,31 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
             </div>
             {active && (
               <Conversation
-                topic={active}
+                key={start === "chat" ? example : active.id}
+                topic={
+                  start === "chat" && example !== "question"
+                    ? approvalTopic
+                    : active
+                }
+                example={start === "chat" ? example : "question"}
                 back={() => {
                   returning.current = active.title;
                   setActive(null);
                 }}
-                reply={replies[active.id]}
+                reply={
+                  replies[
+                    start === "chat" && example !== "question"
+                      ? example
+                      : active.id
+                  ]
+                }
                 onReply={(text) =>
-                  setReplies((prev) => ({ ...prev, [active.id]: text }))
+                  setReplies((prev) => ({
+                    ...prev,
+                    [start === "chat" && example !== "question"
+                      ? example
+                      : active.id]: text,
+                  }))
                 }
               />
             )}
@@ -171,25 +208,50 @@ export function InboxChat({ start }: { start: "inbox" | "chat" }) {
 
 type ConversationProps = {
   topic: Topic;
+  example: RequestExample;
   back: () => void;
   reply: string | undefined;
   onReply: (response: string) => void;
 };
-function Conversation({ topic, back, reply, onReply }: ConversationProps) {
+function Conversation({
+  topic,
+  example,
+  back,
+  reply,
+  onReply,
+}: ConversationProps) {
   const [drafts] = useState(() => new QuestionDrafts());
   const crumb = useRef<HTMLSpanElement>(null);
   const focusBack = () => crumb.current?.querySelector("button")?.focus();
   useLayoutEffect(() => {
     if (reply) focusBack();
   }, [reply]);
+  const approval = example !== "question";
   const request: PendingRequest = {
     id: topic.id,
     at,
     kind: "request",
-    request: "question",
-    title: "Codex is asking you",
+    request: approval ? "approval" : "question",
+    title: approval ? "Codex requests approval" : "Codex is asking you",
     subject: topic.subject,
-    options: topic.choices.map((label) => ({ id: label, label })),
+    ...(approval && {
+      reason: "Run the local release note checks in this project's folder.",
+      command: "npm run lint:release-notes",
+    }),
+    options:
+      example === "described approval"
+        ? [
+            approvalOptions[0]!,
+            {
+              ...approvalOptions[1]!,
+              description:
+                "Run this same command again throughout the current session.",
+            },
+            approvalOptions[2]!,
+          ]
+        : approval
+          ? approvalOptions
+          : topic.choices.map((label) => ({ id: label, label })),
     free_text: false,
     state: "pending",
   };
@@ -227,7 +289,9 @@ function Conversation({ topic, back, reply, onReply }: ConversationProps) {
               status={
                 reply
                   ? { rank: "working", unseen: false, word: "Working" }
-                  : { rank: "question", unseen: false, word: "Question" }
+                  : approval
+                    ? { rank: "approval", unseen: false, word: "Approval" }
+                    : { rank: "question", unseen: false, word: "Question" }
               }
             />
           </div>
@@ -249,7 +313,8 @@ function Conversation({ topic, back, reply, onReply }: ConversationProps) {
               onAnswer={async (_, answer) => {
                 onReply(
                   "option_id" in answer
-                    ? answer.option_id
+                    ? (request.options.find(({ id }) => id === answer.option_id)
+                        ?.label ?? answer.option_id)
                     : "text" in answer
                       ? answer.text
                       : answer.answers

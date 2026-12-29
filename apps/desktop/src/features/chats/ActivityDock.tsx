@@ -22,7 +22,6 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   ChevronLeft,
   ChevronRight,
   CornerDownRight,
@@ -46,6 +45,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { WaitingCardHead } from "@/features/chats/WaitingCard";
+import {
+  ApprovalActions,
+  type IndexedOption,
+} from "@/features/chats/ApprovalActions";
 import type {
   ChatState,
   RequestAnswer,
@@ -82,11 +85,6 @@ export type RequestFocusTarget = {
   id: string;
   n?: number | undefined;
 } | null;
-
-type IndexedOption = {
-  option: PendingRequest["options"][number];
-  index: number;
-};
 
 /**
  * How a request names the sub-agent that asks. `open` makes the name a link to
@@ -144,6 +142,7 @@ function CommandWell({
   copy?: boolean;
 }) {
   const box = useRef<HTMLPreElement>(null);
+  const regionId = useId();
   const [open, setOpen] = useState(false);
   // Only a command that its box cuts off offers the rest.
   const [cut, setCut] = useState(false);
@@ -160,9 +159,14 @@ function CommandWell({
   const lines = text.split("\n").length;
   return (
     <>
-      <div className="chat-approval-command" data-open={open ? "" : undefined}>
+      <div
+        className="chat-approval-command"
+        data-open={open ? "" : undefined}
+        data-cut={cut ? "" : undefined}
+      >
         <pre
           ref={box}
+          id={regionId}
           className="chat-out"
           role="region"
           aria-label="Command text"
@@ -177,10 +181,13 @@ function CommandWell({
         )}
       </div>
       {(cut || open) && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="quiet"
           className="chat-command-more"
           aria-expanded={open}
+          aria-controls={regionId}
           onClick={() => setOpen(!open)}
         >
           {open
@@ -188,7 +195,7 @@ function CommandWell({
             : lines > 1
               ? `Show all ${lines} lines`
               : "Show the whole command"}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -321,59 +328,15 @@ function Request({
   const indexedOptions: IndexedOption[] = request.options.map(
     (option, index) => ({ option, index }),
   );
-  const leading = {
-    slot: "leading",
-    options: indexedOptions.filter(({ option }) => isDenyOption(option)),
-  };
-  const trailing = {
-    slot: "trailing",
-    options: indexedOptions.filter(({ option }) => !isDenyOption(option)),
-  };
-  const footerGroups =
-    leading.options[0]?.index === 0 ? [leading, trailing] : [trailing, leading];
+  const denies = indexedOptions.filter(({ option }) => isDenyOption(option));
+  const grants = indexedOptions.filter(({ option }) => !isDenyOption(option));
+  const deny = denies[0];
   const useChoiceRows =
     question ||
-    indexedOptions.length > 3 ||
+    denies.length > 1 ||
     indexedOptions.some(({ option }) => option.warning || option.description) ||
     // Interleaved choices use rows so the reading order follows the request.
-    footerGroups
-      .flatMap(({ options }) => options)
-      .some(({ index }, position) => index !== position);
-  const renderApprovalChoice = (
-    { option, index }: IndexedOption,
-    role: "deny" | "secondary" | "primary",
-  ) => (
-    <Button
-      key={option.id}
-      type="button"
-      variant={
-        role === "deny"
-          ? "ghost-destructive"
-          : role === "primary"
-            ? "default"
-            : "outline"
-      }
-      size="compact"
-      data-choice={index}
-      data-approval-primary={role === "primary" ? "" : undefined}
-      busy={sending !== null}
-      aria-keyshortcuts={String(index + 1)}
-      onClick={() => pick(option.id)}
-    >
-      {role === "deny" ? (
-        <X aria-hidden />
-      ) : (
-        <Check
-          className={cn(role === "secondary" && "text-icon-positive")}
-          aria-hidden
-        />
-      )}
-      {option.label}
-      <ButtonKeyHint>
-        {selected === option.id ? <Spinner size={12} /> : index + 1}
-      </ButtonKeyHint>
-    </Button>
-  );
+    (deny && deny.index > 0 && deny.index < indexedOptions.length - 1);
   const choiceRows = (
     <div className="chat-request-options">
       {indexedOptions.map(({ option, index }) => {
@@ -392,9 +355,6 @@ function Request({
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
             onClick={() => pick(option.id)}
           >
-            {!question && isDenyOption(option) && (
-              <X className="chat-option-deny" aria-hidden />
-            )}
             <span>{option.label}</span>
             {selected === option.id ? (
               <Spinner size={12} aria-hidden />
@@ -493,7 +453,8 @@ function Request({
       }
       time={
         <>
-          Asked <Time value={request.at} format="sentence" />
+          {question ? "Asked " : <span className="sr-only">Asked </span>}
+          <Time value={request.at} format={question ? "sentence" : "compact"} />
         </>
       }
       aside={pager}
@@ -511,11 +472,14 @@ function Request({
           ? `${titleId} ${subject ? subjectId : commandId}`
           : titleId
       }
-      {...(request.reason &&
-        (question || !error) && { "aria-describedby": reasonId })}
+      aria-describedby={request.reason ? reasonId : undefined}
       onKeyDown={(event) => {
         // Portaled Details owns its keys and returns focus to its own trigger.
-        if (!event.currentTarget.contains(event.target as Node)) return;
+        if (
+          event.defaultPrevented ||
+          !event.currentTarget.contains(event.target as Node)
+        )
+          return;
         // Esc inside a request goes back to the message box (CH-54).
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -526,6 +490,13 @@ function Request({
         const onCardHead =
           event.target === title.current ||
           event.target === event.currentTarget;
+        if (
+          event.altKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.nativeEvent.isComposing
+        )
+          return;
         // A question in parts moves through its own rows; from its title or
         // card frame the keys still reach the open part.
         if (parts) {
@@ -543,15 +514,13 @@ function Request({
         const at = list.indexOf(event.target as HTMLButtonElement);
         // Opening an approval from Inbox or a notification focuses its title
         // so the request is announced before the person chooses an answer.
-        if (
-          (at < 0 && !onCardHead) ||
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.nativeEvent.isComposing
-        )
-          return;
+        const onGrantMenu =
+          !question &&
+          event.target instanceof HTMLElement &&
+          event.target.hasAttribute("data-approval-menu-trigger");
+        if (at < 0 && !onCardHead && !onGrantMenu) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (onGrantMenu) return;
           event.preventDefault();
           const next = at + (event.key === "ArrowDown" ? 1 : -1);
           if (next >= list.length) onLeave();
@@ -560,7 +529,7 @@ function Request({
           const option = request.options[Number(event.key) - 1];
           if (!option) return;
           event.preventDefault();
-          pick(option.id);
+          if (!event.repeat) pick(option.id);
         }
       }}
     >
@@ -632,7 +601,12 @@ function Request({
                   <CodeSpans text={subject} />
                 </p>
               )}
-              {error ? (
+              {request.reason && (
+                <p id={reasonId} className="chat-request-reason">
+                  <CodeSpans text={request.reason} />
+                </p>
+              )}
+              {error && (
                 <div className="chat-approval-feedback">
                   <FailureState
                     size="inline"
@@ -642,12 +616,6 @@ function Request({
                     actions={<span>Pick again to retry.</span>}
                   />
                 </div>
-              ) : (
-                request.reason && (
-                  <p id={reasonId} className="chat-request-reason">
-                    <CodeSpans text={request.reason} />
-                  </p>
-                )
               )}
               {command && (
                 <CommandWell
@@ -667,25 +635,12 @@ function Request({
             </div>
           </div>
           {indexedOptions.length > 0 && !useChoiceRows && (
-            <div className="chat-request-footer" data-slot="approval-footer">
-              {footerGroups.map(
-                ({ slot, options }) =>
-                  options.length > 0 && (
-                    <div key={slot} className={`ui-footer-${slot}`}>
-                      {options.map((item, index) =>
-                        renderApprovalChoice(
-                          item,
-                          slot === "leading"
-                            ? "deny"
-                            : index === 0
-                              ? "primary"
-                              : "secondary",
-                        ),
-                      )}
-                    </div>
-                  ),
-              )}
-            </div>
+            <ApprovalActions
+              deny={deny}
+              grants={grants}
+              selected={selected}
+              onPick={pick}
+            />
           )}
         </>
       )}

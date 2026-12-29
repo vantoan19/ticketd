@@ -2135,41 +2135,33 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   );
   expect(footer).not.toBeNull();
   const deny = within(footer!).getByRole("button", { name: "Deny" });
-  const session = within(footer!).getByRole("button", {
-    name: "Allow for this session",
+  const more = within(footer!).getByRole("button", {
+    name: "More approval options",
   });
   const once = within(footer!).getByRole("button", { name: "Allow once" });
 
-  expect(deny.getAttribute("data-variant")).toBe("ghost-destructive");
-  expect(session.getAttribute("data-variant")).toBe("outline");
-  expect(once.getAttribute("data-variant")).toBe("default");
-
+  expect(
+    screen.queryByRole("menuitem", { name: "Allow for this session" }),
+  ).toBeNull();
   expect(once.getAttribute("aria-keyshortcuts")).toBe("1");
-  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
   expect(deny.getAttribute("aria-keyshortcuts")).toBe("3");
 
   const user = userEvent.setup();
   once.focus();
-  for (const choice of [session, deny]) {
+  for (const choice of [more, deny]) {
     await user.tab();
     expect(document.activeElement).toBe(choice);
   }
 
-  // ArrowUp from an empty composer lands on the safe default (Allow once), never Deny,
-  // and ArrowDown steps through 1 -> 2 -> 3 -> composer.
+  // ArrowUp from an empty composer still lands on the first Allow choice.
   const box = composer("Queue for Codex");
   box.focus();
   fireEvent.keyDown(box, { key: "ArrowUp" });
   expect(document.activeElement).toBe(once);
   fireEvent.keyDown(once, { key: "ArrowDown" });
-  expect(document.activeElement).toBe(session);
-  fireEvent.keyDown(session, { key: "ArrowDown" });
   expect(document.activeElement).toBe(deny);
   fireEvent.keyDown(deny, { key: "ArrowDown" });
   expect(document.activeElement).toBe(box);
-
-  // Pressing "2" sends Allow for this session, swaps the key slot to a spinner while pending,
-  // and keeps choices retryable on failure.
   let rejectAnswer!: (error: Error) => void;
   const answer = vi.spyOn(client, "answer").mockImplementationOnce(
     () =>
@@ -2177,12 +2169,25 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
         rejectAnswer = reject;
       }),
   );
+  box.focus();
+  await user.keyboard("2");
+  expect(answer).not.toHaveBeenCalled();
+  more.focus();
+  await user.keyboard("{ArrowDown}");
+  const session = await screen.findByRole("menuitem", {
+    name: "Allow for this session",
+  });
+  expect(session.getAttribute("aria-keyshortcuts")).toBe("2");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(more));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(answer).not.toHaveBeenCalled();
+
+  // Pressing "2" submits the supplied wider grant with its menu closed.
   once.focus();
   fireEvent.keyDown(once, { key: "2" });
   expect(answer).toHaveBeenCalledWith("c1", "req-1", { option_id: "session" });
-  const hint = session.querySelector('[data-slot="button-key-hint"]');
-  expect(hint).not.toBeNull();
-  expect(hint?.querySelector("svg")).not.toBeNull();
+  expect(more.getAttribute("aria-busy")).toBe("true");
   expect(once.getAttribute("aria-disabled")).toBe("true");
   expect(document.activeElement).toBe(once);
   fireEvent.keyDown(once, { key: "1" });
@@ -2200,6 +2205,47 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   );
   await waitFor(() => expect(document.activeElement).toBe(guidance));
 });
+
+test.each(["once", "session", "deny"] as const)(
+  "an approval submitted by pointer returns the supplied %s option and restores focus",
+  async (choice) => {
+    const onlyOnce = choice === "once";
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+        {
+          ...approval,
+          options: onlyOnce
+            ? approval.options.filter((option) => option.id !== "session")
+            : approval.options,
+        },
+      ]),
+    );
+    const user = userEvent.setup();
+    const answer = vi.spyOn(client, "answer");
+    if (choice === "session") {
+      await user.click(button("More approval options"));
+      await user.click(
+        screen.getByRole("menuitem", { name: "Allow for this session" }),
+      );
+    } else {
+      if (onlyOnce) {
+        expect(
+          screen.queryByRole("button", { name: "More approval options" }),
+        ).toBeNull();
+      }
+      await user.click(button(onlyOnce ? "Allow once" : "Deny"));
+    }
+    await waitFor(() =>
+      expect(answer.mock.calls).toEqual([
+        ["c1", "req-1", { option_id: choice }],
+      ]),
+    );
+    const box = composer(
+      choice === "deny" ? "Tell Codex what to do instead" : "Message Codex",
+    );
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  },
+);
 
 test.each(["answered", "expired"] as const)(
   "a Deny reply waits for the host to mark the request %s before returning focus",

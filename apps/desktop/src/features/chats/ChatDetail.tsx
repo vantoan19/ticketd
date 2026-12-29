@@ -515,7 +515,9 @@ export function ProblemNotice({
                       variant={
                         trailingActions.includes("continue")
                           ? "ghost"
-                          : "outline"
+                          : inPicker
+                            ? "outline"
+                            : "default"
                       }
                       size={actionSize}
                       onClick={() => onAction(action)}
@@ -2183,7 +2185,7 @@ function Conversation({
   const folderPicker = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button size="sm">
           Choose a folder… <ChevronDown aria-hidden />
         </Button>
       </DropdownMenuTrigger>
