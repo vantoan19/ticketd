@@ -189,7 +189,9 @@ import {
 import { Presence, Appear, Shimmer } from "@/components/ui/motion";
 import {
   anchorGroup,
+  ReadingContext,
   useReading,
+  type Reading,
 } from "@/features/chats/use-transcript-scroll";
 import { useNow } from "@/features/chats/use-now";
 import { stretchWords } from "@/features/chats/stretch";
@@ -1775,6 +1777,17 @@ function StretchView({
     setToggled(toggles.get(stretchKey));
   }, [revealed, stretchKey]);
   const reading = useReading();
+  const [inspected, setInspected] = useState(false);
+  const stretchReading = useMemo<Reading>(
+    () => ({
+      ...reading,
+      keep(element, openedId) {
+        if (openedId) setInspected(true);
+        reading.keep(element, openedId);
+      },
+    }),
+    [reading],
+  );
   const part = useRef<HTMLDivElement>(null);
   const rowButton = useRef<HTMLButtonElement>(null);
   const bodyId = useId();
@@ -1783,7 +1796,9 @@ function StretchView({
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
   const bare = always || (!foldingLive && toggled === undefined && kept);
-  const open = bare || (toggled ?? defaultOpen) || found;
+  // A new running Step can add a work line above the Steps already in use.
+  const open =
+    bare || (toggled ?? (defaultOpen || (foldingLive && inspected))) || found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -1809,12 +1824,16 @@ function StretchView({
       hideAuthor={hideAuthor}
     />
   );
-  const rows = previous.map((row, index) => (
-    <Fragment key={row.key}>
-      {!foldingLive && index === current && beforeCurrent}
-      {renderRow(row)}
-    </Fragment>
-  ));
+  const rows = (
+    <ReadingContext value={stretchReading}>
+      {previous.map((row, index) => (
+        <Fragment key={row.key}>
+          {!foldingLive && index === current && beforeCurrent}
+          {renderRow(row)}
+        </Fragment>
+      ))}
+    </ReadingContext>
+  );
   return (
     <div ref={part} className="chat-stretch">
       {!bare && (
