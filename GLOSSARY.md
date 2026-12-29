@@ -200,9 +200,11 @@ ticketd organizes workable outcomes and their supporting context.
 
 ### Plugins
 
-**Connector** (Plugins): A connection that gives Agents tools for a service.
+**Connector** (Plugins): An integration that gives Agents tools for a service and has its own device-local sign-in. Built-in Connectors come with ticketd.
 
-**Plugin**: An Agent Plugins folder that declares connectors, a ticket source, or both.
+**Plugin**: An Agent Plugins folder a person can add that declares Connectors, a Ticket source, or both.
+
+**Connector sign-in**: One verified service account per Connector on this computer. Its saved key lives in the operating system keychain, or in memory for the current session on Linux without Secret Service.
 
 ### Native Chats, Automations, and navigation
 

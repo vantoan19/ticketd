@@ -87,6 +87,21 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Extension approval** belongs to the person in the desktop window. Commands to add or link a folder can only request that approval. The dialog identifies the program and any saved keys it can use. A development link runs subsequent edits without another approval.
 - **Source credentials** live in the device's system keychain, with a session-only fallback on Linux when Secret Service is unavailable. They stay bound to the connection's address. An address change requires fresh credentials before the extension receives even an unsaved account check, preview or request for choices. Saving the new address gives the connection fresh environment and password-command override names, even when returning to a previous address. Other edits keep the saved credentials and override names. `ticketd source CONNECTION show` lists the current names without their values.
 
+### Connectors
+
+- **Sign-in:** Settings › Plugins shows the service, what a sign-in opens and
+  how Agents can use its tools. GitHub displays its existing `gh` sign-in.
+  ticketd checks a pasted Linear key with the service before saving it. A
+  refused check leaves the current sign-in intact.
+- **Device-local credentials:** Each connector has one sign-in. Keys live in
+  the operating system keychain, with a session-only fallback if Linux has no
+  Secret Service. The connector shows the account and workspace. Disconnect
+  removes the local sign-in. A locked keychain can delay deletion of the
+  unlinked key until startup.
+- **Portability:** Connector credentials and sign-in details stay out of sync,
+  exports and backups. Restoring a backup preserves the sign-ins already on
+  this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).
+
 ### Plugin folders
 
 - **Static check.** `ticketd plugin check FOLDER` reads an Agent Plugins 1.1.0 folder with the desktop closed or open. It reports usable servers and their declared hosts, sign-in fields, tools and ticket source. It reads local name registrations to catch conflicts with built-in connectors, ticket sources and other plugins. It runs without opening or migrating the Workspace, installing the folder, starting programs or contacting services.

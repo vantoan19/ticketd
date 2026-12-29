@@ -114,7 +114,7 @@ Installing ticketd's discovery skill does not itself create a model-provider acc
 
 ## Credentials
 
-The GitHub connector reuses environment credentials or the GitHub CLI's existing
+The GitHub integration reuses environment credentials or the GitHub CLI's existing
 authentication. It does not persist those tokens in the ticket workspace or export.
 See the [credential lookup implementation](https://github.com/vantoan19/ticketd/blob/main/crates/ticketd-core/src/source/github/credentials.rs)
 for host-specific environment-variable precedence.
@@ -127,6 +127,16 @@ and Linux other programs running as you can access entries in your credential
 store. Source keys stay out of logs, sync, exports and portable backups.
 The Google desktop app registration bundled by a publisher is separate from a user's
 access and refresh tokens. See [Google Drive and S3 setup](https://ticketd.dev/docs/install#google-drive-and-s3-setup).
+
+When you connect Linear in Settings › Plugins, ticketd sends the pasted key to
+Linear's MCP and GraphQL endpoints to check tool access and verify the account and
+workspace. It saves one key per connector in the operating system credential
+store. On Linux without Secret Service, ticketd keeps the key in memory until it
+closes and shows that the sign-in is for this session. Agents do not receive the
+key. Keys, references, and sign-in details stay out of logs, sync, exports and
+backups. Restoring a backup keeps this computer's sign-ins. Disconnect removes
+the local sign-in and queues removal of its key if the keychain is locked. To
+revoke a Linear API key for other apps too, use your Linear account settings.
 
 Native Chats and Automations never collect or store model-provider OAuth tokens
 or API keys. Each harness (Claude Code, Codex, Antigravity) owns its own sign-in
