@@ -10,12 +10,16 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Today } from "./Today";
 import { TestReads } from "@/lib/workspace-reads/testing";
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  bridge.choices.mockResolvedValue({ items: [], has_more: false });
+});
 afterEach(cleanup);
 
 const bridge = vi.hoisted(() => ({
   list: vi.fn(),
   write: vi.fn(),
+  choices: vi.fn<typeof import("@/lib/api/today").todayClient.choices>(),
 }));
 
 vi.mock("@/lib/api/today", () => ({ todayClient: bridge }));
@@ -150,4 +154,45 @@ test("keeps missing record titles visible and removes the unavailable source act
   fireEvent.click(ticket);
   expect(screen.queryByRole("button", { name: /Open ticket for/ })).toBeNull();
   expect(openTicket).not.toHaveBeenCalled();
+});
+
+test("shows five choices and then ten more and leaves Choose tickets open after adding", async () => {
+  const choices = Array.from({ length: 15 }, (_, number) => ({
+    target: {
+      type: "record" as const,
+      kind: "ticket" as const,
+      id: String(number),
+    },
+    title: `Candidate ${number}`,
+    reference: `T-${number}`,
+    reason: "Ready",
+  }));
+  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+  bridge.choices.mockImplementation(
+    async (_query, _ticketsOnly, offset, limit) => ({
+      items: choices.slice(offset, offset + limit),
+      has_more: offset + limit < choices.length,
+    }),
+  );
+  render(<Today />, { wrapper: TestReads });
+  const list = await screen.findByRole("list", { name: "Available tickets" });
+  expect(list.children).toHaveLength(5);
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("list", { name: "Available tickets" }).children,
+    ).toHaveLength(15),
+  );
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Add Candidate 0" })),
+  );
+  expect(bridge.write).toHaveBeenCalledWith(
+    {
+      operation: "add",
+      target: choices[0]?.target,
+      day: { date: "2026-12-29" },
+    },
+    expect.any(String),
+  );
+  expect(screen.getByRole("list", { name: "Available tickets" })).toBeTruthy();
 });

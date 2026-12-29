@@ -88,6 +88,7 @@ function BoardCard({
   const open = () => onOpen(board.id);
   const rows = () => (
     <CardMenuRows
+      todayId={board.id}
       onOpen={open}
       onRename={() => onRename(board.id)}
       onCopy={() => onCopy(board.id, board.name)}

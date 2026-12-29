@@ -1,3 +1,4 @@
+import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import {
   useEffect,
   useId,
@@ -12,6 +13,7 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { browserClient } from "@/lib/api/browser";
+import { TodayTicketDetails } from "./TodayTicketDetails";
 import type { TodayRow } from "@/lib/api/today";
 
 type Edit = { words?: string; note?: string };
@@ -28,11 +30,12 @@ export function TodayTodo({
   onClose,
   onKeyDown,
   onTick,
+  onRestore,
   onEdit,
   onRemove,
   onTomorrow,
   onLater,
-  onOpenTicket,
+  onOpenRecord,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -49,11 +52,12 @@ export function TodayTodo({
   onClose: () => void;
   onKeyDown: KeyboardEventHandler<HTMLButtonElement>;
   onTick: () => void;
+  onRestore: (() => void) | undefined;
   onEdit: (fields: Edit) => Promise<boolean>;
   onRemove: () => void;
   onTomorrow: () => void;
   onLater: () => void;
-  onOpenTicket: (() => void) | undefined;
+  onOpenRecord: (() => void) | undefined;
   onDragStart: DragEventHandler;
   onDragEnd: DragEventHandler;
   onDragOver: DragEventHandler<HTMLLIElement>;
@@ -61,7 +65,31 @@ export function TodayTodo({
 }) {
   const { todo, source, tick } = row;
   const title = source.title;
+  const recordLabel =
+    todo.target.type === "record"
+      ? (
+          {
+            ticket: "Ticket",
+            plan: "Plan",
+            chat: "Chat",
+            document: "Document",
+            artifact: "Artifact",
+            whiteboard: "Whiteboard",
+          } as const
+        )[todo.target.kind]
+      : null;
+  const sourceLabel =
+    source.trashed || source.missing
+      ? null
+      : source.archived
+        ? `${recordLabel} archived`
+        : source.status === "Canceled" || source.status === "Duplicate"
+          ? source.status
+          : recordLabel === "Ticket"
+            ? source.reference
+            : recordLabel;
   const finished = Boolean(tick?.done);
+  const externalDone = source.externally_owned && source.status === "Done";
   const date = typeof todo.bucket === "object" ? todo.bucket.date : null;
   const carry =
     date && date < day && !finished
@@ -102,11 +130,37 @@ export function TodayTodo({
           <ContextMenuItem onSelect={onToggle}>
             {expanded ? "Close to-do" : "Open to-do"}
           </ContextMenuItem>
-          <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
-            {finished ? "Untick" : "Tick"}
-          </ContextMenuItem>
+          {onOpenRecord && (
+            <ContextMenuItem onSelect={onOpenRecord}>
+              Open {recordLabel}
+            </ContextMenuItem>
+          )}
+          {!externalDone && (
+            <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
+              {finished ? "Untick" : "Tick"}
+            </ContextMenuItem>
+          )}
+          {onRestore && (
+            <ContextMenuItem disabled={disabled || busy} onSelect={onRestore}>
+              Restore
+            </ContextMenuItem>
+          )}
           {!finished && (
             <>
+              {todo.target.type === "text" && (
+                <ContextMenuItem
+                  onSelect={() =>
+                    requestNewTicket({
+                      title,
+                      body: todo.note ?? "",
+                      todayRow: todo.id,
+                    })
+                  }
+                  disabled={disabled || busy}
+                >
+                  Create ticket from this
+                </ContextMenuItem>
+              )}
               <ContextMenuItem
                 disabled={disabled || busy}
                 onSelect={onTomorrow}
@@ -132,20 +186,24 @@ export function TodayTodo({
         onDrop={finished ? undefined : onDrop}
       >
         <div className="today-row-main">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            role="checkbox"
-            aria-checked={finished}
-            aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
-            aria-disabled={disabled || busy}
-            onClick={() => {
-              if (!disabled && !busy) onTick();
-            }}
-          >
-            <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
-          </Button>
+          {externalDone ? (
+            <span />
+          ) : (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              role="checkbox"
+              aria-checked={finished}
+              aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
+              aria-disabled={disabled || busy}
+              onClick={() => {
+                if (!disabled && !busy) onTick();
+              }}
+            >
+              <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
+            </Button>
+          )}
           <button
             type="button"
             className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
@@ -177,9 +235,12 @@ export function TodayTodo({
                 {unavailable}
               </span>
             )}
-            {(carry || attribution || (todo.note && !expanded)) && (
+            {(sourceLabel ||
+              carry ||
+              attribution ||
+              (todo.note && !expanded)) && (
               <span className="block truncate text-xs text-muted-foreground">
-                {[carry, attribution, expanded ? null : todo.note]
+                {[sourceLabel, carry, attribution, expanded ? null : todo.note]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
@@ -228,6 +289,9 @@ export function TodayTodo({
         </div>
         {expanded && (
           <div className="today-row-details pb-3">
+            {source.reference && !source.trashed && !source.missing && (
+              <TodayTicketDetails reference={source.reference} />
+            )}
             <TodayEdit
               row={row}
               disabled={disabled || finished}
@@ -236,15 +300,25 @@ export function TodayTodo({
               onClose={onClose}
             />
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {onOpenTicket && (
+              {onRestore && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={onRestore}
+                  disabled={disabled || busy}
+                >
+                  Restore
+                </Button>
+              )}
+              {onOpenRecord && (
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={onOpenTicket}
-                  aria-label={`Open ticket for ${title}`}
+                  onClick={onOpenRecord}
+                  aria-label={`Open ${recordLabel?.toLowerCase()} for ${title}`}
                 >
-                  Open ticket
+                  Open {recordLabel === "Ticket" ? "ticket" : recordLabel}
                 </Button>
               )}
               {!finished && (

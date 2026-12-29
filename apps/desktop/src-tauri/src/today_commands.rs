@@ -3,7 +3,7 @@ use chrono::{Local, TimeZone};
 use serde::Serialize;
 use ticketd_core::{
     WriteRequest, WriteResult,
-    today::{TodayAction, TodayBucket, TodayChange, TodayRow},
+    today::{TodayAction, TodayBucket, TodayChange, TodayChoices, TodayRow, TodayTarget},
 };
 
 #[derive(Serialize)]
@@ -45,7 +45,61 @@ fn today_write(action: TodayAction, request_id: String) -> Result<TodayChange, B
     }
 }
 
+#[tauri::command]
+fn today_choices(
+    query: Option<String>,
+    tickets_only: bool,
+    offset: u32,
+    limit: u32,
+) -> Result<TodayChoices, BridgeFailure> {
+    let workspace = open_workspace()?;
+    Ok(match query {
+        Some(query) => workspace.today_find(&query, tickets_only, offset, limit)?,
+        None => workspace.today_ready(offset, limit)?,
+    })
+}
+
+#[tauri::command]
+fn today_add_many(
+    targets: Vec<TodayTarget>,
+    day: Option<TodayBucket>,
+    request_id: String,
+) -> Result<Vec<TodayChange>, BridgeFailure> {
+    today_batch(WriteRequest::TodayAddMany { targets, day }, request_id)
+}
+
+#[tauri::command]
+fn today_undo_many(batch: String, request_id: String) -> Result<Vec<TodayChange>, BridgeFailure> {
+    today_batch(
+        WriteRequest::TodayUndoMany { request_id: batch },
+        request_id,
+    )
+}
+
+#[tauri::command]
+fn today_convert(
+    row: String,
+    ticket: String,
+    request_id: String,
+) -> Result<Vec<TodayChange>, BridgeFailure> {
+    today_batch(WriteRequest::TodayConvert { row, ticket }, request_id)
+}
+
+fn today_batch(
+    request: WriteRequest,
+    request_id: String,
+) -> Result<Vec<TodayChange>, BridgeFailure> {
+    match open_workspace()?.write(Some(&request_id), request)? {
+        WriteResult::TodayBatch(changes) => Ok(changes),
+        _ => Err(BridgeFailure::plain("Unexpected Today batch result")),
+    }
+}
+
 command_family![
+    today_convert: blocking,
+    today_add_many: blocking,
+    today_undo_many: blocking,
+    today_choices: blocking,
     today_list: blocking,
     today_write: blocking,
 ];
