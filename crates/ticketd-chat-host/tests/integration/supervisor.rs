@@ -2073,6 +2073,72 @@ async fn stop_during_a_pending_submission_interrupts_its_turn_and_keeps_unsent_i
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_late_connector_outcome_rides_the_next_person_input_once() {
+    use ticketd_core::connector_calls::{
+        ChangeEnd, ChangeOwner, ChangeStart, DEVELOPMENT_CONNECTOR, NewChange,
+    };
+
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("Please change that note.").await;
+    f.wait_for_submissions(1).await;
+    let mut core = f.core();
+    let outcome = NewChange {
+        id: uuid::Uuid::new_v4(),
+        owner: ChangeOwner {
+            chat_id: f.chat.id.clone(),
+            run_id: None,
+            generation: core.chat_change_cursor().unwrap().0,
+        },
+        turn_id: core.chat(&f.chat.id).unwrap().active_turn.unwrap().id,
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: DEVELOPMENT_CONNECTOR,
+        tool: "update_note",
+        fingerprint: [1; 32],
+        place: "note-1".into(),
+        target: "The example note".into(),
+        again: false,
+    };
+    assert!(matches!(
+        core.open_connector_change(&outcome, || true).unwrap(),
+        ChangeStart::Opened { .. }
+    ));
+    f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+
+    core.finish_connector_change(
+        outcome.id,
+        &outcome.owner,
+        ChangeEnd::NotMade {
+            why: "The person declined this connector change.",
+            next: "Continue without making the change.",
+        },
+    )
+    .unwrap();
+    drop(core);
+    settle(&f.host).await;
+    assert_eq!(f.submits().len(), 1, "a saved outcome never starts a turn");
+
+    let reply = f.send("What happened?").await;
+    let submits = f.wait_for_submissions(2).await;
+    assert_eq!(f.message(&reply.id).text, "What happened?");
+    assert!(submits[1].text.contains("The example note: not made."));
+    assert!(submits[1].text.contains(&outcome.id.to_string()));
+
+    f.emit(turn_ended(
+        NativeTurnId::new("turn-2"),
+        TurnOutcome::Completed,
+    ))
+    .await;
+    let notes = f.core().pending_connector_change_notes(&f.chat.id).unwrap();
+    assert!(notes.is_empty());
+
+    f.send("Continue.").await;
+    let submits = f.wait_for_submissions(3).await;
+    assert_eq!(submits[2].text, "Continue.");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_nonreturning_submit_preserves_late_evidence_and_does_not_block_stop_or_quit() {
     let f = Fixture::new(FakeAdapter::codex());
     let _reply = f.fake.hold_next_submit();

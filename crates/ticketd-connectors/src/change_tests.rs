@@ -579,6 +579,91 @@ async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
     assert_eq!(fixture.sends(), 1);
 }
 
+#[tokio::test]
+async fn only_printing_an_explicit_terminal_lookup_consumes_the_pending_note() {
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let caller = fixture.caller(&fixture.chat);
+    let command = request("development", "one", "finished", false);
+    let id = command.id;
+    let (answer, printed) = broker
+        .clone()
+        .answers_with_receipt(caller.clone(), command)
+        .await;
+    assert_eq!(page(answer).state, CallState::Made);
+    assert!(printed.is_none());
+
+    let find_notes = || {
+        fixture
+            .workspace()
+            .pending_connector_change_notes(&fixture.chat)
+            .unwrap()
+    };
+    let (answer, printed) = broker
+        .clone()
+        .answers_with_receipt(caller.clone(), result(id))
+        .await;
+    assert_eq!(page(answer).state, CallState::Made);
+    drop(printed);
+    assert_eq!(find_notes().len(), 1);
+
+    let (answer, printed) = broker
+        .clone()
+        .answers_with_receipt(caller, result(id))
+        .await;
+    assert_eq!(page(answer).state, CallState::Made);
+    broker.acknowledge_result(printed.unwrap()).unwrap();
+    assert!(find_notes().is_empty());
+    assert_eq!(fixture.sends(), 1);
+}
+
+#[tokio::test]
+async fn connector_shutdown_keeps_inflight_success_or_records_an_unconfirmed_outcome() {
+    for (grace, expected, note) in [
+        (Duration::from_secs(10), CallState::Made, "made."),
+        (Duration::ZERO, CallState::NotConfirmed, "not confirmed."),
+    ] {
+        let fixture = Fixture::new();
+        let broker = fixture.broker();
+        let command = request("development", "one", "hold reply", false);
+        let id = command.id;
+        let waiting = tokio::spawn(
+            broker
+                .clone()
+                .answers(fixture.caller(&fixture.chat), command),
+        );
+        fixture.arrived().await;
+
+        let shutdown = tokio::task::spawn_blocking(move || broker.shutdown_with_grace(grace));
+        assert!(
+            matches!(waiting.await.unwrap(), AppReply::Error { code, .. } if code == "inactive_session")
+        );
+        if !grace.is_zero() {
+            fixture.service.release.add_permits(1);
+        }
+        shutdown.await.unwrap().unwrap();
+        let reopened = fixture.workspace();
+        let owner = fixture.owner(&fixture.chat);
+        assert_eq!(
+            reopened
+                .connector_change_result(&owner, id)
+                .unwrap()
+                .unwrap()
+                .state,
+            expected,
+        );
+        let notes = reopened
+            .pending_connector_change_notes(&fixture.chat)
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].1.contains(note));
+        assert_eq!(fixture.sends(), 1);
+        if grace.is_zero() {
+            fixture.service.release.add_permits(1);
+        }
+    }
+}
+
 #[test]
 fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let fixture = Fixture::new();
