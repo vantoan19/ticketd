@@ -108,6 +108,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   Check the item in the service before proposing a further change there.
   Stop prevents new sends, and an already sent change retains its outcome.
   Development builds include a synthetic change for testing.
+- **Receipts and recent activity:** The Chat shows which external changes
+  were made, declined, blocked or could not be confirmed. Open a confirmed
+  item at its service or expand its Step to see the reviewed input and how it
+  was allowed. The connector's page links recent calls to their Chats. Both
+  views use ticketd's call history, which stays with the Chat in Workspace
+  backups. Service replies are kept in memory. A reply printed by a command
+  can still appear in the Chat like any other command output.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and portable backups. Local safety snapshots may retain references
   and sign-in details. The key stays in the credential store. Restoring a

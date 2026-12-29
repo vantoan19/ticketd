@@ -764,7 +764,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     };
     assert!(
         !workspace
-            .claim_connector_change(&sending, Some(&approval), || true)
+            .claim_connector_change(&sending, &approval, true, || true)
             .unwrap()
     );
     approve(&mut workspace, &fixture.chat, &approval);
@@ -774,17 +774,17 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     };
     assert!(
         !workspace
-            .claim_connector_change(&sending, Some(&changed), || true)
+            .claim_connector_change(&sending, &changed, true, || true)
             .unwrap()
     );
     assert!(
         workspace
-            .claim_connector_change(&sending, Some(&approval), || true)
+            .claim_connector_change(&sending, &approval, true, || true)
             .unwrap()
     );
     assert!(
         !workspace
-            .claim_connector_change(&sending, Some(&approval), || true)
+            .claim_connector_change(&sending, &approval, true, || true)
             .unwrap()
     );
 
@@ -806,7 +806,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         );
         assert!(
             !workspace
-                .claim_connector_change(call, Some(&approval), || true)
+                .claim_connector_change(call, &approval, true, || true)
                 .unwrap()
         );
     }
@@ -1243,7 +1243,7 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
 
     assert!(
         !workspace
-            .claim_connector_change(&waiting, Some(&stale_approval), || true)
+            .claim_connector_change(&waiting, &stale_approval, true, || true)
             .unwrap()
     );
     let outcome = workspace
@@ -1251,4 +1251,87 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
         .unwrap()
         .unwrap();
     assert_eq!(outcome.state, CallState::Blocked);
+}
+
+#[tokio::test]
+async fn receipt_and_recent_activity_reopen_from_saved_calls() {
+    use ticketd_core::connector_calls::ConnectorOutcome;
+
+    let fixture = Fixture::new();
+    let command = request(
+        DEVELOPMENT_CONNECTOR,
+        "one",
+        "keep this reply out of the Workspace",
+        false,
+    );
+    let id = command.id;
+    let result = page(
+        fixture
+            .broker()
+            .answers(fixture.caller(&fixture.chat), command)
+            .await,
+    );
+    assert_eq!(result.state, CallState::Made);
+    assert_eq!(result.answer.as_deref(), Some(UNPRINTED_REPLY));
+
+    let first = fixture.workspace();
+    let turn = first.chat(&fixture.chat).unwrap().active_turn.unwrap().id;
+    let receipt = first
+        .connector_change_receipt(&fixture.chat, &turn, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.summary.outcome, ConnectorOutcome::Made);
+    assert_eq!(receipt.summary.target, "Fixture note");
+    assert_eq!(
+        receipt.summary.link.as_deref(),
+        Some("https://fixture.example.test/note"),
+    );
+    assert!(receipt.allowed_at.is_some());
+    let input = receipt.approved_input.as_ref().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&input.exact).unwrap(),
+        json!({"id": "one", "text": "keep this reply out of the Workspace"}),
+    );
+    assert!(!format!("{receipt:?}").contains(UNPRINTED_REPLY));
+    drop(first);
+
+    let reopened = fixture.workspace();
+    assert_eq!(
+        reopened
+            .connector_change_receipt(&fixture.chat, &turn, id)
+            .unwrap(),
+        Some(receipt.clone()),
+    );
+    assert!(
+        reopened
+            .connector_change_receipt("another-chat", &turn, id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        reopened
+            .connector_change_receipt(&fixture.chat, "another-turn", id)
+            .unwrap()
+            .is_none()
+    );
+    let recent = reopened
+        .recent_connector_calls(DEVELOPMENT_CONNECTOR)
+        .unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].id, id.to_string());
+    assert_eq!(recent[0].chat_id, fixture.chat);
+    assert_eq!(recent[0].summary, receipt.summary);
+    assert_eq!(
+        reopened
+            .connector_last_used_at(DEVELOPMENT_CONNECTOR)
+            .unwrap()
+            .as_deref(),
+        Some(recent[0].started_at.as_str()),
+    );
+    assert!(
+        reopened
+            .recent_connector_calls("linear")
+            .unwrap()
+            .is_empty()
+    );
 }

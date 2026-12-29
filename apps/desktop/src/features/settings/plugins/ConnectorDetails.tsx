@@ -1,3 +1,4 @@
+import { RecentConnectorCalls } from "@/features/settings/plugins/RecentConnectorCalls";
 import { useState } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Button } from "@/components/ui/button";
@@ -120,6 +121,7 @@ export function ConnectorDetails({
             </SettingsList>
           </SettingsSection>
         )}
+      <RecentConnectorCalls connector={connector} />
       <SettingsSection title="Details">
         <SettingsList>
           {connector.account && (

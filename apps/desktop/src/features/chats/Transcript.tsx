@@ -1,3 +1,7 @@
+import {
+  ConnectorReceipt,
+  ConnectorStepDetails,
+} from "@/features/chats/ConnectorReceipt";
 import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
 import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
@@ -1263,6 +1267,7 @@ export const StepRow = memo(function StepRow({
       (step.kind === "run" && Boolean(step.command)) ||
       (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
       Boolean(step.output) ||
+      Boolean(step.ticketd?.[0]?.receipt) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
       Boolean(
@@ -1462,9 +1467,13 @@ export const StepRow = memo(function StepRow({
       {call?.connector === "linear" && call.recovery && (
         <ChatConnectorRecovery recovery={call.recovery} />
       )}
-      {open && (detail || diffExpandable) && (
-        <StepDetail id={id} step={step} harness={harness} />
-      )}
+      {open &&
+        (detail || diffExpandable) &&
+        (call?.receipt ? (
+          <ConnectorStepDetails id={id} receipt={call.receipt} />
+        ) : (
+          <StepDetail id={id} step={step} harness={harness} />
+        ))}
     </>
   );
 });
@@ -1976,6 +1985,11 @@ const TurnView = memo(function TurnView({
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
 }) {
+  const connectorChanges = turn.rows.flatMap((row) =>
+    row.kind === "step" && row.step.ticketd?.[0]?.receipt
+      ? [row.step.ticketd[0].receipt.summary]
+      : [],
+  );
   const density = useTranscriptDetail();
   const inSubAgent = useContext(InSubAgent);
   const subAgentBranch = useContext(SubAgentsContext);
@@ -2404,6 +2418,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
+      {!turn.live && <ConnectorReceipt changes={connectorChanges} />}
       <ChatGitCommitCards
         chat={chat}
         turn={turn}

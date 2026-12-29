@@ -308,7 +308,8 @@ impl Workspace {
     pub fn claim_connector_change(
         &mut self,
         call: &NewChange,
-        approval: Option<&ConnectorApproval>,
+        approval: &ConnectorApproval,
+        asked_person: bool,
         still_current: impl FnOnce() -> bool,
     ) -> Result<bool, Error> {
         self.chat_write(|db| {
@@ -337,29 +338,30 @@ impl Workspace {
                 return Ok(false);
             }
             let prior = latest_uncertain(db, call)?;
-            if prior != approval.and_then(|approval| approval.prior_uncertain_call) {
+            if prior != approval.prior_uncertain_call {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(false);
             }
-            let approved = match approval {
-                Some(approval) if approval.call_id == call.id
-                    && approval.tool_review.as_ref() == Some(&call.review) =>
-                {
-                    approval_is_current(db, &call.owner.chat_id, approval, selected)?
-                }
-                None => selected == ToolChoice::Allow && prior.is_none(),
-                _ => false,
+            if approval.call_id != call.id || approval.tool_review.as_ref() != Some(&call.review) {
+                return Ok(false);
+            }
+            let approved = if asked_person {
+                approval_is_current(db, &call.owner.chat_id, approval, selected)?
+            } else {
+                selected == ToolChoice::Allow && prior.is_none()
             };
             if !approved {
                 return Ok(false);
             }
+            // The requested input is diagnostic history. Service replies stay in memory.
+            let approved_input = serde_json::to_string(approval)?;
             Ok(db.execute(
-                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}
+                &format!("UPDATE connector_calls SET state = 'sending', sent_at = {NOW}, approved_input = ?8
                           WHERE id = ?1 AND generation = ?2 AND fingerprint = ?3 AND state = 'waiting'
                             AND chat_id = ?4 AND run_id IS ?5 AND connector = ?6 AND place = ?7
                             AND EXISTS(SELECT 1 FROM chats WHERE id = ?4 AND NOT trashed)"),
                 params![id, call.owner.generation, call.fingerprint, call.owner.chat_id,
-                    call.owner.run_id, call.connector, call.place],
+                    call.owner.run_id, call.connector, call.place, approved_input],
             )? == 1)
         })
     }

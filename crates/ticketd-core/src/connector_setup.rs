@@ -73,6 +73,9 @@ pub struct PluginConnector {
     pub uses_browser: bool,
     pub status: PluginConnectorStatus,
     pub account: Option<PluginConnectorAccount>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
 }
 
 impl PluginConnector {
@@ -93,6 +96,7 @@ impl PluginConnector {
                 NotSignedIn => PluginConnectorStatus::Disconnected,
                 NotInstalled | Unavailable => PluginConnectorStatus::Unavailable,
             },
+            last_used_at: None,
             account: readiness.login.map(|name| PluginConnectorAccount {
                 name,
                 details: Some(readiness.host),
@@ -112,6 +116,7 @@ impl PluginConnector {
             asks: "Change a synthetic note.",
             sign_in: PluginConnectorSignIn::NoneRequired,
             uses_browser: false,
+            last_used_at: None,
             status: PluginConnectorStatus::Connected,
             account: None,
         }
@@ -129,6 +134,7 @@ impl PluginConnector {
             sign_in: PluginConnectorSignIn::BrowserOrApiKey,
             uses_browser,
             status,
+            last_used_at: None,
             account: sign_in.map(|verified| PluginConnectorAccount {
                 name: verified.account.name.clone(),
                 details: Some(verified.account.workspace.clone()),
