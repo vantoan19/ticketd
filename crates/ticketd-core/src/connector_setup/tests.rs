@@ -917,3 +917,126 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
             .is_empty()
     );
 }
+
+#[test]
+fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
+    use crate::connector_calls::{ReviewedConnectorTool, ToolChoice};
+    use crate::source::ExtensionRegistry;
+
+    let root = tempfile::tempdir().unwrap();
+    let origin = root.path().join("folder");
+    std::fs::create_dir(&origin).unwrap();
+    std::fs::write(
+        origin.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"harbor"}"#,
+    ).unwrap();
+    let manifest = origin.join("mcp.json");
+    let original = r#"{
+        "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+        "mcpServers":{"crm":{
+          "type":"streamable-http","url":"https://harbor.test/mcp",
+          "extensions":{"dev.ticketd":{"tools":{"find":{"kind":"read"},"read_again":{"kind":"read"}}}}
+        }}
+    }"#;
+    std::fs::write(&manifest, original).unwrap();
+    let plugins = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+    let approved = plugins.add(plugins.prepare(&origin).unwrap()).unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let tool = |name: &str| FolderTool {
+        shape: ToolShape {
+            name: name.into(),
+            kind: ToolKind::Read,
+            input: serde_json::json!({"type":"object"}),
+            output: None,
+        },
+        description: name.into(),
+    };
+    let pending = workspace
+        .begin_folder_connector_sign_in(
+            approved.clone(),
+            &approved.folder.servers[0],
+            BTreeMap::new(),
+        )
+        .unwrap();
+    workspace
+        .complete_folder_connector_sign_in(
+            pending
+                .check(vec![tool("find"), tool("read_again")])
+                .unwrap(),
+            &plugins,
+        )
+        .unwrap();
+    let connector = "plugin:harbor:crm";
+    let review = |tool: FolderTool| {
+        ReviewedConnectorTool::new(
+            connector,
+            &tool.shape.name,
+            &tool.description,
+            ToolKind::Read,
+            &serde_json::json!({"input": tool.shape.input, "output": tool.shape.output}),
+        )
+    };
+    let old_find = workspace
+        .review_connector_tools(
+            connector,
+            &[review(tool("find")), review(tool("read_again"))],
+        )
+        .unwrap()
+        .remove(0);
+    workspace
+        .choose_connector_tools(&[old_find.key], true, ToolChoice::Ask)
+        .unwrap();
+    std::fs::write(
+        &manifest,
+        original.replace(
+            r#""read_again":{"kind":"read"}"#,
+            r#""read_again":{"kind":"read","now":"find"},"list":{"kind":"read"}"#,
+        ),
+    )
+    .unwrap();
+    let (staged, _) = plugins.prepare_update("harbor").unwrap();
+    let updated = plugins.add(staged).unwrap();
+    let entry = &updated.folder.servers[0];
+    assert!(
+        workspace
+            .resume_plugin_connector(&plugins, &approved, &updated, entry)
+            .unwrap()
+    );
+    assert!(
+        workspace
+            .folder_connector_tools(
+                &ConnectorId::from_plugin(&updated.folder, &entry.name).unwrap(),
+                &updated.revision
+            )
+            .unwrap()
+            .is_empty()
+    );
+    let checked = workspace
+        .resumed_folder_sign_in(updated.clone(), entry)
+        .unwrap()
+        .check(vec![tool("find"), tool("read_again"), tool("list")])
+        .unwrap();
+    workspace
+        .refresh_resumed_folder_tools(&plugins, checked)
+        .unwrap();
+    let choices = workspace
+        .review_connector_tools(
+            connector,
+            &[
+                review(tool("find")),
+                review(tool("read_again")),
+                review(tool("list")),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        choices
+            .iter()
+            .map(|choice| choice.choice)
+            .collect::<Vec<_>>(),
+        [ToolChoice::Ask, ToolChoice::Block, ToolChoice::Block]
+    );
+    assert_eq!(choices[1].review.as_deref(), Some("changed"));
+    assert_eq!(choices[2].review.as_deref(), Some("new"));
+}

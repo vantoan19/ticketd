@@ -268,6 +268,30 @@ pub(crate) fn review(
     tools: &[ReviewedConnectorTool],
     rotate_revision: bool,
 ) -> Result<Vec<ConnectorToolSetting>, Error> {
+    review_plugin(db, connector, tools, rotate_revision, &[])
+}
+
+pub(crate) fn mark_plugin_changes(
+    db: &Connection,
+    connector: &str,
+    changed_tools: &[String],
+) -> Result<(), Error> {
+    for tool in changed_tools {
+        db.execute(
+            "UPDATE connector_tool_settings SET active = 0 WHERE connector = ?1 AND tool = ?2",
+            params![connector, tool],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn review_plugin(
+    db: &Connection,
+    connector: &str,
+    tools: &[ReviewedConnectorTool],
+    rotate_revision: bool,
+    added_tools: &[String],
+) -> Result<Vec<ConnectorToolSetting>, Error> {
     let mut query =
         db.prepare("SELECT tool FROM connector_tool_settings WHERE connector = ?1 AND active")?;
     let previous = query
@@ -304,7 +328,7 @@ pub(crate) fn review(
             old => {
                 let review = if old.is_some() {
                     Some("changed")
-                } else if known {
+                } else if known || added_tools.contains(&tool.tool) {
                     Some("new")
                 } else {
                     None

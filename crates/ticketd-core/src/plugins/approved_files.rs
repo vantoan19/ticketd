@@ -38,12 +38,7 @@ fn hash(path: &Path) -> io::Result<[u8; 32]> {
     Ok(digest.finalize().into())
 }
 
-fn entries(
-    root: &Path,
-    origin: &Path,
-    relative: &Path,
-    result: &mut Vec<Entry>,
-) -> io::Result<()> {
+fn entries(root: &Path, origin: &Path, relative: &Path, result: &mut Vec<Entry>) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
 
@@ -54,13 +49,17 @@ fn entries(
         relative: relative.to_path_buf(),
         #[cfg(unix)]
         mode: meta.mode(),
-        file: meta.is_file().then(|| Stamp::read(&path, &meta)).transpose()?,
+        file: meta
+            .is_file()
+            .then(|| Stamp::read(&path, &meta))
+            .transpose()?,
         origin: None,
     };
     if let Some(file) = &entry.file
         && let Ok(path) = super::paths::inside(origin, relative)
         && let Ok(meta) = path.symlink_metadata()
-        && meta.is_file() && meta.len() == file.size
+        && meta.is_file()
+        && meta.len() == file.size
         && let Ok(stamp) = Stamp::read(&path, &meta)
         && stamp.hash == file.hash
     {
@@ -103,7 +102,11 @@ pub(super) fn matches(package: &Path, installed: &Path, expected: [u8; 32]) -> i
     Ok(true)
 }
 
-pub(super) fn origin_matches(package: &Path, origin: &Path, expected: [u8; 32]) -> io::Result<bool> {
+pub(super) fn origin_matches(
+    package: &Path,
+    origin: &Path,
+    expected: [u8; 32],
+) -> io::Result<bool> {
     match origin.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(error),
@@ -122,12 +125,16 @@ pub(super) fn origin_matches(package: &Path, origin: &Path, expected: [u8; 32]) 
 pub(super) fn changed_files(
     package: &Path,
     candidate: &Path,
+    installed: &Path,
     expected: [u8; 32],
 ) -> io::Result<usize> {
     let approved = BTreeSet::new();
     let mut changed = 0;
     for entry in read(package, expected)? {
-        if entry.file.is_some() && !entry.matches(candidate, false).unwrap_or(false) {
+        if entry.file.is_some()
+            && (!entry.matches(candidate, false).unwrap_or(false)
+                || !entry.matches(installed, false).unwrap_or(false))
+        {
             changed += 1;
         }
         approved.insert(entry.relative);
@@ -186,7 +193,9 @@ impl Entry {
                 Ok(meta.is_file()
                     && meta.len() == stamp.size
                     && (if origin {
-                        self.origin.as_ref().is_some_and(|stamp| stamp.unchanged(&meta))
+                        self.origin
+                            .as_ref()
+                            .is_some_and(|stamp| stamp.unchanged(&meta))
                     } else {
                         stamp.unchanged(&meta)
                     } || stamp.hash == hash(&path)?))

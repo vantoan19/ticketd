@@ -30,6 +30,7 @@ pub struct PreparedPlugin {
     folder: Folder,
     revision: String,
     replacing: Option<Uuid>,
+    tool_changes: BTreeMap<String, ToolChanges>,
 }
 
 impl PreparedPlugin {
@@ -52,9 +53,17 @@ pub struct ApprovedPlugin {
     #[serde(skip)]
     connection_fingerprints: BTreeMap<String, [u8; 32]>,
     #[serde(skip)]
+    tool_changes: BTreeMap<String, ToolChanges>,
+    #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
     pub(crate) generation: Uuid,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct ToolChanges {
+    added: Vec<String>,
+    changed: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -71,9 +80,23 @@ struct Record {
     development: bool,
     #[serde(default)]
     connection_fingerprints: BTreeMap<String, [u8; 32]>,
+    #[serde(default)]
+    tool_changes: BTreeMap<String, ToolChanges>,
 }
 
 impl ApprovedPlugin {
+    pub(crate) fn added_tools(&self, server: &str) -> &[String] {
+        self.tool_changes
+            .get(server)
+            .map_or(&[], |change| change.added.as_slice())
+    }
+
+    pub(crate) fn changed_tools(&self, server: &str) -> &[String] {
+        self.tool_changes
+            .get(server)
+            .map_or(&[], |change| change.changed.as_slice())
+    }
+
     pub(crate) fn can_resume(&self, previous: &Self, server: &ServerEntry) -> bool {
         self.folder.name == previous.folder.name
             && self
@@ -126,6 +149,7 @@ impl PluginRegistry {
             folder,
             revision,
             replacing: replacing.map(|(_, generation)| generation),
+            tool_changes: BTreeMap::new(),
         })
     }
 
@@ -141,12 +165,31 @@ impl PluginRegistry {
         if before.folder.name != name {
             return Err(FolderError::Refused("The plugin is unavailable.".into()));
         }
-        let prepared = self.prepare_copy(&record.origin, Some((name, record.package)))?;
+        let mut prepared = self.prepare_copy(&record.origin, Some((name, record.package)))?;
         let package = registry.join(record.package.to_string());
         let changed_files = record.files.map_or(Ok(0), |files| {
-            approved_files::changed_files(&package, prepared.copy.path(), files)
+            approved_files::changed_files(
+                &package,
+                prepared.copy.path(),
+                &package.join(super::store::PACKAGE_DIR),
+                files,
+            )
         })?;
         let review = PluginReview::between(&before.folder, &prepared.folder, changed_files);
+        prepared.tool_changes = review
+            .servers
+            .iter()
+            .filter(|server| !server.new_tools.is_empty() || !server.changed_tools.is_empty())
+            .map(|server| {
+                (
+                    server.name.clone(),
+                    ToolChanges {
+                        added: server.new_tools.clone(),
+                        changed: server.changed_tools.clone(),
+                    },
+                )
+            })
+            .collect();
         Ok((prepared, review))
     }
 
@@ -158,6 +201,7 @@ impl PluginRegistry {
             folder,
             revision,
             replacing,
+            tool_changes,
         } = prepared;
         if registry != self.approved {
             return Err(io::Error::other("Choose the folder again in this workspace.").into());
@@ -198,6 +242,7 @@ impl PluginRegistry {
                 .iter()
                 .map(|server| (server.name.clone(), connection_fingerprint(server)))
                 .collect(),
+            tool_changes,
         };
         let destination = registry.join(record.package.to_string());
         copy.install(&registry, &destination)?;
@@ -239,6 +284,7 @@ impl PluginRegistry {
             development: record.development,
             changes_pending: false,
             connection_fingerprints: record.connection_fingerprints,
+            tool_changes: record.tool_changes,
             generation: record.package,
         })
     }
@@ -440,6 +486,9 @@ impl PluginRegistry {
         revision: &str,
     ) -> Result<Vec<rmcp::model::Tool>, StartError> {
         let record = self.program_record(plugin, revision)?;
+        if !self.program_approval_current(plugin, revision, record.package) {
+            return Err(StartError::NotApproved);
+        }
         let path = self.program_tools_path(record.package, server)?;
         match File::open(path) {
             Ok(file) => serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| {
@@ -586,7 +635,14 @@ impl PluginRegistry {
             })
         };
         if self.installed_matches(registry, record).unwrap_or(false)
-            && (record.development || origin_matches())
+            && if record.development {
+                record
+                    .origin
+                    .canonicalize()
+                    .is_ok_and(|origin| origin == record.origin)
+            } else {
+                origin_matches()
+            }
         {
             return false;
         }
@@ -640,6 +696,7 @@ impl PluginRegistry {
             development: record.development,
             changes_pending,
             connection_fingerprints: record.connection_fingerprints,
+            tool_changes: record.tool_changes,
             generation: record.package,
         })
     }
@@ -655,7 +712,7 @@ impl PluginRegistry {
 fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
     let mut digest = Sha256::new();
     let mut field = |value: &[u8]| {
-        digest.update(value.len().to_le_bytes());
+        digest.update((value.len() as u64).to_le_bytes());
         digest.update(value);
     };
     if let Some(remote) = server.remote() {
@@ -664,8 +721,10 @@ fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
         let mut headers = remote.headers().keys().collect::<Vec<_>>();
         headers.sort_by_key(|name| name.as_str());
         for name in headers {
+            field(b"header");
             field(name.as_str().as_bytes());
             for value in remote.headers().get_all(name) {
+                field(b"value");
                 field(value.as_bytes());
             }
         }
@@ -673,6 +732,7 @@ fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
         field(b"program");
     }
     for setting in &server.sign_in_fields {
+        field(b"setting");
         field(setting.key.as_bytes());
         field(&[u8::from(setting.secret)]);
         field(setting.header().unwrap_or_default().as_bytes());

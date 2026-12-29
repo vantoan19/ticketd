@@ -284,7 +284,13 @@ impl Workspace {
                             &program,
                             references,
                         )?;
-                        policy::review(tx, pending.id.as_str(), &reviewed, true)?;
+                        policy::review_plugin(
+                            tx,
+                            pending.id.as_str(),
+                            &reviewed,
+                            true,
+                            pending.plugin.added_tools(&pending.server),
+                        )?;
                         Ok(current.into_references())
                     },
                 )

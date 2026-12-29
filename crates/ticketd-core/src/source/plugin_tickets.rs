@@ -111,7 +111,7 @@ impl PluginSource {
             .folder
             .servers
             .iter()
-            .find(|server| server.program().is_some() && server.tickets.is_some())?;
+            .find(|server| server.program.is_some() && server.tickets.is_some())?;
         let tickets = server.tickets.as_ref()?;
         Some(Self {
             registry,
