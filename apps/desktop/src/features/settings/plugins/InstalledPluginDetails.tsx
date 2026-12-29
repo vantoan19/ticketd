@@ -1,0 +1,376 @@
+import { useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { StatusLabel } from "@/components/ui/status-label";
+import { Switch } from "@/components/ui/switch";
+import { Plug } from "@/features/settings/icons";
+import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
+import {
+  SettingsList,
+  SettingsListFooter,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import {
+  pluginFoldersClient,
+  type InstalledPlugin,
+  type PluginProgram,
+  type PluginUpdateReview,
+} from "@/lib/api/plugin-folders";
+import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import { workspaceClient } from "@/lib/api/workspace";
+
+import {
+  PluginFolderContents,
+  PluginProgramWarning,
+} from "./PluginFolderContents";
+import { pluginByline } from "./plugin-folder-byline";
+
+type Review = { development: boolean } | { update: PluginUpdateReview };
+
+export function InstalledPluginDetails({
+  plugin,
+  connectors,
+  onBack,
+  onChanged,
+}: {
+  plugin: InstalledPlugin;
+  connectors: PluginConnector[];
+  onBack: () => void;
+  onChanged: (plugin?: InstalledPlugin) => void;
+}) {
+  const [review, setReview] = useState<Review | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [checkMessage, setCheckMessage] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const stoppedPrograms = connectors.filter(
+    (connector) => connector.program_stopped,
+  );
+  const firstStopped = stoppedPrograms[0];
+  const stopped = plugin.changes_pending || Boolean(firstStopped);
+
+  async function run(action: string, effect: () => Promise<void>) {
+    setBusy(true);
+    setFailure(null);
+    setCheckMessage(null);
+    try {
+      await effect();
+    } catch (reason) {
+      setFailure(describeFailure(reason, action));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function showReview(next: Review, button: HTMLElement) {
+    opener.current = button;
+    setFailure(null);
+    setReview(next);
+    setReviewOpen(true);
+  }
+
+  function reviewUpdate(button: HTMLButtonElement) {
+    void run("prepare the plugin update", async () => {
+      showReview(
+        { update: await pluginFoldersClient.prepareUpdate(plugin.folder.name) },
+        button,
+      );
+    });
+  }
+
+  function confirm() {
+    if (!review) return;
+    void run("save the plugin approval", async () => {
+      const updated =
+        "update" in review
+          ? await pluginFoldersClient.approve(review.update.id)
+          : await pluginFoldersClient.develop(
+              plugin.folder.name,
+              review.development,
+            );
+      setReviewOpen(false);
+      onChanged(updated);
+    });
+  }
+
+  function cancel() {
+    if (!review || busy) return;
+    void run("cancel the plugin review", async () => {
+      if ("update" in review)
+        await pluginFoldersClient.cancel(review.update.id);
+      setReviewOpen(false);
+    });
+  }
+
+  function tryAgain(connector: PluginConnector) {
+    void run("restart the plugin program", async () => {
+      await pluginsClient.retryProgram(connector.id);
+      onChanged();
+    });
+  }
+
+  return (
+    <SettingsDrillIn
+      parent="plugins"
+      label={plugin.folder.display_name}
+      icon={Plug}
+      titleAccessory={
+        stopped && <StatusLabel tone="attention">Stopped</StatusLabel>
+      }
+      lede={
+        plugin.changes_pending
+          ? "Its files changed. It stays off until you approve the changes."
+          : (firstStopped?.program_error ??
+            (firstStopped
+              ? "Its program stopped repeatedly. ticketd waits for you to start it again."
+              : pluginByline(plugin.folder)))
+      }
+      onBack={onBack}
+      scrollTitleIntoView
+      headerAction={
+        plugin.changes_pending ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            onClick={(event) => reviewUpdate(event.currentTarget)}
+          >
+            Review changes…
+          </Button>
+        ) : firstStopped ? (
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            onClick={() => tryAgain(firstStopped)}
+          >
+            <DesktopIcon name="RefreshCw" />
+            Try again
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              void run("look for plugin updates", async () => {
+                const updated = (await pluginFoldersClient.list()).find(
+                  (folder) => folder.folder.name === plugin.folder.name,
+                );
+                onChanged(updated);
+                if (updated && !updated.changes_pending)
+                  setCheckMessage("No changes found.");
+              });
+            }}
+          >
+            Look for updates
+          </Button>
+        )
+      }
+    >
+      {failure && !reviewOpen && (
+        <FailureAlert size="compact" failure={failure} />
+      )}
+      {checkMessage && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {checkMessage}
+        </p>
+      )}
+      <PluginFolderContents
+        folder={plugin.folder}
+        origin={plugin.origin}
+        stopped={plugin.changes_pending}
+      />
+      <SettingsSection title="Updates">
+        <SettingsList>
+          <SettingsRow
+            title="Development mode"
+            description="Keep running when files in this folder change. For plugins you’re writing."
+            trailing={
+              <Switch
+                size="compact"
+                aria-label="Development mode"
+                checked={plugin.development}
+                disabled={busy}
+                onCheckedChange={(enabled) => {
+                  const active = document.activeElement;
+                  if (active instanceof HTMLElement)
+                    showReview({ development: enabled }, active);
+                }}
+              />
+            }
+          />
+          {stoppedPrograms.slice(1).map((connector) => (
+            <SettingsRow
+              key={connector.id}
+              title={connector.name}
+              description={
+                connector.program_error ?? "The program stopped repeatedly."
+              }
+              trailing={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => tryAgain(connector)}
+                >
+                  Try again
+                </Button>
+              }
+            />
+          ))}
+          <SettingsListFooter
+            actions={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  void run("open the plugin folder", () =>
+                    workspaceClient.reveal(plugin.origin),
+                  );
+                }}
+              >
+                Show folder
+              </Button>
+            }
+          >
+            {plugin.development
+              ? "Development mode is on for this folder. Changes run without another approval."
+              : "ticketd stops this plugin when its files change, until you approve them."}
+          </SettingsListFooter>
+        </SettingsList>
+      </SettingsSection>
+      {review && (
+        <DialogShell
+          open={reviewOpen}
+          onOpenChange={(open) => {
+            if (!open) cancel();
+          }}
+          onExitComplete={() => setReview(null)}
+          returnFocus={opener}
+          initialFocus="cancel"
+          size="md"
+          title={
+            "update" in review
+              ? `Approve changes to ${plugin.folder.display_name}?`
+              : `${review.development ? "Turn on" : "Turn off"} development mode?`
+          }
+          description={
+            "update" in review
+              ? "What was connected starts again. New and changed tools start blocked."
+              : review.development
+                ? "Program code runs from this folder as you. Future edits can run without another approval."
+                : "ticketd will check this folder again and stop the plugin if its files changed."
+          }
+          blockedReason={null}
+          primaryLabel={
+            "update" in review
+              ? "Approve changes"
+              : review.development
+                ? "Turn on"
+                : "Turn off"
+          }
+          busy={busy}
+          error={failure && <FailureAlert size="compact" failure={failure} />}
+          onSubmit={confirm}
+        >
+          {"update" in review && <PluginChanges review={review.update} />}
+        </DialogShell>
+      )}
+    </SettingsDrillIn>
+  );
+}
+
+function PluginChanges({ review }: { review: PluginUpdateReview }) {
+  const { changed_files: changed, servers } = review.changes;
+  const programs = servers.flatMap(({ command }) => command?.after ?? []);
+  return (
+    <div className="grid min-w-0 gap-4">
+      {programs.length > 0 && <PluginProgramWarning programs={programs} />}
+      <SettingsList>
+        {servers.map((server) => (
+          <SettingsRow
+            key={server.name}
+            title={server.name}
+            description={
+              <div className="grid gap-1">
+                <NamedChanges
+                  label="New tools · Blocked"
+                  values={server.new_tools}
+                />
+                <NamedChanges
+                  label="Changed tools · Blocked"
+                  values={server.changed_tools}
+                />
+                <NamedChanges
+                  label="Removed tools"
+                  values={server.removed_tools}
+                />
+                <NamedChanges label="New hosts" values={server.added_hosts} />
+                <NamedChanges
+                  label="Removed hosts"
+                  values={server.removed_hosts}
+                />
+                {server.command && (
+                  <>
+                    <NamedChanges
+                      label="Previous command"
+                      values={commandText(server.command.before)}
+                    />
+                    <NamedChanges
+                      label="New command"
+                      values={commandText(server.command.after)}
+                    />
+                  </>
+                )}
+              </div>
+            }
+          />
+        ))}
+        <SettingsRow
+          title={`${changed} ${changed === 1 ? "file" : "files"} changed`}
+        />
+      </SettingsList>
+    </div>
+  );
+}
+
+function NamedChanges({ label, values }: { label: string; values: string[] }) {
+  if (!values.length) return null;
+  return (
+    <div>
+      <span>{label}</span>
+      <ul role="list" className="m-0 list-none p-0">
+        {values.map((value) => (
+          <li key={value}>
+            <code className="break-all whitespace-pre-wrap font-mono">
+              {value}
+            </code>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function commandText(program: PluginProgram | null) {
+  return program
+    ? [
+        [program.command, ...program.args]
+          .map((arg) => JSON.stringify(arg))
+          .join(" "),
+      ]
+    : [];
+}

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -49,6 +50,8 @@ pub struct ApprovedPlugin {
     pub development: bool,
     pub changes_pending: bool,
     #[serde(skip)]
+    connection_fingerprints: BTreeMap<String, [u8; 32]>,
+    #[serde(skip)]
     pub installed: PathBuf,
     #[serde(skip)]
     pub(crate) generation: Uuid,
@@ -66,6 +69,20 @@ struct Record {
     review: Option<[u8; 32]>,
     #[serde(default)]
     development: bool,
+    #[serde(default)]
+    connection_fingerprints: BTreeMap<String, [u8; 32]>,
+}
+
+impl ApprovedPlugin {
+    pub(crate) fn can_resume(&self, previous: &Self, server: &ServerEntry) -> bool {
+        self.folder.name == previous.folder.name
+            && self
+                .connection_fingerprints
+                .get(&server.name)
+                .is_some_and(|current| {
+                    previous.connection_fingerprints.get(&server.name) == Some(current)
+                })
+    }
 }
 
 impl PluginRegistry {
@@ -80,7 +97,11 @@ impl PluginRegistry {
         self.prepare_copy(folder, None)
     }
 
-    fn prepare_copy(&self, folder: &Path, replacing: Option<(&str, Uuid)>) -> Result<PreparedPlugin, FolderError> {
+    fn prepare_copy(
+        &self,
+        folder: &Path,
+        replacing: Option<(&str, Uuid)>,
+    ) -> Result<PreparedPlugin, FolderError> {
         let mut warnings = Vec::new();
         let copy = PackageCopy::prepare_with(folder, |root, destination| {
             copy_plugin(root, destination, &mut warnings)
@@ -92,7 +113,9 @@ impl PluginRegistry {
             self.registration_exists(id)
         })?;
         if replacing.is_some_and(|(name, _)| name != folder.name) {
-            return Err(FolderError::Refused("The plugin name changed. Keep the approved name to update this plugin.".into()));
+            return Err(FolderError::Refused(
+                "The plugin name changed. Keep the approved name to update this plugin.".into(),
+            ));
         }
         folder.warnings.extend(warnings);
         Self::populate_program_paths(&mut folder, copy.source());
@@ -106,7 +129,10 @@ impl PluginRegistry {
         })
     }
 
-    pub fn prepare_update(&self, name: &str) -> Result<(PreparedPlugin, PluginReview), FolderError> {
+    pub fn prepare_update(
+        &self,
+        name: &str,
+    ) -> Result<(PreparedPlugin, PluginReview), FolderError> {
         let id = checked_id(name)?;
         let registry = self.approved.registry_dir()?;
         let _approval = self.approved.lock_approvals(false)?;
@@ -140,7 +166,9 @@ impl PluginRegistry {
         let previous = if let Some(generation) = replacing {
             let previous = self.read_record(&id)?;
             if previous.package != generation {
-                return Err(io::Error::other("The approval changed. Review the update again.").into());
+                return Err(
+                    io::Error::other("The approval changed. Review the update again.").into(),
+                );
             }
             Some(previous)
         } else {
@@ -165,6 +193,11 @@ impl PluginRegistry {
             files: None,
             review: None,
             development: previous.as_ref().is_some_and(|record| record.development),
+            connection_fingerprints: folder
+                .servers
+                .iter()
+                .map(|server| (server.name.clone(), connection_fingerprint(server)))
+                .collect(),
         };
         let destination = registry.join(record.package.to_string());
         copy.install(&registry, &destination)?;
@@ -175,7 +208,11 @@ impl PluginRegistry {
                     "The copy changed. Choose the folder again.",
                 ));
             }
-            record.files = Some(approved_files::write(&destination, &installed, &record.origin)?);
+            record.files = Some(approved_files::write(
+                &destination,
+                &installed,
+                &record.origin,
+            )?);
             let bytes = serde_json::to_vec(&folder).map_err(io::Error::other)?;
             let mut review = File::create_new(destination.join("review.json"))?;
             use io::Write;
@@ -201,6 +238,7 @@ impl PluginRegistry {
             revision: record.revision,
             development: record.development,
             changes_pending: false,
+            connection_fingerprints: record.connection_fingerprints,
             generation: record.package,
         })
     }
@@ -253,7 +291,7 @@ impl PluginRegistry {
         Ok((record.revision == plugin.revision
             && record.package == plugin.generation
             && !self.paused(&registry, &record))
-            .then(use_approval))
+        .then(use_approval))
     }
 
     pub fn list(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
@@ -368,7 +406,10 @@ impl PluginRegistry {
         let approval = self
             .read_copy(registry, id, verify)
             .map_err(|_| StartError::NotApproved)?;
-        if approval.folder.name != plugin || approval.revision != revision || approval.changes_pending {
+        if approval.folder.name != plugin
+            || approval.revision != revision
+            || approval.changes_pending
+        {
             return Err(StartError::NotApproved);
         }
         Ok(approval)
@@ -380,8 +421,12 @@ impl PluginRegistry {
         revision: &str,
         generation: Uuid,
     ) -> bool {
-        let Ok(registry) = self.approved.registry_dir() else { return false };
-        let Ok(_approval) = self.approved.lock_approvals(false) else { return false };
+        let Ok(registry) = self.approved.registry_dir() else {
+            return false;
+        };
+        let Ok(_approval) = self.approved.lock_approvals(false) else {
+            return false;
+        };
         self.program_record(plugin, revision)
             .is_ok_and(|record| record.package == generation && !self.paused(&registry, &record))
     }
@@ -530,11 +575,16 @@ impl PluginRegistry {
         if !record.development && !matches!(marker.try_exists(), Ok(false)) {
             return true;
         }
-        let origin_matches = || record.files.is_none_or(|files| {
-            approved_files::origin_matches(
-                &registry.join(record.package.to_string()), &record.origin, files,
-            ).unwrap_or(false)
-        });
+        let origin_matches = || {
+            record.files.is_none_or(|files| {
+                approved_files::origin_matches(
+                    &registry.join(record.package.to_string()),
+                    &record.origin,
+                    files,
+                )
+                .unwrap_or(false)
+            })
+        };
         if self.installed_matches(registry, record).unwrap_or(false)
             && (record.development || origin_matches())
         {
@@ -557,7 +607,9 @@ impl PluginRegistry {
         let installed = package.join(super::store::PACKAGE_DIR);
         let changes_pending = self.paused(registry, &record);
         if require_approved && changes_pending {
-            return Err(io::Error::other("Review the plugin changes in Settings → Plugins.").into());
+            return Err(
+                io::Error::other("Review the plugin changes in Settings → Plugins.").into(),
+            );
         }
         let folder = if changes_pending {
             if let Some(expected) = record.review {
@@ -587,6 +639,7 @@ impl PluginRegistry {
             revision: record.revision,
             development: record.development,
             changes_pending,
+            connection_fingerprints: record.connection_fingerprints,
             generation: record.package,
         })
     }
@@ -597,6 +650,34 @@ impl PluginRegistry {
         Self::populate_program_paths(&mut folder, &record.origin);
         Ok(folder)
     }
+}
+
+fn connection_fingerprint(server: &ServerEntry) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    let mut field = |value: &[u8]| {
+        digest.update(value.len().to_le_bytes());
+        digest.update(value);
+    };
+    if let Some(remote) = server.remote() {
+        field(b"remote");
+        field(remote.endpoint().as_str().as_bytes());
+        let mut headers = remote.headers().keys().collect::<Vec<_>>();
+        headers.sort_by_key(|name| name.as_str());
+        for name in headers {
+            field(name.as_str().as_bytes());
+            for value in remote.headers().get_all(name) {
+                field(value.as_bytes());
+            }
+        }
+    } else {
+        field(b"program");
+    }
+    for setting in &server.sign_in_fields {
+        field(setting.key.as_bytes());
+        field(&[u8::from(setting.secret)]);
+        field(setting.header().unwrap_or_default().as_bytes());
+    }
+    digest.finalize().into()
 }
 
 fn pause_marker(registry: &Path, generation: Uuid) -> PathBuf {

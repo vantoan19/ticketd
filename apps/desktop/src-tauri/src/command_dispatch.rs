@@ -171,6 +171,8 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "list_plugin_folders"
             | "take_plugin_folder_request"
             | "plugin_folder_prepare"
+            | "plugin_folder_prepare_update"
+            | "plugin_folder_develop"
             | "plugin_folder_approve"
             | "plugin_folder_cancel"
             | "list_plugin_connectors"

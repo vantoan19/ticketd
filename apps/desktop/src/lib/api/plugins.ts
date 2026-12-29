@@ -26,6 +26,9 @@ export type PluginConnector = Omit<ConnectorBinding, "id"> & {
   linear_sources?: LinearSourceChoice[];
   plugin_name?: string | undefined;
   program?: PluginProgram | null | undefined;
+  program_stopped?: boolean | undefined;
+  program_error?: string | null | undefined;
+  plugin_changes_pending?: boolean | undefined;
   plugin_display_name?: string | undefined;
   sign_in_fields?: z.infer<typeof signInFieldSchema>[] | undefined;
 };
@@ -39,6 +42,9 @@ const connectorSchema = lazySchema(() =>
       ]),
       plugin_name: z.string().optional(),
       program: pluginProgramSchema.nullish(),
+      program_stopped: z.boolean().optional(),
+      program_error: z.string().nullish(),
+      plugin_changes_pending: z.boolean().optional(),
       plugin_display_name: z.string().optional(),
       sign_in_fields: z.array(signInFieldSchema).optional(),
       name: z.string(),
@@ -116,6 +122,9 @@ export type RecentConnectorCall = z.infer<
 >[number];
 
 export const pluginsClient = {
+  async retryProgram(connectorId: string) {
+    await invoke("retry_program_connector", { connectorId });
+  },
   async tools(connectorId: PluginConnector["id"]) {
     return toolSettingsSchema.parse(
       await invoke("list_connector_tool_settings", { connectorId }),

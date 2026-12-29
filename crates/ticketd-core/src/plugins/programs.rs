@@ -842,12 +842,12 @@ async fn start(
         .copied()
         .unwrap_or_default();
     let attempt = connect(registry, key, binding, &redactions, deadline, choice).await;
-    let (handshake, line, wire, generation) = match attempt {
-        Ok((line, wire, generation)) => (choice, line, wire, generation),
+    let (handshake, line, wire, generation, development) = match attempt {
+        Ok((line, wire, generation, development)) => (choice, line, wire, generation, development),
         Err(AttemptError::Handshake { refusal: true, .. })
             if matches!(choice, Handshake::Initialize) =>
         {
-            let (line, wire, generation) = connect(
+            let (line, wire, generation, development) = connect(
                 registry,
                 key,
                 binding,
@@ -857,7 +857,7 @@ async fn start(
             )
             .await
             .map_err(AttemptError::failure)?;
-            (Handshake::Discover, line, wire, generation)
+            (Handshake::Discover, line, wire, generation, development)
         }
         Err(error) => return Err(error.failure()),
     };
@@ -887,6 +887,11 @@ async fn start(
         revision: binding.approval.revision.clone(),
         generation,
         cache: key.trial.is_none(),
+        idle: if development {
+            Duration::from_secs(5)
+        } else {
+            IDLE_LIMIT
+        },
     };
     if !run.current() {
         program_wire::shutdown(Some(line), &wire).await;
@@ -945,7 +950,7 @@ async fn connect(
     redactions: &Redactions,
     deadline: Instant,
     handshake: Handshake,
-) -> Result<(Line, Arc<Wire>, Uuid), AttemptError> {
+) -> Result<(Line, Arc<Wire>, Uuid, bool), AttemptError> {
     let registry = registry.clone();
     let approval_registry = registry.clone();
     let plugin = key.plugin.clone();
@@ -956,7 +961,7 @@ async fn connect(
     let generation = binding.approval.generation;
     let values = binding.values.clone();
     let redactions = redactions.clone();
-    let (mut child, generation) = tokio::time::timeout_at(
+    let (mut child, generation, development) = tokio::time::timeout_at(
         deadline.into(),
         tokio::task::spawn_blocking(move || {
             // Hold the approval lock across validation and OS process creation only.
@@ -979,7 +984,11 @@ async fn connect(
             if Instant::now() >= deadline {
                 return Err(StartError::Timeout);
             }
-            Ok((launch.spawn().map_err(start_error)?, approved.generation))
+            Ok((
+                launch.spawn().map_err(start_error)?,
+                approved.generation,
+                approved.development,
+            ))
         }),
     )
     .await
@@ -1007,7 +1016,7 @@ async fn connect(
     )
     .await;
     match attempt {
-        Ok(Ok(line)) => Ok((line, wire, generation)),
+        Ok(Ok(line)) => Ok((line, wire, generation, development)),
         result => {
             let crashed = !wire.alive();
             program_wire::shutdown(None, &wire).await;
@@ -1030,6 +1039,7 @@ struct ApprovedRun {
     revision: String,
     generation: Uuid,
     cache: bool,
+    idle: Duration,
 }
 
 impl ApprovedRun {
@@ -1062,7 +1072,7 @@ async fn monitor(session: Arc<Session>, line: Line, run: ApprovedRun, done: watc
                 }
                 if !run.current()
                     || (session.active.load(Ordering::Acquire) == 0
-                        && session.used.lock().unwrap_or_else(|error| error.into_inner()).elapsed() >= IDLE_LIMIT)
+                        && session.used.lock().unwrap_or_else(|error| error.into_inner()).elapsed() >= run.idle)
                 {
                     break;
                 }

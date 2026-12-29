@@ -114,7 +114,7 @@ impl SharedProgramOrigin {
     }
 }
 
-fn key_error(error: KeychainError) -> Error {
+pub(super) fn key_error(error: KeychainError) -> Error {
     match error {
         KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
         _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
