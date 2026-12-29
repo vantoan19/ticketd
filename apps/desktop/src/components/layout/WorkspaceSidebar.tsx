@@ -42,7 +42,6 @@ import { formatCount } from "@/lib/format";
 import { CrossfadeText, Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { IconButton } from "@/components/ui/icon-button";
-import { SheetClose } from "@/components/ui/sheet";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { Project } from "@/lib/api/client";
 import type { SidebarCounts } from "@/lib/api/counts";
@@ -421,8 +420,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
 }: {
   /** Preloads a sidebar destination's lazy view chunk on hover/focus. */
   onPreloadView?:
-    | ((view: View, graphOrigin?: string | null) => void)
-    | undefined;
+    ((view: View, graphOrigin?: string | null) => void) | undefined;
   /** The Agents page on screen, if Agents is. */
   agentRoute?: AgentRoute | null;
   /** The Project whose workflow page is open. */
@@ -460,7 +458,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   // While the workspace graph is open no other entry reads as current.
   const view: View | null = workspaceGraphOpen ? null : viewName;
   // The close button and its Sheet must switch layouts together.
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const sidebarFolded = useSidebarFolded();
   // The sheet below 768px is never collapsed to icons.
   const collapsed = !isMobile && sidebarFolded;
@@ -681,11 +679,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
               </Button>
             </Tooltip>
             {isMobile && (
-              <SheetClose asChild>
-                <IconButton label="Close navigation" tooltipSide="bottom">
-                  <DesktopIcon name="X" />
-                </IconButton>
-              </SheetClose>
+              <IconButton
+                label="Close navigation"
+                tooltipSide="bottom"
+                onClick={() => setOpenMobile(false)}
+              >
+                <DesktopIcon name="X" />
+              </IconButton>
             )}
           </div>
           <div className="sidebar-nav sidebar-jump">

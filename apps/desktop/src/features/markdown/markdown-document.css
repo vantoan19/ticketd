@@ -626,3 +626,7 @@ button.file-line-chip {
 .markdown-document .md-callout-body > :last-child {
   margin-bottom: 0;
 }
+
+.markdown-preview .task-list-item {
+  list-style: none;
+}

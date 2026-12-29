@@ -35,11 +35,8 @@ import {
 import { HiddenContext } from "@/lib/workspace-reads";
 import { emptyCopy } from "@/lib/empty-copy";
 import { noun } from "@/lib/format";
-import {
-  usePlanAction,
-  type PlanViewState,
-} from "@/features/plans/usePlanView";
-import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
+import type { PlanViewState } from "@/features/plans/usePlanView";
+import { describeFailure } from "@/lib/api/describe-failure";
 import { plansClient } from "@/lib/api/plans";
 import { allowRemoval } from "@/lib/removal-guard";
 import { lazyView } from "@/app/lazy-view";
@@ -100,6 +97,7 @@ function TicketListBody({
   bulk,
   listRef,
   planState,
+  planBoardEmpty,
   onOpen,
   onCreate,
   filtersMenu: sharedFiltersMenu,
@@ -116,7 +114,9 @@ function TicketListBody({
   workspace: TicketWorkspace;
   bulk: BulkEdit;
   listRef: RefObject<HTMLElement | null>;
-  planState: PlanViewState;
+  planState?: PlanViewState | undefined;
+  /** Plan-scoped empty board state, supplied lazily by PlanWorkspaceShell. */
+  planBoardEmpty?: ReactNode | undefined;
   onOpen: (reference: string, options?: RecordClickOptions) => void;
   onCreate: (trigger: HTMLButtonElement, status?: string) => void;
   /** The Plan header's Filters menu, which the chip row shares. */
@@ -299,7 +299,6 @@ function TicketListBody({
       void LazyTicketBoard.preload().catch(() => {});
     }
   }, [workspace.layout]);
-  const planAction = usePlanAction(planState);
   const lastRemoval = useRef(0);
   // The header's Filters menu and the chip row under it share one menu; in a
   // Plan scope the menu sits in the Plan header, which passes its state in.
@@ -311,7 +310,7 @@ function TicketListBody({
   const planWritable = scopedPlan !== undefined && !scopedPlan.archived;
   const removePlanTicket = useCallback(
     (ticket: BrowseTicket) => {
-      if (!scopedPlan) return null;
+      if (!scopedPlan || !planState) return null;
       return (
         <IconButton
           disabled={planState.pending}
@@ -323,22 +322,42 @@ function TicketListBody({
             if (!allowRemoval(lastRemoval)) return;
             const { reference } = ticket;
             const { id, name } = scopedPlan;
-            void planAction(
-              () => plansClient.setMember(reference, null),
-              `remove ${reference} from ${name}`,
-              {
-                message: `Removed ${reference} from ${name}`,
-                undo: () =>
-                  planState.apply(() => plansClient.setMember(reference, id)),
-              },
-            );
+            const runRemove = async () => {
+              try {
+                await planState.apply(() =>
+                  plansClient.setMember(reference, null),
+                );
+                statusLine.show({
+                  message: `Removed ${reference} from ${name}`,
+                  undo: () =>
+                    planState.apply(() => plansClient.setMember(reference, id)),
+                });
+              } catch (reason) {
+                const failure = describeFailure(
+                  reason,
+                  `remove ${reference} from ${name}`,
+                );
+                statusLine.show({
+                  tone: "error",
+                  message: `${failure.title}. ${failure.sentence}`,
+                  details: failure.details,
+                  ...(failure.action === "retry" && {
+                    action: {
+                      label: "Retry",
+                      run: () => void runRemove(),
+                    },
+                  }),
+                });
+              }
+            };
+            void runRemove();
           }}
         >
           <X />
         </IconButton>
       );
     },
-    [scopedPlan, planState, planAction],
+    [scopedPlan, planState, statusLine],
   );
   const scopedProject =
     !trash && !scopedPlan
@@ -585,7 +604,7 @@ function TicketListBody({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => planState.setAdding(true)}
+              onClick={() => planState?.setAdding(true)}
             >
               Add to Plan…
             </Button>
@@ -835,16 +854,11 @@ function TicketListBody({
                 reveal={workspace.revealReady ? workspace.reveal : null}
                 onRevealed={workspace.clearReveal}
                 empty={
-                  !boardEmpty ? null : scopedPlan &&
-                    !filtered &&
-                    planState.view?.members.length === 0 ? (
-                    <PlanEmptyState
-                      view={planState.view}
-                      onAdd={() => planState.setAdding(true)}
-                    />
-                  ) : (
-                    emptyView
-                  )
+                  !boardEmpty
+                    ? null
+                    : scopedPlan && !filtered && planBoardEmpty
+                      ? planBoardEmpty
+                      : emptyView
                 }
                 onOpen={onOpen}
                 {...(!addDisabled &&
@@ -1036,16 +1050,19 @@ function TicketListBody({
       )}
       <ListOverlays>
         {/* Mounted from first bulk activity onward so exit animation and completion notices stay smooth. */}
-        {!trash && workspace.layout === "list" && viewMatches && bulkVisited && (
-          <LazyBulkControls
-            bulk={bulk}
-            visible={visibleTickets}
-            total={total}
-            matchingReferences={matchingReferences}
-            projects={projects}
-            plans={plans}
-          />
-        )}
+        {!trash &&
+          workspace.layout === "list" &&
+          viewMatches &&
+          bulkVisited && (
+            <LazyBulkControls
+              bulk={bulk}
+              visible={visibleTickets}
+              total={total}
+              matchingReferences={matchingReferences}
+              projects={projects}
+              plans={plans}
+            />
+          )}
       </ListOverlays>
     </section>
   );

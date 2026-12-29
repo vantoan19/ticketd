@@ -9,17 +9,23 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { BridgeFailure, invoke } from "@/lib/api/bridge-failure";
 import { describeFailure } from "@/lib/api/describe-failure";
 import type { MainObjectOwner } from "@/lib/api/bindings/MainObjectOwner";
 import type { TerminalInfo } from "@/lib/api/bindings/TerminalInfo";
-import { OwnerEndingDialog } from "@/features/tabs/OwnerEndingDialog";
 import type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 import {
   clearPersistedOwnerTabs,
   countPersistedBrowserTabs,
 } from "@/features/tabs/owner-tabs";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
+
+const LazyOwnerEndingDialog = lazyView(() =>
+  import("@/features/tabs/OwnerEndingDialog").then(
+    (module) => module.OwnerEndingDialog,
+  ),
+);
 
 export type { OwnerEndingAction } from "@/features/tabs/owner-ending-copy";
 export {
@@ -273,6 +279,7 @@ function useLocalOwnerEndingGuard(
         return true;
       }
 
+      void LazyOwnerEndingDialog.preload({ speculative: true }).catch(() => {});
       const browserTabCount = resolveBrowserTabCount(request);
       const returnFocusRef = request.returnFocus;
       const resolveReturnFocus =
@@ -341,7 +348,7 @@ function useLocalOwnerEndingGuard(
   }, [busy, client, prompt, storage]);
 
   const dialog = prompt
-    ? createElement(OwnerEndingDialog, {
+    ? createElement(LazyOwnerEndingDialog, {
         open: true,
         owner: prompt.owner,
         name: prompt.name,

@@ -90,18 +90,6 @@
 .plan-header[data-condensed] .ui-pane-header-actions {
   gap: 2px;
 }
-.plan-workspace {
-  /* Measured by lib/width-queries (data-width), not a query container: WebKit
-     restyles a container's whole subtree each time it resizes. */
-  contain: inline-size layout style;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-.plan-workspace[hidden] {
-  display: none;
-}
 
 .plan-ring-slot {
   display: block;
@@ -122,15 +110,6 @@
 }
 .plan-workspace[data-plan] .ticket-detail[data-empty] .detail-header {
   display: none;
-}
-/* Nothing is selected: the hint sits at the centre of the whole pane. */
-.ticket-detail[data-empty] .detail-scroll {
-  display: flex;
-}
-.ticket-detail[data-empty] [data-slot="empty-state"][data-size="hint"] {
-  flex: 1;
-  min-height: 0;
-  padding: 48px 24px;
 }
 
 /* Design v4 `.rh`: a main object's header has 12px at its ends, and its count

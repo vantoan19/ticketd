@@ -1843,13 +1843,6 @@ body[data-dialog-open] [data-slot="empty-state"][data-size="hint"] {
   text-align: left;
 }
 
-.ui-input[data-variant="document-title"] {
-  font-size: var(--text-title);
-  font-weight: 500;
-  line-height: var(--text-title-line);
-  letter-spacing: -0.6px;
-}
-
 /* The workspace band: one 40px line for workspace-level state, at the top of the content panel. */
 .workspace-band {
   display: flex;
@@ -3057,6 +3050,30 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   min-width: 0;
   min-height: 0;
 }
+.context-view-wrapper:not([hidden]) {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+.context-view-wrapper {
+  position: relative;
+  /* Measured by lib/width-queries (data-width), not a query container: WebKit
+     restyles a container's whole subtree each time it resizes. */
+  contain: inline-size layout style;
+}
+.plan-workspace {
+  /* Measured by lib/width-queries (data-width), not a query container: WebKit
+     restyles a container's whole subtree each time it resizes. */
+  contain: inline-size layout style;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.plan-workspace[hidden] {
+  display: none;
+}
 .search {
   display: flex;
   align-items: center;
@@ -3094,6 +3111,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   font-size: var(--text-ui);
 }
 .ticket-detail {
+  position: relative;
   width: 100%;
   flex: 1;
   min-height: 0;
@@ -3110,6 +3128,25 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
      Keep its space reserved so the property rail follows the pane's width. */
   overflow-y: scroll;
   scrollbar-gutter: stable both-edges;
+}
+.return-to-list {
+  display: none;
+}
+/* A ticket opened beside another names where Back goes: closing the pane. */
+.ticket-detail[data-beside-pane] .return-to-list {
+  display: inline-flex;
+}
+.expand-ticket {
+  display: inline-flex;
+}
+/* Nothing is selected: the hint sits at the centre of the whole pane. */
+.ticket-detail[data-empty] .detail-scroll {
+  display: flex;
+}
+.ticket-detail[data-empty] [data-slot="empty-state"][data-size="hint"] {
+  flex: 1;
+  min-height: 0;
+  padding: 48px 24px;
 }
 .detail-header {
   flex-shrink: 0;
@@ -3161,16 +3198,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   outline-offset: 0;
   z-index: 1;
 }
-.return-to-list {
-  display: none;
-}
-/* A ticket opened beside another names where Back goes: closing the pane. */
-.ticket-detail[data-beside-pane] .return-to-list {
-  display: inline-flex;
-}
-.expand-ticket {
-  display: inline-flex;
-}
 /* !important here and in the narrow block: the panel library sets flex and
    size inline on #list and #detail, so only !important wins. Open beside where
    the window fits only two panes (data-ticket-beside="two") does the same: the
@@ -3200,19 +3227,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   :root {
     --page-gutter: 16px;
   }
-}
-.create-panel {
-  width: min(720px, calc(100vw - 32px));
-  max-width: min(720px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
-  padding: 24px;
-}
-.panel-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 /* Measured on the content panel, so a collapsed sidebar keeps the split for
@@ -3264,9 +3278,6 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   }
   .detail-header {
     gap: 4px;
-  }
-  .create-actions {
-    flex-wrap: wrap;
   }
 }
 /* Changing the theme: `changeTheme` (lib/preferences) holds data-theme-fading
@@ -3366,55 +3377,8 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
   box-shadow: none;
   outline-offset: 0;
 }
-/* In a dialog a field's focus ring stands 1px off its fill. */
-.ui-dialog :is(.ui-input, .ui-select):focus-visible {
-  outline-offset: 1px;
-}
 .pagination {
   padding: 12px 8px;
-}
-
-.markdown-preview .task-list-item {
-  list-style: none;
-}
-
-/* Dialogs are anchored at the top and grow downward, so a result, a note or
-   a typed search never re-centres them (DESIGN.md section 11). */
-.ui-dialog {
-  --dialog-top: max(48px, 12vh);
-  transform-origin: 50% 0;
-  top: var(--dialog-top);
-  left: 50%;
-  translate: -50% 0;
-  width: min(512px, calc(100vw - 32px));
-  max-height: calc(100dvh - var(--dialog-top) - 16px);
-  overflow-y: auto;
-}
-.ui-dialog[data-size="default"] {
-  border-radius: var(--radius-tray);
-}
-.ui-dialog[data-size="sm"] {
-  width: min(480px, calc(100vw - 32px));
-}
-.ui-dialog[data-size="md"] {
-  width: min(640px, calc(100vw - 32px));
-}
-.ui-dialog[data-size="lg"] {
-  width: min(920px, calc(100vw - 32px));
-}
-.ui-dialog[data-size="viewer"] {
-  --dialog-top: 40px;
-  top: var(--dialog-top);
-  translate: -50% 0;
-  width: min(1200px, calc(100vw - 48px));
-  height: calc(100dvh - 64px);
-}
-@media (max-width: 879px) {
-  .ui-dialog[data-size="viewer"] {
-    --dialog-top: 12px;
-    width: calc(100vw - 24px);
-    height: calc(100dvh - 24px);
-  }
 }
 
 /* The tooltip chip (DESIGN.md section 4): 12/16 text, 4px 8px, wrapping at
@@ -3513,74 +3477,6 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   outline: none;
 }
 
-/* Every dialog shell keeps its header and footer in place: a tall body (an
-   alert, a long review, the New ticket editor growing its toolbar) scrolls
-   inside instead of pushing the footer out. */
-.ui-dialog:has(.dialog-shell-form) {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.dialog-shell-form {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-}
-.dialog-shell-body {
-  min-height: 0;
-  overflow-y: auto;
-}
-/* One inset for every dialog: 16px, a 16/24 title, fields as 32px recessed
-   wells, a hairline above the footer. */
-.dialog-shell-header {
-  padding: 16px 48px 0 16px;
-}
-.dialog-shell-header:only-child,
-.dialog-shell-header:has(+ .dialog-shell-footer) {
-  padding-block-end: 16px;
-}
-.dialog-shell-header [data-slot="dialog-title"] {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 500;
-  letter-spacing: normal;
-}
-.dialog-shell-header [data-slot="dialog-description"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.dialog-shell-body {
-  padding: 16px;
-}
-.dialog-shell-body [data-slot="field-label"] {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  font-weight: 500;
-}
-:where(.dialog-shell-body)
-  :is(input.ui-input, textarea.ui-input, .ui-select):where(
-    :not([data-variant])
-  ) {
-  background: var(--recessed);
-  box-shadow: none;
-}
-:where(.dialog-shell-body) input.ui-input:where(:not([data-variant])) {
-  height: 32px;
-  padding-inline: 8px;
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-:where(.dialog-shell-body) .ui-select:where(:not([data-variant])) {
-  height: 32px;
-  padding-inline: 12px;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-:where(.dialog-shell-body) textarea.ui-input:where(:not([data-variant])) {
-  min-height: 72px;
-  padding: 6px 8px;
-}
 /* Transparent footer under a hairline: one note slot beside Cancel and the
    primary. */
 .dialog-shell-footer {
@@ -3588,31 +3484,6 @@ html[data-input="pointer"] .sidebar-nav button:focus-visible {
   padding: 12px 16px;
   background: transparent;
   border-top: 1px solid var(--group-hairline);
-}
-.dialog-shell-footer .ui-button {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.dialog-shell-footer
-  .ui-button:not(.ui-button-primary, .ui-button-destructive) {
-  font-weight: 400;
-}
-.ui-dialog [data-slot="dialog-title"][data-has-lead] {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.ui-dialog [data-slot="dialog-title-icon"] {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.dialog-shell-note {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-  text-align: right;
-  text-wrap: pretty;
 }
 /* One stroke weight for all Lucide icons, including portalled controls. */
 svg.lucide {
@@ -3660,16 +3531,6 @@ kbd,
     min-width: var(--target-coarse);
     min-height: var(--target-coarse);
   }
-}
-
-.dialog-shell-body[data-boundary="divider"] {
-  margin-top: 20px;
-  border-top: 1px solid var(--group-hairline);
-}
-
-/* Search, create and Capture dim less than a confirm does. */
-.ui-overlay:is([data-surface="create"], [data-surface="modal-capture"]) {
-  background: var(--scrim-soft);
 }
 
 @keyframes palette-scrim {
@@ -3755,62 +3616,6 @@ kbd,
   height: 24px;
 }
 
-/* Shared in-place editing chrome: outside the prose and anchored to its pane. */
-.ticket-detail,
-.context-view-wrapper {
-  position: relative;
-}
-.floating-edit-position {
-  position: absolute;
-  z-index: 10;
-  bottom: 16px;
-  inset-inline: 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-.floating-edit-position[hidden],
-.floating-edit-bar[hidden] {
-  display: none;
-}
-/* An inactive draft can fail while another field owns the one control bar. */
-.floating-edit-position[data-inactive] {
-  padding-bottom: 48px;
-}
-.floating-edit-feedback {
-  width: min(100%, 640px);
-  max-height: 50dvh;
-  overflow-y: auto;
-  pointer-events: auto;
-}
-.floating-edit-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  max-width: 100%;
-  padding: 0 6px 0 12px;
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-menu);
-  background: var(--popover);
-  color: var(--foreground);
-  pointer-events: auto;
-}
-.floating-edit-status {
-  flex: none;
-  width: 112px;
-  font-size: var(--text-caption);
-  line-height: 16px;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-.floating-edit-status > [role="status"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .floating-edit-tools {
   display: flex;
   align-items: center;
@@ -3818,31 +3623,6 @@ kbd,
   overflow-x: auto;
   padding-inline: 4px;
   border-inline: 1px solid var(--group-hairline);
-}
-.floating-edit-bar [data-slot="button"][data-size="icon-sm"] {
-  width: 28px;
-  height: 28px;
-}
-.floating-edit-bar [data-slot="button"][data-size="sm"] {
-  height: 28px;
-}
-.floating-edit-bar [data-slot="button"] > svg {
-  width: 14px;
-  height: 14px;
-}
-.description-reading:focus-visible {
-  outline: 2px solid var(--input-focus);
-  outline-offset: 4px;
-  border-radius: var(--radius-card);
-}
-.markdown-editor[data-chrome="floating"] {
-  background: transparent;
-  box-shadow: none;
-  border-radius: var(--radius-card);
-}
-.markdown-editor[data-chrome="floating"]:focus-within {
-  outline: var(--focus-field-outline-width) solid var(--input-focus);
-  outline-offset: 0;
 }
 
 .ui-popover[data-variant="compact-list"] {
@@ -3954,19 +3734,6 @@ kbd,
   box-shadow: inset 0 0 0 1.25px var(--border);
 }
 
-/* Document relationship groups share the section typography and neutral rows. */
-.linked-work-document .linked-work-group {
-  color: var(--muted-foreground);
-}
-.linked-work-document .reference-row:hover {
-  background: var(--hover);
-}
-.ticket-header-title {
-  color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-}
-
 .evidence-kind-icon {
   color: var(--muted-foreground);
 }
@@ -3975,54 +3742,6 @@ kbd,
   height: 16px;
 }
 
-/* S06 and S09 share the shell while retaining their own fixed bands. */
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"]) {
-  --dialog-top: 96px;
-  width: min(560px, calc(100vw - 32px));
-  background: var(--popover);
-}
-.ui-dialog[data-surface="modal-capture"] {
-  width: min(760px, calc(100vw - 32px));
-}
-/* A short Agent dialog stands in the middle too, and keeps its own overlay. */
-.ui-dialog[data-surface="centered"] {
-  --dialog-top: 16px;
-  top: 50%;
-  translate: -50% -50%;
-  transform-origin: 50% 50%;
-  max-height: calc(100dvh - 32px);
-}
-.ui-dialog[data-surface="centered"] .dialog-shell-compact-header {
-  border-bottom: 1px solid var(--border);
-  box-shadow: none;
-}
-/* New ticket stands in the middle of the window. */
-.ui-dialog[data-surface="create"] {
-  --dialog-top: 16px;
-  top: 50%;
-  translate: -50% -50%;
-  transform-origin: 50% 50%;
-  max-height: calc(100dvh - 32px);
-  width: min(640px, calc(100vw - 32px));
-}
-:where(.ui-dialog[data-surface="create"]) {
-  /* Excluding size properties cancels the glide; theme colors still win. */
-  transition-property: none;
-}
-.ui-dialog[data-surface="create"][data-resizing] {
-  /* Expand and collapse glide, and only then: a window resize must not (the
-     dialog sets data-resizing for the length of the spring). Height between
-     auto and a length interpolates where the webview supports
-     interpolate-size; elsewhere it snaps, as it did. */
-  interpolate-size: allow-keywords;
-  transition:
-    width var(--spring-smooth-t) var(--spring-smooth),
-    height var(--spring-smooth-t) var(--spring-smooth);
-}
-.ui-dialog[data-surface="create"][data-expanded] {
-  width: min(880px, calc(100vw - 32px));
-  height: min(800px, calc(100dvh - 32px));
-}
 .dialog-shell-compact-header {
   height: 48px;
   flex: none;
@@ -4030,140 +3749,6 @@ kbd,
   align-items: center;
   padding: 0 96px 0 16px;
   box-shadow: inset 0 -1px 0 var(--group-hairline);
-}
-.dialog-shell-compact-header [data-slot="dialog-title"] {
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-  font-weight: 500;
-  letter-spacing: normal;
-}
-.dialog-shell-compact-actions {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-/* A dialog's shortcut hint is set in the interface face, like its label. */
-.dialog-shell-footer .ui-button-key-hint {
-  font-family: inherit;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  font-weight: 500;
-}
-/* A dialog's header buttons are 28px, smaller than a toolbar's. */
-.ui-dialog .dialog-shell-compact-actions .ui-button,
-.ui-dialog [data-slot="dialog-close"].ui-button[data-size="icon-sm"] {
-  width: 28px;
-  height: 28px;
-}
-.ui-dialog[data-surface="create"][data-expanded] .dialog-shell-body {
-  flex: 1;
-}
-.ui-dialog[data-surface="create"] .dialog-shell-note {
-  min-width: 0;
-}
-/* The focus ring is the field's outline: it takes 8px of inset on each side,
-   cancelled by a negative margin, so the text stays on the dialog's edge and
-   the ring sits clear of the first letter. */
-.ui-input[data-variant="document-title"],
-.ui-input[data-variant="capture-title"] {
-  width: calc(100% + 16px);
-  margin-inline: -8px;
-  padding: 0 8px;
-  background: transparent;
-  box-shadow: none;
-  font-weight: 500;
-}
-.ui-input[data-variant="document-title"] {
-  height: 32px;
-  font-size: var(--text-title);
-  line-height: var(--text-title-line);
-}
-.ui-input[data-variant="capture-title"],
-.capture-fixed-title {
-  font-weight: 500;
-  font-size: var(--text-reading);
-  line-height: var(--text-reading-line);
-}
-.ui-input[data-variant="capture-title"] {
-  height: 26px;
-}
-.ui-dialog[data-surface="capture"] .markdown-editor,
-.ui-dialog[data-surface="modal-capture"] .markdown-editor {
-  --text-editor: var(--text-doc);
-  --text-editor-line: var(--text-doc-line);
-  box-shadow: none;
-  background: transparent;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .rich-document {
-  padding: 0;
-  min-height: 24px;
-}
-@media (max-width: 480px) {
-  /* Share the first row with the actions while keeping their tab order. */
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, auto);
-  }
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-form > * {
-    grid-column: 1 / -1;
-  }
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-header {
-    grid-area: 1 / 1;
-    align-self: center;
-    padding-right: 8px;
-  }
-  .ui-dialog[data-surface="modal-capture"] .dialog-shell-compact-actions {
-    position: static;
-    grid-area: 1 / 2;
-    justify-content: flex-end;
-    max-width: none;
-    padding: 4px 8px 4px 0;
-  }
-  .ui-dialog[data-surface="modal-capture"]
-    .dialog-shell-compact-actions
-    > .document-status {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: visible;
-    white-space: normal;
-    text-wrap: pretty;
-    overflow-wrap: anywhere;
-  }
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .document-main {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  min-width: 0;
-}
-/* The modal's editable body scrolls below the title and meta line. Its
-   inset focus outline stays in sight when the prose extends past the fold. */
-.ui-dialog[data-surface="modal-capture"] .document-main {
-  overflow: visible;
-}
-.ui-dialog[data-surface="modal-capture"] .document-body {
-  min-height: 0;
-  overflow: auto;
-  margin-inline: -4px;
-  padding: 2px 4px;
-  border-radius: var(--radius);
-}
-.ui-dialog[data-surface="modal-capture"]
-  .document-body:has(.rich-document:focus-visible) {
-  outline: 2px solid var(--input-focus);
-  outline-offset: var(--focus-outline-inset);
-}
-.ui-dialog[data-surface="modal-capture"]
-  .markdown-editor:has(.rich-document:focus-visible) {
-  outline: none;
 }
 .ui-badge-linked {
   display: inline-flex;
@@ -4181,21 +3766,6 @@ kbd,
 .ui-badge-linked > svg {
   width: 12px;
   height: 12px;
-}
-
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-compact-header
-  [data-slot="dialog-title"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-  .dialog-shell-note {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
 }
 
 .ui-button-property {
@@ -4343,28 +3913,4 @@ kbd,
   .sidebar-nav li {
     flex-shrink: 0;
   }
-  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-    .dialog-shell-compact-header {
-    height: 48px;
-  }
-  .floating-edit-bar {
-    height: 48px;
-  }
-  .dialog-shell-compact-actions {
-    top: 2px;
-    max-width: calc(100% - 154px);
-  }
-  .ui-dialog:is([data-surface="capture"], [data-surface="modal-capture"])
-    .dialog-shell-compact-actions {
-    top: 2px;
-  }
-  .dialog-shell-compact-actions > .document-status {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
 }
-
-

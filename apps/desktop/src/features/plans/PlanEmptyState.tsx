@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import type { View } from "@/lib/api/plans";
 import { emptyCopy } from "@/lib/empty-copy";
 import "./plan-overview-panels.css";

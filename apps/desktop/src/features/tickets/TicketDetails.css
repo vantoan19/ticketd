@@ -105,3 +105,21 @@
   opacity: 1;
   cursor: default;
 }
+
+.description-reading:focus-visible {
+  outline: 2px solid var(--input-focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-card);
+}
+/* Document relationship groups share the section typography and neutral rows. */
+.linked-work-document .linked-work-group {
+  color: var(--muted-foreground);
+}
+.linked-work-document .reference-row:hover {
+  background: var(--hover);
+}
+.ticket-header-title {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

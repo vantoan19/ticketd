@@ -1,10 +1,7 @@
-import { useContext, useId, useRef, useState, type ReactElement } from "react";
+import { useContext, useRef, useState, type ReactElement } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import type { ContextRing } from "@/components/ui/context-menu-target";
-import { DialogShell } from "@/components/ui/dialog-shell";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { FailureAlert } from "@/components/ui/failure-alert";
-import { Input } from "@/components/ui/input";
 import {
   Popover,
   PopoverAnchor,
@@ -12,7 +9,7 @@ import {
 } from "@/components/ui/popover";
 import { preserveNewerFocus } from "@/components/ui/use-focus-return";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { useChatRequests } from "@/features/chats/use-chats";
+import { useChatRequests } from "@/features/chats/chat-contexts";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
 import { LazyDocumentPicker } from "@/features/tickets/LazyPickers";
@@ -20,7 +17,6 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient } from "@/lib/api/plans";
 import { useWrote } from "@/lib/workspace-reads";
 import { PlanActionRows } from "./PlanActionRows";
@@ -28,6 +24,10 @@ import {
   focusableRecordTarget,
   openRecordTarget,
 } from "@/lib/context-menu-policy";
+
+const LazyPlanRenameDialog = lazyView(() =>
+  import("./PlanRenameDialog").then((module) => module.PlanRenameDialog),
+);
 
 /**
  * A Plan card or sidebar item that opens the Plan's shared actions on
@@ -62,7 +62,6 @@ export function PlanRowMenu({
   );
   const [saving, setSaving] = useState(false);
   const [linking, setLinking] = useState(false);
-  const nameId = useId();
   const blocked = name.trim() ? null : "A Plan needs a name.";
 
   const fail = (action: string, retry: () => void, reason: unknown) => {
@@ -206,33 +205,18 @@ export function PlanRowMenu({
         {children}
       </ContextMenuTarget>
       {renameMounted && (
-        <DialogShell
+        <LazyPlanRenameDialog
           open={renaming}
           onOpenChange={setRenaming}
           onExitComplete={() => setRenameMounted(false)}
           resolveReturnFocus={() => focusableRecordTarget(anchor.current)}
-          title="Rename Plan"
-          size="sm"
-          primaryLabel="Save name"
-          blockedReason={saving ? "Saving…" : blocked}
-          busy={saving}
+          name={name}
+          onNameChange={setName}
+          saving={saving}
+          blocked={blocked}
+          failure={renameFailure}
           onSubmit={() => void saveName()}
-          error={renameFailure && <FailureAlert failure={renameFailure} />}
-        >
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor={nameId}>Plan name</FieldLabel>
-              <Input
-                id={nameId}
-                value={name}
-                maxLength={PLAN_NAME_MAX_LENGTH}
-                readOnly={saving}
-                onFocus={(event) => event.currentTarget.select()}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-          </FieldGroup>
-        </DialogShell>
+        />
       )}
       <Popover open={linking} onOpenChange={setLinking}>
         <PopoverAnchor virtualRef={anchor} />

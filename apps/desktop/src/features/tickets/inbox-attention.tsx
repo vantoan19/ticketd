@@ -19,9 +19,11 @@ import { inboxClient, type Entry } from "@/lib/api/inbox";
 import {
   unavailableChatClient,
   useChatClient,
-  type AttentionChats,
-  type ChatClient,
-  type ChatSummary,
+} from "@/features/chats/client-core";
+import type {
+  AttentionChats,
+  ChatClient,
+  ChatSummary,
 } from "@/features/chats/client";
 import {
   ChatSummaryListContext,

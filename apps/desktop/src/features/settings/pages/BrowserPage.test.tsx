@@ -18,6 +18,7 @@ import { SettingsView } from "@/features/settings/SettingsView";
 import type { SettingsPageId } from "@/features/settings/settings-sections";
 import { agentSkillsClient } from "@/lib/api/agent-skills";
 import { browserClient } from "@/lib/api/browser";
+import { browserSupportClient } from "@/lib/api/browser-support";
 import { cliClient } from "@/lib/api/cli";
 import { sourcesClient } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -333,7 +334,7 @@ test("Settings shows Browser in Preferences and Search when supported", async ()
 });
 
 test("Settings hides Browser from nav, search, and routing on Linux", async () => {
-  vi.spyOn(browserClient, "isSupported").mockResolvedValue(false);
+  vi.spyOn(browserSupportClient, "isSupported").mockResolvedValue(false);
   render(<SettingsHarness initial="browser" />);
 
   await waitFor(() => {

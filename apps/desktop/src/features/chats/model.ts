@@ -18,6 +18,7 @@ import type {
   ViewResponse,
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
+import { needsYou } from "@/features/chats/chat-status";
 import { scopeIsPath } from "@/features/chats/scope-path";
 import {
   count,
@@ -1428,12 +1429,7 @@ export function contextLabel(chat: ChatState) {
     .join(", ");
 }
 
-/** Waits for the person: approval, question, a block, or a failure not yet seen. */
-export const needsYou = (status: ChatStatus) =>
-  status.rank === "approval" ||
-  status.rank === "question" ||
-  status.rank === "blocked" ||
-  status.rank === "failed";
+export { needsYou };
 
 /** The row's one emphasis (title weight 500): it waits, or holds something unseen. */
 export const emphasised = (status: ChatStatus) =>

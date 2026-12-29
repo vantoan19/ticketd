@@ -3,8 +3,11 @@ import { domMax } from "motion/react";
 import { afterEach } from "vitest";
 import { setSyncMotionFeatures } from "@/components/ui/motion-loader";
 import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
+import { registerExtendedGlyphs } from "@/lib/desktop-glyph";
+import { extendedDrawings } from "@/lib/desktop-glyph-extended";
 
 setSyncMotionFeatures(domMax);
+registerExtendedGlyphs(extendedDrawings);
 
 afterEach(() => {
   clearMainObjectViewMemory();

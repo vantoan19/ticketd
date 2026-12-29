@@ -42,10 +42,116 @@ const { version } = JSON.parse(
   readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf8"),
 ) as { version: string };
 
+const EAGER_LIB_API_RE =
+  /\/src\/lib\/api\/(?:attachments|bridge-commands|bridge-failure|client|counts|describe-failure|history|inbox|lazy-schema|plans|project-status-ref|scratch-browser|sources|ticket-tag-groups|validated-wire|window|workspace)\.ts$/;
+
+const EAGER_LIB_EXCLUDED_RE =
+  /\/src\/lib\/(?:desktop-glyph-extended|recovery-screen|upgrade-screen|s3-api|sync-review-api|api\/|workspace-reads\/(?:testing|test-support|fake-signal))/;
+
+const EAGER_UI_RE =
+  /\/src\/components\/(?:layout\/|ui\/(?:badge|button|context-menu|context-menu-anchor|context-menu-target|count|desktop-icon|dropdown-menu|empty-state|enter|failure-alert|highlight-group|icon-button|item|kbd|list-header|menu-parts|motion|motion-loader|overlay-boundary|page-leave|pager|popover|row-motion|sidebar|spinner|status-dot|status-line|tooltip|use-closing-overlay-ref|use-copy|use-focus-return|use-sidebar|use-status-line|waiting)\.(?:ts|tsx)$)/;
+
+const EAGER_SHELL_RE =
+  /\/src\/(?:app\/(?:PageZoomStatus|WorkspaceBand|WorkspaceNotice|lazy-view|navigation|page-commands|use-band-continuity|use-command-keys|use-context-menu-guard|use-history-keys|use-page-zoom|use-prepared-view|use-responsive-navigation-focus|use-result-cascade|use-ticket-commands|workspace-messages)|features\/(?:chats\/(?:ChatFeatureWhileShown|ChatProvider|HarnessMark|SelectionAddToChat|SelectionContextMenu|chat-contexts|chat-overview|chat-presentation-visible|chat-status|client-core|drafts|editing-harness|host-client|ticket-chat)|tickets\/(?:AgentPicker|BoardUnlocks|DisplayMenu|InboxTriageProvider|LazyPickers|LazySplitTicketWorkspace|LazyTicketBoard|LazyTicketDetails|LazyTicketPage|RowTags|SourceFilter|StatusIcon|TicketContextTarget|TicketDetailPane|TicketFilters|TicketLayoutAnchor|TicketList|TicketListPane|TicketRowsSkeleton|TicketTagPill|TicketWorkspaceView|activity-composer-request|agent-picking|board-columns|field-views|filters-menu|inbox-attention|inbox-commands|inbox-review-restoration|inbox-triage-context|inboxModel|navigation|new-ticket-request|open-ticket\/[a-zA-Z0-9_-]+|progress-brief|reading-place|reveal-after-layout|source-activity|status-icons|ticket-availability|ticket-board-scroll|ticket-groups|ticket-row|ticket-source|ticket-tag-display|tickets-place|use-inbox-action|use-inbox-attention|use-list-cascade|use-pane-motion|use-sticky-rows|useBulkEdit|useNarrowPane|useReminderNotifications|useTicketWorkspace)|tabs\/(?:LazyMainObjectTabsPanel|LazyRecordTabStage|MainObjectTabsProvider|main-object-tabs-context|native-tabs-shortcut|open-browser-tab|owner-ending|owner-ending-copy|owner-tabs|record-tab-extension|record-tab-navigation|tabs-storage|use-running-terminal-owners|browser\/AppWebLinkProvider|browser\/ScratchMoveHost)|plans\/(?:PlanActionRows|PlanProgress|PlanRowMenu|plan-reads)|projects\/(?:LazyProjectFormDialog|ProjectActionRows|ProjectRemoteNote|ProjectSidebarMenu|useProjectLifecycle)|sync\/(?:ExitDialog|SyncStatusProvider|sync-status)|sync-status\/(?:SidebarSyncStatus|sync-status-summary)|settings\/(?:detailed-logging|settings-routes|settings-state|use-needs|sources\/(?:GithubMark|SourceIcon|source-rows))|updates\/(?:UpdatePrompt|UpdatesProvider|client|update-state)|backups\/(?:RestorePointsProvider|restore-points)|agents\/(?:AgentFace|SidebarAgents|activity|route|use-activity)|artifacts\/(?:SaveAsArtifactProvider|artifacts-place|save-as-artifact|chat\/pinned-tab|organize\/(?:ArtifactLinks|artifact-record))|attachments\/files-place|documents\/(?:documents-place|navigation)|automations\/(?:navigation|useAutomationNotifications)|quick-capture\/use-quick-capture-bridge|setup\/setup-actions|whiteboards\/(?:api|use-note-link)|workflow\/navigation))\.(?:ts|tsx)$/;
+
+function isEagerLib(id: string): boolean {
+  const normalized = id.replaceAll("\\", "/");
+  if (normalized.endsWith(".css")) return false;
+  if (normalized.includes("/src/hooks/")) return true;
+  if (normalized.endsWith("/src/assets/icons/icons.json")) return true;
+  if (EAGER_LIB_API_RE.test(normalized)) return true;
+  if (
+    normalized.includes("/src/lib/") &&
+    !EAGER_LIB_EXCLUDED_RE.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [react(), tailwindcss(), stripIconSvgWrapper()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "./src") } },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 16_384,
+          groups: [
+            {
+              name: "vendor-react",
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 40,
+              minSize: 0,
+            },
+            {
+              name: "vendor-zod",
+              test: /node_modules[\\/]zod[\\/]/,
+              priority: 35,
+              minSize: 0,
+            },
+            {
+              name: "vendor-motion",
+              test: /node_modules[\\/](?:motion|framer-motion)[\\/]/,
+              priority: 32,
+              minSize: 0,
+              entriesAware: true,
+            },
+            {
+              name: "vendor-radix",
+              test: /node_modules[\\/](?:radix-ui|@radix-ui)[\\/]/,
+              priority: 30,
+              minSize: 0,
+              entriesAware: true,
+            },
+            {
+              name: "vendor-tauri",
+              test: /node_modules[\\/]@tauri-apps[\\/]/,
+              priority: 28,
+              minSize: 0,
+              entriesAware: true,
+            },
+            {
+              name: "vendor-lucide",
+              test: /node_modules[\\/]lucide-react[\\/]/,
+              priority: 26,
+              minSize: 0,
+            },
+            {
+              name: "app-lib",
+              test: isEagerLib,
+              priority: 20,
+              minSize: 0,
+            },
+            {
+              name: "app-ui",
+              test: (id) => {
+                const normalized = id.replaceAll("\\", "/");
+                return (
+                  !normalized.endsWith(".css") && EAGER_UI_RE.test(normalized)
+                );
+              },
+              priority: 18,
+              minSize: 0,
+            },
+            {
+              name: "app-shell",
+              test: (id) => {
+                const normalized = id.replaceAll("\\", "/");
+                return (
+                  !normalized.endsWith(".css") &&
+                  EAGER_SHELL_RE.test(normalized)
+                );
+              },
+              priority: 15,
+              minSize: 0,
+            },
+          ],
+        },
+      },
+    },
+  },
   clearScreen: false,
   test: {
     // Timeouts only guard against a hang. The default five seconds is too close to how

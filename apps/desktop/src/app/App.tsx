@@ -4,7 +4,7 @@ import {
 } from "@/features/artifacts/artifacts-place";
 import { SaveAsArtifactProvider } from "@/features/artifacts/SaveAsArtifactProvider";
 import { windowQuittingEvent } from "@/lib/api/window";
-import { ticketUnavailable } from "@/features/tickets/inboxModel";
+import { ticketUnavailable } from "@/features/tickets/ticket-availability";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { ProjectRemoteNote } from "@/features/projects/ProjectRemoteNote";
 import { LazyProjectFormDialog as ProjectFormDialog } from "@/features/projects/LazyProjectFormDialog";
@@ -61,6 +61,7 @@ import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { LazyTicketPage } from "@/features/tickets/LazyTicketPage";
 import { LazyTicketDetails } from "@/features/tickets/LazyTicketDetails";
+import { LazySplitTicketWorkspace } from "@/features/tickets/LazySplitTicketWorkspace";
 import {
   setNewTicketHandler,
   type NewTicketSeed,
@@ -68,7 +69,10 @@ import {
 import { useTicketWorkspace } from "@/features/tickets/useTicketWorkspace";
 import { useQuickCaptureBridge } from "@/features/quick-capture/use-quick-capture-bridge";
 import { useBulkEdit } from "@/features/tickets/useBulkEdit";
-import { TicketWorkspaceView } from "@/features/tickets/TicketWorkspaceView";
+import {
+  LazyPlanWorkspaceShell,
+  TicketWorkspaceView,
+} from "@/features/tickets/TicketWorkspaceView";
 import {
   WorkspaceSidebar,
   type View,
@@ -183,7 +187,8 @@ import {
   type MainObjectTabsExtensions,
 } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
-import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
+import { useNativeTabsShortcut } from "@/features/tabs/native-tabs-shortcut";
+import { loadExtendedGlyphs } from "@/lib/desktop-glyph";
 import { ChatPresentationVisible } from "@/features/chats/chat-presentation-visible";
 import {
   agentRouteKey,
@@ -305,6 +310,7 @@ const FirstRunGuide = lazyView(() =>
   ),
 );
 const TIER1_PREFETCH: readonly PreloadableView[] = [
+  LazySplitTicketWorkspace,
   LazyTicketDetails,
   LazyTicketPage,
   CommandPalette,
@@ -333,7 +339,7 @@ function viewsForDestination(
       return [Projects];
     case "plans":
     case "archived-plans":
-      return [PlanList];
+      return [PlanList, LazyPlanWorkspaceShell];
     case "documents":
       return [Documents];
     case "chats":
@@ -372,7 +378,10 @@ function usePrefetch() {
           timer = setTimeout(() => step(index + 1), PREFETCH_GAP_MS);
         });
     };
-    const start = () => step(0);
+    const start = () => {
+      void loadExtendedGlyphs();
+      step(0);
+    };
     if ("requestIdleCallback" in window) {
       idle = requestIdleCallback(start);
     } else {

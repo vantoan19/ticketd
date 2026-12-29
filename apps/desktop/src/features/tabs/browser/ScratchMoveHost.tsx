@@ -1,6 +1,5 @@
 import { useContext, useEffect, useState } from "react";
 import { lazyView } from "@/app/lazy-view";
-import { DialogShell } from "@/components/ui/dialog-shell";
 import { useChatRequests } from "@/features/chats/chat-contexts";
 import { PlanNavigation } from "@/features/documents/navigation";
 import { TicketNavigation } from "@/features/tickets/navigation";
@@ -13,8 +12,8 @@ import { useOptionalMainObjectTabs } from "../main-object-tabs-context";
 import { openBrowserTab } from "../open-browser-tab";
 import type { ScratchMoveTarget } from "./ScratchMovePicker";
 
-const LazyScratchMovePicker = lazyView(() =>
-  import("./ScratchMovePicker").then((module) => module.ScratchMovePicker),
+const LazyScratchMoveDialog = lazyView(() =>
+  import("./ScratchMoveDialog").then((module) => module.ScratchMoveDialog),
 );
 
 /**
@@ -36,6 +35,9 @@ export function ScratchMoveHost() {
     let stop: (() => void) | undefined;
     void scratch
       .onMoveRequested((next) => {
+        void LazyScratchMoveDialog.preload({ speculative: true }).catch(
+          () => {},
+        );
         setRequest(next);
         void windowClient.focus();
       })
@@ -95,22 +97,12 @@ export function ScratchMoveHost() {
     void scratch.close(windowLabel).catch(() => {});
   };
 
+  if (!request) return null;
   return (
-    <DialogShell
-      open={request !== null}
-      onOpenChange={(open) => {
-        if (!open) setRequest(null);
-      }}
-      title="Move to Chat, ticket or Plan"
-      size="sm"
-      {...(request && {
-        description: <span data-transfer-url="">{request.url}</span>,
-      })}
-      primaryLabel={null}
-      blockedReason={null}
-      onSubmit={() => {}}
-    >
-      {request && <LazyScratchMovePicker onPick={move} />}
-    </DialogShell>
+    <LazyScratchMoveDialog
+      request={request}
+      onClose={() => setRequest(null)}
+      onPick={move}
+    />
   );
 }

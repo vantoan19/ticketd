@@ -21,17 +21,40 @@ import type { TargetCatalogView as WireTargetCatalogView } from "@/lib/api/bindi
 import type { TargetUsageView as WireTargetUsageView } from "@/lib/api/bindings/TargetUsageView";
 import type { TurnOriginView as WireOrigin } from "@/lib/api/bindings/TurnOriginView";
 import type { Word as WireWord } from "@/lib/api/bindings/Word";
-import { createContext, useContext } from "react";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
 import { attachmentSchema } from "@/lib/api/attachments";
-import type { ChatFailureCode } from "@/lib/api/bridge-failure";
 import type { ChatHistoryChange as WireChatHistoryChange } from "@/lib/api/bindings/ChatHistoryChange";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
-import type { ChatOverview } from "./chat-overview";
-export type { ChatOverview } from "./chat-overview";
+import {
+  ChatClientContext,
+  ChatError,
+  openRequestSchema,
+  retentionSchema,
+  unavailableChatClient,
+  useChatClient,
+  type ChatOverview,
+  type OpenRequest,
+  type Retention,
+  type Stopping,
+  type Unsubscribe,
+} from "./client-core";
+
+export {
+  ChatClientContext,
+  ChatError,
+  openRequestSchema,
+  retentionSchema,
+  unavailableChatClient,
+  useChatClient,
+  type ChatOverview,
+  type OpenRequest,
+  type Retention,
+  type Stopping,
+  type Unsubscribe,
+};
 
 /**
  * What the desktop host tells the Chat screens, and what they may ask of it.
@@ -39,9 +62,6 @@ export type { ChatOverview } from "./chat-overview";
  * into these shapes, and every value crossing the bridge is parsed by a schema
  * below before a component reads it.
  */
-
-export const retentionSchema = z.enum(["active", "archived", "trashed"]);
-export type Retention = z.infer<typeof retentionSchema>;
 
 /** Observed activity (spec 21.3). Saved history never implies `working`. */
 export const activitySchema = z.enum([
@@ -1543,13 +1563,6 @@ export const folderFileSchema = z.object({
 });
 export type FolderFile = z.infer<typeof folderFileSchema>;
 
-/** A click on a Chat's system notification: open it under its own list. */
-export const openRequestSchema = z.object({
-  chat_id: z.string(),
-  retention: retentionSchema,
-});
-export type OpenRequest = z.infer<typeof openRequestSchema>;
-
 /**
  * A created Chat. `send_error` says why its first message was not saved: the
  * Chat exists, so the interface opens it with the unsent text in its composer.
@@ -1592,33 +1605,6 @@ export type HistorySelection =
   | { kind: "last_messages"; count: number }
   | { kind: "all" }
   | { kind: "picked"; ids: string[] };
-export type Unsubscribe = () => void;
-
-/**
- * What quitting would stop: Chats working or waiting, and
- * Automation runs that are going. A run's own Chat counts as its run.
- */
-export interface Stopping {
-  chats: number;
-  runs: number;
-}
-
-/**
- * A command the host couldn't complete. `stale` means the request, turn or runtime it
- * named is no longer current; the view shows the current state instead. `gone`
- * means the file it named is no longer there. `contact_lost` leaves the delivery
- * of an answer unknown. `unconfirmed`: a background task's Stop was asked for and did
- * not confirm.
- */
-export class ChatError extends Error {
-  constructor(
-    readonly code: ChatFailureCode,
-    message: string,
-    readonly preparedWorktree?: PreparedWorktree,
-  ) {
-    super(message);
-  }
-}
 
 export type DocumentSelection =
   | (Pick<ItemOf<"response">, "kind" | "text"> & {
@@ -1981,27 +1967,3 @@ export interface ChatClient {
   onQuitRequested(listener: (stopping: Stopping) => void): Unsubscribe;
   answerQuit(quit: boolean): Promise<void>;
 }
-
-/**
- * Stands in until the host commands are wired.
- */
-export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
-  get: (_, method: string) => {
-    if (
-      method === "subscribeOverview" ||
-      method === "onQuitRequested" ||
-      method === "onOpenRequested" ||
-      method === "onHarnessReadiness" ||
-      method === "onHarnessSnapshot"
-    )
-      return () => () => {};
-    return async () => {
-      throw new ChatError("failed", "Chat is not available in this build.");
-    };
-  },
-});
-
-export const ChatClientContext = createContext<ChatClient>(
-  unavailableChatClient,
-);
-export const useChatClient = () => useContext(ChatClientContext);

@@ -1,4 +1,4 @@
-import { desktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
+import { useDesktopIconSvg, type DesktopIconName } from "@/lib/desktop-glyph";
 
 export type { DesktopIconName };
 
@@ -16,7 +16,7 @@ export function DesktopIcon({
   className?: string;
   "data-icon"?: "inline-start" | "inline-end";
 }) {
-  const svg = desktopIconSvg(name);
+  const svg = useDesktopIconSvg(name);
   if (!svg) return null;
 
   // Inline the checked-in artwork so currentColor and the optical strokes stay intact.

@@ -134,7 +134,7 @@ if (isQuickCaptureWindow) {
   ] = await Promise.all([
     import("@/app/App"),
     import("@/components/ui/motion"),
-    import("@/features/chats/client"),
+    import("@/features/chats/client-core"),
     import("@/features/chats/host-client"),
     import("@/lib/draft-recovery"),
     import("@/features/tabs/browser/AppWebLinkProvider"),
@@ -174,7 +174,7 @@ if (isQuickCaptureWindow) {
     // The Chat screens over in-memory fixtures; no harness is started.
     void Promise.all([
       import("@/features/chats/fixtures"),
-      import("@/features/chats/client"),
+      import("@/features/chats/client-core"),
     ]).then(([{ fixtureChatClient }, { ChatClientContext }]) => {
       render(
         <DraftRecoveryProvider>
