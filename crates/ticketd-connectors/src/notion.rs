@@ -9,7 +9,7 @@ use ticketd_core::connector_setup::{
     PluginConnectorId, notion_tool,
 };
 
-use crate::{Account, BrowserSignIn, SignIn, SignInError, setup_mcp};
+use crate::{Account, BrowserSignIn, SignIn, SignInError, ToolKind, setup_mcp};
 
 const ISSUER: &str = "https://mcp.notion.com";
 const ACCOUNT_TOOL: &str = "notion-get-self";
@@ -19,6 +19,7 @@ pub struct Notion;
 
 impl Notion {
     pub const ADDRESS: &str = "https://mcp.notion.com/mcp";
+    pub const ASYNC_TASK_TOOL: &str = "notion-get-async-task";
 
     pub async fn prepare_browser(&self) -> Result<BrowserSignIn, BrowserSignInError> {
         BrowserSignIn::prepare_with_issuer(Self::ADDRESS, None, Some(ISSUER))
@@ -61,8 +62,15 @@ pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
         if !account_available {
             return Err(SignInError::UnexpectedReply);
         }
-        let tools =
-            setup_mcp::checked_shapes(inventory, |name| notion_tool(name).map(|tool| tool.kind))?;
+        // A status lookup is available only to ticketd, after a change starts.
+        // Keep its verified schema for the broker without adding it to policy.
+        let tools = setup_mcp::checked_shapes(inventory, |name| match name {
+            Notion::ASYNC_TASK_TOOL => Some(ToolKind::Read),
+            _ => notion_tool(name).map(|tool| tool.kind),
+        })?;
+        if !tools.iter().any(|tool| notion_tool(&tool.name).is_some()) {
+            return Err(SignInError::UnexpectedReply);
+        }
         let account = account(line, token).await?;
         Ok(SignIn { account, tools })
     })

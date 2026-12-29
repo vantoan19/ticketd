@@ -160,11 +160,24 @@ async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools()
         sign_in
             .tools
             .iter()
+            .filter(|tool| ticketd_core::connector_setup::notion_tool(&tool.name).is_some())
             .map(|tool| (tool.name.as_str(), tool.kind))
             .collect::<Vec<_>>(),
         [
             ("notion-create-comment", ToolKind::Send),
             ("notion-search", ToolKind::Read)
+        ]
+    );
+    assert_eq!(
+        sign_in
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "notion-create-comment",
+            "notion-get-async-task",
+            "notion-search"
         ]
     );
     assert!(
