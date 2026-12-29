@@ -6,7 +6,7 @@ import {
   SettingsList,
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
-import { client } from "@/lib/api/client";
+import { workspaceClient } from "@/lib/api/workspace";
 import {
   describeFailure,
   type FailureDescription,
@@ -46,6 +46,7 @@ export function RunAgainReview({
       title="Run again?"
       description="Running again can repeat changes in other services. Check any unconfirmed changes first."
       primaryLabel="Run again"
+      blockedReason={null}
       primaryIcon={<RotateCw />}
       onSubmit={onRunAgain}
       busy={busy}
@@ -70,7 +71,7 @@ export function RunAgainReview({
                   onClick={() => {
                     if (!effect.link) return;
                     setLinkFailure(null);
-                    void client
+                    void workspaceClient
                       .openLink(effect.link)
                       .catch((reason: unknown) => {
                         setLinkFailure(
