@@ -1855,17 +1855,18 @@ button.chat-steps:hover .chat-step-command {
 .chat-tray-whisper .chat-plan-pill .chat-plan-pill-now {
   color: var(--disabled-foreground);
 }
-/* The running work pills: recessed chips at the UI size. */
+/* The running work pills gain a recessed surface on interaction. */
 .chat-tray-whisper.chat-running .chat-plan-pill {
   border-radius: var(--radius);
-  background: var(--recessed);
-  color: var(--foreground);
+  background: transparent;
+  color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
 .chat-tray-whisper.chat-running .chat-plan-pill:hover,
 .chat-tray-whisper.chat-running .chat-plan-pill[aria-expanded="true"] {
-  background: var(--accent);
+  background: var(--recessed);
+  color: var(--foreground);
 }
 .chat-tray-whisper.chat-running .chat-plan-pill .chat-plan-pill-now {
   color: var(--muted-foreground);
