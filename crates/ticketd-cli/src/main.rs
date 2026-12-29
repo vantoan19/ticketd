@@ -5056,40 +5056,71 @@ fn terminal_command(
     origin: &Origin,
     command: TerminalCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let subcommand = match &command {
-        TerminalCommand::List => "list",
-        TerminalCommand::Read { .. } => "read",
+    use ticketd_core::app_channel::{self, AppReply, CallerClaims, SessionSecret};
+    use ticketd_core::terminal_ipc::{
+        TerminalIpcAction, TerminalIpcError, TerminalReadPage, TerminalSummary,
     };
-    let chat_id = origin.chat_id.as_deref().ok_or_else(|| {
-        format!(
-            "run `ticketd terminal {subcommand}` from a ticketd Chat ({} is required)",
-            ticketd_core::CHAT_ID_VARIABLE
-        )
-    })?;
+
+    let chat_id = origin
+        .chat_id
+        .as_ref()
+        .ok_or(TerminalIpcError::MissingChatId)?;
+    let proof = std::env::var(app_channel::SESSION_VARIABLE)
+        .ok()
+        .and_then(|value| SessionSecret::parse(&value))
+        .ok_or(TerminalIpcError::MissingSessionProof)?;
     let workspace_path = match ticketd_core::test_workspace_env() {
         Some(path) => path,
         None => ticketd_core::default_workspace_path()?,
     };
-    match command {
-        TerminalCommand::List => {
-            let terminals: Vec<output::TerminalListItem> =
-                ticketd_core::terminal_ipc::list_terminals(&workspace_path, chat_id)?
-                    .into_iter()
-                    .map(output::TerminalListItem::from)
-                    .collect();
+    let list = matches!(command, TerminalCommand::List);
+    let action = match command {
+        TerminalCommand::List => TerminalIpcAction::List,
+        TerminalCommand::Read { id, offset, limit } => TerminalIpcAction::Read {
+            terminal_id: id,
+            offset,
+            limit,
+        },
+    };
+    let result = app_channel::call(
+        &workspace_path,
+        CallerClaims {
+            chat_id: Some(chat_id.clone()),
+            run_id: origin.automation_run_id.clone(),
+            ..CallerClaims::default()
+        },
+        proof,
+        action.command(),
+    )?;
+    match &result.reply {
+        AppReply::Success { output: value } if list => {
+            let terminals: Vec<_> = serde_json::from_value::<Vec<TerminalSummary>>(value.clone())?
+                .into_iter()
+                .map(output::TerminalListItem::from)
+                .collect();
             writeln!(output, "{}", serde_json::to_string(&terminals)?)?;
         }
-        TerminalCommand::Read { id, offset, limit } => {
-            let page = output::TerminalPage::from(ticketd_core::terminal_ipc::read_terminal(
-                &workspace_path,
-                chat_id,
-                &id,
-                offset,
-                limit,
+        AppReply::Success { output: value } => {
+            let page = output::TerminalPage::from(serde_json::from_value::<TerminalReadPage>(
+                value.clone(),
             )?);
             writeln!(output, "{}", serde_json::to_string(&page)?)?;
         }
+        AppReply::Error { code, message } => {
+            return Err(TerminalIpcError::Remote {
+                code: code.clone(),
+                message: message.clone(),
+            }
+            .into());
+        }
+        AppReply::Waiting { id } => {
+            return Err(
+                TerminalIpcError::Transport(format!("Waiting for terminal request {id}.")).into(),
+            );
+        }
     }
+    output.flush()?;
+    result.acknowledge_printed();
     Ok(())
 }
 

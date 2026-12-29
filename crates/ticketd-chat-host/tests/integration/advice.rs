@@ -691,6 +691,67 @@ async fn advice_asked_again_after_the_lead_replied_goes_with_the_next_message_on
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_advisers_app_command_keeps_the_original_lead_stop_mark() {
+    use ticketd_chat_host::CallerError;
+    use ticketd_core::app_channel::CallerClaims;
+
+    let fixture = Fixture::new();
+    fixture.ask_lead().await;
+    fixture.request("a1").unwrap();
+    fixture.dispatch("turn-1").await;
+    let adviser_chat = fixture.core().advice("a1").unwrap().chat_id.unwrap();
+    let adviser_participant = fixture
+        .core()
+        .chat_participant(&adviser_chat)
+        .unwrap()
+        .unwrap();
+    let claims = CallerClaims {
+        chat_id: Some(adviser_chat.clone()),
+        participant_id: Some(adviser_participant.clone()),
+        agent_id: Some(fixture.payments.clone()),
+        ..Default::default()
+    };
+    let proof = fixture.adviser.opens()[0].secret;
+    let caller = fixture.host.admit_caller(proof, &claims).unwrap();
+    assert_eq!(
+        caller.identity().participant_id.as_deref(),
+        Some(adviser_participant.as_str())
+    );
+    assert_ne!(fixture.lead.opens()[0].secret, proof);
+    assert!(matches!(
+        fixture.host.admit_caller(
+            proof,
+            &CallerClaims {
+                participant_id: Some("other-participant".into()),
+                ..claims.clone()
+            }
+        ),
+        Err(CallerError::IdentityMismatch)
+    ));
+
+    fixture.advice.stop(&fixture.chat).await.unwrap();
+    assert_eq!(caller.check(), Err(CallerError::Inactive));
+
+    end(&fixture.lead, "turn-1", TurnOutcome::Interrupted).await;
+    fixture
+        .host
+        .send(
+            &fixture.chat,
+            None,
+            "A new message to the lead",
+            SendMode::Auto,
+        )
+        .await
+        .unwrap();
+    fixture.wait_for_lead_submissions(2).await;
+    assert_eq!(caller.check(), Err(CallerError::Inactive));
+    assert!(matches!(
+        fixture.host.admit_caller(proof, &claims),
+        Err(CallerError::Inactive)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn stopping_the_lead_withdraws_advice_and_no_late_reply_counts() {
     let f = Fixture::new();
     f.ask_lead().await;

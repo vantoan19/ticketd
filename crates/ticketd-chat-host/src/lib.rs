@@ -9,6 +9,7 @@ mod advice;
 mod antigravity;
 mod attachment_input;
 pub mod attention;
+mod caller;
 mod claude;
 pub mod cli;
 mod codex;
@@ -58,6 +59,7 @@ mod write_credit;
 
 pub use addressed::AddressSource;
 pub use advice::{AdviceClock, AdviceCoordinator, with_advice};
+pub use caller::{CallerAdmission, CallerError, CallerIdentity};
 pub use claude::{BRIDGE_SIDECAR_NAME, ClaudeAdapter, read_claude_steps};
 pub use codex::{
     CodexAccounts, CodexAdapter, CodexSignIn, CodexUpdate, InstallError as CodexInstallError,

@@ -483,6 +483,7 @@ struct RetiredRuntime {
 #[derive(Default)]
 pub(crate) struct HostLifecycle {
     advice_stops: Mutex<crate::advice::AdviceStops>,
+    pub(crate) sessions: crate::caller::SessionCalls,
     quitting: AtomicBool,
     /// Set while the workspace is being replaced by a backup. Checked where `quitting`
     /// is, so every clone of the host refuses to start or reach a supervisor.
@@ -705,6 +706,17 @@ struct SendWithChange<'a> {
 }
 
 impl ChatHost {
+    pub fn admit_caller(
+        &self,
+        proof: Option<ticketd_core::app_channel::SessionSecret>,
+        claims: &ticketd_core::app_channel::CallerClaims,
+    ) -> Result<crate::CallerAdmission, crate::CallerError> {
+        self.inner
+            .lifecycle
+            .sessions
+            .admit(&self.inner.lifecycle, proof, claims)
+    }
+
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
     pub fn new(
@@ -1139,6 +1151,7 @@ impl ChatHost {
             }));
         }
         let request = OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(0),
             chat_id: String::new(),
             codex_account,
@@ -2143,6 +2156,7 @@ impl ChatHost {
                 }));
                 return (true, Some(done));
             }
+            self.inner.lifecycle.sessions.revoke_chat(chat_id);
             let commands = chats.remove(chat_id);
             // This live Stop's takeover transaction sets its first Prompt aside.
             let prompt_settled_by_takeover = owner.is_some() && why == StopReason::TakenOver;
@@ -2654,6 +2668,7 @@ mod tests {
         let generation = host.workspace_generation();
         UnattendedChat::new(
             Unattended {
+                agent: "fixture-agent".into(),
                 run_id: run_id.to_owned(),
                 model: None,
                 tools: AutomationAgentSettings::default().tools,

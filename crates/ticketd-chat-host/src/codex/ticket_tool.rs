@@ -83,6 +83,7 @@ pub(super) struct TicketTool {
     chat_id: String,
     /// `None` for a Chat the person took over from a run.
     run_id: Option<String>,
+    secret: Option<ticketd_core::app_channel::SessionSecret>,
     slots: Arc<Semaphore>,
     /// Orders closing the slots with creating a child process.
     spawning: Mutex<()>,
@@ -164,6 +165,7 @@ impl TicketTool {
         working_directory: PathBuf,
         chat_id: String,
         run_id: Option<String>,
+        secret: Option<ticketd_core::app_channel::SessionSecret>,
     ) -> Self {
         Self {
             cli,
@@ -171,6 +173,7 @@ impl TicketTool {
             worktree_use: opening_worktree_use(),
             chat_id,
             run_id,
+            secret,
             slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             spawning: Mutex::new(()),
         }
@@ -224,6 +227,7 @@ impl TicketTool {
             chat_id: &self.chat_id,
             run_id: self.run_id.as_deref(),
             ticketd_cli: None,
+            secret: self.secret,
         };
         let mut process = command(&self.cli, &arguments, serving);
         process.current_dir(&self.working_directory);
@@ -355,6 +359,7 @@ mod tests {
             std::env::temp_dir(),
             "chat-1".into(),
             Some("run-1".into()),
+            None,
         )
     }
 

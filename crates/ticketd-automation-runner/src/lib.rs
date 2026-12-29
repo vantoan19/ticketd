@@ -289,6 +289,7 @@ impl Runner {
         let agent = &start.agent;
         let settings = &agent.settings;
         let unattended = Unattended {
+            agent: agent.id.clone(),
             run_id: run_id.to_owned(),
             model: settings.model.clone(),
             tools: settings.tools.clone(),

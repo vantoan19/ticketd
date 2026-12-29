@@ -55,7 +55,7 @@ impl AdviceStops {
         !self.pending.is_empty()
     }
 
-    fn stopped(&self, chat: &str) -> bool {
+    pub(crate) fn stopped(&self, chat: &str) -> bool {
         self.chats.get(chat).is_some_and(|state| state.stopped)
     }
 
@@ -63,12 +63,14 @@ impl AdviceStops {
         self.chats.get(chat).map_or(0, |state| state.epoch)
     }
 
-    fn mark(&mut self, lead: &str) -> (u64, Vec<String>) {
+    fn mark(&mut self, lead: &str, persist: bool) -> (u64, Vec<String>) {
         let state = self.chats.entry(lead.to_owned()).or_default();
         state.epoch += 1;
         state.stopped = true;
         self.changed.notify_waiters();
-        self.pending.insert(lead.to_owned(), state.epoch);
+        if persist {
+            self.pending.insert(lead.to_owned(), state.epoch);
+        }
         let chats = state
             .advisers
             .iter()
@@ -79,13 +81,33 @@ impl AdviceStops {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct DispatchMarks {
+    epoch: u64,
+    lead: Option<(String, u64)>,
+}
+
+impl DispatchMarks {
+    fn still_current(&self, stops: &AdviceStops, chat: &str) -> bool {
+        stops.epoch(chat) == self.epoch
+            && self
+                .lead
+                .as_ref()
+                .is_none_or(|(lead, epoch)| stops.epoch(lead) == *epoch && !stops.stopped(lead))
+    }
+
+    pub(crate) fn allow_command(&self, stops: &AdviceStops, chat: &str) -> bool {
+        self.still_current(stops, chat) && !stops.stopped(chat)
+    }
+}
+
 /// The supervisor owns this through the Turn. Only the input carrying the
 /// question belongs to the lead, even if the person later uses the same Chat.
 pub struct ChatPromptAdmission {
     lifecycle: Arc<HostLifecycle>,
     chat: String,
-    epoch: u64,
-    lead: Option<(String, u64)>,
+    marks: DispatchMarks,
+    session: Option<ticketd_core::app_channel::SessionSecret>,
     starts_turn: bool,
 }
 
@@ -95,6 +117,7 @@ impl ChatPromptAdmission {
         chat: &str,
         lead: Option<String>,
         starts_turn: bool,
+        session: Option<ticketd_core::app_channel::SessionSecret>,
     ) -> Option<Arc<Self>> {
         let mut stops = lifecycle.advice_stops();
         if lead.as_ref().is_some_and(|lead| stops.stopped(lead)) {
@@ -103,14 +126,17 @@ impl ChatPromptAdmission {
         let input = Arc::new(Self {
             lifecycle: lifecycle.clone(),
             chat: chat.to_owned(),
-            epoch: stops.epoch(chat),
-            lead: lead.map(|lead| {
-                let epoch = stops.epoch(&lead);
-                (lead, epoch)
-            }),
+            marks: DispatchMarks {
+                epoch: stops.epoch(chat),
+                lead: lead.map(|lead| {
+                    let epoch = stops.epoch(&lead);
+                    (lead, epoch)
+                }),
+            },
+            session,
             starts_turn,
         });
-        if let Some((lead, _)) = &input.lead {
+        if let Some((lead, _)) = &input.marks.lead {
             let advisers = &mut stops.chats.entry(lead.clone()).or_default().advisers;
             advisers.retain(|entry| entry.strong_count() > 0);
             advisers.push(Arc::downgrade(&input));
@@ -130,22 +156,22 @@ impl ChatPromptAdmission {
     }
 
     fn validate(&self, stops: &AdviceStops) -> Result<(), crate::Refusal> {
-        if stops.epoch(&self.chat) != self.epoch
-            || self
-                .lead
-                .as_ref()
-                .is_some_and(|(lead, epoch)| stops.epoch(lead) != *epoch || stops.stopped(lead))
-        {
+        if !self.marks.still_current(stops, &self.chat) {
             return Err(crate::Refusal::UnknownRequest);
         }
         Ok(())
     }
 
     fn started(&self, stops: &mut AdviceStops) {
-        if self.starts_turn
-            && let Some(state) = stops.chats.get_mut(&self.chat)
-        {
-            state.stopped = false;
+        if self.starts_turn {
+            if let Some(state) = stops.chats.get_mut(&self.chat) {
+                state.stopped = false;
+            }
+            if let Some(session) = self.session {
+                self.lifecycle
+                    .sessions
+                    .dispatched(session, self.marks.clone());
+            }
         }
     }
 
@@ -326,10 +352,8 @@ impl ChatHost {
         stop_lead: impl Future<Output = Result<(), HostError>>,
     ) -> Result<(), HostError> {
         self.serving()?;
-        if !self.has_addressing() {
-            return stop_lead.await;
-        }
-        let (generation, advisers) = self.advice_stops().mark(lead);
+        let persist = self.has_addressing();
+        let (generation, advisers) = self.advice_stops().mark(lead, persist);
         let mut pending = tokio::task::JoinSet::new();
         for chat in advisers {
             let host = self.clone();
@@ -339,7 +363,7 @@ impl ChatHost {
         while let Some(stopped) = pending.join_next().await {
             result = result.and(stopped.unwrap_or(Err(HostError::Quitting)));
         }
-        if let Err(error) = self.save_stop(lead.to_owned(), generation).await {
+        if persist && let Err(error) = self.save_stop(lead.to_owned(), generation).await {
             let error_kind = match error {
                 HostError::Core(error) => error.kind().code(),
                 _ => "chat_host",
@@ -374,7 +398,8 @@ async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsen
 
     let lifecycle = Arc::new(HostLifecycle::default());
     let admission =
-        ChatPromptAdmission::register(&lifecycle, "helper", Some("lead".into()), true).unwrap();
+        ChatPromptAdmission::register(&lifecycle, "helper", Some("lead".into()), true, None)
+            .unwrap();
     let (mut peer, mut io) = crate::scripted::pipes_with_input_capacity(2);
     io.stdin.write_all(b"0\n").await.unwrap();
     let (connection, _) =
@@ -389,7 +414,7 @@ async fn a_stop_while_the_first_byte_waits_for_capacity_keeps_the_question_unsen
         _ = &mut write => panic!("input pipe was full"),
         () = tokio::task::yield_now() => {}
     }
-    lifecycle.advice_stops().mark("lead");
+    lifecycle.advice_stops().mark("lead", true);
     assert_eq!(peer.written().await, 0);
     let outcome = write.await;
     assert_eq!(peer.try_written().await.unwrap(), None);

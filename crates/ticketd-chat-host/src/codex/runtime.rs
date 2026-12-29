@@ -415,6 +415,7 @@ impl AppServer {
                 request.working_directory.clone(),
                 request.chat_id.clone(),
                 request.unattended.as_ref().map(|run| run.run_id.clone()),
+                request.secret,
             )));
         }
         let result = match self.call(method, |_| Ok((params, Call::OpenThread))).await {
@@ -1458,6 +1459,7 @@ mod tests {
                     std::env::current_exe().unwrap(),
                     directory.path().to_owned(),
                     "chat-1".into(),
+                    None,
                     None,
                 )));
                 peer.replied(

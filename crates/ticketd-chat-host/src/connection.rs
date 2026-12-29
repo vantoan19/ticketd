@@ -85,12 +85,15 @@ impl Connection {
                 chat.before_prepare().map_err(WriteFailure::Refused)?;
                 (Some(chat), None)
             }
-            other => (
-                None,
-                PromptAdmission::for_write(other)
-                    .await
-                    .map_err(WriteFailure::Refused)?,
-            ),
+            Some(PromptAdmission::Automation(run)) => {
+                let guard = run.fence.clone().lock_owned().await;
+                run.check_owner().map_err(WriteFailure::Refused)?;
+                if let Some(chat) = &run.chat {
+                    chat.before_prepare().map_err(WriteFailure::Refused)?;
+                }
+                (run.chat, Some(guard))
+            }
+            None => (None, None),
         };
         let (frames, prepared) = prepare().map_err(WriteFailure::Refused)?;
         let deadline = Instant::now() + WRITE_TIMEOUT;
