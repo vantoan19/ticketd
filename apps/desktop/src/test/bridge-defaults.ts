@@ -40,6 +40,8 @@ export function bridgeDefault(
   },
 ): unknown {
   switch (command) {
+    case "today_list":
+      return { day: "2026-12-29", next_read_ms: 60_000, rows: [] };
     case "plugin:webview|set_webview_zoom":
     case "set_active_project_context":
       return null;

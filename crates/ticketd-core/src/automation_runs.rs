@@ -973,6 +973,42 @@ impl Workspace {
         })
     }
 
+    /// Dismiss or restore one run from the attention list. The previous answer
+    /// must still be the one this action can change.
+    pub fn set_run_attention_dismissed(
+        &mut self,
+        run_id: &str,
+        dismissed: bool,
+    ) -> Result<AutomationRun, Error> {
+        crate::write_scope::run(&self.connection, |transaction| {
+            let run = one(transaction, run_id)?;
+            if run.automation_deleted
+                || if dismissed {
+                    !run.needs_you
+                } else {
+                    run.answer != Some(RunAnswer::Dismissed)
+                }
+            {
+                return Err(Error::AutomationRun("the run's attention changed".into()));
+            }
+            if dismissed {
+                answer(transaction, run_id, DISMISSED)?;
+            } else {
+                let restored = transaction.execute(
+                    "UPDATE automation_runs AS run SET attention_cleared = 0 WHERE id = ?1
+                     AND NOT EXISTS (SELECT 1 FROM automation_runs newer
+                         WHERE newer.automation_id = run.automation_id
+                           AND newer.ticket_id IS run.ticket_id AND newer.rowid > run.rowid)",
+                    [run_id],
+                )?;
+                if restored == 0 {
+                    return Err(Error::AutomationRun("the Automation ran again".into()));
+                }
+            }
+            one(transaction, run_id)
+        })
+    }
+
     /// The harness of a Chat still owned by an Automation run.
     pub fn automation_chat_harness(&self, chat_id: &str) -> Result<Option<String>, Error> {
         Ok(self

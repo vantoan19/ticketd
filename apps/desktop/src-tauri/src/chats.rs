@@ -418,6 +418,7 @@ pub struct PartAnswer {
 pub enum UncertainDecision {
     Resend,
     Discard,
+    UndoDiscard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -2180,9 +2181,24 @@ impl Chats {
         chat_id: &str,
         turn_id: String,
     ) -> Outcome<()> {
+        self.change_turn_attention(chat_id, turn_id, None).await
+    }
+
+    pub async fn change_turn_attention(
+        self: &Arc<Self>,
+        chat_id: &str,
+        turn_id: String,
+        undo: Option<bool>,
+    ) -> Outcome<()> {
         let (host, ()) = self
             .save_workspace_change(chat_id, move |_, workspace, id| {
-                Ok(workspace.dismiss_chat_turn_attention(id, &turn_id)?)
+                match undo {
+                    Some(undo) => {
+                        workspace.set_chat_turn_attention_dismissed(id, &turn_id, !undo)?
+                    }
+                    None => workspace.dismiss_chat_turn_attention(id, &turn_id)?,
+                }
+                Ok(())
             })
             .await?;
         Ok(host.notify_changed(chat_id).await?)
@@ -4711,6 +4727,10 @@ impl Chats {
         let discard = matches!(decision, UncertainDecision::Discard);
         let (host, ()) = self
             .save_workspace_change(chat_id, move |_, workspace, chat_id| {
+                if decision == UncertainDecision::UndoDiscard {
+                    workspace.undo_discard_uncertain_chat_submission(chat_id, &id)?;
+                    return Ok(());
+                }
                 if !matches!(
                     workspace.chat_history_item(chat_id, &id)?,
                     Some(ChatItem::Message(message)) if message.awaits_decision()
@@ -4725,7 +4745,9 @@ impl Chats {
             })
             .await?;
         match decision {
-            UncertainDecision::Discard => Ok(host.notify_changed(chat_id).await?),
+            UncertainDecision::Discard | UncertainDecision::UndoDiscard => {
+                Ok(host.notify_changed(chat_id).await?)
+            }
             // A new submission of this message alone; the rest of the queue waits.
             UncertainDecision::Resend => Ok(host.resend(chat_id, message_id).await?),
         }

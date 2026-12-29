@@ -581,8 +581,17 @@ pub async fn chat_dismiss_turn_attention(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     turn_id: String,
+    undo: Option<bool>,
 ) -> Outcome<()> {
-    bridge.chats.dismiss_turn_attention(&chat_id, turn_id).await
+    match undo {
+        Some(undo) => {
+            bridge
+                .chats
+                .change_turn_attention(&chat_id, turn_id, Some(undo))
+                .await
+        }
+        None => bridge.chats.dismiss_turn_attention(&chat_id, turn_id).await,
+    }
 }
 
 #[tauri::command]

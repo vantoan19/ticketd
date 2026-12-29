@@ -310,10 +310,12 @@ function TodayListContent({
           client.showTicket(ticket),
           historyClient.list(ticket),
         ]);
-        const last = history.findLast(
-          ({ kind, to_value, from_value }) =>
-            kind === "status" && to_value === "Done" && from_value !== "Done",
-        );
+        const last = history
+          .filter(
+            ({ kind, to_value, from_value }) =>
+              kind === "status" && to_value === "Done" && from_value !== "Done",
+          )
+          .at(-1);
         await client.changeTicket(ticket, {
           status: last?.from_value || "Todo",
           expected_status: "Done",
