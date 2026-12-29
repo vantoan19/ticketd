@@ -17,7 +17,7 @@ import { fileManagerName } from "@/lib/platform";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { SidebarContext } from "@/components/ui/use-sidebar";
 import { ProjectActionRows } from "./ProjectActionRows";
-import { ProjectFormDialog } from "./ProjectFormDialog";
+import { LazyProjectFormDialog } from "./LazyProjectFormDialog";
 import { useProjectLifecycle } from "./useProjectLifecycle";
 
 /**
@@ -148,7 +148,7 @@ export function ProjectSidebarMenu({
         {children}
       </ContextMenuTarget>
       {editMounted && (
-        <ProjectFormDialog
+        <LazyProjectFormDialog
           open={editing}
           project={project}
           onOpenChange={setEditing}

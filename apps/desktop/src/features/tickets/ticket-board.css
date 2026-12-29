@@ -1,5 +1,37 @@
 @import "../../components/ui/surface-roles/tickets-ticket-board.css";
 
+.ui-card-well {
+  overflow: visible;
+  background: var(--column);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+.ui-card-well[data-folded] {
+  box-shadow: inset 0 0 0 1px var(--group-hairline);
+}
+.ui-card-slot,
+.board-card-container[data-dragging] {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    var(--group-hairline) 6px 7px
+  );
+  border-radius: var(--radius-card);
+  outline: 1.5px solid var(--border);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+.ui-card-lift {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card-lift);
+}
+.ui-card-board {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
 .ticket-list:has(.ticket-board) {
   container: ticketboard / inline-size;
   display: flex;

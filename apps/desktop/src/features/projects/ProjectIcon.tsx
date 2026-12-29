@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { workspaceClient, type ProjectFavicon } from "@/lib/api/workspace";
 import { readsAsShape } from "@/features/projects/favicon";
-import "./projects.css";
+import "./project-icon.css";
 
 /** How a favicon is drawn: its shape in the text color, or its picture in grays. */
 type Look = { url: string; shape: boolean };

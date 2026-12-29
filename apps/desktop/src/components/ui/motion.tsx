@@ -9,11 +9,11 @@ import {
 } from "react";
 import {
   AnimatePresence,
-  domMax,
   LazyMotion,
   m,
   MotionConfig,
 } from "motion/react";
+import { motionFeatures } from "./motion-loader";
 import { cn } from "cn";
 import {
   EXIT_VARIANT,
@@ -48,7 +48,7 @@ import "./motion.css";
 export function MotionProvider({ children }: { children: ReactNode }) {
   useEffect(() => installMotionGuard(), []);
   return (
-    <LazyMotion features={domMax} strict>
+    <LazyMotion features={motionFeatures()} strict>
       <MotionConfig reducedMotion="user">{children}</MotionConfig>
     </LazyMotion>
   );

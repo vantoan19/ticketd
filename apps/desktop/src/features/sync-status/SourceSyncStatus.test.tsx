@@ -7,7 +7,8 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider";
 import { useSourceConnectionRefresh } from "@/features/tickets/useSourceConnectionRefresh";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
@@ -31,6 +32,10 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 }));
 
 const restorePoints = { points: [], total_bytes: 0 };
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 beforeEach(() => {
   native.invoke.mockResolvedValue(restorePoints);

@@ -1,8 +1,38 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { BrowseTicket, Ticket } from "@/lib/api/client";
 import { mergeTicketPreservingSummary } from "./ticket-workspace-reads";
 
 type Placement = { status: string; index: number; ticket: BrowseTicket };
+
+const ticketIdentity = new WeakMap<Ticket, number>();
+let nextTicketIdentity = 1;
+function identityOf(ticket: Ticket | null | undefined): number {
+  if (!ticket) return 0;
+  let id = ticketIdentity.get(ticket);
+  if (id === undefined) {
+    id = nextTicketIdentity++;
+    ticketIdentity.set(ticket, id);
+  }
+  return id;
+}
+
+function sameHeld(
+  a: ReadonlyMap<string, Placement>,
+  b: ReadonlyMap<string, Placement>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, placement] of a) {
+    const other = b.get(id);
+    if (
+      !other ||
+      other.status !== placement.status ||
+      other.index !== placement.index ||
+      other.ticket !== placement.ticket
+    )
+      return false;
+  }
+  return true;
+}
 
 const time = (ticket: BrowseTicket) => {
   const at = ticket.updated_at ? Date.parse(ticket.updated_at) : NaN;
@@ -80,6 +110,8 @@ export function useStickyRows(
         ? held
         : undefined,
     );
+    const bulkSet = bulkSelection.length > 0 ? new Set(bulkSelection) : null;
+    let ticketsById: Map<string, BrowseTicket> | null = null;
     // Read the rows under the pointer and focus only when the Ticket data changes.
     // eslint-disable-next-line react-hooks/refs
     source.forEach((before, index) => {
@@ -87,10 +119,11 @@ export function useStickyRows(
         before.reference !== selected &&
         before.reference !== focused.current &&
         before.id !== hovered.current &&
-        !bulkSelection.includes(before.reference)
+        !bulkSet?.has(before.reference)
       )
         return;
-      const listed = tickets.find((ticket) => ticket.id === before.id);
+      ticketsById ??= new Map(tickets.map((ticket) => [ticket.id, ticket]));
+      const listed = ticketsById.get(before.id);
       const after = listed ?? newest(before);
       if (
         !next.has(before.id) &&
@@ -104,7 +137,7 @@ export function useStickyRows(
         next.set(before.id, { status: before.status, index, ticket: before });
     });
     setSource(tickets);
-    setHeld(next);
+    if (!sameHeld(held, next)) setHeld(next);
   }
   // A picker temporarily owns focus. It is part of the row's interaction,
   // whereas moving to another row or clicking elsewhere ends that interaction.
@@ -214,13 +247,29 @@ export function useStickyRows(
       media.removeEventListener("change", clear);
     };
   }, [arrivals]);
-  const displayed = held.size > 0 ? [...tickets] : tickets;
-  for (const [id, placement] of held) {
-    const index = displayed.findIndex((ticket) => ticket.id === id);
-    const ticket =
-      index < 0 ? newest(placement.ticket) : displayed.splice(index, 1)[0]!;
-    displayed.splice(Math.min(placement.index, displayed.length), 0, ticket);
-  }
+  const heldKnownKey =
+    held.size === 0
+      ? ""
+      : [...held.values()]
+          .map((placement) => identityOf(known(placement.ticket.reference)))
+          .join(",");
+  const displayed = useMemo(() => {
+    if (held.size === 0) return tickets;
+    void heldKnownKey;
+    const next = [...tickets];
+    for (const [id, placement] of held) {
+      const index = next.findIndex((ticket) => ticket.id === id);
+      const copy = known(placement.ticket.reference);
+      const ticket =
+        index < 0
+          ? !copy || time(copy) <= time(placement.ticket)
+            ? placement.ticket
+            : mergeTicketPreservingSummary(placement.ticket, copy)
+          : next.splice(index, 1)[0]!;
+      next.splice(Math.min(placement.index, next.length), 0, ticket);
+    }
+    return next;
+  }, [tickets, held, known, heldKnownKey]);
   const watching =
     selected !== null &&
     [...held].some(

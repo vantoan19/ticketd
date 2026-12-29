@@ -40,7 +40,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
-import { BulkTagDialog } from "@/features/tickets/BulkTagDialog";
+import { LazyBulkTagDialog } from "@/features/tickets/LazyPickers";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { bulkStatusOptions } from "./bulk-status-options";
 import {
@@ -109,6 +109,11 @@ export function BulkControls({
   plans: TicketWorkspace["plans"];
 }) {
   const [tagMode, setTagMode] = useState<"add" | "remove" | null>(null);
+  const [tagDialogMounted, setTagDialogMounted] = useState(false);
+  const openTagDialog = (mode: "add" | "remove") => {
+    setTagDialogMounted(true);
+    setTagMode(mode);
+  };
   const { pending, failure, notice, selection } = bulk;
   const statusLine = useStatusLine();
   const count = selection.length;
@@ -452,11 +457,11 @@ export function BulkControls({
                   </DropdownMenuTrigger>
                 </Tooltip>
                 <DropdownMenuContent align="start" side="top">
-                  <DropdownMenuItem onSelect={() => setTagMode("add")}>
+                  <DropdownMenuItem onSelect={() => openTagDialog("add")}>
                     <Tag aria-hidden="true" />
                     Add tag…
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setTagMode("remove")}>
+                  <DropdownMenuItem onSelect={() => openTagDialog("remove")}>
                     <X aria-hidden="true" />
                     Remove tag…
                   </DropdownMenuItem>
@@ -621,20 +626,23 @@ export function BulkControls({
           Applying…
         </p>
       )}
-      <BulkTagDialog
-        open={tagMode !== null}
-        onOpenChange={(open) => !open && setTagMode(null)}
-        count={count}
-        mode={tagMode ?? "add"}
-        onApply={(mode, tag) =>
-          organize(
-            mode === "add" ? { add_tags: [tag] } : { remove_tags: [tag] },
-            mode === "add"
-              ? `Added tag “${tag}” to ${tickets(count)}`
-              : `Removed tag “${tag}” from ${tickets(count)}`,
-          )
-        }
-      />
+      {tagDialogMounted && (
+        <LazyBulkTagDialog
+          open={tagMode !== null}
+          onOpenChange={(open) => !open && setTagMode(null)}
+          onExitComplete={() => setTagDialogMounted(false)}
+          count={count}
+          mode={tagMode ?? "add"}
+          onApply={(mode, tag) =>
+            organize(
+              mode === "add" ? { add_tags: [tag] } : { remove_tags: [tag] },
+              mode === "add"
+                ? `Added tag “${tag}” to ${tickets(count)}`
+                : `Removed tag “${tag}” from ${tickets(count)}`,
+            )
+          }
+        />
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { windowQuittingEvent } from "@/lib/api/window";
 import { ticketUnavailable } from "@/features/tickets/inboxModel";
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { ProjectRemoteNote } from "@/features/projects/ProjectRemoteNote";
+import { LazyProjectFormDialog as ProjectFormDialog } from "@/features/projects/LazyProjectFormDialog";
 import { requestInboxAction } from "@/features/tickets/inbox-commands";
 import type { TriageSelection } from "@/features/tickets/inbox-triage-context";
 import { InboxTriageProvider } from "@/features/tickets/InboxTriageProvider";
@@ -177,7 +178,6 @@ import {
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
 import { createRecordTabExtension } from "@/features/tabs/record-tab-extension";
-import { LazyMainObjectTabsPanel } from "@/features/tabs/LazyMainObjectTabsPanel";
 import { useRunningTerminalOwners } from "@/features/tabs/use-running-terminal-owners";
 import {
   useMainObjectTabs,
@@ -269,11 +269,6 @@ const PlanList = lazyView(() =>
 const Projects = lazyView(() =>
   import("@/features/projects/Projects").then((module) => module.Projects),
 );
-const ProjectFormDialog = lazyView(() =>
-  import("@/features/projects/ProjectFormDialog").then(
-    (module) => module.ProjectFormDialog,
-  ),
-);
 const ConnectProjectSource = lazyView(() =>
   import("@/features/projects/ConnectProjectSource").then(
     (module) => module.ConnectProjectSource,
@@ -305,25 +300,13 @@ const NewPlanDialog = lazyView(() =>
 const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
 );
-const PREFETCHED = [
+const TIER1_PREFETCH: readonly PreloadableView[] = [
   LazyTicketDetails,
   LazyTicketPage,
-  LazyMainObjectTabsPanel,
-  CreateTicketDialog,
   CommandPalette,
-  Inbox,
-  Documents,
-  ArtifactsPage,
-  AttachmentLibrary,
-  PlanList,
-  Projects,
-  SettingsView,
-  SettingsNav,
-  ChatsView,
-  AgentsView,
-  AutomationsView,
-  ContextGraph,
+  CreateTicketDialog,
 ];
+const PREFETCH_GAP_MS = 150;
 
 function viewsForDestination(
   view: View,
@@ -364,26 +347,40 @@ function viewsForDestination(
   }
 }
 
-/** Loads the likely next views and the editor once the first paint is done. */
+function preloadDestination(view: View, graphOrigin: string | null = null) {
+  for (const target of viewsForDestination(view, graphOrigin)) {
+    void target.preload({ speculative: true }).catch(() => {});
+  }
+}
+
+/** Staggers Tier-1 immediate-next views once the first paint is done. */
 function usePrefetch() {
   useEffect(() => {
-    const prefetch = () => {
-      for (const view of PREFETCHED)
-        void view.preload({ speculative: true }).catch(() => {});
-      // CodeMirror follows the editor: source mode is its less common path.
-      void import("@/features/markdown/MarkdownEditor")
-        .then((editor) =>
-          editor.LazySourceEditor.preload({ speculative: true }),
-        )
-        .catch(() => {});
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let idle: number | undefined;
+    const step = (index: number) => {
+      if (cancelled || index >= TIER1_PREFETCH.length) return;
+      void TIER1_PREFETCH[index]!.preload({ speculative: true })
+        .catch(() => {})
+        .finally(() => {
+          if (cancelled || index + 1 >= TIER1_PREFETCH.length) return;
+          timer = setTimeout(() => step(index + 1), PREFETCH_GAP_MS);
+        });
     };
+    const start = () => step(0);
     if ("requestIdleCallback" in window) {
-      const idle = requestIdleCallback(prefetch);
-      return () => cancelIdleCallback(idle);
+      idle = requestIdleCallback(start);
+    } else {
+      // WebKit has no idle callback.
+      timer = setTimeout(start, 500);
     }
-    // WebKit has no idle callback.
-    const timer = setTimeout(prefetch, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      if (idle !== undefined && "cancelIdleCallback" in window)
+        cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, []);
 }
 
@@ -2053,6 +2050,7 @@ function AppContent() {
                                   ) : (
                                     <WorkspaceSidebar
                                       onOpenPalette={openPaletteFrom}
+                                      onPreloadView={preloadDestination}
                                       createDisabledReason={
                                         createDisabledReason
                                       }

@@ -1,5 +1,42 @@
 @import "../../components/ui/surface-roles/tickets-inbox.css";
 
+/* Triage shares the Card surface; its reading hierarchy sits above a Ticket. */
+.ui-card-triage {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-doc);
+  line-height: var(--text-doc-line);
+}
+.ui-card-triage [data-slot="triage-context"],
+.ui-card-triage [data-slot="triage-reason"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-preview);
+  line-height: var(--text-preview-line);
+}
+.ui-card-triage [data-slot="triage-context"] {
+  line-height: var(--text-ui-line);
+}
+.ui-card-triage [data-slot="triage-context"] > span:first-of-type {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.ui-card-triage p {
+  margin: 8px 0 0;
+}
+.ui-card-triage [data-slot="triage-evidence"] {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ui-card-triage [data-slot="triage-evidence"] [data-slot="button"] {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 /* The Inbox is the list half of a triage split (S6): rows in the ticket
    row's anatomy, full width of the pane, the detail opening beside it. */
 .inbox {

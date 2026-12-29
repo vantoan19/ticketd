@@ -7,11 +7,16 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
+
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 
 // Twelve columns of a made-up source: a ticket's column is told by its
 // `plan_id`, and several columns share a kind.

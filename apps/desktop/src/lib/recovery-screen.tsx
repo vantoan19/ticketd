@@ -8,6 +8,7 @@ import { toFailure } from "@/lib/api/bridge-failure";
 import { workspaceClient } from "@/lib/api/workspace";
 import { fileManagerName } from "@/lib/platform";
 import { useWorkspaceLocation } from "@/lib/workspace-location";
+import "./recovery-screen.css";
 
 /** The plain cause of a workspace that cannot be opened, by kind. */
 function cause(reason: unknown): string {

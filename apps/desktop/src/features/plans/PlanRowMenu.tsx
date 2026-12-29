@@ -15,7 +15,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
 import { useOwnerEndingGuard } from "@/features/tabs/owner-ending";
-import { DocumentPicker } from "@/features/tickets/DocumentPicker";
+import { LazyDocumentPicker } from "@/features/tickets/LazyPickers";
 import {
   describeFailure,
   type FailureDescription,
@@ -250,33 +250,35 @@ export function PlanRowMenu({
             }
           }}
         >
-          <DocumentPicker
-            includeSupport
-            exclude={[]}
-            onPick={(doc) => {
-              setLinking(false);
-              const link = () =>
-                plansClient.setDocument(plan.id, doc.id, true).then(
-                  async () => {
-                    await wrote();
-                    statusLine.show({
-                      message: `Linked ${doc.heading} to ${plan.name}`,
-                      undo: () =>
-                        plansClient
-                          .setDocument(plan.id, doc.id, false)
-                          .then(() => wrote()),
-                    });
-                  },
-                  (reason: unknown) =>
-                    fail(
-                      `link ${doc.heading} to ${plan.name}`,
-                      () => void link(),
-                      reason,
-                    ),
-                );
-              void link();
-            }}
-          />
+          {linking && (
+            <LazyDocumentPicker
+              includeSupport
+              exclude={[]}
+              onPick={(doc) => {
+                setLinking(false);
+                const link = () =>
+                  plansClient.setDocument(plan.id, doc.id, true).then(
+                    async () => {
+                      await wrote();
+                      statusLine.show({
+                        message: `Linked ${doc.heading} to ${plan.name}`,
+                        undo: () =>
+                          plansClient
+                            .setDocument(plan.id, doc.id, false)
+                            .then(() => wrote()),
+                      });
+                    },
+                    (reason: unknown) =>
+                      fail(
+                        `link ${doc.heading} to ${plan.name}`,
+                        () => void link(),
+                        reason,
+                      ),
+                  );
+                void link();
+              }}
+            />
+          )}
         </PopoverContent>
       </Popover>
       {ownerEnding.dialog}

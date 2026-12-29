@@ -235,6 +235,8 @@ export type TranscriptActions = {
 
 const noop = () => {};
 const EMPTY_TRANSCRIPT_REQUESTS: readonly TranscriptItem[] = [];
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const EMPTY_QUEUE: ChatState["queue"] = [];
 
 const DELIVERY_CAPTION = {
   // Saved here is not the same as received there.
@@ -348,7 +350,7 @@ function SentPlainText({
 }
 
 /** A sent message's own words: its quotes as quotes, its mentions as links. */
-function SentText({ text }: { text: string }) {
+const SentText = memo(function SentText({ text }: { text: string }) {
   const { links, trashed } = useContext(SentLinksContext);
   const { preview, open } = useContext(ChatFilesContext);
   const openFileLine = useCallback<FileLineOpenHandler>(
@@ -386,7 +388,7 @@ function SentText({ text }: { text: string }) {
       )}
     </>
   );
-}
+});
 
 export function SentAttachment({
   file,
@@ -2961,9 +2963,11 @@ export function Transcript({
   const turnOn = turnRuns(chat);
   const working = chat.activity === "working" && turnOn;
   const opening = working && Boolean(chat.opening);
+  const rawWaiting = steersAwaitingRead(items, working);
+  const waitingKey = rawWaiting.size > 0 ? [...rawWaiting].join("\0") : "";
   const waiting = useMemo(
-    () => steersAwaitingRead(items, working),
-    [items, working],
+    () => (waitingKey ? new Set(waitingKey.split("\0")) : EMPTY_STRING_SET),
+    [waitingKey],
   );
   const {
     queue,
@@ -2971,6 +2975,36 @@ export function Transcript({
     steering,
     editable_message_ids: editableList,
   } = chat;
+  const queueKey = queue.length > 0 ? JSON.stringify(queue) : "";
+  const stableQueue = useMemo(
+    () =>
+      queueKey ? (JSON.parse(queueKey) as ChatState["queue"]) : EMPTY_QUEUE,
+    [queueKey],
+  );
+  const {
+    available: steeringAvailable,
+    images_refused: steeringImagesRefused,
+    effect: steeringEffect,
+    interrupts_tools: steeringInterruptsTools,
+  } = steering;
+  const stableSteering = useMemo<ChatState["steering"]>(
+    () => ({
+      available: steeringAvailable,
+      ...(steeringImagesRefused !== undefined && {
+        images_refused: steeringImagesRefused,
+      }),
+      ...(steeringEffect !== undefined && { effect: steeringEffect }),
+      ...(steeringInterruptsTools !== undefined && {
+        interrupts_tools: steeringInterruptsTools,
+      }),
+    }),
+    [
+      steeringAvailable,
+      steeringImagesRefused,
+      steeringEffect,
+      steeringInterruptsTools,
+    ],
+  );
   const shared = useSharedNotes(
     client,
     chat.id,
@@ -2983,17 +3017,19 @@ export function Transcript({
     () => new Map(shared?.map((each) => [each.message_id, each.notes])),
     [shared],
   );
+  const editableKey =
+    readOnly || !editableList?.length ? "" : editableList.join("\0");
   const editable = useMemo(
-    () => (readOnly ? new Set<string>() : new Set(editableList ?? [])),
-    [editableList, readOnly],
+    () => (editableKey ? new Set(editableKey.split("\0")) : EMPTY_STRING_SET),
+    [editableKey],
   );
   const userMessages = useMemo(
     () => ({
       opening,
       waiting,
       harness,
-      interruptsTools: steering.interrupts_tools === true,
-      chat: { queue, activity, steering },
+      interruptsTools: steeringInterruptsTools === true,
+      chat: { queue: stableQueue, activity, steering: stableSteering },
       notes,
       editable,
       ...(onEditMessage && !readOnly && { onEditMessage }),
@@ -3002,9 +3038,10 @@ export function Transcript({
       opening,
       waiting,
       harness,
-      queue,
+      steeringInterruptsTools,
+      stableQueue,
       activity,
-      steering,
+      stableSteering,
       editable,
       onEditMessage,
       readOnly,

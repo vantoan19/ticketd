@@ -1,6 +1,10 @@
 import { configure } from "@testing-library/react";
+import { domMax } from "motion/react";
 import { afterEach } from "vitest";
+import { setSyncMotionFeatures } from "@/components/ui/motion-loader";
 import { clearMainObjectViewMemory } from "@/features/tabs/record-tab-navigation";
+
+setSyncMotionFeatures(domMax);
 
 afterEach(() => {
   clearMainObjectViewMemory();

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { createRef, useEffect, useState } from "react";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { MotionProvider } from "@/components/ui/motion";
 import { Visibility } from "@/lib/workspace-reads";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -20,6 +21,9 @@ vi.mock("@tauri-apps/api/core", () => bridge);
 vi.mock("./TicketBoard", () => ({
   TicketBoard: () => <div data-testid="board" />,
 }));
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
 const asked = vi.hoisted(() => ({ cascade: [] as boolean[], draws: 0 }));
 vi.mock("./TicketList", () => ({
   TicketList: ({

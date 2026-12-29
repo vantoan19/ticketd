@@ -57,7 +57,7 @@ import {
   type BoardColumnSpec,
 } from "./board-columns";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
-import { TicketPicker } from "./TicketPicker";
+import { LazyTicketPicker } from "./LazyPickers";
 import {
   useFiltersMenu,
   type BuiltInDimension,
@@ -692,7 +692,18 @@ function FiltersMenu(
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub {...sub("Parent")}>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger
+            onPointerEnter={() => {
+              void LazyTicketPicker.preload({ speculative: true }).catch(
+                () => {},
+              );
+            }}
+            onFocus={() => {
+              void LazyTicketPicker.preload({ speculative: true }).catch(
+                () => {},
+              );
+            }}
+          >
             <CornerDownRight aria-hidden="true" />
             Parent
             {valueMeta(p.family || undefined)}
@@ -710,7 +721,7 @@ function FiltersMenu(
                   event.stopPropagation();
               }}
             >
-              <TicketPicker
+              <LazyTicketPicker
                 label="Parent ticket"
                 onPick={(ticket) => {
                   update(p.setFamily, ticket.reference);

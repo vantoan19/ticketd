@@ -24,45 +24,20 @@ import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SyncStatusIndicator } from "./SyncStatusParts";
+import { describeStatus } from "./sync-status-summary";
 import type {
   SyncStatusCard,
   SyncStatusGroup,
   SyncStatusLink,
   SyncStatusRow,
-  SyncStatusTone,
 } from "./sync-status-model";
+import "./sync-status-trigger.css";
 import "./sync-status-popup.css";
 
 const OPEN_DELAY = 150;
 const CLOSE_DELAY = 80;
 const GUTTER = 12;
 const CARD_GAP = 8;
-
-function describeStatus(rows: readonly SyncStatusRow[]): {
-  label: string;
-  tone: SyncStatusTone;
-  busy: boolean;
-} {
-  const busy = rows.some((row) => row.busy);
-  const attention = rows.filter((row) => row.urgency === "attention").length;
-  if (attention > 0)
-    return {
-      label:
-        attention === 1 ? "1 thing needs you" : `${attention} things need you`,
-      tone: "attention",
-      busy,
-    };
-  if (rows.some((row) => row.urgency === "offline"))
-    return { label: "Offline", tone: "neutral", busy };
-  if (busy) return { label: "Syncing…", tone: "positive", busy };
-  if (rows.some((row) => row.urgency === "pending"))
-    return { label: "Changes waiting", tone: "neutral", busy };
-  if (rows.some((row) => row.urgency === "slowed"))
-    return { label: "Slowed down", tone: "neutral", busy };
-  if (rows.length === 0 || rows.some((row) => row.urgency === "setup"))
-    return { label: "Not syncing yet", tone: "neutral", busy };
-  return { label: "Everything is synced", tone: "positive", busy };
-}
 
 function isInside(node: HTMLElement | null, target: EventTarget | null) {
   return target instanceof Node && node?.contains(target);
@@ -96,6 +71,52 @@ export function SyncStatusPopup({
 }) {
   const narrow = useIsMobile();
   const [open, setOpen] = useState(false);
+  const rows = groups.flatMap(({ rows }) => rows);
+  const { label, tone, busy } = describeStatus(rows);
+
+  function toggle(next: boolean) {
+    setOpen(next);
+    onOpenChange?.(next);
+  }
+
+  return (
+    <Popover open={open} onOpenChange={toggle} modal={narrow}>
+      <PopoverTrigger asChild>
+        <IconButton
+          data-sync-status-trigger=""
+          data-sidebar-dismiss="false"
+          size="icon-compact"
+          label={`Sync status: ${label}`}
+        >
+          <span className="sync-status-glyph" data-spinning={busy || undefined}>
+            <DesktopIcon name="RefreshCw" />
+          </span>
+          <StatusDot tone={tone} size={6} />
+        </IconButton>
+      </PopoverTrigger>
+      {open && (
+        <SyncStatusPopupContent
+          narrow={narrow}
+          groups={groups}
+          links={links}
+          onClose={() => toggle(false)}
+        />
+      )}
+    </Popover>
+  );
+}
+
+export function SyncStatusPopupContent({
+  narrow,
+  groups,
+  links,
+  onClose,
+}: {
+  narrow: boolean;
+  groups: readonly SyncStatusGroup[];
+  links: readonly SyncStatusLink[];
+  onClose: () => void;
+}) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const headingId = useId();
@@ -126,14 +147,13 @@ export function SyncStatusPopup({
   const returnFocus = useRef<string | null>(null);
   const enterFocus = useRef(false);
   const rows = groups.flatMap(({ rows }) => rows);
-  const { label, tone, busy } = describeStatus(rows);
+  const { label, tone } = describeStatus(rows);
   const active = rows.find((row) => row.id === activeId && row.card);
   const focused = rows.find((row) => row.id === focusId) ?? rows[0];
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   useEffect(() => {
-    if (!open) return;
     function clearPress() {
       pointerPress.current = null;
     }
@@ -160,12 +180,12 @@ export function SyncStatusPopup({
       window.removeEventListener("keydown", clearPress, true);
       window.removeEventListener("blur", clearPress);
     };
-  }, [open]);
+  }, []);
 
   useLayoutEffect(() => {
     const row = rowOfRemovedAction.current;
     rowOfRemovedAction.current = null;
-    if (open && row?.isConnected && document.activeElement === document.body) {
+    if (row?.isConnected && document.activeElement === document.body) {
       const id = row.dataset.syncStatusRow;
       if (id) buttons.current.get(id)?.focus();
     }
@@ -182,20 +202,9 @@ export function SyncStatusPopup({
     else timer.current = window.setTimeout(action, delay);
   }
 
-  function toggle(next: boolean) {
+  function close() {
     cancelTimer();
-    if (!next) {
-      setActiveId(null);
-      setFocusId(null);
-      pointerRow.current = null;
-      pointerCard.current = false;
-      pointerPress.current = null;
-      enterFocus.current = false;
-      returnFocus.current = null;
-      keyboardOwnsCard.current = false;
-    }
-    setOpen(next);
-    onOpenChange?.(next);
+    onClose();
   }
 
   function focusCard() {
@@ -303,22 +312,8 @@ export function SyncStatusPopup({
   }
 
   return (
-    <Popover open={open} onOpenChange={toggle} modal={narrow}>
-      <PopoverTrigger asChild>
-        <IconButton
-          data-sync-status-trigger=""
-          data-sidebar-dismiss="false"
-          size="icon-compact"
-          label={`Sync status: ${label}`}
-        >
-          <span className="sync-status-glyph" data-spinning={busy || undefined}>
-            <DesktopIcon name="RefreshCw" />
-          </span>
-          <StatusDot tone={tone} size={6} />
-        </IconButton>
-      </PopoverTrigger>
-      <PopoverContent
-        ref={popup}
+    <PopoverContent
+      ref={popup}
         side={narrow ? "top" : "right"}
         align="end"
         sideOffset={8}
@@ -457,7 +452,7 @@ export function SyncStatusPopup({
                           if (pressed) pointerPress.current = null;
                           if (!row.card) {
                             if (action && !action.disabled && !row.busy) {
-                              if (action.closeOnSelect) toggle(false);
+                              if (action.closeOnSelect) close();
                               action.onClick();
                             }
                           } else if (
@@ -511,7 +506,7 @@ export function SyncStatusPopup({
                             }
                             disabled={action.disabled}
                             onClick={() => {
-                              if (action.closeOnSelect) toggle(false);
+                              if (action.closeOnSelect) close();
                               action.onClick();
                             }}
                           >
@@ -532,7 +527,7 @@ export function SyncStatusPopup({
               </section>
             ))}
           </div>
-          <StatusLinks links={links} close={() => toggle(false)} />
+          <StatusLinks links={links} close={close} />
         </div>
         {active?.card && (
           <section
@@ -616,20 +611,19 @@ export function SyncStatusPopup({
                 <CardActionFooter
                   primary={active.card.primary}
                   links={active.card.links ?? []}
-                  close={() => toggle(false)}
+                  close={close}
                 />
               ) : (
                 <StatusLinks
                   variant="card"
                   links={active.card.links ?? []}
-                  close={() => toggle(false)}
+                  close={close}
                 />
               )}
             </div>
           </section>
         )}
-      </PopoverContent>
-    </Popover>
+    </PopoverContent>
   );
 }
 

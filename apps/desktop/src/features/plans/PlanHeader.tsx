@@ -44,7 +44,7 @@ import { MainObjectHeaderControls } from "@/features/tabs/MainObjectWorkspace";
 import { noun } from "@/lib/format";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient, type Plan } from "@/lib/api/plans";
-import { AddTicketsDialog } from "./AddTicketsDialog";
+import { lazyView } from "@/app/lazy-view";
 import { PlanActionRows } from "./PlanActionRows";
 import { PlanDocumentPicker } from "./PlanDocuments";
 import { PlanRing } from "./PlanProgress";
@@ -57,6 +57,10 @@ import type { PlanHeaderState } from "./usePlanHeaderState";
 import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
+
+const LazyAddTicketsDialog = lazyView(() =>
+  import("./AddTicketsDialog").then((module) => module.AddTicketsDialog),
+);
 
 const CONDENSE_VIEW_BELOW = 520;
 /** A main object's header keeps one row with its actions, so it folds earlier. */
@@ -126,6 +130,8 @@ export function PlanHeader({
   onToggleTabs?: (() => void) | undefined;
 }) {
   const { view, loadError, reload, pending, adding, setAdding } = state;
+  const [addMounted, setAddMounted] = useState(adding);
+  if (adding && !addMounted) setAddMounted(true);
   const { requestChat } = useChatRequests();
   const act = usePlanAction(state);
   const openGraph = useContext(ContextGraphNavigation);
@@ -554,13 +560,15 @@ export function PlanHeader({
           anchor={actionsButton}
         />
       )}
-      <AddTicketsDialog
-        plan={current}
-        plans={plans}
-        open={adding}
-        onOpenChange={setAdding}
-        state={state}
-      />
+      {addMounted && (
+        <LazyAddTicketsDialog
+          plan={current}
+          plans={plans}
+          open={adding}
+          onOpenChange={setAdding}
+          state={state}
+        />
+      )}
       {archiveDialog}
     </div>
   );

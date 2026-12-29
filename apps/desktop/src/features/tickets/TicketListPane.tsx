@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -42,7 +43,7 @@ import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
 import { plansClient } from "@/lib/api/plans";
 import { allowRemoval } from "@/lib/removal-guard";
 import { BulkControls } from "@/features/tickets/BulkControls";
-import { MarkDuplicateDialog } from "@/features/tickets/MarkDuplicateDialog";
+import { LazyMarkDuplicateDialog } from "@/features/tickets/LazyPickers";
 import { TicketFilters } from "@/features/tickets/TicketFilters";
 import { useListCascade } from "@/features/tickets/use-list-cascade";
 import {
@@ -51,7 +52,7 @@ import {
 } from "@/features/tickets/filters-menu";
 import { SourceFilter, SourceRefresh } from "@/features/tickets/SourceFilter";
 import { TicketList } from "@/features/tickets/TicketList";
-import { TicketBoard } from "./TicketBoard";
+import { LazyTicketBoard } from "./LazyTicketBoard";
 import { TicketLayoutAnchor } from "./TicketLayoutAnchor";
 import { BoardUnlocks } from "./BoardUnlocks";
 import {
@@ -284,6 +285,12 @@ function TicketListBody({
   const tabNavigator = navigator ? (selectedOverride ?? null) : null;
   // A Plan scope shows the Plan's own header instead of a plain title.
   const [markingDuplicate, setMarkingDuplicate] = useState(false);
+  const [duplicateMounted, setDuplicateMounted] = useState(false);
+  useEffect(() => {
+    if (workspace.layout === "board") {
+      void LazyTicketBoard.preload().catch(() => {});
+    }
+  }, [workspace.layout]);
   const planAction = usePlanAction(planState);
   const lastRemoval = useRef(0);
   // The header's Filters menu and the chip row under it share one menu; in a
@@ -393,15 +400,17 @@ function TicketListBody({
     total === 0 &&
     tickets.length === 0 &&
     !filtered;
-  const visibleTickets = waiting
-    ? tickets
-    : tickets.filter(
-        (item) =>
-          filter === "all" ||
-          (filter === "unlinked"
-            ? item.project_id === null
-            : item.project_id === filter),
-      );
+  const visibleTickets = useMemo(
+    () =>
+      waiting || filter === "all"
+        ? tickets
+        : tickets.filter((item) =>
+            filter === "unlinked"
+              ? item.project_id === null
+              : item.project_id === filter,
+          ),
+    [waiting, filter, tickets],
+  );
   const visibleTicketsRef = useRef(visibleTickets);
   useEffect(() => {
     visibleTicketsRef.current = visibleTickets;
@@ -789,7 +798,7 @@ function TicketListBody({
               header and the Display menu stay put. */}
           <Presence mode="wait" initial={false}>
             {workspace.layout === "board" ? (
-              <TicketBoard
+              <LazyTicketBoard
                 key="board"
                 workspace={workspace}
                 visible={visible && !hidden}
@@ -929,9 +938,10 @@ function TicketListBody({
                                 status: string,
                                 trigger: HTMLButtonElement,
                               ) => {
-                                if (status === "Duplicate")
+                                if (status === "Duplicate") {
+                                  setDuplicateMounted(true);
                                   setMarkingDuplicate(true);
-                                else onCreate(trigger, status);
+                                } else onCreate(trigger, status);
                               },
                             }),
                           },
@@ -988,10 +998,12 @@ function TicketListBody({
           </Presence>
         </>
       }
-      <MarkDuplicateDialog
-        open={markingDuplicate}
-        onOpenChange={setMarkingDuplicate}
-      />
+      {duplicateMounted && (
+        <LazyMarkDuplicateDialog
+          open={markingDuplicate}
+          onOpenChange={setMarkingDuplicate}
+        />
+      )}
       <ListOverlays>
         {/* Mounted while the list owns or has no active bulk state so exit animation stays smooth. */}
         {!trash && workspace.layout === "list" && viewMatches && (

@@ -1,0 +1,179 @@
+/* Timeline: one 2px line behind the badges and cards of an activity list. */
+.ui-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ui-timeline::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 14px;
+  left: 13px;
+  width: 2px;
+  background: var(--control-boundary);
+  opacity: 0.35;
+}
+.ui-timeline > li {
+  position: relative;
+  z-index: 1;
+}
+.ui-event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 28px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  overflow-wrap: anywhere;
+}
+.ui-event-row-badge {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--muted-foreground);
+}
+.ui-event-row-badge svg {
+  width: 14px;
+  height: 14px;
+}
+.ui-event-row strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+/* The sentence starts on the badge's midline; a second line hangs under it. */
+.ui-event-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 4px;
+}
+/* The time column: right-aligned, never wrapped (detB DB-13). */
+.ui-event-row-time {
+  flex: none;
+  padding-top: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ui-event-row-meta {
+  margin-inline-start: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.ui-event-group-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.ui-event-group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 32px;
+  text-align: left;
+  color: var(--muted-foreground);
+  font-size: var(--text-preview);
+  line-height: var(--text-ui-line);
+  border-radius: var(--radius);
+}
+.ui-event-group-toggle:hover {
+  background: var(--hover);
+}
+.ui-event-group-toggle:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-inset);
+}
+.ui-event-group-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-event-group-header > .ui-event-row-time {
+  padding-top: 0;
+}
+.ui-event-group-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* A comment: badge on the line, a header like an event row, the body beneath. No card. */
+.ui-comment-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.ui-comment-row-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+/* One line at any width: the meta truncates, the actions keep their slot (DB-12). */
+.ui-comment-row-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 24px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-comment-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-comment-row-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-comment-row-header strong {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.ui-comment-row-actions {
+  display: flex;
+  flex: none;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: 8px;
+}
+.ui-comment-row-meta time {
+  display: inline-block;
+}
+.ui-comment-row-meta time:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}

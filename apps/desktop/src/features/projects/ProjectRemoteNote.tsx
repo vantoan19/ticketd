@@ -3,7 +3,7 @@ import { X } from "@/lib/icons";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
-import { ProjectFormDialog } from "@/features/projects/ProjectFormDialog";
+import { LazyProjectFormDialog } from "@/features/projects/LazyProjectFormDialog";
 import { useProjectRemoteDetection } from "@/features/projects/use-project-remote-detection";
 import { toFailure } from "@/lib/api/bridge-failure";
 import type { Project } from "@/lib/api/client";
@@ -26,6 +26,7 @@ export function ProjectRemoteNote({
     () => new Set(),
   );
   const [editing, setEditing] = useState(false);
+  const [editMounted, setEditMounted] = useState(false);
   const [savedProject, setSavedProject] = useState<Project | null>(null);
   const version = useWorkspaceChange();
   const [source, setSource] = useState<{
@@ -104,8 +105,10 @@ export function ProjectRemoteNote({
               size="inline"
               onClick={(event) => {
                 event.currentTarget.focus();
-                if (legacy) setEditing(true);
-                else onConnectSource(project.id);
+                if (legacy) {
+                  setEditMounted(true);
+                  setEditing(true);
+                } else onConnectSource(project.id);
               }}
             >
               {legacy
@@ -123,8 +126,8 @@ export function ProjectRemoteNote({
           </IconButton>
         </Alert>
       )}
-      {legacy && (
-        <ProjectFormDialog
+      {legacy && editMounted && (
+        <LazyProjectFormDialog
           key={project.id}
           open={editing}
           project={project}
@@ -132,6 +135,7 @@ export function ProjectRemoteNote({
           onOpenChange={setEditing}
           onSaved={setSavedProject}
           onExitComplete={() => {
+            setEditMounted(false);
             if (!savedProject) return;
             setSavedProject(null);
             onProjectChange();

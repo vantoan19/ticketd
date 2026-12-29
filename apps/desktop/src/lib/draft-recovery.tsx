@@ -9,9 +9,8 @@ import {
 import { z } from "zod";
 import { draftRetention, type DraftRetention } from "./api/attachments";
 import { invoke, isWorkspaceCode, toFailure } from "./api/bridge-failure";
+import { lazyView } from "@/app/lazy-view";
 import { countsClient } from "./api/counts";
-import { RecoveryScreen } from "./recovery-screen";
-import { UpgradeScreen } from "./upgrade-screen";
 import {
   isRunning,
   useUpgradeScreen,
@@ -44,6 +43,13 @@ import {
   DraftRecoveryReadyContext as ReadyContext,
   type DraftRecovery,
 } from "./draft-recovery-context";
+
+const LazyRecoveryScreen = lazyView(() =>
+  import("./recovery-screen").then((module) => module.RecoveryScreen),
+);
+const LazyUpgradeScreen = lazyView(() =>
+  import("./upgrade-screen").then((module) => module.UpgradeScreen),
+);
 
 type RecoveryStore = DraftRecovery & {
   has: (owner: string) => boolean;
@@ -475,10 +481,12 @@ function RecoveryHost({ children }: { children: ReactNode }) {
     effectiveUpgrade?.state === "failed" &&
     effectiveUpgrade.revision > retriedRevision
   )
-    return <UpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />;
+    return (
+      <LazyUpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />
+    );
   if (upgradeScreen.shown && effectiveUpgrade && isRunning(effectiveUpgrade))
     return (
-      <UpgradeScreen
+      <LazyUpgradeScreen
         upgrade={effectiveUpgrade}
         leaving={upgradeScreen.leaving}
         onRetry={retryOpen}
@@ -493,7 +501,7 @@ function RecoveryHost({ children }: { children: ReactNode }) {
   )
     return null;
   if (!recovery.ready && failure !== null && upgradeKnown)
-    return <RecoveryScreen reason={failure} onRetry={retryOpen} />;
+    return <LazyRecoveryScreen reason={failure} onRetry={retryOpen} />;
   // The legacy-draft review is workspace-level and lasting, so it takes the
   // workspace band's anatomy at the top of the content panel (see
   // useDraftRecoveryNotices): one 40px line, never a card that pushes the

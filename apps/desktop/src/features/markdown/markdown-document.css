@@ -1,5 +1,581 @@
 @import "../../components/ui/surface-roles/markdown-markdown-document.css";
 
+/* Description and note content share a readable document surface. */
+.markdown-document {
+  min-width: 0;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .chat-you-actions .ui-button,
+  .chat-turnpart .chat-fold {
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
+  }
+}
+/* A reply reads at the body size, Markdown root and progress notes included. */
+.chat-ai,
+.chat-ai .markdown-document {
+  font-size: var(--text-body);
+  line-height: var(--text-body-line);
+}
+.chat-ai .markdown-document code.inline-code {
+  line-height: inherit;
+}
+.chat-ai .markdown-document strong {
+  font-weight: 600;
+}
+.chat-ai .markdown-document :where(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
+  color: var(--foreground);
+  font-size: var(--text-reading-heading);
+  font-weight: 500;
+  line-height: var(--text-reading-heading-line);
+  letter-spacing: 0;
+}
+.chat-ai
+  .markdown-document
+  > *
+  + :is(h1, h2, h3, h4, h5, h6, p[data-bold-only]) {
+  margin-top: 28px;
+}
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6, p[data-bold-only])
+  + * {
+  margin-top: 12px;
+}
+.chat-ai .markdown-document > :is(h1, h2, h3) + * {
+  margin-top: 6px;
+}
+.chat-ai .markdown-document li + li {
+  margin-top: 4px;
+}
+.chat-ai .markdown-document :is(th, td) {
+  padding-block: 12px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: normal;
+}
+.chat-ai .markdown-document th {
+  font-weight: 500;
+}
+.markdown-document > * + * {
+  margin-top: 12px;
+}
+.markdown-document :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  line-height: 20px;
+}
+.markdown-document strong {
+  font-weight: 600;
+}
+.markdown-document h1 {
+  font-size: var(--text-section);
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: -1.28px;
+}
+.markdown-document h2 {
+  font-size: var(--text-ui);
+  line-height: 20px;
+  letter-spacing: -0.28px;
+}
+.markdown-document h3 {
+  font-size: var(--text-ui);
+  line-height: 20px;
+  letter-spacing: -0.28px;
+}
+.markdown-document :is(ul, ol) {
+  padding-left: 20px;
+  list-style: revert;
+}
+.markdown-document li.task-list-item {
+  list-style: none;
+  margin-left: -20px;
+}
+.markdown-document li + li {
+  margin-top: 4px;
+}
+:is(.markdown-document, .rich-document) a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--ring);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+:is(.markdown-document, .rich-document) blockquote {
+  box-shadow: inset 2px 0 0 var(--border);
+  margin-left: 0;
+  padding-left: 14px;
+  color: var(--muted-foreground);
+}
+.markdown-document hr {
+  margin-block: 24px;
+  border: 0;
+  height: 1px;
+  box-shadow: 0 1px var(--border);
+}
+:is(.markdown-document, .rich-document) code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: var(--text-code);
+  font-weight: 400;
+  line-height: var(--text-code-line);
+}
+:is(.markdown-document, .rich-document) :not(pre) > code {
+  background: var(--recessed);
+  border-radius: calc(var(--radius-segment) - 1px);
+  box-shadow: var(--shadow-tray);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding: 1px 5px;
+}
+:is(.markdown-document, .rich-document) pre,
+.mermaid-source {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre;
+  background: var(--recessed);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: var(--text-code);
+  font-weight: 400;
+  line-height: var(--text-code-line);
+}
+.markdown-document input {
+  margin-right: 8px;
+}
+/* Read and rich editing share the same recessed code surface and typography. */
+.markdown-code-block {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--recessed);
+  border-radius: var(--radius-card);
+}
+:is(.markdown-document, .rich-document) .markdown-code-block pre {
+  margin: 0;
+  padding: 0 14px 12px;
+  background: transparent;
+}
+.mermaid-block {
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: var(--shadow-border);
+  border-radius: var(--radius);
+}
+:is(.markdown-code-block, .chat-unified-diff)
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+  color: var(--syntax-keyword);
+}
+:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-title, .hljs-function) {
+  color: var(--syntax-title);
+}
+:is(.markdown-code-block, .chat-unified-diff) :is(.hljs-string, .hljs-attr) {
+  color: var(--syntax-string);
+}
+:is(.markdown-code-block, .chat-unified-diff) .hljs-number {
+  color: var(--syntax-number);
+}
+:is(.markdown-code-block, .chat-unified-diff) .hljs-comment {
+  color: var(--syntax-comment);
+}
+.markdown-code-block .hljs-literal,
+.diff-line-row .diff-line-code :is(.hljs-keyword, .hljs-literal) {
+  color: var(--syntax-keyword-diff);
+}
+.diff-line-row .diff-line-code .hljs-comment {
+  color: var(--syntax-comment-diff);
+}
+.markdown-block-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 32px;
+  padding: 0 6px 0 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 16px;
+}
+.markdown-block-toolbar > :first-child {
+  margin-right: auto;
+}
+/* BlockHeader: the label at the left, icon buttons at the right (P16). */
+.markdown-block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.chat-ai .markdown-code-block {
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .markdown-code-block > .markdown-block-toolbar {
+  padding-inline: 12px 8px;
+  border-bottom: 1px solid var(--group-hairline);
+  font-family: var(--font-mono);
+}
+.chat-ai .markdown-document .markdown-code-block pre {
+  padding: 10px 16px;
+}
+.chat-ai
+  .markdown-code-block
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.chat-ai .markdown-code-block .hljs-literal {
+  color: var(--syntax-keyword-diff);
+}
+.chat-ai .markdown-code-block :is(.hljs-title, .hljs-function, .hljs-number) {
+  color: var(--foreground);
+}
+.chat-ai .markdown-code-block :is(.hljs-string, .hljs-attr, .hljs-comment) {
+  color: var(--muted-foreground);
+}
+.markdown-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--foreground);
+}
+.markdown-check[data-checked] {
+  background: var(--recessed);
+  transition: background-color var(--dur-enter) var(--ease-out);
+}
+/* The tick is always drawn and an empty box hides it, so checking pops it in. */
+.markdown-check svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transform: scale(0.6);
+}
+.markdown-check[data-checked] svg {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--dur-enter) var(--ease-out),
+    transform var(--spring-glide-t) var(--spring-glide);
+}
+/* The editor's box is the same drawing on a native checkbox (appearance: none),
+   so ticking it fills the box and pops the tick on the same transitions. They
+   sit on the checked state alone: an item that is already checked has nothing
+   to run on mount, and unchecking is at once. The tick is a mask of the same
+   Check icon, drawn in the text colour. */
+.rich-document li > input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  cursor: pointer;
+}
+.rich-document li > input[type="checkbox"]:disabled {
+  cursor: default;
+}
+.rich-document li > input[type="checkbox"]:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
+}
+.rich-document li > input[type="checkbox"]:checked {
+  background: var(--recessed);
+  transition: background-color var(--dur-enter) var(--ease-out);
+}
+.rich-document li > input[type="checkbox"]::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--foreground);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.75 12.48L8.88 17.19Q9.25 17.53 9.62 17.16L20.25 6.4'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  opacity: 0;
+  transform: scale(0.6);
+}
+.rich-document li > input[type="checkbox"]:checked::after {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--dur-enter) var(--ease-out),
+    transform var(--spring-glide-t) var(--spring-glide);
+}
+/* Editable and read-only checklists share the same drawing. */
+.markdown-check,
+.rich-document li > input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  border-radius: calc(var(--radius-segment) - 1px);
+  box-shadow: inset 0 0 0 1.5px var(--control-boundary);
+}
+/* Forced colours drop backgrounds and box shadows, and the tick's mask takes its
+   colour from a background: the box would vanish. Like .ui-progress, the box
+   gets an edge and the tick a system colour. */
+@media (forced-colors: active) {
+  .markdown-check,
+  .rich-document li > input[type="checkbox"] {
+    border: 1px solid CanvasText;
+  }
+  .rich-document li > input[type="checkbox"]::after {
+    background: CanvasText;
+  }
+  /* A done item's strike is a background, which forced colours remove: a
+     plain line-through takes its place. */
+  .markdown-document
+    li:has(> .markdown-check[data-checked])
+    > .markdown-task-text,
+  .rich-document
+    li:has(> input[type="checkbox"]:checked)
+    > div[data-slate-node] {
+    text-decoration: line-through;
+  }
+}
+/* An attachment picture in the text: up to the column's width; opens the preview. */
+.markdown-image {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  vertical-align: top;
+  cursor: zoom-in;
+}
+.markdown-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-border-base);
+}
+.markdown-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+:is(.markdown-document, .rich-document) table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+:is(.markdown-document, .rich-document) :is(td, th) {
+  border: 0;
+  padding: 8px 12px 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+:is(.markdown-document, .rich-document) th {
+  padding-top: 0;
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  text-align: left;
+}
+:is(.markdown-document, .rich-document) td {
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+.chat-ai
+  .markdown-document
+  > :is(h1, h2, h3, h4, h5, h6)
+  + .markdown-table-scroll {
+  margin-top: 16px;
+}
+.chat-ai .markdown-table-scroll {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .markdown-table-scroll table {
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+.chat-ai .markdown-table-scroll :is(th, td) {
+  padding: 12px;
+  white-space: nowrap;
+}
+.chat-ai .markdown-table-scroll th {
+  background: var(--well);
+}
+.chat-ai .markdown-table-scroll tbody tr:last-child > td {
+  box-shadow: none;
+}
+/* A done item's words are muted and struck. A tight item's line is a
+   background that draws from the start of the text (text-decoration cannot be
+   drawn); the transition sits on the done state, so only checking moves and
+   unchecking is at once. This holds for the read-only document and for the
+   editor's task text. A loose item's paragraph keeps a plain strike. */
+.markdown-document .markdown-task-text,
+.rich-document li:has(> input[type="checkbox"]) > div[data-slate-node] {
+  background: linear-gradient(var(--faint), var(--faint)) no-repeat 0 55% / 0
+    1px;
+}
+.markdown-document
+  li:has(> .markdown-check[data-checked])
+  > .markdown-task-text,
+.rich-document li:has(> input[type="checkbox"]:checked) > div[data-slate-node] {
+  background-size: 100% 1px;
+  color: var(--muted-foreground);
+  transition:
+    background-size var(--dur-enter) var(--ease-out),
+    color var(--dur-enter) var(--ease-out);
+}
+.markdown-document li > p:has(> .markdown-check[data-checked]) {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+.description-document
+  :is(.markdown-document, .rich-document)
+  :is(td, th)
+  :is(p, div) {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.mermaid-block {
+  cursor: default;
+}
+.mermaid-viewer {
+  overflow: auto;
+  max-height: 420px;
+  padding: 28px 16px;
+}
+.mermaid-block > .markdown-block-toolbar,
+.mermaid-expanded .markdown-block-toolbar {
+  gap: 2px;
+}
+.mermaid-block > .markdown-block-toolbar {
+  background: var(--recessed);
+  box-shadow: 0 1px 0 0 var(--border);
+}
+.chat-ai .mermaid-block {
+  container: mermaid-block / inline-size;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar {
+  min-height: 40px;
+  padding-inline: 12px 8px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--group-hairline);
+}
+.chat-ai .mermaid-block > .mermaid-viewer {
+  padding-block: 12px;
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button {
+  width: 28px;
+  height: 28px;
+  color: var(--foreground);
+}
+.mermaid-block :is(.mermaid-caption, [data-slot="copy-caption"]) {
+  display: none;
+}
+@container mermaid-block (min-width: 300px) {
+  .chat-ai
+    .mermaid-block
+    > .markdown-block-toolbar
+    .ui-button:has(> :is(.mermaid-caption, [data-slot="copy-caption"])) {
+    width: auto;
+    min-inline-size: 68px;
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: var(--text-caption);
+    line-height: var(--text-caption-line);
+    font-weight: 400;
+  }
+  .chat-ai
+    .mermaid-block
+    > .markdown-block-toolbar
+    :is(.mermaid-caption, [data-slot="copy-caption"]) {
+    display: inline;
+  }
+}
+.chat-ai .mermaid-block > .markdown-block-toolbar .ui-button svg {
+  width: 12px;
+  height: 12px;
+}
+@media (pointer: coarse) {
+  .chat-ai
+    :is(.mermaid-block, .markdown-code-block)
+    > .markdown-block-toolbar
+    .ui-button {
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
+  }
+}
+.mermaid-canvas {
+  width: 100%;
+  min-width: 1px;
+  display: flex;
+  justify-content: center;
+}
+.mermaid-canvas > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+/* The viewer fills the flush viewer dialog: 48px hairline header above the stage. */
+.mermaid-expanded {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.mermaid-expanded-header {
+  background: var(--surface);
+}
+.mermaid-header-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 4px;
+  background: var(--group-hairline);
+}
+.mermaid-expanded .mermaid-viewer {
+  flex: 1 1 0;
+  max-height: none;
+  min-height: 0;
+}
+.mermaid-source {
+  max-height: 320px;
+}
+/* Task text has the same inset in reading and rich editing. */
+.markdown-document li.task-list-item,
+.rich-document li:has(> input[type="checkbox"]) {
+  position: relative;
+  margin-left: -20px;
+  padding-inline-start: 26px;
+}
+.markdown-document li.task-list-item > .markdown-check,
+.markdown-document li.task-list-item > p:first-child > .markdown-check,
+.rich-document li > input[type="checkbox"] {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 3px;
+  inset-block-start: calc((1lh - 18px) / 2);
+  margin: 0;
+}
+.markdown-document li[data-task-editable] {
+  cursor: pointer;
+}
+.markdown-document li[data-task-editable] :is(ul, ol) {
+  cursor: auto;
+}
+.markdown-check:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-offset);
+}
+.markdown-editor[data-chrome="floating"] .markdown-document,
+.markdown-editor[data-chrome="floating"]
+  .markdown-document
+  :is(h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .markdown-document :not(pre) > code.inline-code,
 .markdown-document .inline-code {
   padding: 1px 4px;

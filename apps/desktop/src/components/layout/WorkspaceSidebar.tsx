@@ -183,10 +183,12 @@ function GroupHeading({
   label,
   current,
   onOpen,
+  onWarm,
 }: {
   label: string;
   current: boolean;
   onOpen: () => void;
+  onWarm?: (() => void) | undefined;
 }) {
   return (
     <div className="sidebar-heading">
@@ -195,6 +197,8 @@ function GroupHeading({
         className="sidebar-heading-link"
         aria-current={current ? "page" : undefined}
         onClick={onOpen}
+        onPointerEnter={onWarm}
+        onFocus={onWarm}
       >
         {label}
       </button>
@@ -413,7 +417,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   agentRoute = null,
   workflowProject = null,
   onOpenAgents,
+  onPreloadView,
 }: {
+  /** Preloads a sidebar destination's lazy view chunk on hover/focus. */
+  onPreloadView?:
+    | ((view: View, graphOrigin?: string | null) => void)
+    | undefined;
   /** The Agents page on screen, if Agents is. */
   agentRoute?: AgentRoute | null;
   /** The Project whose workflow page is open. */
@@ -603,6 +612,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     runsWaiting > 0
       ? `Automations, ${runsWaiting} ${runsWaiting === 1 ? "run needs" : "runs need"} you`
       : "Automations";
+  const warm = (target: View, graphOrigin?: string | null) =>
+    onPreloadView
+      ? {
+          onPointerEnter: () => onPreloadView(target, graphOrigin),
+          onFocus: () => onPreloadView(target, graphOrigin),
+        }
+      : {};
   return (
     // The sidebar sits outside the content pane's status line; its menus
     // report on that pane's line.
@@ -720,6 +736,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     tooltip={inboxLabel}
                     aria-label={inboxLabel}
                     onClick={() => setView("inbox")}
+                    {...warm("inbox")}
                   >
                     <DesktopIcon name="Inbox" />{" "}
                     <span className="sidebar-label">Inbox</span>
@@ -819,6 +836,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     tooltip={chatsLabel}
                     aria-label={chatsName}
                     onClick={() => setView("chats")}
+                    {...warm("chats")}
                   >
                     <DesktopIcon name="MessagesSquare" />{" "}
                     <span className="sidebar-label">Chats</span>
@@ -843,6 +861,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   isActive={view === "agents"}
                   tooltip="Agents"
                   onClick={() => setView("agents")}
+                  {...warm("agents")}
                 >
                   <DesktopIcon name="Bot" />{" "}
                   <span className="sidebar-label">Agents</span>
@@ -854,6 +873,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   tooltip={automationsLabel}
                   aria-label={automationsLabel}
                   onClick={() => setView("automations")}
+                  {...warm("automations")}
                 >
                   <DesktopIcon name="Workflow" />{" "}
                   <span className="sidebar-label">Automations</span>
@@ -918,6 +938,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       view === "projects" || view === "archived-projects"
                     }
                     onOpen={() => setView("projects")}
+                    onWarm={
+                      onPreloadView
+                        ? () => onPreloadView("projects")
+                        : undefined
+                    }
                   />
                   <nav aria-label="Project scopes" className="sidebar-nav">
                     <SidebarMenu>
@@ -987,6 +1012,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     label="Plans"
                     current={view === "plans"}
                     onOpen={() => setView("plans")}
+                    onWarm={
+                      onPreloadView ? () => onPreloadView("plans") : undefined
+                    }
                   />
                   <nav aria-label="Plan scopes" className="sidebar-nav">
                     <SidebarMenu>
@@ -1023,6 +1051,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       isActive={view === "documents"}
                       tooltip="Documents"
                       onClick={() => setView("documents")}
+                      {...warm("documents")}
                     >
                       <DesktopIcon name="FileText" />{" "}
                       <span className="sidebar-label">Documents</span>
@@ -1033,6 +1062,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       isActive={view === "artifacts"}
                       tooltip="Artifacts"
                       onClick={() => setView("artifacts")}
+                      {...warm("artifacts")}
                     >
                       <DesktopIcon name="Box" />{" "}
                       <span className="sidebar-label">Artifacts</span>
@@ -1043,6 +1073,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                       isActive={view === "whiteboards"}
                       tooltip="Whiteboards"
                       onClick={() => setView("whiteboards")}
+                      {...warm("whiteboards")}
                     >
                       <DesktopIcon name="Whiteboard" />{" "}
                       <span className="sidebar-label">Whiteboards</span>
@@ -1054,6 +1085,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                         isActive={workspaceGraphOpen}
                         tooltip="Workspace graph"
                         onClick={() => openGraph?.("__workspace__")}
+                        {...warm("tickets", "__workspace__")}
                       >
                         <DesktopIcon name="Network" />{" "}
                         <span className="sidebar-label">Workspace graph</span>
@@ -1076,6 +1108,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             <SidebarSettingsButton
               current={view === "settings"}
               onClick={() => setView("settings")}
+              onPreload={
+                onPreloadView ? () => onPreloadView("settings") : undefined
+              }
             />
             <IconButton
               label="Trash"

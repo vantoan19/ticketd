@@ -9,7 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { preloadAllLazyViews } from "@/app/lazy-view";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import type { View } from "@/lib/api/plans";
@@ -26,6 +27,10 @@ const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 // The Document picker's list (cmdk) scrolls the highlighted row into view.
 Element.prototype.scrollIntoView ??= () => {};
 vi.mock("@tauri-apps/api/core", () => bridge);
+beforeAll(async () => {
+  await preloadAllLazyViews();
+});
+
 afterEach(() => {
   cleanup();
   bridge.invoke.mockReset();

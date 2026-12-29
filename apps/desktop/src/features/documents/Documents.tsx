@@ -58,6 +58,7 @@ import {
   useState,
 } from "react";
 import { LoadingRows } from "@/components/ui/loading-rows";
+import "./documents.css";
 import { Button } from "@/components/ui/button";
 import { enter } from "@/components/ui/enter";
 import { DesktopIcon } from "@/components/ui/desktop-icon";

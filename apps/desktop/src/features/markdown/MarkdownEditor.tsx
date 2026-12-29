@@ -141,6 +141,7 @@ import {
   writeMarkdown,
   writeMarkdownFrom,
 } from "./plate-markdown";
+import "./markdown-document.css";
 import "./markdown-editor.css";
 import { lazyView } from "@/app/lazy-view";
 import type { SourceEditorProps } from "./SourceEditor";

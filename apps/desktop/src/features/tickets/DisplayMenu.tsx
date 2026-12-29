@@ -17,7 +17,8 @@ import { Picker } from "@/components/ui/picker";
 import type { ProjectField } from "@/lib/api/client";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import type { ListSort } from "./field-views";
-import { OnCards } from "./OnCards";
+import { LazyOnCards } from "./LazyPickers";
+import { LazyTicketBoard } from "./LazyTicketBoard";
 import "./display-menu.css";
 
 /**
@@ -45,8 +46,15 @@ export function DisplayMenu({
   const openWorkflow = useContext(WorkflowNavigation);
   // Where the menu also picks the layout, its button names the one in use.
   const layout = ticketLayout === "board" ? "Board" : "List";
+  const preloadBoard = () => {
+    if (!rowsOnly) void LazyTicketBoard.preload({ speculative: true }).catch(() => {});
+  };
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (open) preloadBoard();
+      }}
+    >
       <PopoverTrigger asChild>
         {rowsOnly ? (
           <PaneHeaderButton
@@ -57,6 +65,8 @@ export function DisplayMenu({
         ) : (
           <PaneHeaderButton
             data-view-picker=""
+            onPointerEnter={preloadBoard}
+            onFocus={preloadBoard}
             icon={
               <DesktopIcon
                 name={ticketLayout === "board" ? "Columns3" : "List"}
@@ -96,7 +106,11 @@ export function DisplayMenu({
             ticketLayout === "board" &&
             project &&
             !!fields?.length && (
-              <OnCards project={project} fields={fields} onError={onError} />
+              <LazyOnCards
+                project={project}
+                fields={fields}
+                onError={onError}
+              />
             )}
           {!rowsOnly && sorting && <SortBy {...sorting} />}
           <span id="display-rows">Rows</span>

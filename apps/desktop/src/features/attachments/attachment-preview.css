@@ -1,5 +1,68 @@
 @import "../../components/ui/surface-roles/attachments-attachment-preview.css";
 
+/* Shared file presentation, referenced by library, ticket, Document and Chat previews. */
+.attachment-inline-preview {
+  color: var(--muted-foreground);
+  border-radius: var(--radius-segment);
+}
+.attachment-preview-image {
+  background: repeating-conic-gradient(
+      var(--accent) 0 25%,
+      var(--surface) 0 50%
+    )
+    0 0 / 16px 16px;
+  box-shadow: var(--shadow-border-base);
+}
+.attachment-preview-text {
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-border-base);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+.attachment-preview-text-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-facts {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-facts dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.attachment-facts-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+}
+.attachment-facts-muted {
+  color: var(--muted-foreground);
+}
+.attachment-uses small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.attachment-preview-stage {
+  background: var(--recessed);
+}
+.attachment-preview-title > :is(h2, [data-slot="dialog-title"]) {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 500;
+  /* A file name at 14px reads at its own width, not the document title's tight tracking. */
+  letter-spacing: normal;
+}
+.attachment-preview-title > h2:focus {
+  outline: none;
+}
+
 .attachment-inline-preview {
   display: inline-flex;
   vertical-align: middle;

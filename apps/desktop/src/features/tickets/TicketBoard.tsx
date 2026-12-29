@@ -69,7 +69,7 @@ import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
-import type { BrowseTicket, Project } from "@/lib/api/client";
+import type { BrowseTicket, Project, ProjectField } from "@/lib/api/client";
 import { FailureState } from "@/components/ui/failure-alert";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -139,6 +139,7 @@ const BOARD_PAGE = 50;
 const FOLDED_BY_DEFAULT = new Set(["Canceled", "Duplicate"]);
 const BoardTagDisplay = createContext(ticketTagDisplay());
 const NO_AGENTS: readonly TicketAgent[] = [];
+const EMPTY_FIELDS: ProjectField[] = [];
 type BoardHighlight =
   | { kind: "prerequisite"; reference: string; dependent: string }
   | { kind: "plan"; id: string; name: string };
@@ -360,10 +361,12 @@ export function TicketBoard({
     const reminder = reminders?.get(reference);
     return Boolean(reminder && Date.parse(reminder) <= reminderNow);
   };
-  // Who starts where is said on one Project's Board only.
-  const oneProject = workspace.projects.find(
-    (item) => item.id === workspace.navigation.project,
+  const projectById = useMemo(
+    () => new Map(workspace.projects.map((project) => [project.id, project])),
+    [workspace.projects],
   );
+  // Who starts where is said on one Project's Board only.
+  const oneProject = projectById.get(workspace.navigation.project);
   const source = workspace.board.source ?? builtInBoardColumns;
   const ownColumns = Boolean(source.defaultColumn);
   // A kind without a status of the Project has a column only while it has tickets.
@@ -383,13 +386,14 @@ export function TicketBoard({
   // What a drop on a kind sets in the ticket's own Project: that kind's default.
   const target = ownColumns ? null : drag?.target;
   const targetStatuses =
-    target &&
-    workspace.projects.find((item) => item.id === drag?.ticket.project_id)
-      ?.statuses;
-  const becomes = targetStatuses
-    ? (targetStatuses.find((item) => item.kind === target && item.default)
-        ?.name ?? target)
-    : undefined;
+    target && drag?.ticket.project_id
+      ? projectById.get(drag.ticket.project_id)?.statuses
+      : undefined;
+  const becomes =
+    target && targetStatuses
+      ? (targetStatuses.find((item) => item.kind === target && item.default)
+          ?.name ?? target)
+      : undefined;
   // What the person folded or opened; other columns follow their kind.
   const [foldChoices, setFoldChoices] = useState<ReadonlyMap<string, boolean>>(
     new Map(),
@@ -605,7 +609,11 @@ export function TicketBoard({
   const columnEnter = columnArrivals(shownColumns.length);
   // Read the spring once for all cards and columns. Held keys and reduced
   // motion change the tokens for the next motion.
-  const smooth = spring("smooth");
+  const rawSmooth = spring("smooth");
+  const smooth = useMemo(
+    () => ({ duration: rawSmooth.duration, ease: rawSmooth.ease }),
+    [rawSmooth.duration, rawSmooth.ease],
+  );
   // Columns that open or fold move the ones after them (see layoutDependency).
   const foldedKey = [...folded].join(",");
   const menu = useMemo(
@@ -617,6 +625,7 @@ export function TicketBoard({
     showProject: workspace.navigation.project === "all",
     plans: workspace.plans,
     projects: workspace.projects,
+    projectById,
   };
   const reviewed =
     statusAction.review && columnById(source, statusAction.review.status);
@@ -793,16 +802,21 @@ export function TicketBoard({
                 ...new Map([...settlingSlots, ...statusAction.moves]).entries(),
               ].filter(([, move]) => move.status === status);
           // Cards that wait for a person come first; the rest keep their order.
-          const waiting = items.filter(waits);
-          const ordered = [
-            ...waiting,
-            ...items.filter((ticket) => !waiting.includes(ticket)),
-          ];
+          const waiting: BrowseTicket[] = [];
+          const rest: BrowseTicket[] = [];
+          for (const ticket of items) {
+            if (waits(ticket)) waiting.push(ticket);
+            else rest.push(ticket);
+          }
+          const ordered = waiting.length > 0 ? [...waiting, ...rest] : items;
+          const waitingSet = waiting.length > 0 ? new Set(waiting) : null;
           // A slot's index counts the core's order; this is its place here.
           const slotPlace = (reference: string, move: BoardMove) => {
             const moved = boardTickets.find((t) => t.reference === reference);
             const before = items.slice(0, move.index);
-            const ahead = before.filter((t) => waiting.includes(t)).length;
+            const ahead = waitingSet
+              ? before.filter((t) => waitingSet.has(t)).length
+              : 0;
             return moved && waits(moved)
               ? ahead
               : waiting.length + before.length - ahead;
@@ -1342,6 +1356,7 @@ const BoardCard = memo(function BoardCard({
   showProject,
   plans,
   projects,
+  projectById,
   smooth,
   selected,
   dragging,
@@ -1365,6 +1380,7 @@ const BoardCard = memo(function BoardCard({
   becomes,
 }: Omit<Parameters<typeof rowContextItem>[1], "projects"> & {
   projects: Project[];
+  projectById: ReadonlyMap<string, Project>;
   /** Columns are kinds: the card says the Project's own word when it differs. */
   showsOwnStatus?: boolean;
   /** Held over another column: the status a drop sets in its Project. */
@@ -1439,11 +1455,11 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  const ticketProject = ticket.project_id
+    ? projectById.get(ticket.project_id)
+    : undefined;
   const cardChoices = () =>
-    statusChoices(
-      projects.find((project) => project.id === ticket.project_id)?.statuses,
-      ticket.status,
-    );
+    statusChoices(ticketProject?.statuses, ticket.status);
   const own = showsOwnStatus ? ticket.project_status?.name : undefined;
   const ownStatus = own && (becomes || own !== ticket.status) ? own : undefined;
   const cover = "cover_image" in ticket ? ticket.cover_image : null;
@@ -1681,10 +1697,7 @@ const BoardCard = memo(function BoardCard({
               )}
             </span>
             <CardFields
-              fields={
-                projects.find(({ id }) => id === ticket.project_id)?.fields ??
-                []
-              }
+              fields={ticketProject?.fields ?? EMPTY_FIELDS}
               ticket={ticket}
             />
             {cover && <BoardCardMedia image={cover} />}
@@ -1744,11 +1757,9 @@ const BoardCard = memo(function BoardCard({
         )}
         {/* The Agent field, where a Project has it, rules the face. */}
         {ticket.assigned_agent &&
-          !projects
-            .find(({ id }) => id === ticket.project_id)
-            ?.fields?.some(
-              (field) => field.type === "agent" && !field.on_cards,
-            ) && (
+          !ticketProject?.fields?.some(
+            (field) => field.type === "agent" && !field.on_cards,
+          ) && (
             <Tooltip
               content={
                 ticket.assigned_agent.available

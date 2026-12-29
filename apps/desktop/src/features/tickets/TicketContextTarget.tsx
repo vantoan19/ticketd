@@ -9,8 +9,7 @@ import {
 } from "@/lib/context-menu-policy";
 import type { BrowseTicket, Project } from "@/lib/api/client";
 import { BulkActions } from "./bulk-ticket-actions";
-import { BulkTagDialog } from "./BulkTagDialog";
-import { Duplicates } from "./Duplicates";
+import { LazyBulkTagDialog, LazyDuplicates } from "./LazyPickers";
 import { useTicketChanged } from "./open-ticket";
 import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
 import { TicketActions } from "./ticket-actions";
@@ -140,7 +139,7 @@ export function TicketContextTarget({
         />
       )}
       {dialog?.kind === "duplicate" && (
-        <Duplicates
+        <LazyDuplicates
           ticket={ticket}
           refresh={changed}
           open={dialogOpen}
@@ -152,7 +151,7 @@ export function TicketContextTarget({
         />
       )}
       {dialog?.kind === "tags" && bulk && (
-        <BulkTagDialog
+        <LazyBulkTagDialog
           open={dialogOpen}
           onOpenChange={handleDialogOpenChange}
           onExitComplete={() => setDialog(null)}

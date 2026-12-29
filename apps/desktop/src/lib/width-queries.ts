@@ -36,6 +36,35 @@ export const WIDTH_PANES = [
   ".cgraph-scroll",
 ].join(", ");
 
+const PANE_CLASSES = new Set([
+  "plan-workspace",
+  "plan-map",
+  "ui-management-page",
+  "plan-overview",
+  "plan-overview-rail",
+  "plan-record-column",
+  "ticket-list",
+  "ticket-detail",
+  "chat-pane",
+  "context-view-wrapper",
+  "cgraph-page",
+  "cgraph-scroll",
+]);
+
+function matchesPane(element: Element): boolean {
+  const classes = element.classList;
+  if (classes.length === 0) return false;
+  let mainObjectMain = false;
+  for (let i = 0; i < classes.length; i++) {
+    const name = classes[i]!;
+    if (PANE_CLASSES.has(name)) return true;
+    if (name === "main-object-main") mainObjectMain = true;
+  }
+  return (
+    mainObjectMain && Boolean(element.parentElement?.closest(".plan-workspace"))
+  );
+}
+
 /** The `max-width` breakpoints the stylesheets use, in px (inclusive). */
 const MAX = [
   300, 365, 400, 419, 420, 430, 450, 459, 460, 470, 479, 480, 509, 510, 519,
@@ -92,7 +121,10 @@ export function installWidthQueries(root: ParentNode = document): () => void {
     if (!observed.has(element)) mounted.add(element);
   };
   const scan = (node: ParentNode) => {
-    if (node instanceof Element && node.matches(WIDTH_PANES)) add(node);
+    if (node instanceof Element) {
+      if (matchesPane(node)) add(node);
+      if (node.childElementCount === 0) return;
+    }
     for (const pane of node.querySelectorAll(WIDTH_PANES)) add(pane);
   };
   // Measured here too, before the first paint styles what the panes hold: the
@@ -109,7 +141,7 @@ export function installWidthQueries(root: ParentNode = document): () => void {
     }
   };
   scan(root);
-  start();
+  if (mounted.size > 0) start();
   const mounts = new MutationObserver((records) => {
     let removed = false;
     for (const record of records) {
@@ -120,11 +152,11 @@ export function installWidthQueries(root: ParentNode = document): () => void {
       if (
         record.type === "attributes" &&
         record.target instanceof Element &&
-        record.target.matches(WIDTH_PANES)
+        matchesPane(record.target)
       )
         add(record.target);
     }
-    start();
+    if (mounted.size > 0) start();
     if (!removed) return;
     for (const element of observed)
       if (!element.isConnected) {

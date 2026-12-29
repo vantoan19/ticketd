@@ -1,0 +1,14 @@
+[data-sync-status-trigger] > [data-slot="status-dot"] {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+}
+
+[data-sync-status-trigger] > [data-spinning] {
+  will-change: transform;
+  animation: var(--animate-spin);
+}
+
+.sync-status-glyph {
+  display: flex;
+}
