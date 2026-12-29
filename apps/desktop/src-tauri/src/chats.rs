@@ -2485,7 +2485,8 @@ impl Chats {
     }
 
     pub(crate) fn inbox_overview(&self, rows: &[Summary]) -> Outcome<Overview> {
-        inbox_overview(&self.workspace()?, rows)
+        let workspace = self.workspace()?;
+        inbox_overview(&workspace, rows)
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
