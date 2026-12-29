@@ -12,6 +12,7 @@ use rmcp::{
         },
     },
 };
+use serde_json::Value;
 use ticketd_core::connector_setup::BrowserSignInError;
 use tracing::{instrument::WithSubscriber, subscriber::NoSubscriber};
 
@@ -223,4 +224,22 @@ pub(crate) fn http_request_error(error: &reqwest::Error) -> SignInError {
     } else {
         SignInError::Unavailable
     }
+}
+
+pub(crate) fn no_arguments(tool: &Tool, name: &str) -> bool {
+    tool.name == name
+        && tool
+            .annotations
+            .as_ref()
+            .and_then(|hint| hint.read_only_hint)
+            != Some(false)
+        && tool.input_schema.get("type").and_then(Value::as_str) == Some("object")
+        && ["required", "properties"].into_iter().all(|field| {
+            tool.input_schema
+                .get(field)
+                .is_none_or(|value| match field {
+                    "required" => value.as_array().is_some_and(Vec::is_empty),
+                    _ => value.as_object().is_some_and(serde_json::Map::is_empty),
+                })
+        })
 }

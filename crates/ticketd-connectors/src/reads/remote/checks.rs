@@ -279,7 +279,15 @@ impl RemoteRead {
                     complete_call(transport, &shape.name, Input::new()),
                 )
                 .await
-                .map_err(|_| discovery_timeout())?
+                .map_err(|_| ReadError {
+                    code: "timeout",
+                    why: format!(
+                        "The service did not answer the sample read within {} seconds.",
+                        SAMPLE_TIMEOUT.as_secs()
+                    )
+                    .into(),
+                    next: "Check the service and run the plugin check again.",
+                })?
                 .map_err(Fault::guidance)?;
                 binding.check_current().map_err(credential_error)?;
                 permit.check()?;

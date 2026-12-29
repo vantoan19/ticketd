@@ -49,6 +49,7 @@ fn jira_comments_supply_ticket_text_and_the_approved_reply_has_a_link() {
     let result = connector
         .project_change(
             &reply,
+            &[],
             mcp(json!({
                 "id":"102","body":"Shipped in the keyboard update."
             })),
@@ -117,7 +118,11 @@ fn confluence_compares_unique_passages_and_requires_the_fresh_version() {
     );
     assert!(
         connector
-            .project_change(&change, mcp(json!({"id":"718","version":{"number":5}})))
+            .project_change(
+                &change,
+                &[],
+                mcp(json!({"id":"718","version":{"number":5}}))
+            )
             .is_err()
     );
 }
@@ -196,4 +201,71 @@ fn jira_shows_old_and_new_values_from_the_same_site_and_issue() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn jira_reports_a_transition_only_when_its_approved_status_is_returned() {
+    let connector = Atlassian;
+    let input = args(json!({
+        "cloudId":SITE,"issueIdOrKey":"APP-21","transition":{"id":"31"}
+    }));
+    let change = connector.prepare_change(JIRA_STATUS, input).unwrap();
+    let read = connector
+        .prepare_read(
+            JIRA_ISSUE,
+            change.comparison.as_ref().unwrap().input.clone(),
+        )
+        .unwrap();
+    let issue = connector
+        .project_read(
+            &read,
+            mcp(json!({
+                "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"}},
+                "transitions":[{"id":"31","to":{"name":"Done"}}]
+            })),
+        )
+        .unwrap();
+    let approved = connector.compare(&change, issue).unwrap();
+    let reply = |status| {
+        mcp(json!({
+            "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":status}},
+            "transition":{"id":"31"}
+        }))
+    };
+    assert!(
+        connector
+            .project_change(&change, &approved, reply("Open"))
+            .is_err()
+    );
+    assert!(
+        connector
+            .project_change(&change, &approved, reply("Done"))
+            .is_ok()
+    );
+}
+
+#[test]
+fn jira_comparisons_distinguish_no_description_from_the_word_empty() {
+    let connector = Atlassian;
+    let change = connector
+        .prepare_change(
+            JIRA_EDIT,
+            args(json!({
+                "cloudId":SITE,"issueIdOrKey":"APP-21","fields":{"description":"New text"}
+            })),
+        )
+        .unwrap();
+    let read = connector
+        .prepare_read(
+            JIRA_ISSUE,
+            change.comparison.as_ref().unwrap().input.clone(),
+        )
+        .unwrap();
+    let compare = |description| {
+        let before = connector.project_read(&read, mcp(json!({
+            "key":"APP-21","fields":{"summary":"Keyboard draft","status":{"name":"Open"},"description":description}
+        }))).unwrap();
+        connector.compare(&change, before).unwrap()
+    };
+    assert_ne!(compare(Value::Null), compare(json!("Empty")));
 }

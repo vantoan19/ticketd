@@ -717,11 +717,14 @@ fn automation_allowed(
 /// Read the original place too, including calls recorded before normalization.
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
     use crate::connector_setup::{LINEAR_CREATE_ISSUE, PluginConnectorId};
-    let linear_create =
-        call.connector == PluginConnectorId::Linear.as_str() && call.tool == LINEAR_CREATE_ISSUE;
+    let linear_aliased = call.connector == PluginConnectorId::Linear.as_str()
+        && matches!(
+            call.tool.as_str(),
+            LINEAR_CREATE_ISSUE | "update_issue" | "create_comment"
+        );
     let mut query = db.prepare_cached(
         "SELECT id, place FROM connector_calls
-         WHERE connector = ?1 AND (place = ?2 OR (?4 AND tool = ?5)) AND id <> ?3
+         WHERE connector = ?1 AND tool = ?5 AND (place = ?2 OR ?4) AND id <> ?3
            AND state = 'not_confirmed'
          ORDER BY ended_at DESC, rowid DESC",
     )?;
@@ -729,11 +732,13 @@ fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, E
         call.connector,
         call.place,
         call.id.to_string(),
-        linear_create,
-        LINEAR_CREATE_ISSUE
+        linear_aliased,
+        call.tool
     ])?;
     while let Some(row) = rows.next()? {
         let previous = row.get::<_, String>(1)?;
+        // UUIDs distinguish known places. Human-readable aliases and old
+        // connector-wide place names may still refer to the same issue or team.
         if previous != call.place
             && let (Ok(left), Ok(right)) =
                 (Uuid::parse_str(&previous), Uuid::parse_str(&call.place))

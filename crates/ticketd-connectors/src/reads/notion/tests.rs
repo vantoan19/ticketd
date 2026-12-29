@@ -80,7 +80,7 @@ fn synthetic_launch_brief_flows_to_a_private_result_and_source_link() {
             "creation_mode":"draft","pages":[{"properties":{"title":"Keyboard launch result"},"content":markdown}]
         }))
     );
-    let created = connector.project_change(&create, mcp(json!({
+    let created = connector.project_change(&create, &[], mcp(json!({
         "pages":[{"id":RESULT,"url":format!("https://www.notion.so/{}",RESULT.replace('-', ""))}]
     }))).unwrap();
     assert_eq!(
@@ -144,6 +144,7 @@ fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
 
     let warned = connector.project_change(
         &edit,
+        &[],
         mcp(json!({
             "page_id":BRIEF,"warnings":[{"code":"fuzzy_match","message":"private provider details"}]
         })),
@@ -153,7 +154,11 @@ fn a_page_edit_compares_exact_passages_and_withholds_partial_success() {
     assert!(!error.why.contains("private provider details"));
     assert!(
         connector
-            .project_change(&edit, mcp(json!({"object":"async_task","id":"task_123"})))
+            .project_change(
+                &edit,
+                &[],
+                mcp(json!({"object":"async_task","id":"task_123"}))
+            )
             .is_err()
     );
 }
@@ -247,7 +252,7 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
     assert_eq!(poll.tool, "notion-get-async-task");
     assert_eq!(poll.input, args(json!({"task_id":"task_123"})));
     assert_eq!(poll.delay, Duration::from_secs(4));
-    assert!(connector.project_change(&change, queued).is_err());
+    assert!(connector.project_change(&change, &[], queued).is_err());
 
     let succeeded = |result: Value| {
         mcp(json!({
@@ -263,7 +268,7 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
     ));
     assert!(!connector.change_status_matches(&poll.input, &mcp(json!({"page_id":BRIEF}))));
     let answer = connector
-        .project_change(&change, succeeded(json!({"page_id":BRIEF})))
+        .project_change(&change, &[], succeeded(json!({"page_id":BRIEF})))
         .unwrap();
     assert_eq!(
         answer.link.as_deref(),
@@ -273,6 +278,7 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
         connector
             .project_change(
                 &change,
+                &[],
                 succeeded(json!({"page_id":BRIEF,"warnings":[{"code":"no_match"}]}))
             )
             .is_err()

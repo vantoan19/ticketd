@@ -675,7 +675,13 @@ impl ReadBroker {
                     .as_ref()
                     .map(|comparison| comparison.policy.key.clone());
                 match self
-                    .verify_comparison(comparison, &permit, &prepared, &lane.server, &mut quitting)
+                    .verify_comparison(
+                        comparison.as_ref(),
+                        &permit,
+                        &prepared,
+                        &lane.server,
+                        &mut quitting,
+                    )
                     .await
                 {
                     Err(error) => unsent(error),
@@ -734,6 +740,9 @@ impl ReadBroker {
                                     .write(
                                         &shape.tool,
                                         prepared,
+                                        comparison
+                                            .as_ref()
+                                            .map_or(&[], |value| value.passages.as_slice()),
                                         permit,
                                         pin,
                                         Box::new(first_effect),
@@ -888,7 +897,7 @@ impl ReadBroker {
 
     async fn verify_comparison(
         &self,
-        comparison: Option<ChangeComparison>,
+        comparison: Option<&ChangeComparison>,
         permit: &ReadPermit,
         prepared: &PreparedChange,
         adapter: &ChangeServer,
@@ -901,7 +910,7 @@ impl ReadBroker {
             .read_comparison(
                 &comparison.tool,
                 &comparison.read,
-                comparison.policy,
+                comparison.policy.clone(),
                 permit,
                 quitting,
             )

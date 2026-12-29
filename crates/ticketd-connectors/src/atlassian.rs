@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rmcp::{
     RoleClient, ServiceError,
-    model::{CallToolRequestParams, CallToolResponse, Tool},
+    model::{CallToolRequestParams, CallToolResponse},
     service::Peer,
 };
 use serde::Deserialize;
@@ -54,8 +54,12 @@ impl Atlassian {
 pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
     let client = setup_mcp::setup_client()?;
     setup_mcp::inspect(&client, address, token, async |line, inventory| {
-        if !inventory.iter().any(|tool| no_arguments(tool, RESOURCES))
-            || !inventory.iter().any(|tool| no_arguments(tool, IDENTITY))
+        if !inventory
+            .iter()
+            .any(|tool| setup_mcp::no_arguments(tool, RESOURCES))
+            || !inventory
+                .iter()
+                .any(|tool| setup_mcp::no_arguments(tool, IDENTITY))
         {
             return Err(SignInError::UnexpectedReply);
         }
@@ -123,24 +127,6 @@ pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
 struct Identity {
     account_id: String,
     name: String,
-}
-
-fn no_arguments(tool: &Tool, name: &str) -> bool {
-    tool.name == name
-        && tool
-            .annotations
-            .as_ref()
-            .and_then(|hint| hint.read_only_hint)
-            != Some(false)
-        && tool.input_schema.get("type").and_then(Value::as_str) == Some("object")
-        && ["required", "properties"].into_iter().all(|field| {
-            tool.input_schema
-                .get(field)
-                .is_none_or(|value| match field {
-                    "required" => value.as_array().is_some_and(Vec::is_empty),
-                    _ => value.as_object().is_some_and(serde_json::Map::is_empty),
-                })
-        })
 }
 
 async fn hidden_read(

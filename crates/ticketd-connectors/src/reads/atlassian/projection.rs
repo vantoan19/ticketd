@@ -49,9 +49,16 @@ pub(super) fn read(call: &PreparedRead, result: Value) -> Result<ReadAnswer, Rea
     })
 }
 
-pub(super) fn change(call: &PreparedChange, result: Value) -> Result<ReadAnswer, ReadError> {
+pub(super) fn change(
+    call: &PreparedChange,
+    approved: &[ConnectorChangePassage],
+    result: Value,
+) -> Result<ReadAnswer, ReadError> {
     let payload = mcp_payload(&result).ok_or_else(unexpected)?;
     let site = value_text(call.input.get("cloudId")).ok_or_else(unexpected)?;
+    if crate::reads::remote::mcp::contradictory_change(&payload) {
+        return Err(unexpected());
+    }
     let (value, link) = if let Some(edits) =
         call.input.get("contentUpdates").and_then(Value::as_array)
     {
@@ -85,7 +92,12 @@ pub(super) fn change(call: &PreparedChange, result: Value) -> Result<ReadAnswer,
     } else if let Some(status) = call.input.get("transition") {
         let key = required_issue(&call.input)?;
         let result = jira_issue(&payload, key)?;
-        if payload.get("transition") != Some(status) {
+        let [passage] = approved else {
+            return Err(unexpected());
+        };
+        if payload.get("transition") != Some(status)
+            || value_text(result.get("status")) != Some(&passage.after)
+        {
             return Err(unexpected());
         }
         (result, call.target.clone())

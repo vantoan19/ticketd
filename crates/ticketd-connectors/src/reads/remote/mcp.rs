@@ -296,6 +296,31 @@ pub(in crate::reads) fn unexpected() -> ReadError {
     }
 }
 
+// A successful protocol exchange can still explicitly report a failed or
+// partially applied change. Only inspect outcome fields, not arbitrary item data.
+pub(crate) fn contradictory_change(value: &Value) -> bool {
+    ["isError", "partial", "partialSuccess", "partial_success"]
+        .into_iter()
+        .any(|field| value.get(field).and_then(Value::as_bool) == Some(true))
+        || ["ok", "success", "complete"]
+            .into_iter()
+            .any(|field| value.get(field).and_then(Value::as_bool) == Some(false))
+        || ["error", "errors", "errorMessages", "warnings"]
+            .into_iter()
+            .filter_map(|field| value.get(field))
+            .any(|value| match value {
+                Value::Null | Value::Bool(false) => false,
+                Value::String(value) => !value.is_empty(),
+                Value::Array(items) => !items.is_empty(),
+                Value::Object(fields) => !fields.is_empty(),
+                _ => true,
+            })
+        || matches!(
+            value.get("status").and_then(Value::as_str),
+            Some("error" | "failed" | "partial" | "partial_success" | "cancelled" | "canceled")
+        )
+}
+
 pub(in crate::reads) fn discovery_timeout() -> ReadError {
     ReadError {
         code: "timeout",

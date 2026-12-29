@@ -15,7 +15,7 @@ use super::{
     ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
     remote::{
         RemoteConnector,
-        mcp::{changed, unexpected},
+        mcp::{changed, contradictory_change, unexpected},
     },
 };
 
@@ -208,6 +208,14 @@ impl RemoteConnector for LinearTools {
 
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
         let tool = linear_change_tool(tool).ok_or_else(changed)?;
+        let mut input = input;
+        for field in ["id", "issueId"] {
+            if let Some(value) = input.get_mut(field)
+                && let Some(uuid) = value.as_str().and_then(|id| Uuid::parse_str(id).ok())
+            {
+                *value = Value::String(uuid.to_string());
+            }
+        }
         let (target, place, comparison, preview) = match tool.name {
             LINEAR_CREATE_ISSUE => {
                 allowed(&input, &["team", "title", "description"])?;
@@ -243,7 +251,7 @@ impl RemoteConnector for LinearTools {
                 }
                 (
                     id.into(),
-                    "Linear issues".into(),
+                    id.into(),
                     Some(ComparisonSource {
                         tool: ISSUE.into(),
                         input: Input::from_iter([("id".into(), Value::String(id.into()))]),
@@ -257,7 +265,7 @@ impl RemoteConnector for LinearTools {
                 let body = required(&input, "body")?;
                 (
                     issue.into(),
-                    "Linear issue comments".into(),
+                    issue.into(),
                     None,
                     Some(ConnectorApprovalPreview::Comment {
                         markdown: body.into(),
@@ -330,13 +338,26 @@ impl RemoteConnector for LinearTools {
     fn project_change(
         &self,
         call: &PreparedChange,
+        _: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
-        let body = result
-            .get("structuredContent")
-            .cloned()
-            .or_else(|| serde_json::from_str(&text_content(&result)).ok())
-            .ok_or_else(unexpected)?;
+        if contradictory_change(&result) {
+            return Err(unexpected());
+        }
+        let structured = result.get("structuredContent");
+        let text = text_content(&result);
+        let body: Value = if text.is_empty() {
+            structured.cloned().ok_or_else(unexpected)?
+        } else {
+            let json = serde_json::from_str(&text).map_err(|_| unexpected())?;
+            if structured.is_some_and(|structured| structured != &json) {
+                return Err(unexpected());
+            }
+            json
+        };
+        if contradictory_change(&body) {
+            return Err(unexpected());
+        }
         let id = body
             .get("id")
             .and_then(Value::as_str)
@@ -351,6 +372,48 @@ impl RemoteConnector for LinearTools {
                 .is_some_and(|id| !matches_issue(&body, id))
         {
             return Err(unexpected());
+        }
+        if let Some(issue) = call.input.get("issueId").and_then(Value::as_str) {
+            for returned in [body.get("issueId"), body.pointer("/issue/id")]
+                .into_iter()
+                .flatten()
+            {
+                // An alias cannot prove a UUID is a contradiction. A returned
+                // issue object may also state its human-readable identifier.
+                let matches = match (Uuid::parse_str(issue), returned.as_str()) {
+                    (Ok(expected), Some(actual)) => Uuid::parse_str(actual).ok() == Some(expected),
+                    (Err(_), Some(actual)) if Uuid::parse_str(actual).is_ok() => true,
+                    (Err(_), Some(actual)) => actual == issue,
+                    (_, None) => false,
+                };
+                if !matches {
+                    return Err(unexpected());
+                }
+            }
+            if Uuid::parse_str(issue).is_err()
+                && body
+                    .pointer("/issue/identifier")
+                    .is_some_and(|value| value.as_str() != Some(issue))
+            {
+                return Err(unexpected());
+            }
+        }
+        for field in ["title", "description", "body"] {
+            if let (Some(expected), Some(actual)) = (call.input.get(field), body.get(field))
+                && expected != actual
+            {
+                return Err(unexpected());
+            }
+        }
+        if let Some(expected) = call.input.get("state").and_then(Value::as_str) {
+            let actual = if Uuid::parse_str(expected).is_ok() {
+                body.get("stateId").or_else(|| body.pointer("/state/id"))
+            } else {
+                body.get("status").or_else(|| body.pointer("/state/name"))
+            };
+            if actual.is_some_and(|value| value.as_str() != Some(expected)) {
+                return Err(unexpected());
+            }
         }
         let identifier = body
             .get("identifier")

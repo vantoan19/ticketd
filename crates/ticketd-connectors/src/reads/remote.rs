@@ -1,7 +1,7 @@
 //! Reviewed MCP providers behind the broker.
 
 mod checks;
-pub(super) mod mcp;
+pub(crate) mod mcp;
 mod program;
 mod transport;
 
@@ -125,8 +125,12 @@ pub trait RemoteConnector: Send + Sync {
     /// Project an MCP complete result. A change projection may report
     /// uncertainty, for example when the service applied only part of an edit.
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError>;
-    fn project_change(&self, call: &PreparedChange, result: Value)
-    -> Result<ReadAnswer, ReadError>;
+    fn project_change(
+        &self,
+        call: &PreparedChange,
+        approved: &[ConnectorChangePassage],
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError>;
 
     /// Recognize provider-specific guidance in an unsuccessful read result.
     fn read_error(&self, _result: &Value) -> Option<ReadError> {
@@ -423,7 +427,15 @@ impl RemoteRead {
         if let Some(write) = write {
             write.end_status();
         }
-        let (is_error, result) = result.map_err(|_| discovery_timeout())??;
+        let (is_error, result) = result.map_err(|_| ReadError {
+            code: "timeout",
+            why: format!(
+                "The service did not verify the session within {} seconds.",
+                PROBE_TIMEOUT.as_secs()
+            )
+            .into(),
+            next: "Check the connection in Settings → Plugins.",
+        })??;
         if !safe_value(&result, &pin.secret, previous) {
             return Err(withheld().into());
         }
@@ -504,6 +516,7 @@ impl RemoteRead {
         &self,
         tool: &str,
         call: PreparedChange,
+        approved: &[ConnectorChangePassage],
         permit: ReadPermit,
         pin: CredentialPin,
         effect: FirstEffect,
@@ -616,7 +629,7 @@ impl RemoteRead {
         }
         let safe = safe_value(&value, &pin.secret, Some(&previous))
             && self.adapter.safe_projection(&value);
-        match self.adapter.project_change(&call, value) {
+        match self.adapter.project_change(&call, approved, value) {
             Ok(answer) if safe && safe_answer(&answer, &pin.secret, Some(&previous)) => {
                 Delivery::Confirmed(answer)
             }

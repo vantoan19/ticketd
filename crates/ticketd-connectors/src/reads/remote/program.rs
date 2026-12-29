@@ -282,7 +282,7 @@ impl RemoteRead {
             Ok(Answer::Result(answer)) if answer.is_error != Some(true) => {
                 match serde_json::to_value(answer)
                     .ok()
-                    .and_then(|value| self.adapter.project_change(&call, value).ok())
+                    .and_then(|value| self.adapter.project_change(&call, &[], value).ok())
                 {
                     Some(answer) => Delivery::Confirmed(answer),
                     None => Delivery::Unconfirmed,

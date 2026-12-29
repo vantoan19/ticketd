@@ -205,9 +205,10 @@ impl RemoteConnector for Atlassian {
     fn project_change(
         &self,
         call: &PreparedChange,
+        approved: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
-        projection::change(call, result)
+        projection::change(call, approved, result)
     }
 }
 
@@ -477,14 +478,22 @@ fn compare_issue(
             .iter()
             .map(|(field, proposed)| {
                 let old = issue.get(field).ok_or_else(incomplete)?;
-                let old = if field == "description" && old.is_null() {
-                    "Empty"
-                } else {
-                    old.as_str().ok_or_else(incomplete)?
+                let display = |value: &Value| -> Result<String, ReadError> {
+                    let text = if field == "description" {
+                        // Keep a missing description distinct from every literal string.
+                        match value {
+                            Value::Null => "Empty".into(),
+                            Value::String(_) => value.to_string(),
+                            _ => return Err(incomplete()),
+                        }
+                    } else {
+                        value.as_str().ok_or_else(incomplete)?.into()
+                    };
+                    Ok(format!("{field}: {text}"))
                 };
                 Ok(ConnectorChangePassage {
-                    before: format!("{field}: {old}"),
-                    after: format!("{field}: {}", proposed.as_str().ok_or_else(incomplete)?),
+                    before: display(old)?,
+                    after: display(proposed)?,
                 })
             })
             .collect();

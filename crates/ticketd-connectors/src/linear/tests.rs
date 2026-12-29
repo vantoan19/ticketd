@@ -188,6 +188,22 @@ async fn notion_projects_its_verified_workspace_and_only_offers_reviewed_tools()
 }
 
 #[tokio::test]
+async fn notion_does_not_repeat_an_identity_call_that_requests_input() {
+    let (result, requests) = fixture_with(
+        &[
+            Response::Initialize,
+            Response::Initialized,
+            Response::NotionTools,
+            Response::NotionIdentityInput,
+        ],
+        async |mcp, _, key| crate::notion::verify(mcp, key).await,
+    )
+    .await;
+    assert_eq!(result, Err(SignInError::UnexpectedReply));
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, "tools/call"]);
+}
+
+#[tokio::test]
 async fn atlassian_checks_sites_before_identity_and_excludes_unreviewed_tools() {
     let (result, requests) = fixture_with(
         &[
@@ -257,6 +273,7 @@ enum Response {
     ViewerRefused,
     NotionTools,
     NotionAccount,
+    NotionIdentityInput,
     AtlassianTools,
     AtlassianRead(&'static str, &'static str),
     Status(&'static str, &'static str),
@@ -349,6 +366,15 @@ async fn fixture_with(
                             "workspace": {"id": "workspace-id", "name": "Sample Notion Workspace"},
                             "user": {"id": "user-id", "type": "person", "name": "Sample Person", "email": "sample@example.test"}
                         }).to_string()}]})),
+                    )
+                }
+                Response::NotionIdentityInput => {
+                    assert_eq!(request["params"]["name"], "notion-get-self");
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({"resultType":"input_required","requestState":"fixture-state"})),
                     )
                 }
                 Response::AtlassianTools => {

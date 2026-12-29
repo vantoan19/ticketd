@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use rmcp::model::Tool;
 use serde_json::Value;
 use ticketd_core::{
@@ -17,7 +17,7 @@ use crate::{
     SignInError,
     reads::{
         ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
-        remote::RemoteConnector,
+        remote::{RemoteConnector, mcp::contradictory_change},
     },
 };
 
@@ -147,19 +147,26 @@ impl FolderRemote {
         let Some(remote) = self.entry.remote() else {
             return Err(invalid_header());
         };
-        let mut headers = remote.headers().clone();
+        let mut supplied = HeaderMap::new();
         for field in &self.entry.sign_in_fields {
-            let Some((name, template)) = field.header().and_then(|header| header.split_once(':'))
-            else {
-                continue;
-            };
-            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_header())?;
             let value = field_value(&field.key).ok_or_else(invalid_header)?;
-            let mut value = HeaderValue::from_str(&template.trim_start().replace("{value}", value))
-                .map_err(|_| invalid_header())?;
+            let (name, value) = if let Some(header) = field.header() {
+                let (name, template) = header.split_once(':').ok_or_else(invalid_header)?;
+                let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_header())?;
+                (name, template.trim_start().replace("{value}", value))
+            } else if field.secret {
+                (AUTHORIZATION, format!("Bearer {value}"))
+            } else {
+                return Err(invalid_header());
+            };
+            let mut value = HeaderValue::from_str(&value).map_err(|_| invalid_header())?;
             value.set_sensitive(true);
-            headers.insert(name, value);
+            if supplied.insert(name, value).is_some() {
+                return Err(invalid_header());
+            }
         }
+        let mut headers = remote.headers().clone();
+        headers.extend(supplied);
         Ok(headers)
     }
 
@@ -389,7 +396,26 @@ impl RemoteConnector for FolderRemote {
         Ok(project(result))
     }
 
-    fn project_change(&self, _: &PreparedChange, result: Value) -> Result<ReadAnswer, ReadError> {
+    fn project_change(
+        &self,
+        _: &PreparedChange,
+        _: &[ConnectorChangePassage],
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        if contradictory_change(&result)
+            || result
+                .get("structuredContent")
+                .is_some_and(contradictory_change)
+            || text_parts(&result).any(|text| {
+                serde_json::from_str(text).is_ok_and(|value| contradictory_change(&value))
+            })
+        {
+            return Err(ReadError {
+                code: "unexpected_reply",
+                why: "The plugin returned conflicting information about the change.".into(),
+                next: "Open the affected item to verify its current state.",
+            });
+        }
         Ok(project(result))
     }
 }
@@ -491,16 +517,33 @@ fn classify(entry: &ServerEntry, tool: &Tool) -> ToolKind {
     }
 }
 
-fn project(mut result: Value) -> ReadAnswer {
-    let value = result
-        .as_object_mut()
-        .and_then(|result| {
-            result
-                .remove("structuredContent")
-                .or_else(|| result.remove("content"))
-        })
-        .unwrap_or(Value::Null);
-    let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+fn content_parts(result: &Value) -> impl Iterator<Item = &Value> {
+    result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn text_parts(result: &Value) -> impl Iterator<Item = &str> {
+    content_parts(result)
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+}
+
+fn project(result: Value) -> ReadAnswer {
+    let mut text = text_parts(&result).collect::<Vec<_>>().join("\n\n");
+    if text.is_empty()
+        && let Some(structured) = result.get("structuredContent")
+    {
+        text = serde_json::to_string_pretty(structured).unwrap_or_default();
+    }
+    if content_parts(&result).any(|part| part.get("type").and_then(Value::as_str) != Some("text")) {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str("[Non-text content omitted.]");
+    }
     ReadAnswer {
         text,
         link: None,
@@ -578,7 +621,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/mcp", listener.local_addr().unwrap());
-        let network = tokio::spawn(serve_fixture(listener, false));
+        let network = tokio::spawn(serve_fixture(listener, false, false));
         let mut adapter = FolderRemote::new(
             registry.clone(),
             approved.clone(),
@@ -754,7 +797,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         refreshed.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
-        let online = tokio::spawn(serve_fixture(listener, false));
+        let online = tokio::spawn(serve_fixture(listener, false, false));
         let pending = reopened
             .read(|workspace| workspace.resumed_folder_sign_in(updated.clone(), &entry))
             .unwrap();
@@ -803,7 +846,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installed_remote_diagnostics_only_sample_the_reviewed_read() {
+    async fn installed_remote_sign_in_and_sample_send_the_default_bearer_key() {
         use ticketd_core::plugins::CheckState;
 
         let root = tempfile::tempdir().unwrap();
@@ -818,7 +861,7 @@ mod tests {
           "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
           "mcpServers":{"Docs":{"type":"streamable-http","url":"https://docs.example/mcp",
             "headers":{"X-Product":"fixture-product"},
-            "extensions":{"dev.ticketd":{"tools":{"explicit_deletion":{"kind":"delete"}}}}
+            "extensions":{"dev.ticketd":{"tools":{"explicit_deletion":{"kind":"delete"}}, "signIn":{"DOCS_KEY":{"title":"Key", "secret":true}}}}
           }}
         }"#,
         )
@@ -841,10 +884,14 @@ mod tests {
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         adapter.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
-        let discovery = tokio::spawn(serve_fixture(listener, false));
+        let discovery = tokio::spawn(serve_fixture(listener, false, true));
         let pending = session
             .read(|workspace| {
-                workspace.begin_folder_connector_sign_in(approved.clone(), &entry, BTreeMap::new())
+                workspace.begin_folder_connector_sign_in(
+                    approved.clone(),
+                    &entry,
+                    BTreeMap::from([("DOCS_KEY".into(), "fixture-bearer-key".into())]),
+                )
             })
             .unwrap();
         let checked = adapter.check_sign_in(pending).await.unwrap();
@@ -858,7 +905,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         adapter.endpoint = Some(format!("http://{}/mcp", listener.local_addr().unwrap()));
-        let server = tokio::spawn(serve_fixture(listener, true));
+        let server = tokio::spawn(serve_fixture(listener, true, true));
         let id = adapter.id().as_str().to_owned();
         let broker = crate::reads::ReadBroker::new(
             Arc::new(move || session.workspace()),
@@ -885,7 +932,27 @@ mod tests {
         server.await.unwrap();
     }
 
-    async fn serve_fixture(listener: TcpListener, sample: bool) {
+    #[test]
+    fn plugin_answer_keeps_only_text_and_can_represent_image_only_replies() {
+        let image = json!({"type":"image","mimeType":"image/png","data":"fixture-image"});
+        let file =
+            json!({"type":"resource","resource":{"uri":"file:///example","blob":"fixture-data"}});
+        let mixed = project(json!({"content":[
+            {"type":"text","text":"Current body"}, image, file
+        ]}));
+        assert_eq!(mixed.text, "Current body\n\n[Non-text content omitted.]");
+        assert_eq!(
+            project(json!({"content":[image]})).text,
+            "[Non-text content omitted.]"
+        );
+        let structured = project(json!({"structuredContent":{"count":2},"content":[file]}));
+        assert_eq!(
+            structured.text,
+            "{\n  \"count\": 2\n}\n\n[Non-text content omitted.]"
+        );
+    }
+
+    async fn serve_fixture(listener: TcpListener, sample: bool, bearer: bool) {
         let mut listed = false;
         let mut initialized = false;
         let mut sampled = false;
@@ -911,6 +978,13 @@ mod tests {
                 }
             };
             assert!(headers.contains("x-product: fixture-product"));
+            if bearer {
+                assert!(
+                    headers
+                        .lines()
+                        .any(|line| line == "authorization: bearer fixture-bearer-key")
+                );
+            }
             let (status, response) = if headers.starts_with("get ") {
                 ("405 Method Not Allowed", String::new())
             } else {

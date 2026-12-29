@@ -893,7 +893,12 @@ impl RemoteConnector for RemoteFixture {
         panic!("the fixture does not expose reads")
     }
 
-    fn project_change(&self, _: &PreparedChange, _: Value) -> Result<ReadAnswer, ReadError> {
+    fn project_change(
+        &self,
+        _: &PreparedChange,
+        _: &[ConnectorChangePassage],
+        _: Value,
+    ) -> Result<ReadAnswer, ReadError> {
         Ok(ReadAnswer {
             text: "The comment was posted".into(),
             link: Some("https://www.notion.so/comment".into()),
@@ -1243,4 +1248,40 @@ async fn linear_create_approval_cannot_authorize_an_edit_on_the_shared_wire_tool
         .await;
     assert_ne!(update["state"], "made");
     assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn linear_does_not_confirm_a_change_that_contradicts_the_approved_issue_or_text() {
+    let actual = "d28a49a7-acdd-49f3-924f-2a8a49644403";
+    let other = "d28a49a7-acdd-49f3-924f-2a8a49644404";
+    let issue = LinearTools::default();
+    let update = issue
+        .prepare_change(
+            UPDATE,
+            Input::from_iter([
+                ("id".into(), json!(actual)),
+                ("title".into(), json!("Updated title")),
+            ]),
+        )
+        .unwrap();
+    let comment = issue
+        .prepare_change(
+            COMMENT,
+            Input::from_iter([
+                ("issueId".into(), json!(actual)),
+                ("body".into(), json!("Updated text")),
+            ]),
+        )
+        .unwrap();
+    let result = |body| json!({"structuredContent":body,"content":[]});
+    let success = result(json!({"id":actual,"identifier":"APP-21","title":"Updated title"}));
+    let old_title = result(json!({"id":actual,"identifier":"APP-21","title":"Old title"}));
+    let failed = result(json!({"id":actual,"identifier":"APP-21","error":"denied"}));
+    let wrong_issue = result(json!({"id":actual,"issueId":other}));
+    assert_eq!(update.place, actual);
+    assert_eq!(comment.place, actual);
+    assert!(issue.project_change(&update, &[], success).is_ok());
+    assert!(issue.project_change(&update, &[], old_title).is_err());
+    assert!(issue.project_change(&update, &[], failed).is_err());
+    assert!(issue.project_change(&comment, &[], wrong_issue).is_err());
 }

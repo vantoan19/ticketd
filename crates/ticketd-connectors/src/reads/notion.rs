@@ -282,6 +282,7 @@ impl RemoteConnector for Notion {
     fn project_change(
         &self,
         call: &PreparedChange,
+        _: &[ConnectorChangePassage],
         result: Value,
     ) -> Result<ReadAnswer, ReadError> {
         let result = payload(&result).ok_or_else(uncertain)?;
@@ -295,7 +296,9 @@ impl RemoteConnector for Notion {
         } else {
             &result
         };
-        if body.get("error").is_some()
+        if super::remote::mcp::contradictory_change(&result)
+            || super::remote::mcp::contradictory_change(body)
+            || body.get("error").is_some()
             || body
                 .get("warnings")
                 .is_some_and(|warnings| warnings.as_array().is_none_or(|items| !items.is_empty()))

@@ -1,6 +1,6 @@
 use rmcp::{
     RoleClient, ServiceError,
-    model::{CallToolRequestParams, CallToolResult},
+    model::{CallToolRequestParams, CallToolResponse, CallToolResult},
     service::Peer,
 };
 use serde::Deserialize;
@@ -47,19 +47,10 @@ impl Notion {
 pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInError> {
     let client = setup_mcp::setup_client()?;
     setup_mcp::inspect(&client, address, token, async |line, inventory| {
-        let account_available = inventory.iter().any(|tool| {
-            tool.name == ACCOUNT_TOOL
-                && tool
-                    .input_schema
-                    .get("type")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("object")
-                && tool
-                    .input_schema
-                    .get("required")
-                    .is_none_or(|required| required.as_array().is_some_and(Vec::is_empty))
-        });
-        if !account_available {
+        if !inventory
+            .iter()
+            .any(|tool| setup_mcp::no_arguments(tool, ACCOUNT_TOOL))
+        {
             return Err(SignInError::UnexpectedReply);
         }
         // A status lookup is available only to ticketd, after a change starts.
@@ -79,10 +70,16 @@ pub(crate) async fn verify(address: &str, token: &str) -> Result<SignIn, SignInE
 
 async fn account(line: &Peer<RoleClient>, token: &str) -> Result<Account, SignInError> {
     let params = CallToolRequestParams::new(ACCOUNT_TOOL).with_arguments(Default::default());
-    let reply = line.call_tool(params).await.map_err(|error| match error {
-        ServiceError::TransportSend(error) => setup_mcp::transport_error(&error),
-        _ => SignInError::UnexpectedReply,
-    })?;
+    let reply = line
+        .call_tool_once(params)
+        .await
+        .map_err(|error| match error {
+            ServiceError::TransportSend(error) => setup_mcp::transport_error(&error),
+            _ => SignInError::UnexpectedReply,
+        })?;
+    let CallToolResponse::Complete(reply) = reply else {
+        return Err(SignInError::UnexpectedReply);
+    };
     project_account(&reply, token)
 }
 
