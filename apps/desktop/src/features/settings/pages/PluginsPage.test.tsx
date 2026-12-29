@@ -236,9 +236,11 @@ test.each([
 
   await screen.findByRole("button", { name: "Linear" });
   fireEvent.click(screen.getByText("Linear", { exact: true }));
-  expect(
-    screen.getByText(label, { selector: '[data-slot="status-label"]' }),
-  ).toBeTruthy();
+  const header = screen
+    .getByRole("heading", { name: "Linear" })
+    .closest("header");
+  if (!header) throw new Error("Linear must have a details header");
+  expect(within(header).getByText(label)).toBeTruthy();
   if (status === "sign_in_again") {
     expect(screen.getByRole("button", { name: "Sign in again" })).toBeTruthy();
   }
@@ -283,10 +285,8 @@ test("a saved keychain lock can be refreshed from Linear’s detail without disc
     .mockResolvedValueOnce([{ ...linear, status: "connected", account }]);
   render(<PluginsPage onOpenSourceControl={vi.fn()} />);
 
-  const more = await screen.findByRole("button", { name: "More for Linear" });
-  const row = more.closest('[role="listitem"]');
-  if (!row) throw new Error("Linear must be a directory row");
-  fireEvent.contextMenu(row);
+  const openLinear = await screen.findByRole("button", { name: "Linear" });
+  fireEvent.contextMenu(openLinear);
   fireEvent.click(await screen.findByRole("menuitem", { name: "Open" }));
 
   expect(screen.getByText(/unlock this computer’s keychain/i)).toBeTruthy();
@@ -650,7 +650,7 @@ test("recent connector activity shows the last use and opens the recorded Chat",
     </ChatRequestsContext.Provider>,
   );
   expect(await screen.findByText("Used just now")).toBeTruthy();
-  fireEvent.click(screen.getByText("Synthetic account"));
+  fireEvent.click(screen.getByRole("button", { name: "Linear" }));
   fireEvent.click(
     await screen.findByRole("button", {
       name: "Open Chat Check the retry fix",

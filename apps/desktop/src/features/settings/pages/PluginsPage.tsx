@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -445,7 +446,7 @@ export function PluginsPage({
             {folderFailure && (
               <FailureAlert size="compact" failure={folderFailure} />
             )}
-            {folders?.length === 0 && (
+            {folderDirectory && !folders?.length && (
               <PluginFolderDrop
                 enabled={canDrop}
                 opener={dropOpener}
@@ -740,18 +741,22 @@ function DirectoryOpen({
   onOpen: () => void;
   children: ReactNode;
 }) {
+  const bylineId = useId();
   return (
     <button
       ref={buttonRef}
       type="button"
       aria-label={actionLabel}
+      aria-describedby={bylineId}
       className="connector-row-open"
       onClick={onOpen}
     >
       <IconTile>{icon}</IconTile>
       <span className="plugin-directory-text">
         <span className="plugin-directory-name">{label}</span>
-        <span className="plugin-directory-byline">{children}</span>
+        <span className="plugin-directory-byline" id={bylineId}>
+          {children}
+        </span>
       </span>
     </button>
   );
@@ -818,7 +823,11 @@ function InstalledPluginRow({
               : (folder.publisher ?? "Publisher not listed")}
         </DirectoryOpen>
         {folder.servers.length > 0 && (
-          <span className="installed-plugin-brings" aria-label="Brings">
+          <span
+            className="installed-plugin-brings"
+            role="group"
+            aria-label="Brings"
+          >
             {folder.servers.map(({ name, tickets }) => {
               const id = `plugin:${folder.name}:${name}`;
               return (
