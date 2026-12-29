@@ -8,8 +8,14 @@ use std::time::{Duration, SystemTime};
 
 use rmcp::{
     ClientHandler, RoleClient, ServiceError,
-    model::{ClientConfig, ProtocolVersion, Tool},
-    service::{ClientInitializeError, NotificationContext, RunningService},
+    model::{
+        CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult,
+        CancelledNotification, CancelledNotificationParam, ClientConfig, ClientRequest, Extensions,
+        ListToolsRequest, ProtocolVersion, RequestId, ServerResult, Tool,
+    },
+    service::{
+        ClientInitializeError, NotificationContext, Peer, PeerRequestOptions, RunningService,
+    },
     transport::streamable_http_client::StreamableHttpError,
 };
 use serde_json::Value;
@@ -17,7 +23,10 @@ use ticketd_core::connector_setup::{
     ConnectorCredential, ConnectorCredentialError, ConnectorCredentials,
 };
 
-use super::super::{ReadError, ReadPermit};
+use super::{
+    super::{ReadError, ReadPermit},
+    transport::{RequestPermit, WriteDispatch},
+};
 use crate::linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT};
 
 pub(in crate::reads) fn connection_changed() -> ReadError {
@@ -54,8 +63,115 @@ impl ClientHandler for InventoryClient {
     }
 }
 
-pub(in crate::reads) async fn inventory(
+#[derive(Clone, Copy)]
+pub(super) struct RequestAuthority<'a> {
+    pub read: &'a ReadPermit,
+    pub write: Option<&'a Arc<WriteDispatch>>,
+}
+
+impl<'a> RequestAuthority<'a> {
+    pub(super) fn read(permit: &'a ReadPermit) -> Self {
+        Self {
+            read: permit,
+            write: None,
+        }
+    }
+
+    fn bind(&self, extensions: &mut Extensions) -> RequestLifetime {
+        let active = Arc::new(AtomicBool::new(true));
+        extensions.insert(RequestPermit {
+            read: self.read.clone(),
+            write: self.write.cloned(),
+            active: active.clone(),
+        });
+        RequestLifetime {
+            active,
+            cancellation: None,
+        }
+    }
+}
+
+struct RequestLifetime {
+    active: Arc<AtomicBool>,
+    cancellation: Option<(Peer<RoleClient>, RequestId)>,
+}
+
+impl RequestLifetime {
+    async fn send(
+        mut self,
+        line: &Peer<RoleClient>,
+        request: ClientRequest,
+    ) -> Result<ServerResult, ServiceError> {
+        let handle = line
+            .send_cancellable_request(request, PeerRequestOptions::no_options())
+            .await?;
+        self.cancellation = Some((line.clone(), handle.id.clone()));
+        let response = handle.await_response().await;
+        self.cancellation.take();
+        response
+    }
+}
+
+impl Drop for RequestLifetime {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+        if let Some((peer, id)) = self.cancellation.take() {
+            let notification = CancelledNotification::new(CancelledNotificationParam::new(
+                Some(id),
+                Some("request abandoned by the caller".into()),
+            ));
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    peer.send_notification(notification.into()),
+                )
+                .await;
+            });
+        }
+    }
+}
+
+pub(super) async fn call_tool_once(
+    line: &Peer<RoleClient>,
+    params: CallToolRequestParams,
+    authority: RequestAuthority<'_>,
+) -> Result<CallToolResponse, ServiceError> {
+    let mut request = CallToolRequest::new(params);
+    match authority
+        .bind(&mut request.extensions)
+        .send(line, request.into())
+        .await?
+    {
+        ServerResult::CallToolResult(result) => Ok(CallToolResponse::Complete(result)),
+        ServerResult::InputRequiredResult(result) => Ok(CallToolResponse::InputRequired(result)),
+        ServerResult::CreateTaskResult(result) => Ok(CallToolResponse::Task(result)),
+        ServerResult::EmptyResult(_) => Ok(CallToolResponse::Complete(CallToolResult::default())),
+        ServerResult::TaskAckResult(ack) => {
+            let mut result = CallToolResult::default();
+            result.result_type = Some(ack.result_type);
+            result.meta = ack.meta;
+            Ok(CallToolResponse::Complete(result))
+        }
+        ServerResult::CustomResult(custom) => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct MetaOnly {
+                #[serde(rename = "_meta")]
+                meta: rmcp::model::MetaObject,
+            }
+            let meta = serde_json::from_value::<MetaOnly>(custom.0)
+                .map_err(|_| ServiceError::UnexpectedResponse)?;
+            let mut result = CallToolResult::default();
+            result.meta = Some(meta.meta);
+            Ok(CallToolResponse::Complete(result))
+        }
+        _ => Err(ServiceError::UnexpectedResponse),
+    }
+}
+
+pub(super) async fn inventory(
     line: &RunningService<RoleClient, InventoryClient>,
+    permit: &ReadPermit,
 ) -> Result<Vec<Tool>, Fault> {
     let mut cursor = None;
     let mut tools = Vec::new();
@@ -64,7 +180,19 @@ pub(in crate::reads) async fn inventory(
         let params = cursor
             .take()
             .map(|cursor| rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)));
-        let page = line.list_tools(params).await.map_err(service_fault)?;
+        let mut request = ListToolsRequest {
+            method: Default::default(),
+            params,
+            extensions: Extensions::default(),
+        };
+        let response = RequestAuthority::read(permit)
+            .bind(&mut request.extensions)
+            .send(line, request.into())
+            .await
+            .map_err(service_fault)?;
+        let ServerResult::ListToolsResult(page) = response else {
+            return Err(unexpected().into());
+        };
         if page.tools.len() > TOOL_COUNT_LIMIT - tools.len() {
             return Err(unexpected().into());
         }

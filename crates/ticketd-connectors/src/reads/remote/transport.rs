@@ -39,11 +39,28 @@ pub(in crate::reads) struct GuardedClient {
     pub client: Client,
     pub tool_connector: ToolConnector,
     pub default_headers: HeaderMap,
-    pub permit: ReadPermit,
+    pub startup: Arc<Mutex<Option<ReadPermit>>>,
     pub credentials: Arc<ConnectorCredentials>,
     pub inventory_changed: Arc<AtomicBool>,
-    pub write: Option<Arc<WriteDispatch>>,
     pub adapter: Arc<dyn super::RemoteConnector>,
+}
+
+/// Attached to one outbound request in rmcp's local, non-serialized extensions.
+#[derive(Clone)]
+pub(super) struct RequestPermit {
+    pub read: ReadPermit,
+    pub write: Option<Arc<WriteDispatch>>,
+    pub active: Arc<AtomicBool>,
+}
+
+impl RequestPermit {
+    fn check_active(&self) -> Result<(), ReadError> {
+        if self.active.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(ReadError::stopped())
+        }
+    }
 }
 
 impl GuardedClient {
@@ -78,6 +95,7 @@ impl GuardedClient {
     async fn send<T>(
         &self,
         request: impl Future<Output = Result<T, HttpError>> + Send,
+        permit: Option<&RequestPermit>,
     ) -> Result<T, HttpError> {
         // Lifecycle traffic uses reqwest. Tool POSTs have a separate fence at
         // the accepted write because polling reqwest can still be connecting.
@@ -96,10 +114,25 @@ impl GuardedClient {
                 return request.as_mut().poll(cx);
             }
             let _approval = approval.take();
-            match self
-                .permit
-                .while_connected(&self.credentials, || request.as_mut().poll(cx))
-            {
+            let poll = || request.as_mut().poll(cx);
+            let guarded = match permit {
+                Some(permit) => permit
+                    .check_active()
+                    .and_then(|()| permit.read.while_connected(&self.credentials, poll)),
+                None => match self
+                    .startup
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                {
+                    Some(startup) => startup.while_connected(&self.credentials, poll),
+                    None => self
+                        .credentials
+                        .dispatch_current(poll)
+                        .map_err(super::credential_error),
+                },
+            };
+            match guarded {
                 Ok(result) => result,
                 Err(error) => Poll::Ready(Err(io::Error::other(error).into())),
             }
@@ -117,8 +150,13 @@ impl GuardedClient {
         }))
     }
 
-    fn tool_fence(&self, call: CallToolRequestParams) -> Result<ToolFence, HttpError> {
-        let dispatch = match &self.write {
+    fn tool_fence(
+        &self,
+        call: CallToolRequestParams,
+        permit: RequestPermit,
+    ) -> Result<ToolFence, HttpError> {
+        permit.check_active().map_err(io::Error::other)?;
+        let dispatch = match &permit.write {
             Some(write) if call.name == write.tool => ToolDispatch::Change(write.clone()),
             Some(write) => ToolDispatch::Status(
                 write.clone(),
@@ -131,6 +169,7 @@ impl GuardedClient {
         Ok(ToolFence {
             client: self.clone(),
             call,
+            permit,
             dispatch,
             approval: None,
         })
@@ -168,14 +207,27 @@ impl StreamableHttpClient for GuardedClient {
         headers: Headers,
         limits: StreamableHttpResponseLimits,
     ) -> Result<StreamableHttpPostResponse, HttpError> {
-        let call = match &message {
+        let request_permit = |extensions: &rmcp::model::Extensions| {
+            extensions
+                .get::<RequestPermit>()
+                .cloned()
+                .ok_or_else(|| io::Error::other(ReadError::stopped()))
+        };
+        let mut list_permit = None;
+        let tool = match &message {
             ClientJsonRpcMessage::Request(request) => match &request.request {
-                ClientRequest::CallToolRequest(call) => Some(call.params.clone()),
+                ClientRequest::CallToolRequest(call) => {
+                    Some((call.params.clone(), request_permit(&call.extensions)?))
+                }
+                ClientRequest::ListToolsRequest(list) => {
+                    list_permit = Some(request_permit(&list.extensions)?);
+                    None
+                }
                 _ => None,
             },
             _ => None,
         };
-        let response = if let Some(call) = call {
+        let response = if let Some((call, permit)) = tool {
             ToolPost {
                 uri,
                 message,
@@ -187,18 +239,21 @@ impl StreamableHttpClient for GuardedClient {
             .send(
                 self.tool_connector.clone(),
                 &self.default_headers,
-                self.tool_fence(call)?,
+                self.tool_fence(call, permit)?,
             )
             .await?
         } else {
-            self.send(self.client.post_message_with_response_limits(
-                uri,
-                message,
-                session_id,
-                auth_header,
-                headers,
-                limits,
-            ))
+            self.send(
+                self.client.post_message_with_response_limits(
+                    uri,
+                    message,
+                    session_id,
+                    auth_header,
+                    headers,
+                    limits,
+                ),
+                list_permit.as_ref(),
+            )
             .await?
         };
         match response {
@@ -239,6 +294,7 @@ impl StreamableHttpClient for GuardedClient {
         self.send(
             self.client
                 .delete_session(uri, session_id, auth_header, headers),
+            None,
         )
         .await
     }
@@ -251,13 +307,14 @@ impl StreamableHttpClient for GuardedClient {
         auth_header: Option<String>,
         headers: Headers,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, HttpError> {
-        if self.write.is_some() && last_event_id.is_some() {
+        if last_event_id.is_some() {
             return Err(std::io::Error::other(changed_tool()).into());
         }
         let stream = self
             .send(
                 self.client
                     .get_stream(uri, session_id, last_event_id, auth_header, headers),
+                None,
             )
             .await?;
         Ok(self.observe_stream(stream))
@@ -272,18 +329,21 @@ impl StreamableHttpClient for GuardedClient {
         headers: Headers,
         max_sse_event_size: usize,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, HttpError> {
-        if self.write.is_some() && last_event_id.is_some() {
+        if last_event_id.is_some() {
             return Err(std::io::Error::other(changed_tool()).into());
         }
         let stream = self
-            .send(self.client.get_stream_with_max_sse_event_size(
-                uri,
-                session_id,
-                last_event_id,
-                auth_header,
-                headers,
-                max_sse_event_size,
-            ))
+            .send(
+                self.client.get_stream_with_max_sse_event_size(
+                    uri,
+                    session_id,
+                    last_event_id,
+                    auth_header,
+                    headers,
+                    max_sse_event_size,
+                ),
+                None,
+            )
             .await?;
         Ok(self.observe_stream(stream))
     }
@@ -299,6 +359,7 @@ struct ToolFence {
     client: GuardedClient,
     call: CallToolRequestParams,
     dispatch: ToolDispatch,
+    permit: RequestPermit,
     approval: Option<JoinHandle<Option<ApprovalLease>>>,
 }
 
@@ -322,6 +383,7 @@ impl ToolFence {
             return Poll::Ready(Err(io::Error::other(changed_tool())));
         }
         let check_and_send = |deadline: Option<Instant>| {
+            self.permit.check_active().map_err(io::Error::other)?;
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
             }
@@ -334,8 +396,8 @@ impl ToolFence {
             return write.poll_write(&self.call, check_and_send);
         }
         let send_read = |deadline| {
-            self.client
-                .permit
+            self.permit
+                .read
                 .while_connected(&self.client.credentials, || check_and_send(deadline))
                 .unwrap_or_else(|error| Poll::Ready(Err(io::Error::other(error))))
         };

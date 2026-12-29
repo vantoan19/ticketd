@@ -3,6 +3,7 @@
 mod checks;
 pub(crate) mod mcp;
 mod program;
+mod sessions;
 mod transport;
 
 use serde_json::Value;
@@ -155,7 +156,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -185,9 +186,9 @@ use crate::{linear::RESPONSE_LIMIT, setup_mcp::serve_hosted};
 use ticketd_core::plugins::ReadFault;
 
 use mcp::{
-    Fault, InventoryClient, connection_changed, credential_error, discovery_timeout,
-    initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
-    unexpected, watch_binding, withheld,
+    Fault, InventoryClient, RequestAuthority, call_tool_once, connection_changed, credential_error,
+    discovery_timeout, initialize_fault, inventory, load_credential, safe_value, service_fault,
+    unavailable, unexpected, watch_binding, withheld,
 };
 use transport::{FirstEffect, GuardedClient, WriteDispatch, platform_connector};
 
@@ -200,8 +201,10 @@ pub(super) struct RemoteRead {
     pub(super) adapter: Arc<dyn RemoteConnector>,
     pub(super) workspace: Arc<OpenWorkspace>,
     pub(super) changes_recovered: bool,
+    pub(super) sessions: sessions::HostedSessions,
 }
 
+#[derive(Clone)]
 pub(super) struct CredentialPin {
     pub(super) binding: Arc<ConnectorCredentials>,
     secret: Arc<ConnectorCredential>,
@@ -215,14 +218,12 @@ pub(super) enum Delivery {
     Withheld(Cow<'static, str>),
 }
 
-pub(super) async fn open_line(
+async fn open_hosted(
     adapter: Arc<dyn RemoteConnector>,
     credentials: Arc<ConnectorCredentials>,
     secret: &ConnectorCredential,
-    previous: Option<&ConnectorCredential>,
     permit: &ReadPermit,
-    write: Option<Arc<WriteDispatch>>,
-) -> Result<(RunningService<RoleClient, InventoryClient>, Vec<Tool>), Fault> {
+) -> Result<RemoteLine, Fault> {
     let inventory_changed = Arc::new(AtomicBool::new(false));
     let mut config = StreamableHttpClientTransportConfig::with_uri(adapter.address().to_owned())
         .max_json_response_size(RESPONSE_LIMIT)
@@ -243,14 +244,14 @@ pub(super) async fn open_line(
         .build()
         .map_err(|_| unavailable())?;
     tokio::time::timeout(DISCOVERY_TIMEOUT, async {
+        let startup = Arc::new(Mutex::new(Some(permit.clone())));
         let guarded = GuardedClient {
             client,
             tool_connector: platform_connector().map_err(|_| unavailable())?,
             default_headers,
-            permit: permit.clone(),
+            startup: startup.clone(),
             credentials,
             inventory_changed: inventory_changed.clone(),
-            write,
             adapter: adapter.clone(),
         };
         let line = serve_hosted(|| {
@@ -261,15 +262,46 @@ pub(super) async fn open_line(
         })
         .await
         .map_err(initialize_fault)?;
-        let tools = inventory(&line).await?;
-        if inventory_changed.load(Ordering::Acquire) {
-            return Err(changed_tool().into());
-        }
-        if !safe_value(&tools, secret, previous)
-            || serde_json::to_value(&tools).map_or(true, |value| !adapter.safe_projection(&value))
-        {
-            return Err(withheld().into());
-        }
+        startup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Ok(line)
+    })
+    .await
+    .map_err(|_| discovery_timeout())?
+}
+
+async fn live_inventory(
+    line: &RemoteLine,
+    adapter: &dyn RemoteConnector,
+    secret: &ConnectorCredential,
+    previous: Option<&ConnectorCredential>,
+    permit: &ReadPermit,
+) -> Result<Vec<Tool>, Fault> {
+    let tools = tokio::time::timeout(DISCOVERY_TIMEOUT, inventory(line, permit))
+        .await
+        .map_err(|_| discovery_timeout())??;
+    if line.service().0.load(Ordering::Acquire) {
+        return Err(changed_tool().into());
+    }
+    if !safe_value(&tools, secret, previous)
+        || serde_json::to_value(&tools).map_or(true, |value| !adapter.safe_projection(&value))
+    {
+        return Err(withheld().into());
+    }
+    Ok(tools)
+}
+
+async fn open_line(
+    adapter: Arc<dyn RemoteConnector>,
+    credentials: Arc<ConnectorCredentials>,
+    secret: &ConnectorCredential,
+    permit: &ReadPermit,
+) -> Result<(RemoteLine, Vec<Tool>), Fault> {
+    tokio::time::timeout(DISCOVERY_TIMEOUT, async {
+        let line = open_hosted(adapter.clone(), credentials, secret, permit).await?;
+        let tools = live_inventory(&line, adapter.as_ref(), secret, None, permit).await?;
         Ok((line, tools))
     })
     .await
@@ -404,7 +436,7 @@ impl RemoteRead {
         pin: &CredentialPin,
         previous: Option<&ConnectorCredential>,
         input: Option<&Input>,
-        write: Option<&WriteDispatch>,
+        authority: RequestAuthority<'_>,
     ) -> Result<(), Fault> {
         let Some(tool) = self.adapter.session_probe() else {
             return Ok(());
@@ -423,13 +455,13 @@ impl RemoteRead {
         let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
         let probe = async {
             check_input(schema.input.clone(), args.clone()).await?;
-            if let Some(write) = write {
+            if let Some(write) = authority.write {
                 write.allow_status(tool, args.clone(), deadline)?;
             }
-            complete_call(line, tool, args).await
+            complete_call(line, tool, args, authority).await
         };
         let result = tokio::time::timeout_at(deadline, probe).await;
-        if let Some(write) = write {
+        if let Some(write) = authority.write {
             write.end_status();
         }
         let (is_error, result) = result.map_err(|_| ReadError {
@@ -545,18 +577,29 @@ impl RemoteRead {
         };
         let wire_tool = self.adapter.wire_tool(tool);
         let write = Arc::new(WriteDispatch::new(wire_tool, call.input.clone(), effect));
-        let (line, inventory) = match open_line(
-            self.adapter.clone(),
-            pin.binding.clone(),
+        let authority = RequestAuthority {
+            read: &permit,
+            write: Some(&write),
+        };
+        let lease = match self.sessions.acquire(self, &pin, &permit).await {
+            Ok(lease) => lease,
+            Err(error) => return Delivery::Unsent(pin.guidance(error).await),
+        };
+        let line = lease.line();
+        let inventory = match live_inventory(
+            line,
+            self.adapter.as_ref(),
             &pin.secret,
             Some(&previous),
             &permit,
-            Some(write.clone()),
         )
         .await
         {
-            Ok(line) => line,
-            Err(error) => return Delivery::Unsent(pin.guidance(error).await),
+            Ok(inventory) => inventory,
+            Err(error) => {
+                lease.retire_on(&error);
+                return Delivery::Unsent(pin.guidance(error).await);
+            }
         };
         if !self
             .live(self.change_tools(), &pin.binding, &inventory)
@@ -567,22 +610,28 @@ impl RemoteRead {
         }
         if let Err(error) = self
             .probe(
-                &line,
+                line,
                 &inventory,
                 &pin,
                 Some(&previous),
                 Some(&call.input),
-                Some(&write),
+                authority,
             )
             .await
         {
+            lease.retire_on(&error);
             return Delivery::Unsent(pin.guidance(error).await);
         }
         let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
         write.set_deadline(deadline);
-        let result =
-            tokio::time::timeout_at(deadline, call_once(&line, wire_tool, call.input.clone()))
-                .await;
+        let result = tokio::time::timeout_at(
+            deadline,
+            call_once(line, wire_tool, call.input.clone(), authority),
+        )
+        .await;
+        if let Ok(Err(error)) = &result {
+            lease.retire_on(error);
+        }
         let (started, rejected) = write.finish();
         if !started {
             let error = match (rejected, result) {
@@ -624,13 +673,16 @@ impl RemoteRead {
                 check_input(schema.input.clone(), poll.input.clone()).await?;
                 tokio::time::sleep(poll.delay.max(Duration::from_secs(1))).await;
                 write.allow_status(poll.tool, poll.input.clone(), deadline)?;
-                call_once(&line, poll.tool, poll.input).await
+                call_once(line, poll.tool, poll.input, authority).await
             };
             let response = tokio::time::timeout_at(deadline, next).await;
             write.end_status();
             let response = match response {
                 Ok(Ok(value)) => value,
-                Ok(Err(error)) => return pin.uncertain(error).await,
+                Ok(Err(error)) => {
+                    lease.retire_on(&error);
+                    return pin.uncertain(error).await;
+                }
                 Err(_) => return Delivery::Unconfirmed,
             };
             if !self.adapter.change_status_matches(original, &response) {
@@ -662,22 +714,34 @@ impl RemoteRead {
                 .await
                 .map_err(Into::into);
         }
-        let (line, inventory) = open_line(
-            self.adapter.clone(),
-            pin.binding.clone(),
-            &pin.secret,
-            previous,
-            permit,
-            None,
-        )
-        .await?;
+        let lease = self.sessions.acquire(self, pin, permit).await?;
+        let result = self
+            .read_on_line(lease.line(), pin, previous, permit, call)
+            .await;
+        if let Err(error) = &result {
+            lease.retire_on(error);
+        }
+        result
+    }
+
+    async fn read_on_line(
+        &self,
+        line: &RemoteLine,
+        pin: &CredentialPin,
+        previous: Option<&ConnectorCredential>,
+        permit: &ReadPermit,
+        call: Option<&PreparedRead>,
+    ) -> Result<ResultOfRead, Fault> {
+        let authority = RequestAuthority::read(permit);
+        let inventory =
+            live_inventory(line, self.adapter.as_ref(), &pin.secret, previous, permit).await?;
         self.probe(
-            &line,
+            line,
             &inventory,
             pin,
             previous,
             call.map(|call| &call.input),
-            None,
+            authority,
         )
         .await?;
         let offered = if call.is_none() {
@@ -709,7 +773,7 @@ impl RemoteRead {
         let response = tokio::select! {
             biased;
             error = watch_binding(&pin.binding, permit) => return Err(error.into()),
-            response = line.call_tool_once(request) => response.map_err(|error| match error {
+            response = call_tool_once(line, request, authority) => response.map_err(|error| match error {
                 ServiceError::McpError(error) if self.adapter.folder().is_some() => {
                     let delay = error.data.as_ref()
                         .and_then(|data| data.get("retryAfter"))
@@ -835,8 +899,9 @@ async fn call_once(
     line: &RunningService<RoleClient, InventoryClient>,
     tool: &str,
     input: Input,
+    authority: RequestAuthority<'_>,
 ) -> Result<Value, Fault> {
-    let (is_error, result) = complete_call(line, tool, input).await?;
+    let (is_error, result) = complete_call(line, tool, input, authority).await?;
     if is_error {
         return Err(unexpected().into());
     }
@@ -847,11 +912,15 @@ async fn complete_call(
     line: &RunningService<RoleClient, InventoryClient>,
     tool: &str,
     input: Input,
+    authority: RequestAuthority<'_>,
 ) -> Result<(bool, Value), Fault> {
-    let result = line
-        .call_tool_once(CallToolRequestParams::new(tool.to_owned()).with_arguments(input))
-        .await
-        .map_err(service_fault)?;
+    let result = call_tool_once(
+        line,
+        CallToolRequestParams::new(tool.to_owned()).with_arguments(input),
+        authority,
+    )
+    .await
+    .map_err(service_fault)?;
     let CallToolResponse::Complete(response) = result else {
         return Err(unexpected().into());
     };

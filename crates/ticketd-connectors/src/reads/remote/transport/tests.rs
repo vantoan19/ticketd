@@ -134,13 +134,7 @@ async fn exercise_tls_stop(stop_before_tls: bool) {
             .with_safe_default_protocol_versions().unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let client = GuardedClient {
-            client: Client::builder().no_proxy().build().unwrap(),
-            tool_connector: http::connector(config),
-            default_headers: HeaderMap::from_iter([(
-                HeaderName::from_static("x-fixture-account"), HeaderValue::from_static("fixture")
-            )]),
-            permit: ReadPermit {
+        let permit = ReadPermit {
                 admission: ReadAdmission {
                     caller: ReadCaller {
                         chat_id: "fixture-chat".into(),
@@ -158,17 +152,34 @@ async fn exercise_tls_stop(stop_before_tls: bool) {
                 },
                 shutdown: watch::channel(false).0,
                 policy: None,
-            },
+            };
+        let client = GuardedClient {
+            client: Client::builder().no_proxy().build().unwrap(),
+            tool_connector: http::connector(config),
+            default_headers: HeaderMap::from_iter([(
+                HeaderName::from_static("x-fixture-account"), HeaderValue::from_static("fixture")
+            )]),
+            startup: Arc::new(Mutex::new(None)),
             credentials: Arc::new(credentials),
             inventory_changed: Arc::new(AtomicBool::new(false)),
-            write: Some(write.clone()),
             adapter: Arc::new(LinearTools::default()),
         };
         let call = tokio::spawn(async move {
-            let message = serde_json::from_value(json!({
+            let mut message: ClientJsonRpcMessage = serde_json::from_value(json!({
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": "save_issue", "arguments": {}}
             })).unwrap();
+            let ClientJsonRpcMessage::Request(request) = &mut message else {
+                panic!("fixture request");
+            };
+            let ClientRequest::CallToolRequest(call) = &mut request.request else {
+                panic!("fixture tool call");
+            };
+            call.extensions.insert(RequestPermit {
+                read: permit,
+                write: Some(write),
+                active: Arc::new(AtomicBool::new(true)),
+            });
             client.post_message(
                 address, message, Some(Arc::from("fixture-session")), Some("synthetic-token".into()),
                 Headers::from_iter([(

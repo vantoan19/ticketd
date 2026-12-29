@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -46,6 +46,8 @@ struct Service {
     mode: AtomicUsize,
     requested: AtomicUsize,
     discovered: AtomicUsize,
+    initialized: AtomicUsize,
+    closed: Notify,
     called: AtomicUsize,
     refreshed: AtomicUsize,
     writes: AtomicUsize,
@@ -77,6 +79,7 @@ const WRITE_SWITCHED_TASK: usize = 19;
 const INITIALIZE_AUTH: usize = 20;
 const INITIALIZE_UNSUPPORTED: usize = 21;
 const INITIALIZE_WRONG_ID: usize = 22;
+const STATEFUL: usize = 23;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -403,6 +406,91 @@ async fn invited_agents_and_advisers_can_only_use_current_reviewed_reads() {
 }
 
 #[tokio::test]
+async fn hosted_session_reuses_the_line_with_each_callers_current_stop_mark() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut first_caller = fixture.caller.clone();
+    first_caller.while_current = Arc::new({
+        let stopped = stopped.clone();
+        move |effect| {
+            if stopped.load(Ordering::Acquire) {
+                return false;
+            }
+            effect();
+            true
+        }
+    });
+    let first = fixture
+        .broker
+        .clone()
+        .answers(first_caller.clone(), call())
+        .await;
+    assert!(matches!(first, AppReply::Success { output } if output["state"] == "made"));
+    stopped.store(true, Ordering::Release);
+    let stopped_call = fixture
+        .broker
+        .clone()
+        .answers(first_caller, read_issue("PROJ-13"))
+        .await;
+    assert!(matches!(stopped_call, AppReply::Success { output } if output["state"] != "made"));
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
+
+    let mut second_caller = fixture.caller.clone();
+    second_caller.caller.chat_id = fixture
+        .session
+        .write(|workspace| {
+            let chat = workspace.create_chat(
+                None,
+                NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: fixture._directory.path().display().to_string(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )?;
+            workspace.record_chat_observations(
+                &chat.id,
+                vec![ChatObservation::TurnStarted {
+                    turn_id: "second-fixture-turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                }],
+            )?;
+            Ok(chat.id)
+        })
+        .unwrap();
+    let second = fixture
+        .broker
+        .clone()
+        .answers(second_caller, read_issue("PROJ-13"))
+        .await;
+    assert!(matches!(second, AppReply::Success { output } if output["state"] == "made"));
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_idle_hosted_session_closes_and_the_next_call_opens_another() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    fixture.service.mode.store(STATEFUL, Ordering::SeqCst);
+
+    assert_eq!(fixture.call().await.state, CallState::Made);
+    assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 1);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(5 * 60)).await;
+    tokio::time::resume();
+
+    tokio::time::timeout(Duration::from_secs(5), fixture.service.closed.notified())
+        .await
+        .unwrap();
+    assert_eq!(fixture.call().await.state, CallState::Made);
+    assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn proven_key_refusal_offers_sign_in_again_in_the_chat_and_plugin_status() {
     let fixture = Fixture::new().await;
     fixture.connect_key().await;
@@ -450,6 +538,7 @@ async fn a_401_without_a_challenge_renews_once_without_ending_an_admitted_read()
     assert_eq!(renewed["answer"], "PROJ-13: Release checklist");
     assert_eq!(fixture.service.called.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.service.refreshed.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.service.initialized.load(Ordering::SeqCst), 2);
     assert!(!old_line.is_finished());
     fixture.service.release.notify_one();
 
@@ -576,6 +665,16 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let key = format!("Bearer {KEY}");
     let rotated = format!("Bearer {ROTATED}");
     assert!(authorization == key || authorization == rotated);
+    if headers.starts_with("DELETE ") && service.mode.load(Ordering::SeqCst) == STATEFUL {
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("mcp-session-id: loopback")
+        );
+        write_http(socket, "200 OK", "", String::new()).await;
+        service.closed.notify_one();
+        return;
+    }
     if headers.starts_with("GET ") || headers.starts_with("DELETE ") {
         write_http(socket, "405 Method Not Allowed", "", String::new()).await;
         return;
@@ -614,18 +713,21 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                 .unwrap()),
             )
         }
-        "initialize" => (
-            "200 OK",
-            if mode == WRITE_SESSION {
-                "Mcp-Session-Id: loopback\r\n"
-            } else {
-                ""
-            },
-            rpc(json!({
-                "protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
-                "serverInfo": {"name": "synthetic-linear", "version": "1"},
-            })),
-        ),
+        "initialize" => {
+            service.initialized.fetch_add(1, Ordering::SeqCst);
+            (
+                "200 OK",
+                if matches!(mode, WRITE_SESSION | STATEFUL) {
+                    "Mcp-Session-Id: loopback\r\n"
+                } else {
+                    ""
+                },
+                rpc(json!({
+                    "protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "synthetic-linear", "version": "1"},
+                })),
+            )
+        }
         "notifications/initialized" | "notifications/cancelled" => {
             ("202 Accepted", "", String::new())
         }

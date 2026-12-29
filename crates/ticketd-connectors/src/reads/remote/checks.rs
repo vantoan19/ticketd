@@ -222,16 +222,9 @@ impl RemoteRead {
                 .map_err(|_| unavailable())?
                 .map_err(credential_error)?;
         let permit = check.permit();
-        let (line, inventory) = open_line(
-            self.adapter.clone(),
-            binding.clone(),
-            &secret,
-            None,
-            &permit,
-            None,
-        )
-        .await
-        .map_err(Fault::guidance)?;
+        let (line, inventory) = open_line(self.adapter.clone(), binding.clone(), &secret, &permit)
+            .await
+            .map_err(Fault::guidance)?;
         let mut findings = self.check_listing(check, binding, &inventory);
         if findings.iter().any(|item| item.state == CheckState::Fix) {
             return Ok(findings);
@@ -249,16 +242,10 @@ impl RemoteRead {
                 let permit = check.tool_permit(&tool.tool).await?;
                 let agent_line;
                 let transport = if check.is_agent() {
-                    let (line, inventory) = open_line(
-                        self.adapter.clone(),
-                        binding.clone(),
-                        &secret,
-                        None,
-                        &permit,
-                        None,
-                    )
-                    .await
-                    .map_err(Fault::guidance)?;
+                    let (line, inventory) =
+                        open_line(self.adapter.clone(), binding.clone(), &secret, &permit)
+                            .await
+                            .map_err(Fault::guidance)?;
                     let live = inventory
                         .iter()
                         .find(|actual| actual.name == shape.name.as_str())
@@ -276,7 +263,12 @@ impl RemoteRead {
                 }
                 let call = tokio::time::timeout(
                     SAMPLE_TIMEOUT,
-                    complete_call(transport, &shape.name, Input::new()),
+                    complete_call(
+                        transport,
+                        &shape.name,
+                        Input::new(),
+                        RequestAuthority::read(&permit),
+                    ),
                 )
                 .await
                 .map_err(|_| ReadError {

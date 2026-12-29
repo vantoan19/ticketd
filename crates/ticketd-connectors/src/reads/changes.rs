@@ -342,6 +342,7 @@ impl ReadBroker {
             adapter,
             workspace: self.open_workspace.clone(),
             changes_recovered,
+            sessions: Default::default(),
         });
         let mut directory = self
             .directory

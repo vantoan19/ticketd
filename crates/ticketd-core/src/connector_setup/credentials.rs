@@ -78,6 +78,25 @@ impl ConnectorCredential {
         matches!(&self.value, CredentialValue::Browser(_))
     }
 
+    /// A hosted line can only be reused for the same sign-in material.
+    pub fn same_transport_key(&self, other: &Self) -> bool {
+        self.reference == other.reference
+            && match (&self.value, &other.value) {
+                (CredentialValue::Pasted(first), CredentialValue::Pasted(second)) => {
+                    first == second
+                }
+                (CredentialValue::Folder(first), CredentialValue::Folder(second)) => {
+                    first == second
+                }
+                (CredentialValue::Browser(first), CredentialValue::Browser(second)) => {
+                    first.access_token == second.access_token
+                        && first.refresh_token == second.refresh_token
+                        && first.client_secret == second.client_secret
+                }
+                _ => false,
+            }
+    }
+
     /// Include every secret in answer rejection and transport redaction.
     pub fn secrets(&self) -> impl Iterator<Item = &str> {
         let (refresh, client) = match &self.value {
