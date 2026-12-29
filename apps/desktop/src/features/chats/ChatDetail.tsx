@@ -1,3 +1,6 @@
+import { AgentFace } from "@/features/agents/AgentFace";
+import { useAgentRecords } from "@/features/chats/use-agent-records";
+import "./chat-navigation.css";
 import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
 import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
 import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
@@ -3149,7 +3152,6 @@ export const ChatDetail = memo(function ChatDetail({
   visible?: boolean;
   /** Ticket opened from this Chat to render in the right Artifact Inspector. */
   besideTicket?: BesideTicketProps | undefined;
-  onToggleTicket?: (reference: string) => void;
   onInspectingChange?: ((inspecting: boolean) => void) | undefined;
   onNewChat?: () => void;
   /** Shows the Chat an edited message started; Chats opens it otherwise. */
@@ -3258,7 +3260,10 @@ export const ChatDetail = memo(function ChatDetail({
   );
   // Who the header names: the Agent words with no recipient go to, which is who
   // the composer shows until the person picks another.
-  const headerHandle = chatAgents?.answering?.handle;
+  const answering = chatAgents?.answering;
+  const headerAgents = useAgentRecords(Boolean(answering && !heading));
+  const headerAgent = answering && headerAgents?.get(answering.id);
+  const headerHandle = answering?.handle;
   const backgroundTasks = chat?.background_tasks;
   const harnessName = chat?.harness.name ?? "";
   const taskContext = useMemo<BackgroundTasks>(
@@ -3631,7 +3636,15 @@ export const ChatDetail = memo(function ChatDetail({
 
   const compactLinks = useNarrowPane(layout, 561);
   const narrowLinksViewport = useNarrowLinksViewport();
-  const showLinkedStrip = compactLinks || narrowLinksViewport;
+  const linkedTickets = chat?.links.filter((link) => link.kind === "ticket");
+  const headerTicket =
+    !tabBar &&
+    !beside &&
+    chat?.retention !== "trashed" &&
+    (chatRecordTabsEnabled || outerOpenTicket) &&
+    linkedTickets?.[0];
+  const showLinkedStrip =
+    !headerTicket && (compactLinks || narrowLinksViewport);
   const compact = detailsDocked;
   const [prevDetailsDocked, setPrevDetailsDocked] = useState(detailsDocked);
   const [prevTabsPanelOpen, setPrevTabsPanelOpen] = useState(tabsPanelOpen);
@@ -4134,6 +4147,7 @@ export const ChatDetail = memo(function ChatDetail({
       <div
         className={barShown ? "hidden" : "detail-header"}
         data-chat-header=""
+        data-chat-navigation={!heading && !view ? "" : undefined}
         data-chat-compact={compactHeader ? "" : undefined}
       >
         <div className="detail-title-group">
@@ -4159,16 +4173,26 @@ export const ChatDetail = memo(function ChatDetail({
                 />
               )}
               {heading}
-              {!heading && chat && (
-                <HarnessMark
-                  harness={chat.harness.id}
-                  {...(chat.harness.mark_id && {
-                    markId: chat.harness.mark_id,
-                  })}
-                  name={chat.harness.name}
-                  className="chat-head-mark"
-                />
-              )}
+              {!heading &&
+                chat &&
+                (headerAgent ? (
+                  <span
+                    className="chat-head-mark"
+                    role="img"
+                    aria-label={headerAgent.name}
+                  >
+                    <AgentFace agent={headerAgent} size={18} />
+                  </span>
+                ) : (
+                  <HarnessMark
+                    harness={chat.harness.id}
+                    {...(chat.harness.mark_id && {
+                      markId: chat.harness.mark_id,
+                    })}
+                    name={chat.harness.name}
+                    className="chat-head-mark"
+                  />
+                ))}
               {/* The full title, only while the header cuts it. */}
               {!heading && (
                 <Tooltip
@@ -4185,7 +4209,9 @@ export const ChatDetail = memo(function ChatDetail({
                 </Tooltip>
               )}
               {!heading && headerHandle && (
-                <span className="chat-recipient">@{headerHandle}</span>
+                <span className={headerAgent ? "sr-only" : "chat-recipient"}>
+                  @{headerHandle}
+                </span>
               )}
               {headerStatus && !onDiscussion && (
                 <span
@@ -4218,8 +4244,6 @@ export const ChatDetail = memo(function ChatDetail({
           )}
         </div>
         <div className="detail-actions">
-          {!view && headerActions}
-          {retentionActions}
           {!view && chat ? (
             <>
               <ChatActionsMenu
@@ -4274,6 +4298,22 @@ export const ChatDetail = memo(function ChatDetail({
                 onReturn,
                 onClose,
               })}
+            />
+          )}
+          {!view && headerActions}
+          {retentionActions}
+          {!view && headerTicket && (
+            <RecordChip
+              record={headerTicket}
+              headerTicket={{
+                extra: (linkedTickets?.length ?? 1) - 1,
+                active:
+                  besideTicket?.reference === headerTicket.reference ||
+                  (activeTab?.kind === "record" &&
+                    activeTab.recordKind === "ticket" &&
+                    activeTab.reference === headerTicket.reference),
+                onDismiss: returnFromTabs,
+              }}
             />
           )}
           {!beside && snapshot && (
@@ -4468,7 +4508,10 @@ export const ChatDetail = memo(function ChatDetail({
               showSubAgent={showSubAgent}
               openPreview={openPreview}
               searchClosedAt={searchClosedAt}
-              showLinkedStrip={showLinkedStrip}
+              showLinkedStrip={
+                showLinkedStrip ||
+                Boolean(view && (compactLinks || narrowLinksViewport))
+              }
               inspectorMaximized={maximized}
               chatAgents={chatAgents}
               homeAgentId={homeAgentId}
