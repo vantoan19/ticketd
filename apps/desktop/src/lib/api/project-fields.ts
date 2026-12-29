@@ -102,6 +102,10 @@ export const projectFieldsClient = {
   /** A field another Project uses. */
   addExisting: (projectId: string, field: string) =>
     list("add_existing_project_field", { projectId, field }),
+  promote: async (projectId: string, field: string) =>
+    fieldsSchema.element.parse(
+      await invoke("promote_project_field", { projectId, field }),
+    ),
   edit: (projectId: string | null, field: string, edit: FieldEdit) =>
     scopedList(projectId, "edit_project_field", "edit_workspace_field", {
       field,

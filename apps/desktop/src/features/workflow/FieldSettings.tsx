@@ -4,6 +4,7 @@ import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { DialogShell } from "@/components/ui/dialog-shell";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -54,6 +55,7 @@ export function FieldSettings({
   deleting,
   onDismissConfirmation,
   onRequestDelete,
+  onPromote,
   onEdit,
   onDelete,
   onAddOption,
@@ -73,6 +75,7 @@ export function FieldSettings({
   deleting: boolean;
   onDismissConfirmation: () => void;
   onRequestDelete: () => void;
+  onPromote: () => Saved;
   onEdit: (edit: FieldEdit) => Saved;
   onDelete: () => void;
   onAddOption: (name: string, color: TicketTagColor) => Saved;
@@ -163,6 +166,14 @@ export function FieldSettings({
           </DropdownMenu>
         </div>
       )}
+      {project && (
+        <PromoteField
+          key={field.id}
+          field={field.name}
+          project={project.name}
+          onPromote={onPromote}
+        />
+      )}
       <div className="flow-panel-section wf-panel-end">
         <ConfirmPopover
           key={
@@ -200,6 +211,64 @@ export function FieldSettings({
         />
       </div>
     </>
+  );
+}
+
+function PromoteField({
+  field,
+  project,
+  onPromote,
+}: {
+  field: string;
+  project: string;
+  onPromote: () => Saved;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function promote() {
+    if (busy) return;
+    setBusy(true);
+    const failure = await onPromote();
+    setBusy(false);
+    setError(failure);
+    if (!failure) setOpen(false);
+  }
+  return (
+    <div className="flow-panel-section">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setError(null);
+          setOpen(true);
+        }}
+      >
+        Make Workspace field…
+      </Button>
+      <small>Every ticket can use this field. Existing values stay.</small>
+      {open && (
+        <DialogShell
+          open
+          onOpenChange={setOpen}
+          size="sm"
+          title={`Make ${field} a Workspace field?`}
+          initialFocus="cancel"
+          primaryLabel="Make Workspace field"
+          blockedReason={null}
+          busy={busy}
+          error={error}
+          onSubmit={() => void promote()}
+        >
+          <p>
+            Tickets without a Project can use this field too. The Workspace
+            takes {project}’s settings. Other Projects keep their settings and
+            all existing values stay.
+          </p>
+          <p>This change can’t be undone.</p>
+        </DialogShell>
+      )}
+    </div>
   );
 }
 

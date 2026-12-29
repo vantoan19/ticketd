@@ -432,6 +432,7 @@ export type BridgeCommand =
   | "project_source_candidates"
   | "project_status_removal"
   | "project_statuses"
+  | "promote_project_field"
   | "proposal_accept"
   | "proposal_decline"
   | "proposal_list"

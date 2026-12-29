@@ -55,6 +55,13 @@ fn add_existing_project_field(
 }
 
 #[tauri::command]
+fn promote_project_field(project_id: String, field: String) -> Result<ProjectField, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.promote_project_field(&project_id, &field))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn edit_project_field(
     project_id: String,
     field: String,
@@ -315,6 +322,7 @@ command_family![
     excluded_project_fields: blocking,
     add_project_field: blocking,
     add_existing_project_field: blocking,
+    promote_project_field: blocking,
     edit_project_field: blocking,
     move_project_field: blocking,
     delete_project_field: blocking,

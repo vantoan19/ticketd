@@ -260,7 +260,7 @@ export function FieldsStudio({
     });
   }
   /** A change whose refusal is said beside what was typed. */
-  async function save(work: () => Promise<ProjectFieldDetail[]>): Saved {
+  async function save(work: () => Promise<ProjectFieldDetail[] | void>): Saved {
     let why: string | null = null;
     await change(work, (reason) => (why = toFailure(reason).message));
     return why;
@@ -1018,6 +1018,15 @@ export function FieldsStudio({
               deleting={deleting}
               onDismissConfirmation={() => setConfirmation(undefined)}
               onRequestDelete={() => requestDelete(field)}
+              onPromote={() =>
+                save(async () => {
+                  if (!project) return;
+                  const promoted = await client.promote(project.id, field.id);
+                  line.show({
+                    message: `${promoted.name} is now a Workspace field.`,
+                  });
+                })
+              }
               onEdit={(edit) =>
                 save(() => client.edit(projectId, field.id, edit))
               }

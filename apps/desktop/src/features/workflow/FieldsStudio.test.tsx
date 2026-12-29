@@ -160,6 +160,54 @@ test("the sample ticket keeps its values and others show an example", async () =
   expect(writes()).toEqual([]);
 });
 
+test("making a Project field available across the Workspace requires confirmation and keeps the same selection", async () => {
+  const answer = bridge.answer;
+  bridge.answer = (command, args) => {
+    if (command === "promote_project_field") {
+      fields[1] = { ...fields[1]!, workspace: true };
+      return fields[1];
+    }
+    return answer(command, args);
+  };
+  await open();
+  await press(/^Word count, Number/);
+  await press("Make Workspace field…");
+  expect(
+    screen.getByRole("dialog", { name: "Make Word count a Workspace field?" })
+      .textContent,
+  ).toContain("Marketing");
+  await press("Cancel");
+  expect(writes()).toEqual([]);
+  await press("Make Workspace field…");
+  await press("Make Workspace field");
+  await screen.findByText("Name, type and options belong to the Workspace.");
+  expect(written()).toEqual([
+    ["promote_project_field", { projectId: "p1", field: "w" }],
+  ]);
+  expect(row(/^Word count, Number/).textContent).toContain("450");
+  expect(screen.queryByText("Make Workspace field…")).toBeNull();
+});
+
+test("a promotion conflict names the other Project and leaves the local field editable", async () => {
+  const answer = bridge.answer;
+  bridge.answer = (command, args) => {
+    if (command === "promote_project_field")
+      throw {
+        code: "conflict",
+        message: "Mori already has a field named Headline.",
+      };
+    return answer(command, args);
+  };
+  await open();
+  await press(/^Headline, Text/);
+  await press("Make Workspace field…");
+  await press("Make Workspace field");
+  await screen.findByText(/Mori already has a field named Headline/);
+  await press("Cancel");
+  expect(screen.getByDisplayValue("Headline")).toBeTruthy();
+  expect(writes()).toHaveLength(1);
+});
+
 test("a tile adds its type under a free name and opens it", async () => {
   fields = [def("h", "Headline"), def("c", "Checkbox", { type: "checkbox" })];
   await open();
