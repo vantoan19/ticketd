@@ -54,6 +54,7 @@ import {
 } from "@/features/settings/sources/config-values";
 import { SourceRepositoryRoutes } from "@/features/settings/sources/SourceRepositoryRoutes";
 import {
+  afterSourceWrite,
   isExtensionLatched,
   SIGNED_OUT,
 } from "@/features/settings/sources/source-rows";
@@ -66,16 +67,17 @@ import {
   type DiscoveryPreview,
   type SavedSource,
   type SourceEntry,
-  type SourceFailure,
+  SourceFailure,
   type SummaryPart,
 } from "@/lib/api/sources";
 
-type Busy = "previewing" | "saving" | null;
+type Busy = "previewing" | "saving" | "credentials" | null;
 
 /** What each command did not do, for its failure title. */
 const STEP = {
   previewing: "preview matching issues",
   saving: "save the configuration",
+  credentials: "load the saved connection",
 } as const;
 
 /**
@@ -95,8 +97,8 @@ const SESSION_NOTICE =
   "The system keyring is unavailable. These credentials last until ticketd closes.";
 
 function CredentialDialog({
-  entry: currentEntry,
-  saved: currentSaved,
+  entry,
+  saved,
   onClose,
   onSaved,
 }: {
@@ -105,11 +107,6 @@ function CredentialDialog({
   onClose: () => void;
   onSaved: (saved: SavedSource) => void;
 }) {
-  // Catalog refreshes must not retarget credentials while the dialog is open.
-  const [{ entry, saved }] = useState({
-    entry: currentEntry,
-    saved: currentSaved,
-  });
   const fields = entry.source.schema.fields;
   const [draft, setDraft] = useState(() =>
     draftFromConfig(fields, saved.config),
@@ -340,7 +337,9 @@ export function SourceCard({
   function setAccount(result: Account) {
     recordCheck({ revision: approvalRevision, result });
   }
-  const [signIn, setSignIn] = useState(false);
+  // Freeze the whole connection while the dialog is open.
+  const [signIn, setSignIn] = useState<SourceEntry | null>(null);
+  if (hidden && signIn) setSignIn(null);
   const checks = useRef(0);
   const [previewed, setPreviewed] = useState<{
     key: string;
@@ -493,6 +492,49 @@ export function SourceCard({
     }
   }
 
+  function openCredentials() {
+    if (!saved?.id) return;
+    const matchesSaved = (candidate: SourceEntry) =>
+      candidate.source.provider === saved.provider &&
+      candidate.saved?.id === saved.id &&
+      candidate.saved?.provider === saved.provider &&
+      candidate.saved.account === saved.account &&
+      candidate.saved.saved_at === saved.saved_at &&
+      configKey(candidate.saved.config) === configKey(saved.config);
+    const displayed = matchesSaved(entry) ? entry : savedEntry;
+    if (savedEntry.connection_revision && displayed.connection_revision) {
+      setSignIn(displayed);
+      return;
+    }
+    // Writes rotate the revision but return only the saved settings. The
+    // shared catalog can still contain the pre-write revision, even when the
+    // public configuration is unchanged after replacing a key.
+    void run(
+      "credentials",
+      async () => {
+        const matches = (await sourcesClient.list()).filter(
+          (item) => item.saved?.id === saved.id,
+        );
+        const current = matches[0];
+        if (
+          matches.length !== 1 ||
+          !current?.connection_revision ||
+          current.unavailable ||
+          current.extension?.approval_revision !==
+            displayed.extension?.approval_revision ||
+          !matchesSaved(current)
+        ) {
+          throw new SourceFailure(
+            "conflict",
+            "The saved connection changed. Load it again.",
+          );
+        }
+        return current;
+      },
+      setSignIn,
+    );
+  }
+
   async function checkAccount() {
     if (programMissing) return;
     const request = ++checks.current;
@@ -635,7 +677,7 @@ export function SourceCard({
                 approvalRevision,
               ),
       (outcome) => {
-        setSavedEntry({ ...entry, saved: outcome.source });
+        setSavedEntry(afterSourceWrite(entry, outcome.source));
         if (adding) adding.onAdded(outcome.source);
         else if (firstConnectionId) onCreated?.(outcome.source);
         setDraft(draftFromConfig(fields, outcome.source.config));
@@ -947,7 +989,8 @@ export function SourceCard({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setSignIn(true)}
+                  disabled={working}
+                  onClick={openCredentials}
                 >
                   Re-enter credentials
                 </Button>
@@ -1031,20 +1074,14 @@ export function SourceCard({
           )}
         </SettingsList>
       </SettingsSection>
-      {signIn && saved?.id && (
+      {signIn?.saved?.id && (
         <CredentialDialog
-          entry={
-            entry.saved?.id === saved.id &&
-            entry.saved.provider === saved.provider &&
-            configKey(entry.saved.config) === configKey(saved.config)
-              ? entry
-              : savedEntry
-          }
-          saved={{ ...saved, id: saved.id }}
-          onClose={() => setSignIn(false)}
+          entry={signIn}
+          saved={{ ...signIn.saved, id: signIn.saved.id }}
+          onClose={() => setSignIn(null)}
           onSaved={(updated) => {
-            setSignIn(false);
-            setSavedEntry({ ...savedEntry, saved: updated });
+            setSignIn(null);
+            setSavedEntry(afterSourceWrite(signIn, updated));
             checks.current += 1;
             setAccount({ status: "signed_in", account: updated.account });
             if (updated.id)

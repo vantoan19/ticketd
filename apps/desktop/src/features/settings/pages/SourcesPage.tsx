@@ -19,6 +19,7 @@ import { MissingSourceRecovery } from "@/features/settings/sources/MissingSource
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import {
+  afterSourceWrite,
   sourcePageId,
   sourceRows,
   type SourceRow,
@@ -135,7 +136,7 @@ export function SourcesPage({
           id: projectEntry.next_id,
           onCancel: projectSetup.onCancel,
           onAdded: (source: SavedSource) => {
-            void onChanged?.({ ...projectEntry, saved: source });
+            void onChanged?.(afterSourceWrite(projectEntry, source));
             if (source.id) projectSetup.onSaved(source.id);
           },
         }}
