@@ -5087,7 +5087,9 @@ function sized(scroller: HTMLElement, height: number, content: number) {
 }
 
 test("scrolling up stops following; Jump to latest resumes it", async () => {
-  await open(one({ id: "c1", title: "Limiter" }, [reply("r1", "Hello")]));
+  await open(
+    one({ id: "scroll-follow", title: "Limiter" }, [reply("r1", "Hello")]),
+  );
   const scroller = document.querySelector<HTMLElement>(".chat-scroll")!;
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
   // Following: the control is hidden and out of reach.
@@ -5104,16 +5106,19 @@ test("scrolling up stops following; Jump to latest resumes it", async () => {
   expect(scroller.scrollTop).toBe(1000);
   expect(jump.hasAttribute("inert")).toBe(true);
   // At the bottom again, scrolling there also resumes it.
+  fireEvent.wheel(scroller, { deltaY: -500 });
   scroller.scrollTop = 300;
   fireEvent.scroll(scroller);
+  expect(jump.hasAttribute("inert")).toBe(false);
+  fireEvent.wheel(scroller, { deltaY: 495 });
   scroller.scrollTop = 795;
   fireEvent.scroll(scroller);
   expect(jump.hasAttribute("inert")).toBe(true);
 });
 
-test("opening a row at the bottom keeps following; only scrolling up stops it", async () => {
+test("opening Steps at the bottom pauses following until Jump to latest", async () => {
   await open(
-    one({ id: "c1", title: "Limiter" }, [
+    one({ id: "scroll-inspect", title: "Limiter" }, [
       youSaid,
       turnTiming("completed", "2026-11-10T10:02:13Z"),
       inTurn({ id: "s1", at, kind: "steps", steps: [failedRun] }),
@@ -5121,8 +5126,14 @@ test("opening a row at the bottom keeps following; only scrolling up stops it", 
     ]),
   );
   const jump = document.querySelector<HTMLElement>(".chat-jump")!;
-  fireEvent.click(button("Ran 1 command · 1 failed"));
+  const work = button("Ran 1 command · 1 failed");
   expect(jump.hasAttribute("inert")).toBe(true);
+  fireEvent.click(work);
+  expect(work.getAttribute("aria-expanded")).toBe("true");
+  expect(jump.hasAttribute("inert")).toBe(false);
+  fireEvent.click(within(jump).getByRole("button", { name: "Jump to latest" }));
+  expect(jump.hasAttribute("inert")).toBe(true);
+  expect(work.getAttribute("aria-expanded")).toBe("true");
 });
 
 test("what arrived while the Chat was not open is marked New, never your own message", async () => {

@@ -291,7 +291,11 @@ const steps = (
 test("the running Step keeps its spinner below earlier grouped Steps", async () => {
   await show([
     {
-      chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+      chat: chatState({
+        id: "live-step-icons",
+        title: "Limiter",
+        activity: "working",
+      }),
       items: steps(
         { kind: "read", target: "a.ts", targets: [{ text: "a.ts" }] },
         {
@@ -315,7 +319,6 @@ test("the running Step keeps its spinner below earlier grouped Steps", async () 
   expect(earlier.getAttribute("aria-expanded")).toBe("false");
   const running = screen.getByRole("button", {
     name: "Running npm test",
-    exact: true,
   });
   const icon = (row: Element | undefined) =>
     row?.querySelector(".chat-row-icon svg")?.getAttribute("class");
@@ -592,7 +595,11 @@ test("a file in a step row shows its file name only while a folder keeps its pat
 test("reads and searches in a row are one 'Explored' row that opens to what they named", async () => {
   await show([
     {
-      chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+      chat: chatState({
+        id: "explored-files",
+        title: "Limiter",
+        activity: "working",
+      }),
       items: steps(
         { kind: "read", target: "a.ts", targets: [{ text: "src/a.ts" }] },
         {
@@ -623,7 +630,11 @@ test("a Read step file opens externally; one that is gone becomes plain text and
   const client = await show(
     [
       {
-        chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+        chat: chatState({
+          id: "explored-gone-file",
+          title: "Limiter",
+          activity: "working",
+        }),
         items: steps(
           {
             kind: "read",
