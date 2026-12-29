@@ -1,0 +1,209 @@
+#![allow(clippy::unwrap_used)]
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use ticketd_core::app_channel::{AppCommand, AppReply};
+use ticketd_core::connector_calls::{CallPage, CallState, CallStep, ConnectorAction, STEP_RECORD};
+use ticketd_core::{
+    ChatItem, ChatObservation, ChatToolState, NewChat, Workspace, WorkspaceSession,
+};
+use tokio::sync::{Notify, Semaphore};
+use uuid::Uuid;
+
+use super::reads::{
+    PreparedRead, ReadAdmission, ReadAnswer, ReadBroker, ReadCaller, ReadError, ReadPermit,
+    ReadServer, ReadTool,
+};
+
+struct SlowService {
+    arrived: Notify,
+    release: Semaphore,
+    reads: AtomicUsize,
+}
+
+impl ReadServer for SlowService {
+    fn tools(&self) -> Vec<ReadTool> {
+        vec![ReadTool {
+            connector: "fixture",
+            tool: "read_note",
+            description: "Read one synthetic note",
+            input: json!({"type": "object", "properties": {"id": {"type": "string"}}}),
+        }]
+    }
+
+    fn prepare(&self, _: &str, input: Map<String, Value>) -> Result<PreparedRead, ReadError> {
+        assert_eq!(input["id"], "/notes/42");
+        Ok(PreparedRead {
+            tool: "read_note",
+            target: "Release note".into(),
+            input,
+        })
+    }
+
+    fn read<'a>(
+        &'a self,
+        _: &'a PreparedRead,
+        permit: &'a ReadPermit<'_>,
+    ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.arrived.notify_one();
+            let _release = self.release.acquire().await.unwrap();
+            permit.while_current(|| self.reads.fetch_add(1, Ordering::SeqCst))?;
+            Ok(ReadAnswer {
+                text: format!("{}é😀", "a".repeat(24_999)),
+                link: None,
+            })
+        })
+    }
+}
+
+fn admission(chat: &str) -> ReadAdmission {
+    ReadAdmission {
+        caller: ReadCaller {
+            chat_id: chat.to_owned(),
+            participant_id: None,
+            run_id: None,
+            agent_id: None,
+            advice_lead_chat_id: None,
+        },
+        while_current: Arc::new(|effect| {
+            effect();
+            true
+        }),
+    }
+}
+
+fn read_call(connector: &str) -> AppCommand {
+    ConnectorAction::Call {
+        connector: connector.into(),
+        tool: "read_note".into(),
+        input: Map::new(),
+        set: vec!["id=/notes/42".into()],
+        again: false,
+    }
+    .command()
+    .unwrap()
+}
+
+fn read_result(id: Uuid, from: usize) -> AppCommand {
+    ConnectorAction::Result { id, from }.command().unwrap()
+}
+
+fn page(reply: AppReply) -> CallPage {
+    let AppReply::Success { output } = reply else {
+        panic!("expected a structured connector result, got {reply:?}");
+    };
+    serde_json::from_value(output).unwrap()
+}
+
+#[tokio::test]
+async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_chat() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: folder.path().display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: "test-turn".into(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    let session = WorkspaceSession::for_file(path).unwrap();
+    let service = Arc::new(SlowService {
+        arrived: Notify::new(),
+        release: Semaphore::new(0),
+        reads: AtomicUsize::new(0),
+    });
+    let broker = Arc::new(ReadBroker::new(
+        Arc::new(move || session.workspace()),
+        [("fixture", service.clone() as Arc<dyn ReadServer>)].into(),
+    ));
+    let caller = admission(&chat.id);
+    let request = read_call("fixture");
+    let id = request.id;
+    let first_command = tokio::spawn(broker.clone().answers(caller.clone(), request));
+    tokio::time::timeout(Duration::from_secs(5), service.arrived.notified())
+        .await
+        .unwrap();
+    first_command.abort();
+    assert!(first_command.await.unwrap_err().is_cancelled());
+
+    let unavailable = broker
+        .clone()
+        .answers(admission("some-other-chat"), read_result(id, 0))
+        .await;
+    assert!(matches!(
+        unavailable,
+        AppReply::Error { code, .. } if code == "result_unavailable"
+    ));
+
+    service.release.add_permits(1);
+    let first = page(
+        broker
+            .clone()
+            .answers(caller.clone(), read_result(id, 0))
+            .await,
+    );
+    assert_eq!(first.id, id);
+    assert_eq!(first.state, CallState::Made);
+    assert_eq!(first.more, Some(25_000));
+    assert!(first.answer.unwrap().ends_with('é'));
+    let last = page(
+        broker
+            .clone()
+            .answers(caller.clone(), read_result(id, first.more.unwrap()))
+            .await,
+    );
+    assert_eq!(last.id, id);
+    assert_eq!(last.more, None);
+    assert_eq!(last.answer.as_deref(), Some("😀"));
+
+    let repeated = read_call("FIXTURE");
+    let alias = repeated.id;
+    let repeat = page(broker.clone().answers(caller.clone(), repeated).await);
+    assert_eq!(repeat.id, id);
+    let result_from_alias = page(broker.answers(caller, read_result(alias, 25_000)).await);
+    assert_eq!(result_from_alias.answer.as_deref(), Some("😀"));
+    assert_eq!(service.reads.load(Ordering::SeqCst), 1);
+
+    let items = workspace.chat_snapshot(&chat.id, 30).unwrap().items;
+    let mut steps = items.iter().filter_map(|item| match item {
+        ChatItem::Tool(tool) if tool.name == STEP_RECORD => Some(tool),
+        _ => None,
+    });
+    let step = steps.next().unwrap();
+    assert!(steps.next().is_none());
+    assert_eq!(step.id, format!("ticketd:connector:{id}"));
+    assert_eq!(step.turn_id.as_deref(), Some("test-turn"));
+    assert_eq!(step.state, ChatToolState::Completed);
+    assert_eq!(step.output, None);
+    assert_eq!(
+        serde_json::from_str::<CallStep>(&step.input).unwrap(),
+        CallStep {
+            connector: "fixture".into(),
+            tool: "read_note".into(),
+            target: "Release note".into(),
+            why: None,
+        },
+    );
+}

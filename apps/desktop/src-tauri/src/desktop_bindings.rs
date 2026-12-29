@@ -15,9 +15,9 @@ use ts_rs::{Config, ExportError, TS};
 use crate::{
     BridgeFailure, artifact_attempt_commands, artifact_commands, artifact_organize_commands,
     attachment_commands, automation_commands, browser, chat_commands, chat_reports, chat_view,
-    chats, drive_commands, folder_probe, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, screen_capture, source_commands, sync_commands, terminal, ticket_agents,
-    upgrade_progress, worktree_storage_commands,
+    chats, drive_commands, folder_probe, plugin_connector_commands, quick_capture,
+    quick_capture_prefs, restore_points, review_commands, screen_capture, source_commands,
+    sync_commands, terminal, ticket_agents, upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -220,6 +220,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::GithubPullRequestWatch,
         core::GithubPullRequestRead,
         core::connector_setup::PluginConnector,
+        plugin_connector_commands::BrowserConnectorPrompt,
         core::source::GithubIntegration,
         core::source::GithubHost,
         core::source::GithubRepository,

@@ -14,6 +14,9 @@ pub struct Call {
     /// `restore`, `tag`, `untag`, or `run` for a call whose meaning is not plain.
     pub verb: &'static str,
     pub words: Vec<Word>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -68,7 +71,28 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn call(verb: &'static str, words: Vec<Word>) -> Option<Call> {
-    Some(Call { verb, words })
+    Some(Call {
+        verb,
+        words,
+        connector: None,
+    })
+}
+
+/// This label comes from the broker's local record, independently of shell output.
+pub fn connector_read(step: ticketd_core::connector_calls::CallStep) -> Call {
+    let name = match step.connector.as_str() {
+        ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR => "Development",
+        other => other,
+    };
+    Call {
+        verb: if step.tool == "search_notes" {
+            "search"
+        } else {
+            "read"
+        },
+        words: vec![text(&step.target), text("in"), text(name)],
+        connector: Some(step.connector),
+    }
 }
 
 /// The terminal ID in `ticketd terminal read [--offset N] [--limit N] <ID>`.
@@ -278,6 +302,7 @@ pub fn sentences_with_output(calls: &[Vec<String>], output: Option<&str>) -> Opt
                 .or_else(|| one(args, &terminal_titles))
                 .unwrap_or_else(|| Call {
                     verb: "run",
+                    connector: None,
                     words: vec![code(&ticketd_chat_host::step_kind::ticketd_command(args))],
                 })
         })

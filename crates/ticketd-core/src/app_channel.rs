@@ -159,8 +159,13 @@ pub fn call_endpoint(
         .map_err(|_| TerminalIpcError::Protocol("request exceeds size limit".into()))?;
 
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
-        .map_err(|_| TerminalIpcError::DesktopNotRunning)?;
+    let mut stream =
+        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|error| {
+            match error.kind() {
+                io::ErrorKind::PermissionDenied => TerminalIpcError::LocalNetworkDenied,
+                _ => TerminalIpcError::DesktopNotRunning,
+            }
+        })?;
     write_frame(&mut stream, &encoded).map_err(transport)?;
     stream
         .set_read_timeout(Some(COMMAND_WAIT))

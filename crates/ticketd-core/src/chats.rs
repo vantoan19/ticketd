@@ -2951,7 +2951,7 @@ fn settle_sub_agent_input(
     Ok(true)
 }
 
-fn observe(
+pub(crate) fn observe(
     connection: &Connection,
     chat_id: &str,
     observation: ChatObservation,
@@ -3956,7 +3956,7 @@ impl Workspace {
     }
 
     /// One immediate transaction: records and their change entries commit together or not at all.
-    fn chat_write<T>(
+    pub(crate) fn chat_write<T>(
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {

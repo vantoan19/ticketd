@@ -1,6 +1,7 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
 pub mod app_channel;
+pub mod connector_calls;
 pub mod harnesses;
 mod office;
 mod ordered_names;
@@ -203,6 +204,7 @@ pub use plan_work::{
 };
 pub mod connector_setup;
 pub mod keys;
+pub mod loopback;
 mod retry;
 pub mod source;
 pub mod sync;

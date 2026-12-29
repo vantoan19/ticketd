@@ -36,3 +36,20 @@
   margin-top: 2px;
   color: var(--icon-foreground);
 }
+
+.plugins-browser-marks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+}
+
+.plugins-browser-marks .map-link {
+  display: grid;
+  place-items: center;
+}
+
+.plugins-browser-marks .map-link > svg {
+  position: relative;
+  background: var(--surface);
+}

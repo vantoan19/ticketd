@@ -11,8 +11,11 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use ticketd_core::connector_setup::{
+    BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, PendingBrowserSignIn,
+};
 
-use crate::{Account, Server, SignIn, SignInError, ToolKind, ToolShape};
+use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape};
 
 const MCP: &str = "https://mcp.linear.app/mcp";
 const GRAPHQL: &str = "https://api.linear.app/graphql";
@@ -34,6 +37,35 @@ impl Server for Linear {
     }
 }
 
+impl Linear {
+    pub async fn prepare_browser(&self) -> Result<BrowserSignIn, BrowserSignInError> {
+        // No Client ID Metadata Document has been published for ticketd.
+        BrowserSignIn::prepare(MCP, None).await
+    }
+
+    pub async fn check_browser(
+        &self,
+        pending: PendingBrowserSignIn,
+        grant: BrowserGrant,
+    ) -> Result<CheckedConnectorSignIn, ticketd_core::Error> {
+        let client = setup_client().map_err(|_| BrowserSignInError::Unavailable)?;
+        // The MCP grant is verified only at its intended resource. In particular
+        // the Linear GraphQL API cannot verify the account for an MCP grant.
+        let tools = tokio::time::timeout(DEADLINE, discover(&client, MCP, &grant.access_token))
+            .await
+            .map_err(|_| BrowserSignInError::Timeout)?
+            .map_err(|error| match error {
+                SignInError::Refused => BrowserSignInError::Denied,
+                SignInError::Timeout => BrowserSignInError::Timeout,
+                SignInError::Unavailable | SignInError::RateLimited => {
+                    BrowserSignInError::Unavailable
+                }
+                _ => BrowserSignInError::UnexpectedReply,
+            })?;
+        pending.check(MCP, grant, tools)
+    }
+}
+
 struct SignInClient;
 
 impl ClientHandler for SignInClient {
@@ -46,13 +78,7 @@ async fn check(mcp: &str, graphql: &str, key: &str) -> Result<SignIn, SignInErro
     if key.is_empty() || key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(SignInError::InvalidKey);
     }
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|_| SignInError::Unavailable)?;
+    let client = setup_client()?;
     tokio::time::timeout(DEADLINE, async {
         let tools = discover(&client, mcp, key).await?;
         let account = account(&client, graphql, key).await?;
@@ -60,6 +86,16 @@ async fn check(mcp: &str, graphql: &str, key: &str) -> Result<SignIn, SignInErro
     })
     .await
     .map_err(|_| SignInError::Timeout)?
+}
+
+fn setup_client() -> Result<Client, SignInError> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|_| SignInError::Unavailable)
 }
 
 async fn discover(

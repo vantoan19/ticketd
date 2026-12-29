@@ -19,6 +19,15 @@ redirects, request retries and session replay. It discovers tools and closes
 its setup session before a key can be saved. An unfamiliar tool is recorded
 as a change. A successful sign-in alone grants no Agent access.
 
+A Linear browser sign-in uses the service's discovered OAuth metadata. ticketd
+shows the authorization host before asking the system to open it. The OAuth
+client introduces itself through dynamic registration when it has no published
+client metadata document. Each attempt waits on its own temporary loopback
+listener. Google Drive shares the callback receiver and keeps its separate
+sign-in lifecycle. A browser grant is verified against the MCP endpoint and
+stored as a single credential. The Linear GraphQL API continues to use a pasted
+key.
+
 The connector crate projects the verified account and tool shapes into the
 Workspace interface. An answer containing the key is refused. Service bodies
 and MCP library tracing stay out of diagnostics. The desktop sends the draft

@@ -40,6 +40,8 @@ pub enum TerminalIpcError {
         "ticketd desktop is not running for this workspace; no live desktop terminals are available."
     )]
     DesktopNotRunning,
+    #[error("Local network access was denied. Ask to run the command outside the harness sandbox.")]
+    LocalNetworkDenied,
     #[error("could not prepare terminal IPC endpoint: {0}")]
     EndpointSetup(String),
     #[error("terminal IPC communication failed: {0}")]

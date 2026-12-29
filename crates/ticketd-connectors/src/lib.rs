@@ -1,6 +1,9 @@
 //! Connector service endpoints. A sign-in check cannot call a changing tool.
 
+mod browser;
+pub use browser::BrowserSignIn;
 mod linear;
+pub mod reads;
 
 pub use linear::Linear;
 use std::future::Future;
@@ -22,3 +25,6 @@ pub async fn check_sign_in(
         })
         .await
 }
+
+#[cfg(test)]
+mod read_tests;

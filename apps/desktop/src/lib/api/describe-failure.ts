@@ -128,6 +128,22 @@ function plainCause(
       return "ticketd couldn’t reach the service to check the key. Check the connection and try again.";
     case "sign_in_unexpected_reply":
       return "The service sent an unexpected reply while checking the key. Try again.";
+    case "browser_requires_key":
+      return "This service requires an API key.";
+    case "browser_insecure_page":
+      return "The service didn’t provide a secure sign-in page. You can use an API key.";
+    case "browser_sign_in_unavailable":
+      return "Check your connection and try again.";
+    case "browser_open_failed":
+      return "ticketd couldn’t open your system browser. Try again.";
+    case "browser_sign_in_denied":
+      return "You or your organization declined this sign-in. Nothing was saved.";
+    case "browser_sign_in_cancelled":
+      return "Sign-in was cancelled. Nothing was saved.";
+    case "browser_sign_in_timeout":
+      return "Sign-in timed out. Start again.";
+    case "browser_unexpected_reply":
+      return "The service couldn’t finish sign-in. Try again.";
     case "keychain_unavailable":
       return "This computer’s keychain is unavailable. Check your keychain and try again.";
     case "keychain_locked":
@@ -195,6 +211,8 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
     case "invalid_key":
     case "sign_in_refused":
+    case "browser_requires_key":
+    case "browser_insecure_page":
       return "choose_another";
     case "connector_changed":
       return "reload";

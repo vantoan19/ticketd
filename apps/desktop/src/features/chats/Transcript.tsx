@@ -1,3 +1,4 @@
+import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { SentNotes } from "@/features/chats/shared-notes";
@@ -1293,7 +1294,15 @@ export const StepRow = memo(function StepRow({
         // names give way before the verb and the outcome do.
         (!step.ticketd?.length && words.parts.some((part) => part.code))
       }
-      icon={running ? <Spinner size={12} /> : <Icon size={16} />}
+      icon={
+        running ? (
+          <Spinner size={12} />
+        ) : call?.connector ? (
+          <ConnectorMark id={call.connector} />
+        ) : (
+          <Icon size={16} />
+        )
+      }
     >
       {words.parts.map((part, index) => {
         const file = part.code
