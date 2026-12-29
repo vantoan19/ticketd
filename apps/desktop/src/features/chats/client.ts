@@ -467,6 +467,7 @@ export const ticketdCallSchema = z.object({
     "run",
   ]),
   words: z.array(ticketdWordSchema),
+  connector: z.string().optional(),
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
