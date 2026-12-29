@@ -44,6 +44,7 @@ impl From<AppReply> for PartReply {
 pub(crate) struct AppPart {
     name: &'static str,
     answers: Box<dyn Fn(CallerAdmission, AppCommand) -> PartAnswer + Send + Sync>,
+    person: Option<Box<dyn Fn(AppCommand) -> PartAnswer + Send + Sync>>,
 }
 
 impl AppPart {
@@ -57,11 +58,28 @@ impl AppPart {
     {
         Self {
             name,
+            person: None,
             answers: Box::new(move |caller, command| {
                 let answer = answers(caller, command);
                 Box::pin(async { answer.await.into() })
             }),
         }
+    }
+
+    /// Add a local person-facing route to an otherwise authenticated part.
+    pub(crate) fn with_person<F, R>(
+        mut self,
+        answers: impl Fn(AppCommand) -> F + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PartReply>,
+    {
+        self.person = Some(Box::new(move |command| {
+            let answer = answers(command);
+            Box::pin(async { answer.await.into() })
+        }));
+        self
     }
 }
 
@@ -254,6 +272,15 @@ impl Channel {
         }
         if !self.serving.load(Ordering::SeqCst) || !tokens_equal(&request.token, &self.token) {
             return AppReply::error("unauthorized", "Unauthorized app channel request.").into();
+        }
+        if request.proof.is_none()
+            && request.claims == CallerClaims::default()
+            && let Some(answer) = self
+                .parts
+                .get(request.command.part.as_str())
+                .and_then(|part| part.person.as_ref())
+        {
+            return answer(request.command).await;
         }
         let proof = request.proof.as_deref().and_then(SessionSecret::parse);
         let caller = match (self.callers)(proof, &request.claims) {

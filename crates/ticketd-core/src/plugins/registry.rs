@@ -467,6 +467,89 @@ impl PluginRegistry {
             .collect())
     }
 
+    /// Classify a path using approval metadata, including an edited or missing origin.
+    pub fn has_approved_folder(&self, path: &Path) -> Result<bool, FolderError> {
+        Ok(!self
+            .check_records(&super::CheckTarget::Folder(path.to_owned()))?
+            .is_empty())
+    }
+
+    pub fn has_check_name(&self, name: &str) -> Result<bool, FolderError> {
+        Ok(!self
+            .check_records(&super::CheckTarget::Name(name.to_owned()))?
+            .is_empty())
+    }
+
+    pub fn for_check(&self, target: &super::CheckTarget) -> Result<ApprovedPlugin, FolderError> {
+        let matches = self.check_records(target)?;
+        let id = match matches.as_slice() {
+            [id] => id,
+            [] => {
+                return Err(FolderError::Refused(
+                    "Add the plugin in Settings → Plugins before running an installed check."
+                        .into(),
+                ));
+            }
+            _ => {
+                return Err(FolderError::Refused(
+                    "This folder matches several approvals. Check by the plugin's name.".into(),
+                ));
+            }
+        };
+        let registry = self.approved.registry_dir()?;
+        let _approval = self.approved.lock_approvals(false)?;
+        let plugin = self.read_copy(&registry, id, true)?;
+        if let super::CheckTarget::Name(name) = target
+            && plugin.folder.name != *name
+        {
+            return Err(FolderError::Refused(
+                "Use the exact plugin name shown in plugin.json.".into(),
+            ));
+        }
+        Ok(plugin)
+    }
+
+    fn check_records(&self, target: &super::CheckTarget) -> Result<Vec<String>, FolderError> {
+        match target {
+            super::CheckTarget::Name(name) => {
+                let id = name.replace('.', "-");
+                Ok(
+                    if valid_plugin_id(&id) && self.approved.registration_exists(&id)? {
+                        vec![id]
+                    } else {
+                        Vec::new()
+                    },
+                )
+            }
+            super::CheckTarget::Folder(path) => {
+                let canonical = path.canonicalize().ok();
+                let files = self.approved.record_files()?;
+                if files.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let registry = self.approved.registry_dir()?;
+                let mut matches = Vec::new();
+                for (file, bytes) in files {
+                    let Some(id) = file.file_stem().and_then(|id| id.to_str()) else {
+                        continue;
+                    };
+                    let record: Record =
+                        serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                    let installed = registry
+                        .join(record.package.to_string())
+                        .join(super::store::PACKAGE_DIR);
+                    if [&record.origin, &installed]
+                        .into_iter()
+                        .any(|saved| saved == path || canonical.as_ref() == Some(saved))
+                    {
+                        matches.push(id.to_owned());
+                    }
+                }
+                Ok(matches)
+            }
+        }
+    }
+
     fn populate_program_paths(folder: &mut Folder, origin: &Path) {
         for server in &mut folder.servers {
             let Some(program) = &mut server.program else {

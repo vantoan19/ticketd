@@ -368,6 +368,14 @@ impl Workspace {
         self.chat_write(|db| review(db, connector, tools, false))
     }
 
+    /// Inspect an existing review without changing the tool directory.
+    pub fn connector_tool_setting(
+        &self,
+        tool: &ReviewedConnectorTool,
+    ) -> Result<Option<ConnectorToolSetting>, Error> {
+        setting_for_review(&self.connection, tool)
+    }
+
     pub fn connector_tool_choice(&self, key: &ConnectorToolKey) -> Result<ToolChoice, Error> {
         current_choice(&self.connection, key)
     }

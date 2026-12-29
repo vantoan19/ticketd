@@ -1,0 +1,322 @@
+use std::time::Instant;
+
+use ticketd_core::{
+    connector_setup::{ConnectorCredential, ProgramConnectorSignIn},
+    plugins::{Answer, CheckFinding, CheckState, Purpose},
+};
+
+use super::*;
+use crate::reads::{ConnectionCheck, checks::empty_input};
+
+const SAMPLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+impl RemoteRead {
+    pub(super) async fn check_connector(&self, check: &ConnectionCheck<'_>) -> Vec<CheckFinding> {
+        let result = async {
+            check.permit().check()?;
+            let binding = self.credentials().await?;
+            if let Some(folder) = self.adapter.program() {
+                self.check_program(folder, &binding, check).await
+            } else {
+                self.check_remote(&binding, check).await
+            }
+        }
+        .await;
+        result.unwrap_or_else(|error| vec![check.failed(None, &error)])
+    }
+
+    fn check_listing(
+        &self,
+        check: &ConnectionCheck<'_>,
+        binding: &ConnectorCredentials,
+        inventory: &[Tool],
+    ) -> Vec<CheckFinding> {
+        if let Some(folder) = self.adapter.folder()
+            && folder.check_inventory(inventory).is_err()
+        {
+            return vec![check.finding(None, CheckState::Fix,
+                "Match every declared tool and its comparison read to the server's live inventory. Check the input fields of any comparison read.")];
+        }
+        if binding.tools().iter().any(|shape| {
+            !verified_tool(&shape.name, shape, inventory)
+                || inventory
+                    .iter()
+                    .find(|tool| tool.name == shape.name.as_str())
+                    .is_some_and(|tool| {
+                        self.adapter
+                            .classify_live(tool)
+                            .is_some_and(|kind| kind != shape.kind)
+                    })
+        }) {
+            return vec![check.finding(None, CheckState::Fix,
+                "The live tools changed. Review the server's tool list and reconnect in Settings → Plugins.")];
+        }
+        vec![check.finding(
+            None,
+            CheckState::Passed,
+            "Listed the live tools and checked their reviewed shapes.",
+        )]
+    }
+
+    fn samples(
+        &self,
+        binding: &ConnectorCredentials,
+        inventory: &[Tool],
+    ) -> Vec<(ReadTool, ToolShape)> {
+        self.live(self.tools(), binding, inventory)
+            .into_iter()
+            .filter(|(tool, shape)| {
+                let wire = self.adapter.wire_tool(&tool.tool);
+                !wire.starts_with("tickets_")
+                    && !wire.starts_with('_')
+                    && self.adapter.session_probe() != Some(wire)
+                    && empty_input(&shape.input)
+                    && self
+                        .adapter
+                        .prepare_read(&tool.tool, Input::new())
+                        .is_ok_and(|call| call.input.is_empty())
+            })
+            .collect()
+    }
+
+    async fn check_program(
+        &self,
+        folder: &crate::FolderRemote,
+        binding: &Arc<ConnectorCredentials>,
+        check: &ConnectionCheck<'_>,
+    ) -> Result<Vec<CheckFinding>, ReadError> {
+        let (plugin, entry) = folder.approved_program();
+        let (approved, server) = (plugin.clone(), entry.clone());
+        let store = self.workspace.clone();
+        let sign_in: ProgramConnectorSignIn = tokio::task::spawn_blocking(move || {
+            store()
+                .map_err(|_| unavailable())?
+                .read(|workspace| workspace.program_connector_sign_in(&approved, &server))
+                .map_err(|_| connection_changed())
+        })
+        .await
+        .map_err(|_| unavailable())??;
+        if sign_in.revision() != binding.revision() {
+            return Err(connection_changed());
+        }
+        let permit = check.permit();
+        permit.check()?;
+        let trial = folder
+            .check_trial(Purpose::Tools, sign_in.given())
+            .await
+            .map_err(program::start_error)?;
+        let program = trial.program();
+        let inventory = program.tools();
+        binding.check_current().map_err(credential_error)?;
+        permit.check()?;
+        let mut findings = self.check_listing(check, binding, &inventory);
+        if findings.iter().any(|item| item.state == CheckState::Fix) {
+            return Ok(findings);
+        }
+        let samples = self.samples(binding, &inventory);
+        if samples.is_empty() {
+            findings.push(check.finding(
+                None,
+                CheckState::Passed,
+                "No connector read accepts empty arguments.",
+            ));
+        }
+        for (tool, shape) in samples {
+            let name = self.adapter.wire_tool(&tool.tool).to_owned();
+            let result = async {
+                let permit = check.tool_permit(&tool.tool).await?;
+                let current = binding.clone();
+                let adapter = self.adapter.clone();
+                let answer = program
+                    .call_guarded(
+                        name,
+                        Input::new(),
+                        Instant::now() + SAMPLE_TIMEOUT,
+                        move |live, send| {
+                            permit
+                                .while_current(|| {
+                                    program::check_shape(adapter.as_ref(), live, &shape)?;
+                                    current.check_current().map_err(credential_error)?;
+                                    send();
+                                    Ok(())
+                                })
+                                .and_then(|result| result)
+                                .map_err(|error| error.to_string())
+                        },
+                    )
+                    .await;
+                binding.check_current().map_err(credential_error)?;
+                check.permit().check()?;
+                match answer {
+                    Ok(Answer::Result(reply)) if reply.is_error != Some(true) => Ok(()),
+                    Ok(Answer::Withheld { .. }) => Err(withheld()),
+                    _ => Err(unexpected()),
+                }
+            }
+            .await;
+            findings.push(sample_finding(check, &tool.tool, result));
+        }
+        drop(trial);
+        if entry.tickets.is_some() {
+            self.check_tickets(folder, binding, check, &sign_in, &mut findings)
+                .await;
+        }
+        Ok(findings)
+    }
+
+    async fn check_tickets(
+        &self,
+        folder: &crate::FolderRemote,
+        binding: &Arc<ConnectorCredentials>,
+        check: &ConnectionCheck<'_>,
+        sign_in: &ProgramConnectorSignIn,
+        findings: &mut Vec<CheckFinding>,
+    ) {
+        if check.is_agent() {
+            findings.push(check.finding(
+                None,
+                CheckState::Skipped,
+                "Run this check yourself to sample the ticket source's reads.",
+            ));
+            return;
+        }
+        let permit = check.permit();
+        let result = async {
+            permit.check()?;
+            binding.check_current().map_err(credential_error)?;
+            let trial = folder
+                .check_trial(Purpose::Tickets, sign_in.given())
+                .await
+                .map_err(program::start_error)?;
+            let current = binding.clone();
+            let owner = self.adapter.id().as_str().to_owned();
+            Ok(
+                ticketd_core::plugins::check_ticket_reads(trial.program(), &owner, move |send| {
+                    permit
+                        .while_current(|| {
+                            current.check_current().map_err(credential_error)?;
+                            send();
+                            Ok(())
+                        })
+                        .and_then(|result| result)
+                        .map_err(|error| error.to_string())
+                })
+                .await,
+            )
+        }
+        .await;
+        match result {
+            Ok(results) => findings.extend(results),
+            Err(error) => findings.push(check.failed(None, &error)),
+        }
+    }
+
+    async fn check_remote(
+        &self,
+        binding: &Arc<ConnectorCredentials>,
+        check: &ConnectionCheck<'_>,
+    ) -> Result<Vec<CheckFinding>, ReadError> {
+        let current = binding.clone();
+        let secret: ConnectorCredential =
+            tokio::task::spawn_blocking(move || current.read_for_check())
+                .await
+                .map_err(|_| unavailable())?
+                .map_err(credential_error)?;
+        let permit = check.permit();
+        let (line, inventory) = open_line(
+            self.adapter.clone(),
+            binding.clone(),
+            &secret,
+            None,
+            &permit,
+            None,
+        )
+        .await
+        .map_err(Fault::guidance)?;
+        let mut findings = self.check_listing(check, binding, &inventory);
+        if findings.iter().any(|item| item.state == CheckState::Fix) {
+            return Ok(findings);
+        }
+        let samples = self.samples(binding, &inventory);
+        if samples.is_empty() {
+            findings.push(check.finding(
+                None,
+                CheckState::Passed,
+                "No connector read accepts empty arguments.",
+            ));
+        }
+        for (tool, shape) in samples {
+            let result = async {
+                let permit = check.tool_permit(&tool.tool).await?;
+                let agent_line;
+                let transport = if check.is_agent() {
+                    let (line, inventory) = open_line(
+                        self.adapter.clone(),
+                        binding.clone(),
+                        &secret,
+                        None,
+                        &permit,
+                        None,
+                    )
+                    .await
+                    .map_err(Fault::guidance)?;
+                    let live = inventory
+                        .iter()
+                        .find(|actual| actual.name == shape.name.as_str())
+                        .ok_or_else(changed_tool)?;
+                    program::check_shape(self.adapter.as_ref(), live, &shape)?;
+                    agent_line = line;
+                    &agent_line
+                } else {
+                    &line
+                };
+                // Provider-private probes are not sampled. If a provider requires
+                // one before a public read, diagnostics must not bypass that check.
+                if self.adapter.session_probe().is_some() {
+                    return Ok(false);
+                }
+                let call = tokio::time::timeout(
+                    SAMPLE_TIMEOUT,
+                    complete_call(transport, &shape.name, Input::new()),
+                )
+                .await
+                .map_err(|_| discovery_timeout())?
+                .map_err(Fault::guidance)?;
+                binding.check_current().map_err(credential_error)?;
+                permit.check()?;
+                if transport.service().0.load(Ordering::Acquire) {
+                    return Err(changed_tool());
+                }
+                if !safe_value(&call.1, &secret, None) || !self.adapter.safe_projection(&call.1) {
+                    return Err(withheld());
+                }
+                if call.0 {
+                    return Err(unexpected());
+                }
+                Ok(true)
+            }
+            .await;
+            match result {
+                Ok(true) => findings.push(sample_finding(check, &tool.tool, Ok(()))),
+                Ok(false) => findings.push(check.finding(
+                    Some(&tool.tool),
+                    CheckState::Skipped,
+                    "The provider requires a separate account check for this read.",
+                )),
+                Err(error) => findings.push(sample_finding(check, &tool.tool, Err(error))),
+            }
+        }
+        Ok(findings)
+    }
+}
+
+fn sample_finding(
+    check: &ConnectionCheck<'_>,
+    tool: &str,
+    result: Result<(), ReadError>,
+) -> CheckFinding {
+    match result {
+        Ok(()) => check.finding(Some(tool), CheckState::Passed, "Read completed."),
+        Err(error) => check.failed(Some(tool), &error),
+    }
+}

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{FolderRemote, reads::READ_DEADLINE};
 
-fn start_error(error: StartError) -> ReadError {
+pub(super) fn start_error(error: StartError) -> ReadError {
     ReadError {
         code: match error {
             StartError::Crashed => "program_stopped",
@@ -207,7 +207,7 @@ impl RemoteRead {
     }
 }
 
-fn check_shape(
+pub(super) fn check_shape(
     adapter: &dyn super::RemoteConnector,
     live: &Tool,
     shape: &ToolShape,

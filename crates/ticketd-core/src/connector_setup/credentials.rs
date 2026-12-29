@@ -256,6 +256,25 @@ impl ConnectorCredentials {
         self.read_after(None)
     }
 
+    /// Diagnostic checks do not renew, refuse or remove a saved sign-in.
+    pub fn read_for_check(&self) -> Result<ConnectorCredential, ConnectorCredentialError> {
+        if !self.browser {
+            return self.read();
+        }
+        self.check_current()?;
+        let reference = self.reference.ok_or(BINDING_UNAVAILABLE)?;
+        let stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
+        if stored.ended || stored.access_refused || !access_valid_for(&stored.grant, unix_now(), 0)
+        {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        self.check_current()?;
+        Ok(ConnectorCredential {
+            reference: Some(reference),
+            value: CredentialValue::Browser(stored.grant),
+        })
+    }
+
     /// Called after proven transport authentication refusal. A caller may
     /// retry a read once with the result. A change must never be retried here.
     pub fn refused(

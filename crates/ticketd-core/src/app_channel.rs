@@ -144,6 +144,27 @@ pub fn call_endpoint(
     proof: SessionSecret,
     command: AppCommand,
 ) -> Result<CommandResult, TerminalIpcError> {
+    send_command(endpoint, claims, Some(proof), command)
+}
+
+pub fn check_plugin_endpoint(
+    endpoint: &TerminalEndpointMetadata,
+    claims: CallerClaims,
+    proof: Option<SessionSecret>,
+    target: &crate::plugins::CheckTarget,
+) -> Result<CommandResult, TerminalIpcError> {
+    let command = target
+        .command()
+        .map_err(|_| TerminalIpcError::Protocol("invalid plugin check target".into()))?;
+    send_command(endpoint, claims, proof, command)
+}
+
+fn send_command(
+    endpoint: &TerminalEndpointMetadata,
+    claims: CallerClaims,
+    proof: Option<SessionSecret>,
+    command: AppCommand,
+) -> Result<CommandResult, TerminalIpcError> {
     if endpoint.version != PROTOCOL_VERSION {
         return Err(TerminalIpcError::VersionMismatch);
     }
@@ -151,7 +172,7 @@ pub fn call_endpoint(
     let request = AppRequest {
         version: PROTOCOL_VERSION,
         token: endpoint.token.clone(),
-        proof: Some(proof.expose()),
+        proof: proof.map(SessionSecret::expose),
         claims,
         command,
     };
