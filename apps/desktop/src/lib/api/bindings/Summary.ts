@@ -7,7 +7,7 @@ import type { LinkedSubAgentView } from "./LinkedSubAgentView";
 import type { ProjectRef } from "./ProjectRef";
 import type { TicketRef } from "./TicketRef";
 
-export type Summary = { id: string, title: string, harness_id: string, harness_name: string, folder_name: string | null, model?: string, turn_running: boolean, tracked_main_turn: boolean, today_todo_id?: string, legacy_ticket_request: ChatInteractionKind | null, first_ticket: string | null,
+export type Summary = { id: string, title: string, harness_id: string, harness_name: string, folder_name: string | null, model?: string, turn_running: boolean, tracked_main_turn: boolean, today_todo_id?: string, planning?: boolean, legacy_ticket_request: ChatInteractionKind | null, first_ticket: string | null,
 /**
  * The Chat's Project, as the header names its folder's Project.
  */

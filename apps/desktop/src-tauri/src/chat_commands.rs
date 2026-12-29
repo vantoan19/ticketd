@@ -1448,7 +1448,9 @@ fn page_close_keeps_running(bridge: &ChatBridge, prefs: &QuickCaptureSettings) -
 fn chat_close_action(bridge: &ChatBridge) -> CloseAction {
     close_action(
         bridge.chats.stopping(),
-        bridge.chats.automations_on() || bridge.chats.continues_scheduled(),
+        bridge.chats.automations_on()
+            || bridge.chats.continues_scheduled()
+            || bridge.chats.weekday_planning_enabled(),
     )
 }
 

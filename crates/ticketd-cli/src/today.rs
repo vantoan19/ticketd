@@ -50,6 +50,20 @@ fn split_day(day: Option<Day>) -> (Option<TodayBucket>, bool) {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Offer a to-do with a reason during a planning turn
+    Suggest {
+        words_or_reference: String,
+        #[arg(long)]
+        why: String,
+        #[arg(long)]
+        to: Option<String>,
+    },
+    /// Ask for information needed to plan
+    Ask {
+        question: String,
+        #[arg(long)]
+        answer: Vec<String>,
+    },
     /// List the tickets shown by Choose tickets, in the same order
     Ready {
         #[arg(long, default_value_t = 0)]
@@ -85,12 +99,71 @@ enum Command {
     Remove { row: String },
 }
 
+impl Arguments {
+    pub fn is_planning_output(&self) -> bool {
+        matches!(
+            self.command,
+            Some(Command::Suggest { .. } | Command::Ask { .. })
+        )
+    }
+}
+
+pub fn planning_claim(
+    workspace: &Workspace,
+    chat: &str,
+    run: Option<&str>,
+) -> Result<Option<String>, Error> {
+    if !workspace.is_today_planning_chat(chat)? {
+        return Ok(None);
+    }
+    let active = workspace.working_planning_turn(chat)?;
+    if let Some(active) = active
+        && (run == Some(active.as_str())
+            || (run.is_none() && workspace.chat(chat)?.harness == "antigravity"))
+    {
+        return Ok(Some(active));
+    }
+    Err(Error::InvalidToday(
+        "this planning turn is no longer active".into(),
+    ))
+}
+
 pub fn run(
     workspace: &mut Workspace,
     args: Arguments,
+    chat: Option<&str>,
+    claim: Option<&str>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let (day, tomorrow) = split_day(args.day);
     let action = match args.command {
+        Some(Command::Suggest {
+            words_or_reference,
+            why,
+            to,
+        }) => {
+            let (chat, claim) = chat.zip(claim).ok_or_else(|| {
+                Error::InvalidToday("ask for suggestions from Today first".into())
+            })?;
+            workspace.record_day_suggestion(
+                chat,
+                claim,
+                &words_or_reference,
+                &why,
+                to.as_deref(),
+            )?;
+            return Ok("Suggestion recorded.".to_owned());
+        }
+        Some(Command::Ask { question, answer }) => {
+            let (chat, claim) = chat.zip(claim).ok_or_else(|| {
+                Error::InvalidToday("open a planning turn from Today first".into())
+            })?;
+            let question = std::iter::once(question)
+                .chain(answer)
+                .collect::<Vec<_>>()
+                .join("\n");
+            workspace.record_planning_question(chat, claim, &question)?;
+            return Ok("Question recorded.".to_owned());
+        }
         Some(Command::Ready { offset, limit }) => {
             return Ok(serde_json::to_string(
                 &workspace.today_ready(offset, limit)?,

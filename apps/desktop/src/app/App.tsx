@@ -2821,6 +2821,9 @@ function AppContent() {
                                               shownGraphOrigin === null &&
                                               !hideForFirstRunPending && (
                                                 <Today
+                                                  onNewAgent={() =>
+                                                    openAgents({ page: "new" })
+                                                  }
                                                   projects={projects}
                                                   plans={plans}
                                                   onOpenRecord={({

@@ -171,7 +171,64 @@ fn today_give_status(
     bridge.chats().today_start_status(&chat_id)
 }
 
+#[tauri::command]
+fn today_planning(
+    bridge: State<'_, ChatBridge>,
+    day: chrono::NaiveDate,
+) -> Result<crate::chats::PlanningView, ChatFailure> {
+    bridge.chats().today_planning(day)
+}
+
+#[tauri::command]
+fn today_planning_settings(
+    settings: Option<ticketd_core::today::PlanningSettings>,
+) -> Result<ticketd_core::today::PlanningSettings, BridgeFailure> {
+    let mut workspace = open_workspace()?;
+    if let Some(settings) = settings {
+        workspace.set_planning_settings(&settings)?;
+        crate::wake::CHANGED.notify();
+    }
+    Ok(workspace.planning_settings()?)
+}
+
+#[tauri::command]
+async fn today_planning_start(
+    bridge: State<'_, ChatBridge>,
+    temporary_helper: Option<ticketd_core::today::PlanningHelper>,
+) -> Result<(), ChatFailure> {
+    bridge
+        .chats()
+        .start_today_planning(temporary_helper, false)
+        .await
+}
+
+#[tauri::command]
+async fn today_planning_stop(
+    bridge: State<'_, ChatBridge>,
+    day: chrono::NaiveDate,
+) -> Result<(), ChatFailure> {
+    bridge.chats().stop_today_planning(day).await
+}
+
+#[tauri::command]
+fn today_planning_dismiss(turn: String) -> Result<(), BridgeFailure> {
+    open_workspace()?.finish_planning_turn(&turn, "dismissed")?;
+    Ok(())
+}
+
+#[tauri::command]
+fn today_suggestion_decide(id: String, accepted: bool) -> Result<(), BridgeFailure> {
+    open_workspace()?.decide_day_suggestion(&id, accepted)?;
+    Ok(())
+}
+
 command_family![
+    today_planning: blocking,
+    today_planning_settings: blocking,
+    today_planning_start,
+    today_planning_stop,
+    today_planning_dismiss: blocking,
+    today_suggestion_decide: blocking,
     today_give,
     today_give_status: blocking,
     today_convert: blocking,

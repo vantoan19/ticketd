@@ -124,6 +124,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     SendUnattended {
+        owner: Arc<UnattendedChat>,
         text: String,
         reply: Reply<Instant>,
     },
@@ -1265,7 +1266,15 @@ impl Supervisor {
                     reply,
                 });
             }
-            Command::SendUnattended { text, reply } => {
+            Command::SendUnattended { owner, text, reply } => {
+                if self.unattended.is_none()
+                    && self.runtime.is_none()
+                    && self.opening.is_none()
+                    && ticketd_core::today::is_planning_claim(&owner.settings.run_id)
+                {
+                    // The Chat may already have an idle history subscriber.
+                    self.unattended = Some(owner);
+                }
                 let Some(unattended) = self.unattended.clone() else {
                     let _ = reply.send(Err(HostError::Quitting));
                     return;
@@ -1276,8 +1285,12 @@ impl Supervisor {
                     let chat_id = self.chat_id.clone();
                     let run_id = unattended.settings.run_id.clone();
                     self.write_unattended_command(move |core| {
-                        core.save_automation_chat_prompt(&chat_id, &run_id, &text)
-                            .map(|message| (message, Instant::now()))
+                        let message = if ticketd_core::today::is_planning_claim(&run_id) {
+                            core.save_planning_prompt(&chat_id, &run_id, &text)
+                        } else {
+                            core.save_automation_chat_prompt(&chat_id, &run_id, &text)
+                        }?;
+                        Ok((message, Instant::now()))
                     })
                     .await
                 }
@@ -2909,6 +2922,18 @@ impl Supervisor {
                                 .to_owned(),
                         ));
                     }
+                    let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
+                    if planning
+                        && ordinary_chat
+                        && (admission_chat.harness != "antigravity"
+                            || workspace
+                                .working_planning_turn(&admission_chat.id)?
+                                .is_none())
+                    {
+                        return Err(Error::InvalidToday(
+                            "Send a planning message from Today".into(),
+                        ));
+                    }
                     let (folder, worktree_use) = workspace.admit_managed_worktree_runtime(
                         Path::new(&admission_chat.execution_folder),
                     )?;
@@ -2921,12 +2946,12 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
-                    Ok((folder, worktree_use, silent_link_seq, taken_over))
+                    Ok((folder, worktree_use, silent_link_seq, taken_over, planning))
                 })
                 .await
                 .map_err(|error| error.to_string())
                 .and_then(|result| result.map_err(|error| error.to_string()));
-                let (folder, worker_use, silent_link_seq, taken_over) = match admission {
+                let (folder, worker_use, silent_link_seq, taken_over, planning) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
                         let (accepted, _) = oneshot::channel();
@@ -2951,6 +2976,10 @@ impl Supervisor {
                 };
                 request.working_directory = folder;
                 request.taken_over = taken_over;
+                if planning && ordinary_chat {
+                    request.settings.permission = Some("default".to_owned());
+                    request.recorded_settings = None;
+                }
 
                 // Reading the context runs the CLI and can take seconds: off the async threads.
                 let context = match source {

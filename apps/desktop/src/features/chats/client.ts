@@ -250,6 +250,7 @@ export const linkedSubAgentSchema = z.object({
 export type LinkedSubAgent = z.infer<typeof linkedSubAgentSchema>;
 
 export const chatSummarySchema = z.object({
+  planning: z.boolean().optional(),
   id: z.string(),
   title: z.string(),
   /** Absent from older hosts; the mark then reads as an unknown harness. */
