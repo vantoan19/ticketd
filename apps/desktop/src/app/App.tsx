@@ -127,6 +127,10 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { WorkspaceReads, useRead, useReplaced } from "@/lib/workspace-reads";
 import {
+  WorkspaceFieldColumns,
+  workspaceFieldColumnsRead,
+} from "@/features/tickets/workspace-fields";
+import {
   WorkspaceStatusColumns,
   workspaceStatusColumnsRead,
 } from "@/features/tickets/workspace-statuses";
@@ -413,6 +417,7 @@ export function App() {
 
 function UpdateShell() {
   const columns = useRead(workspaceStatusColumnsRead, undefined);
+  const fields = useRead(workspaceFieldColumnsRead, null);
   const recovery = useDraftRecovery();
   return (
     <UpdatesProvider
@@ -423,7 +428,9 @@ function UpdateShell() {
       }}
     >
       <WorkspaceStatusColumns value={columns.value}>
-        <AppContent />
+        <WorkspaceFieldColumns value={fields.value}>
+          <AppContent />
+        </WorkspaceFieldColumns>
       </WorkspaceStatusColumns>
     </UpdatesProvider>
   );

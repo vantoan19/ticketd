@@ -68,9 +68,11 @@ const ticket = (n: number): Ticket => ({
 });
 
 let listed: (typeof project)[];
+let workspaceColumns: ReturnType<typeof field>[];
 beforeEach(() => {
   vi.useFakeTimers();
   listed = [project];
+  workspaceColumns = [];
   bridge.invoke.mockReset();
   bridge.invoke.mockImplementation(
     async (
@@ -79,6 +81,7 @@ beforeEach(() => {
     ) => {
       if (command === "workspace_change_token") return 0;
       if (command === "list_projects") return listed;
+      if (command === "workspace_field_columns") return workspaceColumns;
       if (command === "list_plans") return [];
       if (command === "find_ticket_rows") {
         const sorted = args?.filter?.sort?.by === "publish";
@@ -154,6 +157,32 @@ test("a Project's list filters by its fields and shows the filter as a chip", as
   ).toBeTruthy();
 });
 
+test.each(["All tickets", "No project"])(
+  "Workspace fields filter and sort %s",
+  async (scope) => {
+    workspaceColumns = [field("workspace-date", "Shared due date", "date")];
+    render(<App />);
+    await settle(0);
+    if (scope === "No project") {
+      fireEvent.click(screen.getByRole("button", { name: "No project" }));
+      await settle();
+    }
+    await chooseFilter("Shared due date", "This week");
+    await settle();
+    expect(lastFilter().fields).toEqual([
+      {
+        field: "workspace-date",
+        conditions: [{ is: "this_week", value: String(weekStart()) }],
+      },
+    ]);
+    await chooseSort("Shared due date");
+    expect(lastFilter().sort).toEqual({
+      by: "workspace-date",
+      descending: false,
+    });
+  },
+);
+
 test("sorting by a field ends each row with its value, empty as a dash", async () => {
   await openProject();
   expect(lastFilter()).not.toHaveProperty("sort");
@@ -199,7 +228,11 @@ test("a saved order on a field that is gone says so and sorts nothing", async ()
 });
 
 /** The Press kit with more, and an assigned Agent on each ticket. */
-function assigned(more: object[], agent: { available: boolean }) {
+function assigned(
+  more: object[],
+  agent: { available: boolean },
+  values: Ticket["fields"] = [],
+) {
   listed = [{ ...project, fields: [...project.fields, ...(more as [])] }];
   const usual = bridge.invoke.getMockImplementation()!;
   bridge.invoke.mockImplementation(
@@ -219,6 +252,7 @@ function assigned(more: object[], agent: { available: boolean }) {
       const rows = (found ? [1, 2] : []).map((n) =>
         compactFixture({
           ...ticket(n),
+          fields: values,
           assigned_agent: {
             id: "folio",
             name: "Folio",
@@ -326,3 +360,17 @@ test.each([
     expect(document.querySelectorAll(".board-card-agent")).toHaveLength(faces);
   },
 );
+
+test("cards use Workspace fields and Workspace Agent visibility when the Project has no local Agent field", async () => {
+  workspaceColumns = [
+    { ...field("area", "Area", "text"), on_cards: true },
+    field("workspace-agent", "Agent", "agent"),
+  ];
+  assigned([], { available: true }, [
+    { id: "area", name: "Area", type: "text", value: "Print studio" },
+  ]);
+  await openProject();
+  await board();
+  expect(screen.getAllByText("Print studio")).toHaveLength(2);
+  expect(document.querySelectorAll(".board-card-agent")).toHaveLength(0);
+});

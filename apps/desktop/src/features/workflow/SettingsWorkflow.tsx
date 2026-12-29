@@ -103,19 +103,20 @@ export function SettingsWorkflow({
           ) : (
             <WorkspaceStatuses />
           )
-        ) : project ? (
+        ) : (
           <>
             <p className="wf-scope-note">
-              Fields defined here belong to {project.name}.
+              {project
+                ? `Workspace fields come first. Fields added here belong to ${project.name}.`
+                : "Workspace fields are available to tickets with or without a Project."}
             </p>
             <FieldsStudio
-              key={project.id}
+              key={project?.id ?? "workspace"}
               project={project}
               projects={projects}
+              onWorkspaceFields={() => setProjectId(undefined)}
             />
           </>
-        ) : (
-          <p className="wf-scope-note">No Workspace fields are set up.</p>
         )}
       </SettingsPage>
     </div>

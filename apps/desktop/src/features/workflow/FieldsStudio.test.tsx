@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Project, Ticket } from "@/lib/api/client";
@@ -175,12 +176,137 @@ test("a tile adds its type under a free name and opens it", async () => {
   ]);
 });
 
+test("Workspace Fields previews deletion with the current count and can restore the field", async () => {
+  const answer = bridge.answer;
+  let attempts = 0;
+  bridge.answer = (command, args) => {
+    if (command === "preview_workspace_field_delete")
+      return { id: "w", name: "Word count", tickets: 7 };
+    if (command === "delete_workspace_field") {
+      const preview = { id: "w", name: "Word count", tickets: 9 };
+      if (++attempts === 1) return { result: "changed", preview };
+      fields = fields.filter(({ id }) => id !== "w");
+      return { result: "deleted", preview };
+    }
+    if (command === "restore_workspace_field")
+      fields = [
+        ...fields,
+        def("w", "Word count", { type: "number", tickets: 7 }),
+      ];
+    return answer(command, args);
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <FieldsStudio projects={[project, other]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await screen.findByRole("button", { name: /^Word count, Number/ });
+  await press(/^Word count, Number/);
+  await press("Delete field…");
+  expect(await screen.findByText(/7 tickets have a value/)).toBeTruthy();
+  expect(attempts).toBe(0);
+  await userEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Delete field",
+    }),
+  );
+  expect(await screen.findByText(/9 tickets have a value/)).toBeTruthy();
+  expect(attempts).toBe(1);
+  expect(bridge.calls).toContainEqual([
+    "delete_workspace_field",
+    { field: "w", preview: { id: "w", name: "Word count", tickets: 7 } },
+  ]);
+  await userEvent.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Delete field",
+    }),
+  );
+  expect(bridge.calls).toContainEqual([
+    "delete_workspace_field",
+    { field: "w", preview: { id: "w", name: "Word count", tickets: 9 } },
+  ]);
+  await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await screen.findByRole("button", { name: /^Word count, Number/ });
+  expect(bridge.calls).toContainEqual([
+    "restore_workspace_field",
+    { field: "w" },
+  ]);
+  expect(
+    bridge.calls.some(([command]) => command === "delete_project_field"),
+  ).toBe(false);
+});
+
 test("a Project shows the Agent only once", async () => {
   fields.push(def("a", "Agent", { type: "agent" }));
   await open();
   expect(screen.getByRole("button", { name: /Already here/ })).toHaveProperty(
     "disabled",
     true,
+  );
+});
+
+test("an inherited field in a Project opens its Workspace owner and provides no local writes", async () => {
+  fields = [
+    def("h", "Headline", { workspace: true }),
+    def("local", "Local detail"),
+  ];
+  const openWorkspace = vi.fn();
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <FieldsStudio
+          project={project}
+          projects={[project]}
+          onWorkspaceFields={openWorkspace}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const shared = await screen.findByRole("button", {
+    name: /^Headline, Text, Workspace/,
+  });
+  fireEvent.keyDown(shared, { key: "Delete" });
+  fireEvent.keyDown(shared, { key: "ArrowDown", altKey: true });
+  await userEvent.click(shared);
+  expect(screen.queryByRole("button", { name: /^Delete field/ })).toBeNull();
+  expect(screen.getByText("Workspace owns this field.")).toBeTruthy();
+  await press("Open Workspace Fields");
+  expect(openWorkspace).toHaveBeenCalledOnce();
+  expect(writes()).toEqual([]);
+});
+
+test("Workspace option ordering uses the selected field and option IDs", async () => {
+  fields = [
+    def("area", "Area", {
+      type: "single",
+      options: [
+        { id: "a", name: "Print", color: "teal" },
+        { id: "b", name: "Studio", color: "purple" },
+      ],
+    }),
+  ];
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <FieldsStudio projects={[project]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await screen.findByRole("button", { name: /^Area, Single choice/ });
+  await press(/^Area, Single choice/);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Actions for Studio" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: "Move up" }),
+  );
+  await waitFor(() =>
+    expect(bridge.calls).toContainEqual([
+      "move_workspace_field_option",
+      { field: "area", option: "b", before: "a" },
+    ]),
   );
 });
 

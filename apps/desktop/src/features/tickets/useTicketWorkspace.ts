@@ -15,6 +15,7 @@ import {
   type Dispatch,
   type SetStateAction,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -30,6 +31,7 @@ import {
   projectBoardColumns,
 } from "./board-columns";
 import { workspaceStatusColumnsRead } from "./workspace-statuses";
+import { WorkspaceFieldColumns } from "./workspace-fields";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
@@ -780,13 +782,17 @@ export function useTicketWorkspace(
     () => tagCriteria(tags, tagGroups, tagDefinitions),
     [tags, tagGroups, tagDefinitions],
   );
+  const workspaceFields = useContext(WorkspaceFieldColumns);
   const missingField = useCallback(
-    (id: string) => (projectsKnown ? fieldMissing(id, projects, filter) : null),
-    [projectsKnown, projects, filter],
+    (id: string) =>
+      projectsKnown && workspaceFields
+        ? fieldMissing(id, projects, filter, workspaceFields)
+        : null,
+    [projectsKnown, projects, filter, workspaceFields],
   );
   const fields = useMemo(
-    () => listFields(projects, filter),
-    [projects, filter],
+    () => listFields(projects, filter, workspaceFields),
+    [projects, filter, workspaceFields],
   );
   const fieldFilters = useMemo(
     () => appliedFilters(fieldChoices, (id) => missingField(id) !== null),

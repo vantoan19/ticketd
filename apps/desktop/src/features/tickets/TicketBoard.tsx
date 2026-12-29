@@ -117,6 +117,8 @@ import {
   type BoardColumnSpec,
 } from "./board-columns";
 import { useWorkspaceStatusColumns } from "./workspace-statuses";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
+import { withWorkspaceFields } from "./fields";
 import { statusWord } from "@/lib/statuses";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 import type { BoardMove } from "./useBoardStatus";
@@ -1450,6 +1452,12 @@ const BoardCard = memo(function BoardCard({
           : "";
   const state = readiness(ticket);
   const workspaceStatuses = useWorkspaceStatusColumns();
+  const projectForFields = projects.find(({ id }) => id === ticket.project_id);
+  const fields = withWorkspaceFields(
+    useWorkspaceFieldColumns(),
+    projectForFields?.fields,
+    projectForFields?.name,
+  );
   const cardChoices = () =>
     statusChoices(
       statusColumnsFor(ticket.project_id, projects, workspaceStatuses),
@@ -1697,13 +1705,7 @@ const BoardCard = memo(function BoardCard({
                 </span>
               )}
             </span>
-            <CardFields
-              fields={
-                projects.find(({ id }) => id === ticket.project_id)?.fields ??
-                []
-              }
-              ticket={ticket}
-            />
+            <CardFields fields={fields} ticket={ticket} />
             {cover && <BoardCardMedia image={cover} />}
             {cover && copy && (
               <span className="board-card-look" aria-hidden="true">
@@ -1759,13 +1761,11 @@ const BoardCard = memo(function BoardCard({
             />
           </span>
         )}
-        {/* The Agent field, where a Project has it, rules the face. */}
+        {/* The effective Agent field rules the face. */}
         {ticket.assigned_agent &&
-          !projects
-            .find(({ id }) => id === ticket.project_id)
-            ?.fields?.some(
-              (field) => field.type === "agent" && !field.on_cards,
-            ) && (
+          !fields.some(
+            (field) => field.type === "agent" && !field.on_cards,
+          ) && (
             <Tooltip
               content={
                 ticket.assigned_agent.available

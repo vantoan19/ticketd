@@ -313,10 +313,10 @@ export function keptFields(
     project_id: string | null;
     fields?: readonly FieldValue[] | undefined;
   },
+  active = projects.find(({ id }) => id === ticket.project_id)?.fields,
 ) {
-  const own = projects.find(({ id }) => id === ticket.project_id)?.fields;
   const values = (ticket.fields ?? []).filter(
-    ({ id }) => !own?.some((field) => field.id === id),
+    ({ id }) => !active?.some((field) => field.id === id),
   );
   // ponytail: the Project that has most of them; the history would say which it
   // left, if two Projects ever share the same fields.
@@ -330,6 +330,33 @@ export function keptFields(
   };
 }
 
+/** A Project adds its own fields and its Agent presentation to the Workspace defaults. */
+export function withWorkspaceFields(
+  workspace: ProjectField[],
+  local: ProjectField[] = [],
+  project = "Project",
+): ProjectField[] {
+  if (workspace.length === 0) return local;
+  if (local.length === 0) return workspace;
+  const localIDs = new Set(local.map(({ id }) => id));
+  const localAgent = local.some(({ type }) => type === "agent");
+  const shared = workspace.filter(
+    ({ id, type }) => !localIDs.has(id) && !(localAgent && type === "agent"),
+  );
+  const names = (fields: ProjectField[]) =>
+    new Set(fields.map(({ name }) => name.toLowerCase()));
+  const labeled = (fields: ProjectField[], other: Set<string>, owner: string) =>
+    fields.map((field) =>
+      other.has(field.name.toLowerCase())
+        ? { ...field, name: `${field.name} · ${owner}` }
+        : field,
+    );
+  return [
+    ...labeled(shared, names(local), "Workspace"),
+    ...labeled(local, names(shared), project),
+  ];
+}
+
 /** The values a card shows, in the Project's order. The Agent has its face. */
 export function cardFields(
   fields: readonly ProjectField[],
@@ -340,6 +367,8 @@ export function cardFields(
       field.on_cards && field.type !== "agent"
         ? ticket.fields?.find(({ id }) => id === field.id)
         : undefined;
-    return held ? [held] : [];
+    return held
+      ? [held.name === field.name ? held : { ...held, name: field.name }]
+      : [];
   });
 }

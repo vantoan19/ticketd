@@ -38,6 +38,7 @@ const bridge = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: Record<string, unknown>) => {
     if (command === "workspace_change_token") return 1;
+    if (command === "workspace_fields" || command === "list_plans") return [];
     if (command === "find_ticket_rows") return { rows: [], next_offset: null };
     // Read for what starts at a status; starts.test.tsx is about them.
     if (command === "automation_list" || command === "agent_list") return [];
@@ -202,7 +203,7 @@ test("searching a long Project list keeps Fields open and restores focus after s
   ).toEqual([]);
 });
 
-test("with zero active Projects Workflow shows Workspace without a scope picker", () => {
+test("with zero active Projects Workflow shows Workspace without a scope picker", async () => {
   render(
     <TestReads>
       <SettingsWorkflow
@@ -216,8 +217,12 @@ test("with zero active Projects Workflow shows Workspace without a scope picker"
   expect(
     screen.queryByRole("button", { name: "Workflow settings for Workspace" }),
   ).toBeNull();
-  expect(screen.getByText("No Workspace fields are set up.")).toBeTruthy();
-  expect(bridge.calls).toEqual([]);
+  expect(
+    await screen.findByText("No Workspace fields are set up."),
+  ).toBeTruthy();
+  expect(bridge.calls.some(([command]) => command === "project_fields")).toBe(
+    false,
+  );
 });
 
 test.each(["short", "searchable"] as const)(

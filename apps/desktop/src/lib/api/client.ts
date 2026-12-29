@@ -442,12 +442,13 @@ const projectStatusSchema = lazySchema(() =>
 );
 export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
 /** One of a Project's fields, without the values tickets hold. */
-const projectFieldSchema = lazySchema(() =>
+export const projectFieldSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     name: z.string(),
     type: fieldTypeSchema,
     on_cards: z.boolean(),
+    workspace: z.boolean().optional(),
     /** The ticket types it shows on; empty means all. */
     types: z.array(z.string()),
     options: z.array(fieldOptionSchema),

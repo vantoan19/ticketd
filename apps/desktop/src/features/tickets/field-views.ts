@@ -3,7 +3,13 @@
 import type { BrowseTicket, Project, ProjectField } from "@/lib/api/client";
 import type { TicketFieldCondition } from "@/lib/api/bindings/TicketFieldCondition";
 import type { TicketFieldFilter } from "@/lib/api/bindings/TicketFieldFilter";
-import { formatDay, formatNumber, shortLink, weekStart } from "./fields";
+import {
+  formatDay,
+  formatNumber,
+  shortLink,
+  weekStart,
+  withWorkspaceFields,
+} from "./fields";
 
 export type { TicketFieldCondition };
 /** A filter on a field, keeping its name for a chip when the field is gone. */
@@ -20,17 +26,32 @@ export const AGENT = "agent";
 export function listFields(
   projects: readonly Project[],
   project: string,
+  workspace: ProjectField[] = [],
 ): ProjectField[] {
   const inView = projects.filter((item) =>
     project === "all" ? !item.archived : item.id === project,
   );
-  const [first, ...rest] = inView.map((item) =>
-    (item.fields ?? []).map((field) =>
+  const normalize = (fields: ProjectField[]) =>
+    fields.map((field) =>
       field.type === "agent" ? { ...field, id: AGENT } : field,
-    ),
-  );
-  return (first ?? []).filter((field) =>
+    );
+  if (project !== "all") {
+    const local = inView[0];
+    return normalize(
+      withWorkspaceFields(workspace, local?.fields, local?.name),
+    );
+  }
+  const [first, ...rest] = inView.map((item) => normalize(item.fields ?? []));
+  const common = (first ?? []).filter((field) =>
     rest.every((fields) => fields.some(({ id }) => id === field.id)),
+  );
+  return normalize(
+    withWorkspaceFields(
+      workspace,
+      workspace.some(({ type }) => type === "agent")
+        ? common.filter(({ id }) => id !== AGENT)
+        : common,
+    ),
   );
 }
 
@@ -39,10 +60,11 @@ export function fieldMissing(
   id: string,
   projects: readonly Project[],
   project: string,
+  workspace: ProjectField[] = [],
 ): string | null {
   if (
     id === AGENT ||
-    listFields(projects, project).some((field) => field.id === id)
+    listFields(projects, project, workspace).some((field) => field.id === id)
   )
     return null;
   if (!projects.some((item) => item.fields?.some((field) => field.id === id)))

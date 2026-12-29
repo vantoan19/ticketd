@@ -8,7 +8,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { client, type Project, type Ticket } from "@/lib/api/client";
+import {
+  client,
+  type Project,
+  type ProjectField,
+  type Ticket,
+} from "@/lib/api/client";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { CardFields } from "./CardFields";
 import { OnCards } from "./OnCards";
@@ -17,6 +22,7 @@ import { TicketContextLine } from "./TicketContextLine";
 import { TicketFieldValue } from "./TicketFieldValue";
 import { historySentence } from "./history-sentence";
 import type { LinkedWorkState } from "./useLinkedWork";
+import { WorkspaceFieldColumns } from "./workspace-fields";
 
 window.ResizeObserver ??= class {
   observe() {}
@@ -78,12 +84,12 @@ function ticketWith(overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
-const line = (ticket: Ticket) => (
+const line = (ticket: Ticket, availableProjects = projects) => (
   <TestOpenTicket ticket={ticket}>
     <StatusLineRegion>
       <TicketContextLine
         rail
-        projects={projects}
+        projects={availableProjects}
         plans={[]}
         work={
           {
@@ -128,6 +134,55 @@ test("a Project without fields adds no rows, and folds kept values", () => {
   render(line(ticketWith({ project_id: "p2" })));
   fireEvent.click(row("Kept from Marketing · 1"));
   expect(screen.getByText("Old words")).toBeTruthy();
+});
+
+test("a Workspace field is editable without a Project under its Workspace field ID", async () => {
+  const change = saves();
+  const columns: ProjectField[] = [
+    def("shared-area", "Area", { on_cards: true, workspace: true }),
+  ];
+  render(
+    <WorkspaceFieldColumns value={columns}>
+      {line(ticketWith({ project_id: null, fields: [] }))}
+    </WorkspaceFieldColumns>,
+  );
+  fireEvent.click(row("Area: Empty"));
+  const input = screen.getByRole("textbox", { name: "Area" });
+  fireEvent.change(input, { target: { value: "Studio" } });
+  await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+  expect(change).toHaveBeenLastCalledWith("T-KQ1", {
+    fields: { "shared-area": "Studio" },
+    expected_fields: { "shared-area": null },
+  });
+});
+
+test("a Project keeps Workspace fields and shows one Agent using its local presentation", () => {
+  const workspace: ProjectField[] = [
+    { ...def("area", "Area"), on_cards: true },
+    { ...def("shared-agent", "Workspace lead"), type: "agent", on_cards: true },
+  ];
+  const local: Project = {
+    ...projects[0]!,
+    fields: [
+      { ...def("local-agent", "Project lead"), type: "agent", on_cards: true },
+      { ...def("local-note", "Project note"), on_cards: true },
+    ],
+  };
+  render(
+    <WorkspaceFieldColumns value={workspace}>
+      {line(ticketWith({ fields: [] }), [local])}
+    </WorkspaceFieldColumns>,
+  );
+  expect(screen.getAllByRole("button", { name: "Agent: Empty" })).toHaveLength(
+    1,
+  );
+  expect(screen.getByText("Project lead")).toBeTruthy();
+  expect(screen.queryByText("Workspace lead")).toBeNull();
+  const earlier = row("Area: Empty");
+  const later = row("Project note: Empty");
+  expect(
+    earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test("Enter saves against the value edited, and a failed save keeps the text", async () => {
