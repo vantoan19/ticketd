@@ -146,6 +146,44 @@ fn workspace_fields_apply_with_or_without_a_project_and_keep_values_through_undo
 }
 
 #[test]
+fn a_removed_field_reserves_its_name_against_other_owners_until_undo() {
+    let mut world = world();
+    let (workspace, project) = (&mut world.workspace, &world.project);
+    let private = add(workspace, project, "Budget", FieldType::Number);
+    workspace.delete_project_field(project, &private).unwrap();
+    let error = workspace
+        .add_workspace_field("budget", FieldType::Text, false, &[], None)
+        .unwrap_err();
+    assert!(error.to_string().contains("Press kit"), "{error}");
+    workspace.restore_project_field(project, &private).unwrap();
+
+    let shared = workspace
+        .add_workspace_field("Brief", FieldType::Text, false, &[], None)
+        .unwrap()[0]
+        .id
+        .clone();
+    workspace.delete_workspace_field(&shared).unwrap();
+    let error = workspace
+        .edit_project_field(
+            project,
+            &private,
+            ProjectFieldEdit {
+                name: Some("brief".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("Workspace"), "{error}");
+    let restored = workspace.restore_workspace_field(&shared).unwrap();
+    assert_eq!(restored[0].id, shared);
+    let fields = workspace.project_fields(project).unwrap();
+    assert_eq!(
+        fields.iter().map(|field| &field.id).collect::<Vec<_>>(),
+        [&shared, &private]
+    );
+}
+
+#[test]
 fn workspace_fields_sync_with_options_and_handwritten_names_and_survive_restore() {
     let mut devices = Devices::new(&["desk", "laptop"]);
     let desk = &mut devices.workspaces[0];

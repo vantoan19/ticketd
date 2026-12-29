@@ -1221,7 +1221,7 @@ fn check_workspace_name(connection: &Connection, id: &str, name: &str) -> Result
         .prepare(
             "SELECT DISTINCT q.name, f.name FROM project_fields p
             JOIN projects q ON q.id = p.project_id JOIN ticket_fields f ON f.id = p.field_id
-            WHERE p.trashed = 0 AND f.id <> ?1 ORDER BY q.name, q.id",
+            WHERE f.id <> ?1 ORDER BY q.name, q.id",
         )?
         .query_map([id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -1243,13 +1243,16 @@ fn check_workspace_name(connection: &Connection, id: &str, name: &str) -> Result
 
 fn check_project_name(connection: &Connection, id: &str, name: &str) -> Result<(), Error> {
     let lower = name.to_lowercase();
-    if list(connection, None, false)?
-        .iter()
-        .any(|field| field.id != id && field.name.to_lowercase() == lower)
-    {
-        return Err(Error::TicketField(format!(
-            "the Workspace already has a field named '{name}'"
-        )));
+    let mut statement = connection.prepare_cached(
+        "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
+          WHERE p.workspace = 1 AND f.id <> ?1",
+    )?;
+    for field in statement.query_map([id], |row| row.get::<_, String>(0))? {
+        if field?.to_lowercase() == lower {
+            return Err(Error::TicketField(format!(
+                "the Workspace already has a field named '{name}'"
+            )));
+        }
     }
     Ok(())
 }
