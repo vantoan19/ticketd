@@ -135,6 +135,23 @@ impl TodayDispatch {
             self.input.earlier_chat.as_deref(),
         )?;
         if self.approval.request_id != self.input.request_id {
+            let original = self.input.request_id.to_string();
+            let retry = workspace
+                .today_chat_start(self.approval.request_id)?
+                .filter(|retry| {
+                    retry.reuses_request.as_deref() == Some(original.as_str())
+                        && retry.todo_id == self.row
+                })
+                .ok_or_else(|| unavailable("This retry does not match the saved to-do."))?;
+            let launch: Launch = serde_json::from_str(&retry.plan)?;
+            if launch.request != self.approval {
+                return Err(unavailable("This retry does not match the saved request."));
+            }
+            if launch.approval_required
+                && !workspace.today_start_needs_approval(self.approval.request_id)?
+            {
+                return Err(unavailable("This start is no longer authorized."));
+            }
             workspace.check_today_start(
                 self.approval.request_id,
                 &self.row,

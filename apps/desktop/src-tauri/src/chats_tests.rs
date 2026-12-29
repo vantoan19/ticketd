@@ -11847,6 +11847,182 @@ async fn today_pending_suggestion_cannot_be_replayed_after_skip() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn today_suggestion_retry_cannot_send_after_its_source_is_deleted() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let source_chat = || {
+        f.core()
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    harness: "codex".into(),
+                    execution_folder: f.dir.path().to_string_lossy().into_owned(),
+                    title: None,
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id
+    };
+    let source = source_chat();
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        None,
+        today::Recipient::App { id: "codex".into() },
+    );
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    assert!(f.chats.give_today(input.clone()).await.is_err());
+
+    let approval = TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        ..input.clone()
+    };
+    f.core()
+        .request_planning_give(
+            &source,
+            None,
+            approval.request_id,
+            approval.row.as_deref().unwrap(),
+            "codex",
+        )
+        .unwrap();
+    let opening = f.fake.hold_next_open();
+    let chats = Arc::clone(&f.chats);
+    let request = approval.clone();
+    let started = tokio::spawn(async move { chats.give_today(request).await });
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_open_attempts(2))
+        .await
+        .expect("the retry reopens the app");
+    let saved = f
+        .core()
+        .today_chat_start(approval.request_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.reuses_request, Some(input.request_id.to_string()));
+
+    let connection = rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3")).unwrap();
+    connection
+        .execute_batch("PRAGMA foreign_keys = ON")
+        .unwrap();
+    // As in retention, remove Chat change entries before deleting the source.
+    connection
+        .execute("DELETE FROM chat_changes WHERE chat_id = ?1", [&source])
+        .unwrap();
+    connection
+        .execute("DELETE FROM chats WHERE id = ?1", [&source])
+        .unwrap();
+    assert!(
+        !f.core()
+            .today_start_needs_approval(approval.request_id)
+            .unwrap()
+    );
+    opening.send(()).unwrap();
+
+    let refused = started.await.unwrap().unwrap_err();
+    assert!(
+        refused.message.contains("no longer authorized"),
+        "{refused:?}"
+    );
+    assert!(f.submitted().is_empty());
+    let retry_chat = f
+        .core()
+        .today_chat_start(input.request_id)
+        .unwrap()
+        .unwrap()
+        .chat_id
+        .unwrap();
+    assert!(f.core().chat_queue(&retry_chat).unwrap().is_empty());
+
+    let valid = TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        ..approval
+    };
+    f.core()
+        .request_planning_give(
+            &source_chat(),
+            None,
+            valid.request_id,
+            valid.row.as_deref().unwrap(),
+            "codex",
+        )
+        .unwrap();
+    let retried = f.chats.give_today(valid.clone()).await.unwrap();
+    assert_eq!(retried.chat_id, retry_chat);
+    f.wait_for_turn(&retry_chat, ChatTurnState::Active).await;
+    let replayed = f.chats.give_today(valid).await.unwrap();
+    assert_eq!(replayed.chat_id, retry_chat);
+    assert_eq!(f.submitted().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_hands_off_after_a_reply_followed_by_failure_or_usage_limit() {
+    use ticketd_core::today::TodayTarget;
+
+    for ticket_backed in [false, true] {
+        for problem in [ProblemKind::Other, ProblemKind::QuotaExhausted] {
+            let f = Fixture::new().await;
+            let (ticket, agent) = assigned_ticket(&f);
+            let target = if ticket_backed {
+                TodayTarget::ticket(&ticket.reference)
+            } else {
+                TodayTarget::Text {
+                    words: "Check the receipts".into(),
+                }
+            };
+            let started = f
+                .chats
+                .give_today(today_start(
+                    &f,
+                    target,
+                    None,
+                    today::Recipient::Agent { id: agent.clone() },
+                ))
+                .await
+                .unwrap();
+            f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+                .await;
+            f.emit(EventKind::TextDelta {
+                turn: turn(),
+                item: NativeItemId::new("first-words"),
+                text: "I have the receipts.".into(),
+            })
+            .await;
+            f.emit(failed_turn("turn-1", failure(problem))).await;
+            f.wait_for_turn(&started.chat_id, ChatTurnState::Failed)
+                .await;
+            assert!(f.core().today_chat_rows().unwrap()[&started.chat_id].1);
+
+            let next = TodayGiveInput {
+                request_id: uuid::Uuid::new_v4(),
+                row: None,
+                earlier_chat: Some(started.chat_id.clone()),
+                to: today::Recipient::App { id: "codex".into() },
+                model: None,
+                effort: None,
+                permission: None,
+            };
+            let replacement = f.chats.give_today(next.clone()).await.unwrap();
+            assert_eq!(replacement.row, started.row);
+            assert_ne!(replacement.chat_id, started.chat_id);
+            f.wait_for_turn(&replacement.chat_id, ChatTurnState::Active)
+                .await;
+
+            let conflict = TodayGiveInput {
+                request_id: uuid::Uuid::new_v4(),
+                to: today::Recipient::Agent { id: agent },
+                ..next
+            };
+            assert!(f.chats.give_today(conflict).await.is_err());
+            assert_eq!(f.submitted().len(), 2);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
     use ticketd_core::today::TodayTarget;
     let f = Fixture::new().await;
