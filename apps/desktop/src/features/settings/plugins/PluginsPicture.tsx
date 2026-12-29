@@ -2,6 +2,7 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { MapLink } from "@/features/settings/pictures";
 import { Plug } from "@/features/settings/icons";
+import "./plugins.css";
 
 export function LinearMark() {
   return (
