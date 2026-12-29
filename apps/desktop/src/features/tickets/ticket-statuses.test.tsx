@@ -780,10 +780,8 @@ test("a Chat's list of changes says the Project's words", () => {
       <ReceiptRow changes={[change]} onMore={() => {}} />
     </TicketNavigation>,
   );
-  const result = screen.getByRole("button", {
-    name: "Open T-KQ1",
-    description: "Ticket 1, Scheduled",
-  });
+  const result = screen.getByRole("button", { name: "Open T-KQ1" });
+  expect(result.getAttribute("aria-description")).toBe("Ticket 1, Scheduled");
   expect(within(result).getByText("Drafting → Scheduled")).toBeTruthy();
   fireEvent.click(result);
   expect(openTicket).toHaveBeenCalledExactlyOnceWith("T-KQ1", undefined);
