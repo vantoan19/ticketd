@@ -45,7 +45,7 @@ import {
 } from "@/features/attachments/files-place";
 import type { AttachmentCommands } from "@/features/attachments/AttachmentLibrary";
 import { useNoteLink } from "@/features/whiteboards/use-note-link";
-import { SCRATCHPAD_BOARD_ID, TRASH } from "@/features/whiteboards/api";
+import { SCRATCHPAD_BOARD_ID, TRASH } from "@/features/whiteboards/constants";
 import { sourceSettingsPageId } from "@/features/settings/sources/source-rows";
 import {
   initialSettingsPage,
@@ -134,7 +134,8 @@ import {
   keepUnchanged,
   useReplaced,
 } from "@/lib/workspace-reads";
-import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
+import { useTicketChanged } from "@/features/tickets/open-ticket/changed";
+import { useTicketRecord } from "@/features/tickets/open-ticket/use-ticket-record";
 import {
   openAgentPicker,
   ticketProperties,
@@ -1476,11 +1477,11 @@ function AppContent() {
       ? inboxSelection.entry.reference
       : null;
   // Undefined until read, null once the Ticket is gone.
-  const inboxRecord = useTicket(inboxReference ?? null).value;
+  const inboxRecord = useTicketRecord(inboxReference ?? null).value;
   const inboxTicket = inboxRecord ?? undefined;
   // Read only while the palette is open: a closed one has no use for it.
   const paletteTicket =
-    useTicket(paletteOpen ? paletteReference : null).value ?? undefined;
+    useTicketRecord(paletteOpen ? paletteReference : null).value ?? undefined;
   // Hidden views mount on their first visit, then stay to keep their state.
   // Delay mounting until the destination's lazy view chunk is ready so the
   // pane never shows an empty suspense fallback.

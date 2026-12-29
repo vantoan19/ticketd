@@ -340,9 +340,13 @@ export function TicketBoard({
       });
   }, [columnReveal, boardRef]);
   const { conflicts } = useConflicts();
-  const needsReview = new Set(
-    conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
-  );
+  const needsReview = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of conflicts) {
+      if (item.kind === "ticket") ids.add(item.id);
+    }
+    return ids;
+  }, [conflicts]);
   const reminders = useTicketReminders();
   const hasReminders = (reminders?.size ?? 0) > 0;
   const reminderNow = useNowSelector((now) => (hasReminders ? now : 0));

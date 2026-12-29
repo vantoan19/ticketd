@@ -1,15 +1,21 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { z } from "zod";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
+import { g, type GuardLike } from "@/lib/wire-guard";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
   ChatError,
   openRequestSchema,
+  retentionSchema,
   stoppingSchema,
 } from "@/features/chats/client-core";
-import type { ChatClient } from "@/features/chats/client";
+import type {
+  AttentionChats,
+  ChatClient,
+  HarnessInfo,
+} from "@/features/chats/client";
 
 /**
  * What the client needs from the desktop shell. Tests supply their own, so the
@@ -53,13 +59,174 @@ export function tauriBridge(): HostBridge {
   };
 }
 
-const bootFailureSchema = z.object({
-  code: z.union([
-    z.enum(chatFailureCodes),
-    z.string().transform(() => "unrecognized" as const),
+const bootFailureSchema = g.object({
+  code: g.union([
+    g.enum(chatFailureCodes),
+    g.string().transform(() => "unrecognized" as const),
   ]),
-  message: z.string(),
-  prepared_worktree: z.object({ id: z.uuid(), path: z.string() }).optional(),
+  message: g.string(),
+  prepared_worktree: g.object({ id: g.uuid(), path: g.string() }).optional(),
+});
+
+const bootGoneSchema = g.enum(["trashed", "deleted"]);
+
+const bootRecordChangeSchema = g.discriminatedUnion("kind", [
+  g.object({
+    kind: g.literal("status"),
+    reference: g.string(),
+    title: g.string(),
+    from: g.string(),
+    to: g.string(),
+    from_project_status: projectStatusRefSchema.optional(),
+    to_project_status: projectStatusRefSchema.optional(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("update"),
+    reference: g.string(),
+    excerpt: g.string(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("document"),
+    document_id: g.string(),
+    title: g.string(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("notes_added"),
+    board_id: g.string(),
+    note_ids: g.array(g.string()),
+    beside: g.boolean(),
+    gone: bootGoneSchema.nullish(),
+  }),
+  g.object({
+    kind: g.literal("notes_rewritten"),
+    board_id: g.string(),
+    notes: g.array(
+      g.object({
+        id: g.string(),
+        before: g.string(),
+        after: g.string(),
+        mark: g.object({
+          author: g.string().nullable(),
+          chat_id: g.string().nullable(),
+        }),
+      }),
+    ),
+    gone: bootGoneSchema.nullish(),
+  }),
+]);
+
+const bootChatSummarySchema = g.object({
+  id: g.string(),
+  title: g.string(),
+  harness_id: g.string().nullish(),
+  harness_name: g.string(),
+  folder_name: g.string().nullish(),
+  model: g.string().nullish(),
+  turn_running: g.boolean().optional(),
+  tracked_main_turn: g.boolean().optional(),
+  legacy_ticket_request: g.enum(["approval", "question"]).nullish(),
+  first_ticket: g.string().nullish(),
+  project: g.object({ id: g.string(), title: g.string() }).nullish(),
+  tickets: g
+    .array(g.object({ reference: g.string(), status: g.string() }))
+    .default([]),
+  retention: retentionSchema,
+  activity: g.enum(["idle", "working", "waiting", "interrupted", "failed"]),
+  needs_you: g.boolean(),
+  problem: g
+    .enum([
+      "not_installed",
+      "incompatible",
+      "unavailable",
+      "probe_failed",
+      "not_signed_in",
+      "not_subscription",
+      "sign_in_unknown",
+      "usage_limit",
+      "sandbox_unavailable",
+      "uncertain_delivery",
+      "folder_missing",
+      "history_lost",
+      "session_in_use",
+      "stop_unconfirmed",
+      "failed",
+    ])
+    .nullish(),
+  problem_past: g.boolean().nullish(),
+  interruption: g.enum(["stopped", "quit", "unconfirmed"]).nullish(),
+  first_change: bootRecordChangeSchema.nullish(),
+  preview: g.string().nullish(),
+  created_at: g.string(),
+  updated_at: g.string(),
+  status: g.object({
+    rank: g.enum([
+      "approval",
+      "question",
+      "blocked",
+      "working",
+      "failed",
+      "monitoring",
+      "done",
+      "idle",
+    ]),
+    unseen: g.boolean(),
+    word: g.string(),
+    label: g.string().nullish(),
+    detail: g.string().nullish(),
+  }),
+  quiet_tasks: g.number().int().nonnegative().optional(),
+  current_step: g.string().optional(),
+  limit_resets_at: g.number().optional(),
+  muted: g.boolean(),
+  sub_agent: g
+    .object({
+      id: g.string(),
+      title: g.string(),
+      status: g.enum(["running", "completed", "failed", "stopped", "lost"]),
+    })
+    .optional(),
+  pinned: g.boolean().optional(),
+});
+
+const bootAttentionChatsSchema = g.object({
+  active: g.array(bootChatSummarySchema),
+  archived: g.array(bootChatSummarySchema),
+});
+
+const bootHarnessInfoSchema = g.object({
+  id: g.string(),
+  name: g.string(),
+  mark_id: g.string(),
+  supports_profiles: g.boolean(),
+  editing_agent_aliases: g.array(g.string()),
+  unattended: g
+    .object({
+      commands: g.enum(["allowlist_or_any", "off_or_any"]),
+      reads: g.enum(["independent", "requires_commands"]),
+      edits_in_step_folder_only: g.boolean(),
+      tool_note: g.string().nullable(),
+      native_turn_limit: g.boolean(),
+    })
+    .nullable(),
+  permissions: g.array(
+    g.object({
+      id: g.string(),
+      label: g.string(),
+      description: g.string().nullable(),
+      semantics: g.enum([
+        "own_settings",
+        "ask",
+        "accept_edits",
+        "read_only",
+        "full_access",
+      ]),
+      availability: g.enum(["adapter", "native"]),
+      is_default: g.boolean(),
+    }),
+  ),
 });
 
 const SYNC_SUBSCRIPTIONS = new Set<string>([
@@ -71,8 +238,8 @@ const SYNC_SUBSCRIPTIONS = new Set<string>([
 
 /**
  * The Chat screens' client over the desktop backend, which owns all execution.
- * Implements the 6 boot/overview methods directly and dynamically loads the
- * full schema-validated client on first call to any other method.
+ * Implements the boot/overview/attention/catalog methods directly and
+ * dynamically loads the full schema-validated client on first call to any other method.
  */
 export function createHostChatClient(
   bridge: HostBridge = tauriBridge(),
@@ -102,7 +269,7 @@ export function createHostChatClient(
   };
   function subscribeTo<T>(
     event: string,
-    schema: z.ZodType<T>,
+    schema: GuardLike<T>,
     listener: (value: T) => void,
   ) {
     let stopped = false;
@@ -123,6 +290,8 @@ export function createHostChatClient(
     ChatClient,
     | "overview"
     | "subscribeOverview"
+    | "listAttentionChats"
+    | "harnessCatalog"
     | "onOpenRequested"
     | "onQuitRequested"
     | "answerQuit"
@@ -131,6 +300,10 @@ export function createHostChatClient(
     overview: async () => chatOverviewSchema.parse(await call("chat_overview")),
     subscribeOverview: (listener) =>
       subscribeTo("chat-overview", chatOverviewSchema, listener),
+    listAttentionChats: async (): Promise<AttentionChats> =>
+      bootAttentionChatsSchema.parse(await call("chat_list_attention")),
+    harnessCatalog: async (): Promise<HarnessInfo[]> =>
+      g.array(bootHarnessInfoSchema).parse(await call("chat_harness_catalog")),
     onOpenRequested: (listener) =>
       subscribeTo("chat-open-requested", openRequestSchema, listener),
     onQuitRequested: (listener) =>

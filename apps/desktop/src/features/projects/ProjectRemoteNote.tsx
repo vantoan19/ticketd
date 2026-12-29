@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { X } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -122,7 +122,7 @@ export function ProjectRemoteNote({
             label="Dismiss Project remote note"
             onClick={() => setDismissed((old) => new Set(old).add(noticeKey))}
           >
-            <X />
+            <DesktopIcon name="X" size="inherit" />
           </IconButton>
         </Alert>
       )}

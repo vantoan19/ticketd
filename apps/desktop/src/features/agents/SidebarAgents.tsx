@@ -10,9 +10,9 @@ import { useRecentFirst } from "@/components/layout/use-folded-rows";
 import { agentActivity } from "@/features/agents/activity";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { AgentRoute } from "@/features/agents/route";
-import { useAgentReads } from "@/features/agents/use-activity";
+import { useAgentReads } from "@/features/agents/use-agent-reads";
 import { useChatList } from "@/features/chats/chat-contexts";
-import "@/features/agents/agents.css";
+import "@/features/agents/agent-face.css";
 
 const SHOWN = 3;
 

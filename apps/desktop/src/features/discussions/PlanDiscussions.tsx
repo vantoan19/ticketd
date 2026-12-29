@@ -2,11 +2,12 @@
  * Comments on a Plan, with those on its spec Document beside them: a requirement keeps
  * one discussion, owned by the spec, wherever it is read from.
  */
-import { useContext, useEffect, useRef, useState } from "react";
+import { use, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
-import { useChatFeature } from "@/features/chats/use-chats";
+import { ChatFeatureContext } from "@/features/chats/use-chats";
+import { useVisible } from "@/lib/workspace-reads";
 import { agentRequests, type AskTarget } from "@/lib/api/agent-requests";
 import { discussions, type Discussion } from "@/lib/api/discussions";
 import type { View } from "@/lib/api/plans";
@@ -59,8 +60,10 @@ export function PlanDiscussions({
   };
   const [draft, setDraft] = useKept(`comment:${planId}`, "");
   const back = useReturnedDiscussion(planId);
+  const visible = useVisible();
   // Also moves when an Agent's Chat does, so pickup is shown as it happens.
-  const { revision } = useChatFeature();
+  // Skip subscribing while closed or hidden so live Chat streaming never redraws idle surfaces.
+  const revision = open && visible ? use(ChatFeatureContext).revision : 0;
   const toggle = useRef<HTMLButtonElement>(null);
   const onPlan = useDiscussionList({
     sourceId: planId,

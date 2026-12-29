@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { faceOf, type FaceKey } from "@/features/agents/faces";
-import "@/features/agents/agents.css";
+import "@/features/agents/agent-face.css";
 
 const ART: Record<FaceKey, { tint: string; art: ReactNode }> = {
   owl: {

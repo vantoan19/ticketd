@@ -9,6 +9,7 @@ import type {
 } from "@/features/chats/client";
 import type { Pick as HarnessPick } from "@/features/chats/harness-selection";
 import { clearQuoteDrafts, type Quote } from "@/features/chats/quotes";
+import { registerChatDraftDiscarder } from "@/features/chats/draft-discard";
 import type { FailureDescription } from "@/lib/api/describe-failure";
 import {
   ComposerAttachments,
@@ -508,3 +509,5 @@ export function hasDraft(client: ChatClient, id: string): boolean {
 export const arrivals = new Map<string, string>();
 /** Structured send failure carried into a newly branched Chat, shown once with Details. */
 export const arrivalFailures = new Map<string, FailureDescription>();
+
+registerChatDraftDiscarder(discardChatDrafts);

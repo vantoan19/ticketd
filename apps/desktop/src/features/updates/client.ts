@@ -1,60 +1,53 @@
 import { listen } from "@tauri-apps/api/event";
-import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
-import { lazySchema } from "@/lib/api/lazy-schema";
+import { g, type Infer } from "@/lib/wire-guard";
 
-const updateInfo = lazySchema(() =>
-  z.object({
-    version: z.string(),
-    release_url: z.url(),
-    upgrades_workspace: z.boolean(),
+const updateInfo = g.object({
+  version: g.string(),
+  release_url: g.url(),
+  upgrades_workspace: g.boolean(),
+});
+
+const snapshot = g.intersection(
+  g.object({
+    revision: g.number().int().nonnegative(),
+    automatic: g.boolean(),
+    dismissed: g.boolean(),
+    install_on_quit: g.boolean(),
   }),
-);
-
-const snapshot = lazySchema(() =>
-  z.intersection(
-    z.object({
-      revision: z.number().int().nonnegative(),
-      automatic: z.boolean(),
-      dismissed: z.boolean(),
-      install_on_quit: z.boolean(),
+  g.discriminatedUnion("status", [
+    g.object({ status: g.literal("unavailable") }),
+    g.object({ status: g.literal("idle") }),
+    g.object({ status: g.literal("checking") }),
+    g.object({ status: g.literal("up_to_date"), checked_at: g.number() }),
+    g.object({ status: g.literal("check_failed") }),
+    g.object({
+      status: g.literal("downloading"),
+      update: updateInfo,
+      percent: g.number().int().min(0).max(100).nullable(),
+      manual: g.boolean(),
     }),
-    z.discriminatedUnion("status", [
-      z.object({ status: z.literal("unavailable") }),
-      z.object({ status: z.literal("idle") }),
-      z.object({ status: z.literal("checking") }),
-      z.object({ status: z.literal("up_to_date"), checked_at: z.number() }),
-      z.object({ status: z.literal("check_failed") }),
-      z.object({
-        status: z.literal("downloading"),
-        update: updateInfo,
-        percent: z.number().int().min(0).max(100).nullable(),
-        manual: z.boolean(),
-      }),
-      z.object({
-        status: z.literal("download_failed"),
-        update: updateInfo,
-        error: z.string(),
-        verification_failed: z.boolean(),
-      }),
-      z.object({ status: z.literal("manual_install"), update: updateInfo }),
-      z.object({ status: z.literal("ready"), update: updateInfo }),
-      z.object({ status: z.literal("closing_chats"), update: updateInfo }),
-      z.object({ status: z.literal("installing"), update: updateInfo }),
-    ]),
-  ),
+    g.object({
+      status: g.literal("download_failed"),
+      update: updateInfo,
+      error: g.string(),
+      verification_failed: g.boolean(),
+    }),
+    g.object({ status: g.literal("manual_install"), update: updateInfo }),
+    g.object({ status: g.literal("ready"), update: updateInfo }),
+    g.object({ status: g.literal("closing_chats"), update: updateInfo }),
+    g.object({ status: g.literal("installing"), update: updateInfo }),
+  ]),
 );
 
-const runningWork = lazySchema(() =>
-  z.object({
-    chats: z.number().int().nonnegative(),
-    runs: z.number().int().nonnegative(),
-  }),
-);
+const runningWork = g.object({
+  chats: g.number().int().nonnegative(),
+  runs: g.number().int().nonnegative(),
+});
 
-export type UpdateInfo = z.infer<typeof updateInfo>;
-export type UpdateSnapshot = z.infer<typeof snapshot>;
-export type RunningWork = z.infer<typeof runningWork>;
+export type UpdateInfo = Infer<typeof updateInfo>;
+export type UpdateSnapshot = Infer<typeof snapshot>;
+export type RunningWork = Infer<typeof runningWork>;
 
 export const updateClient = {
   async state() {

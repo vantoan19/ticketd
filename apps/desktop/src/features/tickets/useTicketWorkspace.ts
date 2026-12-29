@@ -1,4 +1,4 @@
-import { agentsRead } from "@/features/agents/reads";
+import { agentsRead } from "@/features/agents/reads-boot";
 import { assignedName } from "./agent-picking";
 import {
   AGENT,

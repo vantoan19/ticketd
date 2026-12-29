@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 import { draftRetention, type DraftRetention } from "./api/attachments";
 import { invoke, isWorkspaceCode, toFailure } from "./api/bridge-failure";
 import { lazyView } from "@/app/lazy-view";
@@ -336,7 +336,7 @@ function RecoveryHost({ children }: { children: ReactNode }) {
       ) => {
         if (next.has(owner)) {
           if (
-            JSON.stringify(next.read(owner, z.unknown())) ===
+            JSON.stringify(next.read(owner, g.unknown())) ===
             JSON.stringify(payload)
           )
             return;
@@ -365,11 +365,11 @@ function RecoveryHost({ children }: { children: ReactNode }) {
           payload = { brief: raw, details: null, support: "" };
         }
         if (match[1] === "activity") {
-          const old = z
+          const old = g
             .object({
-              brief: z.string().optional(),
-              details: z.string().nullable().optional(),
-              support: z.string().optional(),
+              brief: g.string().optional(),
+              details: g.string().nullable().optional(),
+              support: g.string().optional(),
             })
             .passthrough()
             .parse(typeof payload === "object" ? payload : { brief: raw });
@@ -385,11 +385,11 @@ function RecoveryHost({ children }: { children: ReactNode }) {
               "",
           };
         }
-        const fields = z
+        const fields = g
           .object({
-            body: z.string().optional(),
-            brief: z.string().optional(),
-            details: z.string().nullable().optional(),
+            body: g.string().optional(),
+            brief: g.string().optional(),
+            details: g.string().nullable().optional(),
           })
           .passthrough()
           .parse(payload);
@@ -481,9 +481,7 @@ function RecoveryHost({ children }: { children: ReactNode }) {
     effectiveUpgrade?.state === "failed" &&
     effectiveUpgrade.revision > retriedRevision
   )
-    return (
-      <LazyUpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />
-    );
+    return <LazyUpgradeScreen upgrade={effectiveUpgrade} onRetry={retryOpen} />;
   if (upgradeScreen.shown && effectiveUpgrade && isRunning(effectiveUpgrade))
     return (
       <LazyUpgradeScreen

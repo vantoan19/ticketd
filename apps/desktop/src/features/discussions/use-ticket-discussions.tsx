@@ -14,6 +14,7 @@ export function useTicketDiscussions({
   reloadKey,
   column,
   readOnly,
+  active = true,
   onReturnToUpdate,
   onOpenTicket,
 }: {
@@ -26,6 +27,8 @@ export function useTicketDiscussions({
   /** The reading column holding the description and the updates. */
   column: HTMLElement | null;
   readOnly: boolean;
+  /** False while the Ticket page is kept mounted out of view. */
+  active?: boolean;
 }) {
   const source = useMemo<DiscussionSource | null>(
     () => (ticketId ? { kind: "ticket", id: ticketId } : null),
@@ -43,6 +46,7 @@ export function useTicketDiscussions({
     surface,
     whole: "Ticket",
     readOnly,
+    active,
     beforeWrite: saved,
     onReturnToUpdate,
     onOpenTicket,

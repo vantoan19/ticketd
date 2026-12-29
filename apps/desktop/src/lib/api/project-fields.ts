@@ -4,7 +4,8 @@ import { invoke } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import type { FieldType } from "@/lib/api/client";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { colorSchema, type TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import { colorZodSchema as colorSchema } from "@/lib/api/zod-shared";
 
 const fieldsSchema = lazySchema(() =>
   z.array(

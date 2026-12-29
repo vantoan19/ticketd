@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { toFailure } from "@/lib/api/bridge-failure";
 import { failureText } from "@/lib/api/describe-failure";
-import { whiteboardApi } from "./api";
 import type { NoteTarget } from "./Whiteboards";
 
 /** Follows links to boards and notes, and says which note the page is to show. */
@@ -20,8 +19,11 @@ export function useNoteLink(
     const asked = ++key.current;
     const noteId = link.note;
     // Wherever the notes are now; of several, the first still on a board.
-    void Promise.allSettled([noteId].flat().map(whiteboardApi.note)).then(
-      (read) => {
+    void import("./api-entry")
+      .then(({ whiteboardApi }) =>
+        Promise.allSettled([noteId].flat().map(whiteboardApi.note)),
+      )
+      .then((read) => {
         const found = read.find((each) => each.status === "fulfilled");
         if (found) {
           setTarget({ noteId, key: asked });
@@ -39,8 +41,7 @@ export function useNoteLink(
         });
         // A board on screen stays, and its Chat with it.
         if (!shown) openBoard(null);
-      },
-    );
+      });
   };
   return { target, show, open };
 }

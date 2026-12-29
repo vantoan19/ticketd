@@ -1748,7 +1748,7 @@ function Warnings({
   );
 }
 
-function Row({
+const Row = memo(function Row({
   row,
   harness,
   readOnly,
@@ -1820,7 +1820,7 @@ function Row({
         />
       );
   }
-}
+});
 
 /**
  * A stretch of a turn's work, between two progress notes. While it is in progress
@@ -1829,7 +1829,7 @@ function Row({
  * Then it folds to one muted row, which opens to its steps. A stretch that was
  * already done when it first showed starts folded; the person's own toggle wins.
  */
-function StretchView({
+const StretchView = memo(function StretchView({
   stretch,
   chatId,
   harness,
@@ -1947,7 +1947,7 @@ function StretchView({
         ))}
     </div>
   );
-}
+});
 
 /**
  * What a folded turn keeps visible under its work line, in order: receipts,

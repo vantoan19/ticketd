@@ -1,53 +1,4 @@
 /* Saved Agents, drawn from the Desktop 73 Agent screens. */
-.agent-face {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  overflow: hidden;
-  width: 24px;
-  height: 24px;
-  padding: 2px;
-  --agent-face-radius: var(--radius-card);
-  border-radius: var(--agent-face-radius);
-  background: var(--muted);
-  color: var(--foreground);
-  font-size: 12px;
-  line-height: 1;
-}
-.agent-face svg {
-  width: 100%;
-  height: 100%;
-}
-.agent-face[data-size="18"] {
-  width: 18px;
-  height: 18px;
-  padding: 1px;
-  --agent-face-radius: var(--radius-segment);
-  margin-inline: -1px;
-}
-.agent-face[data-size="20"] {
-  width: 20px;
-  height: 20px;
-  --agent-face-radius: 6px;
-}
-.agent-face[data-size="28"] {
-  width: 28px;
-  height: 28px;
-}
-.agent-face[data-size="48"] {
-  width: 48px;
-  height: 48px;
-  padding: 4px;
-  border-radius: var(--radius-panel);
-  font-size: 24px;
-}
-.agent-face[data-size="64"] {
-  width: 64px;
-  height: 64px;
-  padding: 5px;
-  border-radius: var(--radius-panel);
-  font-size: 32px;
-}
 .agent-page-frame {
   position: relative;
   display: flex;
@@ -107,10 +58,6 @@
 }
 .agent-bar-actions > [data-variant="default"] {
   margin-left: 4px;
-}
-/* The sidebar's add button stands in the heading's 30px row. */
-.sidebar-heading [data-slot="button"] {
-  color: var(--icon-foreground);
 }
 .agent-scroll {
   flex: 1;
@@ -854,17 +801,6 @@
 /* A failed read of what the Agents do sits above the rows, not on them. */
 .agent-ledger > [data-slot="failure-alert"] {
   margin-bottom: 12px;
-}
-
-/* In the sidebar the handle gives way to the name, as in the directory. */
-.sidebar-nav[aria-label="Personal Agents"] .sidebar-count {
-  flex: 0 1000 auto;
-  min-width: 0;
-}
-.sidebar-nav[aria-label="Personal Agents"] .sidebar-count > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* An Agent with no job line still keeps its button clear of its name. */

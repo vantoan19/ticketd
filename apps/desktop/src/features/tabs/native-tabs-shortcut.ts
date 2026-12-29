@@ -1,29 +1,26 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useEffectEvent } from "react";
-import { z } from "zod";
-import { lazySchema } from "@/lib/api/lazy-schema";
+import { g, type Infer } from "@/lib/wire-guard";
 
 export const TABS_SHORTCUT_EVENT = "ticketd://tabs-shortcut";
 
-const tabsShortcutSchema = lazySchema(() =>
-  z.enum([
-    "command-palette",
-    "open-terminal",
-    "new-terminal",
-    "close-tab",
-    "select-tab-1",
-    "select-tab-2",
-    "select-tab-3",
-    "select-tab-4",
-    "select-tab-5",
-    "select-tab-6",
-    "select-tab-7",
-    "select-tab-8",
-    "select-tab-9",
-  ]),
-);
+const tabsShortcutSchema = g.enum([
+  "command-palette",
+  "open-terminal",
+  "new-terminal",
+  "close-tab",
+  "select-tab-1",
+  "select-tab-2",
+  "select-tab-3",
+  "select-tab-4",
+  "select-tab-5",
+  "select-tab-6",
+  "select-tab-7",
+  "select-tab-8",
+  "select-tab-9",
+]);
 
-export type TabsShortcutCommand = z.infer<typeof tabsShortcutSchema>;
+export type TabsShortcutCommand = Infer<typeof tabsShortcutSchema>;
 
 export const TABS_SHORTCUT_BLOCKING_LAYER =
   '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"])';

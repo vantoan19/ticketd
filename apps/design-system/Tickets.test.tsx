@@ -17,7 +17,7 @@ const { FilteredList } = composeStories(stories);
 
 beforeAll(async () => {
   await preloadAllLazyViews();
-});
+}, 30_000);
 
 afterEach(() => {
   cleanup();

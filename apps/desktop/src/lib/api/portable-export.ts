@@ -1,7 +1,7 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { z } from "zod";
-import { driveCopyStatusSchema } from "./attachments";
+import { driveCopyStatusSchema } from "./attachments-schemas";
 
 export type MarkdownExportSource =
   | { kind: "document"; id: string }

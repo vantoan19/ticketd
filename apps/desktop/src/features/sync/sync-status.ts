@@ -20,13 +20,21 @@ export type SyncNavigation = {
 };
 
 /** Without a provider (a view rendered alone) nothing syncs and nothing is shown. */
-export const SyncStatusContext = createContext<SyncStatusValue>({
+const defaultSyncStatus: SyncStatusValue = {
   status: null,
   apply: () => {},
   refresh: () => Promise.reject(new Error("sync status is not available")),
   openSettings: () => {},
   openReview: () => {},
-});
+};
+
+export const SyncStatusContext =
+  createContext<SyncStatusValue>(defaultSyncStatus);
+
+/** True when mounted inside `SyncStatusProvider` (so `status.needs_review` is live). */
+export function useHasSyncStatusProvider(): boolean {
+  return useContext(SyncStatusContext) !== defaultSyncStatus;
+}
 
 /** How the app shell opens Settings › Sync and the records to review; see `useSyncNavigation`. */
 export const SyncNavigationContext = createContext<

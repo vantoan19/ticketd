@@ -1,62 +1,53 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { historyEntrySchema } from "@/lib/api/history";
-import { lazySchema } from "@/lib/api/lazy-schema";
 import { askForNotifications } from "@/lib/notification-permission";
 import { ticketStatuses } from "@/lib/statuses";
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 import type { InboxAttention as WireInboxAttention } from "./bindings/InboxAttention";
 import type { InboxEntry as WireInboxEntry } from "./bindings/InboxEntry";
 import type { ValidatedWire } from "./validated-wire";
 
-const entrySchema = lazySchema(() =>
-  z.object({
-    id: z.number(),
-    reference: z.string(),
-    title: z.string(),
-    kind: z.string(),
-    from_value: z.string(),
-    to_value: z.string(),
-    from_project_status: projectStatusRefSchema.optional(),
-    to_project_status: projectStatusRefSchema.optional(),
-    timestamp: z.string(),
-    read: z.boolean(),
-    deleted: z.boolean().optional(),
-    editing_agent: z
-      .string()
-      .nullish()
-      .transform((agent) => agent ?? null),
-  }),
-);
+const entrySchema = g.object({
+  id: g.number(),
+  reference: g.string(),
+  title: g.string(),
+  kind: g.string(),
+  from_value: g.string(),
+  to_value: g.string(),
+  from_project_status: projectStatusRefSchema.optional(),
+  to_project_status: projectStatusRefSchema.optional(),
+  timestamp: g.string(),
+  read: g.boolean(),
+  deleted: g.boolean().optional(),
+  editing_agent: g
+    .string()
+    .nullish()
+    .transform((agent) => agent ?? null),
+});
 
 export type Entry = ValidatedWire<typeof entrySchema, WireInboxEntry>;
 
-const reviewStateSchema = lazySchema(() =>
-  z.object({
-    reference: z.string(),
-    status: z.enum(ticketStatuses),
-    project_status: projectStatusRefSchema.optional(),
-    latest_status_change: historyEntrySchema.nullable(),
-    status_history_number: z.number().int().positive().optional(),
-    current_review_entry_id: z.number().int().positive().nullish(),
-    current_review_transition: historyEntrySchema.nullish(),
-  }),
-);
+const reviewStateSchema = g.object({
+  reference: g.string(),
+  status: g.enum(ticketStatuses),
+  project_status: projectStatusRefSchema.optional(),
+  latest_status_change: historyEntrySchema.nullable(),
+  status_history_number: g.number().int().positive().optional(),
+  current_review_entry_id: g.number().int().positive().nullish(),
+  current_review_transition: historyEntrySchema.nullish(),
+});
 
-const reminderStateSchema = lazySchema(() =>
-  z.object({
-    reference: z.string(),
-    due_at: z.string(),
-  }),
-);
+const reminderStateSchema = g.object({
+  reference: g.string(),
+  due_at: g.string(),
+});
 
-const attentionSchema = lazySchema(() =>
-  z.object({
-    entries: z.array(entrySchema),
-    reviews: z.array(reviewStateSchema),
-    reminders: z.array(reminderStateSchema),
-  }),
-);
+const attentionSchema = g.object({
+  entries: g.array(entrySchema),
+  reviews: g.array(reviewStateSchema),
+  reminders: g.array(reminderStateSchema),
+});
 
 export type InboxAttention = ValidatedWire<
   typeof attentionSchema,
@@ -68,7 +59,7 @@ export const inboxClient = {
     return attentionSchema.parse(await invoke("inbox_attention"));
   },
   async list(options: { offset: number; limit: number; unreadOnly: boolean }) {
-    return z.array(entrySchema).parse(await invoke("inbox", options));
+    return g.array(entrySchema).parse(await invoke("inbox", options));
   },
   async setRead(
     ids: number[],
@@ -82,7 +73,7 @@ export const inboxClient = {
     });
   },
   async reminder(reference: string) {
-    return z
+    return g
       .string()
       .nullable()
       .parse(await invoke("reminder", { reference }));
@@ -102,7 +93,7 @@ export const inboxClient = {
     if (dueAt) void askForNotifications();
   },
   async isFollowing(reference: string) {
-    return z.boolean().parse(await invoke("is_following", { reference }));
+    return g.boolean().parse(await invoke("is_following", { reference }));
   },
   async setFollowing(reference: string, following: boolean) {
     await invoke("set_following", {

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { g, type GuardLike } from "@/lib/wire-guard";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
 import type { ChatAttachment } from "@/features/chats/client";
 import { clearMainObjectViewMemory } from "./record-tab-navigation";
@@ -156,67 +156,67 @@ export function tabKey(target: TabTarget): string {
   return encodeURIComponent(targetIdentity(target));
 }
 
-const sentTabSchema = z.object({
-  kind: z.literal("sent"),
-  title: z.string(),
-  file: z.object({ id: z.string(), name: z.string(), media_type: z.string() }),
+const sentTabSchema = g.object({
+  kind: g.literal("sent"),
+  title: g.string(),
+  file: g.object({ id: g.string(), name: g.string(), media_type: g.string() }),
 });
 
-const imageTabSchema = z.object({
-  kind: z.literal("image"),
-  title: z.string(),
-  path: z.string(),
-  src: z.string().optional().catch(undefined),
+const imageTabSchema = g.object({
+  kind: g.literal("image"),
+  title: g.string(),
+  path: g.string(),
+  src: g.string().optional().catch(undefined),
 });
 
-const diffTabSchema = z.object({
-  kind: z.literal("diff"),
-  title: z.string(),
-  path: z.string(),
-  toolId: z.string().optional().catch(undefined),
+const diffTabSchema = g.object({
+  kind: g.literal("diff"),
+  title: g.string(),
+  path: g.string(),
+  toolId: g.string().optional().catch(undefined),
   line: finiteNumber,
   jumpId: finiteNumber,
 });
 
-const outputTabSchema = z.object({
-  kind: z.literal("output"),
-  title: z.string(),
-  id: z.string(),
-  output: z.object({
-    command: z.string(),
-    text: z.string(),
-    wrap: z.boolean(),
+const outputTabSchema = g.object({
+  kind: g.literal("output"),
+  title: g.string(),
+  id: g.string(),
+  output: g.object({
+    command: g.string(),
+    text: g.string(),
+    wrap: g.boolean(),
   }),
-  toolId: z.string().optional().catch(undefined),
+  toolId: g.string().optional().catch(undefined),
 });
 
-const backgroundTaskTabSchema = z.object({
-  kind: z.literal("background-task"),
-  title: z.string(),
-  taskId: z.string(),
+const backgroundTaskTabSchema = g.object({
+  kind: g.literal("background-task"),
+  title: g.string(),
+  taskId: g.string(),
 });
 
-const documentTabSchema = z.object({
-  kind: z.literal("document"),
-  title: z.string(),
-  id: z.string().min(1),
+const documentTabSchema = g.object({
+  kind: g.literal("document"),
+  title: g.string(),
+  id: g.string().min(1),
 });
 
-const chatTabSchema = z.object({
-  kind: z.literal("chat"),
-  title: z.string(),
-  chatId: z.string().min(1),
+const chatTabSchema = g.object({
+  kind: g.literal("chat"),
+  title: g.string(),
+  chatId: g.string().min(1),
 });
 
-const fileTabSchema = z.object({
-  kind: z.literal("file"),
-  title: z.string(),
-  path: z.string().min(1),
+const fileTabSchema = g.object({
+  kind: g.literal("file"),
+  title: g.string(),
+  path: g.string().min(1),
   line: finiteNumber,
   jumpId: finiteNumber,
 });
 
-const tabTargetSchema = z.discriminatedUnion("kind", [
+const tabTargetSchema = g.discriminatedUnion("kind", [
   attachmentTabSchema,
   sentTabSchema,
   imageTabSchema,
@@ -248,7 +248,7 @@ function upgradeLegacyTerminal(raw: unknown): unknown {
 /** Parses one saved tab; unknown kinds and invalid entries return `null`. */
 export function parseTabTarget(raw: unknown): TabTarget | null {
   return parsePersistedTab<TabTarget>(
-    tabTargetSchema as z.ZodType<TabTarget>,
+    tabTargetSchema as GuardLike<TabTarget>,
     upgradeLegacyTerminal(raw),
   );
 }

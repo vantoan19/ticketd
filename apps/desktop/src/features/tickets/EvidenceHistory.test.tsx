@@ -10,7 +10,7 @@ import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { PlanEvidence } from "@/features/plans/record/PlanEvidence";
-import { evidencePageSchema } from "@/lib/api/client";
+import { evidencePageSchema } from "@/lib/api/client-evidence-schemas";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { OpenEvidence } from "./evidence-test-support";
 

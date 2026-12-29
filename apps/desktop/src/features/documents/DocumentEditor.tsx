@@ -116,6 +116,7 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { useRecordSyncState } from "@/features/sync/record-sync";
+import { useSteady } from "@/lib/steady";
 import "./documents.css";
 
 // Its Markdown reader is the editor's, loaded only when two versions are compared.
@@ -1606,23 +1607,33 @@ function RecoveredDocumentEditor({
   const passages = [
     ...new Set(mentions.flatMap((item) => item.passages)),
   ].filter((passage) => !bareLinkLabel(passage));
+  const openDocument = useSteady((id: string) =>
+    navigate(() => onOpenDocument?.(id)),
+  );
+  const openPlan = useSteady((id: string) => navigate(() => onOpenPlan?.(id)));
+  const openTicket = useSteady((reference: string) =>
+    navigate(() => onOpenTicket?.(reference)),
+  );
+  const handleReaderChange = useSteady((value: string) => {
+    // Their own tick is not news to them.
+    setOpenedBody(null);
+    const next = body.slice(0, body.length - readSource.length) + value;
+    const changed = next !== draft.current.body;
+    draft.current = { ...draft.current, body: next };
+    setBody(next);
+    if (changed) onDirtyEdit?.();
+  });
   const passageView = (passage: string) => (
     <DocumentNavigation.Provider
       key={passage}
-      value={onOpenDocument ? (id) => navigate(() => onOpenDocument(id)) : null}
+      value={onOpenDocument ? openDocument : null}
     >
-      <PlanNavigation.Provider
-        value={onOpenPlan ? (id) => navigate(() => onOpenPlan(id)) : null}
-      >
+      <PlanNavigation.Provider value={onOpenPlan ? openPlan : null}>
         <div className="document-passage">
           <MarkdownDocument
             revision={workspaceRevision}
             source={passage}
-            select={
-              onOpenTicket
-                ? (reference) => navigate(() => onOpenTicket(reference))
-                : undefined
-            }
+            select={onOpenTicket ? openTicket : undefined}
           />
         </div>
       </PlanNavigation.Provider>
@@ -2809,43 +2820,17 @@ function RecoveredDocumentEditor({
             />
           ) : (
             <DocumentNavigation.Provider
-              value={
-                onOpenDocument
-                  ? (id) => navigate(() => onOpenDocument(id))
-                  : null
-              }
+              value={onOpenDocument ? openDocument : null}
             >
-              <PlanNavigation.Provider
-                value={
-                  onOpenPlan ? (id) => navigate(() => onOpenPlan(id)) : null
-                }
-              >
+              <PlanNavigation.Provider value={onOpenPlan ? openPlan : null}>
                 <MarkdownDocument
                   revision={workspaceRevision}
                   changed={since?.offsets}
-                  onChange={
-                    locked
-                      ? undefined
-                      : (value) => {
-                          // Their own tick is not news to them.
-                          setOpenedBody(null);
-                          const next =
-                            body.slice(0, body.length - readSource.length) +
-                            value;
-                          const changed = next !== draft.current.body;
-                          draft.current = { ...draft.current, body: next };
-                          setBody(next);
-                          if (changed) onDirtyEdit?.();
-                        }
-                  }
+                  onChange={locked ? undefined : handleReaderChange}
                   source={readSource}
                   headings={outline}
                   folding={reader ? folds : undefined}
-                  select={
-                    onOpenTicket
-                      ? (reference) => navigate(() => onOpenTicket(reference))
-                      : undefined
-                  }
+                  select={onOpenTicket ? openTicket : undefined}
                 />
               </PlanNavigation.Provider>
             </DocumentNavigation.Provider>

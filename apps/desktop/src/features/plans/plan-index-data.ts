@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   liveTicketAgents,
   type TicketAgent,
@@ -61,26 +62,40 @@ const agentTicketsRead = read({
   failure: "load the agents working in Plans",
 });
 
+const EMPTY_PLAN_AGENTS: ReadonlyMap<string, TicketAgent[]> = new Map();
+
 /** The agents at work in each Plan, each counted once. */
 export function usePlanAgents() {
   const digest = useTicketAgentDigest();
-  const working = [...(digest ?? [])]
-    .flatMap(([id, agents]) => (liveTicketAgents(agents).length ? [id] : []))
-    .sort()
-    .slice(0, EVERY_TICKET.limit);
-  const { value } = useRead(
-    agentTicketsRead,
-    working.length ? working.join(" ") : skip,
-  );
-  const plans = new Map<string, Map<string, TicketAgent>>();
-  for (const ticket of value ?? []) {
-    if (!ticket.plan_id) continue;
-    const agents = plans.get(ticket.plan_id) ?? new Map();
-    for (const agent of liveTicketAgents(digest?.get(ticket.id)))
-      agents.set(agent.id, agent);
-    plans.set(ticket.plan_id, agents);
-  }
-  return new Map(
-    [...plans].map(([plan, agents]) => [plan, [...agents.values()]]),
-  );
+  const workingKey = useMemo(() => {
+    if (!digest || digest.size === 0) return "";
+    const working: string[] = [];
+    for (const [id, agents] of digest) {
+      if (liveTicketAgents(agents).length > 0) working.push(id);
+    }
+    working.sort();
+    return working.slice(0, EVERY_TICKET.limit).join(" ");
+  }, [digest]);
+  const { value } = useRead(agentTicketsRead, workingKey ? workingKey : skip);
+  return useMemo(() => {
+    if (!value?.length || !digest) return EMPTY_PLAN_AGENTS;
+    const plans = new Map<string, Map<string, TicketAgent>>();
+    for (const ticket of value) {
+      if (!ticket.plan_id) continue;
+      const live = liveTicketAgents(digest.get(ticket.id));
+      if (live.length === 0) continue;
+      let agents = plans.get(ticket.plan_id);
+      if (!agents) {
+        agents = new Map();
+        plans.set(ticket.plan_id, agents);
+      }
+      for (const agent of live) agents.set(agent.id, agent);
+    }
+    if (plans.size === 0) return EMPTY_PLAN_AGENTS;
+    const result = new Map<string, TicketAgent[]>();
+    for (const [plan, agents] of plans) {
+      result.set(plan, [...agents.values()]);
+    }
+    return result;
+  }, [digest, value]);
 }

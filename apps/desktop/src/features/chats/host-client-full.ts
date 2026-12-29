@@ -1,6 +1,6 @@
-import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
+import { projectStatusRefZodSchema as projectStatusRefSchema } from "@/lib/api/zod-shared";
 import { z } from "zod";
-import { rawBytes } from "@/lib/api/attachments";
+import { rawBytes } from "@/lib/api/attachments-schemas";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { sectionSchema } from "@/lib/api/agent-requests";
@@ -42,6 +42,7 @@ import {
   worktreeFolderSchema,
 } from "@/features/chats/client";
 import { stoppingSchema } from "@/features/chats/client-core";
+import { g, type GuardLike } from "@/lib/wire-guard";
 import { projectSchema } from "@/lib/api/client";
 import { typedReference } from "@/features/tickets/ticket-references";
 import {
@@ -180,10 +181,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     await call(command, args);
   };
   const listProjects = async () =>
-    z.array(projectSchema).parse(await call("list_projects"));
+    g.array(projectSchema).parse(await call("list_projects"));
   function subscribeTo<T>(
     event: string,
-    schema: z.ZodType<T>,
+    schema: GuardLike<T>,
     listener: (value: T) => void,
   ) {
     let stopped = false;

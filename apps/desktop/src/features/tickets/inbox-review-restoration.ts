@@ -1,23 +1,23 @@
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 import type { Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 
-const transitionSchema = z.object({
-  kind: z.literal("status"),
-  from_value: z.string(),
-  to_value: z.literal("In review"),
-  timestamp: z.string(),
-  editing_agent: z.string().nullable(),
+const transitionSchema = g.object({
+  kind: g.literal("status"),
+  from_value: g.string(),
+  to_value: g.literal("In review"),
+  timestamp: g.string(),
+  editing_agent: g.string().nullable(),
 });
-const restorationSchema = z.object({
-  id: z.number(),
-  reference: z.string(),
-  originalTimestamp: z.string(),
-  originalAgent: z.string(),
+const restorationSchema = g.object({
+  id: g.number(),
+  reference: g.string(),
+  originalTimestamp: g.string(),
+  originalAgent: g.string(),
   transition: transitionSchema,
 });
-const restorationsSchema = z.array(restorationSchema);
-export type ReviewRestoration = z.infer<typeof restorationSchema>;
+const restorationsSchema = g.array(restorationSchema);
+export type ReviewRestoration = Infer<typeof restorationSchema>;
 const PREFIX = "ticketd.inbox-review-undo:";
 const key = (workspaceId: string) => `${PREFIX}${workspaceId}`;
 

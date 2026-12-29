@@ -14,7 +14,6 @@ import {
 import { m } from "motion/react";
 import { Presence } from "@/components/ui/motion";
 import { blur, exitTransition } from "@/lib/motion-tokens";
-import { ArchiveRestore, Layers, Ticket as TicketIcon, X } from "@/lib/icons";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Kbd } from "@/components/ui/kbd";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
@@ -353,7 +352,7 @@ function TicketListBody({
             void runRemove();
           }}
         >
-          <X />
+          <DesktopIcon name="X" size="inherit" />
         </IconButton>
       );
     },
@@ -592,7 +591,7 @@ function TicketListBody({
     />
   ) : planScope ? (
     <EmptyState
-      icon={<Layers />}
+      icon={<DesktopIcon name="Layers" size="inherit" />}
       {...copyProps(
         emptyCopy(addDisabled ? "plan-archived" : "plan-empty", {
           name: scopedPlan?.name ?? scopeName,
@@ -621,22 +620,22 @@ function TicketListBody({
     />
   ) : navigation.kind === "ready" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-ready"))}
     />
   ) : navigation.kind === "progress" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-progress"))}
     />
   ) : navigation.project === "unlinked" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-no-project"))}
     />
   ) : navigation.project !== "all" ? (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(
         emptyCopy(
           archivedProject ? "tickets-project-archived" : "tickets-project",
@@ -658,7 +657,7 @@ function TicketListBody({
     />
   ) : (
     <EmptyState
-      icon={<TicketIcon />}
+      icon={<DesktopIcon name="Ticket" size="inherit" />}
       {...copyProps(emptyCopy("tickets-first-run"))}
       action={
         <Button
@@ -734,7 +733,7 @@ function TicketListBody({
               {archivedProject && (
                 <PaneHeaderButton
                   variant="outline"
-                  icon={<ArchiveRestore />}
+                  icon={<DesktopIcon name="ArchiveArrowUp" size="inherit" />}
                   label="Reactivate"
                   disabled={projectLifecycle.pending.has(archivedProject.id)}
                   onClick={(event) => {

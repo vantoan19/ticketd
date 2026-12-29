@@ -3,7 +3,8 @@ import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
 import { lazySchema } from "@/lib/api/lazy-schema";
-import { colorSchema, type TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
+import { colorZodSchema as colorSchema } from "@/lib/api/zod-shared";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
 
 const statusesSchema = lazySchema(() =>

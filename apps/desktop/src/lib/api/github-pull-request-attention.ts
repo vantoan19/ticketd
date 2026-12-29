@@ -1,12 +1,12 @@
-import { z } from "zod";
+import { g } from "@/lib/wire-guard";
 import { invoke, structured } from "./bridge-failure";
 
-const deadlines = z
-  .array(z.iso.datetime())
+const deadlines = g
+  .array(g.iso.datetime())
   .transform((values) => values.map(Date.parse));
-const attentionSchema = z.array(
-  z.object({
-    reference: z.string(),
+const attentionSchema = g.array(
+  g.object({
+    reference: g.string(),
     checks_failed_until: deadlines,
     changes_requested_until: deadlines,
   }),

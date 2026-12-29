@@ -1,59 +1,59 @@
 import { Channel } from "@tauri-apps/api/core";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 import { invoke, structured } from "./bridge-failure";
 import { previewSchema } from "./sources";
 
-const hostSchema = z.object({
-  host: z.string(),
-  state: z.enum(["connected", "not_installed", "not_signed_in", "unavailable"]),
-  login: z.string().nullable(),
-  message: z.string().nullable(),
+const hostSchema = g.object({
+  host: g.string(),
+  state: g.enum(["connected", "not_installed", "not_signed_in", "unavailable"]),
+  login: g.string().nullable(),
+  message: g.string().nullable(),
 });
 
-const repositoryRuleSchema = z.object({
-  repository: z.string(),
-  assignee: z.string().nullable(),
-  labels: z.array(z.string()),
+const repositoryRuleSchema = g.object({
+  repository: g.string(),
+  assignee: g.string().nullable(),
+  labels: g.array(g.string()),
 });
 
 const repositorySchema = repositoryRuleSchema.extend({
-  project: z.object({ id: z.string(), name: z.string() }).nullable(),
-  project_login: z.string().nullable(),
-  tracked_tickets: z.number(),
-  last_refreshed_at: z.string().nullable(),
-  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  project: g.object({ id: g.string(), name: g.string() }).nullable(),
+  project_login: g.string().nullable(),
+  tracked_tickets: g.number(),
+  last_refreshed_at: g.string().nullable(),
+  error: g.object({ code: g.string(), message: g.string() }).nullable(),
 });
 
-const migrationNoticeSchema = z.object({
-  repository: z.string(),
-  message: z.string(),
+const migrationNoticeSchema = g.object({
+  repository: g.string(),
+  message: g.string(),
 });
 
-const projectSiteSchema = z.object({
-  project: z.object({ id: z.string(), name: z.string() }),
-  host: z.string(),
-  login: z.string().nullable(),
+const projectSiteSchema = g.object({
+  project: g.object({ id: g.string(), name: g.string() }),
+  host: g.string(),
+  login: g.string().nullable(),
 });
 
-const savedRepositoriesSchema = z.object({
-  id: z.literal("github"),
-  repositories: z.array(repositorySchema),
-  project_sites_without_rules: z.array(projectSiteSchema).optional(),
-  has_tracked_tickets: z.boolean().optional(),
+const savedRepositoriesSchema = g.object({
+  id: g.literal("github"),
+  repositories: g.array(repositorySchema),
+  project_sites_without_rules: g.array(projectSiteSchema).optional(),
+  has_tracked_tickets: g.boolean().optional(),
 });
 
-const readinessSnapshotSchema = z.object({
-  hosts: z.array(hostSchema),
-  migration_notices: z.array(migrationNoticeSchema),
+const readinessSnapshotSchema = g.object({
+  hosts: g.array(hostSchema),
+  migration_notices: g.array(migrationNoticeSchema),
 });
 
-export type GithubHost = z.infer<typeof hostSchema>;
-export type GithubRepositoryRule = z.infer<typeof repositoryRuleSchema>;
-export type GithubRepository = z.infer<typeof repositorySchema>;
-export type GithubProjectSite = z.infer<typeof projectSiteSchema>;
-export type GithubMigrationNotice = z.infer<typeof migrationNoticeSchema>;
-export type GithubSavedRepositories = z.infer<typeof savedRepositoriesSchema>;
-export type GithubReadinessSnapshot = z.infer<typeof readinessSnapshotSchema>;
+export type GithubHost = Infer<typeof hostSchema>;
+export type GithubRepositoryRule = Infer<typeof repositoryRuleSchema>;
+export type GithubRepository = Infer<typeof repositorySchema>;
+export type GithubProjectSite = Infer<typeof projectSiteSchema>;
+export type GithubMigrationNotice = Infer<typeof migrationNoticeSchema>;
+export type GithubSavedRepositories = Infer<typeof savedRepositoriesSchema>;
+export type GithubReadinessSnapshot = Infer<typeof readinessSnapshotSchema>;
 export type GithubIntegration = GithubSavedRepositories &
   GithubReadinessSnapshot;
 
@@ -130,7 +130,7 @@ export async function signInGithub(
   onCode: (code: string) => void,
 ) {
   const codes = new Channel<unknown>();
-  codes.onmessage = (value) => onCode(z.string().parse(value));
+  codes.onmessage = (value) => onCode(g.string().parse(value));
   return hostSchema.parse(
     await structured(invoke("start_github_sign_in", { host, codes })),
   );

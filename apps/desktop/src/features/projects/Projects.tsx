@@ -57,6 +57,7 @@ import { allowRemoval } from "@/lib/removal-guard";
 import { fileManagerName } from "@/lib/platform";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
 import { useProjectInstructionsSummaries } from "@/features/instructions/api";
+import { useVisible } from "@/lib/workspace-reads";
 import { ProjectInstructionsEditor } from "@/features/instructions/ProjectInstructionsEditor";
 import { projectInstructionOverrides } from "@/features/instructions/project-summary";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -346,34 +347,62 @@ export function Projects({
   // A second click lands on the row that moved up: ignore it for 400ms (P7).
   const lastRemoval = useRef(0);
 
+  const pageVisible = useVisible();
   useEffect(() => {
+    if (!pageVisible) return;
     let active = true;
-    for (const item of projects)
-      void client
-        .countTickets({ ...COUNT_FILTER, project: item.id })
-        .then((c) => {
-          if (!active) return;
-          const open = c.total - c.done - c.canceled - c.duplicate;
-          setCounts((old) => ({ ...old, [item.id]: { total: c.total, open } }));
-        })
-        .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [projects]);
-
-  useEffect(() => {
-    let active = true;
-    void client
+    const projectCounts = projects.map((item) =>
+      client.countTickets({ ...COUNT_FILTER, project: item.id }).then((c) => ({
+        id: item.id,
+        total: c.total,
+        open: c.total - c.done - c.canceled - c.duplicate,
+      })),
+    );
+    const unassignedCount = client
       .countTickets({ ...COUNT_FILTER, project: null, unlinked: true })
-      .then((c) => {
-        if (active) setUnassigned(c.total);
-      })
-      .catch(() => {});
+      .then((c) => c.total);
+    void Promise.allSettled([
+      Promise.allSettled(projectCounts),
+      unassignedCount,
+    ]).then(([projectResults, unassignedResult]) => {
+      if (!active) return;
+      if (projectResults.status === "fulfilled") {
+        const updates: Record<string, TicketCount> = {};
+        let hasUpdates = false;
+        for (const result of projectResults.value) {
+          if (result.status === "fulfilled") {
+            updates[result.value.id] = {
+              total: result.value.total,
+              open: result.value.open,
+            };
+            hasUpdates = true;
+          }
+        }
+        if (hasUpdates) {
+          setCounts((old) => {
+            let next: Record<string, TicketCount> | null = null;
+            for (const [id, count] of Object.entries(updates)) {
+              const prev = old[id];
+              if (prev?.total === count.total && prev.open === count.open)
+                continue;
+              next ??= { ...old };
+              next[id] = count;
+            }
+            return next ?? old;
+          });
+        }
+      }
+      if (
+        unassignedResult.status === "fulfilled" &&
+        typeof unassignedResult.value === "number"
+      ) {
+        setUnassigned(unassignedResult.value);
+      }
+    });
     return () => {
       active = false;
     };
-  }, [projects]);
+  }, [projects, pageVisible]);
 
   const editing = projects.find((item) => item.id === editingId);
   const checkoutProject =

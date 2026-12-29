@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { useChatClient } from "@/features/chats/client";
+import { useChatClient } from "@/features/chats/client-core";
 import {
   useChatFeature,
   useTicketAgentDigest,

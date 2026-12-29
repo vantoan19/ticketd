@@ -1,4 +1,5 @@
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
+import "./bulk-controls.css";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,

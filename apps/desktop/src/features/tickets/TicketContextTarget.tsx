@@ -10,7 +10,7 @@ import {
 } from "@/lib/context-menu-policy";
 import type { BrowseTicket, Project } from "@/lib/api/client";
 import { LazyBulkTagDialog, LazyDuplicates } from "./LazyPickers";
-import { useTicketChanged } from "./open-ticket";
+import { useTicketChanged } from "./open-ticket/changed";
 import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
 import type { BoardColumnSpec } from "./board-columns";
 import { ticketsLabel, type PlanChoice } from "./ticket-actions-support";

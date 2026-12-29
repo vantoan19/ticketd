@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { readKey, type ReadSpec } from "./catalog";
@@ -55,27 +55,47 @@ export function useReadMany<V>(
     },
     reads.client,
   );
-  const outcomes = new Map(
-    unique.map((id, index) => [id, queries[index]] as const),
+  const outcomes = useMemo(
+    () => new Map(unique.map((id, index) => [id, queries[index]] as const)),
+    [unique, queries],
   );
-  const retry = useLatest(async (id?: string) => {
-    if (!shown) return;
-    const keys = id === undefined ? unique : [id];
-    await Promise.all(
-      keys.map((key) => {
-        const refetch = outcomes.get(key)?.refetch;
-        if (refetch) return reads.reread(readKey(spec, key), refetch);
-      }),
+  // Keep `.value` referentially stable while underlying query data entries are unchanged.
+  const [stableData, setStableData] = useState<{
+    ids: readonly string[];
+    values: readonly (V | null | undefined)[];
+    value: (id: string) => V | null | undefined;
+  }>(() => {
+    const values = unique.map((_, index) => queries[index]?.data);
+    const byId = new Map<string, V | null | undefined>(
+      unique.map((id, index) => [id, values[index]]),
     );
+    return { ids: unique, values, value: (id: string) => byId.get(id) };
   });
-  return {
-    shown,
-    value: (id: string) => outcomes.get(id)?.data,
-    current: (id: string) => {
+  const dataChanged =
+    unique.length !== stableData.ids.length ||
+    unique.some(
+      (id, index) =>
+        id !== stableData.ids[index] ||
+        !Object.is(queries[index]?.data, stableData.values[index]),
+    );
+  let valueFn = stableData.value;
+  if (dataChanged) {
+    const values = unique.map((_, index) => queries[index]?.data);
+    const byId = new Map<string, V | null | undefined>(
+      unique.map((id, index) => [id, values[index]]),
+    );
+    valueFn = (id: string) => byId.get(id);
+    setStableData({ ids: unique, values, value: valueFn });
+  }
+  const current = useCallback(
+    (id: string) => {
       const entry = outcomes.get(id);
       return Boolean(entry?.isSuccess && !entry.isStale);
     },
-    failure: (id: string) => {
+    [outcomes],
+  );
+  const failure = useCallback(
+    (id: string) => {
       const entry = outcomes.get(id);
       const error =
         entry?.error ??
@@ -87,6 +107,26 @@ export function useReadMany<V>(
             typeof spec.failure === "string" ? spec.failure : spec.failure(id),
           );
     },
-    retry,
-  };
+    [outcomes, reads, spec],
+  );
+  const retry = useLatest(async (id?: string) => {
+    if (!shown) return;
+    const keys = id === undefined ? unique : [id];
+    await Promise.all(
+      keys.map((key) => {
+        const refetch = outcomes.get(key)?.refetch;
+        if (refetch) return reads.reread(readKey(spec, key), refetch);
+      }),
+    );
+  });
+  return useMemo(
+    () => ({
+      shown,
+      value: valueFn,
+      current,
+      failure,
+      retry,
+    }),
+    [shown, valueFn, current, failure, retry],
+  );
 }

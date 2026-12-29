@@ -1,7 +1,8 @@
-import { z } from "zod";
-import { lazySchema } from "@/lib/api/lazy-schema";
+import { g } from "@/lib/wire-guard";
 
 /** A ticket's own status in its Project; absent for a built-in one. */
-export const projectStatusRefSchema = lazySchema(() =>
-  z.object({ id: z.string(), name: z.string(), color: z.string() }),
-);
+export const projectStatusRefSchema = g.object({
+  id: g.string(),
+  name: g.string(),
+  color: g.string(),
+});

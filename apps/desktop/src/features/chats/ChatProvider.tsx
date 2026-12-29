@@ -14,7 +14,7 @@ import {
   NO_CHAT_OVERVIEW,
   TicketAgentDigestContext,
 } from "@/features/chats/chat-contexts";
-import { discardChatDrafts } from "@/features/chats/drafts";
+import { discardLoadedChatDrafts } from "@/features/chats/draft-discard";
 import { SelectionAddToChat } from "@/features/chats/SelectionAddToChat";
 import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
@@ -112,7 +112,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       chatRequest,
       replaceWorkspace: () => {
         currentWorkspace.current += 1;
-        discardChatDrafts(client);
+        discardLoadedChatDrafts(client);
         setOverview(NO_CHAT_OVERVIEW);
         setWorkspaceGeneration(currentWorkspace.current);
         setOpenRequest(null);

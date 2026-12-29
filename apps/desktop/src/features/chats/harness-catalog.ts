@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { useChatClient, type ChatClient, type HarnessInfo } from "./client";
+import { useChatClient } from "./client-core";
+import type { ChatClient, HarnessInfo } from "./client";
 
 const EMPTY: readonly HarnessInfo[] = [];
 const stores = new WeakMap<ChatClient, ReturnType<typeof catalogStore>>();

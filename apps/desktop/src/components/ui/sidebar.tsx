@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import { PanelLeft } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Slot } from "radix-ui";
 
 import { lazyView } from "@/app/lazy-view";
@@ -201,7 +201,7 @@ function SidebarTrigger({
     >
       {children ?? (
         <>
-          <PanelLeft />
+          <DesktopIcon name="PanelLeft" size="inherit" />
           <span className="sr-only">Toggle Sidebar</span>
         </>
       )}

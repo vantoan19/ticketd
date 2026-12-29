@@ -1647,10 +1647,7 @@ function splitStreamingBlocks(
     const openFence = FENCE_OPEN_RE.exec(lineContent);
     const fenceMarker = openFence?.[1];
     const fenceInfo = openFence?.[2] ?? "";
-    if (
-      fenceMarker &&
-      !(fenceMarker[0] === "`" && fenceInfo.includes("`"))
-    ) {
+    if (fenceMarker && !(fenceMarker[0] === "`" && fenceInfo.includes("`"))) {
       fence = { char: fenceMarker[0]!, len: fenceMarker.length };
       continue;
     }
@@ -1760,10 +1757,7 @@ const MarkdownBlock = memo(
     sameNumberList(prev.chunkStarts, next.chunkStarts),
 );
 
-const BLOCK_MENTIONS = new WeakMap<
-  PlaceMentions,
-  Map<number, PlaceMentions>
->();
+const BLOCK_MENTIONS = new WeakMap<PlaceMentions, Map<number, PlaceMentions>>();
 
 function getBlockMentions(root: PlaceMentions, start: number): PlaceMentions {
   let store = BLOCK_MENTIONS.get(root);
@@ -1800,7 +1794,7 @@ function readBlockMentions(
   return found;
 }
 
-export function MarkdownDocument({
+export const MarkdownDocument = memo(function MarkdownDocument({
   source,
   select,
   revision,
@@ -1951,14 +1945,14 @@ export function MarkdownDocument({
   const groupProofs = richMedia || renderProofGroup !== undefined;
   const canSplitStreaming = Boolean(
     chunkStarts?.length &&
-      !headings &&
-      !ranges &&
-      !changed &&
-      !onChange &&
-      !mention &&
-      !source.includes("[^") &&
-      !REFERENCE_DEF_RE.test(source) &&
-      !MULTILINE_HTML_RE.test(source),
+    !headings &&
+    !ranges &&
+    !changed &&
+    !onChange &&
+    !mention &&
+    !source.includes("[^") &&
+    !REFERENCE_DEF_RE.test(source) &&
+    !MULTILINE_HTML_RE.test(source),
   );
   const streamingBlocks = useMemo(
     () =>
@@ -2095,4 +2089,4 @@ export function MarkdownDocument({
       </TicketNavigation.Provider>
     </div>
   );
-}
+});

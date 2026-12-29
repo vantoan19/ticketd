@@ -1,17 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRestorePoints } from "@/features/backups/restore-points";
-import {
-  useChatClient,
-  type HarnessStatus,
-} from "@/features/chats/client";
+import { useChatClient } from "@/features/chats/client-core";
+import type { HarnessStatus } from "@/features/chats/client";
+import type { UsageReading } from "@/features/chats/harness-store";
 import {
   USAGE_EXPIRY_MS,
   USAGE_FRESH_MS,
-  harnessStore,
   harnessTargetKey,
-  useAgentChecks,
-  type UsageReading,
-} from "@/features/chats/harness-store";
+  useLazyHarnessSummary,
+} from "@/features/chats/harness-store-bridge";
 import { githubRepositoryHost } from "@/features/settings/sources/github-repositories";
 import { SIGNED_OUT } from "@/features/settings/sources/source-rows";
 import { useSettingsState } from "@/features/settings/use-settings-state";
@@ -281,11 +278,9 @@ export function useSyncStatusSummary(): SyncStatusSummary {
   const { status } = useSyncStatus();
   const backups = useRestorePoints(false);
   const activity = useSourceActivity();
-  const { checks } = useAgentChecks({ readOnShow: false });
-  const { agentSkills } = useSettingsState();
   const client = useChatClient();
-  const store = harnessStore(client);
-  const targets = useSyncExternalStore(store.subscribe, store.getTargets);
+  const { checks, targets } = useLazyHarnessSummary(client);
+  const { agentSkills } = useSettingsState();
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine);
   const [usageClock, setUsageClock] = useState(Date.now);
 

@@ -20,7 +20,6 @@ import {
   type ReactNode,
 } from "react";
 import { m, useIsPresent, type MotionStyle } from "motion/react";
-import { ChevronRight, Cloud } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
@@ -47,7 +46,7 @@ import {
   isPromoteClick,
   type RecordClickOptions,
 } from "@/features/tabs/record-tab-navigation";
-import { HiddenContext } from "@/lib/workspace-reads";
+import { HiddenContext, read, skip, useRead } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
 import { RowTags } from "./RowTags";
 import { TicketTagPill } from "./TicketTagPill";
@@ -59,7 +58,10 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { progressBrief } from "./progress-brief";
 import { ago, externalSource, sourceReference } from "./ticket-source";
-import { useKnownTicket, useTicket } from "./open-ticket";
+import {
+  useKnownTicket,
+  useTicketRecord,
+} from "./open-ticket/use-ticket-record";
 import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
 import { groupTickets } from "./ticket-groups";
@@ -96,7 +98,11 @@ import {
   useTicketReminders,
 } from "./use-inbox-attention";
 import type { ChatSummary } from "@/features/chats/client";
-import { useConflicts } from "@/features/sync-review/use-conflicts";
+import {
+  useHasSyncStatusProvider,
+  useSyncStatus,
+} from "@/features/sync/sync-status";
+import type { ConflictSummary } from "@/lib/sync-review-api";
 import {
   liveTicketAgents,
   type TicketAgent,
@@ -109,6 +115,15 @@ import {
   usePullRequestAttention,
   type PullRequestAttention,
 } from "./use-pull-request-attention";
+
+const standaloneConflictsRead = read<null, ConflictSummary[]>({
+  key: "sync-conflicts",
+  call: async () =>
+    (
+      await import("@/features/sync-review/conflicts-entry")
+    ).syncReview.conflicts(),
+  failure: "load the records that need review",
+});
 
 /** The rows a cascade moves, and the rest that mounted with them and stay still. */
 type Mounted = {
@@ -774,7 +789,7 @@ export function TicketList({
   // A held row shows the newest copy known of its Ticket. Only the open
   // Ticket's row that the list dropped follows its read; no other row, and the
   // list otherwise, re-renders for a Ticket's read.
-  useTicket(sticky.watching);
+  useTicketRecord(sticky.watching);
   const { tagsFor, primaryHasIcons } = useTicketTagDisplay(
     sticky.tickets.length > 0,
   );
@@ -813,9 +828,19 @@ export function TicketList({
       );
     return longest;
   });
-  const { conflicts } = useConflicts();
+  const hasSyncProvider = useHasSyncStatusProvider();
+  const { status: syncStatus } = useSyncStatus();
+  const standaloneConflicts = useRead(
+    standaloneConflictsRead,
+    hasSyncProvider ? skip : null,
+  );
+  const conflictItems = hasSyncProvider
+    ? (syncStatus?.needs_review ?? [])
+    : (standaloneConflicts.value ?? []);
   const needsReview = new Set(
-    conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
+    conflictItems
+      .filter((item) => item.kind === "ticket")
+      .map((item) => item.id),
   );
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const [rowFocus] = useState(createRowFocus);
@@ -1113,10 +1138,11 @@ export function TicketList({
                           aria-expanded={done.open}
                           onClick={() => done.onOpenChange(!done.open)}
                         >
-                          <ChevronRight
+                          <DesktopIcon
+                            name="ChevronRight"
+                            size="inherit"
                             data-icon="inline-start"
-                            aria-hidden="true"
-                            className={done.open ? "rotate-90" : undefined}
+                            {...(done.open && { className: "rotate-90" })}
                           />
                           {name}
                           <Count>{count}</Count>
@@ -1285,7 +1311,7 @@ export function SourcePill({
         ) : source.provider_icon_svg ? (
           <SourceIcon svg={source.provider_icon_svg} size={14} />
         ) : (
-          <Cloud aria-hidden="true" />
+          <DesktopIcon name="Cloud" size="inherit" />
         )}
         {label && <span aria-hidden="true">{label}</span>}
       </Badge>

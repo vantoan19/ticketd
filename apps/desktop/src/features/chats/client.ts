@@ -1,4 +1,7 @@
-import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
+import {
+  projectStatusRefZodSchema as projectStatusRefSchema,
+  retentionZodSchema,
+} from "@/lib/api/zod-shared";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -23,7 +26,7 @@ import type { TurnOriginView as WireOrigin } from "@/lib/api/bindings/TurnOrigin
 import type { Word as WireWord } from "@/lib/api/bindings/Word";
 import { z } from "zod";
 import { guideSourceSchema } from "@/features/instructions/guide-source";
-import { attachmentSchema } from "@/lib/api/attachments";
+import { attachmentZodSchema as attachmentSchema } from "@/lib/api/attachments-schemas";
 import type { ChatHistoryChange as WireChatHistoryChange } from "@/lib/api/bindings/ChatHistoryChange";
 import type { ValidatedWire } from "@/lib/api/validated-wire";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
@@ -286,7 +289,7 @@ export const chatSummarySchema = z.object({
   tickets: z
     .array(z.object({ reference: z.string(), status: z.string() }))
     .default([]),
-  retention: retentionSchema,
+  retention: retentionZodSchema,
   activity: activitySchema,
   /** A live approval or question, or a delivery the person must decide about. */
   needs_you: z.boolean(),
@@ -1309,7 +1312,7 @@ export const chatStateSchema = z.object({
       z.object({
         id: z.string(),
         title: z.string(),
-        retention: retentionSchema,
+        retention: retentionZodSchema,
       }),
     ),
     /** The git branch checked out there, read by the host; absent outside a repository. */
@@ -1321,7 +1324,7 @@ export const chatStateSchema = z.object({
       .nullish(),
     project: projectRefSchema.nullish(),
   }),
-  retention: retentionSchema,
+  retention: retentionZodSchema,
   activity: activitySchema,
   problem: problemSchema.nullish(),
   storage_problem: problemSchema.nullish(),

@@ -1,65 +1,65 @@
 import { windowClient } from "@/lib/api/window";
 import { themeFade } from "@/lib/motion-tokens";
 import { useEffect, useSyncExternalStore } from "react";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 
 /** The widths where an unchosen sidebar folds to its rail. public/theme.js repeats it. */
 export const SIDEBAR_FOLD_QUERY = "(min-width: 768px) and (max-width: 1179px)";
 
 /** Personal, per-computer interface choices. They never leave this machine. */
-const preferencesSchema = z.object({
-  theme: z.enum(["system", "light", "dark"]).catch("system"),
-  openTickets: z.enum(["split", "expanded"]).catch("split"),
+const preferencesSchema = g.object({
+  theme: g.enum(["system", "light", "dark"]).catch("system"),
+  openTickets: g.enum(["split", "expanded"]).catch("split"),
   /** Read a Document beside the list ("split") or at full width ("expanded"); the reader's toggle sets it. */
-  openDocuments: z.enum(["split", "expanded"]).catch("split"),
+  openDocuments: g.enum(["split", "expanded"]).catch("split"),
   /** Open a file beside the list or at full width. */
-  openFiles: z.enum(["split", "expanded"]).catch("split"),
-  ticketLayout: z.enum(["list", "board"]).catch("list"),
+  openFiles: g.enum(["split", "expanded"]).catch("split"),
+  ticketLayout: g.enum(["list", "board"]).catch("list"),
   /** Which Plans have their List’s Done group open on this computer. */
-  planListDone: z.record(z.string(), z.boolean()).catch({}),
+  planListDone: g.record(g.string(), g.boolean()).catch({}),
   /** The newest Plan activity seen in Overview, saved on this computer. */
-  planLastLook: z.record(z.string(), z.iso.datetime()).catch({}),
+  planLastLook: g.record(g.string(), g.iso.datetime()).catch({}),
   /** `auto` follows the window width until the person folds or opens it. */
-  sidebar: z.enum(["auto", "folded", "open"]).catch("auto"),
+  sidebar: g.enum(["auto", "folded", "open"]).catch("auto"),
   /** Which long sidebar groups are open, by group. */
-  sidebarGroups: z.record(z.string(), z.boolean()).catch({}),
+  sidebarGroups: g.record(g.string(), g.boolean()).catch({}),
   /** When each Project and Plan was last opened here, by id. */
-  sidebarOpened: z.record(z.string(), z.number()).catch({}),
-  ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
+  sidebarOpened: g.record(g.string(), g.number()).catch({}),
+  ticketRows: g.enum(["detailed", "simple"]).catch("simple"),
   /** "Sort by" of each list, by Project ID, "all" or "unlinked"; unset is newest created. */
-  ticketSort: z
+  ticketSort: g
     .record(
-      z.string(),
-      z.object({ by: z.string(), name: z.string(), descending: z.boolean() }),
+      g.string(),
+      g.object({ by: g.string(), name: g.string(), descending: g.boolean() }),
     )
     .optional()
     .catch(undefined),
-  followCreated: z.boolean().catch(true),
+  followCreated: g.boolean().catch(true),
   /** Settings > Attention > Chat notifications. On by default; it takes effect once notifications are allowed. */
-  notifyChats: z.boolean().catch(true),
+  notifyChats: g.boolean().catch(true),
   /** The viewer's Details panel (I, or "…" > Show details), kept between files. */
-  attachmentDetails: z.boolean().catch(false),
+  attachmentDetails: g.boolean().catch(false),
   /** The log stage's Wrap lines, kept between files. On by default. */
-  attachmentWrap: z.boolean().catch(true),
+  attachmentWrap: g.boolean().catch(true),
   /** What Documents opens on: the work in progress, or the Documents opened lately. */
-  documentsView: z.enum(["current", "recent"]).catch("current"),
+  documentsView: g.enum(["current", "recent"]).catch("current"),
   /** The order of Recent. */
-  documentsSort: z.enum(["opened", "updated", "title"]).catch("opened"),
+  documentsSort: g.enum(["opened", "updated", "title"]).catch("opened"),
   /** Which Current work groups are open, by Plan id or `finished`; unset follows the default. */
-  documentGroups: z.record(z.string(), z.boolean()).catch({}),
+  documentGroups: g.record(g.string(), g.boolean()).catch({}),
   /** Which groups in the Files list are open. */
-  fileGroups: z.record(z.string(), z.boolean()).catch({}),
+  fileGroups: g.record(g.string(), g.boolean()).catch({}),
   /** Set up ticketd was hidden from its panel bar. The page stays findable by search. */
-  setupHidden: z.boolean().catch(false),
+  setupHidden: g.boolean().catch(false),
   /** Every Set up ticketd step was ticked once; nothing comes back to Settings after that. */
-  setupFinished: z.boolean().catch(false),
+  setupFinished: g.boolean().catch(false),
   /** The Settings page last used; Settings opens on it when nothing needs the person. */
-  settingsPage: z.string().catch("appearance"),
+  settingsPage: g.string().catch("appearance"),
   /** Where web links in Chats, tickets, Plans and Documents open on this computer. */
-  browserOpenLinks: z.enum(["ask", "in-app", "external"]).catch("ask"),
+  browserOpenLinks: g.enum(["ask", "in-app", "external"]).catch("ask"),
 });
 
-export type Preferences = z.infer<typeof preferencesSchema>;
+export type Preferences = Infer<typeof preferencesSchema>;
 export type ThemePreference = Preferences["theme"];
 export type OpenTicketsPreference = Preferences["openTickets"];
 export type BrowserOpenLinksPreference = Preferences["browserOpenLinks"];

@@ -1,23 +1,23 @@
 import { createContext, useContext } from "react";
-import { z } from "zod";
+import { g, type Infer } from "@/lib/wire-guard";
 import type { ChatFailureCode } from "@/lib/api/bridge-failure";
 import type { ChatClient, PreparedWorktree } from "./client";
 
 export type { ChatOverview } from "./chat-overview";
 
-export const retentionSchema = z.enum(["active", "archived", "trashed"]);
-export type Retention = z.infer<typeof retentionSchema>;
+export const retentionSchema = g.enum(["active", "archived", "trashed"]);
+export type Retention = Infer<typeof retentionSchema>;
 
 /** A click on a Chat's system notification: open it under its own list. */
-export const openRequestSchema = z.object({
-  chat_id: z.string(),
+export const openRequestSchema = g.object({
+  chat_id: g.string(),
   retention: retentionSchema,
 });
-export type OpenRequest = z.infer<typeof openRequestSchema>;
+export type OpenRequest = Infer<typeof openRequestSchema>;
 
-export const stoppingSchema = z.object({
-  chats: z.number().int().nonnegative(),
-  runs: z.number().int().nonnegative(),
+export const stoppingSchema = g.object({
+  chats: g.number().int().nonnegative(),
+  runs: g.number().int().nonnegative(),
 });
 
 /**

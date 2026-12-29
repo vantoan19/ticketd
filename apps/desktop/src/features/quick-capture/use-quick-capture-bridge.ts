@@ -1,14 +1,14 @@
 import { useEffect, useRef } from "react";
-import { z } from "zod";
-import { NOTE_CAPTURED } from "@/features/whiteboards/api";
-import { defaultQuickCaptureClient } from "./client";
+import { invoke } from "@/lib/api/bridge-failure";
+import { NOTE_CAPTURED } from "@/features/whiteboards/constants";
+import { g } from "@/lib/wire-guard";
 
-const OpenDestinationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("ticket"), reference: z.string() }),
-  z.object({ kind: z.literal("document"), id: z.string() }),
-  z.object({ kind: z.literal("note"), id: z.string() }),
-  z.object({ kind: z.literal("chats") }),
-  z.object({ kind: z.literal("settings"), section: z.string() }),
+const OpenDestinationSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("ticket"), reference: g.string() }),
+  g.object({ kind: g.literal("document"), id: g.string() }),
+  g.object({ kind: g.literal("note"), id: g.string() }),
+  g.object({ kind: g.literal("chats") }),
+  g.object({ kind: g.literal("settings"), section: g.string() }),
 ]);
 
 /**
@@ -49,7 +49,10 @@ export function useQuickCaptureBridge({
   });
 
   useEffect(() => {
-    void defaultQuickCaptureClient.setActiveProject(activeProjectId);
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    void invoke<void>("set_active_project_context", {
+      projectId: activeProjectId,
+    }).catch(() => {});
   }, [activeProjectId]);
 
   // Scratchpad on screen brings a captured note into view.

@@ -1,5 +1,6 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -275,11 +276,28 @@ function PlanIndexRows({
     () => new Map<string, RowObservation>(),
   );
   const observe = useCallback((id: string, row: RowObservation) => {
-    setObservations((previous) => new Map(previous).set(id, row));
+    setObservations((previous) => {
+      const existing = previous.get(id);
+      if (
+        existing &&
+        existing.answered === row.answered &&
+        existing.review === row.review &&
+        existing.group === row.group &&
+        existing.updated === row.updated &&
+        existing.failure === row.failure &&
+        existing.retry === row.retry
+      ) {
+        return previous;
+      }
+      return new Map(previous).set(id, row);
+    });
   }, []);
   const [pinnedOrder, setPinnedOrder] = useState<string[]>([]);
-  const current = new Map(plans.map((plan) => [plan.id, plan] as const));
-  const pinned = new Set(pinnedOrder);
+  const current = useMemo(
+    () => new Map(plans.map((plan) => [plan.id, plan] as const)),
+    [plans],
+  );
+  const pinned = useMemo(() => new Set(pinnedOrder), [pinnedOrder]);
   const arrived = plans.filter((plan) => !pinned.has(plan.id));
   const awaitingArrivals = arrived.some(
     (plan) => !observations.get(plan.id)?.answered,
@@ -303,13 +321,24 @@ function PlanIndexRows({
   // Many Plans read in groups, in the order a person needs them. Each group
   // keeps the order above.
   const grouped = !archived && !loading && order.length > GROUP_ABOVE;
-  const groups = GROUP_NAMES.flatMap((name, index) => {
-    const ids = grouped
-      ? order.filter((id) => (observations.get(id)?.group ?? 2) === index)
-      : [];
-    return ids.length ? [{ name, ids, done: index === 3 }] : [];
-  });
+  const groups = (() => {
+    if (!grouped) return [];
+    const buckets: string[][] = GROUP_NAMES.map(() => []);
+    for (const id of order) {
+      const groupIndex = observations.get(id)?.group ?? 2;
+      buckets[groupIndex]?.push(id);
+    }
+    const result: { name: string; ids: string[]; done: boolean }[] = [];
+    for (let index = 0; index < GROUP_NAMES.length; index++) {
+      const ids = buckets[index]!;
+      if (ids.length) {
+        result.push({ name: GROUP_NAMES[index]!, ids, done: index === 3 });
+      }
+    }
+    return result;
+  })();
   const shownOrder = grouped ? groups.flatMap((group) => group.ids) : order;
+  const stepById = new Map(shownOrder.map((id, index) => [id, index + 1]));
   const list = useRef<HTMLUListElement>(null);
   const focus = useGroupedListFocus(list, shownOrder, "list-move");
   const failed = plans.flatMap((plan) => {
@@ -327,8 +356,8 @@ function PlanIndexRows({
         key={id}
         plan={plan}
         done={done}
-        step={shownOrder.indexOf(id) + 1}
-        onOpen={() => onOpen(id)}
+        step={stepById.get(id) ?? 1}
+        onOpen={onOpen}
         focus={focus.item(id)}
         observe={observe}
         agents={agents.get(id)}
@@ -389,7 +418,7 @@ function PlanIndexRows({
   );
 }
 
-function ReadPlanIndexRow({
+const ReadPlanIndexRow = memo(function ReadPlanIndexRow({
   plan,
   done,
   step,
@@ -402,7 +431,7 @@ function ReadPlanIndexRow({
   plan: Plan;
   done: boolean;
   step: number;
-  onOpen: () => void;
+  onOpen: (id: string) => void;
   focus: GroupedListItemProps;
   observe: (id: string, row: RowObservation) => void;
   agents: ComponentProps<typeof PlanIndexRow>["agents"];
@@ -410,6 +439,7 @@ function ReadPlanIndexRow({
 }) {
   const { value, failure, retry, current } = usePlanIndexData(plan.id);
   const waiting = useWaitingDelay(!value && !failure, plan.id);
+  const open = useCallback(() => onOpen(plan.id), [onOpen, plan.id]);
   // The page needs enough information to sort a new row and show its Retry.
   // The row itself reads the data from the shared cache.
   useLayoutEffect(() => {
@@ -424,13 +454,13 @@ function ReadPlanIndexRow({
   }, [current, failure, observe, plan.id, retry, value]);
 
   return (
-    <PlanRowMenu plan={plan} ring="card" onOpen={onOpen}>
+    <PlanRowMenu plan={plan} ring="card" onOpen={open}>
       <li {...enter(step)} data-done={done || undefined}>
         {value || failure ? (
           <PlanIndexRow
             plan={plan}
             data={value ?? unknownPlanData}
-            onOpen={onOpen}
+            onOpen={open}
             focus={focus}
             agents={agents}
           >
@@ -444,4 +474,4 @@ function ReadPlanIndexRow({
       </li>
     </PlanRowMenu>
   );
-}
+});

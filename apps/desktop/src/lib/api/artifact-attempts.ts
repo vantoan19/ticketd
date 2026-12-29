@@ -6,7 +6,8 @@ import {
   libraryEntrySchema,
   type ArtifactLibraryQuery,
 } from "@/lib/api/artifacts";
-import { attachments, htmlPreviewSessionSchema } from "@/lib/api/attachments";
+import { attachments } from "@/lib/api/attachments";
+import { htmlPreviewSessionSchema } from "@/lib/api/attachments-schemas";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import type { ArtifactAttempt as WireAttempt } from "./bindings/ArtifactAttempt";

@@ -1,4 +1,4 @@
-import { ArrowUpRight } from "@/lib/icons";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
@@ -96,7 +96,7 @@ export function TicketAgentChoice({
             ` · Sub-agent unidentified in ${agent.chat_title}`}
         </span>
       </span>
-      <ArrowUpRight aria-hidden />
+      <DesktopIcon name="ArrowUpRight" size="inherit" />
     </DropdownMenuItem>
   );
 }

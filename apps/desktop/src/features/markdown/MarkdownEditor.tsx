@@ -5,6 +5,7 @@ import {
   type Ref,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -216,7 +217,6 @@ function Element(props: PlateElementProps) {
   const editor = useEditorRef();
   const readOnly = useEditorReadOnly();
   const protectAttachment = useContext(AttachmentProtection);
-  const path = editor.api.findPath(element);
   const [preview, setPreview] = useState<{
     uri: string;
     replace: ReferenceReplacement | undefined;
@@ -299,10 +299,14 @@ function Element(props: PlateElementProps) {
           contentEditable={false}
           checked={element.checked}
           disabled={readOnly}
-          onChange={(event) =>
-            path &&
-            editor.tf.setNodes({ checked: event.target.checked }, { at: path })
-          }
+          onChange={(event) => {
+            const path = editor.api.findPath(element);
+            if (path)
+              editor.tf.setNodes(
+                { checked: event.target.checked },
+                { at: path },
+              );
+          }}
         />
       )}
       {element.type === "hr" && (
@@ -320,6 +324,7 @@ function Element(props: PlateElementProps) {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   const before = writeMarkdown(editor.children);
+                  const path = editor.api.findPath(element);
                   setPreview({
                     uri: String(element.url),
                     replace:
@@ -913,25 +918,27 @@ function SelectionBubble({
 }) {
   const editor = useEditorRef();
   const [linkOpen, setLinkOpen] = useState(false);
+  const linkOpenRef = useRef(linkOpen);
+  useLayoutEffect(() => {
+    linkOpenRef.current = linkOpen;
+  }, [linkOpen]);
   const expanded = useEditorSelector(
     (current) => !!current.selection && !current.api.isCollapsed(),
     [],
   );
-  const selection = useEditorSelector((current) => current.selection, []);
-  // Measured when the popper asks, so it always sits on the current selection.
+  // Measured when the popper asks, so it always sits on the current selection
+  // without re-rendering React on every keystroke or selection drag.
   const last = useRef<DOMRect | null>(null);
   const anchor = useRef({
     getBoundingClientRect: () => {
-      const rect = caretRect();
-      if (rect) last.current = rect;
+      if (!linkOpenRef.current) {
+        const rect = caretRect();
+        if (rect) last.current = rect;
+      }
       return last.current ?? new DOMRect();
     },
   });
   const open = (focused && expanded) || linkOpen;
-  // A new selection places the bar afresh.
-  const placement = selection
-    ? `${selection.anchor.path.join(".")}:${selection.anchor.offset}-${selection.focus.path.join(".")}:${selection.focus.offset}`
-    : "";
   const mark = (key: string) => () => {
     editor.tf.toggleMark(key);
     editor.tf.focus();
@@ -940,8 +947,8 @@ function SelectionBubble({
     <Popover open={open}>
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
-        key={linkOpen ? "link" : placement}
         variant="bar"
+        updatePositionStrategy={linkOpen ? "optimized" : "always"}
         side="top"
         align="center"
         sideOffset={8}
@@ -2180,13 +2187,19 @@ export function MarkdownEditor({
             }
             // A new attachment link is reported at once, so Undo protects it
             // before the person can remove it again.
-            const linksFile = edits.some(
-              (operation) =>
+            const linksFile = edits.some((operation) => {
+              if (operation.type === "insert_text") {
+                return (
+                  operation.text.length >= 21 &&
+                  operation.text.includes("ticketd://attachment/")
+                );
+              }
+              return (
                 (operation.type === "insert_node" ||
-                  operation.type === "insert_text" ||
                   operation.type === "set_node") &&
-                JSON.stringify(operation).includes("ticketd://attachment/"),
-            );
+                JSON.stringify(operation).includes("ticketd://attachment/")
+              );
+            });
             if (linksFile) report();
             else reportWhenIdle();
           }}

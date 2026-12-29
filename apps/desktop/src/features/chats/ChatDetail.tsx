@@ -1844,7 +1844,8 @@ function Conversation({
   const onOutlineAgent = useSteady((agent: OutlineAgent) =>
     showSubAgent(agent.id, agent.anchor),
   );
-  const followOutline = () => {
+  const followOutlineFrame = useRef<number | null>(null);
+  const followOutline = useSteady(() => {
     if (narrowOutline || outline.length < 2 || !root.current) return;
     const box = root.current;
     if (
@@ -1873,7 +1874,24 @@ function Conversation({
       }
     }
     setCurrentOutlineTurn(current);
+  });
+  const scheduleFollowOutline = () => {
+    if (narrowOutline || outline.length < 2) return;
+    if (followOutlineFrame.current !== null) return;
+    followOutlineFrame.current = window.requestAnimationFrame(() => {
+      followOutlineFrame.current = null;
+      followOutline();
+    });
   };
+  useEffect(
+    () => () => {
+      if (followOutlineFrame.current !== null) {
+        window.cancelAnimationFrame(followOutlineFrame.current);
+        followOutlineFrame.current = null;
+      }
+    },
+    [],
+  );
   /** Sending resumes following and clears the New marker. */
   const sent = <T,>(action: Promise<T>) => {
     setDenied(false);
@@ -2739,7 +2757,7 @@ function Conversation({
                     onScroll={(event) => {
                       onScroll();
                       setScrolled(event.currentTarget.scrollTop > 0);
-                      followOutline();
+                      scheduleFollowOutline();
                     }}
                   >
                     <Transcript

@@ -1,5 +1,5 @@
-import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
+import { g, type Infer } from "@/lib/wire-guard";
 
 export const ticketTagColors = [
   "neutral",
@@ -11,63 +11,63 @@ export const ticketTagColors = [
   "purple",
 ] as const;
 export const ticketTagLooks = ["dot", "outline", "tint", "solid"] as const;
-export const colorSchema = z.enum(ticketTagColors);
-const lookSchema = z.enum(ticketTagLooks);
+export const colorSchema = g.enum(ticketTagColors);
+const lookSchema = g.enum(ticketTagLooks);
 
 /** A built-in glyph's stored name. Rust validates it; newer versions may add names this one cannot draw. */
-const glyphSchema = z.string();
-const iconSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("builtin"), glyph: glyphSchema }),
-  z.object({ kind: z.literal("image"), png: z.string() }),
+const glyphSchema = g.string();
+const iconSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("builtin"), glyph: glyphSchema }),
+  g.object({ kind: g.literal("image"), png: g.string() }),
 ]);
 
 export const tagCollections = ["tickets", "documents", "files"] as const;
-export const tagCollectionSchema = z.enum(tagCollections);
-export type TagCollection = z.infer<typeof tagCollectionSchema>;
+export const tagCollectionSchema = g.enum(tagCollections);
+export type TagCollection = Infer<typeof tagCollectionSchema>;
 export const tagCollectionLabels: Record<TagCollection, string> = {
   tickets: "Tickets",
   documents: "Documents",
   files: "Files",
 };
 
-const groupSchema = z.object({
-  id: z.string(),
-  name: z.string(),
+const groupSchema = g.object({
+  id: g.string(),
+  name: g.string(),
   look: lookSchema.default("tint"),
-  scope: z.array(tagCollectionSchema).default(["tickets"]),
+  scope: g.array(tagCollectionSchema).default(["tickets"]),
 });
-const tagSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  group_id: z.string().nullable(),
+const tagSchema = g.object({
+  id: g.string(),
+  name: g.string(),
+  group_id: g.string().nullable(),
   color: colorSchema.default("neutral"),
-  description: z.string().nullable().default(null),
+  description: g.string().nullable().default(null),
   icon: iconSchema.nullable().default(null),
-  usage_count: z.number().int().nonnegative().default(0),
-  document_usage_count: z.number().int().nonnegative().default(0),
-  file_usage_count: z.number().int().nonnegative().default(0),
-  note_usage_count: z.number().int().nonnegative().default(0),
+  usage_count: g.number().int().nonnegative().default(0),
+  document_usage_count: g.number().int().nonnegative().default(0),
+  file_usage_count: g.number().int().nonnegative().default(0),
+  note_usage_count: g.number().int().nonnegative().default(0),
 });
-const vocabularySchema = z.object({
-  groups: z.array(groupSchema),
-  tags: z.array(tagSchema),
-  read_only: z.boolean(),
+const vocabularySchema = g.object({
+  groups: g.array(groupSchema),
+  tags: g.array(tagSchema),
+  read_only: g.boolean(),
   other_look: lookSchema.default("dot"),
 });
 
-const removalSchema = z.object({
+const removalSchema = g.object({
   group: groupSchema,
-  removal_id: z.uuid(),
-  previous_order: z.array(z.string()),
-  tags: z.array(z.object({ id: z.string(), name: z.string() })),
+  removal_id: g.uuid(),
+  previous_order: g.array(g.string()),
+  tags: g.array(g.object({ id: g.string(), name: g.string() })),
 });
 
-export type TicketTag = z.infer<typeof tagSchema>;
-export type TicketTagIcon = z.infer<typeof iconSchema>;
-export type TicketTagColor = z.infer<typeof colorSchema>;
-export type TicketTagLook = z.infer<typeof lookSchema>;
-export type TicketTagGroup = z.infer<typeof groupSchema>;
-export type TicketTagVocabulary = z.infer<typeof vocabularySchema>;
+export type TicketTag = Infer<typeof tagSchema>;
+export type TicketTagIcon = Infer<typeof iconSchema>;
+export type TicketTagColor = Infer<typeof colorSchema>;
+export type TicketTagLook = Infer<typeof lookSchema>;
+export type TicketTagGroup = Infer<typeof groupSchema>;
+export type TicketTagVocabulary = Infer<typeof vocabularySchema>;
 
 /** Vocabulary for an assignment or filter surface in one collection. */
 export function tagVocabularyForCollection(
@@ -119,7 +119,7 @@ export const ticketTagGroupsClient = {
       await invoke("remove_ticket_tag_group", { groupId }),
     );
   },
-  async undoRemoval(removal: z.infer<typeof removalSchema>) {
+  async undoRemoval(removal: Infer<typeof removalSchema>) {
     await invoke("undo_ticket_tag_group_removal", { removal });
   },
   async read(): Promise<TicketTagVocabulary> {

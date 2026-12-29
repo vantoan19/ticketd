@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   InfiniteQueryObserver,
   notifyManager,
@@ -57,12 +64,23 @@ type Observer<P> = InfiniteQueryObserver<
 type Result<P> = InfiniteQueryObserverResult<InfiniteData<P>, Error>;
 
 /** What one entry keeps between renders. */
-type Entry<V, P> = {
+type Entry<A, V, P> = {
   observer?: Observer<P>;
   lastReady: { current: string | null };
   kept: Kept | null;
+  identity?: string;
+  queryKey?: unknown[];
   placeholderFor?: string;
-  placeholder?: ReturnType<typeof previousPlaceholder>;
+  placeholder?: ReturnType<typeof previousPlaceholder> | undefined;
+  optionsReads?: Reads;
+  optionsSpec?: PagedReadSpec<A, V, P>;
+  optionsIdentity?: string;
+  optionsEnabled?: boolean;
+  optionsDefer?: boolean;
+  optionsPlaceholder?: ReturnType<typeof previousPlaceholder> | undefined;
+  options?: Parameters<Observer<P>["setOptions"]>[0] & {
+    _optimisticResults: "optimistic";
+  };
   described?: {
     error: unknown;
     action: string;
@@ -82,8 +100,8 @@ type Entry<V, P> = {
   retry(): Promise<void>;
 };
 
-function newEntry<V, P>(): Entry<V, P> {
-  const entry: Entry<V, P> = {
+function newEntry<A, V, P>(): Entry<A, V, P> {
+  const entry: Entry<A, V, P> = {
     lastReady: { current: null },
     kept: null,
     // The buttons may be from an earlier render, so they act on the latest one.
@@ -147,7 +165,7 @@ export function usePagedReads<A, V, P>(
 ): PagedState<V>[] {
   const reads = useReads("usePagedRead");
   const visible = useVisible();
-  const [entries] = useState(() => new Map<string, Entry<V, P>>());
+  const [entries] = useState(() => new Map<string, Entry<A, V, P>>());
 
   const rendered = list.map(([id, args]) => {
     let entry = entries.get(id);
@@ -156,7 +174,11 @@ export function usePagedReads<A, V, P>(
     const enabled = !skipped && visible && active;
     // The key as text that changes only when the read's identity does.
     const identity = JSON.stringify(readKey(spec, args));
-    const queryKey = JSON.parse(identity) as unknown[];
+    if (entry.identity !== identity) {
+      entry.identity = identity;
+      entry.queryKey = JSON.parse(identity) as unknown[];
+    }
+    const queryKey = entry.queryKey!;
     const placeholderFor = `${identity}${skipped}${keepPreviousData}`;
     if (entry.placeholderFor !== placeholderFor) {
       entry.placeholderFor = placeholderFor;
@@ -169,21 +191,39 @@ export function usePagedReads<A, V, P>(
         keepPreviousData,
       );
     }
-    const options = reads.client.defaultQueryOptions({
-      queryKey,
-      queryFn: ({ pageParam }: { pageParam: unknown }) =>
-        reads.gate(() => spec.call(args as A, pageParam as number)),
-      initialPageParam: 0,
-      getNextPageParam: (last: P, all: P[]) =>
-        spec.next(last, all) ?? undefined,
-      enabled: (query: Parameters<Reads["mayRead"]>[0]) =>
-        enabled && reads.mayRead(query),
-      placeholderData: entry.placeholder,
-      meta: { visible: enabled, defer },
-    } as never) as unknown as Parameters<Observer<P>["setOptions"]>[0] & {
-      _optimisticResults: "optimistic";
-    };
-    options._optimisticResults = "optimistic";
+    if (
+      !entry.options ||
+      entry.optionsReads !== reads ||
+      entry.optionsSpec !== spec ||
+      entry.optionsIdentity !== identity ||
+      entry.optionsEnabled !== enabled ||
+      entry.optionsDefer !== defer ||
+      entry.optionsPlaceholder !== entry.placeholder
+    ) {
+      entry.optionsReads = reads;
+      entry.optionsSpec = spec;
+      entry.optionsIdentity = identity;
+      entry.optionsEnabled = enabled;
+      entry.optionsDefer = defer;
+      entry.optionsPlaceholder = entry.placeholder;
+      const nextOptions = reads.client.defaultQueryOptions({
+        queryKey,
+        queryFn: ({ pageParam }: { pageParam: unknown }) =>
+          reads.gate(() => spec.call(args as A, pageParam as number)),
+        initialPageParam: 0,
+        getNextPageParam: (last: P, all: P[]) =>
+          spec.next(last, all) ?? undefined,
+        enabled: (query: Parameters<Reads["mayRead"]>[0]) =>
+          enabled && reads.mayRead(query),
+        placeholderData: entry.placeholder,
+        meta: { visible: enabled, defer },
+      } as never) as unknown as Parameters<Observer<P>["setOptions"]>[0] & {
+        _optimisticResults: "optimistic";
+      };
+      nextOptions._optimisticResults = "optimistic";
+      entry.options = nextOptions;
+    }
+    const options = entry.options;
     const observer = (entry.observer ??= new InfiniteQueryObserver(
       reads.client,
       options as never,
@@ -203,28 +243,41 @@ export function usePagedReads<A, V, P>(
     };
   });
 
+  const latestRendered = useRef(rendered);
+  useInsertionEffect(() => {
+    latestRendered.current = rendered;
+  });
+
   // One subscription for the whole list, renewed when its IDs change.
-  const ids = JSON.stringify(list.map(([id]) => id));
+  const idsKey =
+    list.length === 0 ? "" : `\x01${list.map(([id]) => id).join("\0")}`;
   const subscribe = useCallback(
     (changed: () => void) => {
+      if (!idsKey) return () => {};
       const notify = notifyManager.batchCalls(changed);
-      const observers = (JSON.parse(ids) as string[]).map(
-        (id) => entries.get(id)!.observer!,
-      );
+      const observers = latestRendered.current.map((read) => read.observer);
       const stop = observers.map((observer) => observer.subscribe(notify));
       // An answer between the render and here is not lost.
       for (const observer of observers) observer.updateResult();
       return () => stop.forEach((unsubscribe) => unsubscribe());
     },
-    [entries, ids],
+    [idsKey],
   );
   const [results] = useState(() => sameUntilChanged());
   const snapshot = () =>
     results(rendered.map((read) => read.observer.getCurrentResult()));
   useSyncExternalStore(subscribe, snapshot, snapshot);
+  const appliedOptionsRef = useRef<WeakMap<Observer<P>, unknown>>(
+    new WeakMap(),
+  );
   useEffect(() => {
-    for (const { observer, options } of rendered)
-      observer.setOptions(options as never);
+    const applied = appliedOptionsRef.current;
+    for (const { observer, options } of rendered) {
+      if (applied.get(observer) !== options) {
+        applied.set(observer, options);
+        observer.setOptions(options as never);
+      }
+    }
   });
 
   const states = rendered.map((read) => {
@@ -303,33 +356,38 @@ export function usePagedReads<A, V, P>(
   });
   // A page asked for while hidden is read when the view is shown again, and is
   // forgotten when the last view of the read goes away.
-  const shown = JSON.stringify(
-    rendered.map((read) => [read.enabled, defer, read.identity]),
-  );
+  const shownKey = rendered.some((read) => read.enabled)
+    ? rendered
+        .map(
+          (read) => `${read.enabled ? 1 : 0}:${defer ? 1 : 0}:${read.identity}`,
+        )
+        .join("\0")
+    : "";
   useEffect(() => {
-    for (const [enabled, deferred, identity] of JSON.parse(shown) as [
-      boolean,
-      boolean,
-      string,
-    ][]) {
-      if (!enabled) continue;
-      const queryKey = JSON.parse(identity) as unknown[];
-      if (!deferred) reads.resume(queryKey);
-      reads.resumeMore(queryKey);
+    if (!shownKey) return;
+    for (const read of latestRendered.current) {
+      if (!read.enabled) continue;
+      if (!defer) reads.resume(read.queryKey);
+      reads.resumeMore(read.queryKey);
     }
-  }, [reads, shown]);
-  const watched = JSON.stringify(
-    rendered.filter((read) => !read.skipped).map((read) => read.identity),
-  );
+  }, [reads, defer, shownKey]);
+  const watchedKey = rendered.some((read) => !read.skipped)
+    ? rendered.map((read) => (read.skipped ? "" : read.identity)).join("\0")
+    : "";
   useEffect(() => {
-    const stop = (JSON.parse(watched) as string[]).map((identity) =>
-      reads.watchMore(JSON.parse(identity) as unknown[]),
-    );
+    if (!watchedKey) return;
+    const stop = latestRendered.current
+      .filter((read) => !read.skipped)
+      .map((read) => reads.watchMore(read.queryKey));
     return () => stop.forEach((unwatch) => unwatch());
-  }, [reads, watched]);
+  }, [reads, watchedKey]);
   useEffect(() => {
-    const kept = new Set(JSON.parse(ids) as string[]);
+    if (!idsKey) {
+      entries.clear();
+      return;
+    }
+    const kept = new Set(latestRendered.current.map((read) => read.id));
     for (const id of entries.keys()) if (!kept.has(id)) entries.delete(id);
-  }, [entries, ids]);
+  }, [entries, idsKey]);
   return states;
 }

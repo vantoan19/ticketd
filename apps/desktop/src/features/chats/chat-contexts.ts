@@ -10,12 +10,14 @@ import {
 import {
   unavailableChatClient,
   useChatClient,
-  type AttentionChats,
-  type ChatOverview,
-  type ChatSummary,
-  type LinkRef,
-  type OpenRequest,
-  type Retention,
+} from "@/features/chats/client-core";
+import type {
+  AttentionChats,
+  ChatOverview,
+  ChatSummary,
+  LinkRef,
+  OpenRequest,
+  Retention,
 } from "@/features/chats/client";
 import type { TicketAgent } from "@/features/chats/ticket-agents";
 import type { ChatRequest } from "@/features/chats/ticket-chat";

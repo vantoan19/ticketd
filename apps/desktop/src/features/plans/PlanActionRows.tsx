@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { ArchiveRestore, ArrowUpRight } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 
@@ -35,7 +34,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
     <>
       {actions.onOpen && (
         <Item onSelect={actions.onOpen}>
-          <ArrowUpRight aria-hidden />
+          <DesktopIcon name="ArrowUpRight" size={14} />
           Open
           <Shortcut>↵</Shortcut>
         </Item>
@@ -86,7 +85,7 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
           onSelect={actions.archive.run}
         >
           {actions.archive.archived ? (
-            <ArchiveRestore aria-hidden />
+            <DesktopIcon name="ArchiveArrowUp" size={14} />
           ) : (
             <DesktopIcon name="Archive" size={14} />
           )}

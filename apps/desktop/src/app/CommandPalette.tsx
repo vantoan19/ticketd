@@ -168,6 +168,66 @@ const PlanDestination = memo(function PlanDestination({
   );
 });
 
+function TicketLinkedChatItems({
+  ticket,
+  active,
+  matches,
+  run,
+}: {
+  ticket: Pick<BrowseTicket, "id" | "reference">;
+  active: boolean;
+  matches: (label: string) => boolean;
+  run: (action: () => void) => void;
+}) {
+  const chat = useChatRequests();
+  const { list: linkedChats } = useLinkedChats(
+    active ? { kind: "ticket", id: ticket.id } : null,
+  );
+  return (
+    <>
+      {linkedChats?.chats
+        .filter((item) =>
+          matches(
+            item.sub_agent
+              ? `open sub-agent chat ${item.sub_agent.title} ${item.title}`
+              : `open chat ${item.title}`,
+          ),
+        )
+        .map((item) => (
+          <CommandItem
+            key={item.sub_agent ? `${item.id}:${item.sub_agent.id}` : item.id}
+            value={
+              item.sub_agent
+                ? `chat-${item.id}-${item.sub_agent.id}`
+                : `chat-${item.id}`
+            }
+            onSelect={() =>
+              run(() =>
+                chat.requestChat({
+                  kind: "open",
+                  chatId: item.id,
+                  retention: item.retention,
+                  from: ticket.reference,
+                  ...(item.sub_agent && {
+                    subAgent: item.sub_agent.id,
+                  }),
+                }),
+              )
+            }
+          >
+            <DesktopIcon name="MessagesSquare" />
+            <span className="flex-1">
+              {item.sub_agent
+                ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
+                : `Open its Chat, “${item.title}”`}
+            </span>
+            <CommandShortcut>{statusLabel(item.status)}</CommandShortcut>
+          </CommandItem>
+        ))}
+    </>
+  );
+}
+
 function PaletteFailure({
   failures,
   input,
@@ -397,10 +457,6 @@ export function CommandPalette({
     close: () => onOpenChange(false),
     refresh,
   });
-  const chat = useChatRequests();
-  const { list: linkedChats } = useLinkedChats(
-    open && actions.ticket ? { kind: "ticket", id: actions.ticket.id } : null,
-  );
   const icons = {
     Status: Circle,
     Project: Folder,
@@ -926,51 +982,14 @@ export function CommandPalette({
                         </CommandShortcut>
                       </CommandItem>
                     )}
-                  {linkedChats?.chats
-                    .filter((item) =>
-                      matches(
-                        item.sub_agent
-                          ? `open sub-agent chat ${item.sub_agent.title} ${item.title}`
-                          : `open chat ${item.title}`,
-                      ),
-                    )
-                    .map((item) => (
-                      <CommandItem
-                        key={
-                          item.sub_agent
-                            ? `${item.id}:${item.sub_agent.id}`
-                            : item.id
-                        }
-                        value={
-                          item.sub_agent
-                            ? `chat-${item.id}-${item.sub_agent.id}`
-                            : `chat-${item.id}`
-                        }
-                        onSelect={() =>
-                          run(() =>
-                            chat.requestChat({
-                              kind: "open",
-                              chatId: item.id,
-                              retention: item.retention,
-                              from: actions.ticket!.reference,
-                              ...(item.sub_agent && {
-                                subAgent: item.sub_agent.id,
-                              }),
-                            }),
-                          )
-                        }
-                      >
-                        <DesktopIcon name="MessagesSquare" />
-                        <span className="flex-1">
-                          {item.sub_agent
-                            ? `Open sub-agent, “${item.sub_agent.title}” in “${item.title}”`
-                            : `Open its Chat, “${item.title}”`}
-                        </span>
-                        <CommandShortcut>
-                          {statusLabel(item.status)}
-                        </CommandShortcut>
-                      </CommandItem>
-                    ))}
+                  {(open || phase !== "closed") && (
+                    <TicketLinkedChatItems
+                      ticket={actions.ticket}
+                      active={open}
+                      matches={matches}
+                      run={run}
+                    />
+                  )}
                   {matches("copy reference") && (
                     <CommandItem
                       value="copy-reference"
