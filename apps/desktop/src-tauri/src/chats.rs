@@ -3050,7 +3050,8 @@ impl Chats {
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
-            }) => Some((ticket_id.clone(), agent_id.clone())),
+                expected_status,
+            }) => Some((ticket_id.clone(), agent_id.clone(), *expected_status)),
             _ => None,
         };
         if !input.notes.is_empty() {
@@ -3081,6 +3082,7 @@ impl Chats {
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
+                ..
             }) => self
                 .workspace()?
                 .begin_ticket_start(&first, &chat.id, &ticket_id, &agent_id)?,
@@ -3123,11 +3125,14 @@ impl Chats {
         self.check_new_chat_generation(generation)?;
         let admission = match (today, ticket_start) {
             (Some(today), _) => Some(today.admission(chat.id.clone())),
-            (_, Some((ticket, agent))) => Some(participation::ticket_start_admission(
-                ticket,
-                agent,
-                chat.id.clone(),
-            )),
+            (_, Some((ticket, agent, expected_status))) => {
+                Some(participation::ticket_start_admission(
+                    ticket,
+                    agent,
+                    chat.id.clone(),
+                    expected_status,
+                ))
+            }
             _ => None,
         };
         let sent = match admission {

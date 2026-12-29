@@ -11317,6 +11317,23 @@ fn start_input(ticket: &ticketd_core::Ticket, agent_id: &str) -> StartTicketInpu
 async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
     let f = Fixture::new().await;
     let (ticket, agent) = assigned_ticket(&f);
+    let mut workspace = f.core();
+    let blocker = workspace.create_ticket("Previous draft").unwrap();
+    workspace
+        .add_dependency(&blocker.reference, &ticket.reference, None)
+        .unwrap();
+    workspace
+        .set_trashed(&blocker.reference, true, None)
+        .unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InReview),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let input = start_input(&ticket, &agent);
 
     // A double click, then another start while it works.
@@ -11324,7 +11341,11 @@ async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
         f.chats.start_on_ticket(input.clone()),
         f.chats.start_on_ticket(input.clone())
     );
-    settle().await;
+    wait_until(
+        "the explicit review starts despite the trashed prerequisite",
+        || !f.submitted().is_empty(),
+    )
+    .await;
     let first = first.unwrap();
     assert_eq!(first.send_error, None);
     assert_eq!(again.unwrap().chat_id, first.chat_id);

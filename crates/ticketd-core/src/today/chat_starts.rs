@@ -190,7 +190,7 @@ impl Workspace {
             return Err(invalid("an agent is already working on this to-do"));
         }
         if let TodayTarget::Record { id, .. } = &todo.target {
-            self.check_ticket_start(id, own_chat, earlier_chat, None)?;
+            self.check_ticket_start(id, own_chat, earlier_chat, None, None)?;
         }
         Ok(todo)
     }
@@ -203,14 +203,14 @@ impl Workspace {
         own_chat: Option<&str>,
         earlier_chat: Option<&str>,
         collaborator: Option<&str>,
+        expected_status: Option<crate::Status>,
     ) -> Result<(), Error> {
         let idle = super::choices::idle_ticket_sql("?2", "?3", "?4");
         let sql = format!(
             "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 AND t.trashed = 0
-             AND t.status IN ('Todo', 'In progress')
-             AND NOT {}
+             AND (t.status = ?6 OR (?6 IS NULL AND t.status IN ('Todo', 'In progress') AND NOT {}))
              AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-                            WHERE d.dependent_id = t.id AND {})
+                            WHERE d.dependent_id = t.id AND (?4 IS NULL OR b.trashed = 0) AND {})
              AND {idle}
              AND NOT EXISTS(SELECT 1 FROM today_todos x
                             WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
@@ -236,7 +236,8 @@ impl Workspace {
                 own_chat,
                 earlier_chat,
                 collaborator,
-                workspace_generation(&self.connection)?
+                workspace_generation(&self.connection)?,
+                expected_status.map(|status| status.to_string()),
             ],
             |row| row.get::<_, bool>(0),
         )? {

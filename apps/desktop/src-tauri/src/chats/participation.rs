@@ -92,6 +92,7 @@ pub(super) enum Follows {
     Ticket {
         ticket_id: String,
         agent_id: String,
+        expected_status: Option<ticketd_core::Status>,
     },
 }
 
@@ -108,6 +109,7 @@ pub(super) fn ticket_start_admission(
     ticket: String,
     agent: String,
     chat: String,
+    expected_status: Option<ticketd_core::Status>,
 ) -> ticketd_chat_host::StartAdmission {
     Box::new(move |workspace| {
         let started = workspace.chat(&chat)?;
@@ -119,7 +121,7 @@ pub(super) fn ticket_start_admission(
                 "The ticket start is no longer available.".into(),
             ));
         }
-        workspace.check_ticket_start(&ticket, Some(&chat), None, Some(&agent))
+        workspace.check_ticket_start(&ticket, Some(&chat), None, Some(&agent), expected_status)
     })
 }
 
@@ -235,6 +237,7 @@ impl Chats {
             let follows = Follows::Ticket {
                 ticket_id: ticket.id,
                 agent_id: agent.id,
+                expected_status: Some(ticket.status),
             };
             Ok((new, follows, last))
         })
@@ -251,9 +254,10 @@ impl Chats {
                 if let Follows::Ticket {
                     ticket_id,
                     agent_id,
+                    expected_status,
                 } = &follows
                 {
-                    self.finish_start(&host, &last, new, ticket_id, agent_id)
+                    self.finish_start(&host, &last, new, ticket_id, agent_id, *expected_status)
                         .await?;
                 }
                 return Ok(Created {
@@ -265,10 +269,16 @@ impl Chats {
         if let Follows::Ticket {
             ticket_id,
             agent_id,
+            expected_status,
         } = &follows
         {
-            self.workspace()?
-                .check_ticket_start(ticket_id, None, None, Some(agent_id))?;
+            self.workspace()?.check_ticket_start(
+                ticket_id,
+                None,
+                None,
+                Some(agent_id),
+                *expected_status,
+            )?;
         }
         self.create_following(new, Some(follows), None).await
     }
@@ -282,6 +292,7 @@ impl Chats {
         now: NewChatInput,
         ticket: &str,
         agent: &str,
+        expected_status: Option<ticketd_core::Status>,
     ) -> Outcome<()> {
         let chat = self.workspace()?.chat(&last.chat_id)?;
         if chat.folder_managed {
@@ -295,8 +306,12 @@ impl Chats {
         host.prepare_first_send(&chat.id, settings)
             .await
             .map_err(ChatFailure::from)?;
-        let admission =
-            ticket_start_admission(ticket.to_owned(), agent.to_owned(), chat.id.clone());
+        let admission = ticket_start_admission(
+            ticket.to_owned(),
+            agent.to_owned(),
+            chat.id.clone(),
+            expected_status,
+        );
         if last.first_message == FirstMessage::Queued {
             match host.resume_start_queue(&chat.id, admission).await {
                 // A Chat that is working takes its queue itself: a second click got here
