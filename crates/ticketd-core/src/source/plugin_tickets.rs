@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::plugins::{
-    self, Answer, ApprovedPlugin, Fault, Given, PluginRegistry, Program, Purpose, ServerEntry,
-    StartError,
+    self, Answer, ApprovedPlugin, Fault, Given, PluginRegistry, Program, Purpose, ReadFault,
+    ServerEntry, StartError,
 };
 
 use super::{
@@ -49,20 +49,23 @@ pub(super) fn creation_input(request: &super::PublishRequest, once: &str) -> Map
     ])
 }
 
+#[derive(Clone, Copy)]
 enum Read {
     Source,
     Ticket,
 }
 
+const TICKET_TOOLS: [(&str, &[&str], &[&str]); 6] = [
+    (ME, &[][..], &[][..]),
+    (LIST_PLACES, &[][..], &[][..]),
+    (LIST, &["place"][..], &["page"][..]),
+    (GET, &["id"][..], &[][..]),
+    (COMMENTS, &["id"][..], &[][..]),
+    (CREATE, &["place", "title", "body", "once"][..], &[][..]),
+];
+
 pub(crate) fn check_tools(tools: &[Tool]) -> Result<(), SourceError> {
-    for (name, required, optional) in [
-        (ME, &[][..], &[][..]),
-        (LIST_PLACES, &[][..], &[][..]),
-        (LIST, &["place"][..], &["page"][..]),
-        (GET, &["id"][..], &[][..]),
-        (COMMENTS, &["id"][..], &[][..]),
-        (CREATE, &["place", "title", "body", "once"][..], &[][..]),
-    ] {
+    for (name, required, optional) in TICKET_TOOLS {
         let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
             if matches!(name, COMMENTS | CREATE) {
                 continue;
@@ -71,35 +74,85 @@ pub(crate) fn check_tools(tools: &[Tool]) -> Result<(), SourceError> {
                 "The program must offer {name}."
             )));
         };
-        let schema = tool.input_schema.as_ref();
-        let properties = schema.get("properties").and_then(Value::as_object);
-        let declared_required = schema.get("required").and_then(Value::as_array);
-        let is_required = |field: &str| {
-            declared_required
-                .is_some_and(|fields| fields.iter().any(|value| value.as_str() == Some(field)))
-        };
-        if schema.get("type").and_then(Value::as_str) != Some("object")
-            || required.iter().any(|field| {
-                !is_required(field)
-                    || properties
-                        .and_then(|fields| fields.get(*field))
-                        .and_then(|schema| schema.get("type"))
-                        .and_then(Value::as_str)
-                        != Some("string")
-            })
-            || optional.iter().any(|field| is_required(field))
-            || declared_required.is_some_and(|fields| {
-                fields
-                    .iter()
-                    .any(|value| value.as_str().is_none_or(|key| !required.contains(&key)))
-            })
-        {
-            return Err(SourceError::Protocol(format!(
-                "The input fields of {name} do not match the ticket source contract."
-            )));
+        if name == CREATE {
+            check_tool_input(tool, required, optional)?;
+        } else {
+            check_read_tool(tool, tool)?;
         }
     }
     Ok(())
+}
+
+fn check_tool_input(tool: &Tool, required: &[&str], optional: &[&str]) -> Result<(), SourceError> {
+    let name = &tool.name;
+    let schema = tool.input_schema.as_ref();
+    let properties = schema.get("properties").and_then(Value::as_object);
+    let declared_required = schema.get("required").and_then(Value::as_array);
+    let is_required = |field: &str| {
+        declared_required
+            .is_some_and(|fields| fields.iter().any(|value| value.as_str() == Some(field)))
+    };
+    if schema.get("type").and_then(Value::as_str) != Some("object")
+        || required.iter().any(|field| {
+            !is_required(field)
+                || properties
+                    .and_then(|fields| fields.get(*field))
+                    .and_then(|schema| schema.get("type"))
+                    .and_then(Value::as_str)
+                    != Some("string")
+        })
+        || optional.iter().any(|field| is_required(field))
+        || declared_required.is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|value| value.as_str().is_none_or(|key| !required.contains(&key)))
+        })
+    {
+        return Err(SourceError::Protocol(format!(
+            "The input fields of {name} do not match the ticket source contract."
+        )));
+    }
+    Ok(())
+}
+
+fn check_read_tool(original: &Tool, live: &Tool) -> Result<(), SourceError> {
+    if live.name != original.name
+        || live.input_schema != original.input_schema
+        || live.output_schema != original.output_schema
+        || live.annotations.as_ref().is_some_and(|annotations| {
+            annotations.read_only_hint == Some(false) || annotations.destructive_hint == Some(true)
+        })
+    {
+        return Err(malformed(
+            &original.name,
+            "expected a safe read tool with the declared ticket shape",
+        ));
+    }
+    let Some((_, required, optional)) = TICKET_TOOLS
+        .iter()
+        .find(|(name, _, _)| live.name.as_ref() == *name && *name != CREATE)
+    else {
+        return Err(malformed(&original.name, "expected a ticket read"));
+    };
+    check_tool_input(live, required, optional)
+}
+
+async fn call_ticket_read(
+    program: &Program,
+    name: &'static str,
+    input: Map<String, Value>,
+) -> Result<Answer, Fault> {
+    let original = program.tools().into_iter().find(|tool| tool.name == name);
+    let Some(original) = original else {
+        return Err(Fault::NotSent(format!(
+            "The program has no current listing for {name}."
+        )));
+    };
+    program
+        .call_checked(name, input, Instant::now() + CALL_LIMIT, move |live| {
+            check_read_tool(&original, live).map_err(|error| error.to_string())
+        })
+        .await
 }
 
 #[derive(Clone)]
@@ -178,35 +231,59 @@ impl PluginSource {
             .collect()
     }
 
-    fn site(&self, settings: &ConfigValues) -> String {
-        self.server
+    fn site(&self, settings: &ConfigValues) -> Result<String, SourceError> {
+        let mut explicit = Vec::new();
+        let mut inferred = Vec::new();
+        for field in self
+            .server
             .sign_in_fields
             .iter()
             .filter(|field| !field.secret)
-            .filter_map(|field| settings.get(&field.key)?.as_str())
-            .find_map(installation_url)
-            .unwrap_or_default()
+        {
+            let Some(value) = settings.get(&field.key).and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(address) = installation_url(value) else {
+                continue;
+            };
+            if value.contains("://") {
+                explicit.push((&field.key, address));
+            } else {
+                inferred.push((&field.key, address));
+            }
+        }
+        let candidates = if explicit.is_empty() {
+            inferred
+        } else {
+            explicit
+        };
+        let Some((_, site)) = candidates.first() else {
+            return Ok(String::new());
+        };
+        if candidates.iter().any(|(_, candidate)| candidate != site) {
+            return Err(SourceError::InvalidConfiguration(
+                candidates
+                    .iter()
+                    .map(|(field, _)| {
+                        FieldIssue::for_field(
+                            field.as_str(),
+                            "leave only one distinct installation address",
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+        Ok(site.clone())
     }
 
-    fn at_site(&self, settings: &ConfigValues, id: &str) -> String {
-        let site = self.site(settings);
-        // Delimit independently encoded components so neither the address
-        // path nor an opaque tracker ID can impersonate the other.
-        format!(
-            "{}/{}",
-            utf8_percent_encode(&site, NON_ALPHANUMERIC),
-            utf8_percent_encode(id, NON_ALPHANUMERIC)
-        )
-    }
-
-    fn reference(&self, settings: &ConfigValues, id: &str, place: &str) -> ExternalRef {
+    fn reference(&self, site: &str, id: &str, place: &str) -> ExternalRef {
         ExternalRef {
             identity: ExternalIdentity {
                 provider: self.provider.clone(),
-                id: self.at_site(settings, id),
+                id: at_site(site, id),
             },
             locator: id.to_owned(),
-            partition: self.at_site(settings, place),
+            partition: at_site(site, place),
         }
     }
 
@@ -227,17 +304,24 @@ impl PluginSource {
                 ]));
             }
         }
-        let secrets = by
-            .connection
-            .keys()?
+        self.site(by.settings)?;
+        Ok(Self::sign_in_with_keys(by, settings, by.connection.keys()?))
+    }
+
+    fn sign_in_with_keys(
+        by: Asking<'_>,
+        settings: BTreeMap<String, String>,
+        keys: &BTreeMap<String, crate::keys::Key>,
+    ) -> ProgramSignIn {
+        let secrets = keys
             .iter()
             .map(|(field, key)| (field.clone(), key.expose().to_owned()))
             .collect();
-        Ok(ProgramSignIn {
+        ProgramSignIn {
             settings,
             secrets,
             connection: by.connection.id.clone().unwrap_or_default(),
-        })
+        }
     }
 
     pub(super) async fn program(
@@ -273,35 +357,63 @@ impl PluginSource {
         read: Read,
     ) -> Result<T, SourceError> {
         let sign_in = self.sign_in(by)?;
+        let error = match self.answer_with_sign_in(by, sign_in, tool, input.clone(), read) {
+            Err(error @ SourceError::Unauthenticated(_)) => error,
+            result => return result,
+        };
+        if self.replacement_account(by)?.is_none() {
+            return Err(error);
+        }
+        self.answer_with_sign_in(by, self.sign_in(by)?, tool, input, read)
+    }
+
+    fn replacement_account(&self, by: Asking<'_>) -> Result<Option<ConnectionInfo>, SourceError> {
+        let Some(replacement) = by.connection.after_provider_refusal()? else {
+            return Ok(None);
+        };
+        let sign_in = Self::sign_in_with_keys(by, self.plain(by.settings), replacement.values());
+        let label: Label = self.answer_with_sign_in(by, sign_in, ME, Map::new(), Read::Source)?;
+        let account = self.connection_info(by.settings, &label)?;
+        by.connection.accept_replacement(replacement, &account)?;
+        Ok(Some(account))
+    }
+
+    fn answer_with_sign_in<T: DeserializeOwned + Send + 'static>(
+        &self,
+        by: Asking<'_>,
+        sign_in: ProgramSignIn,
+        tool: &'static str,
+        input: Map<String, Value>,
+        read: Read,
+    ) -> Result<T, SourceError> {
         let source = self.clone();
         let refresh = by.refresh.cloned();
         let task = async move {
             let program = source.program(&sign_in, None).await?;
-            let result = program
-                .call_checked(tool, input, Instant::now() + CALL_LIMIT, move |live| {
-                    if live.name == tool {
-                        Ok(())
-                    } else {
-                        Err("The ticket tool changed.".into())
-                    }
-                })
-                .await;
-            decode(tool, result, read)
+            decode(tool, call_ticket_read(&program, tool, input).await, read)
         };
         plugins::programs::wait(with_cancellation(refresh, task))
             .map_err(|_| SourceError::Unavailable("The plugin runtime is unavailable.".into()))?
     }
 
+    fn connection_info(
+        &self,
+        settings: &ConfigValues,
+        account: &Label,
+    ) -> Result<ConnectionInfo, SourceError> {
+        valid_label(ME, account)?;
+        Ok(ConnectionInfo {
+            account: account.name.clone(),
+            account_id: Some(account.id.clone()),
+            site: self.site(settings)?,
+            tracker_time: None,
+            publication_requires_tracker_time: false,
+        })
+    }
+
     fn places(&self, by: Asking<'_>) -> Result<Vec<Label>, SourceError> {
         let items: Items<Label> = self.answer(by, LIST_PLACES, Map::new(), Read::Source)?;
-        let mut seen = HashSet::new();
-        for place in &items.items {
-            nonempty(LIST_PLACES, "id", &place.id)?;
-            nonempty(LIST_PLACES, "name", &place.name)?;
-            if !seen.insert(&place.id) {
-                return Err(malformed(LIST_PLACES, "place IDs must be unique"));
-            }
-        }
+        validate_places(&items.items)?;
         Ok(items.items)
     }
 
@@ -387,12 +499,13 @@ impl PluginSource {
             "duplicate" => StateCategory::Duplicate,
             _ => StateCategory::Unknown,
         };
+        let site = self.site(settings)?;
         let (reference, duplicate_of) = (
-            self.reference(settings, &from.id, &from.place),
+            self.reference(&site, &from.id, &from.place),
             from.duplicate_of
                 .as_deref()
                 .filter(|id| !id.is_empty() && *id != from.id)
-                .map(|id| self.reference(settings, id, &from.place)),
+                .map(|id| self.reference(&site, id, &from.place)),
         );
         Ok(ExternalIssue {
             reference,
@@ -421,7 +534,7 @@ impl PluginSource {
         by: Asking<'_>,
         reference: &ExternalRef,
     ) -> Result<Conversation, SourceError> {
-        if reference.identity.id != self.at_site(by.settings, &reference.locator) {
+        if reference.identity.id != at_site(&self.site(by.settings)?, &reference.locator) {
             return Err(SourceError::NotFound(
                 "The issue belongs to a different installation.".into(),
             ));
@@ -535,15 +648,21 @@ impl TicketSource for PluginSource {
                     ..SourcePresentation::default()
                 },
             },
-            site: Some(self.site(settings)),
+            site: self.site(settings).ok(),
             repository_host: None,
         }
     }
 
     fn account(&self, by: Asking<'_>, saving: bool) -> Result<ConnectionCheck, SourceError> {
-        let account: Label = self.answer(by, ME, Map::new(), Read::Source)?;
-        nonempty(ME, "id", &account.id)?;
-        nonempty(ME, "name", &account.name)?;
+        let sign_in = self.sign_in(by)?;
+        let connection =
+            match self.answer_with_sign_in::<Label>(by, sign_in, ME, Map::new(), Read::Source) {
+                Ok(account) => self.connection_info(by.settings, &account)?,
+                Err(error @ SourceError::Unauthenticated(_)) => {
+                    self.replacement_account(by)?.ok_or(error)?
+                }
+                Err(error) => return Err(error),
+            };
         let places = self.places(by)?;
         let destination_labels: BTreeMap<_, _> = places
             .into_iter()
@@ -559,19 +678,14 @@ impl TicketSource for PluginSource {
                 FieldIssue::for_field(PLACES, "includes a place that this account cannot see"),
             ]));
         }
+        let partitions = selected
+            .iter()
+            .map(|place| at_site(&connection.site, place))
+            .collect();
         Ok(ConnectionCheck {
-            connection: ConnectionInfo {
-                account: account.name,
-                account_id: Some(account.id),
-                site: self.site(by.settings),
-                tracker_time: None,
-                publication_requires_tracker_time: false,
-            },
+            connection,
             derived: DerivedConfiguration {
-                partitions: selected
-                    .iter()
-                    .map(|place| self.at_site(by.settings, place))
-                    .collect(),
+                partitions,
                 discovery_scope: serde_json::to_string(&self.plain(by.settings))
                     .map_err(|_| malformed(ME, "unable to store the settings"))?,
                 publication: DestinationRules {
@@ -647,7 +761,7 @@ impl TicketSource for PluginSource {
                     class: error.class(),
                     message: error.to_string(),
                     field: Some(PLACES.into()),
-                    partition: self.at_site(by.settings, place),
+                    partition: at_site(&self.site(by.settings)?, place),
                 }],
                 following,
             ),
@@ -667,7 +781,7 @@ impl TicketSource for PluginSource {
     fn get(&self, by: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
         let from = match which {
             Which::Known(reference) => {
-                if reference.identity.id != self.at_site(by.settings, &reference.locator) {
+                if reference.identity.id != at_site(&self.site(by.settings)?, &reference.locator) {
                     return Err(SourceError::NotFound(
                         "The issue belongs to a different installation.".into(),
                     ));
@@ -697,38 +811,51 @@ impl TicketSource for PluginSource {
             SourceError::NotSent("Publish from a reviewed ticket in ticketd.".into())
         })?;
         let input = creation_input(new.request, new.once);
-        let sign_in = self.sign_in(by)?;
+        let not_sent = |cause| SourceError::PublicationNotSent(Box::new(cause));
+        let sign_in = self.sign_in(by).map_err(not_sent)?;
         let source = self.clone();
         let until = new.until;
         let task = async move {
-            let program = source.program(&sign_in, until).await.map_err(|_| {
-                SourceError::NotSent(
-                    "The ticket source could not start or verify its tools.".into(),
-                )
-            })?;
+            let program = source.program(&sign_in, until).await.map_err(not_sent)?;
             let limit = Instant::now() + CALL_LIMIT;
             let deadline = until.map_or(limit, |d| d.min(limit));
             // The program may have restarted since the source preflight.
             // Check the account on the very session that will receive creation.
             let account = tokio::time::timeout_at(deadline.into(), check_account(&program))
                 .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(|| {
+                .map_err(|_| {
                     SourceError::NotSent(
-                        "The program could not verify the publishing account.".into(),
+                        "Checking the publishing account timed out. Try again.".into(),
                     )
-                })?;
+                })?
+                .map_err(not_sent)?;
+            let preflight_failure = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let failure = preflight_failure.clone();
             let result = program
                 .call_guarded(CREATE, input, deadline, move |tool, send| {
-                    fence(Some((tool, &account.id)), send).map_err(|error| error.to_string())
+                    fence(Some((tool, &account.id)), send).map_err(|error| {
+                        *failure
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+                        "Publication permission could not be confirmed.".into()
+                    })
                 })
                 .await;
-            if matches!(result, Err(Fault::NotSent(_))) {
-                return Err(SourceError::NotSent(
-                    "The program, issue tool or publication permission changed before sending."
-                        .into(),
-                ));
+            if let Err(Fault::NotSent(reason)) = &result {
+                let cause = preflight_failure
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+                return Err(cause.map_or_else(|| SourceError::NotSent(reason.clone()), not_sent));
+            }
+            if matches!(
+                &result,
+                Ok(Answer::Withheld {
+                    succeeded: true,
+                    ..
+                })
+            ) {
+                return Err(SourceError::PublicationConfirmedWithheld);
             }
             // Status text, error marks and refusals prove nothing about delivery.
             decode::<Issue>(CREATE, result, Read::Ticket).map_err(|_| {
@@ -826,10 +953,9 @@ pub(crate) async fn check_account(
     program: &Program,
 ) -> Result<crate::connector_setup::ProgramAccount, SourceError> {
     check_tools(&program.tools())?;
-    let result = program.call(ME, Map::new(), CALL_LIMIT).await;
+    let result = call_ticket_read(program, ME, Map::new()).await;
     let account: Label = decode(ME, result, Read::Source)?;
-    nonempty(ME, "id", &account.id)?;
-    nonempty(ME, "name", &account.name)?;
+    valid_label(ME, &account)?;
     Ok(crate::connector_setup::ProgramAccount {
         id: account.id,
         name: account.name,
@@ -844,21 +970,15 @@ fn decode<T: DeserializeOwned>(
     let answer = match result {
         Ok(Answer::Result(answer)) => answer,
         Ok(Answer::Withheld { reason, .. }) => return Err(malformed(tool, reason)),
-        Err(Fault::Error { said, wait, .. }) => return Err(marked(&said, wait, read)),
+        Err(Fault::Error { said, wait, .. }) => {
+            return Err(read_failure(ReadFault::from_message(&said, wait), read));
+        }
         Err(error @ (Fault::NotSent(_) | Fault::NoAnswer)) => {
             return Err(SourceError::Unavailable(error.to_string()));
         }
     };
     if answer.is_error == Some(true) {
-        return Err(marked(
-            answer
-                .content
-                .iter()
-                .find_map(|part| part.as_text().map(|part| part.text.as_str()))
-                .unwrap_or_default(),
-            None,
-            read,
-        ));
+        return Err(read_failure(ReadFault::from_result(&answer), read));
     }
     let value = if let Some(object) = answer.structured_content {
         object
@@ -877,43 +997,47 @@ fn decode<T: DeserializeOwned>(
     serde_json::from_value(value).map_err(|_| malformed(tool, "missing or invalid result fields"))
 }
 
-fn marked(said: &str, wait: Option<Duration>, read: Read) -> SourceError {
-    // Keep service text out of persisted errors and logs. The mark is the
-    // protocol, and a program can put account or ticket content after it.
-    let mark = said
-        .trim_start()
-        .strip_prefix('[')
-        .and_then(|said| said.split_once(']'))
-        .map(|(mark, _)| mark);
-    match mark {
-        Some("sign in") => SourceError::Unauthenticated("The plugin's sign-in was refused.".into()),
-        Some("not found") => {
+fn read_failure(fault: ReadFault, read: Read) -> SourceError {
+    match fault {
+        ReadFault::SignIn => {
+            SourceError::Unauthenticated("The plugin's sign-in was refused.".into())
+        }
+        ReadFault::NotFound => {
             SourceError::NotFound("The plugin could not find the requested item.".into())
         }
-        Some("refused") => SourceError::Forbidden(
+        ReadFault::Refused => SourceError::Forbidden(
             "The plugin could not read the requested item with this sign-in.".into(),
         ),
-        Some(mark) if mark.starts_with("wait ") => SourceError::RateLimited {
-            retry_after_secs: mark
-                .strip_prefix("wait ")
-                .and_then(|seconds| seconds.parse().ok()),
+        ReadFault::Wait { seconds } => SourceError::RateLimited {
+            retry_after_secs: seconds,
         },
-        _ => match (wait, read) {
-            (Some(wait), _) => SourceError::RateLimited {
-                retry_after_secs: Some(wait.as_secs()),
-            },
-            (None, Read::Source) => {
+        ReadFault::Other => match read {
+            Read::Source => {
                 SourceError::Unavailable("The plugin failed to read the source.".into())
             }
-            (None, Read::Ticket) => {
-                SourceError::Protocol("The plugin failed to read the issue.".into())
-            }
+            Read::Ticket => SourceError::Protocol("The plugin failed to read the issue.".into()),
         },
     }
 }
 
 fn malformed(tool: &str, detail: &str) -> SourceError {
     SourceError::Protocol(format!("{tool}: {detail}"))
+}
+
+fn valid_label(tool: &str, label: &Label) -> Result<(), SourceError> {
+    nonempty(tool, "id", &label.id)?;
+    nonempty(tool, "name", &label.name)
+}
+
+fn validate_places(places: &[Label]) -> Result<(), SourceError> {
+    let mut seen = HashSet::new();
+    for place in places {
+        valid_label(LIST_PLACES, place)?;
+        if !seen.insert(&place.id) {
+            return Err(malformed(LIST_PLACES, "place IDs must be unique"));
+        }
+    }
+    Ok(())
 }
 
 fn nonempty(tool: &str, field: &str, value: &str) -> Result<(), SourceError> {
@@ -943,6 +1067,16 @@ fn web_url(text: &str) -> Option<url::Url> {
         && url.username().is_empty()
         && url.password().is_none())
     .then_some(url)
+}
+
+fn at_site(site: &str, id: &str) -> String {
+    // Delimit independently encoded components so neither the address
+    // path nor an opaque tracker ID can impersonate the other.
+    format!(
+        "{}/{}",
+        utf8_percent_encode(site, NON_ALPHANUMERIC),
+        utf8_percent_encode(id, NON_ALPHANUMERIC)
+    )
 }
 
 fn installation_url(text: &str) -> Option<String> {

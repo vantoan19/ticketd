@@ -146,7 +146,8 @@ fn refuse_automation(chats: &Chats, admission: &CallerAdmission, error: &Error) 
             Error::ConnectorSignIn(_)
                 | Error::Source(ticketd_core::source::SourceError::NotSent(_))
                 | Error::Publication(PublicationError::Failed {
-                    source: ticketd_core::source::SourceError::NotSent(_),
+                    source: ticketd_core::source::SourceError::NotSent(_)
+                        | ticketd_core::source::SourceError::PublicationNotSent(_),
                     ..
                 })
         )

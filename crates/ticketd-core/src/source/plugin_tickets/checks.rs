@@ -63,16 +63,7 @@ impl Samples<'_> {
                 LIST_PLACES,
                 Map::new(),
                 Read::Source,
-                |items: &Items<Label>| {
-                    let mut seen = HashSet::new();
-                    for place in &items.items {
-                        valid_label(LIST_PLACES, place)?;
-                        if !seen.insert(&place.id) {
-                            return Err(malformed(LIST_PLACES, "place IDs must be unique"));
-                        }
-                    }
-                    Ok(())
-                },
+                |items: &Items<Label>| validate_places(&items.items),
             )
             .await;
         let Some(place) = places.and_then(|items| items.items.into_iter().next()) else {
@@ -149,18 +140,7 @@ impl Samples<'_> {
                 input,
                 Instant::now() + SAMPLE_TIME,
                 move |live, send| {
-                    if live.name != name
-                        || live.input_schema != original.input_schema
-                        || live.output_schema != original.output_schema
-                        || live.annotations.as_ref().is_some_and(|annotations| {
-                            annotations.read_only_hint == Some(false)
-                                || annotations.destructive_hint == Some(true)
-                        })
-                    {
-                        return Err(
-                            "The declared ticket read no longer has a safe read shape.".into()
-                        );
-                    }
+                    check_read_tool(&original, live).map_err(|error| error.to_string())?;
                     before_send(send)
                 },
             )
@@ -185,11 +165,6 @@ impl Samples<'_> {
             }
         }
     }
-}
-
-fn valid_label(tool: &str, label: &Label) -> Result<(), SourceError> {
-    nonempty(tool, "id", &label.id)?;
-    nonempty(tool, "name", &label.name)
 }
 
 fn valid_issue(tool: &str, issue: &Issue) -> Result<(), SourceError> {

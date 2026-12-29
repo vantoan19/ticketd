@@ -288,6 +288,15 @@ pub struct PublishOutcome {
     pub replayed: bool,
 }
 
+const CONFIRMED_REPLY_WITHHELD: &str = "confirmed_reply_withheld";
+
+/// Confirmation available for a created issue that still needs to be attached.
+#[derive(Debug)]
+pub enum PublicationConfirmation {
+    Withheld,
+    Known { link: String },
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PublicationError {
     #[error("{message}")]
@@ -304,15 +313,13 @@ pub enum PublicationError {
         #[source]
         source: SourceError,
     },
-    /// The outcome is unknown. The ticket stays local and cannot be published
-    /// again until the attempt is resolved.
-    #[error(
-        "{reference}: {message} The issue may already exist, so publishing again is blocked until this is resolved"
-    )]
+    /// The ticket stays local and cannot be published again until resolved.
+    #[error("{reference}: {message} {}", unresolved_guidance(.confirmation.as_ref()))]
     Unresolved {
         reference: String,
         attempt_id: String,
         message: String,
+        confirmation: Option<PublicationConfirmation>,
     },
     /// The ticket's title or description, or the destination, no longer match
     /// what the person previewed. Nothing was sent.
@@ -405,6 +412,14 @@ fn difference(title: bool, body: bool, issue_title: &str, sent_title: &str) -> S
         parts.push("its description is not the one that was sent".to_owned());
     }
     parts.join(", and ")
+}
+
+fn unresolved_guidance(confirmation: Option<&PublicationConfirmation>) -> &'static str {
+    if confirmation.is_some() {
+        "Publishing again is blocked until this issue is attached."
+    } else {
+        "The issue may already exist, so publishing again is blocked until this is resolved"
+    }
 }
 
 impl PublicationError {
@@ -1437,6 +1452,26 @@ impl Workspace {
         }
         match result {
             Ok(issue) => self.finish_created(engine, &started, &provider_name, &issue, options),
+            Err(error @ SourceError::PublicationConfirmedWithheld) => {
+                let failure = SourceFailure {
+                    code: CONFIRMED_REPLY_WITHHELD.into(),
+                    message: error.to_string(),
+                };
+                let _ = self.settle(
+                    &started.attempt_id,
+                    AttemptState::Unresolved,
+                    Some(&failure),
+                    None,
+                    options.now.as_deref(),
+                );
+                Err(PublicationError::Unresolved {
+                    reference: started.reference,
+                    attempt_id: started.attempt_id,
+                    message: format!("{}.", failure.message),
+                    confirmation: Some(PublicationConfirmation::Withheld),
+                }
+                .into())
+            }
             Err(error) if !repeat && (!sent || error.ruled_out_creation()) => {
                 // If this write fails the attempt stays in flight, which is the
                 // safe direction: it blocks until it can be resolved.
@@ -1471,6 +1506,7 @@ impl Workspace {
                     reference: started.reference,
                     attempt_id: started.attempt_id,
                     message,
+                    confirmation: None,
                 }
                 .into())
             }
@@ -1555,6 +1591,9 @@ impl Workspace {
             reference: started.reference.clone(),
             attempt_id: started.attempt_id.clone(),
             message,
+            confirmation: Some(PublicationConfirmation::Known {
+                link: issue.url.clone(),
+            }),
         }
         .into())
     }
@@ -2600,6 +2639,17 @@ impl Workspace {
                     "{} was created by this attempt, so it cannot be treated as not created; attach it instead",
                     issue.display
                 ),
+            }));
+        }
+        if attempt
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == CONFIRMED_REPLY_WITHHELD)
+        {
+            return Err(publication(PublicationError::Mismatch {
+                reference: ticket.reference.clone(),
+                attempt_id: attempt.id.clone(),
+                message: "The tracker confirmed creation. Find the issue in the tracker and attach it here".into(),
             }));
         }
         let unverified = |source| {

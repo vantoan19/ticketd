@@ -221,6 +221,11 @@ pub enum ChangeEnd {
     Made {
         link: Option<String>,
     },
+    MadeUnattached {
+        link: Option<String>,
+        why: Cow<'static, str>,
+        next: &'static str,
+    },
     Blocked {
         why: Cow<'static, str>,
         next: &'static str,
@@ -871,6 +876,12 @@ impl From<ChangeEnd> for Terminal {
                 link,
                 why: None,
                 next: None,
+            },
+            ChangeEnd::MadeUnattached { link, why, next } => Self {
+                state: CallState::Made,
+                link,
+                why: Some(why),
+                next: Some(next),
             },
             ChangeEnd::Blocked { why, next } => Self {
                 state: CallState::Blocked,
