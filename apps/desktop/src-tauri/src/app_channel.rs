@@ -20,7 +20,6 @@ use ticketd_core::terminal_ipc::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
 
 use crate::extension_requests::ExtensionDialogs;
 use crate::terminal::registry::OpenWorkspaceFn;

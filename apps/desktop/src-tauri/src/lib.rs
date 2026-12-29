@@ -804,7 +804,8 @@ pub fn run() -> Result<(), tauri::Error> {
                             if proof.is_none() {
                                 return Err(ticketd_chat_host::CallerError::MissingProof);
                             }
-                            chats.started_host()
+                            chats
+                                .started_host()
                                 .ok_or(ticketd_chat_host::CallerError::Inactive)?
                                 .admit_caller(proof, claims)
                         }),
@@ -814,12 +815,12 @@ pub fn run() -> Result<(), tauri::Error> {
                             tauri::Manager::manage(app, server);
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "could not start terminal IPC server");
+                            tracing::warn!(%error, "could not start app channel");
                         }
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "could not resolve workspace path for terminal IPC server");
+                    tracing::warn!(%error, "could not resolve workspace path for app channel");
                 }
             }
             tauri::Manager::manage(app, terminal_registry);
