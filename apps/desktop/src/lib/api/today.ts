@@ -55,6 +55,7 @@ const tickSchema = lazySchema(() =>
     todo_id: z.string(),
     day: z.iso.date(),
     done: z.boolean(),
+    automatic: z.boolean().optional(),
     updated_at: z.string(),
     revision: z.string(),
     snapshot: todoSchema,
@@ -70,6 +71,7 @@ const rowSchema = lazySchema(() =>
       trashed: z.boolean(),
       missing: z.boolean(),
       archived: z.boolean().optional(),
+      externally_owned: z.boolean().optional(),
       status: z.enum(ticketStatuses).nullable(),
     }),
   }),
@@ -141,15 +143,18 @@ export const todayClient = {
       .array()
       .parse(await invoke("today_add_many", { targets, day, requestId }));
   },
-  async undoMany(batch: string) {
+  async convert(row: string, ticket: string, requestId: string) {
     return changeSchema
       .array()
-      .parse(
-        await invoke("today_undo_many", {
-          batch,
-          requestId: crypto.randomUUID(),
-        }),
-      );
+      .parse(await invoke("today_convert", { row, ticket, requestId }));
+  },
+  async undoMany(batch: string) {
+    return changeSchema.array().parse(
+      await invoke("today_undo_many", {
+        batch,
+        requestId: crypto.randomUUID(),
+      }),
+    );
   },
   async write(action: TodayAction, requestId: string = crypto.randomUUID()) {
     return changeSchema.parse(

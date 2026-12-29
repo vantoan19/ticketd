@@ -442,6 +442,8 @@ pub(crate) fn edit(
     }
     if moved {
         history::set_status_ids(scope, &ticket.id, before.as_deref(), after.as_deref())?;
+        let local_person = patch.editing_agent.is_none() && inbox::is_acting_local_person(scope)?;
+        crate::today::record_ticket_status(scope, &ticket.id, ticket.status, status, local_person)?;
     }
     Ok(delta)
 }

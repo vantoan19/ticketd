@@ -1,9 +1,17 @@
+import { client } from "@/lib/api/client";
+import { historyClient } from "@/lib/api/history";
+import { documents } from "@/features/documents/api";
+import { whiteboardApi } from "@/features/whiteboards/api";
+import { useChatClient } from "@/features/chats/client";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { useStatusLine } from "@/components/ui/use-status-line";
+import {
+  useStatusLine,
+  type StatusLineAction,
+} from "@/components/ui/use-status-line";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
@@ -63,9 +71,7 @@ export function Today(props: TodayProps) {
               <TodayListContent {...props} list={result.value} />
             ) : (
               <WaitingGate when={waiting} label="Reading Today">
-                <p className="text-sm text-muted-foreground">
-                  Reading TodayÃ¢â‚¬Â¦
-                </p>
+                <p className="text-sm text-muted-foreground">Reading Today…</p>
               </WaitingGate>
             )}
           </div>
@@ -102,6 +108,7 @@ function TodayListContent({
   const writing = useRef(false);
   const wrote = useWrote();
   const status = useStatusLine();
+  const chat = useChatClient();
   const visible = open.filter(({ todo }) => !hidden.has(todo.id));
   const labelDate = new Date(`${day}T12:00:00Z`);
   const total = rows.length;
@@ -160,6 +167,7 @@ function TodayListContent({
       requestId?: string;
       leaves?: boolean;
       batch?: TodayTarget[];
+      secondaryAction?: StatusLineAction;
     } = {},
   ) {
     if (writing.current || disabledReason) return false;
@@ -210,6 +218,9 @@ function TodayListContent({
                   }
                 : () => undo(requestId, undoId),
               keyboardUndo: true,
+              ...(options.secondaryAction && {
+                secondaryAction: options.secondaryAction,
+              }),
             },
       );
       return true;
@@ -223,7 +234,7 @@ function TodayListContent({
     }
   }
 
-  async function add(targets: TodayTarget[]) {
+  async function add(targets: TodayTarget[], remaining = 0) {
     const [target] = targets;
     if (!target) return false;
     const key = JSON.stringify(targets);
@@ -235,7 +246,7 @@ function TodayListContent({
     const saved = await save(
       { operation: "add", target, day: { date: day } },
       targets.length > 1
-        ? `${targets.length} to-dos added`
+        ? `${targets.length} to-dos added${remaining ? `. ${remaining} lines left in the field` : ""}`
         : target.type === "text"
           ? `Added to your to-dos. ${target.words}`
           : "Added to your to-dos",
@@ -248,14 +259,106 @@ function TodayListContent({
     return saved;
   }
 
-  function tick(row: TodayRow) {
+  async function tick(row: TodayRow) {
     const undo = Boolean(row.tick?.done);
     const id = row.todo.id;
-    void save(
+    const { reference, externally_owned, trashed, status: kind } = row.source;
+    if (
+      disabledReason ||
+      writing.current ||
+      (externally_owned && kind === "Done")
+    )
+      return;
+    const ticket =
+      reference && !externally_owned && !trashed ? reference : null;
+    if (undo && ticket && kind === "Done") {
+      try {
+        const [saved, history] = await Promise.all([
+          client.showTicket(ticket),
+          historyClient.list(ticket),
+        ]);
+        const last = history.find(
+          ({ kind, to_value }) => kind === "status" && to_value === "Done",
+        );
+        await client.changeTicket(ticket, {
+          status: last?.from_value || "Todo",
+          expected_status: "Done",
+          expected_status_history_number: saved.status_history_number ?? 0,
+          ...(last?.from_project_status && {
+            project_status: last.from_project_status.id,
+          }),
+        });
+      } catch (reason) {
+        const failure = describeFailure(reason, "reopen the ticket");
+        setProblem({
+          row: id,
+          message: `${failure.title}. ${failure.sentence}`,
+        });
+        return;
+      }
+    }
+    await save(
       { operation: "done", row: id, undo, day: { date: day } },
       undo ? "Back on your to-dos" : "Done",
-      { row: id, leaves: !undo },
+      {
+        row: id,
+        leaves: !undo,
+        ...(ticket &&
+          !undo &&
+          kind !== "Done" &&
+          kind !== "Canceled" &&
+          kind !== "Duplicate" && {
+            secondaryAction: {
+              label: "Move ticket to Done",
+              run: async () => {
+                await client.changeTicket(ticket, {
+                  status: "Done",
+                  ...(kind && { expected_status: kind }),
+                });
+                await wrote();
+              },
+            },
+          }),
+      },
     );
+  }
+
+  async function restoreSource(row: TodayRow) {
+    const { target } = row.todo;
+    if (target.type !== "record" || writing.current || disabledReason) return;
+    const requestId = crypto.randomUUID();
+    writing.current = true;
+    setBusy(true);
+    try {
+      switch (target.kind) {
+        case "ticket":
+          if (row.source.reference)
+            await client.setTrashed(row.source.reference, false);
+          break;
+        case "document":
+          await documents.setTrashed(target.id, false, requestId);
+          break;
+        case "whiteboard":
+          await whiteboardApi.setBoardTrashed(target.id, false);
+          break;
+        case "chat":
+          await chat.restore(target.id);
+          break;
+        default:
+          return;
+      }
+      await wrote();
+      status.show({ message: "Restored from Trash" });
+    } catch (reason) {
+      const failure = describeFailure(reason, "restore the record");
+      setProblem({
+        row: row.todo.id,
+        message: `${failure.title}. ${failure.sentence}`,
+      });
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
   }
 
   function move(source: string, target: string) {
@@ -283,7 +386,7 @@ function TodayListContent({
       !event.metaKey
     ) {
       event.preventDefault();
-      tick(row);
+      void tick(row);
     }
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (event.ctrlKey || event.metaKey) return;
@@ -322,7 +425,8 @@ function TodayListContent({
           focusRow(id);
         }}
         onKeyDown={(event) => rowKey(event, row)}
-        onTick={() => tick(row)}
+        onTick={() => void tick(row)}
+        onRestore={source.trashed ? () => void restoreSource(row) : undefined}
         onEdit={(fields) =>
           save({ operation: "change", row: id, ...fields }, "Updated to-do", {
             row: id,

@@ -76,6 +76,15 @@ fn today_undo_many(batch: String, request_id: String) -> Result<Vec<TodayChange>
     )
 }
 
+#[tauri::command]
+fn today_convert(
+    row: String,
+    ticket: String,
+    request_id: String,
+) -> Result<Vec<TodayChange>, BridgeFailure> {
+    today_batch(WriteRequest::TodayConvert { row, ticket }, request_id)
+}
+
 fn today_batch(
     request: WriteRequest,
     request_id: String,
@@ -87,6 +96,7 @@ fn today_batch(
 }
 
 command_family![
+    today_convert: blocking,
     today_add_many: blocking,
     today_undo_many: blocking,
     today_choices: blocking,

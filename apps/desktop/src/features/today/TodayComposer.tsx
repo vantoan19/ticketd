@@ -43,7 +43,7 @@ type Props = {
   initialOpen: boolean;
   busy: boolean;
   disabled: boolean;
-  onAdd: (targets: TodayTarget[]) => Promise<boolean>;
+  onAdd: (targets: TodayTarget[], remaining?: number) => Promise<boolean>;
 };
 
 export function TodayComposer({
@@ -76,23 +76,24 @@ export function TodayComposer({
     setExpanded(undefined);
   }
 
-  async function submit() {
-    if (disabled || busy || !query) return;
-    const lines = draft
-      .split(/\r?\n/)
-      .flatMap((line) => {
-        const words = line.trim().replace(/^(?:[-*+â€¢]|\d+[.)])\s+/, "");
-        return /^\[x\]\s*/i.test(words) ? [] : [words.replace(/^\[ \]\s*/, "")];
-      })
-      .filter(Boolean);
-    const targets = lines
-      .slice(0, 50)
-      .map((words): TodayTarget => ({ type: "text", words }));
+  async function submit(input = draft) {
+    if (disabled || busy || !input.trim()) return;
+    const lines = input.split(/\r?\n/).flatMap((line) => {
+      const bare = line.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
+      const words = bare.replace(/^\[ \]\s*/, "");
+      return !words || /^\[x\]\s*/i.test(bare) ? [] : [{ line, words }];
+    });
+    const targets = lines.slice(0, 50).map(({ words }): TodayTarget => ({
+      type: "text",
+      words,
+    }));
     if (!targets.length) return;
     const remaining = lines.slice(50);
-    if (await onAdd(targets)) {
+    if (await onAdd(targets, remaining.length)) {
       setDraft((current) =>
-        current === draft ? remaining.join("\n") : current,
+        current === input
+          ? remaining.map(({ line }) => line).join("\n")
+          : current,
       );
     }
   }
@@ -142,9 +143,10 @@ export function TodayComposer({
             if (!/[\r\n]/.test(text)) return;
             event.preventDefault();
             const { selectionStart, selectionEnd } = event.currentTarget;
-            changeDraft(
-              draft.slice(0, selectionStart) + text + draft.slice(selectionEnd),
-            );
+            const next =
+              draft.slice(0, selectionStart) + text + draft.slice(selectionEnd);
+            changeDraft(next);
+            void submit(next);
           }}
           onKeyDown={(event) => {
             if (
@@ -212,6 +214,11 @@ export function TodayComposer({
           {(choosing || searchable) && results.value && (
             <>
               <ul
+                className={
+                  searchable && !choosing
+                    ? "rounded-md border border-border bg-popover px-3 shadow-md"
+                    : undefined
+                }
                 aria-label={
                   searchable ? "Matching records" : "Available tickets"
                 }

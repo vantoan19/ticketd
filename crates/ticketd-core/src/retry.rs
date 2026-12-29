@@ -79,6 +79,11 @@ write_requests! {
         day: Option<crate::today::TodayBucket>,
     } => WriteResult::TodayBatch(workspace.add_today_many(targets, day)?),
     [RequiresId]
+    TodayConvert {
+        row: String,
+        ticket: String,
+    } => WriteResult::TodayBatch(workspace.convert_today(&row, &ticket)?),
+    [RequiresId]
     TodayUndoMany {
         request_id: String,
     } => WriteResult::TodayBatch(workspace.undo_today_many(&request_id)?),

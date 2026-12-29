@@ -646,3 +646,56 @@ fn today_choose_excludes_scheduled_blocked_and_trashed_and_puts_unstaffed_work_f
     );
     assert!(!page.has_more);
 }
+
+#[test]
+fn today_paste_links_exact_references_and_undo_leaves_an_existing_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let existing = workspace.create_ticket("Already on Today").unwrap();
+    let linked = workspace.create_ticket("Link from pasted text").unwrap();
+    let bucket = date("2027-01-01");
+    let first = change(
+        &mut workspace,
+        "existing",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&existing.reference),
+            day: Some(bucket),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    let request = WriteRequest::TodayAddMany {
+        targets: vec![
+            TodayTarget::Text {
+                words: existing.reference.clone(),
+            },
+            TodayTarget::Text {
+                words: format!("ticketd://ticket/{}", linked.reference),
+            },
+            TodayTarget::Text {
+                words: "Call the printer".into(),
+            },
+        ],
+        day: Some(bucket),
+    };
+    let result = workspace.write(Some("paste"), request.clone()).unwrap();
+    assert!(matches!(result, WriteResult::TodayBatch(changes) if changes.len() == 3));
+    workspace.write(Some("paste"), request).unwrap();
+    let rows = workspace.today_list(bucket).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[1].source.reference.as_deref(),
+        Some(linked.reference.as_str())
+    );
+    workspace
+        .write(
+            Some("undo-paste"),
+            WriteRequest::TodayUndoMany {
+                request_id: "paste".into(),
+            },
+        )
+        .unwrap();
+    let rows = workspace.today_list(bucket).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].todo, first.todo);
+}

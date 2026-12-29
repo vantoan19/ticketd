@@ -127,6 +127,8 @@ pub struct TodayTick {
     pub todo_id: String,
     pub day: NaiveDate,
     pub done: bool,
+    #[serde(default)]
+    pub automatic: bool,
     pub updated_at: String,
     pub revision: String,
     /// Retains Done on a past day when this to-do is moved or added again.
@@ -141,6 +143,8 @@ pub struct TodaySource {
     pub missing: bool,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default)]
+    pub externally_owned: bool,
     pub status: Option<Status>,
 }
 
@@ -208,37 +212,7 @@ impl Workspace {
     /// Convert a supplied local clock reading at the 04:00 wall-clock boundary.
     /// A persisted high-water mark also covers restarts, travel and clock rollback.
     pub fn today_day(&self, local: DateTime<impl TimeZone>) -> Result<NaiveDate, Error> {
-        let wall_time = local.naive_local();
-        let day = wall_time
-            .checked_sub_signed(chrono::TimeDelta::hours(4))
-            .ok_or_else(|| invalid("the local date is out of range"))?
-            .date();
-        let saved: Option<String> = self
-            .connection
-            .query_row("SELECT day FROM today_clock WHERE id = 1", [], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if let Some(saved) = saved {
-            let saved = parse_day(&saved)?;
-            if saved >= day {
-                return Ok(saved);
-            }
-        }
-        let sql = "INSERT INTO today_clock(id, day) VALUES (1, ?1)
-                   ON CONFLICT(id) DO UPDATE SET day = MAX(day, excluded.day) RETURNING day";
-        match self
-            .connection
-            .query_row(sql, [day.to_string()], |row| row.get::<_, String>(0))
-        {
-            Ok(saved) => parse_day(&saved),
-            Err(rusqlite::Error::SqliteFailure(failure, _))
-                if failure.code == rusqlite::ErrorCode::ReadOnly =>
-            {
-                Ok(day)
-            }
-            Err(error) => Err(error.into()),
-        }
+        current_day(&self.connection, local)
     }
 
     /// Read explicitly scheduled items and the ticks recorded for that day.
@@ -476,6 +450,7 @@ impl Workspace {
                         todo_id: todo.id.clone(),
                         day,
                         done: !undo,
+                        automatic: false,
                         updated_at: provenance::now(connection)?,
                         revision: Uuid::new_v4().to_string(),
                         snapshot: todo.clone(),
@@ -683,6 +658,25 @@ impl Workspace {
             .collect()
     }
 
+    pub(crate) fn convert_today(&self, row: &str, ticket: &str) -> Result<Vec<TodayChange>, Error> {
+        let source = self.find_todo(row)?;
+        if !matches!(source.target, TodayTarget::Text { .. }) {
+            return Err(invalid(
+                "only a to-do with your own words can become a ticket",
+            ));
+        }
+        let mut added = self.apply_today(TodayAction::Add {
+            target: TodayTarget::ticket(ticket),
+            day: Some(source.bucket),
+            tomorrow: false,
+            note: source.note.clone(),
+        })?;
+        added.todo.rank = source.rank;
+        touch_todo(&self.connection, &mut added.todo)?;
+        let removed = self.apply_today(TodayAction::Remove { row: source.id })?;
+        Ok(vec![added, removed])
+    }
+
     pub(crate) fn undo_today_many(&self, request_id: &str) -> Result<Vec<TodayChange>, Error> {
         let Some((_, receipt)) = write_scope::request_outcome(&self.connection, request_id)? else {
             return Err(Error::NotFound(request_id.into()));
@@ -771,6 +765,7 @@ impl Workspace {
             trashed: false,
             missing: false,
             archived: false,
+            externally_owned: false,
             status: None,
         };
         let (kind, id) = match target {
@@ -784,7 +779,7 @@ impl Workspace {
             let saved = self
                 .connection
                 .query_row(
-                    "SELECT title, reference, trashed, status FROM tickets WHERE id = ?1",
+                    "SELECT title, reference, trashed, status, EXISTS(SELECT 1 FROM external_ownership o WHERE o.ticket_id = tickets.id AND o.authority = 'external') FROM tickets WHERE id = ?1",
                     [id],
                     |row| {
                         Ok((
@@ -792,17 +787,19 @@ impl Workspace {
                             row.get(1)?,
                             row.get(2)?,
                             row.get::<_, String>(3)?,
+                            row.get(4)?,
                         ))
                     },
                 )
                 .optional()?;
-            if let Some((title, reference, trashed, status)) = saved {
+            if let Some((title, reference, trashed, status, externally_owned)) = saved {
                 return Ok(TodaySource {
                     title,
                     reference: Some(reference),
                     trashed,
                     missing: false,
                     archived: false,
+                    externally_owned,
                     status: Some(
                         status
                             .parse()
@@ -845,6 +842,107 @@ impl Workspace {
         source.archived = archived;
         Ok(source)
     }
+}
+
+fn current_day(
+    connection: &Connection,
+    local: DateTime<impl TimeZone>,
+) -> Result<NaiveDate, Error> {
+    let wall_time = local.naive_local();
+    let day = wall_time
+        .checked_sub_signed(chrono::TimeDelta::hours(4))
+        .ok_or_else(|| invalid("the local date is out of range"))?
+        .date();
+    let saved: Option<String> = connection
+        .query_row("SELECT day FROM today_clock WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(saved) = saved {
+        let saved = parse_day(&saved)?;
+        if saved >= day {
+            return Ok(saved);
+        }
+    }
+    let sql = "INSERT INTO today_clock(id, day) VALUES (1, ?1)
+                   ON CONFLICT(id) DO UPDATE SET day = MAX(day, excluded.day) RETURNING day";
+    match connection.query_row(sql, [day.to_string()], |row| row.get::<_, String>(0)) {
+        Ok(saved) => parse_day(&saved),
+        Err(rusqlite::Error::SqliteFailure(failure, _))
+            if failure.code == rusqlite::ErrorCode::ReadOnly =>
+        {
+            Ok(day)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn record_ticket_status(
+    connection: &Connection,
+    id: &str,
+    before: Status,
+    after: Status,
+    local_person: bool,
+) -> Result<(), Error> {
+    if before == after
+        || !(before == Status::Done
+            || after == Status::Done
+            || (local_person && after == Status::InProgress))
+    {
+        return Ok(());
+    }
+    let target = TodayTarget::ticket(id);
+    let todo_id = target.todo_id()?;
+    let todo = load_todo(connection, &todo_id)?.filter(|todo| todo.deleted_at.is_none());
+    let day = current_day(connection, Local::now())?;
+    if todo.is_none() && local_person && after == Status::InProgress {
+        let source_title =
+            connection.query_row("SELECT title FROM tickets WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })?;
+        let bucket = TodayBucket::Date(day);
+        let time = provenance::now(connection)?;
+        let mut todo = TodayTodo {
+            rank: position(connection, bucket, &todo_id, None, None)?,
+            id: todo_id,
+            target,
+            source_title: Some(source_title),
+            note: None,
+            bucket,
+            origin: provenance::RecordOrigin::capture(connection, time.clone(), None, None)?,
+            delegation: None,
+            updated_at: time,
+            revision: String::new(),
+            deleted_at: None,
+        };
+        return touch_todo(connection, &mut todo);
+    }
+    let Some(todo) = todo else {
+        return Ok(());
+    };
+    if let Some(mut tick) = load_tick(connection, &todo_id, day)? {
+        if tick.automatic && tick.done != (after == Status::Done) {
+            tick.done = after == Status::Done;
+            tick.updated_at = provenance::now(connection)?;
+            tick.revision = Uuid::new_v4().to_string();
+            save_tick(connection, &tick)?;
+        }
+    } else if after == Status::Done && matches!(todo.bucket, TodayBucket::Date(date) if date <= day)
+    {
+        save_tick(
+            connection,
+            &TodayTick {
+                todo_id,
+                day,
+                done: true,
+                automatic: true,
+                updated_at: provenance::now(connection)?,
+                revision: Uuid::new_v4().to_string(),
+                snapshot: todo,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 fn parse_day(value: &str) -> Result<NaiveDate, Error> {

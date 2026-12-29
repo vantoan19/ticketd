@@ -1,3 +1,4 @@
+import { requestNewTicket } from "@/features/tickets/new-ticket-request";
 import {
   useEffect,
   useId,
@@ -29,6 +30,7 @@ export function TodayTodo({
   onClose,
   onKeyDown,
   onTick,
+  onRestore,
   onEdit,
   onRemove,
   onTomorrow,
@@ -50,6 +52,7 @@ export function TodayTodo({
   onClose: () => void;
   onKeyDown: KeyboardEventHandler<HTMLButtonElement>;
   onTick: () => void;
+  onRestore: (() => void) | undefined;
   onEdit: (fields: Edit) => Promise<boolean>;
   onRemove: () => void;
   onTomorrow: () => void;
@@ -75,9 +78,10 @@ export function TodayTodo({
           } as const
         )[todo.target.kind]
       : null;
-  const sourceLabel = source.trashed || source.missing
-    ? null
-    : source.archived
+  const sourceLabel =
+    source.trashed || source.missing
+      ? null
+      : source.archived
         ? `${recordLabel} archived`
         : source.status === "Canceled" || source.status === "Duplicate"
           ? source.status
@@ -85,6 +89,7 @@ export function TodayTodo({
             ? source.reference
             : recordLabel;
   const finished = Boolean(tick?.done);
+  const externalDone = source.externally_owned && source.status === "Done";
   const date = typeof todo.bucket === "object" ? todo.bucket.date : null;
   const carry =
     date && date < day && !finished
@@ -130,11 +135,32 @@ export function TodayTodo({
               Open {recordLabel}
             </ContextMenuItem>
           )}
-          <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
-            {finished ? "Untick" : "Tick"}
-          </ContextMenuItem>
+          {!externalDone && (
+            <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
+              {finished ? "Untick" : "Tick"}
+            </ContextMenuItem>
+          )}
+          {onRestore && (
+            <ContextMenuItem disabled={disabled || busy} onSelect={onRestore}>
+              Restore
+            </ContextMenuItem>
+          )}
           {!finished && (
             <>
+              {todo.target.type === "text" && (
+                <ContextMenuItem
+                  onSelect={() =>
+                    requestNewTicket({
+                      title,
+                      body: todo.note ?? "",
+                      todayRow: todo.id,
+                    })
+                  }
+                  disabled={disabled || busy}
+                >
+                  Create ticket from this
+                </ContextMenuItem>
+              )}
               <ContextMenuItem
                 disabled={disabled || busy}
                 onSelect={onTomorrow}
@@ -160,20 +186,24 @@ export function TodayTodo({
         onDrop={finished ? undefined : onDrop}
       >
         <div className="today-row-main">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            role="checkbox"
-            aria-checked={finished}
-            aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
-            aria-disabled={disabled || busy}
-            onClick={() => {
-              if (!disabled && !busy) onTick();
-            }}
-          >
-            <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
-          </Button>
+          {externalDone ? (
+            <span />
+          ) : (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              role="checkbox"
+              aria-checked={finished}
+              aria-label={`${finished ? "Untick" : "Tick"} ${title}`}
+              aria-disabled={disabled || busy}
+              onClick={() => {
+                if (!disabled && !busy) onTick();
+              }}
+            >
+              <DesktopIcon name={finished ? "CheckSquare" : "Square"} />
+            </Button>
+          )}
           <button
             type="button"
             className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
@@ -270,6 +300,16 @@ export function TodayTodo({
               onClose={onClose}
             />
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              {onRestore && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={onRestore}
+                  disabled={disabled || busy}
+                >
+                  Restore
+                </Button>
+              )}
               {onOpenRecord && (
                 <Button
                   type="button"
@@ -324,7 +364,7 @@ export function TodayTodo({
             role="alert"
             className="today-row-details pb-2 text-sm text-destructive"
           >
-            {error ?? "CouldnÃ¢â‚¬â„¢t open the link."}
+            {error ?? "Couldn’t open the link."}
           </p>
         )}
       </li>
