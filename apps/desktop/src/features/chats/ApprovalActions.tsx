@@ -74,7 +74,7 @@ function MoreGrants({
           type="button"
           size="icon-compact"
           variant="default"
-          label="More approval options"
+          label="More ways to allow"
           data-approval-menu-trigger=""
           busy={selected !== null}
         >
@@ -86,7 +86,7 @@ function MoreGrants({
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        aria-label="More approval options"
+        aria-label="More ways to allow"
         align="end"
         onKeyDown={(event) => {
           if (

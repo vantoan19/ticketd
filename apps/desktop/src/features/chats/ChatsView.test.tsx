@@ -2136,7 +2136,7 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   expect(footer).not.toBeNull();
   const deny = within(footer!).getByRole("button", { name: "Deny" });
   const more = within(footer!).getByRole("button", {
-    name: "More approval options",
+    name: "More ways to allow",
   });
   const once = within(footer!).getByRole("button", { name: "Allow once" });
 
@@ -2224,14 +2224,18 @@ test.each(["once", "session", "deny"] as const)(
     const user = userEvent.setup();
     const answer = vi.spyOn(client, "answer");
     if (choice === "session") {
-      await user.click(button("More approval options"));
+      fireEvent.pointerDown(button("More ways to allow"), {
+        button: 0,
+        ctrlKey: false,
+        pointerType: "mouse",
+      });
       await user.click(
-        screen.getByRole("menuitem", { name: "Allow for this session" }),
+        await screen.findByRole("menuitem", { name: "Allow for this session" }),
       );
     } else {
       if (onlyOnce) {
         expect(
-          screen.queryByRole("button", { name: "More approval options" }),
+          screen.queryByRole("button", { name: "More ways to allow" }),
         ).toBeNull();
       }
       await user.click(button(onlyOnce ? "Allow once" : "Deny"));
