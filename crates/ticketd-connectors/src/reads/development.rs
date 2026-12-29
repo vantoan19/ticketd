@@ -195,6 +195,8 @@ impl DevelopmentChanges for Development {
             return Err(bad());
         }
         Ok(PreparedChange {
+            action: "update a note".into(),
+            before: Some(self.note()?),
             place: NOTE_ID.into(),
             target: TITLE.into(),
             input,

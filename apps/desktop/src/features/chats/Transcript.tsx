@@ -1540,6 +1540,8 @@ function RecordStep({
  * command or path, so it is set in mono as step targets are (CH-30).
  */
 function ReceiptWords({ item }: { item: ItemOf<"request"> }) {
+  if (item.connector_approval)
+    return `${item.outcome ?? "Expired"} · ${item.title}`;
   if (item.state !== "expired" || item.request === "question")
     return receiptLine(item);
   return (
