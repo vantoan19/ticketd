@@ -53,8 +53,8 @@ pub(crate) struct FolderConnectorStatus {
     refresh_failure: Option<BridgeFailure>,
 }
 
-impl FolderConnectorStatus {
-    pub(crate) fn disconnected(view: FolderConnectorView) -> Self {
+impl From<FolderConnectorView> for FolderConnectorStatus {
+    fn from(view: FolderConnectorView) -> Self {
         Self {
             view,
             refresh_failure: None,

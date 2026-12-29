@@ -36,11 +36,14 @@ const LINEAR_KEY_SETTINGS = "https://linear.app/settings/account/security";
 type ConnectorAction = "connect" | "disconnect";
 
 type BrowserStep =
-  | { stage: "preparing" | "failed" }
+  | { stage: "checking" | "preparing" | "failed" }
   | { stage: "ready" | "opening" | "waiting"; host: string }
   | { stage: "connected"; connector: PluginConnector };
 
 type BrowserRun = { attemptId?: string; cancellation?: Promise<boolean> };
+
+const browserKeychainCopy =
+  "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it.";
 
 const keychainCopy =
   "The key stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. The key never syncs and agents never see it.";
@@ -109,11 +112,20 @@ export function ConnectorDialog({
   const fields = connector.sign_in_fields ?? [];
   const needsValues = folderConnector ? fields.length > 0 : true;
   const noSecret = folderConnector && !fields.some((field) => field.secret);
-  const browserOnly = connecting && connector.sign_in === "browser";
+  const hostedWithoutFields =
+    folderConnector && !connector.program && !needsValues;
+  const browserOnly =
+    connecting && !folderConnector && connector.sign_in === "browser";
   const canChooseBrowser =
-    connecting && connector.sign_in === "browser_or_api_key";
+    connecting &&
+    !folderConnector &&
+    connector.sign_in === "browser_or_api_key";
   const showsKey = !browserOnly && !browserStep;
   const browserStage = browserStep?.stage;
+  const showsBrowser =
+    folderConnector &&
+    ((browserStep !== null && browserStage !== "checking") ||
+      connector.uses_browser);
 
   useEffect(
     () => () => {
@@ -149,7 +161,7 @@ export function ConnectorDialog({
   }, [failure, folderConnector, sharedSource]);
 
   async function submit() {
-    if (inFlight.current) return;
+    if (inFlight.current || browserRun.current) return;
     const key = keyInput.current?.value.trim() ?? "";
     const values =
       folderConnector && connecting
@@ -169,6 +181,12 @@ export function ConnectorDialog({
     )
       return;
 
+    const run: BrowserRun | null =
+      connecting && folderConnector && !sharedSource ? {} : null;
+    if (run) browserRun.current = run;
+    if (connecting && hostedWithoutFields) {
+      setBrowserStep({ stage: "checking" });
+    }
     inFlight.current = true;
     setBusy(true);
     setFailure(null);
@@ -190,10 +208,31 @@ export function ConnectorDialog({
             : await pluginsClient.connectFolder(connector.id, values)
           : await pluginsClient.connect(connector.id, key)
         : await pluginsClient.disconnect(connector.id);
-      onSaved(updated);
+      if ("attempt_id" in updated) {
+        if (!run || browserRun.current !== run) {
+          await pluginsClient.cancelBrowser(updated.attempt_id);
+          return;
+        }
+        run.attemptId = updated.attempt_id;
+        setBrowserStep({ stage: "ready", host: updated.host });
+      } else if (!run || browserRun.current === run) {
+        onSaved(updated);
+      }
     } catch (reason) {
+      if (run && browserRun.current !== run) return;
       const described = describeFailure(reason, `${action} ${connector.name}`);
       if (folderConnector) {
+        if (
+          hostedWithoutFields &&
+          (browserStage === "failed" ||
+            connector.uses_browser ||
+            described.code.startsWith("browser_"))
+        ) {
+          setBrowserStep({ stage: "failed" });
+          showBrowserFailure(reason);
+          return;
+        }
+        setBrowserStep(null);
         setFailure({ ...described, details: described.sentence });
         return;
       }
@@ -212,6 +251,9 @@ export function ConnectorDialog({
           : described.details,
       });
     } finally {
+      if (run && browserRun.current === run && !run.attemptId) {
+        browserRun.current = null;
+      }
       inFlight.current = false;
       setBusy(false);
     }
@@ -220,7 +262,7 @@ export function ConnectorDialog({
   function showBrowserFailure(reason: unknown) {
     const described = describeFailure(reason, `sign in to ${connector.name}`);
     const insecurePage =
-      browserOnly && described.code === "browser_insecure_page";
+      !canChooseBrowser && described.code === "browser_insecure_page";
     const sentence = insecurePage
       ? "The service didn’t provide a secure sign-in page. Try again."
       : described.sentence;
@@ -410,12 +452,12 @@ export function ConnectorDialog({
                     disconnect any time.
                   </>
                 )
-          : folderConnector && noSecret
-            ? "This disconnects the service on this computer and forgets its tool choices."
-            : folderConnector
-              ? "This removes the service’s saved sign-in and tool choices from this computer."
-              : connector.uses_browser
-                ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
+          : connector.uses_browser
+            ? `This disconnects the service on this computer. You can also remove ticketd in your ${connector.name} account’s connected app settings.`
+            : folderConnector && noSecret
+              ? "This disconnects the service on this computer and forgets its tool choices."
+              : folderConnector
+                ? "This removes the service’s saved sign-in and tool choices from this computer."
                 : connector.status === "unavailable" ||
                     connector.status === "keychain_locked"
                   ? "This disconnects the service now. ticketd removes the saved key when this computer’s keychain is available."
@@ -425,13 +467,20 @@ export function ConnectorDialog({
       }
       size={connecting ? "md" : "sm"}
       primaryLabel={
-        browserStep
-          ? browserPrimary
-          : browserOnly
-            ? "Use your browser"
-            : connecting
-              ? connectLabel
-              : "Disconnect"
+        browserStage === "checking"
+          ? connectLabel
+          : browserStep
+            ? browserPrimary
+            : browserOnly
+              ? "Use your browser"
+              : connecting
+                ? connectLabel
+                : "Disconnect"
+      }
+      primaryIcon={
+        browserStage === "ready" ? (
+          <DesktopIcon name="ExternalLink" size={14} />
+        ) : undefined
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
@@ -443,9 +492,10 @@ export function ConnectorDialog({
       }
       onSubmit={() => {
         if (browserStage === "ready") void continueInBrowser();
-        else if (browserStage === "failed" || (browserOnly && !browserStep))
-          void prepareBrowser();
-        else if (!browserStep) void submit();
+        else if (browserStage === "failed" || (browserOnly && !browserStep)) {
+          if (folderConnector) void submit();
+          else void prepareBrowser();
+        } else if (!browserStep) void submit();
       }}
       busy={busy}
       cancelLabel={browserConnected ? "Close" : "Cancel"}
@@ -466,7 +516,7 @@ export function ConnectorDialog({
             )
       }
       initialFocus={
-        browserOnly
+        browserOnly || (connecting && hostedWithoutFields)
           ? "primary"
           : connecting && needsValues
             ? folderConnector
@@ -490,20 +540,24 @@ export function ConnectorDialog({
           {connector.host && (
             <p className="break-all text-sm">Connects to {connector.host}</p>
           )}
-          <ConnectionDisclosure
-            connector={connector}
-            opens="What the connection opens"
-            storageHeading={
-              noSecret ? "Where the settings stay" : "Where the sign-in stays"
-            }
-            storage={
-              noSecret
-                ? needsValues
-                  ? "Connection settings stay on this computer."
-                  : "No sign-in is required."
-                : "Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."
-            }
-          />
+          {!showsBrowser && (
+            <ConnectionDisclosure
+              connector={connector}
+              opens="What the connection opens"
+              storageHeading={
+                noSecret ? "Where the settings stay" : "Where the sign-in stays"
+              }
+              storage={
+                noSecret
+                  ? needsValues
+                    ? "Connection settings stay on this computer."
+                    : hostedWithoutFields
+                      ? "If the service asks you to sign in, the sign-in stays on this computer."
+                      : "No sign-in is required."
+                  : "Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."
+              }
+            />
+          )}
           {connector.program && (
             <PluginProgramWarning programs={[connector.program]} />
           )}
@@ -550,7 +604,7 @@ export function ConnectorDialog({
               )}
             </div>
           )}
-          {needsValues && (
+          {needsValues && !browserStep && (
             <div
               ref={fieldsInput}
               hidden={Boolean(sharedSource)}
@@ -592,7 +646,12 @@ export function ConnectorDialog({
           )}
         </>
       )}
-      {connecting && !folderConnector && (
+      {connecting && browserStage === "checking" && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Checking the connection…
+        </p>
+      )}
+      {connecting && (!folderConnector || showsBrowser) && (
         <>
           <div className="plugins-browser-marks" aria-hidden="true">
             <IconTile>
@@ -628,17 +687,21 @@ export function ConnectorDialog({
           <ConnectionDisclosure
             connector={connector}
             consentRef={consent}
-            opens={showsKey ? "What your key opens" : "What your sign-in opens"}
+            opens={
+              showsKey && !folderConnector
+                ? "What your key opens"
+                : "What your sign-in opens"
+            }
             storageHeading={
-              showsKey ? "Where the key stays" : "Where the sign-in stays"
+              showsKey && !folderConnector
+                ? "Where the key stays"
+                : "Where the sign-in stays"
             }
             storage={
-              showsKey
-                ? keychainCopy
-                : "The sign-in stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. It never syncs and agents never see it."
+              showsKey && !folderConnector ? keychainCopy : browserKeychainCopy
             }
           />
-          {showsKey && (
+          {showsKey && !folderConnector && (
             <Steps variant="settings" label={`Connect ${connector.name}`}>
               <Step
                 title={`Create an API key in ${connector.name}`}

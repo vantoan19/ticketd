@@ -8,15 +8,18 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_connectors::{
-    BrowserConnector, BrowserSignIn, FolderRemote, Linear, check_sign_in, reads::ReadBroker,
+    BrowserConnector, BrowserSignIn, FolderConnect, FolderRemote, Linear, check_sign_in,
+    reads::ReadBroker,
 };
 use ticketd_core::connector_calls::{
     ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
 };
 use ticketd_core::connector_setup::{
-    BrowserSignInError, FolderConnectorView, LinearSourceChoice, PendingBrowserSignIn,
-    PluginConnector, PluginConnectorId, ToolKind,
+    BrowserGrant, BrowserRevocation, BrowserSignInError, CheckedConnectorSignIn,
+    CheckedFolderSignIn, ConnectorFailure, FolderConnectorView, LinearSourceChoice,
+    PendingBrowserSignIn, PendingFolderSignIn, PluginConnector, PluginConnectorId, ToolKind,
 };
+use ticketd_core::plugins::{ApprovedPlugin, PluginRegistry, ServerEntry};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -25,7 +28,7 @@ use crate::{
     command_dispatch::blocking,
     github_commands::GithubReadinessChecks,
     open_workspace,
-    plugin_folder_commands::{self, FolderChanges},
+    plugin_folder_commands::{self, FolderChanges, FolderConnectorStatus},
     source_commands::SourceRegistry,
 };
 
@@ -33,7 +36,7 @@ use crate::{
 #[serde(untagged)]
 enum ConnectorView {
     BuiltIn(PluginConnector),
-    Folder(Box<plugin_folder_commands::FolderConnectorStatus>),
+    Folder(Box<FolderConnectorStatus>),
 }
 
 #[tauri::command]
@@ -142,6 +145,14 @@ async fn connect_plugin_connector(
         .map_err(Into::into)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum FolderConnectResult {
+    Folder(Box<FolderConnectorStatus>),
+    Browser(BrowserConnectorPrompt),
+}
+
 #[tauri::command]
 async fn connect_folder_connector(
     connector_id: String,
@@ -149,7 +160,8 @@ async fn connect_folder_connector(
     sources: State<'_, SourceRegistry>,
     broker: State<'_, Arc<ReadBroker>>,
     changes: State<'_, FolderChanges>,
-) -> Result<FolderConnectorView, BridgeFailure> {
+    operations: State<'_, BrowserConnectorOperations>,
+) -> Result<FolderConnectResult, BridgeFailure> {
     let registry = sources.plugins();
     let find = registry.clone();
     let (plugin, entry) =
@@ -157,15 +169,10 @@ async fn connect_folder_connector(
     let broker = broker.inner().clone();
     let changes_recovered = changes.0;
     if entry.program().is_some() {
-        return connect_program_connector(
-            registry,
-            plugin,
-            entry,
-            values,
-            broker,
-            changes_recovered,
-        )
-        .await;
+        let view =
+            connect_program_connector(registry, plugin, entry, values, broker, changes_recovered)
+                .await?;
+        return Ok(FolderConnectResult::Folder(Box::new(view.into())));
     }
     let use_plugin = plugin.clone();
     let use_entry = entry.clone();
@@ -177,17 +184,51 @@ async fn connect_folder_connector(
     .await??;
     let adapter = FolderRemote::new(registry.clone(), plugin.clone(), entry.clone(), Vec::new())
         .ok_or("The plugin connector is unavailable.")?;
-    let checked = adapter.check_sign_in(pending).await.map_err(|error| {
-        let message =
-            "Could not connect to the plugin’s server. Check the address and sign-in values.";
-        BridgeFailure::coded(error.bridge_code(), message.into())
-    })?;
-    blocking(move || {
-        let view = open_workspace()?.complete_folder_connector_sign_in(checked, &registry)?;
-        plugin_folder_commands::register(&broker, &registry, plugin, entry, changes_recovered)?;
-        Ok(view)
-    })
-    .await?
+    match adapter
+        .connect(pending)
+        .await
+        .map_err(folder_connection_failure)?
+    {
+        FolderConnect::Checked(checked) => {
+            let view = blocking(move || {
+                let view =
+                    open_workspace()?.complete_folder_connector_sign_in(*checked, &registry)?;
+                plugin_folder_commands::register(
+                    &broker,
+                    &registry,
+                    plugin,
+                    entry,
+                    changes_recovered,
+                )?;
+                Ok::<_, BridgeFailure>(view)
+            })
+            .await??;
+            Ok(FolderConnectResult::Folder(Box::new(view.into())))
+        }
+        FolderConnect::Browser(browser) => {
+            let (sign_in, pending) = *browser;
+            let approval = Arc::new(HostedApproval { registry, plugin });
+            let prepared = BrowserPreparation::Hosted(Box::new(HostedBrowserPreparation {
+                adapter,
+                approval,
+                entry,
+                pending,
+            }));
+            operations
+                .prepare(sign_in, prepared)
+                .map(FolderConnectResult::Browser)
+        }
+    }
+}
+
+fn folder_connection_failure(error: ticketd_core::Error) -> BridgeFailure {
+    if let ticketd_core::Error::ConnectorSignIn(ConnectorFailure::Browser(_)) = &error {
+        return error.into();
+    }
+    BridgeFailure::coded(
+        error.bridge_code(),
+        "Could not connect to the plugin’s server. Check the address and sign-in values.".into(),
+    )
 }
 
 async fn connect_program_connector(
@@ -379,22 +420,27 @@ fn disconnect_plugin_connector(
                 .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
                 .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         }
-        let view = open_workspace()?.disconnect_folder_connector(&plugin, &entry)?;
+        let (view, revoke) =
+            open_workspace()?.disconnect_folder_connector_with_grant(&plugin, &entry)?;
+        revoke_browser_grant(revoke);
         if entry.program().is_some() {
             registry
                 .end_wait(&plugin.folder.name, &entry.name, Purpose::Tools)
                 .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         }
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
-        return Ok(ConnectorView::Folder(Box::new(
-            plugin_folder_commands::FolderConnectorStatus::disconnected(view),
-        )));
+        return Ok(ConnectorView::Folder(Box::new(view.into())));
     }
     let connector_id: PluginConnectorId =
         serde_json::from_value(serde_json::Value::String(connector_id))
             .map_err(|_| BridgeFailure::rejected("The connector is unavailable."))?;
     let (connector, revoke) =
         open_workspace()?.disconnect_plugin_connector_with_grant(connector_id)?;
+    revoke_browser_grant(revoke);
+    Ok(ConnectorView::BuiltIn(connector))
+}
+
+fn revoke_browser_grant(revoke: Option<BrowserRevocation>) {
     if let Some(revoke) = revoke {
         // The Workspace guard has been dropped. A slow revocation cannot
         // hold the Workspace open or change the result of Disconnect.
@@ -402,7 +448,6 @@ fn disconnect_plugin_connector(
             revoke.revoke()
         }));
     }
-    Ok(ConnectorView::BuiltIn(connector))
 }
 
 #[derive(Default)]
@@ -411,7 +456,7 @@ pub(crate) struct BrowserConnectorOperations(
 );
 
 struct BrowserConnectorOperation {
-    connector: BrowserConnector,
+    approval: Option<Arc<HostedApproval>>,
     url: String,
     state: Mutex<BrowserOperationState>,
     cancelled: Notify,
@@ -420,7 +465,75 @@ struct BrowserConnectorOperation {
 #[derive(Default)]
 struct BrowserOperationState {
     phase: BrowserPhase,
-    prepared: Option<(BrowserSignIn, PendingBrowserSignIn)>,
+    prepared: Option<(BrowserSignIn, BrowserPreparation)>,
+}
+
+enum BrowserPreparation {
+    BuiltIn(Box<(BrowserConnector, PendingBrowserSignIn)>),
+    Hosted(Box<HostedBrowserPreparation>),
+}
+
+struct HostedApproval {
+    registry: PluginRegistry,
+    plugin: ApprovedPlugin,
+}
+
+struct HostedBrowserPreparation {
+    adapter: FolderRemote,
+    approval: Arc<HostedApproval>,
+    entry: ServerEntry,
+    pending: PendingFolderSignIn,
+}
+
+enum CheckedBrowserConnection {
+    BuiltIn(Box<CheckedConnectorSignIn>),
+    Hosted {
+        checked: Box<CheckedFolderSignIn>,
+        approval: Arc<HostedApproval>,
+        entry: Box<ServerEntry>,
+    },
+}
+
+impl BrowserPreparation {
+    async fn check(self, grant: BrowserGrant) -> Result<CheckedBrowserConnection, BridgeFailure> {
+        match self {
+            Self::BuiltIn(prepared) => {
+                let (connector, pending) = *prepared;
+                let checked = connector.check(pending, grant).await?;
+                Ok(CheckedBrowserConnection::BuiltIn(Box::new(checked)))
+            }
+            Self::Hosted(prepared) => {
+                let HostedBrowserPreparation {
+                    adapter,
+                    approval,
+                    entry,
+                    pending,
+                } = *prepared;
+                let checked = adapter
+                    .check_browser(pending, grant)
+                    .await
+                    .map_err(folder_connection_failure)?;
+                Ok(CheckedBrowserConnection::Hosted {
+                    checked: Box::new(checked),
+                    approval,
+                    entry: Box::new(entry),
+                })
+            }
+        }
+    }
+}
+
+impl BrowserConnectorOperation {
+    fn begin_commit(&self) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if state.phase != BrowserPhase::Waiting {
+            return false;
+        }
+        state.phase = BrowserPhase::Committing;
+        true
+    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -452,6 +565,58 @@ impl BrowserConnectorOperations {
             .cloned()
             .ok_or_else(|| browser_failure(BrowserSignInError::Timeout))
     }
+
+    fn prepare(
+        &self,
+        sign_in: BrowserSignIn,
+        prepared: BrowserPreparation,
+    ) -> Result<BrowserConnectorPrompt, BridgeFailure> {
+        let approval = match &prepared {
+            BrowserPreparation::BuiltIn(_) => None,
+            BrowserPreparation::Hosted(hosted) => Some(Arc::clone(&hosted.approval)),
+        };
+        let host = sign_in.host().to_owned();
+        let url = sign_in.authorization_url().to_owned();
+        let attempt_id = Uuid::new_v4();
+        let operation = Arc::new(BrowserConnectorOperation {
+            approval,
+            url,
+            state: Mutex::new(BrowserOperationState {
+                phase: BrowserPhase::Prepared,
+                prepared: Some((sign_in, prepared)),
+            }),
+            cancelled: Notify::new(),
+        });
+        self.0.lock()?.insert(attempt_id, operation.clone());
+
+        // Closing the window before it starts waiting still frees the listener.
+        let operations = Arc::downgrade(&self.0);
+        let operation = Arc::downgrade(&operation);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(180)).await;
+            let (Some(operations), Some(operation)) = (operations.upgrade(), operation.upgrade())
+            else {
+                return;
+            };
+            {
+                let Ok(mut state) = operation.state.lock() else {
+                    return;
+                };
+                if !matches!(state.phase, BrowserPhase::Prepared | BrowserPhase::Opened) {
+                    return;
+                }
+                state.phase = BrowserPhase::Cancelled;
+                drop(state.prepared.take());
+            }
+            if let Ok(mut operations) = operations.lock() {
+                operations.remove(&attempt_id);
+            }
+        });
+        Ok(BrowserConnectorPrompt {
+            attempt_id: attempt_id.to_string(),
+            host,
+        })
+    }
 }
 
 #[tauri::command]
@@ -464,47 +629,10 @@ async fn prepare_plugin_connector_browser(
             .await??;
     let connector = BrowserConnector::for_pending(&pending)?;
     let sign_in = connector.prepare().await.map_err(browser_failure)?;
-    let host = sign_in.host().to_owned();
-    let url = sign_in.authorization_url().to_owned();
-    let attempt_id = Uuid::new_v4();
-    let operation = Arc::new(BrowserConnectorOperation {
-        connector,
-        url,
-        state: Mutex::new(BrowserOperationState {
-            phase: BrowserPhase::Prepared,
-            prepared: Some((sign_in, pending)),
-        }),
-        cancelled: Notify::new(),
-    });
-    operations.0.lock()?.insert(attempt_id, operation.clone());
-
-    // Closing the window before it starts waiting still frees the listener.
-    let operations = Arc::downgrade(&operations.0);
-    let operation = Arc::downgrade(&operation);
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(180)).await;
-        let (Some(operations), Some(operation)) = (operations.upgrade(), operation.upgrade())
-        else {
-            return;
-        };
-        {
-            let Ok(mut state) = operation.state.lock() else {
-                return;
-            };
-            if !matches!(state.phase, BrowserPhase::Prepared | BrowserPhase::Opened) {
-                return;
-            }
-            state.phase = BrowserPhase::Cancelled;
-            drop(state.prepared.take());
-        }
-        if let Ok(mut operations) = operations.lock() {
-            operations.remove(&attempt_id);
-        }
-    });
-    Ok(BrowserConnectorPrompt {
-        attempt_id: attempt_id.to_string(),
-        host,
-    })
+    operations.prepare(
+        sign_in,
+        BrowserPreparation::BuiltIn(Box::new((connector, pending))),
+    )
 }
 
 #[tauri::command]
@@ -514,6 +642,23 @@ fn open_plugin_connector_browser(
     operations: State<'_, BrowserConnectorOperations>,
 ) -> Result<(), BridgeFailure> {
     let operation = operations.get(attempt_id)?;
+    // Hold the approval through the browser handoff. The commit path also
+    // takes approval before locking the attempt state.
+    let _approval = if let Some(approval) = &operation.approval {
+        match approval.registry.approval_lease(&approval.plugin) {
+            Ok(Some(lease)) => Some(lease),
+            Ok(None) => {
+                operations.cancel(attempt_id)?;
+                return Err(ticketd_core::Error::from(ConnectorFailure::Changed).into());
+            }
+            Err(_) => {
+                operations.cancel(attempt_id)?;
+                return Err(browser_failure(BrowserSignInError::Unavailable));
+            }
+        }
+    } else {
+        None
+    };
     let mut state = operation.state.lock()?;
     if matches!(
         state.phase,
@@ -534,7 +679,9 @@ fn open_plugin_connector_browser(
 async fn finish_plugin_connector_browser(
     attempt_id: Uuid,
     operations: State<'_, BrowserConnectorOperations>,
-) -> Result<PluginConnector, BridgeFailure> {
+    broker: State<'_, Arc<ReadBroker>>,
+    changes: State<'_, FolderChanges>,
+) -> Result<ConnectorView, BridgeFailure> {
     let operation = operations.get(attempt_id)?;
     let (sign_in, pending) = {
         let mut state = operation.state.lock()?;
@@ -556,23 +703,38 @@ async fn finish_plugin_connector_browser(
             },
             checked = async {
                 let grant = sign_in.finish().await.map_err(browser_failure)?;
-                operation.connector.check(pending, grant).await.map_err(BridgeFailure::from)
+                pending.check(grant).await
             } => checked?,
         };
-        blocking(move || {
-            open_workspace()?.complete_plugin_connector_sign_in_if(checked, || {
-                let Ok(mut state) = operation.state.lock() else {
-                    return false;
-                };
-                if state.phase != BrowserPhase::Waiting {
-                    return false;
-                }
-                state.phase = BrowserPhase::Committing;
-                true
-            })
+        let broker = broker.inner().clone();
+        let changes_recovered = changes.0;
+        blocking(move || match checked {
+            CheckedBrowserConnection::BuiltIn(checked) => {
+                let connector = open_workspace()?
+                    .complete_plugin_connector_sign_in_if(*checked, || operation.begin_commit())?;
+                Ok(ConnectorView::BuiltIn(connector))
+            }
+            CheckedBrowserConnection::Hosted {
+                checked,
+                approval,
+                entry,
+            } => {
+                let view = open_workspace()?.complete_folder_connector_sign_in_if(
+                    *checked,
+                    &approval.registry,
+                    || operation.begin_commit(),
+                )?;
+                plugin_folder_commands::register(
+                    &broker,
+                    &approval.registry,
+                    approval.plugin.clone(),
+                    *entry,
+                    changes_recovered,
+                )?;
+                Ok(ConnectorView::Folder(Box::new(view.into())))
+            }
         })
         .await?
-        .map_err(BridgeFailure::from)
     }
     .await;
     operations.0.lock()?.remove(&attempt_id);
@@ -584,20 +746,26 @@ fn cancel_plugin_connector_browser(
     attempt_id: Uuid,
     operations: State<'_, BrowserConnectorOperations>,
 ) -> Result<bool, BridgeFailure> {
-    let Some(operation) = operations.0.lock()?.get(&attempt_id).cloned() else {
-        return Ok(false);
-    };
-    {
-        let mut state = operation.state.lock()?;
-        if state.phase == BrowserPhase::Committing {
+    operations.cancel(attempt_id)
+}
+
+impl BrowserConnectorOperations {
+    fn cancel(&self, attempt_id: Uuid) -> Result<bool, BridgeFailure> {
+        let Some(operation) = self.0.lock()?.get(&attempt_id).cloned() else {
             return Ok(false);
+        };
+        {
+            let mut state = operation.state.lock()?;
+            if state.phase == BrowserPhase::Committing {
+                return Ok(false);
+            }
+            state.phase = BrowserPhase::Cancelled;
+            drop(state.prepared.take());
         }
-        state.phase = BrowserPhase::Cancelled;
-        drop(state.prepared.take());
+        operation.cancelled.notify_one();
+        self.0.lock()?.remove(&attempt_id);
+        Ok(true)
     }
-    operation.cancelled.notify_one();
-    operations.0.lock()?.remove(&attempt_id);
-    Ok(true)
 }
 
 command_family![
@@ -617,3 +785,59 @@ command_family![
     finish_plugin_connector_browser,
     cancel_plugin_connector_browser: blocking,
 ];
+
+#[cfg(test)]
+mod browser_operation_tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_attempt_cannot_admit_a_checked_sign_in() {
+        let (operations, id, operation) = waiting_attempt();
+        assert!(operations.cancel(id).unwrap());
+        assert!(!operation.begin_commit());
+        assert!(operations.get(id).is_err());
+    }
+
+    #[test]
+    fn cancellation_leaves_an_admitted_commit_in_progress() {
+        let (operations, id, operation) = waiting_attempt();
+        assert!(operation.begin_commit());
+        assert!(!operations.cancel(id).unwrap());
+        assert!(operations.get(id).is_ok());
+    }
+
+    #[test]
+    fn a_hosted_prompt_only_serializes_the_attempt_and_host() {
+        let prompt = FolderConnectResult::Browser(BrowserConnectorPrompt {
+            attempt_id: Uuid::nil().to_string(),
+            host: "accounts.example.test".into(),
+        });
+        assert_eq!(
+            serde_json::to_value(prompt).unwrap(),
+            serde_json::json!({
+                "attempt_id": Uuid::nil().to_string(),
+                "host": "accounts.example.test",
+            })
+        );
+    }
+
+    fn waiting_attempt() -> (
+        BrowserConnectorOperations,
+        Uuid,
+        Arc<BrowserConnectorOperation>,
+    ) {
+        let operation = Arc::new(BrowserConnectorOperation {
+            approval: None,
+            url: "https://accounts.example.test/authorize".into(),
+            state: Mutex::new(BrowserOperationState {
+                phase: BrowserPhase::Waiting,
+                prepared: None,
+            }),
+            cancelled: Notify::new(),
+        });
+        let operations = BrowserConnectorOperations::default();
+        let id = Uuid::new_v4();
+        operations.0.lock().unwrap().insert(id, operation.clone());
+        (operations, id, operation)
+    }
+}

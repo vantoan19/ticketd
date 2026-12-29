@@ -81,6 +81,10 @@ export function ConnectorDetails({
     unavailable: "Keychain unavailable",
   }[status];
   const folderConnector = Boolean(connector.plugin_name);
+  const noSignIn =
+    !connector.uses_browser && connector.sign_in === "none_required";
+  const unknownHostedSignIn =
+    noSignIn && disconnected && folderConnector && !connector.program;
   const storageNote = {
     disconnected: "",
     connected: connector.program
@@ -226,7 +230,7 @@ export function ConnectorDetails({
               }
             />
           )}
-          {connector.sign_in === "none_required" ? (
+          {unknownHostedSignIn ? null : noSignIn ? (
             <SettingsRow
               title={
                 folderConnector
@@ -238,12 +242,12 @@ export function ConnectorDetails({
             <SettingsRow
               title="Sign-in method"
               description={
-                folderConnector
-                  ? "Plugin sign-in"
-                  : disconnected && onShareLinear
-                    ? "The sign-in your tickets use"
-                    : connector.uses_browser
-                      ? "Browser"
+                connector.uses_browser
+                  ? "Browser"
+                  : folderConnector
+                    ? "Plugin sign-in"
+                    : disconnected && onShareLinear
+                      ? "The sign-in your tickets use"
                       : "API key"
               }
             />
@@ -265,9 +269,7 @@ export function ConnectorDetails({
                   </Button>
                 }
               >
-                {!recovery &&
-                  connector.sign_in !== "none_required" &&
-                  storageNote}
+                {!recovery && !noSignIn && storageNote}
               </SettingsListFooter>
             )}
         </SettingsList>
