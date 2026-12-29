@@ -42,6 +42,7 @@ const DESTINATION_NAMES = {
   "archived-plans": "Archived Plans",
   settings: "Settings",
   inbox: "Inbox",
+  today: "Today",
   documents: "Documents",
   artifacts: "Artifacts",
   attachments: "Files",

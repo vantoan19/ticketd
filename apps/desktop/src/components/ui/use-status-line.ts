@@ -24,6 +24,7 @@ export type StatusLineMessage = {
   action?: StatusLineAction;
   secondaryAction?: StatusLineAction;
   undo?: () => unknown;
+  keyboardUndo?: boolean;
   /** Moves keyboard focus to the action, for a failure the person must answer. */
   focusAction?: boolean;
   /** Called when the person closes the line (its × or Escape). */

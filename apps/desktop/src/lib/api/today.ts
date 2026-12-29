@@ -1,0 +1,137 @@
+import { z } from "zod";
+import { invoke } from "@/lib/api/bridge-failure";
+import { ticketStatuses } from "@/lib/statuses";
+import { lazySchema } from "@/lib/api/lazy-schema";
+
+const bucketSchema = lazySchema(() =>
+  z.union([z.object({ date: z.iso.date() }), z.literal("later")]),
+);
+const targetSchema = lazySchema(() =>
+  z.discriminatedUnion("type", [
+    z.object({ type: z.literal("text"), words: z.string() }),
+    z.object({
+      type: z.literal("record"),
+      kind: z.enum([
+        "ticket",
+        "plan",
+        "document",
+        "artifact",
+        "whiteboard",
+        "chat",
+      ]),
+      id: z.string(),
+    }),
+  ]),
+);
+const delegationSchema = lazySchema(() =>
+  z.object({
+    agent_id: z.string().nullable(),
+    agent_label: z.string(),
+    device_id: z.string(),
+    device_label: z.string(),
+    since: z.string(),
+  }),
+);
+const todoSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    target: targetSchema,
+    note: z.string().nullable(),
+    bucket: bucketSchema,
+    rank: z.number().int(),
+    origin: z.object({
+      id: z.string(),
+      created_at: z.string(),
+      actor: z.string().nullable(),
+      device_label: z.string().nullable(),
+      checkout_label: z.string().nullable(),
+      channel: z.enum(["desktop", "command_line", "automation"]).nullable(),
+      source_label: z.string().nullable(),
+    }),
+    delegation: delegationSchema.nullable(),
+    updated_at: z.string(),
+    revision: z.string(),
+    deleted_at: z.string().nullable(),
+  }),
+);
+const tickSchema = lazySchema(() =>
+  z.object({
+    todo_id: z.string(),
+    day: z.iso.date(),
+    done: z.boolean(),
+    updated_at: z.string(),
+    revision: z.string(),
+    snapshot: todoSchema,
+  }),
+);
+const rowSchema = lazySchema(() =>
+  z.object({
+    todo: todoSchema,
+    tick: tickSchema.nullable(),
+    source: z.object({
+      title: z.string(),
+      reference: z.string().nullable(),
+      trashed: z.boolean(),
+      missing: z.boolean(),
+      status: z.enum(ticketStatuses).nullable(),
+    }),
+  }),
+);
+const listSchema = lazySchema(() =>
+  z.object({
+    day: z.iso.date(),
+    next_read_ms: z.number().int().positive(),
+    rows: z.array(rowSchema),
+  }),
+);
+const changeSchema = lazySchema(() =>
+  rowSchema.extend({
+    previous_todo: todoSchema.nullable(),
+    previous_tick: tickSchema.nullable(),
+  }),
+);
+
+export type TodayBucket = z.infer<typeof bucketSchema>;
+export type TodayTarget = z.infer<typeof targetSchema>;
+export type TodayRow = z.infer<typeof rowSchema>;
+export type TodayList = z.infer<typeof listSchema>;
+export type TodayAction =
+  | {
+      operation: "add";
+      target: TodayTarget;
+      note?: string;
+      day?: TodayBucket;
+      tomorrow?: boolean;
+    }
+  | {
+      operation: "change";
+      row: string;
+      words?: string;
+      note?: string;
+      day?: TodayBucket;
+      tomorrow?: boolean;
+      before?: string;
+      after?: string;
+    }
+  | { operation: "done"; row: string; day?: TodayBucket; undo: boolean }
+  | ({ operation: "reorder"; row: string; day: string } & (
+      { before: string } | { after: string }
+    ))
+  | { operation: "remove"; row: string }
+  | {
+      operation: "delegate";
+      row: string;
+      delegation: z.infer<typeof delegationSchema> | null;
+    }
+  | { operation: "undo"; request_id: string };
+
+export const todayClient = {
+  async list(bucket?: TodayBucket): Promise<TodayList> {
+    return listSchema.parse(await invoke("today_list", { bucket }));
+  },
+  async write(action: TodayAction, requestId: string = crypto.randomUUID()) {
+    return changeSchema.parse(
+      await invoke("today_write", { action, requestId }),
+    );
+  },
+};
