@@ -233,6 +233,9 @@ async fn plugin_folder_approve(
         Ok::<_, BridgeFailure>((previous, approved))
     })
     .await??;
+    if approved.changes_pending {
+        return Ok(approved);
+    }
     for entry in &approved.folder.servers {
         let id = ConnectorId::from_plugin(&approved.folder, &entry.name)
             .ok_or("The plugin connector is unavailable.")?;

@@ -270,6 +270,7 @@ impl PluginRegistry {
             remove_package(&destination);
             return Err(error.into());
         }
+        let changes_pending = self.paused(&registry, &record);
         drop(_approval);
         if let Some(previous) = previous {
             self.end_plugin_wait(&folder.name);
@@ -282,7 +283,7 @@ impl PluginRegistry {
             installed,
             revision: record.revision,
             development: record.development,
-            changes_pending: false,
+            changes_pending,
             connection_fingerprints: record.connection_fingerprints,
             tool_changes: record.tool_changes,
             generation: record.package,
