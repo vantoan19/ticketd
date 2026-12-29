@@ -31,12 +31,11 @@ import {
 } from "@/lib/api/today";
 import { useWaitingDelay } from "@/lib/waiting";
 import { useRead, useWrote } from "@/lib/workspace-reads";
-import { todayRead } from "./TodayMenuItem";
 import { TodayComposer } from "./TodayComposer";
 import { TodayTodo } from "./TodayTodo";
 import { TodayAttention } from "./TodayAttention";
 import { useTodayAttention } from "./use-today-attention";
-import { TodayPlaces, type TodayPlace } from "./TodayTicketDetails";
+import { TodayPlaces, todayRead, type TodayPlace } from "./today-context";
 import "./today.css";
 
 type TodayProps = {
