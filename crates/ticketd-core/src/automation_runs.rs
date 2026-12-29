@@ -463,21 +463,20 @@ fn queue_without_ticket(
 /// How the local time is written where a schedule counts from.
 const LOCAL_TIME: &str = "%Y-%m-%dT%H:%M:%S";
 
-/// Whether any finished Automation run is past retention and due to expire.
+/// Whether an answered or completed Automation run is past retention.
 pub(crate) fn has_expired(connection: &Connection, now: &str) -> Result<bool, Error> {
     Ok(connection.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM automation_runs
-            WHERE status NOT IN ('queued', 'running') AND created_at < ?1
-        )",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM automation_runs
+              WHERE status NOT IN ('queued', 'running') AND NOT ({NEEDS_YOU}) AND created_at < ?1)"
+        ),
         [crate::events::cutoff(connection, now, RETENTION_DAYS)?],
         |row| row.get(0),
     )?)
 }
 
-/// Removes finished runs created more than 90 days before `now`, with the Chats they
-/// still own. A Chat the person took over is no longer owned and stays.
-/// Deletes finished runs past retention, except runs whose Chats are in `pending_chats`.
+/// Removes finished runs past retention and the Chats they still own. Runs still
+/// needing attention and those with a Chat in `pending_chats` stay.
 pub(crate) fn expire(
     connection: &mut Connection,
     now: &str,
@@ -490,11 +489,13 @@ pub(crate) fn expire(
         "CREATE TEMP TABLE IF NOT EXISTS expired_runs (id TEXT PRIMARY KEY); DELETE FROM expired_runs;",
     )?;
     transaction.execute(
-        "INSERT INTO expired_runs SELECT id FROM automation_runs
-         WHERE status NOT IN ('queued', 'running') AND created_at < ?1
-         AND id NOT IN (SELECT automation_run_id FROM chats
-                        WHERE automation_run_id IS NOT NULL
-                        AND id IN (SELECT value FROM json_each(?2)))",
+        &format!(
+            "INSERT INTO expired_runs SELECT id FROM automation_runs
+             WHERE status NOT IN ('queued', 'running') AND NOT ({NEEDS_YOU}) AND created_at < ?1
+             AND id NOT IN (SELECT automation_run_id FROM chats
+                            WHERE automation_run_id IS NOT NULL
+                            AND id IN (SELECT value FROM json_each(?2)))"
+        ),
         params![cutoff, pending_chats],
     )?;
     crate::chats::delete_where(
@@ -1020,14 +1021,14 @@ impl Workspace {
     }
 
     /// An Automation's runs, newest first.
-    // ponytail: unpaged; the 90-day retention bounds it. Page it when one Automation
+    // ponytail: unpaged. Page it when one Automation
     // makes thousands of runs in that time.
     pub fn automation_runs(&self, automation_id: &str) -> Result<Vec<AutomationRun>, Error> {
         self.read(|_| read(&self.connection, "r.automation_id = ?1", automation_id))
     }
 
     /// The runs of every Automation, newest first.
-    // ponytail: unpaged like the list above; the same retention bounds it.
+    // ponytail: unpaged like the list above.
     pub fn all_automation_runs(&self) -> Result<Vec<AutomationRun>, Error> {
         self.read(|_| {
             // `read` filters on one value; this filter passes every run.

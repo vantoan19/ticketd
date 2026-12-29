@@ -1104,10 +1104,17 @@ fn an_unfinished_run_without_a_ticket_stays_in_inbox_attention_until_dismissed()
     assert_eq!(entry.title, "Triage");
     assert!(entry.reference.is_empty());
     assert!(entry.run_needs_you);
+    let expired = (chrono::DateTime::parse_from_rfc3339(&started.created_at).unwrap()
+        + chrono::Duration::days(91))
+    .to_rfc3339();
+    workspace.upkeep(Some(&expired)).unwrap();
+    assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
     workspace.set_inbox_read(&[entry.id], true).unwrap();
     assert!(workspace.inbox_attention().unwrap().entries[0].run_needs_you);
     workspace.dismiss_automation_run(&started.id).unwrap();
     assert!(!workspace.inbox_attention().unwrap().entries[0].run_needs_you);
+    workspace.upkeep(Some(&expired)).unwrap();
+    assert!(workspace.inbox_attention().unwrap().entries.is_empty());
 }
 
 #[test]
