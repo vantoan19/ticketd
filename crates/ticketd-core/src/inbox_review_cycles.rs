@@ -247,11 +247,11 @@ pub(crate) fn report_author(
         .flatten())
 }
 
-pub(crate) fn dismissed_review_references(
+pub(crate) fn dismissed_review_ticket_ids(
     connection: &Connection,
 ) -> Result<std::collections::HashSet<String>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT t.reference {CURRENT} AND EXISTS (
+        "SELECT t.id {CURRENT} AND EXISTS (
             SELECT 1 FROM inbox_review_decisions WHERE id = {ID} AND dismissed = 1)"
     ))?;
     Ok(statement

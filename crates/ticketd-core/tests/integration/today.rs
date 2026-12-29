@@ -623,6 +623,68 @@ fn review_deferrals_and_dismissals_travel_with_the_current_review_only() {
 }
 
 #[test]
+fn dismissing_a_review_hides_its_todo_until_undo_or_a_new_cycle() {
+    use ticketd_core::{Status, TicketPatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let day = workspace.today_day(chrono::Local::now()).unwrap();
+    let ticket = workspace.create_ticket("Review the lighting").unwrap();
+    change(
+        &mut workspace,
+        "add-review-todo",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&ticket.reference),
+            note: None,
+            day: Some(TodayBucket::Date(day)),
+            tomorrow: false,
+        },
+    );
+    workspace.act_from_command_line().unwrap();
+    let set_status = |workspace: &mut Workspace, status| {
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    set_status(&mut workspace, Status::InReview);
+    let cycle = workspace.inbox_attention().unwrap().entries[0]
+        .review_cycle
+        .as_ref()
+        .unwrap()
+        .id
+        .clone();
+    let ids = std::slice::from_ref(&cycle);
+    let before = workspace.today_list_through(day).unwrap();
+    assert_eq!(before.len(), 1);
+
+    workspace.set_reviews_dismissed(ids, true).unwrap();
+    assert!(workspace.today_list_through(day).unwrap().is_empty());
+    assert!(workspace.inbox_attention().unwrap().entries.is_empty());
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().status,
+        Status::InReview
+    );
+
+    workspace.set_reviews_dismissed(ids, false).unwrap();
+    assert_eq!(workspace.today_list_through(day).unwrap(), before);
+    assert_eq!(workspace.inbox_attention().unwrap().entries.len(), 1);
+
+    workspace.set_reviews_dismissed(ids, true).unwrap();
+    set_status(&mut workspace, Status::InProgress);
+    set_status(&mut workspace, Status::InReview);
+    assert_eq!(workspace.today_list_through(day).unwrap(), before);
+    let attention = workspace.inbox_attention().unwrap();
+    let next_cycle = attention.entries[0].review_cycle.as_ref().unwrap();
+    assert_ne!(next_cycle.id, cycle);
+}
+
+#[test]
 fn a_chat_todo_shows_its_title_without_copying_the_chat_to_another_computer() {
     use ticketd_core::NewChat;
     use ticketd_core::today::TodayRecordKind;

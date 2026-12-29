@@ -320,7 +320,7 @@ impl Workspace {
     fn read_today(&self, bucket: TodayBucket, carry: bool) -> Result<Vec<TodayRow>, Error> {
         let connection = &self.connection;
         let mut todos = read_todos(connection, bucket, carry)?;
-        let dismissed = crate::inbox::dismissed_review_references(connection)?;
+        let dismissed = crate::inbox::dismissed_review_ticket_ids(connection)?;
         if !dismissed.is_empty() {
             todos.retain(|todo| !matches!(
                 &todo.target,
