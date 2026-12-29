@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   ReactFlow,
   SelectionMode,
@@ -130,6 +131,22 @@ const Card = memo(function Card({ data }: NodeProps<NoteNode>) {
 const NODE_TYPES = { note: Card };
 const NONE: ReadonlySet<string> = new Set();
 
+function placeNotes(
+  items: readonly Note[],
+  heights: ReadonlyMap<string, number>,
+): Placed[] {
+  return items.map((note) => ({
+    id: note.id,
+    group: note.group,
+    box: {
+      x: note.x,
+      y: note.y,
+      w: note.width,
+      h: heights.get(note.id) ?? estimatedHeight(note),
+    },
+  }));
+}
+
 /** Follows a press until it is let go; a move under 3px is no drag. */
 function follow(
   down: { clientX: number; clientY: number },
@@ -232,17 +249,17 @@ export function NoteCanvas({
   const [lasso, setLasso] = useState<Box | null>(null);
   // Notes a drag is taking out of their group: its box closes behind them.
   const [lifted, setLifted] = useState(NONE);
-  const placed = (items: readonly Note[]): Placed[] =>
-    items.map((note) => ({
-      id: note.id,
-      group: note.group,
-      box: {
-        x: note.x,
-        y: note.y,
-        w: note.width,
-        h: heights.get(note.id) ?? estimatedHeight(note),
-      },
-    }));
+  const placedNotes = useMemo(
+    () => placeNotes(notes, heights),
+    [notes, heights],
+  );
+  const connectors = useMemo(
+    () =>
+      notes.flatMap((note) =>
+        (note.connects ?? []).map((to): [string, string] => [note.id, to]),
+      ),
+    [notes],
+  );
   const ringed = wholeGroup(notes, selection);
   const aimedGroup = wholeGroup(notes, aimed);
   const single = selection.size === 1;
@@ -250,20 +267,11 @@ export function NoteCanvas({
   const saved = useRef<readonly Note[]>(notes);
   const dragging = useRef<Map<string, NoteChange>>(new Map());
   const zoom = view.z;
-  const resizeLatest = useRef({ notes, zoom, onShow, onMoved });
-  useEffect(() => {
-    resizeLatest.current = { notes, zoom, onShow, onMoved };
-  });
-  const resize = useCallback((note: Note, down: React.PointerEvent) => {
+  const resize = useSteady((note: Note, down: React.PointerEvent) => {
     if (down.button) return;
     down.preventDefault();
     down.stopPropagation();
-    const {
-      notes: before,
-      zoom: currentZoom,
-      onShow: show,
-      onMoved: moved,
-    } = resizeLatest.current;
+    const before = notes;
     const at = (event: PointerEvent) => [
       {
         id: note.id,
@@ -272,21 +280,21 @@ export function NoteCanvas({
             560,
             Math.max(
               160,
-              note.width + (event.clientX - down.clientX) / currentZoom,
+              note.width + (event.clientX - down.clientX) / zoom,
             ),
           ),
         ),
       },
     ];
-    const move = (event: PointerEvent) => show(at(event));
+    const move = (event: PointerEvent) => onShow(at(event));
     const up = (event: PointerEvent) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      moved(at(event), before);
+      onMoved(at(event), before);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-  }, []);
+  });
   const nodes = useMemo(() => {
     const onOpenLinkForMode = mode === "card" ? undefined : onOpenLink;
     return notes.map((note): NoteNode => {
@@ -392,7 +400,10 @@ export function NoteCanvas({
   const dropped = () => {
     if (!dragging.current.size) return;
     onMoved(
-      regroup([...dragging.current.values()], placed(saved.current)),
+      regroup(
+        [...dragging.current.values()],
+        placeNotes(saved.current, heights),
+      ),
       saved.current,
     );
     dragging.current = new Map();
@@ -400,7 +411,7 @@ export function NoteCanvas({
   };
 
   /* A group is picked up by its box: its notes move as one. */
-  const moveGroup = (id: string, down: React.PointerEvent) => {
+  const moveGroup = useSteady((id: string, down: React.PointerEvent) => {
     if (down.button || mode !== "select") return;
     down.preventDefault();
     down.stopPropagation();
@@ -421,7 +432,8 @@ export function NoteCanvas({
       (event) => onShow(at(event)),
       (moved, event) => moved && onMoved(at(event), before),
     );
-  };
+  });
+  const handleNamed = useSteady(onNamed);
 
   /* The connect and group tools take a press before the canvas can. */
   const press = (down: React.PointerEvent) => {
@@ -437,7 +449,7 @@ export function NoteCanvas({
       x: (event.clientX - frame.left - view.x) / zoom,
       y: (event.clientY - frame.top - view.y) / zoom,
     });
-    const boxes = placed(notes);
+    const boxes = placedNotes;
     if (mode === "link") {
       const under = (event: PointerEvent) => {
         const { x, y } = on(event);
@@ -561,10 +573,8 @@ export function NoteCanvas({
       onPointerDownCapture={press}
     >
       <BoardArrangement
-        notes={placed(notes)}
-        connectors={notes.flatMap((note) =>
-          (note.connects ?? []).map((to): [string, string] => [note.id, to]),
-        )}
+        notes={placedNotes}
+        connectors={connectors}
         groups={groups}
         lifted={lifted}
         faded={dimmed}
@@ -573,7 +583,7 @@ export function NoteCanvas({
         aimed={aimedGroup}
         drawing={drawing}
         naming={naming}
-        onNamed={onNamed}
+        onNamed={handleNamed}
         onGroupDown={moveGroup}
       />
       {lasso && (

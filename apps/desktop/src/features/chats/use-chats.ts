@@ -65,6 +65,39 @@ export function useChat(id: string, shown = true) {
     let latest: ChatSnapshot | undefined;
     let page: AbortController | undefined;
     let waitingForPage = false;
+    let frame: number | null = null;
+    let dirty = false;
+
+    const cancelFrame = () => {
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+      }
+      dirty = false;
+    };
+
+    const onFrame = () => {
+      frame = null;
+      if (dirty && drawn.current) {
+        dirty = false;
+        draw();
+        frame = window.requestAnimationFrame(onFrame);
+      } else {
+        dirty = false;
+      }
+    };
+
+    const scheduleTextDraw = () => {
+      if (!drawn.current) return;
+      if (frame === null) {
+        draw();
+        if (typeof window.requestAnimationFrame === "function") {
+          frame = window.requestAnimationFrame(onFrame);
+        }
+      } else {
+        dirty = true;
+      }
+    };
 
     function open() {
       const request = new AbortController();
@@ -77,6 +110,7 @@ export function useChat(id: string, shown = true) {
           if (signal.aborted) return;
           pending = undefined;
           stopFeed?.();
+          cancelFrame();
           latest = latest ? reopened(latest, opened) : opened;
           feed.write(latest);
           if (drawn.current) draw();
@@ -112,6 +146,7 @@ export function useChat(id: string, shown = true) {
               if (signal.aborted || !latest) return;
               const next = applyChange(latest, change);
               if (next === "resync") {
+                cancelFrame();
                 stopFeed = undefined;
                 feedSignal = undefined;
                 stop();
@@ -131,7 +166,12 @@ export function useChat(id: string, shown = true) {
               }
               latest = next;
               feed.write(next);
-              if (drawn.current) draw();
+              if (change.kind === "text") {
+                scheduleTextDraw();
+              } else {
+                cancelFrame();
+                if (drawn.current) draw();
+              }
             },
             signal,
           );
@@ -190,6 +230,7 @@ export function useChat(id: string, shown = true) {
       },
     };
     return () => {
+      cancelFrame();
       commands.current = null;
       page?.abort();
       pending?.abort();

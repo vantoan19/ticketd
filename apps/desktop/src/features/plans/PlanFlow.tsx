@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { WaitingGate } from "@/components/ui/waiting";
 import {
+  EMPTY_AGENTS,
   liveTicketAgents,
   ticketAgentRequests,
   type TicketAgent,
@@ -51,6 +52,7 @@ import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { useWaitingDelay } from "@/lib/waiting";
 import { skip, useRead } from "@/lib/workspace-reads";
 import {
+  bucketFlowCards,
   buildFlowMap,
   flowBranch,
   flowColumns,
@@ -377,6 +379,16 @@ export function PlanFlow({
     () => new Map(tickets?.map((ticket) => [ticket.reference, ticket.id])),
     [tickets],
   );
+  const liveAgentsByRef = useMemo(() => {
+    const byRef = new Map<string, readonly TicketAgent[]>();
+    if (!digest) return byRef;
+    for (const [reference, ticketId] of ids) {
+      if (!ticketId) continue;
+      const live = liveTicketAgents(digest.get(ticketId));
+      if (live.length > 0) byRef.set(reference, live);
+    }
+    return byRef;
+  }, [digest, ids]);
   const read = useRead(planFlowRead, id ? id : skip, { active });
   const rawSnapshot = read.value ?? null;
   const omitted = Boolean(rawSnapshot?.omitted);
@@ -527,6 +539,15 @@ export function PlanFlow({
     };
   }, [active, flow, ordered, digest]);
 
+  const followingSlots = useMemo(() => {
+    const slots: FlowSlot[] = [];
+    for (const slot of layout.slots.values()) {
+      if (slot.follows) slots.push(slot);
+    }
+    return slots;
+  }, [layout.slots]);
+  const hasFollowingSlot = followingSlots.length > 0;
+
   /** Where a card stands now: a tall parent follows the scroll within its rows. */
   const topOf = useCallback(
     (reference: string) => {
@@ -541,37 +562,77 @@ export function PlanFlow({
     [layout, scrollTop],
   );
 
+  const edgeGeometry = useMemo(() => {
+    const boxes = new Map<string, FlowBox>();
+    for (const [reference, box] of layout.cards) {
+      boxes.set(reference, { ...box, y: topOf(reference) });
+    }
+    const cardsByColumn = bucketFlowCards(boxes.values());
+    const result: Array<{
+      key: string;
+      blocker: string;
+      dependent: string;
+      path: string;
+      tail: [number, number];
+      head: string;
+    }> = [];
+    for (const { blocker, dependent } of snapshot?.work?.edges ?? []) {
+      const from = boxes.get(blocker);
+      const to = boxes.get(dependent);
+      if (!from || !to) continue;
+      result.push({
+        key: `${blocker}:${dependent}`,
+        blocker,
+        dependent,
+        ...flowLine({
+          from,
+          to,
+          head: layout.head,
+          rowTops: layout.rowTops,
+          cardsByColumn,
+        }),
+      });
+    }
+    return result;
+  }, [snapshot, layout, topOf]);
+
+  const currentReference = current?.reference;
   const lines = useMemo(() => {
-    const boxes = new Map(
-      [...layout.cards].map(([reference, box]) => [
-        reference,
-        { ...box, y: topOf(reference) },
-      ]),
-    );
-    const all = [...boxes.values()];
-    return (snapshot?.work?.edges ?? [])
-      .flatMap(({ blocker, dependent }) => {
-        const from = boxes.get(blocker);
-        const to = boxes.get(dependent);
-        if (!from || !to) return [];
-        return [
-          {
-            key: `${blocker}:${dependent}`,
-            lit:
-              blocker === current?.reference ||
-              dependent === current?.reference,
-            ...flowLine({
-              from,
-              to,
-              head: layout.head,
-              rowTops: layout.rowTops,
-              cards: all,
-            }),
-          },
-        ];
-      })
-      .sort((left, right) => Number(left.lit) - Number(right.lit));
-  }, [snapshot, layout, topOf, current]);
+    const unlit: Array<(typeof edgeGeometry)[number] & { lit: boolean }> = [];
+    const lit: Array<(typeof edgeGeometry)[number] & { lit: boolean }> = [];
+    for (const edge of edgeGeometry) {
+      const isLit =
+        edge.blocker === currentReference ||
+        edge.dependent === currentReference;
+      (isLit ? lit : unlit).push({ ...edge, lit: isLit });
+    }
+    return unlit.concat(lit);
+  }, [edgeGeometry, currentReference]);
+
+  const groupCounts = useMemo(() => {
+    const counts = new Map<string, { count: number; status: string }>();
+    for (const item of map.items) {
+      const existing = counts.get(item.group);
+      if (existing) existing.count += 1;
+      else counts.set(item.group, { count: 1, status: item.status });
+    }
+    return countedGroups.flatMap((group) => {
+      const entry = counts.get(group);
+      return entry ? [{ group, ...entry }] : [];
+    });
+  }, [map.items]);
+
+  const findGroups = useMemo(
+    () =>
+      finding
+        ? flowColumns(map).ordered.map((item) => ({
+            value: item.reference,
+            reference: item.reference,
+            label: item.title,
+          }))
+        : [],
+    [finding, map],
+  );
 
   /** The lines stop at the column headings, which stay in view. */
   const clipLines = useCallback(() => {
@@ -776,15 +837,12 @@ export function PlanFlow({
           </strong>
           <progress aria-label="Plan completion" value={done} max={counted} />
           <div className="plan-map-counts">
-            {countedGroups.map((group) => {
-              const items = map.items.filter((item) => item.group === group);
-              return items.length ? (
-                <span key={group} data-group={group}>
-                  <GroupMark group={group} status={items[0]!.status} />
-                  {`${items.length} ${group.toLowerCase()}`}
-                </span>
-              ) : null;
-            })}
+            {groupCounts.map(({ group, count, status }) => (
+              <span key={group} data-group={group}>
+                <GroupMark group={group} status={status} />
+                {`${count} ${group.toLowerCase()}`}
+              </span>
+            ))}
           </div>
           {branch ? (
             <span className="plan-map-size" aria-live="polite">
@@ -833,11 +891,7 @@ export function PlanFlow({
                 <ChoiceList
                   label="Find in Flow"
                   searchPlaceholder="Find by ID or title…"
-                  groups={flowColumns(map).ordered.map((item) => ({
-                    value: item.reference,
-                    reference: item.reference,
-                    label: item.title,
-                  }))}
+                  groups={findGroups}
                   onSelect={(reference) => {
                     setFinding(false);
                     const item = map.byReference.get(reference);
@@ -858,8 +912,25 @@ export function PlanFlow({
           const scroll = event.currentTarget;
           scroll.toggleAttribute("data-scrolled", scroll.scrollTop > 0);
           clipLines();
-          if ([...layout.slots.values()].some((slot) => slot.follows))
-            setScrollTop(scroll.scrollTop);
+          if (hasFollowingSlot) {
+            const nextTop = scroll.scrollTop;
+            setScrollTop((prevTop) => {
+              const prevEffective = prevTop ? prevTop + 4 : 0;
+              const nextEffective = nextTop ? nextTop + 4 : 0;
+              for (const slot of followingSlots) {
+                const prevClamped = Math.max(
+                  slot.min,
+                  Math.min(slot.max, prevEffective),
+                );
+                const nextClamped = Math.max(
+                  slot.min,
+                  Math.min(slot.max, nextEffective),
+                );
+                if (prevClamped !== nextClamped) return nextTop;
+              }
+              return prevTop;
+            });
+          }
           if (restored.current) remember(selectedRef.current, branch);
         }}
       >
@@ -889,9 +960,9 @@ export function PlanFlow({
                   <FlowCard
                     key={item.reference}
                     item={item}
-                    agents={liveTicketAgents(
-                      digest?.get(ids.get(item.reference) ?? ""),
-                    )}
+                    agents={
+                      liveAgentsByRef.get(item.reference) ?? EMPTY_AGENTS
+                    }
                     selected={current === item}
                     adjacent={adjacent.has(item)}
                     tabStop={current === item}

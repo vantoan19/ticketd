@@ -1769,6 +1769,10 @@ function Conversation({
       picked || narrowOutline ? [] : turnOutline(parts, items, chat.sub_agents),
     [chat.sub_agents, items, narrowOutline, parts, picked],
   );
+  const outlineIds = useMemo(
+    () => new Map(outline.map((turn) => [turn.anchor, turn.id])),
+    [outline],
+  );
   const [currentOutlineTurn, setCurrentOutlineTurn] = useState<string>();
   const outlineAnchor = (id: string) =>
     Array.from(
@@ -1777,16 +1781,30 @@ function Conversation({
   const followOutline = () => {
     if (narrowOutline || outline.length < 2 || !root.current) return;
     const box = root.current;
+    if (
+      reading.follows() &&
+      box.scrollHeight - box.scrollTop - box.clientHeight <= 8
+    ) {
+      setCurrentOutlineTurn(outline.at(-1)?.id);
+      return;
+    }
     const line = box.getBoundingClientRect().top + box.clientHeight / 4;
-    const ids = new Map(outline.map((turn) => [turn.anchor, turn.id]));
+    const anchors = box.querySelectorAll<HTMLElement>("[data-chat-jump]");
+    let lo = 0;
+    let hi = anchors.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (anchors[mid]!.getBoundingClientRect().top <= line) lo = mid + 1;
+      else hi = mid;
+    }
     let current = outline[0]?.id;
-    for (const anchor of box.querySelectorAll<HTMLElement>(
-      "[data-chat-jump]",
-    )) {
-      const id = anchor.dataset.chatJump && ids.get(anchor.dataset.chatJump);
-      if (!id) continue;
-      if (anchor.getBoundingClientRect().top > line) break;
-      current = id;
+    for (let index = lo - 1; index >= 0; index -= 1) {
+      const jump = anchors[index]!.dataset.chatJump;
+      const id = jump ? outlineIds.get(jump) : undefined;
+      if (id) {
+        current = id;
+        break;
+      }
     }
     setCurrentOutlineTurn(current);
   };
@@ -4222,6 +4240,20 @@ export const ChatDetail = memo(function ChatDetail({
       {...(failure.retry && { onRetry: failure.retry })}
     />
   );
+  const selectPopoverAgent = useSteady((agent: string | null) => {
+    if (agent === null) goToAncestor(null);
+    else showSubAgent(agent, `tree:${agent}`);
+    closeSidebar();
+  });
+  const selectColumnAgent = useSteady((agent: string | null) => {
+    if (agent === null) goToAncestor(null);
+    else showSubAgent(agent, `tree:${agent}`);
+  });
+  const onTicketFromDetails = useSteady(() => setDockedPreference(false));
+  const onToggleSidebarMaximize = useSteady(() =>
+    setInspectorMaximized((current) => !current),
+  );
+  const onCloseSidebarInspector = useSteady(() => closeInspector(true));
   const pane = (
     <section
       className="ticket-detail chat-pane relative"
@@ -4606,11 +4638,7 @@ export const ChatDetail = memo(function ChatDetail({
           onPreview={openPreview}
           branches={branches}
           selected={from}
-          select={(agent) => {
-            if (agent === null) goToAncestor(null);
-            else showSubAgent(agent, `tree:${agent}`);
-            closeSidebar();
-          }}
+          select={selectPopoverAgent}
           open
           detailsMode="popover"
           beside={beside || Boolean(besideTicket?.reference)}
@@ -4621,10 +4649,10 @@ export const ChatDetail = memo(function ChatDetail({
           drawerHost={null}
           returnFocus={sidebarToggle}
           close={closeSidebar}
-          onTicketFromDetails={() => setDockedPreference(false)}
+          onTicketFromDetails={onTicketFromDetails}
           onBackToDetails={backToDetails}
-          onToggleMaximize={() => setInspectorMaximized((current) => !current)}
-          onCloseInspector={() => closeInspector(true)}
+          onToggleMaximize={onToggleSidebarMaximize}
+          onCloseInspector={onCloseSidebarInspector}
           treeState={treeState}
           onTreeStateChange={setTreeState}
         />
@@ -4656,10 +4684,7 @@ export const ChatDetail = memo(function ChatDetail({
           onPreview={openPreview}
           branches={branches}
           selected={from}
-          select={(agent) => {
-            if (agent === null) goToAncestor(null);
-            else showSubAgent(agent, `tree:${agent}`);
-          }}
+          select={selectColumnAgent}
           open={detailsOpen && !detailsDocked}
           detailsMode="column"
           beside={beside || Boolean(besideTicket?.reference)}
@@ -4670,10 +4695,10 @@ export const ChatDetail = memo(function ChatDetail({
           drawerHost={null}
           returnFocus={sidebarToggle}
           close={closeSidebar}
-          onTicketFromDetails={() => setDockedPreference(false)}
+          onTicketFromDetails={onTicketFromDetails}
           onBackToDetails={backToDetails}
-          onToggleMaximize={() => setInspectorMaximized((current) => !current)}
-          onCloseInspector={() => closeInspector(true)}
+          onToggleMaximize={onToggleSidebarMaximize}
+          onCloseInspector={onCloseSidebarInspector}
           treeState={treeState}
           onTreeStateChange={setTreeState}
         />

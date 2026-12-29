@@ -434,6 +434,114 @@ export function SentAttachment({
   );
 }
 
+type ClampObserverEntry = {
+  clampLines: number;
+  onResult: (long: boolean) => void;
+};
+
+const clampEntries = new Map<HTMLElement, ClampObserverEntry>();
+let clampObserver: ResizeObserver | null = null;
+let clampObserverCtor: typeof ResizeObserver | null = null;
+
+function measureClampedBatch(targets: Iterable<HTMLElement>) {
+  const needsUnclamp: Array<{
+    box: HTMLElement;
+    entry: ClampObserverEntry;
+    line: number;
+    clientHeight: number;
+    clamped: string | null;
+    full: number;
+  }> = [];
+
+  for (const box of targets) {
+    const entry = clampEntries.get(box);
+    if (!entry) continue;
+    const style = getComputedStyle(box);
+    const line = parseFloat(style.lineHeight);
+    const clientHeight = box.clientHeight;
+    if (
+      line > 0 &&
+      clientHeight > 0 &&
+      clientHeight < (entry.clampLines - 0.5) * line &&
+      box.scrollHeight <= clientHeight + 2
+    ) {
+      entry.onResult(Math.round(clientHeight / line) > entry.clampLines);
+      continue;
+    }
+    needsUnclamp.push({
+      box,
+      entry,
+      line,
+      clientHeight,
+      clamped: box.getAttribute("data-clamped"),
+      full: 0,
+    });
+  }
+
+  if (needsUnclamp.length === 0) return;
+
+  // Phase 1: remove data-clamped from all boxes needing unclamped measurement.
+  for (const item of needsUnclamp) {
+    item.box.removeAttribute("data-clamped");
+  }
+  // Phase 2: read scrollHeight for all boxes in one layout pass.
+  for (const item of needsUnclamp) {
+    item.full = item.box.scrollHeight;
+  }
+  // Phase 3: restore data-clamped on all boxes.
+  for (const item of needsUnclamp) {
+    if (item.clamped !== null) {
+      item.box.setAttribute("data-clamped", item.clamped);
+    }
+  }
+  for (const item of needsUnclamp) {
+    const lines =
+      item.line > 0
+        ? Math.round(item.full / item.line)
+        : item.full > item.clientHeight + 1
+          ? Infinity
+          : 1;
+    item.entry.onResult(lines > item.entry.clampLines);
+  }
+}
+
+function observeClampedBox(
+  box: HTMLElement,
+  clampLines: number,
+  onResult: (long: boolean) => void,
+): (() => void) | undefined {
+  if (typeof ResizeObserver === "undefined") return undefined;
+  if (!clampObserver || clampObserverCtor !== ResizeObserver) {
+    clampObserver?.disconnect();
+    clampObserverCtor = ResizeObserver;
+    clampObserver = new ResizeObserver((entries) => {
+      if (entries.length === 0) {
+        measureClampedBatch(clampEntries.keys());
+        return;
+      }
+      const targets: HTMLElement[] = [];
+      for (const entry of entries) {
+        if (entry.target instanceof HTMLElement) targets.push(entry.target);
+      }
+      measureClampedBatch(targets);
+    });
+    for (const existing of clampEntries.keys()) {
+      clampObserver.observe(existing);
+    }
+  }
+  clampEntries.set(box, { clampLines, onResult });
+  clampObserver.observe(box);
+  return () => {
+    clampEntries.delete(box);
+    clampObserver?.unobserve(box);
+    if (clampEntries.size === 0) {
+      clampObserver?.disconnect();
+      clampObserver = null;
+      clampObserverCtor = null;
+    }
+  };
+}
+
 /**
  * Your message, exactly as sent, on the right. Past four lines it folds behind
  * Show more. Copy shows beside it on hover or focus; the turn's time is on its
@@ -504,12 +612,8 @@ function UserMessage({
   useLayoutEffect(() => {
     const box = text.current;
     if (!box || more) return;
-    const measure = () => setLong(renderedLines(box) > 8);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
+    setLong(renderedLines(box, 8) > 8);
+    return observeClampedBox(box, 8, setLong);
   }, [item.text, more]);
   return (
     <div className="chat-you-part">

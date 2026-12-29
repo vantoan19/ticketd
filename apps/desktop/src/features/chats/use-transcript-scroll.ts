@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -46,32 +47,143 @@ const atBottom = (box: HTMLElement) =>
   box.scrollHeight - box.scrollTop - box.clientHeight <= BOTTOM;
 
 /**
- * Notes the innermost first visible `[data-anchor]`, and returns the last
- * `[data-seen]` item in view when the window has focus. An anchor with a value
- * is found again if its row is remounted. A grouped row can also match one
- * of its previous members if the grouping changed.
+ * Finds the first direct child of `column` whose bottom edge extends below
+ * `top`, using binary search over the stacked, non-overlapping children.
+ * Returns `-1` when a probed child reports an unlaid-out zero rect (e.g.
+ * `display: none`/`contents` wrappers or partial jsdom mocks) so callers fall
+ * back to the full `[data-anchor]` scan.
  */
-function note(box: HTMLElement, anchor: { current: Anchor }) {
-  const top = box.getBoundingClientRect().top;
-  const bottom = top + box.clientHeight;
-  anchor.current = null;
-  for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
+function firstVisibleChild(children: HTMLCollection, top: number): number {
+  let lo = 0;
+  let hi = children.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const rect = children[mid]!.getBoundingClientRect();
+    if (rect.height === 0 && rect.top === 0 && rect.bottom === 0) return -1;
+    if (rect.bottom > top) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/**
+ * Notes the innermost first visible `[data-anchor]` inside `box`. When
+ * `column` has stacked direct children, binary-searches to the first visible
+ * child before scanning its `[data-anchor]` subtree.
+ */
+function captureAnchor(
+  box: HTMLElement,
+  column: HTMLDivElement | null,
+  anchor: { current: Anchor },
+  boxTop?: number,
+) {
+  const top = boxTop ?? box.getBoundingClientRect().top;
+  const state: { chosen: Anchor | null } = { chosen: null };
+  const visit = (element: HTMLElement) => {
     // Anchors come in document order: past the chosen one's subtree, stop.
-    if (anchor.current && !anchor.current.element.contains(element)) break;
+    if (state.chosen && !state.chosen.element.contains(element)) return false;
     const rect = element.getBoundingClientRect();
     if (rect.bottom > top)
-      anchor.current = {
+      state.chosen = {
         element,
         offset: rect.top - top,
         key: element.dataset.anchor ?? "",
       };
+    return true;
+  };
+  if (column && box.contains(column) && column.children.length > 0) {
+    const children = column.children;
+    const start = firstVisibleChild(children, top);
+    if (start >= 0 && start < children.length) {
+      for (let index = start; index < children.length; index += 1) {
+        const child = children[index];
+        if (!(child instanceof HTMLElement)) continue;
+        if (state.chosen && !state.chosen.element.contains(child)) break;
+        if (child.hasAttribute("data-anchor") && !visit(child)) break;
+        for (const descendant of child.querySelectorAll<HTMLElement>(
+          "[data-anchor]",
+        )) {
+          if (!visit(descendant)) {
+            anchor.current = state.chosen;
+            return;
+          }
+        }
+        if (state.chosen) break;
+      }
+      if (state.chosen) {
+        anchor.current = state.chosen;
+        return;
+      }
+    }
   }
+  for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
+    if (!visit(element)) break;
+  }
+  anchor.current = state.chosen;
+}
+
+/**
+ * Returns the last `[data-seen]` item whose top is above `bottom`. Checks from
+ * the tail in O(1) while following the end, and binary-searches in O(log N)
+ * otherwise (falling back to a linear scan on unlaid-out zero rects).
+ */
+function findLastSeen(
+  box: HTMLElement,
+  bottom: number,
+  isFollowing: boolean,
+): string | undefined {
+  const seen = box.querySelectorAll<HTMLElement>("[data-seen]");
+  const count = seen.length;
+  if (count === 0) return undefined;
+  if (isFollowing) {
+    const tail = seen[count - 1]!;
+    const rect = tail.getBoundingClientRect();
+    if (
+      !(rect.height === 0 && rect.top === 0 && rect.bottom === 0) &&
+      rect.top < bottom
+    )
+      return tail.dataset.seen;
+  }
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const rect = seen[mid]!.getBoundingClientRect();
+    if (rect.height === 0 && rect.top === 0 && rect.bottom === 0) {
+      let last: string | undefined;
+      for (let i = 0; i < count; i += 1) {
+        if (seen[i]!.getBoundingClientRect().top < bottom)
+          last = seen[i]!.dataset.seen;
+      }
+      return last;
+    }
+    if (rect.top < bottom) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 ? seen[lo - 1]!.dataset.seen : undefined;
+}
+
+/**
+ * Notes the innermost first visible `[data-anchor]` when not following, and
+ * returns the last `[data-seen]` item in view when the window has focus. An
+ * anchor with a value is found again if its row is remounted. A grouped row
+ * can also match one of its previous members if the grouping changed.
+ */
+function note(
+  box: HTMLElement,
+  column: HTMLDivElement | null,
+  anchor: { current: Anchor },
+  isFollowing: boolean,
+) {
+  if (isFollowing) {
+    if (!document.hasFocus()) return undefined;
+    const bottom = box.getBoundingClientRect().top + box.clientHeight;
+    return findLastSeen(box, bottom, true);
+  }
+  const top = box.getBoundingClientRect().top;
+  captureAnchor(box, column, anchor, top);
   if (!document.hasFocus()) return undefined;
-  let last: string | undefined;
-  for (const element of box.querySelectorAll<HTMLElement>("[data-seen]"))
-    if (element.getBoundingClientRect().top < bottom)
-      last = element.dataset.seen;
-  return last;
+  return findLastSeen(box, top + box.clientHeight, false);
 }
 
 /** The anchor's element, or the row that replaced it under the same key. */
@@ -140,6 +252,11 @@ export function useTranscriptScroll(
   const root = useRef<HTMLDivElement>(null);
   // The fresh-session picker replaces the column while keeping the scroller.
   const [column, setColumn] = useState<HTMLDivElement | null>(null);
+  const columnRef = useRef<HTMLDivElement | null>(null);
+  const setContent = useCallback((element: HTMLDivElement | null) => {
+    columnRef.current = element;
+    setColumn(element);
+  }, []);
   const marker = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const follows = useRef(true);
@@ -160,6 +277,7 @@ export function useTranscriptScroll(
   const setFollows = (next: boolean) => {
     if (next === follows.current) return;
     follows.current = next;
+    if (next) anchor.current = null;
     setFollowing(next);
   };
   const told = useRef<string | undefined>(undefined);
@@ -169,7 +287,7 @@ export function useTranscriptScroll(
     onReadRef.current = onRead;
   });
   const read = (box: HTMLElement) => {
-    const last = note(box, anchor);
+    const last = note(box, columnRef.current, anchor, follows.current);
     if (last && last !== told.current) {
       told.current = last;
       onReadRef.current(last);
@@ -231,6 +349,7 @@ export function useTranscriptScroll(
         follows.current = false;
         setFollowing(false);
         positions.set(chatId, box.scrollTop);
+        captureAnchor(box, columnRef.current, anchor);
       }
     };
     const press = () => {
@@ -360,7 +479,7 @@ export function useTranscriptScroll(
 
   return {
     root,
-    content: setColumn,
+    content: setContent,
     marker,
     following,
     reading,

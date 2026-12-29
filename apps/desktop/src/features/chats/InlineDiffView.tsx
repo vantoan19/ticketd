@@ -60,6 +60,119 @@ function lineLocationLabel(line: number, side: DiffReviewSide) {
   return `Line ${line} (${side === "old" ? "removed" : "new"})`;
 }
 
+function DiffCommentDraftForm({
+  chatId,
+  path,
+  openDraft,
+  draftInputRef,
+  onMirrorBody,
+  onCommit,
+  onDismiss,
+  onQuote,
+}: {
+  chatId: string;
+  path: string;
+  openDraft: OpenDraft;
+  draftInputRef: RefObject<HTMLTextAreaElement | null>;
+  onMirrorBody: (value: string) => void;
+  onCommit: (body: string) => void;
+  onDismiss: () => void;
+  onQuote: () => void;
+}) {
+  const [body, setBody] = useState(openDraft.body);
+  const [trackedDraft, setTrackedDraft] = useState(openDraft);
+  if (trackedDraft !== openDraft) {
+    setTrackedDraft(openDraft);
+    setBody(openDraft.body);
+  }
+  const draftInputLabel =
+    openDraft.side === "old"
+      ? `Review comment for line ${openDraft.line} (removed)`
+      : `Review comment for line ${openDraft.line}`;
+
+  return (
+    <form
+      className="diff-comment-draft"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onCommit(body);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.nativeEvent.stopPropagation();
+          onDismiss();
+        }
+      }}
+    >
+      <div className="diff-comment-draft-head">
+        <span>{lineLocationLabel(openDraft.line, openDraft.side)}</span>
+      </div>
+      <div className="diff-comment-draft-body">
+        <textarea
+          ref={draftInputRef}
+          className="diff-comment-draft-input"
+          rows={2}
+          aria-label={draftInputLabel}
+          placeholder="Write a review comment…"
+          value={body}
+          onChange={(event) => {
+            const next = event.target.value;
+            setBody(next);
+            onMirrorBody(next);
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              onCommit(body);
+            }
+          }}
+        />
+      </div>
+      <div className="diff-comment-draft-footer">
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          onClick={() => {
+            addQuote(chatId, {
+              source: `${path}:${openDraft.line}`,
+              text: openDraft.lineText,
+              record: null,
+            });
+            onQuote();
+          }}
+        >
+          Quote in composer
+        </Button>
+        <div className="diff-comment-draft-actions">
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={onDismiss}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="default"
+            size="compact"
+            disabled={!body.trim()}
+          >
+            Add comment
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 function DiffLineAnnotations({
   chatId,
   path,
@@ -67,9 +180,8 @@ function DiffLineAnnotations({
   lineComments,
   lineText,
   openDraft,
-  draftBody,
   draftInputRef,
-  onChangeBody,
+  onMirrorBody,
   onCommit,
   onDismiss,
   onQuote,
@@ -81,19 +193,13 @@ function DiffLineAnnotations({
   /** What the line says now. */
   lineText: string;
   openDraft: OpenDraft | null;
-  draftBody: string;
   draftInputRef: RefObject<HTMLTextAreaElement | null>;
-  onChangeBody: (value: string) => void;
-  onCommit: () => void;
+  onMirrorBody: (value: string) => void;
+  onCommit: (body: string) => void;
   onDismiss: () => void;
   onQuote: () => void;
 }) {
   if ((!lineComments || lineComments.length === 0) && !openDraft) return null;
-  const draftInputLabel = openDraft
-    ? openDraft.side === "old"
-      ? `Review comment for line ${openDraft.line} (removed)`
-      : `Review comment for line ${openDraft.line}`
-    : "";
 
   return (
     <div className="diff-line-slot">
@@ -139,81 +245,16 @@ function DiffLineAnnotations({
         </div>
       )}
       {openDraft && (
-        <form
-          className="diff-comment-draft"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onCommit();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.stopPropagation();
-              event.nativeEvent.stopPropagation();
-              onDismiss();
-            }
-          }}
-        >
-          <div className="diff-comment-draft-head">
-            <span>{lineLocationLabel(openDraft.line, openDraft.side)}</span>
-          </div>
-          <div className="diff-comment-draft-body">
-            <textarea
-              ref={draftInputRef}
-              className="diff-comment-draft-input"
-              rows={2}
-              aria-label={draftInputLabel}
-              placeholder="Write a review comment…"
-              value={draftBody}
-              onChange={(event) => onChangeBody(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  (event.metaKey || event.ctrlKey) &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault();
-                  onCommit();
-                }
-              }}
-            />
-          </div>
-          <div className="diff-comment-draft-footer">
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              onClick={() => {
-                addQuote(chatId, {
-                  source: `${path}:${openDraft.line}`,
-                  text: openDraft.lineText,
-                  record: null,
-                });
-                onQuote();
-              }}
-            >
-              Quote in composer
-            </Button>
-            <div className="diff-comment-draft-actions">
-              <Button
-                type="button"
-                variant="ghost"
-                size="compact"
-                onClick={onDismiss}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="default"
-                size="compact"
-                disabled={!draftBody.trim()}
-              >
-                Add comment
-              </Button>
-            </div>
-          </div>
-        </form>
+        <DiffCommentDraftForm
+          chatId={chatId}
+          path={path}
+          openDraft={openDraft}
+          draftInputRef={draftInputRef}
+          onMirrorBody={onMirrorBody}
+          onCommit={onCommit}
+          onDismiss={onDismiss}
+          onQuote={onQuote}
+        />
       )}
     </div>
   );
@@ -353,19 +394,46 @@ export function InlineDiffView({
     el?.scrollIntoView?.({ block: "center" });
   }, [diff, targetLine, jumpId]);
 
+  const hunkKeys = useMemo(
+    () => diff.hunks.map((hunk) => JSON.stringify(hunk)),
+    [diff.hunks],
+  );
+  const draftSide = draft?.side;
+  const draftLine = draft?.line;
+  const draftLineText = draft?.lineText;
+  const draftHunkKey = draft?.hunkKey;
   // A shifted duplicate can have the original line's text and coordinates.
-  const draftHunkIndex =
-    reviewEnabled && !diff.binary && !diff.baseline_missing && draft
-      ? numberedHunks.mapped.findIndex(
-          (rows, index) =>
-            rows.some(
-              ({ side, displayLine, line }) =>
-                side === draft.side &&
-                displayLine === draft.line &&
-                line.text === draft.lineText,
-            ) && JSON.stringify(diff.hunks[index]) === draft.hunkKey,
-        )
-      : -1;
+  const draftHunkIndex = useMemo(
+    () =>
+      reviewEnabled &&
+      !diff.binary &&
+      !diff.baseline_missing &&
+      draftSide !== undefined &&
+      draftLine !== undefined &&
+      draftLineText !== undefined &&
+      draftHunkKey !== undefined
+        ? numberedHunks.mapped.findIndex(
+            (rows, index) =>
+              rows.some(
+                ({ side, displayLine, line }) =>
+                  side === draftSide &&
+                  displayLine === draftLine &&
+                  line.text === draftLineText,
+              ) && hunkKeys[index] === draftHunkKey,
+          )
+        : -1,
+    [
+      diff.baseline_missing,
+      diff.binary,
+      draftHunkKey,
+      draftLine,
+      draftLineText,
+      draftSide,
+      hunkKeys,
+      numberedHunks.mapped,
+      reviewEnabled,
+    ],
+  );
   const openDraftKey =
     draft && draftHunkIndex >= 0 ? `${draft.side}:${draft.line}` : null;
   useLayoutEffect(() => {
@@ -407,9 +475,21 @@ export function InlineDiffView({
     }
   };
 
-  const commitDraft = () => {
+  const mirrorDraftBody = (body: string) => {
+    if (!draft) return;
+    const drafts = typedDraftsByClient.get(client);
+    if (!body) {
+      drafts?.delete(scopeKey);
+      return;
+    }
+    const next = { ...draft, body };
+    if (drafts) drafts.set(scopeKey, next);
+    else typedDraftsByClient.set(client, new Map([[scopeKey, next]]));
+  };
+
+  const commitDraft = (rawBody: string) => {
     if (!chatId || !draft) return;
-    const body = draft.body.trim();
+    const body = rawBody.trim();
     if (!body) return;
     addReviewComment(chatId, {
       path: diff.path,
@@ -421,7 +501,10 @@ export function InlineDiffView({
     dismissDraft();
   };
 
-  const detachedDraft = reviewEnabled && !openDraftKey && draft?.body && (
+  const storedDraftBody = draft
+    ? (typedDraftsByClient.get(client)?.get(scopeKey)?.body ?? "")
+    : "";
+  const detachedDraft = reviewEnabled && !openDraftKey && storedDraftBody && (
     <div className="diff-comment-draft m-3">
       <p className="diff-comment-draft-head">
         The original line changed. Copy your unsent comment to reuse it.
@@ -431,7 +514,7 @@ export function InlineDiffView({
           ref={draftInputRef}
           className="diff-comment-draft-input"
           aria-label="Unsent review comment"
-          value={draft.body}
+          value={storedDraftBody}
           rows={2}
           readOnly
         />
@@ -531,7 +614,10 @@ export function InlineDiffView({
                       aria-label={gutterLabel}
                       aria-expanded={isDraftOpen}
                       onClick={() => {
-                        if (isDraftOpen || draft?.body) {
+                        const hasTypedBody = Boolean(
+                          typedDraftsByClient.get(client)?.get(scopeKey)?.body,
+                        );
+                        if (isDraftOpen || hasTypedBody) {
                           draftInputRef.current?.focus({
                             preventScroll: !!openDraftKey,
                           });
@@ -541,7 +627,7 @@ export function InlineDiffView({
                           line: displayLine,
                           side,
                           lineText: line.text,
-                          hunkKey: JSON.stringify(hunk),
+                          hunkKey: hunkKeys[index] ?? JSON.stringify(hunk),
                           body: "",
                         });
                       }}
@@ -577,21 +663,8 @@ export function InlineDiffView({
                     lineComments={lineComments}
                     lineText={line.text}
                     openDraft={isDraftOpen ? draft : null}
-                    draftBody={draft?.body ?? ""}
                     draftInputRef={draftInputRef}
-                    onChangeBody={(body) => {
-                      if (!draft) return;
-                      const next = { ...draft, body };
-                      const drafts = typedDraftsByClient.get(client);
-                      if (!body) drafts?.delete(scopeKey);
-                      else if (drafts) drafts.set(scopeKey, next);
-                      else
-                        typedDraftsByClient.set(
-                          client,
-                          new Map([[scopeKey, next]]),
-                        );
-                      setDraft(next);
-                    }}
+                    onMirrorBody={mirrorDraftBody}
                     onCommit={commitDraft}
                     onDismiss={dismissDraft}
                     onQuote={dismissDraft}
