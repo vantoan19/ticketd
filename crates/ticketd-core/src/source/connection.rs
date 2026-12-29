@@ -1,11 +1,10 @@
 //! Settings and credentials belong to one connection for one workflow.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    sync::OnceLock,
-};
+use std::{collections::BTreeMap, sync::OnceLock};
 
-use super::{ConfigSchema, ConfigValues, FieldKind, SourceError, credentials};
+use super::{
+    ConfigSchema, ConfigValues, CredentialEnvironment, FieldKind, SourceError, credentials,
+};
 
 /// Kept out of ordinary settings and diagnostic output.
 pub struct SourceKey(String);
@@ -22,7 +21,7 @@ pub struct SourceConnection {
     schema: ConfigSchema,
     typed: ConfigValues,
     references: credentials::References,
-    permitted_env: Option<HashSet<String>>,
+    permitted_env: Option<CredentialEnvironment>,
     keys: OnceLock<BTreeMap<String, SourceKey>>,
 }
 
@@ -32,7 +31,7 @@ impl SourceConnection {
         id: Option<&str>,
         raw: &ConfigValues,
         references: credentials::References,
-        permitted_env: Option<HashSet<String>>,
+        permitted_env: Option<CredentialEnvironment>,
     ) -> Self {
         let (settings, typed) = split(&schema, raw);
         Self {
@@ -55,7 +54,7 @@ impl SourceConnection {
         let mut raw = self.settings.clone();
         raw.extend(self.typed.clone());
         // An unbound request has no authority to read environment overrides.
-        let none = HashSet::new();
+        let none = CredentialEnvironment::default();
         let (id, permitted) = self
             .id
             .as_deref()

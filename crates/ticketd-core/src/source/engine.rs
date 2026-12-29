@@ -166,7 +166,7 @@ impl Engine {
         id: &str,
         config: &ConfigValues,
         references: &super::credentials::References,
-        permitted_env: Option<&HashSet<String>>,
+        permitted_env: Option<&super::CredentialEnvironment>,
     ) -> Self {
         let mut scoped = self.clone();
         if let Some(entry) = scoped

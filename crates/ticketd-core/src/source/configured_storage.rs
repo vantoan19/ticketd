@@ -19,6 +19,15 @@ pub(super) fn public_connection_id(id: &str) -> Option<&str> {
     GithubRefreshJob::parse(id).is_none().then_some(id)
 }
 
+pub(super) fn has_credential_namespace(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('source_connections')
+                       WHERE name = 'credential_namespace')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 // Restoring device settings can read a Workspace from before the named migration.
 pub(super) fn has_hold_order(connection: &Connection) -> Result<bool, Error> {
     Ok(connection.query_row(
@@ -417,7 +426,7 @@ pub(super) fn bind_ticket(connection: &Connection, ticket_id: &str, id: &str) ->
     Ok(())
 }
 
-const CONFIGURED_SOURCE: &str = "SELECT id, name, provider, configuration, account, saved_at, derived_configuration, revision, site, account_key
+const CONFIGURED_SOURCE: &str = "SELECT id, name, provider, configuration, account, saved_at, derived_configuration, revision, site, account_key, credential_namespace
      FROM source_connections WHERE (?1 IS NULL OR id = ?1) ORDER BY rowid";
 
 pub(super) fn configured_source(
@@ -490,7 +499,10 @@ fn configured_row(
         revision: row.get(7)?,
         site,
         credentials,
-        permitted_env,
+        permitted_env: super::CredentialEnvironment {
+            namespace: row.get(10)?,
+            names: permitted_env,
+        },
         account_key: row.get(9)?,
         github_integration: false,
     })

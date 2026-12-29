@@ -45,6 +45,12 @@ reads a JSON object of credential values from stdin when passed
 `--config-file -`. Read credential values through an already authorized secure
 mechanism and keep them out of command arguments and working files.
 
+When changing an address, unset the connection's current overrides and
+re-enter saved credentials for the new address. After saving, use
+`source CONNECTION show` to read each field's current `variable` and
+password `command` names under `credential_overrides`. Only an address
+change rotates the names. Old names no longer work, even after changing back.
+
 Removing a connection keeps the ticket’s last synced content, local work, and
 external identity. Its tickets read Connection removed on this desktop until a
 covering connection discovers the issue again. Taking ownership makes a ticket

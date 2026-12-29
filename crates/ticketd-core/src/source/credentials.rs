@@ -1,12 +1,27 @@
 //! Device-local credential references and per-request resolution.
 
-use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
-    "source_secret_references",
-    "device-local references to source credentials in the operating system keychain",
-    Unchanged,
-)]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[Table::omitted(
+        "source_secret_references",
+        "device-local references to source credentials in the operating system keychain",
+        Unchanged,
+    )],
+    migrations: &[Migration {
+        id: "source.bind-overrides-to-address",
+        requires: &[],
+        apply: |transaction| {
+            crate::format::add_column_if_missing(
+                transaction,
+                "source_connections",
+                "credential_namespace",
+                "TEXT",
+            )
+        },
+        tables: &[],
+    }],
+};
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -145,19 +160,53 @@ pub(super) fn discard(reference: Uuid) {
     }
 }
 
+/// Only names reserved for this connection may supply its credentials.
+/// A new namespace makes older names ineligible even after returning to a prior address.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct CredentialEnvironment {
+    pub(super) namespace: Option<String>,
+    pub(super) names: HashSet<String>,
+}
+
+pub(super) fn env_id<'a>(id: &'a str, namespace: Option<&str>) -> std::borrow::Cow<'a, str> {
+    match namespace {
+        Some(namespace) => format!("{id}_{namespace}").into(),
+        None => id.into(),
+    }
+}
+
 fn env_key(id: &str, field: &str) -> String {
     format!("TICKETD_SOURCE_{}_{}", env_part(id), env_part(field))
 }
 
-pub(super) fn env_keys(schema: &ConfigSchema, id: &str) -> HashSet<String> {
+#[derive(serde::Serialize)]
+pub struct CredentialOverrideNames {
+    pub variable: String,
+    pub command: String,
+}
+
+pub(super) fn override_names<'a>(
+    schema: &'a ConfigSchema,
+    id: &'a str,
+) -> impl Iterator<Item = (String, CredentialOverrideNames)> + 'a {
     schema
         .fields
         .iter()
         .filter(|field| matches!(field.kind, FieldKind::Secret))
-        .flat_map(|field| {
-            let key = env_key(id, &field.key);
-            [format!("{key}_COMMAND"), key]
+        .map(move |field| {
+            let variable = env_key(id, &field.key);
+            let command = format!("{variable}_COMMAND");
+            (
+                field.key.clone(),
+                CredentialOverrideNames { variable, command },
+            )
         })
+}
+
+pub(super) fn env_keys(schema: &ConfigSchema, id: &str) -> HashSet<String> {
+    override_names(schema, id)
+        .flat_map(|(_, names)| [names.variable, names.command])
         .collect()
 }
 
@@ -167,14 +216,18 @@ pub(super) fn check_draft_address(
     schema: &ConfigSchema,
     current: &super::ConfiguredSource,
     draft: &ConfigValues,
-) -> Result<(), SourceError> {
+) -> Result<bool, SourceError> {
+    let id = env_id(
+        &current.saved.id,
+        current.permitted_env.namespace.as_deref(),
+    );
     let mut active_override = None;
     let mut effective = draft.clone();
     for field in &schema.fields {
         if !matches!(field.kind, FieldKind::Secret) {
             continue;
         }
-        let key = env_key(&current.saved.id, &field.key);
+        let key = env_key(&id, &field.key);
         let name = [format!("{key}_COMMAND"), key]
             .into_iter()
             .find(|name| env::var_os(name).is_some());
@@ -196,7 +249,8 @@ pub(super) fn check_draft_address(
             .get(&field.key)
             .and_then(Value::as_str)
             .filter(|_| schema.is_active(field, &effective))
-            .map(str::trim);
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         before != after
             && (before.is_some_and(is_address)
                 || after.is_some_and(is_address)
@@ -204,10 +258,10 @@ pub(super) fn check_draft_address(
                 || names_address(&field.label))
     });
     if !changed {
-        return Ok(());
+        return Ok(false);
     }
-    // Overrides would take precedence again on the next refresh, even if
-    // the person entered a new credential for this request.
+    // A draft cannot inherit the current address’s environment. Require the
+    // person to clear active overrides before trying the new destination.
     // Even a hidden field can become visible again on the new site.
     if let Some((field, name)) = active_override {
         return Err(invalid(
@@ -215,7 +269,18 @@ pub(super) fn check_draft_address(
             &format!("uses {name}. Unset it and enter the credential again for the new address"),
         ));
     }
-    for key in current.credentials.keys() {
+    // A required credential may have come only from a different shell.
+    // Ask for it here, before resolution can suggest a name that isn't saved yet.
+    let required = schema
+        .fields
+        .iter()
+        .filter(|field| {
+            field.required
+                && matches!(field.kind, FieldKind::Secret)
+                && schema.is_active(field, &effective)
+        })
+        .map(|field| &field.key);
+    for key in current.credentials.keys().chain(required) {
         if !schema.field(key).is_some_and(|field| {
             matches!(field.kind, FieldKind::Secret) && schema.is_active(field, &effective)
         }) {
@@ -235,7 +300,7 @@ pub(super) fn check_draft_address(
             ));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 // A single-label intranet host looks just like a team or board name. Use
@@ -284,17 +349,18 @@ pub(super) fn resolve(
     schema: &ConfigSchema,
     id: &str,
     references: &References,
-    permitted_env: Option<&HashSet<String>>,
+    permitted_env: Option<&CredentialEnvironment>,
     raw: &ConfigValues,
 ) -> Result<ConfigValues, SourceError> {
+    let id = env_id(id, permitted_env.and_then(|env| env.namespace.as_deref()));
     let mut result = raw.clone();
     let mut checked = HashSet::new();
     for field in &schema.fields {
         resolve_field(
             schema,
-            id,
+            &id,
             references,
-            permitted_env,
+            permitted_env.map(|env| &env.names),
             field,
             &mut result,
             &mut checked,

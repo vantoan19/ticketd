@@ -114,6 +114,7 @@ pub use contract::{
 pub use contract::{ExtensionLifecycleFailure, FetchedIssue};
 pub use conversation::ConversationEntry;
 pub(crate) use credentials::migrate as migrate_source_secret_references;
+pub use credentials::{CredentialEnvironment, CredentialOverrideNames};
 pub use engine::{DiscoveryPreview, DiscoverySummary, Engine, PreviewIssue};
 pub use extension::{
     AddError, ExtensionAction, ExtensionConsent, ExtensionRegistry, ExtensionState, FolderRefusal,
@@ -194,6 +195,15 @@ pub struct SourceConnectionPresentation {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_plural: Option<String>,
+}
+
+/// Saved settings with the current names of credential overrides, never their values.
+#[derive(Serialize)]
+pub struct SourceConnectionDetails {
+    #[serde(flatten)]
+    pub saved: SavedSource,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub credential_overrides: std::collections::BTreeMap<String, CredentialOverrideNames>,
 }
 
 /// The result of saving: what was stored and the discovery preview it was
@@ -802,6 +812,31 @@ impl Workspace {
         self.saved_source(id)?.ok_or_else(|| unknown_connection(id))
     }
 
+    /// Inspect the connection without starting an extension or resolving its credentials.
+    pub fn source_connection_details(&self, id: &str) -> Result<SourceConnectionDetails, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let source =
+                configured_source(connection, id)?.ok_or_else(|| unknown_connection(id))?;
+            let environment = source.permitted_env;
+            let env_id = credentials::env_id(id, environment.namespace.as_deref());
+            let mut credential_overrides = std::collections::BTreeMap::new();
+            if let Some(description) = cached_description(connection, &source.saved.provider)? {
+                credential_overrides.extend(
+                    credentials::override_names(&description.descriptor.schema, &env_id).filter(
+                        |(_, names)| {
+                            environment.names.contains(&names.variable)
+                                && environment.names.contains(&names.command)
+                        },
+                    ),
+                );
+            }
+            Ok(SourceConnectionDetails {
+                saved: source.saved,
+                credential_overrides,
+            })
+        })
+    }
+
     /// Check the saved account and record a credential rejection as source health.
     pub fn test_source_connection(
         &mut self,
@@ -833,7 +868,7 @@ impl Workspace {
         {
             return self.test_saved_source(engine, saved);
         }
-        let scoped = self.source_draft_engine(engine, provider, connection, raw)?;
+        let (scoped, _) = self.source_draft_engine(engine, provider, connection, raw)?;
         if provider == github::PROVIDER
             && let Some(saved) = &saved
         {
@@ -897,26 +932,51 @@ impl Workspace {
         provider: &str,
         id: Option<&str>,
         raw: &ConfigValues,
-    ) -> Result<Engine, Error> {
-        let (id, references) = crate::read_scope::run(&self.connection, |connection| {
-            let id = match id {
-                Some(id) => Cow::Borrowed(id),
-                None => Cow::Owned(next_connection_id(connection, provider)?),
-            };
-            check_credential_environment(connection, engine, provider, &id)?;
-            let references = if let Some(saved) = configured_source(connection, &id)? {
-                credentials::check_draft_address(
-                    &engine.descriptor(provider)?.schema,
-                    &saved,
-                    raw,
+    ) -> Result<(Engine, Option<String>), Error> {
+        let (id, references, environment) =
+            crate::read_scope::run(&self.connection, |connection| {
+                let id = match id {
+                    Some(id) => Cow::Borrowed(id),
+                    None => Cow::Owned(next_connection_id(connection, provider)?),
+                };
+                let saved = configured_source(connection, &id)?;
+                let namespace = saved
+                    .as_ref()
+                    .and_then(|source| source.permitted_env.namespace.clone());
+                let names = check_credential_environment(
+                    connection,
+                    engine,
+                    provider,
+                    &id,
+                    namespace.as_deref(),
                 )?;
-                saved.credentials
-            } else {
-                credentials::References::new()
-            };
-            Ok((id, references))
-        })?;
-        Ok(engine.for_connection_with_secret_refs(provider, &id, raw, &references, None))
+                let references = if let Some(saved) = saved {
+                    if credentials::check_draft_address(
+                        &engine.descriptor(provider)?.schema,
+                        &saved,
+                        raw,
+                    )? {
+                        // No existing credential source is eligible for the new destination.
+                        let environment = CredentialEnvironment {
+                            namespace: Some(uuid::Uuid::new_v4().simple().to_string()),
+                            names: Default::default(),
+                        };
+                        return Ok((id, Default::default(), environment));
+                    }
+                    saved.credentials
+                } else {
+                    credentials::References::new()
+                };
+                Ok((id, references, CredentialEnvironment { namespace, names }))
+            })?;
+        let scoped = engine.for_connection_with_secret_refs(
+            provider,
+            &id,
+            raw,
+            &references,
+            Some(&environment),
+        );
+        Ok((scoped, environment.namespace))
     }
 
     /// Look up choices using the credentials and settings for a setup draft.
@@ -930,7 +990,7 @@ impl Workspace {
         query: &str,
         raw: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, Error> {
-        let scoped = self.source_draft_engine(engine, provider, connection, raw)?;
+        let (scoped, _) = self.source_draft_engine(engine, provider, connection, raw)?;
         if let Some(id) = connection
             && let Some(saved) = configured_source(&self.connection, id)?
         {
@@ -1007,7 +1067,7 @@ impl Workspace {
         connection: Option<&str>,
         raw: &ConfigValues,
     ) -> Result<DiscoveryPreview, Error> {
-        let scoped = self.source_draft_engine(engine, provider, connection, raw)?;
+        let (scoped, _) = self.source_draft_engine(engine, provider, connection, raw)?;
         let saved = if provider == github::PROVIDER {
             connection
                 .map(|id| configured_source(&self.connection, id))
@@ -1163,7 +1223,7 @@ impl Workspace {
         }
         let mut raw = previous.saved.config.clone();
         raw.extend(secrets.clone());
-        let scoped = self.source_draft_engine(engine, provider, Some(id), &raw)?;
+        let (scoped, _) = self.source_draft_engine(engine, provider, Some(id), &raw)?;
         previous.verify_effective_site(&scoped)?;
         let scoped = scoped.with_workflow_credentials(provider, &raw)?;
         let normalized = scoped.normalize_draft(provider, &raw)?;
@@ -1175,7 +1235,8 @@ impl Workspace {
             )?
             .connection;
         previous.verify_account(&verified)?;
-        let (_, staged) = stage_credentials(&schema, id, normalized)?;
+        let env_id = credentials::env_id(id, previous.permitted_env.namespace.as_deref());
+        let (_, staged) = stage_credentials(&schema, &env_id, normalized)?;
         let approval = engine.lock_extension_approval(provider, Some(id))?;
         let outcome = crate::write_scope::run(&self.connection, |transaction| {
             let current =
@@ -1183,7 +1244,13 @@ impl Workspace {
             if previous.revision != current.revision {
                 return Err(stale_source());
             }
-            let names = check_credential_environment(transaction, engine, provider, id)?;
+            let names = check_credential_environment(
+                transaction,
+                engine,
+                provider,
+                id,
+                current.permitted_env.namespace.as_deref(),
+            )?;
             reserve_credential_environment(transaction, id, &names)?;
             credentials::store_references(transaction, id, &staged.references)?;
             record_verified_account(transaction, &current, &verified)?;
@@ -1245,7 +1312,7 @@ impl Workspace {
         previous: Option<&'a ConfiguredSource>,
         raw: &ConfigValues,
     ) -> Result<PreparedSource<'a>, Error> {
-        let scoped = self.source_draft_engine(engine, provider, Some(id), raw)?;
+        let (scoped, namespace) = self.source_draft_engine(engine, provider, Some(id), raw)?;
         if let Some(previous) = previous {
             previous.verify_effective_site(&scoped)?;
         }
@@ -1256,7 +1323,9 @@ impl Workspace {
         });
         let (preview, derived, verified) =
             self.preview_source_with_config(&scoped, provider, &check_config)?;
-        let (config, staged) = stage_credentials(&scoped.descriptor(provider)?.schema, id, config)?;
+        let env_id = credentials::env_id(id, namespace.as_deref());
+        let (config, staged) =
+            stage_credentials(&scoped.descriptor(provider)?.schema, &env_id, config)?;
         let description = serde_json::to_string(&engine.description(provider)?)?;
         Ok(PreparedSource {
             engine,
@@ -1264,6 +1333,7 @@ impl Workspace {
             id,
             previous,
             config,
+            namespace,
             staged,
             description,
             preview,
@@ -1284,6 +1354,7 @@ impl Workspace {
             id,
             previous,
             config,
+            namespace,
             staged,
             description,
             preview,
@@ -1294,7 +1365,13 @@ impl Workspace {
         // A completed discovery still needs approval at the Workspace commit.
         let approval = engine.lock_extension_approval(provider, Some(id))?;
         let outcome = crate::write_scope::run(&self.connection, |transaction| {
-            let names = check_credential_environment(transaction, engine, provider, id)?;
+            let names = check_credential_environment(
+                transaction,
+                engine,
+                provider,
+                id,
+                namespace.as_deref(),
+            )?;
             if let Some(name) = new_name {
                 if next_connection_id(transaction, provider)? != id {
                     return Err(connection_id_changed());
@@ -1330,7 +1407,14 @@ impl Workspace {
                 if previous.is_none_or(|previous| previous.revision != current.revision) {
                     return Err(stale_source());
                 }
-                update_saved_configuration(transaction, &current, &config, &derived, &verified)?;
+                update_saved_configuration(
+                    transaction,
+                    &current,
+                    &config,
+                    &derived,
+                    &verified,
+                    namespace.as_deref(),
+                )?;
             }
             reserve_credential_environment(transaction, id, &names)?;
             credentials::store_references(transaction, id, &staged.references)?;
@@ -1358,6 +1442,7 @@ struct PreparedSource<'a> {
     id: &'a str,
     previous: Option<&'a ConfiguredSource>,
     config: ConfigValues,
+    namespace: Option<String>,
     staged: credentials::Staged,
     description: String,
     preview: DiscoveryPreview,
@@ -1371,6 +1456,7 @@ fn update_saved_configuration(
     config: &ConfigValues,
     derived: &DerivedConfiguration,
     verified: &ConnectionInfo,
+    namespace: Option<&str>,
 ) -> Result<(), Error> {
     current.verify_account(verified)?;
     record_verified_account(transaction, current, verified)?;
@@ -1380,14 +1466,15 @@ fn update_saved_configuration(
     transaction.execute(
         "UPDATE source_connections SET configuration = ?2, account = ?3, contract_version = ?4,
              saved_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), derived_configuration = ?5,
-             revision = ?6, derived_checked_at = NULL WHERE id = ?1",
+             revision = ?6, derived_checked_at = NULL, credential_namespace = ?7 WHERE id = ?1",
         params![
             current.saved.id,
             serde_json::to_string(config)?,
             verified.account,
             CONTRACT_VERSION,
             serde_json::to_string(derived)?,
-            uuid::Uuid::new_v4().to_string()
+            uuid::Uuid::new_v4().to_string(),
+            namespace,
         ],
     )?;
     Ok(())
@@ -1398,8 +1485,12 @@ fn check_credential_environment(
     engine: &Engine,
     provider: &str,
     id: &str,
+    namespace: Option<&str>,
 ) -> Result<std::collections::HashSet<String>, Error> {
-    let names = credentials::env_keys(&engine.descriptor(provider)?.schema, id);
+    let names = credentials::env_keys(
+        &engine.descriptor(provider)?.schema,
+        &credentials::env_id(id, namespace),
+    );
     let owner: Option<String> = connection
         .query_row(
             "SELECT provider FROM source_connections WHERE id = ?1",
@@ -1608,7 +1699,7 @@ struct ConfiguredSource {
     revision: String,
     site: String,
     credentials: credentials::References,
-    permitted_env: std::collections::HashSet<String>,
+    permitted_env: CredentialEnvironment,
     account_key: String,
     github_integration: bool,
 }
@@ -1872,6 +1963,7 @@ pub(crate) fn retain_connections(
         return Ok(());
     }
     if !configured_storage::has_hold_order(restored)?
+        || !configured_storage::has_credential_namespace(restored)?
         || (has_removals && !crate::backup::table_exists(restored, "source_connection_removals")?)
         || (has_secret_references
             && !crate::backup::table_exists(restored, "source_secret_references")?)
@@ -1932,21 +2024,26 @@ pub(crate) fn retain_connections(
             params![row.get::<_, String>(0)?, row.get::<_, String>(1)?],
         )?;
     }
-    let mut statement = current.prepare(
+    let namespace = if configured_storage::has_credential_namespace(current)? {
+        "credential_namespace"
+    } else {
+        "NULL"
+    };
+    let mut statement = current.prepare(&format!(
         "SELECT id, name, provider, site, configuration, account, account_key,
-                contract_version, saved_at, derived_configuration, revision, derived_checked_at
-         FROM source_connections ORDER BY rowid",
-    )?;
+                contract_version, saved_at, derived_configuration, revision, derived_checked_at, {namespace}
+         FROM source_connections ORDER BY rowid"
+    ))?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let values = (0..12)
+        let values = (0..13)
             .map(|index| row.get::<_, rusqlite::types::Value>(index))
             .collect::<Result<Vec<_>, _>>()?;
         restored.execute(
             "INSERT INTO source_connections
                  (id, name, provider, site, configuration, account, account_key,
-                  contract_version, saved_at, derived_configuration, revision, derived_checked_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                  contract_version, saved_at, derived_configuration, revision, derived_checked_at, credential_namespace)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             rusqlite::params_from_iter(values),
         )?;
     }

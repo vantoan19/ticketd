@@ -387,15 +387,23 @@ the same form or with `ticketd source CONNECTION edit --config-file -`.
 This also applies to unsaved checks, previews and dynamic choices. Contract 2
 doesn't identify the address field, so ticketd checks every text field that
 looks like a URL or hostname before or after the edit. Other changes keep
-the saved credentials. Clear any environment override or password command
-for the affected credential before changing the address, since it would
-take precedence over a newly saved value on the next refresh.
+the saved credentials. Unset active overrides for this connection before
+changing its address. When you save a different address, ticketd assigns
+fresh override names to every credential field, including hidden fields.
+An old shell's variables stay ineligible even if you change the address back.
+
+Run `ticketd source CONNECTION show` to find the current names. Under
+`credential_overrides`, each credential field has a `variable` for a direct
+value and a `command` for a password command. Neither value is shown.
+Use these names when updating a shell or launcher after an address change.
 
 For each request ticketd checks the current draft value, direct environment
 override, password command, session store, then OS keychain. The environment
-variable is `TICKETD_SOURCE_<CONNECTION>_<FIELD>`. Uppercase the connection ID
+variable starts as `TICKETD_SOURCE_<CONNECTION>_<FIELD>`. Uppercase the connection ID
 and field key and replace characters outside ASCII letters and digits with
-underscores. The `_COMMAND` suffix selects a password command. This example uses 1Password.
+underscores. After an address change an identifier appears between the
+connection ID and the field key. The `_COMMAND` suffix selects a password
+command. This example uses 1Password with the initial name.
 
 ```sh
 export TICKETD_SOURCE_EXAMPLE_TRACKER_API_KEY_COMMAND='["op","read","op://Example/Tracker/credential"]'

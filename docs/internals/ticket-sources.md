@@ -30,6 +30,17 @@ diagnostics. Local result acceptance uses the same approval under a shared
 registry lock acquired before the Workspace write lock. Installation probes
 and shutdown waits use neither lock.
 
+## Credential overrides
+
+The connection's device-local `credential_namespace` starts empty so existing
+environment and password-command names keep working. The draft check rejects
+active overrides on address changes and withholds old references. Saving the
+new address commits a fresh namespace with the configuration, key references
+and reserved names in the same transaction. A connection revision changes
+on ordinary edits too, so it cannot serve as this namespace. The namespace
+survives a local restore with the connection. Retired names remain reserved
+to prevent reuse by a different connection.
+
 ## Identity, authority, and provenance
 
 - **Three separate tables per imported ticket:** `external_identities` (provider + stable opaque ID + last-observed repository provenance; Enterprise sites qualify IDs with web host and nondefault port), `external_ownership` (`external` = read-only title/body/closure vs `local` = ticketd-owned), and `source_sync` (last observed state category, timestamps, failure streak).
