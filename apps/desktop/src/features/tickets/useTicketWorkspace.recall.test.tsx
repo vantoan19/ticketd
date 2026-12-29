@@ -194,26 +194,41 @@ test("a private Project restores a filtered list and Board when Workspace status
   }
 });
 
-test.each([true, false])(
-  "a jump sets aside a saved named status only if it is active in All tickets (mixed: %s)",
-  async (mixed) => {
+test.each([
+  { mixed: true, plan: "", probeFails: false },
+  { mixed: false, plan: "", probeFails: false },
+  { mixed: false, plan: "mixed-plan", probeFails: false },
+  { mixed: true, plan: "workspace-plan", probeFails: false },
+  { mixed: false, plan: "mixed-plan", probeFails: true },
+])(
+  "a jump sets aside a named status that would hide its ticket after clearing a Plan filter (mixed: $mixed, Plan: $plan, probe fails: $probeFails)",
+  async ({ mixed, plan, probeFails }) => {
     const places = store();
     const sharedStatus = { ...privateStatus, id: "workspace-ready" };
     const remembered = place(null);
     remembered.filters = {
       ...remembered.filters,
+      plan,
       status: sharedStatus.id,
       tags: "board",
     };
+    let failNextAllTicketsLayout = false;
     bridge.invoke.mockImplementation(
       async (command: string, args?: Record<string, unknown>) => {
         if (command === "list_projects") return mixed ? [privateProject] : [];
         if (command === "show_ticket") return ticket;
         if (command === "workspace_status_columns") return [sharedStatus];
-        if (command === "board_status_layout")
-          return mixed
+        if (command === "board_status_layout") {
+          const filter = args?.filter as FindFilter;
+          if (!filter.plan && failNextAllTicketsLayout) {
+            failNextAllTicketsLayout = false;
+            throw new Error("Layout unavailable");
+          }
+          const mixedScope = filter.plan ? filter.plan === "mixed-plan" : mixed;
+          return mixedScope
             ? { scope: "kinds", columns: [] }
             : { scope: "workspace", columns: [sharedStatus] };
+        }
         if (
           command === "find_tickets_with_updates" &&
           args?.projection === "metadata"
@@ -226,17 +241,19 @@ test.each([true, false])(
     act(() => result.current.scope("all", "unlinked"));
     await settle();
     places.remember("tickets", ALL_TICKETS, remembered);
+    failNextAllTicketsLayout = probeFails;
 
     act(() => void result.current.jump(ticket.reference, false));
     await vi.waitFor(() => {
       expect(result.current.tags).toBe("");
+      expect(result.current.plan).toBe("");
       expect(result.current.statusFilter).toBe(mixed ? sharedStatus.id : "");
       if (mixed) {
         expect(result.current.statusMissing?.name).toBe(sharedStatus.name);
       }
     });
-    expect(places.recall("tickets", ALL_TICKETS)?.filters.status).toBe(
-      sharedStatus.id,
+    expect(places.recall("tickets", ALL_TICKETS)?.filters).toEqual(
+      remembered.filters,
     );
   },
 );

@@ -1800,10 +1800,8 @@ export function useTicketWorkspace(
     visit: number,
     token: number,
   ) {
-    const destination = statusLayoutFilter(kept.plan);
     const base: FindFilter = {
-      ...destination,
-      plan: null,
+      ...statusLayoutFilter(""),
       order: "Workflow",
     };
     const definitions = kept.tags ? tagVocabulary?.tags : undefined;
@@ -1834,28 +1832,40 @@ export function useTicketWorkspace(
         const startedAtRevision = revisionNow.current;
         const { id } = await client.showTicket(reference);
         if (jumpToken.current !== token) return;
+        const matches = async (criteria: Partial<FindFilter>) => {
+          const { items } = await client.findTicketMetadata(
+            { ...base, ...criteria },
+            [id],
+          );
+          return items.length > 0;
+        };
+        const matchesPlan = kept.plan
+          ? matches({ plan: kept.plan })
+          : Promise.resolve(true);
         const found = await Promise.all(
           narrowed.map(async ([name, criteria]) => {
+            if (name === "plan") return (await matchesPlan) ? null : name;
             if (name === "status" && savedStatus.project_statuses) {
+              const shownPlan = (await matchesPlan) ? kept.plan : "";
+              if (jumpToken.current !== token) return null;
               const layout = await client
-                .boardStatusLayout(destination)
+                .boardStatusLayout(statusLayoutFilter(shownPlan))
                 .catch(() => null);
+              // If the layout is unknown, still check whether the status hides the ticket.
               if (
                 jumpToken.current !== token ||
-                !layout?.columns.some(({ id }) => id === kept.status)
+                (layout && !layout.columns.some(({ id }) => id === kept.status))
               )
                 return null;
             }
-            const { items } = await client.findTicketMetadata(
-              { ...base, ...criteria },
-              [id],
-            );
-            return items.length > 0 ? null : name;
+            return (await matches(criteria)) ? null : name;
           }),
         );
         if (jumpToken.current !== token) return;
-        hiding = found.filter((name) => name !== null);
-        if (revisionNow.current === startedAtRevision) break;
+        if (revisionNow.current === startedAtRevision) {
+          hiding = found.filter((name) => name !== null);
+          break;
+        }
       }
     } catch {
       // A read that failed says nothing: the filters stay as they were.
