@@ -87,7 +87,7 @@ impl Changes {
         ActiveChange(self.active.clone())
     }
 
-    pub(super) fn wait_for_shutdown(&self) {
+    pub(super) fn wait_for_shutdown(&self, grace: Duration) {
         let count = self
             .active
             .count
@@ -96,7 +96,7 @@ impl Changes {
         let _idle = self
             .active
             .idle
-            .wait_timeout_while(count, Duration::from_secs(10), |count| *count != 0);
+            .wait_timeout_while(count, grace, |count| *count != 0);
     }
 
     pub(super) fn tools(&self) -> Vec<ReadTool> {
@@ -256,6 +256,7 @@ impl ReadBroker {
         };
         self.wait_change(&admission, generation, id, 0, reused)
             .await
+            .0
     }
 
     async fn run_change(
@@ -425,7 +426,7 @@ impl ReadBroker {
         id: Uuid,
         from: usize,
         reused: bool,
-    ) -> AppReply {
+    ) -> (AppReply, Option<ResultReceipt>) {
         let owner = owner(&admission.caller, generation);
         let mut completed = self.changes.completed.subscribe();
         let mut shutdown = self.shutdown.subscribe();
@@ -438,7 +439,7 @@ impl ReadBroker {
                 })
                 .await;
                 if !admission.is_current() || *self.shutdown.borrow() {
-                    return app_error(ReadError::stopped());
+                    return (app_error(ReadError::stopped()), None);
                 }
                 match result {
                     Ok(Ok(Some(record))) => {
@@ -449,37 +450,48 @@ impl ReadBroker {
                             .filter(|cached| cached.owner == owner);
                         if record.state != CallState::Waiting {
                             let body = cached.and_then(|cached| cached.body.as_ref().ok());
-                            return reply(change_page(record, body, from, reused, id));
+                            let receipt = ResultReceipt {
+                                owner: owner.clone(),
+                                participant_id: admission.caller.participant_id.clone(),
+                                id: record.id,
+                            };
+                            let answer = reply(change_page(record, body, from, reused, id));
+                            let printed = matches!(answer, AppReply::Success { .. }).then_some(receipt);
+                            return (answer, printed);
                         }
                         if cached.is_some_and(|cached| cached.body.is_err()) {
-                            return AppReply::error(
-                                "workspace_error",
-                                "Could not save this change's outcome. Check the item in the service before trying again.",
+                            return (
+                                AppReply::error(
+                                    "workspace_error",
+                                    "Could not save this change's outcome. Check the item in the service before trying again.",
+                                ),
+                                None,
                             );
                         }
                     }
-                    Ok(Ok(None)) => return unavailable(),
-                    _ => return workspace_error(),
+                    Ok(Ok(None)) => return (unavailable(), None),
+                    _ => return (workspace_error(), None),
                 }
                 if completed.changed().await.is_err() {
-                    return workspace_error();
+                    return (workspace_error(), None);
                 }
             }
         };
         tokio::select! {
             biased;
-            _ = shutdown.wait_for(|ended| *ended) => app_error(ReadError::stopped()),
+            _ = shutdown.wait_for(|ended| *ended) => (app_error(ReadError::stopped()), None),
             outcome = tokio::time::timeout(WAIT_FOR_RESULT, result) => {
                 outcome.unwrap_or_else(|_| {
                     if !admission.is_current() || *self.shutdown.borrow() {
-                        app_error(ReadError::stopped())
+                        (app_error(ReadError::stopped()), None)
                     } else {
-                        reply(CallPage::waiting(id))
+                        (reply(CallPage::waiting(id)), None)
                     }
                 })
             }
         }
     }
+
     async fn reply_outcome(&self, id: Uuid, owner: &ChangeOwner, reply: ChangeReply) -> ChangeEnd {
         match tokio::time::timeout(READ_DEADLINE, reply).await {
             Ok(Ok(ReadAnswer { text, link, .. })) => {

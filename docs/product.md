@@ -132,6 +132,14 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   formatted preview. **Exact text** shows the full input. Preview links and
   images are inert. The card points out hidden characters and omitted content
   next to the decision buttons, and warns when a delete can’t be undone.
+- **Late change outcomes:** A change can finish after its command stops waiting.
+  The original recipient hears the stored outcome with their next Chat input.
+  An outcome waits for a person's input, survives a restart, and is removed
+  when the Harness acknowledges that input. An explicit result lookup also
+  clears the note if ticketd receives confirmation that the CLI printed the
+  completed result. That receipt rule is provisional pending live Harness checks.
+  Quitting gives an already sent change up to ten seconds to finish. An
+  outstanding change is then recorded as **not confirmed**.
 - **Result pickup:** If a command ends before its read does, an Agent in the
   same Chat can retrieve the result by ID and page through long answers. The
   desktop records what was read in the Chat. Its result cache lives in memory

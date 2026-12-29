@@ -843,6 +843,7 @@ pub enum ChatDispatch<'a> {
 pub struct ChatDispatchReceipt {
     pub message: ChatMessage,
     pub note: Result<(), Error>,
+    pub connector_outcomes: Vec<(String, String)>,
 }
 
 /// What is known about whether the harness received a submission.
@@ -2829,6 +2830,15 @@ fn observe_delivery(
         "UPDATE chat_submission_attempts SET delivery = ?2, detail = COALESCE(?3, detail) WHERE id = ?1",
         params![attempt_id, name(delivery)?, detail],
     )?;
+    match delivery {
+        ChatDelivery::Acknowledged => {
+            crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+        }
+        ChatDelivery::NotDelivered | ChatDelivery::Rejected => {
+            crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, false)?;
+        }
+        ChatDelivery::Possible | ChatDelivery::Uncertain => {}
+    }
     log(connection, chat_id, "message", &message_id)?;
     Ok(())
 }
@@ -3007,6 +3017,7 @@ pub(crate) fn observe(
                     "submission attempt '{attempt_id}' was not recorded for this Chat"
                 ))
             })?;
+            crate::connector_calls::settle_later_notes(connection, chat_id, &attempt_id, true)?;
             log(connection, chat_id, "message", &message_id)?;
             Ok(())
         }
@@ -5856,6 +5867,23 @@ impl Workspace {
         dispatch: ChatDispatch<'_>,
         note: Option<&ChatMessageNote>,
     ) -> Result<Option<ChatDispatchReceipt>, Error> {
+        self.record_chat_dispatch_with_connector_outcomes(
+            chat_id, message_id, attempt_id, dispatch, note, None,
+        )
+    }
+
+    /// Collect pending connector outcomes for this recipient's next ordinary input.
+    /// The outer option controls collection. The inner value is the invited recipient,
+    /// or the ordinary Chat agent when absent.
+    pub fn record_chat_dispatch_with_connector_outcomes(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+        attempt_id: &str,
+        dispatch: ChatDispatch<'_>,
+        note: Option<&ChatMessageNote>,
+        recipient: Option<Option<&str>>,
+    ) -> Result<Option<ChatDispatchReceipt>, Error> {
         self.chat_write(|connection| {
             let from_queue = matches!(dispatch, ChatDispatch::Queued(_));
             if let ChatDispatch::Automation(run_id) = dispatch {
@@ -5896,6 +5924,9 @@ impl Workspace {
                     return Ok(Some(ChatDispatchReceipt {
                         message,
                         note: Ok(()),
+                        connector_outcomes: crate::connector_calls::read_later_notes(
+                            connection, attempt_id,
+                        )?,
                     }));
                 }
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
@@ -5956,7 +5987,22 @@ impl Workspace {
             trim(connection, chat_id)?;
             let message = read_message(connection, message_id)?
                 .ok_or_else(|| invalid("saved input is missing"))?;
-            Ok(Some(ChatDispatchReceipt { message, note }))
+            let connector_outcomes = match recipient {
+                Some(participant) if !matches!(dispatch, ChatDispatch::Automation(_)) => {
+                    crate::connector_calls::attach_later_notes(
+                        connection,
+                        chat_id,
+                        participant,
+                        attempt_id,
+                    )?
+                }
+                _ => Vec::new(),
+            };
+            Ok(Some(ChatDispatchReceipt {
+                message,
+                note,
+                connector_outcomes,
+            }))
         })
     }
 

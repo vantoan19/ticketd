@@ -318,6 +318,14 @@ impl Calls {
     }
 }
 
+/// Proof that the server returned a completed, explicit result lookup. The
+/// app channel consumes it only after receiving the matching print receipt.
+pub struct ResultReceipt {
+    owner: ticketd_core::connector_calls::ChangeOwner,
+    participant_id: Option<String>,
+    id: Uuid,
+}
+
 pub struct ReadBroker {
     open_workspace: Arc<OpenWorkspace>,
     servers: HashMap<&'static str, Arc<dyn ReadServer>>,
@@ -346,9 +354,16 @@ impl ReadBroker {
         }
     }
 
-    pub fn shutdown(&self) {
+    pub fn shutdown(&self) -> Result<(), ticketd_core::Error> {
+        self.shutdown_with_grace(Duration::from_secs(10))
+    }
+
+    pub(crate) fn shutdown_with_grace(&self, grace: Duration) -> Result<(), ticketd_core::Error> {
         self.shutdown.send_replace(true);
-        self.changes.wait_for_shutdown();
+        self.changes.wait_for_shutdown(grace);
+        // Settling is conditional on the row still being open. An outcome
+        // already saved during the grace period takes precedence.
+        (self.open_workspace)()?.recover_connector_changes()
     }
 
     pub async fn answers(
@@ -356,13 +371,21 @@ impl ReadBroker {
         admission: ReadAdmission,
         command: AppCommand,
     ) -> AppReply {
+        self.answers_with_receipt(admission, command).await.0
+    }
+
+    pub async fn answers_with_receipt(
+        self: Arc<Self>,
+        admission: ReadAdmission,
+        command: AppCommand,
+    ) -> (AppReply, Option<ResultReceipt>) {
         if !admission.is_current() || *self.shutdown.borrow() {
-            return app_error(ReadError::stopped());
+            return (app_error(ReadError::stopped()), None);
         }
-        match ConnectorAction::from_command(&command) {
+        let reply = match ConnectorAction::from_command(&command) {
             Some(ConnectorAction::Tools { words }) => {
                 if admission.caller.run_id.is_some() {
-                    return reply(Vec::<ReadTool>::new());
+                    return (reply(Vec::<ReadTool>::new()), None);
                 }
                 self.find_tools(&admission, &words).await
             }
@@ -381,13 +404,26 @@ impl ReadBroker {
                     again,
                     id: command.id,
                 };
+                // The original command may print in the background without
+                // the Harness reading it. Only an explicit result can count.
                 self.call(admission, request).await
             }
-            Some(ConnectorAction::Result { id, from }) => self.result(&admission, id, from).await,
+            Some(ConnectorAction::Result { id, from }) => {
+                return self.result(&admission, id, from).await;
+            }
             None => app_error(ReadError::invalid(
                 "Expected connector tools, call or result.",
             )),
-        }
+        };
+        (reply, None)
+    }
+
+    pub fn acknowledge_result(&self, receipt: ResultReceipt) -> Result<(), ticketd_core::Error> {
+        (self.open_workspace)()?.acknowledge_connector_change_result(
+            &receipt.owner,
+            receipt.participant_id.as_deref(),
+            receipt.id,
+        )
     }
 
     async fn find_tools(&self, admission: &ReadAdmission, words: &str) -> AppReply {
@@ -748,7 +784,12 @@ impl ReadBroker {
         calls.prune(0);
     }
 
-    async fn result(&self, admission: &ReadAdmission, id: Uuid, from: usize) -> AppReply {
+    async fn result(
+        &self,
+        admission: &ReadAdmission,
+        id: Uuid,
+        from: usize,
+    ) -> (AppReply, Option<ResultReceipt>) {
         let store = self.open_workspace.clone();
         let caller = admission.caller.clone();
         let context = tokio::task::spawn_blocking(move || {
@@ -761,13 +802,16 @@ impl ReadBroker {
         })
         .await;
         let Ok(Ok((owner, recorded))) = context else {
-            return AppReply::error(
-                "workspace_error",
-                "Open the Workspace to retrieve the result.",
+            return (
+                AppReply::error(
+                    "workspace_error",
+                    "Open the Workspace to retrieve the result.",
+                ),
+                None,
             );
         };
         if !admission.is_current() || *self.shutdown.borrow() {
-            return app_error(ReadError::stopped());
+            return (app_error(ReadError::stopped()), None);
         }
         let result = {
             let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
@@ -778,14 +822,13 @@ impl ReadBroker {
                 .map(|entry| entry.answer.subscribe())
         };
         if let Some(result) = result {
-            return self.wait(result, id, from, admission).await;
+            return (self.wait(result, id, from, admission).await, None);
         }
         if recorded {
-            expired()
-        } else {
-            self.wait_change(admission, owner.generation, id, from, false)
-                .await
+            return (expired(), None);
         }
+        self.wait_change(admission, owner.generation, id, from, false)
+            .await
     }
 
     async fn wait(

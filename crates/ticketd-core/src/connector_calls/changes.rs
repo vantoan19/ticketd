@@ -98,6 +98,27 @@ pub enum ConnectorApprovalPreview {
     Delete,
 }
 
+pub(super) const LATER_NOTES_MIGRATION: Migration = Migration {
+    id: "connectors.outcome-delivery",
+    requires: &["connectors.changes"],
+    apply: |db| {
+        db.execute_batch(
+            "CREATE TABLE chat_later_note_deliveries (
+                attempt_id TEXT NOT NULL REFERENCES chat_submission_attempts(id) ON DELETE CASCADE,
+                call_id TEXT NOT NULL REFERENCES chat_later_notes(call_id) ON DELETE CASCADE,
+                PRIMARY KEY (attempt_id, call_id)
+             );
+             CREATE INDEX chat_later_note_deliveries_call ON chat_later_note_deliveries(call_id);",
+        )?;
+        Ok(())
+    },
+    tables: &[Table::omitted(
+        "chat_later_note_deliveries",
+        "connector outcome deliveries belong to local call history",
+        Unchanged,
+    )],
+};
+
 /// What the person reviews for one exact invocation. The JSON is the normalized
 /// tool input after defaults, not an abbreviated preview or the original command.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -381,10 +402,91 @@ impl Workspace {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Run once before serving commands on desktop startup.
+    /// A printed, explicit result lookup consumes only the note for its recipient.
+    pub fn acknowledge_connector_change_result(
+        &mut self,
+        owner: &ChangeOwner,
+        participant: Option<&str>,
+        id: Uuid,
+    ) -> Result<(), Error> {
+        self.chat_write(|db| {
+            ensure_generation(db, owner)?;
+            db.execute(
+                "DELETE FROM chat_later_notes WHERE call_id IN (
+                    SELECT id FROM connector_calls
+                    WHERE id = ?1 AND chat_id = ?2 AND run_id IS ?3
+                      AND participant_id IS ?4 AND generation = ?5
+                )",
+                params![
+                    id.to_string(),
+                    owner.chat_id,
+                    owner.run_id,
+                    participant,
+                    owner.generation
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Settle unfinished changes at startup or after the shutdown grace period.
     pub fn recover_connector_changes(&mut self) -> Result<(), Error> {
         self.chat_write(|db| recover(db, false))
     }
+}
+
+/// Keep the selection and the submission in one transaction. A rejected or
+/// interrupted submission leaves the note available to the next person's input.
+pub(crate) fn attach_later_notes(
+    db: &Connection,
+    chat_id: &str,
+    participant: Option<&str>,
+    attempt: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    db.execute(
+        "INSERT OR IGNORE INTO chat_later_note_deliveries (attempt_id, call_id)
+         SELECT ?3, notes.call_id FROM chat_later_notes AS notes
+         JOIN connector_calls AS calls ON calls.id = notes.call_id
+         WHERE notes.chat_id = ?1 AND calls.participant_id IS ?2 AND calls.run_id IS NULL",
+        params![chat_id, participant, attempt],
+    )?;
+    read_later_notes(db, attempt)
+}
+
+pub(crate) fn read_later_notes(
+    db: &Connection,
+    attempt: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let mut query = db.prepare_cached(
+        "SELECT notes.call_id, notes.text FROM chat_later_notes AS notes
+         JOIN chat_later_note_deliveries AS delivery ON delivery.call_id = notes.call_id
+         WHERE delivery.attempt_id = ?1 ORDER BY notes.rowid",
+    )?;
+    Ok(query
+        .query_map([attempt], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn settle_later_notes(
+    db: &Connection,
+    chat_id: &str,
+    attempt: &str,
+    received: bool,
+) -> Result<(), Error> {
+    if received {
+        db.execute(
+            "DELETE FROM chat_later_notes WHERE chat_id = ?1 AND call_id IN (
+                SELECT call_id FROM chat_later_note_deliveries WHERE attempt_id = ?2
+            )",
+            params![chat_id, attempt],
+        )?;
+    } else {
+        db.execute(
+            "DELETE FROM chat_later_note_deliveries WHERE attempt_id = ?1",
+            [attempt],
+        )?;
+    }
+    Ok(())
 }
 
 fn ensure_generation(db: &Connection, owner: &ChangeOwner) -> Result<(), Error> {
