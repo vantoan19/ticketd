@@ -80,12 +80,12 @@ const chatsRoles = readFileSync(
 const fixtures = () => subAgentPartFixtures();
 
 const summaryWithSubAgents = {
-  name: (name: string, element: Element) => {
+  name: (name: string, element: Element | null) => {
     const summary = /Worked for .* · 3 sub-agents/;
     return [
       name,
-      element.getAttribute("aria-description"),
-      element.textContent,
+      element?.getAttribute("aria-description"),
+      element?.textContent,
     ].some((text) => text && summary.test(text));
   },
 };
