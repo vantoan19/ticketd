@@ -8,4 +8,4 @@ export type SourceEntry = { development?: boolean, unavailable?: boolean, connec
 /**
  * The program behind a source a person added: what it runs and where from.
  */
-extension?: ExtensionState, };
+extension?: ExtensionState, plugin_name?: string, plugin_approval_revision?: string, };

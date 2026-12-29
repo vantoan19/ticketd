@@ -12,6 +12,13 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconTile } from "@/components/ui/icon-tile";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { MapLink } from "@/features/settings/pictures";
 import { Step, Steps } from "@/components/ui/steps";
 import {
@@ -19,6 +26,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
+import type { PluginSignInChoice } from "@/lib/api/sources";
 import { workspaceClient } from "@/lib/api/workspace";
 import { PluginProgramWarning } from "./PluginFolderContents";
 import { ConnectorMark } from "./PluginsPicture";
@@ -67,6 +75,27 @@ export function ConnectorDialog({
   const browserRun = useRef<BrowserRun | null>(null);
   const connecting = action === "connect";
   const folderConnector = Boolean(connector.plugin_name);
+  const [sourceChoices, setSourceChoices] = useState<PluginSignInChoice[]>([]);
+  const [selectedSource, setSelectedSource] = useState("");
+  const sharedSource = sourceChoices.find(
+    (source) => source.id === selectedSource,
+  );
+  const canShareSource = Boolean(connector.program) && connecting && open;
+  useEffect(() => {
+    if (!canShareSource) return;
+    let current = true;
+    void pluginsClient.programSourceSignIns(connector.id).then(
+      (choices) => {
+        if (current) setSourceChoices(choices);
+      },
+      () => {
+        if (current) setSourceChoices([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [canShareSource, connector.id]);
   const fields = connector.sign_in_fields ?? [];
   const needsValues = folderConnector ? fields.length > 0 : true;
   const noSecret = folderConnector && !fields.some((field) => field.secret);
@@ -115,6 +144,7 @@ export function ConnectorDialog({
         : {};
     if (
       connecting &&
+      !sharedSource &&
       (folderConnector
         ? Object.values(values).some((value) => !value.trim())
         : !key)
@@ -134,7 +164,12 @@ export function ConnectorDialog({
     try {
       const updated = connecting
         ? folderConnector
-          ? await pluginsClient.connectFolder(connector.id, values)
+          ? sharedSource
+            ? await pluginsClient.shareProgramSourceSignIn(
+                connector.id,
+                sharedSource,
+              )
+            : await pluginsClient.connectFolder(connector.id, values)
           : await pluginsClient.connect(connector.id, key)
         : await pluginsClient.disconnect(connector.id);
       onSaved(updated);
@@ -382,7 +417,7 @@ export function ConnectorDialog({
       }
       primaryVariant={connecting ? "default" : "destructive"}
       blockedReason={
-        connecting && showsKey && needsValues && !hasKey
+        connecting && showsKey && needsValues && !hasKey && !sharedSource
           ? folderConnector
             ? "Fill in the connection fields to connect."
             : "Paste an API key to connect."
@@ -446,7 +481,44 @@ export function ConnectorDialog({
                 : " No sign-in is required."
               : " Secret values stay in this computer’s keychain. On Linux without a keychain, they last until ticketd closes."}
           </p>
-          {needsValues && (
+          {sourceChoices.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <label
+                className="text-sm font-medium"
+                htmlFor={`${keyId}-choice`}
+              >
+                Sign-in
+              </label>
+              <Select
+                value={selectedSource || "new"}
+                disabled={busy}
+                onValueChange={(id) => {
+                  setSelectedSource(id === "new" ? "" : id);
+                  setHasKey(false);
+                  setFailure(null);
+                }}
+              >
+                <SelectTrigger id={`${keyId}-choice`} size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="new">Enter a new sign-in</SelectItem>
+                  {sourceChoices.map((source) => (
+                    <SelectItem key={source.id} value={source.id}>
+                      {source.name} · {source.account}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {sharedSource && (
+                <p className="text-sm text-muted-foreground">
+                  Agents will use your saved ticket source sign-in for{" "}
+                  {sharedSource.account}.
+                </p>
+              )}
+            </div>
+          )}
+          {needsValues && !sharedSource && (
             <div
               ref={fieldsInput}
               onChange={() => {

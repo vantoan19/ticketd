@@ -183,7 +183,10 @@ impl Workspace {
             plugin,
             server: server.name.clone(),
             id,
-            settings: values,
+            settings: values
+                .into_iter()
+                .map(|(field, value)| (field, value.trim().to_owned()))
+                .collect(),
             secrets,
             origin,
         })

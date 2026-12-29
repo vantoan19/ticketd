@@ -176,6 +176,12 @@ pub(super) struct SourceEntry {
     /// The program behind a source a person added: what it runs and where from.
     #[serde(skip_serializing_if = "Option::is_none")]
     extension: Option<ticketd_core::source::ExtensionState>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin_name: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin_approval_revision: Option<String>,
 }
 
 pub(super) type SourceRegistry = std::sync::Arc<ExtensionRegistry>;
@@ -222,6 +228,8 @@ fn list_sources(
             .as_ref()
             .is_some_and(|state| state.extension.development);
         let unavailable = extension.as_ref().is_some_and(|state| state.stopped);
+        let plugin_name = engine.plugin_source_name(provider).map(str::to_owned);
+        let plugin_approval_revision = engine.plugin_source_revision(provider).map(str::to_owned);
         let first = entries.len();
         entries.extend(
             saved
@@ -237,6 +245,8 @@ fn list_sources(
                     next_id: next_id.clone(),
                     integration_revision: None,
                     extension: extension.clone(),
+                    plugin_name: plugin_name.clone(),
+                    plugin_approval_revision: plugin_approval_revision.clone(),
                 }),
         );
         if entries.len() == first {
@@ -250,6 +260,8 @@ fn list_sources(
                 next_id,
                 integration_revision,
                 extension,
+                plugin_name,
+                plugin_approval_revision,
             });
         }
     }
@@ -265,6 +277,8 @@ fn list_sources(
                 next_id: None,
                 integration_revision: None,
                 extension: None,
+                plugin_name: None,
+                plugin_approval_revision: None,
             });
         }
     }
@@ -375,9 +389,24 @@ async fn source_check_connection(
     approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::ConnectionInfo, SourceFailure> {
     source_task(sources, move |registry| {
+        if let Some(revision) = shared_sign_in {
+            if connection.is_some() {
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
+            }
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.check_plugin_source_with_sign_in(
+                registry, &provider, approval, revision, &config,
+            )?);
+        }
         let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let mut workspace = open_workspace()?;
         Ok(
@@ -393,6 +422,21 @@ async fn source_check_connection(
 }
 
 #[tauri::command]
+fn plugin_source_connector_sign_in(
+    provider: String,
+    approval_revision: String,
+    sources: tauri::State<'_, SourceRegistry>,
+) -> Result<Option<ticketd_core::source::PluginSignInChoice>, SourceFailure> {
+    Ok(
+        open_workspace()?.plugin_source_connector_choice(
+            &sources,
+            &provider,
+            &approval_revision,
+        )?,
+    )
+}
+
+#[tauri::command]
 async fn source_options(
     provider: String,
     approval_revision: Option<String>,
@@ -400,9 +444,24 @@ async fn source_options(
     query: String,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<Vec<ticketd_core::source::ChoiceOption>, SourceFailure> {
     source_task(sources, move |registry| {
+        if let Some(revision) = shared_sign_in {
+            if connection.is_some() {
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
+            }
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.plugin_source_options_with_sign_in(
+                registry, &provider, approval, revision, &field, &query, &config,
+            )?);
+        }
         let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.source_options(
@@ -435,9 +494,24 @@ async fn source_preview(
     approval_revision: Option<String>,
     config: ticketd_core::source::ConfigValues,
     connection: Option<String>,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::DiscoveryPreview, SourceFailure> {
     source_task(sources, move |registry| {
+        if let Some(revision) = shared_sign_in {
+            if connection.is_some() {
+                return Err(SourceError::Rejected(
+                    "Choose a new ticket source connection to share a sign-in.".into(),
+                )
+                .into());
+            }
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.preview_plugin_source_with_sign_in(
+                registry, &provider, approval, revision, &config,
+            )?);
+        }
         let engine = registry.engine_for_approval(&provider, approval_revision.as_deref())?;
         let workspace = open_workspace()?;
         Ok(workspace.preview_source(&engine, &provider, connection.as_deref(), &config)?)
@@ -482,6 +556,7 @@ async fn add_source_connection(
     connection: String,
     name: String,
     config: ticketd_core::source::ConfigValues,
+    shared_sign_in: Option<uuid::Uuid>,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<ticketd_core::source::SaveOutcome, SourceFailure> {
     if provider == ticketd_core::source::GITHUB_INTEGRATION {
@@ -495,6 +570,20 @@ async fn add_source_connection(
         );
     }
     source_task(sources, move |registry| {
+        if let Some(revision) = shared_sign_in {
+            let approval = approval_revision
+                .as_deref()
+                .ok_or_else(|| SourceError::Rejected("Choose the plugin sign-in again.".into()))?;
+            return Ok(open_workspace()?.add_plugin_source_with_sign_in(
+                registry,
+                &provider,
+                approval,
+                revision,
+                Some(&connection),
+                Some(&name),
+                &config,
+            )?);
+        }
         Ok(open_workspace()?.add_source_connection(
             &registry.engine_for_approval(&provider, approval_revision.as_deref())?,
             &provider,
@@ -967,6 +1056,7 @@ command_family![
     resolve_publication,
     count_by_source: blocking,
     source_check_connection,
+    plugin_source_connector_sign_in: blocking,
     source_options,
     source_configuration_summary: blocking,
     source_preview,

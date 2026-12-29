@@ -203,6 +203,19 @@ export const FOLDER_REFUSALS = [
   "invalid_manifest",
 ] as const;
 
+export const pluginSignInChoiceSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    account: z.string(),
+    revision: z.uuid(),
+    approval: z.string(),
+    settings: configSchema,
+    secret_fields: z.array(z.string()),
+  }),
+);
+export type PluginSignInChoice = z.infer<typeof pluginSignInChoiceSchema>;
+
 const sourceEntrySchema = lazySchema(() =>
   z
     .object({
@@ -222,6 +235,8 @@ const sourceEntrySchema = lazySchema(() =>
       development: z.boolean().optional(),
       unavailable: z.boolean().optional(),
       extension: extensionStateSchema.optional(),
+      plugin_name: z.string().optional(),
+      plugin_approval_revision: z.string().optional(),
     })
     .transform(({ connector, ...entry }) => ({ ...entry, source: connector })),
 );
@@ -639,12 +654,14 @@ export const sourcesClient = {
     config: SourceConfig,
     connection?: string,
     approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return connectionSchema.parse(
       await structured(
         invoke("source_check_connection", {
           provider,
           approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           config,
           ...(connection && { connection }),
         }),
@@ -666,6 +683,18 @@ export const sourcesClient = {
       ),
     );
   },
+  async pluginSignIn(provider: string, approvalRevision: string) {
+    return pluginSignInChoiceSchema
+      .nullable()
+      .parse(
+        await structured(
+          invoke("plugin_source_connector_sign_in", {
+            provider,
+            approvalRevision,
+          }),
+        ),
+      );
+  },
   async options(
     provider: string,
     field: string,
@@ -673,12 +702,14 @@ export const sourcesClient = {
     config: SourceConfig,
     connection?: string,
     approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return z.array(choiceOptionSchema).parse(
       await structured(
         invoke("source_options", {
           provider,
           approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           field,
           query,
           config,
@@ -729,12 +760,14 @@ export const sourcesClient = {
     config: SourceConfig,
     connection?: string,
     approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return previewSchema.parse(
       await structured(
         invoke("source_preview", {
           provider,
           approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           config,
           ...(connection && { connection }),
         }),
@@ -765,12 +798,14 @@ export const sourcesClient = {
     name: string,
     config: SourceConfig,
     approvalRevision?: string,
+    sharedSignIn?: string,
   ) {
     return saveOutcomeSchema.parse(
       await structured(
         invoke("add_source_connection", {
           provider,
           approvalRevision,
+          ...(sharedSignIn && { sharedSignIn }),
           connection,
           name,
           config,
