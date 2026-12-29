@@ -194,6 +194,74 @@ test("a private Project restores a filtered list and Board when Workspace status
   }
 });
 
+test("a saved Workspace status stays paused in a private Project while its label loads and retries", async () => {
+  const places = store();
+  const projectPlace = "all:p1:";
+  const sharedStatus = {
+    ...privateStatus,
+    id: "1bfcbb98-3271-4405-9f83-9cee63ea9335",
+    name: "Workspace ready",
+  };
+  const remembered = place(null);
+  remembered.filters.status = sharedStatus.id;
+  places.remember("tickets", projectPlace, remembered);
+  const catalog = deferred<(typeof sharedStatus)[]>();
+  let catalogResult = catalog.promise;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "list_projects") return [privateProject];
+      if (command === "workspace_status_columns") return catalogResult;
+      if (command === "find_tickets_with_updates") {
+        const filter = args?.filter as FindFilter;
+        if (
+          filter.project === privateProject.id &&
+          !filter.project_statuses?.length
+        )
+          return [
+            {
+              ticket: { ...ticket, project_id: privateProject.id },
+              latest_update: null,
+            },
+          ];
+        return [];
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const { result } = workspace(places);
+  act(() => result.current.restore(projectPlace, null));
+  await vi.waitFor(() =>
+    expect(result.current.tickets.map(({ id }) => id)).toEqual([ticket.id]),
+  );
+  const placeholder = {
+    name: "Saved status",
+    reason: "Unavailable in this view",
+  };
+  expect(result.current.statusMissing).toEqual(placeholder);
+  await act(async () =>
+    catalog.reject(new Error("Workspace catalog unavailable")),
+  );
+  await vi.waitFor(() =>
+    expect(result.current.statusLayout.failure).not.toBeNull(),
+  );
+  expect(result.current.statusMissing).toEqual(placeholder);
+  expect(result.current.statusFilter).toBe(sharedStatus.id);
+  expect(places.recall("tickets", projectPlace)?.filters.status).toBe(
+    sharedStatus.id,
+  );
+
+  catalogResult = Promise.resolve([sharedStatus]);
+  await act(() => result.current.statusLayout.retry());
+  await vi.waitFor(() =>
+    expect(result.current.statusMissing).toEqual({
+      ...placeholder,
+      name: "Workspace ready",
+    }),
+  );
+  expect(result.current.status).toBe("");
+  expect(result.current.statusLayout.failure).toBeNull();
+});
+
 test.each([
   { mixed: true, plan: "", probeFails: false },
   { mixed: false, plan: "", probeFails: false },
