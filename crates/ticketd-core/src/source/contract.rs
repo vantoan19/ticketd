@@ -340,6 +340,8 @@ impl SourceError {
             | Self::RateLimited { .. }
             | Self::Unavailable(_)
             | Self::PublicationUnconfirmed(_)
+            | Self::PublicationNotSent(_)
+            | Self::PublicationConfirmedWithheld
             | Self::ExtensionCrashLimit
             | Self::ExtensionTimeoutLimit
             | Self::RefreshCanceled
