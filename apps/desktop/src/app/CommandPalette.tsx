@@ -26,6 +26,7 @@ import {
 } from "@/features/documents/navigation";
 import { useLinkedChats, useChatRequests } from "@/features/chats/use-chats";
 import { statusLabel } from "@/features/chats/model";
+import { statusWord } from "@/lib/statuses";
 import { ReminderDateTime } from "@/features/tickets/ReminderDateTime";
 import { localValue } from "@/features/tickets/reminder-time";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
@@ -816,8 +817,11 @@ export function CommandPalette({
                             disabled={actions.blocked || actions.pending}
                             onSelect={() => choose(option.value)}
                           >
-                            {scope === "Status" ? (
-                              <StatusIcon status={option.value} decorative />
+                            {option.status ? (
+                              <StatusIcon
+                                status={option.status.kind}
+                                decorative
+                              />
                             ) : option.change ? (
                               <TagChoiceIcon
                                 size="picker"
@@ -857,7 +861,7 @@ export function CommandPalette({
                       const Icon = icons[action.scope];
                       const value =
                         action.scope === "Status"
-                          ? actions.ticket?.status
+                          ? actions.ticket && statusWord(actions.ticket)
                           : action.scope === "Plan"
                             ? plans.find(
                                 (p) => p.id === actions.ticket?.plan_id,
@@ -1615,6 +1619,7 @@ export function CommandPalette({
       <ConfirmLeaveDuplicate
         canonical={actions.ticket?.duplicate_of ?? ""}
         status={actions.leaving}
+        name={actions.leavingName}
         returnFocus={returnFocus}
         onCancel={() => actions.setLeaving(null)}
         onConfirm={(status) => {

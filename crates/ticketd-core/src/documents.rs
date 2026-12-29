@@ -132,6 +132,9 @@ pub struct DocumentTicketContext {
     pub reference: String,
     pub title: String,
     pub status: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     /// The ticket is open: Todo, In progress or In review.
     #[serde(default)]
     pub open: bool,
@@ -330,7 +333,8 @@ pub(crate) const OPEN_TICKET_STATUSES: &str = "'Todo', 'In progress', 'In review
 fn tickets_json() -> String {
     let from_linked = crate::document_links::document_linked_tickets_from("d.id", "t");
     format!(
-        "(SELECT json_group_array(json_object('reference', reference, 'title', title, 'status', status, 'open', json(CASE open WHEN 0 THEN 'false' ELSE 'true' END))) FROM (SELECT t.reference AS reference, t.title AS title, t.status AS status, t.status IN ({OPEN_TICKET_STATUSES}) AS open {from_linked} WHERE t.trashed = 0 ORDER BY t.number))"
+        "(SELECT json_group_array(json_object('reference', reference, 'title', title, 'status', status, 'project_status', json(project_status), 'open', json(CASE open WHEN 0 THEN 'false' ELSE 'true' END))) FROM (SELECT t.reference AS reference, t.title AS title, t.status AS status, {} AS project_status, t.status IN ({OPEN_TICKET_STATUSES}) AS open {from_linked} WHERE t.trashed = 0 ORDER BY t.number))",
+        crate::statuses::ref_sql("t")
     )
 }
 

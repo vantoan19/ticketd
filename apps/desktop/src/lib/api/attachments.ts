@@ -1,3 +1,4 @@
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { recordOriginSchema } from "@/lib/api/provenance";
 import type { LibraryTagFilter } from "@/lib/api/library-tag-filter";
 import { Channel, convertFileSrc } from "@tauri-apps/api/core";
@@ -138,6 +139,7 @@ export const attachmentHomeSchema = lazySchema(() =>
       reference: z.string(),
       title: z.string(),
       status: z.enum(ticketStatuses),
+      project_status: projectStatusRefSchema.optional(),
       plan: attachmentHomePlanSchema.nullable(),
     }),
     z.object({

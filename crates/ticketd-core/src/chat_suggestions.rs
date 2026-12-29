@@ -45,6 +45,7 @@ pub struct SuggestedTicket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    pub project_status: Option<crate::ProjectStatusRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +72,7 @@ fn record(ticket: &Candidate) -> SuggestedTicket {
         reference: ticket.reference.clone(),
         title: ticket.title.clone(),
         status: ticket.status,
+        project_status: ticket.project_status.clone(),
     }
 }
 
@@ -189,6 +191,7 @@ mod tests {
             reference: reference.to_owned(),
             title: format!("Title {reference}"),
             status,
+            project_status: None,
             project_id: None,
             updated_at: Some(updated_at.to_owned()),
         }

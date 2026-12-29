@@ -138,7 +138,7 @@ use super::{
     extension::ApprovalRejection,
     freshness::{self, ProviderRun, SourceUnavailable},
 };
-use crate::{Error, Status, Ticket, Workspace, duplicates, history};
+use crate::{Error, Status, Ticket, Workspace, duplicates, history, statuses};
 
 #[path = "configured_storage/refresh.rs"]
 pub(super) mod provider_refresh;
@@ -2710,9 +2710,10 @@ fn apply_issue(
                 .as_ref()
                 .filter(|project| !project.archived)
                 .map(|project| project.id.as_str());
+            let project_status = statuses::default_of(connection, project_id, status)?;
             connection.execute(
-                "INSERT INTO tickets (id, reference, title, status, body, project_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, reference, title, status.to_string(), issue.body, project_id],
+                "INSERT INTO tickets (id, reference, title, status, body, project_id, project_status_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, reference, title, status.to_string(), issue.body, project_id, project_status],
             )?;
             crate::document_links::index_external_body(connection, &id, &issue.body)?;
             link(connection, &id, issue, Origin::Imported, now)?;
@@ -2786,17 +2787,7 @@ fn apply_issue(
                 if status == Status::Duplicate {
                     duplicates::clear(connection, &id, Some(&identity.provider))?;
                 }
-                connection.execute(
-                    "UPDATE tickets SET status = ?2 WHERE id = ?1",
-                    params![id, next.to_string()],
-                )?;
-                history::record_source_status(
-                    connection,
-                    &id,
-                    &status.to_string(),
-                    &next.to_string(),
-                    &identity.provider,
-                )?;
+                write_status(connection, &id, status, next, &identity.provider)?;
                 changed = true;
             }
             // The source may name a different canonical issue, or withdraw it, while
@@ -2965,6 +2956,27 @@ fn set_duplicate_target(
     }
 }
 
+/// The status a source's change gives a ticket: the default of the kind.
+fn write_status(
+    connection: &Connection,
+    ticket_id: &str,
+    from: Status,
+    to: Status,
+    provider: &str,
+) -> Result<(), Error> {
+    let (_, before) = statuses::of_ticket(connection, ticket_id)?;
+    statuses::write_kind(connection, ticket_id, to)?;
+    let (_, after) = statuses::of_ticket(connection, ticket_id)?;
+    history::record_source_status(
+        connection,
+        ticket_id,
+        &from.to_string(),
+        &to.to_string(),
+        provider,
+    )?;
+    history::set_status_ids(connection, ticket_id, before.as_deref(), after.as_deref())
+}
+
 /// Applies the closure of an issue that was already closed when it was linked
 /// (a resolved publication attached after the fact): the status it implies, and
 /// the canonical target of a duplicate, with the same history a refresh writes.
@@ -2989,15 +3001,11 @@ pub(crate) fn map_closure(
     if next == current {
         return Ok(());
     }
-    connection.execute(
-        "UPDATE tickets SET status = ?2 WHERE id = ?1",
-        params![ticket_id, next.to_string()],
-    )?;
-    history::record_source_status(
+    write_status(
         connection,
         ticket_id,
-        &current.to_string(),
-        &next.to_string(),
+        current,
+        next,
         &issue.reference.identity.provider,
     )?;
     if next == Status::Duplicate {

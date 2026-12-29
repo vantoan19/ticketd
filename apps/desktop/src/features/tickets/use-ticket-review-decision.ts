@@ -1,4 +1,5 @@
 import { use, useContext, useEffect, useRef, useState } from "react";
+import { statusWord } from "@/lib/statuses";
 import {
   useStatusLine,
   type StatusLine,
@@ -421,8 +422,8 @@ export function useTicketReviewDecision(
               });
         line.show({
           message: send
-            ? `Sent ${reference} back to In progress`
-            : `Moved ${reference} to Done`,
+            ? `Sent ${reference} back to ${statusWord(updated)}`
+            : `Moved ${reference} to ${statusWord(updated)}`,
           ...(undo && {
             undo: async () => {
               const {
@@ -443,7 +444,7 @@ export function useTicketReviewDecision(
               await changed(movedOn ? undefined : restored);
               if (notifiedChat) {
                 line.show({
-                  message: `Restored ${reference} to In review. The Chat may already have received the feedback.`,
+                  message: `Restored ${reference} to ${statusWord(restored)}. The Chat may already have received the feedback.`,
                   action: {
                     label: "Open Chat",
                     run: () => openHandoffChat(notifiedChat),
@@ -451,7 +452,7 @@ export function useTicketReviewDecision(
                 });
               } else if (deliveryUnconfirmed) {
                 line.show({
-                  message: `Restored ${reference} to In review. Chat delivery could not be confirmed.`,
+                  message: `Restored ${reference} to ${statusWord(restored)}. Chat delivery could not be confirmed.`,
                 });
               }
               if (!movedOn && inbox) {

@@ -61,7 +61,11 @@ import {
   type ListedRun,
   definitionOf,
 } from "@/features/automations/client";
-import { scheduleText } from "@/features/automations/automation-text";
+import {
+  scheduleText,
+  statusText,
+} from "@/features/automations/automation-text";
+import { client, type Project } from "@/lib/api/client";
 import { AllRunsList } from "@/features/automations/RunsList";
 import { LoadingRows } from "@/components/ui/loading-rows";
 import { RunNavigation } from "@/features/automations/navigation";
@@ -117,7 +121,7 @@ const PANEL_STYLE = {
 } as const;
 
 /** What starts an Automation, as its list row says it. */
-function startedBy(trigger: Automation["trigger"]) {
+function startedBy(trigger: Automation["trigger"], projects: Project[]) {
   if (!trigger) return "no trigger yet";
   if (trigger.kind === "tag_added" || trigger.kind === "tag_removed") {
     const tag = trigger.tag.trim();
@@ -127,7 +131,9 @@ function startedBy(trigger: Automation["trigger"]) {
   if (trigger.kind === "schedule") return scheduleText(trigger.schedule);
   if (trigger.kind === "by_hand") return "By hand";
   if (trigger.kind === "status_changed")
-    return trigger.to ? `Status → ${trigger.to}` : "no status yet";
+    return trigger.to
+      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects)}`
+      : "no status yet";
   return ROW_TRIGGERS[trigger.kind];
 }
 
@@ -144,6 +150,7 @@ function triggerIcon(trigger: Automation["trigger"]): DesktopIconName {
     case "ticket_created":
     case "ticket_updated":
     case "activity_created":
+    case "agent_assigned":
       return "Zap";
     default:
       return "Workflow";
@@ -153,6 +160,7 @@ const ROW_TRIGGERS = {
   ticket_created: "Ticket created",
   ticket_updated: "Ticket updated",
   activity_created: "Update posted",
+  agent_assigned: "Agent assigned",
 } as const;
 
 /**
@@ -183,7 +191,12 @@ function libraryGroups(automations: Automation[]) {
 export function AutomationsView({
   openRun,
   onRunOpened,
+  openAutomation: asking,
+  onAutomationOpened,
 }: {
+  /** An Automation to open, asked for from a status it starts at. */
+  openAutomation?: { id: string; key: number } | null;
+  onAutomationOpened?: () => void;
   /** A run to open, asked for elsewhere; a new `key` asks again. */
   openRun?: { id: string; key: number } | null;
   /**
@@ -279,7 +292,25 @@ export function AutomationsView({
     );
   }, []);
   useEffect(() => void load(), [load]);
-  useOnWorkspaceChange(() => void load());
+  /** The projects, read only when a trigger names a status, to say which. */
+  const [projects, setProjects] = useState<Project[]>([]);
+  const namesStatus =
+    automations?.some(
+      ({ trigger }) =>
+        trigger?.kind === "status_changed" && trigger.to_project_status,
+    ) ?? false;
+  const readProjects = useCallback(() => {
+    if (namesStatus)
+      void client.listProjects().then(setProjects, () => {
+        // The row then says "a Project status".
+      });
+  }, [namesStatus]);
+  useEffect(readProjects, [readProjects]);
+  // A status renamed elsewhere is named again, too.
+  useOnWorkspaceChange(() => {
+    void load();
+    readProjects();
+  });
   const asked = openRun?.id;
   const askedKey = openRun?.key;
   const opened = useEffectEvent(() => onRunOpened?.());
@@ -310,6 +341,19 @@ export function AutomationsView({
       )
       .finally(opened);
   }, [asked, askedKey, failed]);
+
+  const [shownAsk, setShownAsk] = useState<number | null>(null);
+  if (asking && asking.key !== shownAsk) {
+    setShownAsk(asking.key);
+    setTab("automations");
+    setExpanded(false);
+    setRun(null);
+    setOpenIds((current) => ({ ...current, automations: asking.id }));
+  }
+  const automationOpened = useEffectEvent(() => onAutomationOpened?.());
+  useEffect(() => {
+    if (asking) automationOpened();
+  }, [asking]);
 
   const openId = openIds[tab];
   const automationList = useRef<HTMLUListElement>(null);
@@ -645,7 +689,7 @@ export function AutomationsView({
                 {latest && chatTime(latest.created_at)}
               </span>
               <span className="chat-row-sub">
-                <span>{startedBy(automation.trigger)}</span>
+                <span>{startedBy(automation.trigger, projects)}</span>
                 {problem ? (
                   <Tooltip overflowOnly content={problem}>
                     <span className="mgmt-automation-state">Needs setup</span>

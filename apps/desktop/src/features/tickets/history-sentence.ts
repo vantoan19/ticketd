@@ -1,11 +1,29 @@
+import type { FieldType } from "@/lib/api/client";
 import type { Entry } from "@/lib/api/history";
+import { formatDay, formatNumber, shortLink } from "./fields";
 
 type Lookups = {
   /** Resolve a Project or Plan id to its name; unknown ids fall through. */
   project: (id: string) => string | undefined;
   plan: (id: string) => string | undefined;
   source?: (id: string) => string;
+  /** What a field holds; unknown once no Project has it. */
+  fieldType?: (id: string) => FieldType | undefined;
 };
+
+/** A field's stored value, as its row writes it. */
+function fieldText(type: FieldType | undefined, value: string): string {
+  if (!value) return "";
+  if (type === "date") return formatDay(value);
+  if (type === "number") return formatNumber(Number(value));
+  if (type === "checkbox") return "Yes";
+  return type === "link" ? shortLink(value) : value;
+}
+
+function fieldChange(name: string, from: string, to: string): string {
+  if (!to) return `${name} cleared`;
+  return from ? `${name}: ${from} → ${to}` : `${name}: ${to}`;
+}
 
 const quote = (value: string) => `“${value}”`;
 
@@ -16,7 +34,29 @@ const noLookups: Lookups = {
 
 /** Plain-language sentence for one recorded change, never an event key. */
 export function historySentence(entry: Entry, lookups: Lookups): string {
-  return describeChange(entry.kind, entry.from_value, entry.to_value, lookups);
+  if (entry.kind.startsWith("field:")) {
+    const type = lookups.fieldType?.(entry.kind.slice("field:".length));
+    return fieldChange(
+      entry.field?.name ?? "A field",
+      fieldText(type, entry.from_value),
+      fieldText(type, entry.to_value),
+    );
+  }
+  // The values are Agent IDs; the entry names the Agents it knows.
+  const named = (
+    value: string,
+    agent: string | undefined,
+    status: { name: string } | undefined,
+  ) =>
+    entry.kind === "assigned_agent" && value
+      ? (agent ?? "an unknown Agent")
+      : (status?.name ?? value);
+  return describeChange(
+    entry.kind,
+    named(entry.from_value, entry.from_agent, entry.from_project_status),
+    named(entry.to_value, entry.to_agent, entry.to_project_status),
+    lookups,
+  );
 }
 
 /**
@@ -42,6 +82,12 @@ export function describeChange(
           ? `Project set to ${name(to)}`
           : `Removed from project ${name(from)}`;
     }
+    case "assigned_agent":
+      return from && to
+        ? `Agent changed from ${from} to ${to}`
+        : to
+          ? `Assigned to ${to}`
+          : `Unassigned from ${from}`;
     case "plan": {
       const name = (id: string) => lookups.plan(id) ?? id;
       return from && to
@@ -163,9 +209,16 @@ export function changeSummary(changes: Entry[]): string {
     if (kind === "evidence")
       return `${count} ${count === 1 ? "piece" : "pieces"} of evidence`;
     if (kind === "link") return `${count} ${count === 1 ? "link" : "links"}`;
-    if (kind === "status")
-      return `status to ${changes.find((entry) => entry.kind === "status")?.to_value}`;
+    if (kind === "status") {
+      const change = changes.find((entry) => entry.kind === "status");
+      return `status to ${change?.to_project_status?.name ?? change?.to_value}`;
+    }
     if (kind === "plan") return "Plan";
+    if (kind === "assigned_agent") return "Agent";
+    if (kind.startsWith("field:"))
+      return (
+        changes.find((entry) => entry.kind === kind)?.field?.name ?? "field"
+      );
     if (kind === "project") return "project";
     if (kind === "tag") return `${count} ${count === 1 ? "tag" : "tags"}`;
     if (kind === "trash")

@@ -119,11 +119,54 @@ fn ticket_markdown(ticket: &crate::Ticket) -> String {
     )
 }
 
+/// The entries an exported or copied ticket's Markdown starts with, by name and
+/// without IDs, when the ticket has any.
+fn export_header(ticket: &crate::Ticket) -> Result<String, Error> {
+    let mut entries = String::new();
+    if let Some(status) = &ticket.project_status {
+        let name = serde_json::to_string(&status.name)?;
+        entries.push_str(&format!("project_status: {name}\n"));
+    }
+    if let Some(agent) = &ticket.assigned_agent
+        && !agent.name.is_empty()
+    {
+        let name = serde_json::to_string(&agent.name)?;
+        entries.push_str(&format!("assigned_agent: {name}\n"));
+    }
+    if !ticket.fields.is_empty() {
+        entries.push_str("fields:\n");
+        // One name once, as names are read: whatever the capital letters. The fields of
+        // the ticket's Project come first.
+        let mut written = std::collections::BTreeSet::new();
+        for field in &ticket.fields {
+            if !written.insert(field.name.to_lowercase()) {
+                continue;
+            }
+            let name = serde_json::to_string(&field.name)?;
+            // A choice by its option names.
+            let value = match &field.value {
+                serde_json::Value::Object(option) => option["name"].clone(),
+                serde_json::Value::Array(options) => options
+                    .iter()
+                    .map(|option| option["name"].clone())
+                    .collect(),
+                value => value.clone(),
+            };
+            entries.push_str(&format!("  {name}: {value}\n"));
+        }
+    }
+    Ok(if entries.is_empty() {
+        entries
+    } else {
+        format!("---\n{entries}---\n\n")
+    })
+}
+
 impl Workspace {
     /// The saved ticket's export Markdown, with its original file references.
     pub fn ticket_export_markdown(&self, reference: &str) -> Result<String, Error> {
-        self.show_ticket(reference)
-            .map(|ticket| ticket_markdown(&ticket))
+        let ticket = self.show_ticket(reference)?;
+        Ok(export_header(&ticket)? + &ticket_markdown(&ticket))
     }
 
     /// Create a fresh bundle in an existing output folder. No existing file is
@@ -173,7 +216,11 @@ impl Workspace {
                 let ids = query
                     .query_map([&ticket.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
-                (ticket_markdown(&ticket), ids, None)
+                (
+                    export_header(&ticket)? + &ticket_markdown(&ticket),
+                    ids,
+                    None,
+                )
             }
             MarkdownExportSource::Instructions => {
                 let export = InstructionExport::read(&tx)?;

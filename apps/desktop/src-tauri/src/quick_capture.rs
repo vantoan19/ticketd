@@ -273,6 +273,7 @@ pub fn persist_capture(
                     tags: input.tags.clone(),
                     follow: input.follow,
                     blockers: Vec::new(),
+                    project_status: None,
                 },
             )? {
                 WriteResult::Ticket(ticket) => ticket,

@@ -1,15 +1,39 @@
 use crate::format::{ChangeToken::Moves, Storage, Table};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::exported(
-    "duplicate_tickets",
-    "source_id, canonical_id, restore_status",
-    Moves,
-)
-.legacy_export_order(42)]);
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[Table::exported(
+        "duplicate_tickets",
+        "source_id, canonical_id, restore_status",
+        Moves,
+    )
+    .legacy_export_order(42)],
+    migrations: &[Migration {
+        id: "duplicates.restore-project-status",
+        requires: &[],
+        apply: add_restore_project_status,
+        tables: &[Table::exported(
+            "duplicate_tickets",
+            "source_id, canonical_id, restore_status, restore_project_status_id",
+            Moves,
+        )
+        .legacy_export_order(42)],
+    }],
+};
 
+/// The Project status a duplicate left, which removing the duplicate brings back.
+fn add_restore_project_status(connection: &Transaction<'_>) -> Result<(), Error> {
+    crate::format::add_column_if_missing(
+        connection,
+        "duplicate_tickets",
+        "restore_project_status_id",
+        "TEXT",
+    )
+}
+
+use crate::format::named::Migration;
 use crate::readiness::{self, Readiness, unresolved_blockers};
-use crate::{Error, Status, Ticket, Workspace, history, relationships};
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::{Error, Status, Ticket, Workspace, history, relationships, statuses};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -58,6 +82,8 @@ pub struct DependencyEdge {
 pub struct WaitingTicket {
     pub ticket: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub readiness: Readiness,
     /// Blockers that are not Done now.
@@ -72,6 +98,8 @@ pub struct WaitingOutcome {
     pub ticket: String,
     /// The ticket's status now, before any choice is applied.
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub before: Readiness,
     pub after: Readiness,
@@ -312,7 +340,8 @@ impl Workspace {
                 for (id, _) in children {
                     history::record(tx, &id, "relationship:duplicate", source, &target, agent)?;
                 }
-                tx.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status) VALUES (?1, ?2, ?3) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id", params![source_id, destination, status])?;
+                let (_, shown) = statuses::of_ticket(tx, &source_id)?;
+                tx.execute("INSERT INTO duplicate_tickets (source_id, canonical_id, restore_status, restore_project_status_id) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(source_id) DO UPDATE SET canonical_id = excluded.canonical_id", params![source_id, destination, status, shown])?;
                 history::record(
                     tx,
                     &source_id,
@@ -323,11 +352,10 @@ impl Workspace {
                 )?;
             }
             if status != "Duplicate" {
-                tx.execute(
-                    "UPDATE tickets SET status = 'Duplicate' WHERE id = ?1",
-                    [&source_id],
-                )?;
+                let (_, before) = statuses::of_ticket(tx, &source_id)?;
+                statuses::write_kind(tx, &source_id, Status::Duplicate)?;
                 history::record(tx, &source_id, "status", &status, "Duplicate", agent)?;
+                history::set_status_ids(tx, &source_id, before.as_deref(), None)?;
             }
             crate::read_ticket(tx, source)
         })
@@ -339,14 +367,20 @@ impl Workspace {
             crate::source::guard_duplicate(tx, &id, source)?;
             let existing: Option<(Option<String>, String, String)> = tx.query_row("SELECT d.restore_status, c.reference, s.status FROM duplicate_tickets d JOIN tickets c ON c.id = d.canonical_id JOIN tickets s ON s.id = d.source_id WHERE d.source_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
             if let Some((restore, canonical, status)) = existing {
+                let (own, project): (Option<String>, Option<String>) = tx.query_row("SELECT d.restore_project_status_id, t.project_id FROM duplicate_tickets d JOIN tickets t ON t.id = d.source_id WHERE d.source_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 tx.execute("DELETE FROM duplicate_tickets WHERE source_id = ?1", [&id])?;
                 history::record(tx, &id, "relationship:duplicate", &canonical, "", agent)?;
                 if let Some(restore) = restore.filter(|r| r != &status) {
-                    tx.execute(
-                        "UPDATE tickets SET status = ?1 WHERE id = ?2",
-                        params![restore, id],
-                    )?;
+                    let kind: Status = restore.parse()?;
+                    let project = project.as_deref();
+                    let back = match own {
+                        Some(own) => statuses::carried(tx, Some(&own), project, kind)?,
+                        None => statuses::default_of(tx, project, kind)?,
+                    };
+                    statuses::write(tx, &id, kind, back.as_deref(), None, None)?;
                     history::record(tx, &id, "status", &status, &restore, agent)?;
+                    let (_, after) = statuses::of_ticket(tx, &id)?;
+                    history::set_status_ids(tx, &id, None, after.as_deref())?;
                 }
             }
             crate::read_ticket(tx, source)
@@ -366,9 +400,10 @@ struct Snapshot {
     dependents: BTreeSet<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Facts {
     status: Status,
+    project_status: Option<crate::ProjectStatusRef>,
     trashed: bool,
     /// Closed at the source for an unrecognized reason: neither Ready nor Blocked.
     held: bool,
@@ -465,7 +500,7 @@ impl Snapshot {
                 .or_default();
             needed.insert(edge.replacement_blocker.clone());
         }
-        let mut blocker_stmt = connection.prepare(&format!("SELECT b.reference, b.status, b.trashed, {} FROM dependencies d JOIN tickets b ON b.id = d.blocker_id JOIN tickets w ON w.id = d.dependent_id WHERE w.reference = ?1", crate::source::held_sql("b.id")))?;
+        let mut blocker_stmt = connection.prepare(&format!("SELECT b.reference, b.status, b.trashed, {}, {} FROM dependencies d JOIN tickets b ON b.id = d.blocker_id JOIN tickets w ON w.id = d.dependent_id WHERE w.reference = ?1", crate::source::held_sql("b.id"), statuses::ref_sql("b")))?;
         for (waiting, set) in &mut blockers {
             let rows = blocker_stmt
                 .query_map([waiting], |r| {
@@ -474,14 +509,16 @@ impl Snapshot {
                         r.get::<_, String>(1)?,
                         r.get::<_, bool>(2)?,
                         r.get::<_, bool>(3)?,
+                        r.get::<_, Option<crate::ProjectStatusRef>>(4)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            for (reference, status, trashed, held) in rows {
+            for (reference, status, trashed, held, project_status) in rows {
                 facts.insert(
                     reference.clone(),
                     Facts {
                         status: status.parse()?,
+                        project_status,
                         trashed,
                         held,
                     },
@@ -491,21 +528,25 @@ impl Snapshot {
         }
         drop(blocker_stmt);
         let mut fact_stmt = connection.prepare(&format!(
-            "SELECT status, trashed, {} FROM tickets WHERE reference = ?1",
-            crate::source::held_sql("tickets.id")
+            "SELECT status, trashed, {}, {} FROM tickets WHERE reference = ?1",
+            crate::source::held_sql("tickets.id"),
+            statuses::ref_sql("tickets")
         ))?;
         for reference in needed.iter().chain(blockers.keys()) {
             if facts.contains_key(reference) {
                 continue;
             }
-            let (status, trashed, held): (String, bool, bool) = fact_stmt
-                .query_row([reference], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            let (status, trashed, held, project_status): (String, bool, bool, _) = fact_stmt
+                .query_row([reference], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
                 .optional()?
                 .ok_or_else(|| Error::NotFound(reference.clone()))?;
             facts.insert(
                 reference.clone(),
                 Facts {
                     status: status.parse()?,
+                    project_status,
                     trashed,
                     held,
                 },
@@ -534,7 +575,7 @@ impl Snapshot {
     fn fact(&self, reference: &str) -> Result<Facts, Error> {
         self.facts
             .get(reference)
-            .copied()
+            .cloned()
             .ok_or_else(|| Error::NotFound(reference.into()))
     }
 
@@ -630,6 +671,7 @@ impl Snapshot {
                     ),
                     unresolved: by_number(unresolved_blockers(blockers)),
                     status: facts.status,
+                    project_status: facts.project_status.clone(),
                     trashed: facts.trashed,
                     ticket: waiting,
                 })
@@ -697,6 +739,7 @@ impl Snapshot {
                 let facts = self.fact(&waiting)?;
                 Ok(WaitingOutcome {
                     status: facts.status,
+                    project_status: facts.project_status.clone(),
                     trashed: facts.trashed,
                     ticket: waiting,
                     before,

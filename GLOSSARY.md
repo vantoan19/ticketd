@@ -30,7 +30,15 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
-**Ticket status**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Status changes never cascade automatically to related tickets.
+**Ticket status**: What a ticket shows: a Project status, or else the built-in status named after its status kind. Status changes never cascade automatically to related tickets.
+
+**Status kind**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Ready, Blocked, Plan progress, review requests and source closure read the kind. _Avoid_: category, state.
+
+**Project status**: A named, colored status that a Project owns, with one status kind other than `Duplicate`.
+
+**Field**: A named, typed piece of information that a Project adds to its tickets: text, number, date, link, checkbox, single choice or multiple choice. An **option** is one choice of a choice field, with a name and a color; it is not a tag. A **field value** belongs to a ticket and stays when the ticket's type or Project changes. _Avoid_: property, custom column.
+
+**Default status**: The Project status a ticket gets when something names only its kind.
 
 **In review**: Implementation is finished and awaiting review; remains an unresolved blocker for dependent tickets.
 
@@ -202,6 +210,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Agent** (also **saved Agent**) means a reusable personal identity with a stable ID, instructions and preferences. An Agent uses a Harness and can participate in different Chats. An ordinary Chat requires no saved Agent.
 
+**Assigned Agent** is the saved **Agent** a Ticket names. Assigning starts no work by itself, and the choice stays, shown as unavailable, when that Agent is removed. **Start** is the separate action that opens a Chat for that Agent.
+
 **Agent memory** is a fact or preference a person saves for one **Agent** in a single **Project** or across Projects. It belongs to that Agent across the person's synced desktops.
 
 **Proposal** (shown as a **suggestion**) is a change to an Agent or an Automation that waits for the person. It changes nothing until accepted, and earlier settings can be restored on the desktop that changed them.
@@ -230,7 +240,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`).
 
-**Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync); distinct from Ticket history.
+**Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync, or tickets moved by deleting a status, its Undo or changing its kind); distinct from Ticket history.
 
 **Destination / Place / Way back**: A sidebar entry (`Destination`), the session-scoped view state preserved when leaving it (`Place`), and the top-left control returning to the replaced Place by name (`Way back`).
 

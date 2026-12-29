@@ -506,5 +506,6 @@
   "XCircle": "svg/CircleX.svg",
   "Zap": "svg/Zap.svg",
   "ZoomIn": "svg/ZoomIn.svg",
+  "Hash": "svg/Hash.svg",
   "ZoomOut": "svg/ZoomOut.svg"
 }

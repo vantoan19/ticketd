@@ -749,7 +749,8 @@ function HtmlReport({
                 value={query}
                 onChange={(event) => updateQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing)
+                    return;
                   event.preventDefault();
                   step(event.shiftKey ? -1 : 1);
                 }}

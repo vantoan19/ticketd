@@ -40,6 +40,8 @@ fn verify_on_staging() -> AutomationDefinition {
         trigger: Some(Trigger::StatusChanged {
             to: Some(Status::InReview),
             from: Some(Status::InProgress),
+            to_project_status: None,
+            from_project_status: None,
         }),
         conditions: vec![
             Condition::Project {
@@ -79,6 +81,7 @@ fn verify_on_staging() -> AutomationDefinition {
                         },
                         Check::Status {
                             status: Some(Status::InReview),
+                            project_status: None,
                             is: true,
                         },
                         Check::Project {
@@ -91,6 +94,7 @@ fn verify_on_staging() -> AutomationDefinition {
                         StepAction::ChangeTicket {
                             change: Some(StepChange::SetStatus {
                                 status: Status::Done,
+                                project_status: None,
                             }),
                             on_failure: None,
                         },
@@ -451,6 +455,7 @@ fn problems_are_found_on_every_path_in_the_order_the_steps_run() {
                             StepAction::If {
                                 checks: vec![Check::Status {
                                     status: None,
+                                    project_status: None,
                                     is: true,
                                 }],
                                 yes: Vec::new(),
@@ -715,6 +720,7 @@ fn starting_without_a_ticket_switches_off_an_automation_that_branches_and_it_can
                 StepAction::ChangeTicket {
                     change: Some(StepChange::SetStatus {
                         status: Status::Done,
+                        project_status: None,
                     }),
                     on_failure: None,
                 },
@@ -973,7 +979,8 @@ fn each_example_holds_what_can_be_built_now_and_says_what_is_left() {
     assert_eq!(
         changes(yes),
         [Some(StepChange::SetStatus {
-            status: Status::Done
+            status: Status::Done,
+            project_status: None,
         })]
     );
     assert_eq!(

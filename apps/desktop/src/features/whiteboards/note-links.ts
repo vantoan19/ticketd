@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
+import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { TITLE_MAX_LENGTH } from "@/lib/limits";
 import { read } from "@/lib/workspace-reads";
@@ -14,6 +15,7 @@ const linkSchema = lazySchema(() =>
     label: z.string(),
     title: z.string(),
     status: z.string().nullable(),
+    project_status: projectStatusRefSchema.optional(),
     trashed: z.boolean(),
   }),
 );

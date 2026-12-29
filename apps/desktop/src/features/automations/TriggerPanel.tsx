@@ -29,7 +29,9 @@ import {
   dayName,
   OR,
   projectName,
+  projectStatuses,
   sourceName,
+  statusText,
 } from "@/features/automations/automation-text";
 import {
   WEEKDAYS,
@@ -43,9 +45,33 @@ import { ticketStatuses } from "@/lib/statuses";
 
 /* What the trigger's panel holds: the trigger's own values, then its conditions. */
 
-/** The status a radio item stands for; "" (Any status) is none. */
-const statusNamed = (value: string) =>
-  ticketStatuses.find((status) => status === value) ?? null;
+/**
+ * The kinds, then the statuses of the Projects the Automation works on. A radio
+ * item stands for a kind by its name and for a Project's status by its ID.
+ */
+function StatusItems({
+  statuses,
+}: {
+  statuses: ReturnType<typeof projectStatuses>;
+}) {
+  return (
+    <>
+      {ticketStatuses.map((status) => (
+        <DropdownMenuRadioItem key={status} value={status}>
+          <StatusIcon status={status} decorative />
+          {status}
+        </DropdownMenuRadioItem>
+      ))}
+      {statuses.length > 0 && <DropdownMenuSeparator />}
+      {statuses.map(({ id, kind, color, label }) => (
+        <DropdownMenuRadioItem key={id} value={id}>
+          <StatusIcon status={kind} color={color} decorative />
+          {label}
+        </DropdownMenuRadioItem>
+      ))}
+    </>
+  );
+}
 
 /** A value chosen from a menu. `name` is the control's name with its value. */
 export function Pick({
@@ -239,12 +265,90 @@ function ScheduleFields({
   );
 }
 
+/** To and From of a status trigger. */
+function StatusTriggerFields({
+  trigger,
+  projects,
+  conditions,
+  onChange,
+}: {
+  trigger: Extract<AutomationTrigger, { kind: "status_changed" }>;
+  projects: Project[];
+  conditions: AutomationCondition[];
+  onChange: (trigger: AutomationTrigger) => void;
+}) {
+  const statuses = projectStatuses(projects, conditions);
+  /** The trigger with this side set to what a radio value stands for. */
+  const set = (side: "to" | "from", value: string) => {
+    const own = statuses.find((status) => status.id === value);
+    const next = {
+      ...trigger,
+      [side]:
+        own?.kind ?? ticketStatuses.find((status) => status === value) ?? null,
+    };
+    delete next[`${side}_project_status`];
+    if (own) next[`${side}_project_status`] = own.id;
+    onChange(next);
+  };
+  const text = (side: "to" | "from") => {
+    const kind = trigger[side];
+    return (
+      kind && statusText(kind, trigger[`${side}_project_status`], projects)
+    );
+  };
+  return (
+    <>
+      <div className="flow-panel-section">
+        <span aria-hidden="true">To</span>
+        <Pick
+          name={`To: ${text("to") ?? "choose a status"}`}
+          text={text("to") ?? "Choose a status"}
+          menu="To"
+        >
+          {/* Radio items, so the menu says which one is chosen. */}
+          <DropdownMenuRadioGroup
+            value={trigger.to_project_status ?? trigger.to ?? ""}
+            onValueChange={(value) => set("to", value)}
+          >
+            <StatusItems statuses={statuses} />
+          </DropdownMenuRadioGroup>
+        </Pick>
+      </div>
+      <div className="flow-panel-section flow-panel-next">
+        <span aria-hidden="true">From</span>
+        <Pick
+          name={`From: ${text("from") ?? "Any status"}`}
+          text={text("from") ?? "Any status"}
+          menu="From"
+        >
+          {/* "" is Any status: a radio value cannot be null. */}
+          <DropdownMenuRadioGroup
+            value={trigger.from_project_status ?? trigger.from ?? ""}
+            onValueChange={(value) => set("from", value)}
+          >
+            <StatusItems statuses={statuses} />
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioItem value="">
+              <X aria-hidden="true" />
+              Any status
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </Pick>
+      </div>
+    </>
+  );
+}
+
 /** The values a trigger of this kind takes; some take none. */
 export function TriggerFields({
   trigger,
+  projects = [],
+  conditions = [],
   onChange,
 }: {
   trigger: AutomationTrigger;
+  projects?: Project[];
+  conditions?: AutomationCondition[];
   onChange: (trigger: AutomationTrigger) => void;
 }) {
   switch (trigger.kind) {
@@ -266,59 +370,12 @@ export function TriggerFields({
       );
     case "status_changed":
       return (
-        <>
-          <div className="flow-panel-section">
-            <span aria-hidden="true">To</span>
-            <Pick
-              name={`To: ${trigger.to ?? "choose a status"}`}
-              text={trigger.to ?? "Choose a status"}
-              menu="To"
-            >
-              {/* Radio items, so the menu says which one is chosen. */}
-              <DropdownMenuRadioGroup
-                value={trigger.to ?? ""}
-                onValueChange={(to) =>
-                  onChange({ ...trigger, to: statusNamed(to) })
-                }
-              >
-                {ticketStatuses.map((status) => (
-                  <DropdownMenuRadioItem key={status} value={status}>
-                    <StatusIcon status={status} decorative />
-                    {status}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </Pick>
-          </div>
-          <div className="flow-panel-section flow-panel-next">
-            <span aria-hidden="true">From</span>
-            <Pick
-              name={`From: ${trigger.from ?? "Any status"}`}
-              text={trigger.from ?? "Any status"}
-              menu="From"
-            >
-              {/* "" is Any status: a radio value cannot be null. */}
-              <DropdownMenuRadioGroup
-                value={trigger.from ?? ""}
-                onValueChange={(from) =>
-                  onChange({ ...trigger, from: statusNamed(from) })
-                }
-              >
-                {ticketStatuses.map((status) => (
-                  <DropdownMenuRadioItem key={status} value={status}>
-                    <StatusIcon status={status} decorative />
-                    {status}
-                  </DropdownMenuRadioItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioItem value="">
-                  <X aria-hidden="true" />
-                  Any status
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </Pick>
-          </div>
-        </>
+        <StatusTriggerFields
+          trigger={trigger}
+          projects={projects}
+          conditions={conditions}
+          onChange={onChange}
+        />
       );
     case "ticket_updated":
       return (
@@ -331,6 +388,14 @@ export function TriggerFields({
       return (
         <p className="flow-panel-note">
           Starts when an update is posted on a ticket.
+        </p>
+      );
+    case "agent_assigned":
+      return (
+        <p className="flow-panel-note">
+          Starts when you or a command on this computer assigns an Agent to a
+          ticket. Not for Assign and start, or an assignment that arrives
+          through sync.
         </p>
       );
     case "schedule":

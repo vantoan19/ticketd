@@ -3451,3 +3451,98 @@ test("leaving a card clears its blocker trace after the blocker is gone", async 
 
   expect(board.getAttribute("data-relations")).toBeNull();
 });
+
+test("a card shows its Agent's face, and A on the card opens the Agent picker", async () => {
+  saved = [
+    {
+      ...ticket(1),
+      assigned_agent: {
+        id: "folio",
+        name: "Folio",
+        handle: "folio",
+        avatar: "",
+        available: false,
+      },
+    },
+  ];
+  render(<App />);
+  await settle();
+  await showBoard();
+  // Closes the layout popover, which would hold the keys.
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await settle();
+  const card = screen.getByRole("button", { name: /T-KQ1.*Ticket 1/ });
+  const face = card
+    .closest(".board-card-container")!
+    .querySelector(":scope > .board-card-agent")!;
+  expect(face.textContent).toBe("Folio");
+  expect(face.querySelector(".agent-gone")).toBeTruthy();
+  card.focus();
+  fireEvent.keyDown(card, { key: "a" });
+  await settle(100);
+  expect(screen.getByRole("dialog", { name: "Agent" })).toBeTruthy();
+  expect(
+    screen.getByText("Folio was removed. Pick another Agent."),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await settle(100);
+  expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull();
+  expect(document.activeElement).toBe(card);
+});
+
+test.each(["card", "list row"])(
+  "Esc and Assign give the focus back to the %s",
+  async (place) => {
+    const defaultInvoke = bridge.invoke.getMockImplementation()!;
+    bridge.invoke.mockImplementation(async (command: string, args: never) => {
+      if (command === "agent_list")
+        return [
+          {
+            id: "folio",
+            name: "Folio",
+            handle: "folio",
+            handle_ambiguous: false,
+            avatar: "",
+            description: "Drafts.",
+            instructions: "",
+            preferences: "",
+            runs_with: { harness: "claude-code", model: null },
+            advisers: [],
+          },
+        ];
+      if (command === "project_agents") return [];
+      if (command === "change_ticket") return saved[0];
+      return defaultInvoke(command, args);
+    });
+    render(<App />);
+    await settle();
+    if (place === "card") {
+      await showBoard();
+      // Closes the layout popover, which would hold the keys.
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await settle();
+    }
+    const row = screen
+      .getAllByRole("button", { name: /T-KQ1.*Ticket 1/ })
+      .at(-1)!;
+    async function pick() {
+      row.focus();
+      fireEvent.keyDown(row, { key: "a" });
+      await settle(100);
+      return screen.getByRole("dialog", { name: "Agent" });
+    }
+    await pick();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await settle(100);
+    expect(document.activeElement).toBe(row);
+
+    fireEvent.click(
+      within(await pick()).getByRole("option", { name: /Folio/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    await settle(100);
+    expect(screen.queryByRole("dialog", { name: "Agent" })).toBeNull();
+    expect(document.activeElement).toBe(row);
+    bridge.invoke.mockImplementation(defaultInvoke);
+  },
+);

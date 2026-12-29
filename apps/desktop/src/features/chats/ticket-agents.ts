@@ -17,6 +17,8 @@ export const ticketAgentSchema = z.object({
   /** Unique in the list: the Chat's id, or "{chat id}:{sub-agent id}". Names the row for keys and focus. */
   id: z.string(),
   chat_id: z.string(),
+  /** The Agent this Chat was started for on this ticket, on its main agent's row. */
+  started_agent_id: z.string().nullish(),
   /** Which Chat list the Chat is in; opening it selects that list. */
   retention: retentionSchema.default("active"),
   chat_title: z.string(),

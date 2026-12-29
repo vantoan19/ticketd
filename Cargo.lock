@@ -5587,6 +5587,7 @@ dependencies = [
  "file-id",
  "fs-id",
  "fs2",
+ "icu_normalizer",
  "keyring",
  "nix 0.31.3",
  "percent-encoding",

@@ -42,6 +42,8 @@ pub struct MentioningTicket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub mentioned_at: String,
     pub passages: Vec<MentionPassage>,
     pub next_offset: Option<u32>,
@@ -257,14 +259,14 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |tx| {
             relationships::id(tx, reference)?;
             let total = mentioning_ticket_count(tx, reference)?;
-            let mut statement = tx.prepare_cached(
-                "SELECT t.id, t.reference, t.title, t.status, MAX(COALESCE(a.reported_at, t.updated_at))
+            let mut statement = tx.prepare_cached(&format!(
+                "SELECT t.id, t.reference, t.title, t.status, MAX(COALESCE(a.reported_at, t.updated_at)), {}
                  FROM backlink_passages b JOIN tickets t ON t.id = b.ticket_id
                  LEFT JOIN activities a ON b.activity = 1 AND a.id = b.source_id
                  WHERE b.reference = ?1 AND t.reference <> ?1 AND t.trashed = 0
                  GROUP BY b.ticket_id
-                 ORDER BY 5 DESC, t.number DESC LIMIT ?2 OFFSET ?3",
-            )?;
+                 ORDER BY 5 DESC, t.number DESC LIMIT ?2 OFFSET ?3", crate::statuses::ref_sql("t")
+            ))?;
             let mut rows = statement.query(params![reference, limit.clamp(1, 100), offset])?;
             let mut items = Vec::new();
             while let Some(row) = rows.next()? {
@@ -274,6 +276,7 @@ impl Workspace {
                     reference: row.get(1)?,
                     title: title.chars().take(256).collect(),
                     status: row.get::<_, String>(3)?.parse()?,
+                    project_status: row.get(5)?,
                     mentioned_at: row.get(4)?,
                     passages: page.items,
                     next_offset: page.next_offset,

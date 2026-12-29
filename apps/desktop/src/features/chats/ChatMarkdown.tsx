@@ -639,6 +639,7 @@ export function ChatMarkdown({
           reference={reference}
           {...(resolvedTitle !== undefined && { title: resolvedTitle })}
           {...(linked?.status !== undefined && { status: linked.status })}
+          projectStatus={linked?.project_status}
           {...(isTrashed && { gone: "trashed" })}
           {...(openTicket && { onOpen: openTicket })}
         />

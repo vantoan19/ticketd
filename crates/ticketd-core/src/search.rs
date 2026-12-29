@@ -77,6 +77,8 @@ pub struct TicketFilter {
     pub unlinked: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
+    /// Project statuses by ID; a ticket passes with the kind above or one of these.
+    pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
     /// Individual tag identities remain valid across membership and appearance changes.
     pub tag_ids: Vec<String>,
@@ -85,6 +87,10 @@ pub struct TicketFilter {
     pub family: Option<String>,
     /// Only externally owned tickets of one provider, or only local ones.
     pub source: Option<crate::source::SourceFilter>,
+    /// What fields and the assigned Agent must hold; a ticket passes each entry.
+    pub fields: Vec<crate::TicketFieldFilter>,
+    /// The order within `order`: within each status for Workflow. None is newest first.
+    pub sort: Option<crate::TicketSort>,
     pub order: TicketOrder,
     pub limit: u32,
     pub offset: u32,
@@ -97,12 +103,15 @@ impl Default for TicketFilter {
             unlinked: false,
             plan: None,
             status: None,
+            project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
             tag_groups: vec![],
             availability: None,
             family: None,
             source: None,
+            fields: vec![],
+            sort: None,
             order: TicketOrder::Newest,
             limit: 50,
             offset: 0,
@@ -117,6 +126,8 @@ pub struct TicketMetadata {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -148,6 +159,16 @@ pub struct TicketRow {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<crate::AssignedAgent>,
+    /// The values of its fields, left out when it has none.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::TicketFieldValue>,
     pub trashed: bool,
     pub project_id: Option<String>,
     pub plan_id: Option<String>,
@@ -168,6 +189,11 @@ pub struct TicketRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub cover_image: Option<BoardCardImage>,
+    /// What the list is sorted by, where the row ends with it in place of the age.
+    /// Choices and the Agent are named; a day is `YYYY-MM-DD`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub sort_value: Option<String>,
 }
 
 /// A ticket offered to pick up or link: who it is and when it last changed.
@@ -177,12 +203,19 @@ pub struct ActiveTicket {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub project_id: Option<String>,
     /// Last content or organization change; unknown for legacy tickets with no dated records.
     pub updated_at: Option<String>,
 }
 
-const ACTIVE_COLUMNS: &str = "id, reference, title, status, project_id, updated_at";
+fn active_columns() -> String {
+    format!(
+        "id, reference, title, status, project_id, updated_at, {} AS project_status",
+        crate::statuses::ref_sql("tickets")
+    )
+}
 
 pub(crate) fn active_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActiveTicket> {
     Ok(ActiveTicket {
@@ -198,6 +231,7 @@ pub(crate) fn active_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Activ
         })?,
         project_id: row.get(4)?,
         updated_at: row.get(5)?,
+        project_status: row.get("project_status")?,
     })
 }
 
@@ -213,10 +247,11 @@ pub(crate) fn suggestion_candidates(
     // The first `count` in that order are among the first `count` of the Project and the
     // first `count` of all: at most as many of all's first come from the Project as it
     // has. Each reads the trashed and status index in order and stops.
+    let columns = active_columns();
     let first = |status: &str, count: &str| {
         let changed_last = |project: &str| {
             format!(
-                "SELECT * FROM (SELECT {ACTIVE_COLUMNS}, number FROM tickets WHERE trashed = 0 AND status = {status}{project}
+                "SELECT * FROM (SELECT {columns}, number FROM tickets WHERE trashed = 0 AND status = {status}{project}
                    ORDER BY updated_at DESC, number DESC LIMIT {count})"
             )
         };
@@ -227,7 +262,7 @@ pub(crate) fn suggestion_candidates(
         )
     };
     let mut statement = connection.prepare_cached(&format!(
-        "{} UNION {} UNION SELECT {ACTIVE_COLUMNS}, number FROM tickets WHERE trashed = 0 AND reference IN (SELECT value FROM json_each(?6))
+        "{} UNION {} UNION SELECT {columns}, number FROM tickets WHERE trashed = 0 AND reference IN (SELECT value FROM json_each(?6))
          ORDER BY number DESC",
         first("?2", "?3"),
         first("?4", "?5"),
@@ -350,6 +385,22 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
     }
 }
 
+/// The `ORDER BY` of a page.
+fn order_by(
+    connection: &Connection,
+    filter: &TicketFilter,
+    sorted: &crate::field_views::Sorted,
+) -> Result<String, Error> {
+    Ok(match filter.order {
+        TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
+        TicketOrder::Workflow => crate::statuses::workflow_order_sql(
+            connection,
+            filter.project.as_deref(),
+            &sorted.order,
+        )?,
+    })
+}
+
 /// What a search for some text reads. A trigram index can only narrow a search for three
 /// or more characters; a shorter one matches only what every row shows, the title (and
 /// for `search_tickets` the reference), instead of reading every body.
@@ -424,9 +475,14 @@ impl Workspace {
             sql.push_str(" AND t.plan_id = ?");
             values.push(plan.clone().into());
         }
-        if let Some(status) = filter.status {
-            sql.push_str(" AND t.status = ?");
-            values.push(status.to_string().into());
+        if filter.status.is_some() || !filter.project_statuses.is_empty() {
+            let (any, more) = crate::status_columns::condition(
+                &self.connection,
+                filter.status,
+                &filter.project_statuses,
+            )?;
+            sql.push_str(&any);
+            values.extend(more);
         }
         for tag in &filter.tags {
             let tag = tag.trim().to_lowercase();
@@ -492,6 +548,9 @@ impl Workspace {
                 values.push(provider.clone().into());
             }
         }
+        let (by_field, more) = crate::field_views::conditions(&self.connection, filter)?;
+        sql.push_str(&by_field);
+        values.extend(more);
         Ok((sql, values))
     }
 
@@ -505,13 +564,9 @@ impl Workspace {
                 "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t")
             );
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
-            }
+            let sorted = crate::field_views::sorted(connection, filter)?;
+            sql.push_str(&order_by(connection, filter, &sorted)?);
+            values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
             values.push(i64::from(filter.offset).into());
@@ -528,7 +583,8 @@ impl Workspace {
     /// most recent first.
     pub fn active_tickets(&self, limit: usize) -> Result<Vec<ActiveTicket>, Error> {
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT {ACTIVE_COLUMNS} FROM tickets WHERE trashed = 0 ORDER BY updated_at DESC, number DESC LIMIT ?1"
+            "SELECT {} FROM tickets WHERE trashed = 0 ORDER BY updated_at DESC, number DESC LIMIT ?1",
+            active_columns()
         ))?;
         Ok(statement
             .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], active_from_row)?
@@ -555,17 +611,19 @@ impl Workspace {
         read_scope::run(&self.connection, |connection| {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
+            let sorted = crate::field_views::sorted(connection, filter)?;
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t")
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {}, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                crate::readiness::indicator_sql("t"),
+                crate::statuses::ref_sql("t"),
+                crate::assigned_agent::ref_sql("t"),
+                crate::fields::row_sql("t"),
+                sorted.value
             );
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
-            }
+            sql.push_str(&order_by(connection, filter, &sorted)?);
+            // The row's own column comes before the conditions.
+            values.splice(0..0, sorted.value_values);
+            values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push((i64::from(limit) + i64::from(look_ahead)).into());
             values.push(i64::from(filter.offset).into());
@@ -589,6 +647,9 @@ impl Workspace {
                         updated_at: row.get(7)?,
                         availability: row.get(8)?,
                         local_number: row.get(9)?,
+                        project_status: row.get(10)?,
+                        assigned_agent: row.get(11)?,
+                        fields: row.get::<_, crate::fields::RowFields>(12)?.0,
                         tags: Vec::new(),
                         latest_update: None,
                         source: None,
@@ -598,6 +659,7 @@ impl Workspace {
                         first_unresolved: None,
                         publication_pending: false,
                         cover_image: None,
+                        sort_value: row.get(13)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -624,8 +686,9 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {} FROM tickets t WHERE {trashed} = 0{conditions}",
-                crate::readiness::indicator_sql("t")
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                crate::readiness::indicator_sql("t"),
+                crate::statuses::ref_sql("t")
             );
             if let Some(selection) = selection {
                 let (column, named) = match selection {
@@ -643,13 +706,9 @@ impl Workspace {
                 ));
                 values.extend(named.iter().cloned().map(Value::from));
             }
-            match filter.order {
-                TicketOrder::Newest => sql.push_str(" ORDER BY t.number DESC"),
-                TicketOrder::Workflow => sql.push_str(&format!(
-                    " ORDER BY {}, t.number DESC",
-                    Status::workflow_order_sql("t.status")
-                )),
-            }
+            let sorted = crate::field_views::sorted(tx, filter)?;
+            sql.push_str(&order_by(tx, filter, &sorted)?);
+            values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
             values.push(i64::from(filter.offset).into());
@@ -673,6 +732,7 @@ impl Workspace {
                         plan_id: row.get(6)?,
                         availability: row.get(8)?,
                         updated_at: row.get(7)?,
+                        project_status: row.get(9)?,
                         source: None,
                         prerequisites: None,
                     })
@@ -728,14 +788,7 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut counts = StatusCounts::default();
             for (status, count) in rows {
-                match status.parse::<Status>()? {
-                    Status::Todo => counts.todo = count,
-                    Status::InProgress => counts.in_progress = count,
-                    Status::InReview => counts.in_review = count,
-                    Status::Done => counts.done = count,
-                    Status::Canceled => counts.canceled = count,
-                    Status::Duplicate => counts.duplicate = count,
-                }
+                counts.add(status.parse()?, count);
             }
             Ok(counts)
         })

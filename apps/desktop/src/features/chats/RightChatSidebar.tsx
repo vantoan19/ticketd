@@ -458,7 +458,12 @@ const RailRecordRow = memo(function RailRecordRow({
   const menu = useChatMenuActions();
   const icon =
     record.kind === "ticket" ? (
-      <StatusIcon status={record.status} size={14} decorative />
+      <StatusIcon
+        status={record.status}
+        own={record.project_status}
+        size={14}
+        decorative
+      />
     ) : record.kind === "project" ? (
       <ProjectIcon project={record} />
     ) : record.kind === "plan" ? (

@@ -8,8 +8,8 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 use serde_json::json;
 use ticketd_core::{
-    self, ContextOptions, Error, ProjectRemoteChange, Status, Ticket, TicketChange, TicketFilter,
-    TicketPatch, Workspace,
+    self, ContextOptions, Error, ProjectRemoteChange, ProjectStatusEdit, Status, Ticket,
+    TicketChange, TicketFilter, TicketPatch, TicketTagColor, Workspace,
     source::{
         ConnectSourceAction, Conversation, ConversationEntry, DuplicateTarget, Engine,
         ExternalComment, ExternalEvent, ExternalEventKind, ExternalIdentity, ExternalIssue,
@@ -3419,6 +3419,8 @@ fn a_change_a_refresh_brings_in_starts_an_automation_narrowed_to_that_source() {
                 trigger: Some(Trigger::StatusChanged {
                     to: Some(Status::Done),
                     from: None,
+                    to_project_status: None,
+                    from_project_status: None,
                 }),
                 conditions: vec![Condition::Source {
                     any_of: vec![source.into()],
@@ -3694,4 +3696,58 @@ fn ready_and_blocked_agree_on_every_read() {
             assert_eq!(metadata, Some(expected), "metadata, {name}");
         }
     }
+}
+
+#[test]
+fn a_tracked_issue_follows_a_deleted_status_and_closes_and_reopens_to_the_defaults() {
+    let mut f = Fixture::new();
+    f.publish(issue(1, "Film the reel"), true);
+    f.refresh();
+    let reference = "T-KQ1";
+    let checkout = tempfile::tempdir().unwrap();
+    let project = f
+        .workspace
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    for (name, kind) in [
+        ("Drafting", Status::InProgress),
+        ("Published", Status::Done),
+    ] {
+        f.workspace
+            .add_project_status(&project, name, kind, TicketTagColor::Teal, None)
+            .unwrap();
+    }
+    f.workspace
+        .edit_project_status(
+            &project,
+            "Published",
+            ProjectStatusEdit {
+                default: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.workspace
+        .change_ticket(
+            reference,
+            TicketPatch {
+                project_id: Some(Some(project.clone())),
+                project_status: Some("Drafting".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let shown = |f: &Fixture| f.ticket(1).project_status.unwrap().name;
+    f.workspace
+        .delete_project_status(&project, "Drafting", Some("In progress"), None)
+        .unwrap();
+    assert_eq!(shown(&f), "In progress");
+
+    f.set_state(1, closed(StateCategory::Completed));
+    f.refresh_at("2026-02-02T00:00:00Z");
+    assert_eq!(shown(&f), "Published");
+    f.set_state(1, ExternalState::named(StateCategory::Open, "Open"));
+    f.refresh_at("2026-02-03T00:00:00Z");
+    assert_eq!(shown(&f), "Todo");
 }

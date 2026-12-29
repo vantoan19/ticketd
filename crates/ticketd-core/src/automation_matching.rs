@@ -25,6 +25,7 @@ pub(crate) fn event_kind(trigger: Option<&Trigger>) -> Option<WorkspaceEventType
         Trigger::TagAdded { .. } => Some(WorkspaceEventType::TicketTagAdded),
         Trigger::TagRemoved { .. } => Some(WorkspaceEventType::TicketTagRemoved),
         Trigger::ActivityCreated => Some(WorkspaceEventType::ActivityCreated),
+        Trigger::AgentAssigned => Some(WorkspaceEventType::TicketAssigned),
         Trigger::Schedule { .. } | Trigger::ByHand => None,
     }
 }
@@ -36,7 +37,9 @@ pub(crate) fn event_kind(trigger: Option<&Trigger>) -> Option<WorkspaceEventType
 /// source brought in counts like one made here.
 pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent) -> bool {
     match event.actor {
-        WorkspaceActor::Automation | WorkspaceActor::WorkspaceSync => return false,
+        WorkspaceActor::Automation
+        | WorkspaceActor::WorkspaceSync
+        | WorkspaceActor::StatusSetup => return false,
         WorkspaceActor::Person | WorkspaceActor::Sync => {}
     }
     if event_kind(trigger) != Some(event.kind) {
@@ -46,10 +49,32 @@ pub(crate) fn matches_trigger(trigger: Option<&Trigger>, event: &WorkspaceEvent)
     let now = |field: &str| changed(&event.current, field);
     match trigger {
         Some(Trigger::TicketCreated | Trigger::TicketUpdated | Trigger::ActivityCreated) => true,
-        Some(Trigger::StatusChanged { to, from }) => {
-            to.is_some_and(|to| now("status") == Some(&json!(to)))
-                && from.is_none_or(|from| was("status") == Some(&json!(from)))
+        Some(Trigger::StatusChanged {
+            to,
+            from,
+            to_project_status,
+            from_project_status,
+        }) => {
+            let reached = match to_project_status {
+                // A change of the status's own kind leaves the ticket in it.
+                Some(id) => {
+                    was("project_status") != now("project_status")
+                        && now("project_status") == Some(&json!(id))
+                }
+                // A move within a kind does not start what waits for the kind.
+                None => {
+                    was("status") != now("status")
+                        && to.is_some_and(|to| now("status") == Some(&json!(to)))
+                }
+            };
+            reached
+                && match from_project_status {
+                    Some(id) => was("project_status") == Some(&json!(id)),
+                    None => from.is_none_or(|from| was("status") == Some(&json!(from))),
+                }
         }
+        // Clearing the Agent assigns none.
+        Some(Trigger::AgentAssigned) => now("assigned_agent").is_some_and(|agent| !agent.is_null()),
         Some(Trigger::TagAdded { tag }) => now("tag") == Some(&json!(tag)),
         Some(Trigger::TagRemoved { tag }) => was("tag") == Some(&json!(tag)),
         Some(Trigger::Schedule { .. } | Trigger::ByHand) | None => false,

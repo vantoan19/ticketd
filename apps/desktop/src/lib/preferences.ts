@@ -26,6 +26,14 @@ const preferencesSchema = z.object({
   /** When each Project and Plan was last opened here, by id. */
   sidebarOpened: z.record(z.string(), z.number()).catch({}),
   ticketRows: z.enum(["detailed", "simple"]).catch("simple"),
+  /** "Sort by" of each list, by Project ID, "all" or "unlinked"; unset is newest created. */
+  ticketSort: z
+    .record(
+      z.string(),
+      z.object({ by: z.string(), name: z.string(), descending: z.boolean() }),
+    )
+    .optional()
+    .catch(undefined),
   followCreated: z.boolean().catch(true),
   /** Settings > Attention > Chat notifications. On by default; it takes effect once notifications are allowed. */
   notifyChats: z.boolean().catch(true),

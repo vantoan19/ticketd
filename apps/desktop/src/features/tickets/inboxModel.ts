@@ -53,11 +53,16 @@ export function summarize(
         ? entry.deleted
           ? "Update deleted"
           : `New update: ${progressBrief(entry.to_value)}`
-        : describeChange(entry.kind, entry.from_value, entry.to_value, {
-            project: () => undefined,
-            plan: () => undefined,
-            source: (id) => providerName(id, sources),
-          });
+        : describeChange(
+            entry.kind,
+            entry.from_project_status?.name ?? entry.from_value,
+            entry.to_project_status?.name ?? entry.to_value,
+            {
+              project: () => undefined,
+              plan: () => undefined,
+              source: (id) => providerName(id, sources),
+            },
+          );
   return entry.editing_agent
     ? `${base} · ${providerName(entry.editing_agent, sources)}`
     : base;
@@ -121,6 +126,11 @@ export function snoozeInstant(choice: SnoozeChoice, now: Date): string {
 
 export type AttentionContext = {
   statuses: ReadonlyMap<string, string>;
+  /** The Project status each reviewed ticket shows now. */
+  projectStatuses?: ReadonlyMap<
+    string,
+    { id: string; name: string; color: string }
+  >;
   /** Explicit device-local Undo restores one original review against an exact host transition. */
   restoredReviews?: ReadonlyMap<number, HistoryEntry>;
   reminders: ReadonlyMap<string, string | null>;

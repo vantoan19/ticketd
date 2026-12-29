@@ -1,11 +1,13 @@
 import type {
   BrowseTicket,
   DuplicateTarget,
+  Project,
   Ticket,
   ExternalSource,
 } from "@/lib/api/client";
 import type { SourceEntry } from "@/lib/api/sources";
-import { ticketStatuses } from "@/lib/statuses";
+import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
+import { statusChoices, type BoardColumnSpec } from "./board-columns";
 
 /** External choices come from the core; retained provenance does not imply ownership. */
 export function ticketStatusChoices(ticket: BrowseTicket): readonly string[] {
@@ -22,6 +24,29 @@ export function attribution(
 ): string {
   const entry = sources.find(({ source }) => source.provider === agent);
   return entry ? `Changed on ${entry.source.name}` : agent;
+}
+
+/**
+ * What every status menu offers for a ticket: its Project's own statuses, else
+ * the kinds, and only those its source allows.
+ */
+export function ticketStatusOptions(
+  ticket: BrowseTicket,
+  projects: readonly Project[],
+): readonly BoardColumnSpec[] {
+  const kinds = ticketStatusChoices(ticket);
+  const statuses = projects.find(
+    (project) => project.id === ticket.project_id,
+  )?.statuses;
+  if (!statuses?.length)
+    return kinds.map((kind) => ({
+      id: kind,
+      kind: kind as TicketStatus,
+      name: kind,
+    }));
+  return statusChoices(statuses, ticket.status).filter(({ kind }) =>
+    kinds.includes(kind),
+  );
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */

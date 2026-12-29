@@ -63,7 +63,7 @@ export function LinkedItems({
               variant="ghost"
               onClick={() => onOpenTicket?.(ticket.reference)}
             >
-              <StatusIcon status={ticket.status} />
+              <StatusIcon status={ticket.status} own={ticket.project_status} />
               <span className="connected-label">
                 <Reference>{ticket.reference}</Reference> {ticket.title}
               </span>

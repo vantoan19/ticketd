@@ -1,4 +1,5 @@
 import { useContext, useState } from "react";
+import { statusWord } from "@/lib/statuses";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -192,8 +193,13 @@ function MentioningTicket({
         >
           {index === 0 && (
             <span className="backlink-heading">
-              <span role="img" aria-label={link.status}>
-                <StatusIcon status={link.status} size={14} decorative />
+              <span role="img" aria-label={statusWord(link)}>
+                <StatusIcon
+                  status={link.status}
+                  own={link.project_status}
+                  size={14}
+                  decorative
+                />
               </span>
               <Reference>{link.reference}</Reference>
               <strong>{link.title}</strong>
