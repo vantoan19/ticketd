@@ -243,6 +243,7 @@ pub use tag_filters::LibraryTagFilter;
 mod tags;
 mod ticket_documents;
 mod ticket_tag_group_organizing;
+pub mod today;
 pub use ticket_tag_group_organizing::RemovedTicketTagGroup;
 mod scoped_tags;
 pub use scoped_tags::TagCollection;
@@ -616,6 +617,10 @@ pub enum Error {
     LegacyEffortWorkspace,
     #[error("request ID was already used for different content: {0}")]
     RequestConflict(String),
+    #[error("Today: {0}")]
+    InvalidToday(String),
+    #[error("the to-do changed since that action")]
+    TodayUndoChanged,
     #[error("request ID must not be empty")]
     EmptyRequestId,
     #[error("request serialization error: {0}")]

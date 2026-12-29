@@ -70,6 +70,9 @@ enum WritePreparation {
 
 write_requests! {
     workspace;
+    Today {
+        action: crate::today::TodayAction,
+    } => WriteResult::Today(workspace.apply_today(action)?),
     RemoveRemoteAttachment {
         id: String,
     } => {
@@ -922,6 +925,7 @@ write_requests! {
 // Results are owned at the public boundary; boxing tickets would complicate every caller.
 #[allow(clippy::large_enum_variant)]
 pub enum WriteResult {
+    Today(crate::today::TodayChange),
     RemoteAttachmentRemoved(crate::RemoteAttachmentRemoval),
     Attachment(crate::Attachment),
     Document(Document),
@@ -1134,6 +1138,13 @@ impl Workspace {
                 )
                 .map(WriteResult::Attachment);
         }
+        let generated;
+        let request_id = if request_id.is_none() && matches!(request, WriteRequest::Today { .. }) {
+            generated = uuid::Uuid::new_v4().to_string();
+            Some(generated.as_str())
+        } else {
+            request_id
+        };
         self.recover_uploads()?;
         // File coordination must precede BEGIN; nested workflows reuse this scope.
         let _file_moves = if request.preparation() == WritePreparation::AttachmentFileLock {
@@ -1170,6 +1181,12 @@ impl Workspace {
             let outcome = workspace.execute_write(request)?;
             if let Some(id) = request_id {
                 write_scope::save_outcome(&workspace.connection, id, &canonical, &outcome)?;
+                if let WriteResult::Today(ref change) = outcome
+                    && (change.previous_todo.as_ref() != Some(&change.todo)
+                        || change.previous_tick != change.tick)
+                {
+                    workspace.remember_today_write(id)?;
+                }
             }
             Ok(outcome)
         })
