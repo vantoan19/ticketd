@@ -151,3 +151,23 @@ impl Snapshot {
             .collect()
     }
 }
+
+pub(crate) fn remove_plugin_sign_ins(db: &Connection, prefix: &str) -> Result<Vec<Uuid>, Error> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT reference FROM connector_sign_ins
+         WHERE instr(connector, ?1) = 1 AND reference IS NOT NULL",
+    )?;
+    let references = statement
+        .query_map([prefix], |row| row.get::<_, String>(0))?
+        .map(|reference| Uuid::parse_str(&reference?).map_err(|_| ConnectorFailure::Damaged.into()))
+        .collect::<Result<_, Error>>()?;
+    db.execute(
+        "DELETE FROM connector_sign_ins WHERE instr(connector, ?1) = 1",
+        [prefix],
+    )?;
+    db.execute(
+        "DELETE FROM connector_tool_settings WHERE instr(connector, ?1) = 1",
+        [prefix],
+    )?;
+    Ok(references)
+}

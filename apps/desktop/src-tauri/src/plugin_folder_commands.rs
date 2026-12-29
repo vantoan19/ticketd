@@ -347,6 +347,29 @@ fn plugin_folder_cancel(
     Ok(())
 }
 
+#[tauri::command]
+fn plugin_folder_preview_removal(
+    name: String,
+    sources: State<'_, SourceRegistry>,
+) -> Result<ticketd_core::plugins::PluginRemoval, BridgeFailure> {
+    Ok(crate::open_workspace()?.preview_plugin_removal(&sources.plugins(), &name)?)
+}
+
+#[tauri::command]
+fn plugin_folder_remove(
+    confirmation: ticketd_core::plugins::PluginRemoval,
+    sources: State<'_, SourceRegistry>,
+    operations: State<'_, PluginFolderOperations>,
+) -> Result<(), BridgeFailure> {
+    crate::open_workspace()?.remove_plugin(&sources.plugins(), &confirmation)?;
+    let prefix = format!("plugin:{}:", confirmation.name.replace('.', "-"));
+    operations
+        .resume_failures
+        .lock()?
+        .retain(|id, _| !id.starts_with(&prefix));
+    Ok(())
+}
+
 command_family![
     take_plugin_folder_request: blocking,
     list_plugin_folders: blocking,
@@ -355,4 +378,6 @@ command_family![
     plugin_folder_develop: blocking,
     plugin_folder_approve,
     plugin_folder_cancel: blocking,
+    plugin_folder_preview_removal: blocking,
+    plugin_folder_remove: blocking,
 ];

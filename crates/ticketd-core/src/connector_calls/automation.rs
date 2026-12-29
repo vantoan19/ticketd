@@ -347,6 +347,74 @@ fn prune_approvals(db: &Connection, agent: Option<&str>) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AffectedAutomationAgent {
+    pub id: String,
+    pub name: String,
+}
+
+struct PluginAgent {
+    agent: AffectedAutomationAgent,
+    trashed: bool,
+    requests: BTreeSet<String>,
+}
+
+fn plugin_agents(db: &Connection, prefix: &str) -> Result<Vec<PluginAgent>, Error> {
+    let mut query = db.prepare(
+        "SELECT id, name, trashed, connector_requests FROM automation_agents
+         WHERE EXISTS (
+             SELECT 1 FROM json_each(connector_requests)
+             WHERE instr(value, ?1) = 1
+         ) ORDER BY name, id",
+    )?;
+    Ok(query
+        .query_map([&encode_id(prefix)], |row| {
+            Ok((
+                AffectedAutomationAgent {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                },
+                row.get::<_, bool>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .map(|row| {
+            let (agent, trashed, requests) = row?;
+            Ok(PluginAgent {
+                agent,
+                trashed,
+                requests: serde_json::from_str(&requests)?,
+            })
+        })
+        .collect::<Result<_, Error>>()?)
+}
+
+pub(crate) fn plugin_affected_agents(
+    db: &Connection,
+    prefix: &str,
+) -> Result<Vec<AffectedAutomationAgent>, Error> {
+    Ok(plugin_agents(db, prefix)?
+        .into_iter()
+        .filter(|entry| !entry.trashed)
+        .map(|entry| entry.agent)
+        .collect())
+}
+
+pub(crate) fn forget_plugin(db: &Connection, prefix: &str) -> Result<(), Error> {
+    let encoded = encode_id(prefix);
+    for mut entry in plugin_agents(db, prefix)? {
+        entry
+            .requests
+            .retain(|request| !connector_id(request).starts_with(&encoded));
+        store_requests(db, &entry.agent.id, &entry.requests)?;
+    }
+    db.execute(
+        "DELETE FROM automation_connector_choices WHERE instr(connector, ?1) = 1",
+        [prefix],
+    )?;
+    Ok(())
+}
+
 fn check_requested(db: &Connection, agent: &str, id: &str) -> Result<(), Error> {
     if !requests(db, agent)?.contains(id) {
         return Err(Error::Chat(

@@ -21,6 +21,7 @@ import {
   pluginFoldersClient,
   type InstalledPlugin,
   type PluginProgram,
+  type PluginRemoval,
   type PluginUpdateReview,
 } from "@/lib/api/plugin-folders";
 import { pluginsClient, type PluginConnector } from "@/lib/api/plugins";
@@ -30,6 +31,7 @@ import {
   PluginFolderContents,
   PluginProgramWarning,
 } from "./PluginFolderContents";
+import { PluginRemovalDialog } from "./PluginRemovalDialog";
 import { pluginByline } from "./plugin-folder-byline";
 
 type Review = { development: boolean } | { update: PluginUpdateReview };
@@ -39,12 +41,15 @@ export function InstalledPluginDetails({
   connectors,
   onBack,
   onChanged,
+  onRemoved,
 }: {
   plugin: InstalledPlugin;
   connectors: PluginConnector[];
   onBack: () => void;
   onChanged: (plugin?: InstalledPlugin) => void;
+  onRemoved: () => void;
 }) {
+  const [removal, setRemoval] = useState<PluginRemoval | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,17 +131,19 @@ export function InstalledPluginDetails({
         stopped && <StatusLabel tone="attention">Stopped</StatusLabel>
       }
       lede={
-        plugin.changes_pending
-          ? "Its files changed. It stays off until you approve the changes."
-          : (firstStopped?.program_error ??
-            (firstStopped
-              ? "Its program stopped repeatedly. ticketd waits for you to start it again."
-              : pluginByline(plugin.folder)))
+        plugin.removal_pending
+          ? "Finish removing this plugin. Its programs and connectors are stopped."
+          : plugin.changes_pending
+            ? "Its files changed. It stays off until you approve the changes."
+            : (firstStopped?.program_error ??
+              (firstStopped
+                ? "Its program stopped repeatedly. ticketd waits for you to start it again."
+                : pluginByline(plugin.folder)))
       }
       onBack={onBack}
       scrollTitleIntoView
       headerAction={
-        plugin.changes_pending ? (
+        plugin.removal_pending ? null : plugin.changes_pending ? (
           <Button
             type="button"
             size="sm"
@@ -190,68 +197,98 @@ export function InstalledPluginDetails({
         origin={plugin.origin}
         stopped={plugin.changes_pending}
       />
-      <SettingsSection title="Updates">
-        <SettingsList>
-          <SettingsRow
-            title="Development mode"
-            description="Keep running when files in this folder change. For plugins you’re writing."
-            trailing={
-              <Switch
-                size="compact"
-                aria-label="Development mode"
-                checked={plugin.development}
-                disabled={busy}
-                onCheckedChange={(enabled) => {
-                  const active = document.activeElement;
-                  if (active instanceof HTMLElement)
-                    showReview({ development: enabled }, active);
-                }}
-              />
-            }
-          />
-          {stoppedPrograms.slice(1).map((connector) => (
+      {!plugin.removal_pending && (
+        <SettingsSection title="Updates">
+          <SettingsList>
             <SettingsRow
-              key={connector.id}
-              title={connector.name}
-              description={
-                connector.program_error ?? "The program stopped repeatedly."
-              }
+              title="Development mode"
+              description="Keep running when files in this folder change. For plugins you’re writing."
               trailing={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
+                <Switch
+                  size="compact"
+                  aria-label="Development mode"
+                  checked={plugin.development}
                   disabled={busy}
-                  onClick={() => tryAgain(connector)}
-                >
-                  Try again
-                </Button>
+                  onCheckedChange={(enabled) => {
+                    const active = document.activeElement;
+                    if (active instanceof HTMLElement)
+                      showReview({ development: enabled }, active);
+                  }}
+                />
               }
             />
-          ))}
-          <SettingsListFooter
-            actions={
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  void run("open the plugin folder", () =>
-                    workspaceClient.reveal(plugin.origin),
-                  );
-                }}
-              >
-                Show folder
-              </Button>
-            }
-          >
-            {plugin.development
-              ? "Development mode is on for this folder. Changes run without another approval."
-              : "ticketd stops this plugin when its files change, until you approve them."}
-          </SettingsListFooter>
-        </SettingsList>
-      </SettingsSection>
+            {stoppedPrograms.slice(1).map((connector) => (
+              <SettingsRow
+                key={connector.id}
+                title={connector.name}
+                description={
+                  connector.program_error ?? "The program stopped repeatedly."
+                }
+                trailing={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => tryAgain(connector)}
+                  >
+                    Try again
+                  </Button>
+                }
+              />
+            ))}
+            <SettingsListFooter
+              actions={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    void run("open the plugin folder", () =>
+                      workspaceClient.reveal(plugin.origin),
+                    );
+                  }}
+                >
+                  Show folder
+                </Button>
+              }
+            >
+              {plugin.development
+                ? "Development mode is on for this folder. Changes run without another approval."
+                : "ticketd stops this plugin when its files change, until you approve them."}
+            </SettingsListFooter>
+          </SettingsList>
+        </SettingsSection>
+      )}
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={(event) => {
+            opener.current = event.currentTarget;
+            void run("review the plugin removal", async () => {
+              setRemoval(
+                await pluginFoldersClient.previewRemoval(plugin.folder.name),
+              );
+            });
+          }}
+        >
+          {plugin.removal_pending ? "Finish removal…" : "Remove plugin…"}
+        </Button>
+      </div>
+      {removal && (
+        <PluginRemovalDialog
+          plugin={plugin}
+          initial={removal}
+          returnFocus={opener}
+          onClose={() => setRemoval(null)}
+          onChanged={onChanged}
+          onRemoved={onRemoved}
+        />
+      )}
       {review && (
         <DialogShell
           open={reviewOpen}

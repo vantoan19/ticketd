@@ -6,6 +6,7 @@ mod program_launch;
 mod program_wire;
 pub(crate) mod programs;
 mod registry;
+mod removal;
 mod review;
 mod server;
 pub(crate) mod store;
@@ -14,6 +15,7 @@ pub use folder::{
 };
 pub use programs::{Answer, Fault, Given, Program, ProgramTrial, Purpose, StartError};
 pub use registry::{ApprovedPlugin, PluginRegistry, PreparedPlugin};
+pub use removal::PluginRemoval;
 pub use review::PluginReview;
 use server::ServerDescriptor;
 pub use server::{ProgramDescriptor, RemoteDescriptor, SignInField};

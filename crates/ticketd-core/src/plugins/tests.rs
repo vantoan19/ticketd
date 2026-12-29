@@ -392,11 +392,16 @@ fn only_an_approved_copy_can_supply_an_online_connector() {
 
 #[test]
 fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
-    let origin = folder("acme.changes", r#""docs":{"type":"streamable-http",
-        "url":"https://docs.example/mcp","extensions":{"dev.ticketd":{"tools":{"get":{"kind":"read"}}}}}"#);
+    let origin = folder(
+        "acme.changes",
+        r#""docs":{"type":"streamable-http",
+        "url":"https://docs.example/mcp","extensions":{"dev.ticketd":{"tools":{"get":{"kind":"read"}}}}}"#,
+    );
     let storage = tempfile::tempdir().unwrap();
     let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
-    let approved = plugins.add(plugins.prepare(origin.path()).unwrap()).unwrap();
+    let approved = plugins
+        .add(plugins.prepare(origin.path()).unwrap())
+        .unwrap();
     fs::create_dir(origin.path().join("__pycache__")).unwrap();
     fs::write(origin.path().join("__pycache__/generated.pyc"), "cache").unwrap();
     fs::write(approved.installed.join("generated"), "cache").unwrap();
@@ -404,8 +409,10 @@ fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
 
     let file = origin.path().join("mcp.json");
     let original = fs::read_to_string(&file).unwrap();
-    let changed = original.replace("docs.example", "other.example")
-        .replace(r#""get":{"kind":"read"}"#, r#""get":{"kind":"read"},"search":{"kind":"read"}"#);
+    let changed = original.replace("docs.example", "other.example").replace(
+        r#""get":{"kind":"read"}"#,
+        r#""get":{"kind":"read"},"search":{"kind":"read"}"#,
+    );
     fs::write(&file, &changed).unwrap();
     assert!(plugins.with_current(&approved, || ()).unwrap().is_none());
     fs::write(&file, &original).unwrap();
@@ -414,8 +421,14 @@ fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
     let (staged, review) = plugins.prepare_update("acme.changes").unwrap();
     let review = serde_json::to_value(review).unwrap();
     assert_eq!(review["changed_files"], 1);
-    assert_eq!(review["servers"][0]["new_tools"], serde_json::json!(["search"]));
-    assert_eq!(review["servers"][0]["added_hosts"], serde_json::json!(["other.example"]));
+    assert_eq!(
+        review["servers"][0]["new_tools"],
+        serde_json::json!(["search"])
+    );
+    assert_eq!(
+        review["servers"][0]["added_hosts"],
+        serde_json::json!(["other.example"])
+    );
     assert_eq!(review["servers"][0]["changed_tools"], serde_json::json!([]));
     drop(staged);
     assert!(plugins.look().unwrap()[0].changes_pending);
@@ -435,10 +448,15 @@ fn folder_edits_pause_everything_until_the_reviewed_copy_is_approved() {
 
 #[test]
 fn development_uses_the_original_folder_and_turning_it_off_requires_changed_files_to_be_reviewed() {
-    let origin = folder("acme.develop", r#""local":{"type":"stdio","command":"node"}"#);
+    let origin = folder(
+        "acme.develop",
+        r#""local":{"type":"stdio","command":"node"}"#,
+    );
     let storage = tempfile::tempdir().unwrap();
     let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
-    let approved = plugins.add(plugins.prepare(origin.path()).unwrap()).unwrap();
+    let approved = plugins
+        .add(plugins.prepare(origin.path()).unwrap())
+        .unwrap();
     let development = plugins.develop("acme.develop", true).unwrap();
     assert!(development.development);
     assert_eq!(development.installed, origin.path().canonicalize().unwrap());
@@ -497,9 +515,14 @@ while IFS= read -r request; do
             esac;;
     esac
 done
+if [ "$MODE" = "resistant" ]; then
+    trap '' TERM
+    while :; do /bin/sleep 1; done
+fi
 "#;
 
     struct Fixture {
+        _origin: tempfile::TempDir,
         _registry_root: tempfile::TempDir,
         registry: PluginRegistry,
         approved: ApprovedPlugin,
@@ -524,6 +547,7 @@ done
             let data = extension_path.join(".agent-plugins/plugin-data/local-program");
             assert!(!data.exists(), "approval does not start the program");
             Self {
+                _origin: origin,
                 _registry_root: root,
                 registry,
                 approved,
@@ -560,6 +584,81 @@ done
                 .map(str::to_owned)
                 .collect()
         }
+    }
+
+    #[tokio::test]
+    async fn removal_stops_resistant_programs_before_deleting_data() {
+        let fixture = Fixture::new();
+        fixture
+            .start(Purpose::Tools, "resistant", "fixture")
+            .await
+            .unwrap();
+        fixture
+            .start(Purpose::Tickets, "resistant", "fixture")
+            .await
+            .unwrap();
+        let pids = fixture.observed("starts");
+        assert_eq!(pids.len(), 2);
+        let workspace_path = fixture._registry_root.path().join("removal.sqlite3");
+        let registry = fixture.registry.clone();
+        tokio::task::spawn_blocking(move || {
+            let workspace =
+                crate::Workspace::open_with_keys(&workspace_path, crate::keys::Keys::memory())
+                    .unwrap();
+            let preview = workspace
+                .preview_plugin_removal(&registry, "local.program")
+                .unwrap();
+            workspace.remove_plugin(&registry, &preview).unwrap();
+        })
+        .await
+        .unwrap();
+        for pid in pids {
+            let status = std::process::Command::new("/bin/kill")
+                .args(["-0", &pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(
+                !status.success(),
+                "removed plugin process {pid} is still running"
+            );
+        }
+        assert!(!fixture.data.exists());
+        assert!(fixture.approved.origin.join("server").is_file());
+    }
+
+    #[test]
+    fn removal_can_resume_after_plugin_data_could_not_be_deleted() {
+        let fixture = Fixture::new();
+        let workspace_path = fixture._registry_root.path().join("removal.sqlite3");
+        let workspace =
+            crate::Workspace::open_with_keys(&workspace_path, crate::keys::Keys::memory()).unwrap();
+        fs::create_dir_all(fixture.data.parent().unwrap()).unwrap();
+        fs::write(&fixture.data, "this is not a directory").unwrap();
+
+        let preview = workspace
+            .preview_plugin_removal(&fixture.registry, "local.program")
+            .unwrap();
+        assert!(
+            workspace
+                .remove_plugin(&fixture.registry, &preview)
+                .is_err()
+        );
+        assert!(fixture.registry.list().unwrap()[0].removal_pending);
+        assert_eq!(
+            fixture
+                .registry
+                .with_current(&fixture.approved, || ())
+                .unwrap(),
+            None
+        );
+        assert!(fixture.registry.prepare(&fixture.approved.origin).is_err());
+
+        fs::remove_file(&fixture.data).unwrap();
+        workspace
+            .remove_plugin(&fixture.registry, &preview)
+            .unwrap();
+        assert!(fixture.registry.list().unwrap().is_empty());
     }
 
     #[tokio::test]

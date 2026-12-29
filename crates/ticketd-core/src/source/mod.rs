@@ -1070,28 +1070,7 @@ impl Workspace {
             if configured_source(transaction, id)?.is_none() {
                 return Err(unknown_connection(id));
             }
-            let sources = configured_sources(transaction)?;
-            let now = clock(transaction, None)?;
-            for ticket in configured_storage::tracked(transaction, None)? {
-                if ticket
-                    .connection(&sources)
-                    .map(|source| source.saved.id.as_str())
-                    == Some(id)
-                {
-                    transaction.execute(
-                        "INSERT INTO source_connection_removals (ticket_id, removed_at) VALUES (?1, ?2)",
-                        params![ticket.ticket_id, now],
-                    )?;
-                    transaction.execute(
-                        "UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1",
-                        [ticket.ticket_id],
-                    )?;
-                }
-            }
-            // Foreign keys discard only device-local bindings and run state.
-            // Publication attempts themselves remain intact and keep blocking a second create.
-            transaction.execute("DELETE FROM source_connections WHERE id = ?1", [id])?;
-            Ok(())
+            remove_connections(transaction, &[id])
         })
     }
 
@@ -1756,6 +1735,81 @@ fn next_connection_id(connection: &Connection, provider: &str) -> Result<String,
         }
     }
     Err(Error::NotFound("an unused source connection ID".into()))
+}
+
+fn connection_tickets(db: &rusqlite::Connection, ids: &[&str]) -> Result<Vec<String>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sources = configured_sources(db)?;
+    Ok(configured_storage::tracked(db, None)?
+        .into_iter()
+        .filter(|ticket| {
+            ticket
+                .connection(&sources)
+                .is_some_and(|source| ids.contains(&source.saved.id.as_str()))
+        })
+        .map(|ticket| ticket.ticket_id)
+        .collect())
+}
+
+fn remove_connections(db: &rusqlite::Connection, ids: &[&str]) -> Result<(), Error> {
+    let now = clock(db, None)?;
+    for ticket in connection_tickets(db, ids)? {
+        db.execute(
+            "INSERT INTO source_connection_removals (ticket_id, removed_at) VALUES (?1, ?2)",
+            params![ticket, now],
+        )?;
+        db.execute(
+            "UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1",
+            [&ticket],
+        )?;
+    }
+    // Publication attempts survive along with the imported tickets.
+    for id in ids {
+        db.execute("DELETE FROM source_connections WHERE id = ?1", [id])?;
+    }
+    Ok(())
+}
+
+fn plugin_source_ids(
+    db: &rusqlite::Connection,
+    providers: &[String],
+) -> Result<Vec<String>, Error> {
+    let mut statement =
+        db.prepare("SELECT id FROM source_connections WHERE provider = ?1 ORDER BY id")?;
+    let mut ids = Vec::new();
+    for provider in providers {
+        ids.extend(
+            statement
+                .query_map([provider], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
+    }
+    Ok(ids)
+}
+
+pub(crate) fn plugin_retained_tickets(
+    db: &rusqlite::Connection,
+    providers: &[String],
+) -> Result<usize, Error> {
+    let ids = plugin_source_ids(db, providers)?;
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    Ok(connection_tickets(db, &ids)?.len())
+}
+
+pub(crate) fn remove_plugin_sources(
+    db: &rusqlite::Connection,
+    providers: &[String],
+) -> Result<Vec<uuid::Uuid>, Error> {
+    let ids = plugin_source_ids(db, providers)?;
+    let mut references = Vec::new();
+    for id in &ids {
+        references.extend(crate::keys::Keys::source_references(db, id)?.into_values());
+    }
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    remove_connections(db, &ids)?;
+    Ok(references)
 }
 
 // The public settings omit device-local check answers and the compare-and-write revision.

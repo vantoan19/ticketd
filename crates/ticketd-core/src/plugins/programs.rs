@@ -612,6 +612,21 @@ impl PluginRegistry {
         let _ = wait(async move { registry.end_plugin(&name).await });
     }
 
+    pub(super) fn end_for_removal(&self, name: &str) -> io::Result<()> {
+        let registry = self.clone();
+        let name = name.to_owned();
+        let stopped = wait(async move {
+            end_matching(|key| key.store == registry.approved && key.plugin == name).await
+        })?;
+        if stopped {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "The plugin's programs are still stopping. Try removing it again.",
+            ))
+        }
+    }
+
     fn program_key(&self, name: &str, server: &str, purpose: Purpose) -> Key {
         Key {
             store: self.approved.clone(),
@@ -668,7 +683,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-async fn end_matching(matches: impl Fn(&Key) -> bool) {
+async fn end_matching(matches: impl Fn(&Key) -> bool) -> bool {
     let matched: Vec<_> = slots()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -684,12 +699,20 @@ async fn end_matching(matches: impl Fn(&Key) -> bool) {
         ending.spawn(async move {
             let mut slot = slot.state.lock().await;
             slot.crashes.clear();
-            if let Some(running) = slot.running.take() {
-                stop(&running.program).await;
+            if let Some(running) = &slot.running {
+                if !stop(&running.program).await {
+                    return false;
+                }
+                slot.running = None;
             }
+            true
         });
     }
-    while ending.join_next().await.is_some() {}
+    let mut stopped = true;
+    while let Some(result) = ending.join_next().await {
+        stopped &= matches!(result, Ok(true));
+    }
+    stopped
 }
 
 fn request_stop(program: &Program) {
@@ -697,10 +720,13 @@ fn request_stop(program: &Program) {
     program.0.stop.notify_one();
 }
 
-async fn stop(program: &Program) {
+async fn stop(program: &Program) -> bool {
     request_stop(program);
     let mut done = program.0.done.clone();
-    let _ = tokio::time::timeout(Duration::from_secs(6), done.wait_for(|done| *done)).await;
+    matches!(
+        tokio::time::timeout(Duration::from_secs(7), done.wait_for(|done| *done)).await,
+        Ok(Ok(_))
+    )
 }
 
 async fn start_cached(

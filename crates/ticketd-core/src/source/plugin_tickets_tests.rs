@@ -383,3 +383,58 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
         .unwrap();
     assert!(fixture.keys.read(reference).is_err());
 }
+
+#[test]
+fn removal_revokes_the_installation_and_keeps_imported_tickets() {
+    let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    let registry = fixture.registry.plugins();
+    let engine = fixture.engine();
+    let source = workspace
+        .add_source_connection(&engine, PROVIDER, None, None, &config(ADDRESS, &["docs"]))
+        .unwrap()
+        .source;
+    let reference = crate::keys::Keys::source_references(&workspace.connection, &source.id)
+        .unwrap()["TRACKER_KEY"];
+    let imported = workspace
+        .refresh_connection(&engine, &source.id, &RefreshOptions::default())
+        .unwrap()
+        .imported;
+    assert_eq!(imported.len(), 1);
+
+    let name = &fixture.approved.folder.name;
+    let agent = workspace.create_new_automation_agent().unwrap();
+    let connector =
+        crate::connector_setup::ConnectorId::from_plugin(&fixture.approved.folder, "tracker")
+            .unwrap();
+    let stale = workspace.preview_plugin_removal(&registry, name).unwrap();
+    workspace
+        .set_automation_connector(&agent.id, connector.as_str(), true)
+        .unwrap();
+    workspace
+        .set_automation_connector(&agent.id, "notion", true)
+        .unwrap();
+    assert!(workspace.remove_plugin(&registry, &stale).is_err());
+    let preview = workspace.preview_plugin_removal(&registry, name).unwrap();
+    assert_eq!(preview.tickets, 1);
+    assert_eq!(preview.agents.len(), 1);
+    assert_eq!(preview.agents[0].name, agent.name);
+    workspace.remove_plugin(&registry, &preview).unwrap();
+    assert_eq!(
+        workspace.automation_connector_requests(&agent.id).unwrap()[0].connector,
+        "notion"
+    );
+    assert!(registry.list().unwrap().is_empty());
+    assert!(workspace.saved_source(&source.id).unwrap().is_none());
+    assert_eq!(workspace.list_tickets().unwrap().len(), 1);
+    assert!(fixture.keys.read(reference).is_err());
+    assert!(fixture.approved.origin.join("server.mjs").is_file());
+    assert!(!fixture.flag("anything").parent().unwrap().exists());
+
+    let fresh = registry
+        .add(registry.prepare(&fixture.approved.origin).unwrap())
+        .unwrap();
+    assert_ne!(fresh.approval_id(), preview.approval);
+    assert!(workspace.remove_plugin(&registry, &preview).is_err());
+    assert_eq!(registry.list().unwrap().len(), 1);
+}

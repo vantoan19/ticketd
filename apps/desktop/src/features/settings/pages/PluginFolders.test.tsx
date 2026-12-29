@@ -379,3 +379,66 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
     id: "review-update",
   });
 });
+
+test("removal starts on Cancel, lists impacts, and removes only after confirmation", async () => {
+  const preview = {
+    name: directory.folder.name,
+    approval: "approval-one",
+    agents: [{ id: "weekly", name: "Weekly summary" }],
+    tickets: 12,
+  };
+  let installed = true;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [];
+      case "list_plugin_folders":
+        return installed ? [directory] : [];
+      case "plugin_folder_preview_removal":
+        return preview;
+      case "plugin_folder_remove":
+        installed = false;
+        return undefined;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
+  const remove = screen.getByRole("button", { name: "Remove plugin…" });
+  fireEvent.click(remove);
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Remove Harbor?" }),
+  );
+  expect(await dialog.findByText("Weekly summary")).toBeTruthy();
+  expect(dialog.getByText("12 tickets stay")).toBeTruthy();
+  expect(dialog.getByText(/folder stays where it is/)).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: "Cancel" }),
+    ),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).not.toHaveBeenCalledWith(
+    "plugin_folder_remove",
+    expect.anything(),
+  );
+
+  fireEvent.click(remove);
+  const reopened = within(
+    await screen.findByRole("dialog", { name: "Remove Harbor?" }),
+  );
+  fireEvent.click(
+    await reopened.findByRole("button", { name: "Remove plugin" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("plugin_folder_remove", {
+      confirmation: preview,
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Open Harbor" })).toBeNull(),
+  );
+});
