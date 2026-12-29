@@ -265,7 +265,7 @@ impl Workspace {
                     }
                     let offset = page.map_or(0, |(_, offset)| offset);
                     let sql = format!("{} OFFSET ?3", group_with_bound_limit(sql));
-                    let mut statement = tx.prepare(&sql)?;
+                    let mut statement = tx.prepare_cached(&sql)?;
                     let rows = statement
                         .query_map(
                             params![anchor, (GROUP_LIMIT + 1) as i64, offset as i64],
@@ -631,7 +631,7 @@ impl Workspace {
                         filter.push_str(" OR ");
                     }
                     filter.push_str(&format!(
-                    "e.id IN (SELECT {table}.id FROM {table} CROSS JOIN {fts} ON {fts}.rowid = {table}.rowid WHERE {fts} MATCH ?)"
+                    "e.id IN (SELECT {table}.id FROM {fts} CROSS JOIN {table} ON {table}.rowid = {fts}.rowid WHERE {fts} MATCH ?)"
                 ));
                     args.push(expression.clone().into());
                 }
@@ -704,7 +704,7 @@ impl Workspace {
                     };
                 }
                 let mut stmt = tx.prepare(&format!(
-                "SELECT e.id, {RECENCY} {filter}{related}{after} ORDER BY {RECENCY} DESC, e.id LIMIT ?"
+                "SELECT e.id, {RECENCY} AS recency {filter}{related}{after} ORDER BY recency DESC, e.id LIMIT ?"
             ))?;
                 stmt.query_map(rusqlite::params_from_iter(page_args.iter()), |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -889,7 +889,7 @@ impl<'a> GraphAnchors<'a> {
         let ids = match self {
             Self::Empty => return Ok(rows),
             Self::One(id) => {
-                let mut stmt = tx.prepare(&group_with_bound_limit(sql))?;
+                let mut stmt = tx.prepare_cached(&group_with_bound_limit(sql))?;
                 let mut neighbors = stmt.query(params![id, quota + 1])?;
                 while let Some(row) = neighbors.next()? {
                     rows.push((rows.len(), (row.get(0)?, row.get(1)?, row.get(2)?)));
@@ -899,7 +899,7 @@ impl<'a> GraphAnchors<'a> {
             Self::Batch(ids) => ids,
         };
         let group = group_with_bound_limit(sql).replace("?1", "anchor.value");
-        let mut stmt = tx.prepare(&format!(
+        let mut stmt = tx.prepare_cached(&format!(
             "SELECT (
                 WITH edges(source, target, explanation) AS ({group})
                 SELECT json_group_array(json_array(source, target, explanation)) FROM edges
@@ -937,7 +937,7 @@ impl<'a> GraphAnchors<'a> {
             // Each direction counts up to 1,000 rows per node before excluding
             // unresolved mentions and hidden update details.
             let group = sql.replace("?1", anchor).replace("?2", "1000");
-            let mut stmt = tx.prepare(&format!(
+            let mut stmt = tx.prepare_cached(&format!(
                 "SELECT {anchor} AS anchor, (
                     WITH edges(source, target, explanation) AS ({group})
                     SELECT COUNT(*) FROM edges WHERE target <> ''{visible}
