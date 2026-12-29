@@ -1,4 +1,5 @@
 use std::{
+    fs::File,
     io,
     path::{Path, PathBuf},
 };
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    Folder, FolderError,
+    Folder, FolderError, ProgramDescriptor, ServerEntry, StartError,
     folder::inspect,
     paths::copy_plugin,
     store::{PackageCopy, Store, folder_digest, remove_package},
@@ -18,7 +19,7 @@ use super::{
 #[derive(Clone)]
 pub struct PluginRegistry {
     extensions: Store,
-    approved: Store,
+    pub(super) approved: Store,
 }
 
 pub struct PreparedPlugin {
@@ -199,6 +200,89 @@ impl PluginRegistry {
                 program.cwd = Some(cwd.display().to_string());
             }
         }
+    }
+
+    pub(super) fn program_entry(
+        &self,
+        plugin: &str,
+        server: &str,
+        revision: &str,
+    ) -> Result<ServerEntry, StartError> {
+        let id = plugin.replace('.', "-");
+        if !super::store::valid_id(&id) {
+            return Err(StartError::NotApproved);
+        }
+        let registry = self
+            .approved
+            .registry_dir()
+            .map_err(|_| StartError::NotApproved)?;
+        let _approval = self
+            .approved
+            .lock_approvals(false)
+            .map_err(|_| StartError::NotApproved)?;
+        self.read_program_record(&registry, &id, plugin, revision)?
+            .folder
+            .servers
+            .into_iter()
+            .find(|entry| entry.name == server && entry.program().is_some())
+            .ok_or(StartError::MissingServer)
+    }
+
+    pub(super) fn approved_program(
+        &self,
+        plugin: &str,
+        server: &str,
+        revision: &str,
+    ) -> Result<(ApprovedPlugin, ProgramDescriptor, File, PathBuf), StartError> {
+        let id = plugin.replace('.', "-");
+        if !super::store::valid_id(&id) {
+            return Err(StartError::NotApproved);
+        }
+        let registry = self
+            .approved
+            .registry_dir()
+            .map_err(|_| StartError::NotApproved)?;
+        let approval = self
+            .approved
+            .lock_approvals(false)
+            .map_err(|_| StartError::NotApproved)?;
+        let approved = self.read_program_record(&registry, &id, plugin, revision)?;
+        let descriptor = approved
+            .folder
+            .servers
+            .iter()
+            .find(|entry| entry.name == server)
+            .and_then(ServerEntry::program)
+            .cloned()
+            .ok_or(StartError::MissingServer)?;
+        let data = super::program_launch::data_folder(&registry, &id)
+            .map_err(|_| StartError::NotStarted("The plugin data folder is unavailable.".into()))?;
+        Ok((approved, descriptor, approval, data))
+    }
+
+    fn read_program_record(
+        &self,
+        registry: &Path,
+        id: &str,
+        plugin: &str,
+        revision: &str,
+    ) -> Result<ApprovedPlugin, StartError> {
+        let approval = self
+            .read(registry, id)
+            .map_err(|_| StartError::NotApproved)?;
+        if approval.folder.name != plugin || approval.revision != revision {
+            return Err(StartError::NotApproved);
+        }
+        Ok(approval)
+    }
+
+    pub(super) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
+        let id = plugin.replace('.', "-");
+        super::store::valid_id(&id)
+            && self.approved.read_record(&id).is_ok_and(|bytes| {
+                serde_json::from_slice::<Record>(&bytes)
+                    .is_ok_and(|record| record.revision == revision)
+            })
     }
 
     fn registration_exists(&self, id: &str) -> io::Result<bool> {
