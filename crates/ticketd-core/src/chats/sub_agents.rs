@@ -226,18 +226,46 @@ pub(super) fn read_run(
     id: &str,
 ) -> Result<Option<ChatSubAgentRun>, Error> {
     let run = connection
-        .query_row(
-            &format!(
-                "SELECT {RUN_COLUMNS}, (SELECT native_id FROM chat_sub_agents WHERE id = sub_agent_id) FROM chat_sub_agent_runs WHERE id = ?1"
-            ),
-            [id],
-            |row| Ok((run_from_row(row)?, row.get::<_, String>(14)?)),
-        )
+        .prepare_cached(&format!(
+            "SELECT {RUN_COLUMNS}, (SELECT native_id FROM chat_sub_agents WHERE id = sub_agent_id) FROM chat_sub_agent_runs WHERE id = ?1"
+        ))?
+        .query_row([id], |row| Ok((run_from_row(row)?, row.get::<_, String>(14)?)))
         .optional()?;
     Ok(run.map(|(mut run, native)| {
         run.sub_agent = native;
         run
     }))
+}
+
+/// Multiple runs by ID in one cached query.
+pub(super) fn read_runs_by_ids(
+    connection: &Connection,
+    ids: &[&str],
+) -> Result<Vec<ChatSubAgentRun>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let json = serde_json::to_string(ids)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT r.id, r.position, r.sub_agent_id, r.run, r.native_run_id, r.turn_id, r.state,
+                r.stopped_by, r.stop_reason, r.detail, r.started_at, r.ended_at, r.tool_id,
+                r.terminal_only, a.native_id
+         FROM chat_sub_agent_runs r
+         JOIN chat_sub_agents a ON a.id = r.sub_agent_id
+         WHERE r.id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let runs = statement
+        .query_map([&json], |row| {
+            Ok((run_from_row(row)?, row.get::<_, String>(14)?))
+        })?
+        .map(|row| {
+            row.map(|(mut run, native)| {
+                run.sub_agent = native;
+                run
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(runs)
 }
 
 fn read_runs(connection: &Connection, record: &str) -> Result<Vec<ChatSubAgentRun>, Error> {
@@ -296,19 +324,33 @@ pub(super) fn read_record(
 
 /// Every sub-agent of the Chat, oldest first, each with its runs.
 pub(super) fn read_all(connection: &Connection, chat_id: &str) -> Result<Vec<ChatSubAgent>, Error> {
-    let mut statement = connection.prepare(&format!(
+    let mut statement = connection.prepare_cached(&format!(
         "SELECT {RECORD_COLUMNS} FROM chat_sub_agents WHERE chat_id = ?1 ORDER BY rowid"
     ))?;
-    let records = statement
+    let mut records = statement
         .query_map([chat_id], record_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
-    records
-        .into_iter()
-        .map(|mut record| {
-            record.runs = read_runs(connection, &record.id)?;
-            Ok(record)
-        })
-        .collect()
+    if records.is_empty() {
+        return Ok(records);
+    }
+    let mut runs_stmt = connection.prepare_cached(&format!(
+        "SELECT {RUN_COLUMNS} FROM chat_sub_agent_runs WHERE chat_id = ?1 ORDER BY sub_agent_id, run"
+    ))?;
+    let mut by_agent: std::collections::HashMap<String, Vec<ChatSubAgentRun>> =
+        std::collections::HashMap::new();
+    for run in runs_stmt.query_map([chat_id], run_from_row)? {
+        let run = run?;
+        by_agent.entry(run.sub_agent.clone()).or_default().push(run);
+    }
+    for record in &mut records {
+        if let Some(mut runs) = by_agent.remove(&record.id) {
+            for run in &mut runs {
+                run.sub_agent.clone_from(&record.native_id);
+            }
+            record.runs = runs;
+        }
+    }
+    Ok(records)
 }
 
 fn merged(kept: &str, incoming: &str, new_run: bool) -> Result<String, Error> {
