@@ -74,6 +74,11 @@ write_requests! {
         action: crate::today::TodayAction,
     } => WriteResult::Today(workspace.apply_today(action)?),
     [RequiresId]
+    TodayChangeReminder {
+        change: crate::today::TodayReminderChange,
+        action: Option<crate::today::TodayAction>,
+    } => WriteResult::TodayReminder(workspace.change_today_reminder(change, action)?),
+    [RequiresId]
     TodayAddMany {
         targets: Vec<crate::today::TodayTarget>,
         day: Option<crate::today::TodayBucket>,
@@ -570,7 +575,7 @@ write_requests! {
         reference: String,
         due_at: Option<String>,
     } => {
-        workspace.set_reminder(&reference, due_at.as_deref())?;
+        workspace.set_desktop_reminder(&reference, due_at.as_deref(), chrono::Local)?;
         WriteResult::Reminder(workspace.reminder(&reference)?)
     },
     SetFollowing {
@@ -947,6 +952,7 @@ write_requests! {
 #[allow(clippy::large_enum_variant)]
 pub enum WriteResult {
     Today(crate::today::TodayChange),
+    TodayReminder(Option<crate::today::TodayChange>),
     TodayBatch(Vec<crate::today::TodayChange>),
     RemoteAttachmentRemoved(crate::RemoteAttachmentRemoval),
     Attachment(crate::Attachment),

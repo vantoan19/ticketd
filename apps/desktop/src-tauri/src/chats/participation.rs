@@ -156,7 +156,7 @@ impl Chats {
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        self.create_following(new, Some(follows)).await
+        self.create_following(new, Some(follows), None).await
     }
 
     /// Starts an Agent on a ticket, in a Chat of its own with the ticket linked. One
@@ -229,7 +229,7 @@ impl Chats {
                 });
             }
         }
-        self.create_following(new, Some(follows)).await
+        self.create_following(new, Some(follows), None).await
     }
 
     /// Sends what an earlier start of this Chat could not, with the Agent's model and

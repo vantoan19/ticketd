@@ -1,9 +1,15 @@
 use super::{BridgeFailure, open_workspace};
+use crate::chat_commands::ChatBridge;
+use crate::chats::{ChatFailure, TodayGiveInput, TodayGiven, TodayStartStatus};
 use chrono::{Local, TimeZone};
 use serde::Serialize;
+use tauri::State;
 use ticketd_core::{
     WriteRequest, WriteResult,
-    today::{TodayAction, TodayBucket, TodayChange, TodayChoices, TodayRow, TodayTarget},
+    today::{
+        TodayAction, TodayBucket, TodayChange, TodayChoices, TodayPastDay, TodayReminderChange,
+        TodayRow, TodayTarget, TodayUpcomingDay,
+    },
 };
 
 #[derive(Serialize)]
@@ -11,6 +17,37 @@ struct TodayList {
     day: chrono::NaiveDate,
     next_read_ms: u64,
     rows: Vec<TodayRow>,
+}
+
+#[tauri::command]
+fn today_change_reminder(
+    change: TodayReminderChange,
+    action: Option<TodayAction>,
+    request_id: String,
+) -> Result<Option<TodayChange>, BridgeFailure> {
+    match open_workspace()?.write(
+        Some(&request_id),
+        WriteRequest::TodayChangeReminder { change, action },
+    )? {
+        WriteResult::TodayReminder(result) => Ok(result),
+        _ => Err(BridgeFailure::plain(
+            "Unexpected Today reminder write result",
+        )),
+    }
+}
+
+#[tauri::command]
+fn today_past(
+    before: chrono::NaiveDate,
+    offset: u32,
+    limit: u32,
+) -> Result<Vec<TodayPastDay>, BridgeFailure> {
+    Ok(open_workspace()?.today_past(before, offset, limit.min(32))?)
+}
+
+#[tauri::command]
+fn today_upcoming(after: chrono::NaiveDate) -> Result<Vec<TodayUpcomingDay>, BridgeFailure> {
+    Ok(open_workspace()?.today_upcoming(after, Local::now())?)
 }
 
 #[tauri::command]
@@ -25,10 +62,18 @@ fn today_list(bucket: Option<TodayBucket>) -> Result<TodayList, BridgeFailure> {
         .map_or(60_000, |next| {
             (next - now).num_milliseconds().clamp(1_000, 86_400_000) as u64
         });
-    let rows = match bucket {
-        Some(bucket) => workspace.today_list(bucket)?,
-        None => workspace.today_list_through(day)?,
-    };
+    let rows = workspace.today_desktop_rows(
+        bucket.unwrap_or(TodayBucket::Date(day)),
+        bucket.is_none(),
+        now,
+    )?;
+    let next_read_ms = rows
+        .iter()
+        .filter_map(|row| row.reminder.as_ref())
+        .filter(|reminder| !reminder.due)
+        .filter_map(|reminder| chrono::DateTime::parse_from_rfc3339(&reminder.due_at).ok())
+        .map(|due| (due.with_timezone(&Local) - now).num_milliseconds().max(1) as u64)
+        .fold(next_read_ms, u64::min);
     Ok(TodayList {
         day,
         next_read_ms,
@@ -110,12 +155,33 @@ fn today_batch(
     }
 }
 
+#[tauri::command]
+async fn today_give(
+    bridge: State<'_, ChatBridge>,
+    input: TodayGiveInput,
+) -> Result<TodayGiven, ChatFailure> {
+    bridge.chats().give_today(input).await
+}
+
+#[tauri::command]
+fn today_give_status(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+) -> Result<TodayStartStatus, ChatFailure> {
+    bridge.chats().today_start_status(&chat_id)
+}
+
 command_family![
+    today_give,
+    today_give_status: blocking,
     today_convert: blocking,
     today_add_many: blocking,
     today_undo_many: blocking,
     today_choices: blocking,
     today_list: blocking,
+    today_change_reminder: blocking,
+    today_past: blocking,
+    today_upcoming: blocking,
     today_write: blocking,
     today_defer_reviews: blocking,
 ];

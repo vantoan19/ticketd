@@ -1,0 +1,454 @@
+use super::{
+    Activity, ChatFailure, Chats, LinkKind, LinkRef, NewChatInput, Outcome, blocking, failed,
+    folder_users, harness_name,
+};
+use serde::{Deserialize, Serialize};
+use std::{path::Path, sync::Arc};
+use ticketd_chat_host::{ChatProblem, HostError, StartSettings};
+use ticketd_core::{
+    ChatLink, ChatTurnState, NewManagedWorktree, Workspace, WriteRequest, WriteResult,
+    today::{TodayAction, TodayTarget},
+};
+use uuid::Uuid;
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Recipient {
+    Agent { id: String },
+    App { id: String },
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TodayGiveInput {
+    pub request_id: Uuid,
+    pub row: Option<String>,
+    pub earlier_chat: Option<String>,
+    pub(super) to: Recipient,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) permission: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TodayGiven {
+    pub chat_id: String,
+    pub row: String,
+    pub notice: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum TodayStartStatus {
+    Starting,
+    Started,
+    Failed { message: String },
+}
+
+#[derive(Deserialize, Serialize)]
+struct Launch {
+    request: TodayGiveInput,
+    harness: String,
+    agent_name: String,
+    model: Option<String>,
+    folder: Option<String>,
+    base_ref: Option<String>,
+    links: Vec<ChatLink>,
+    message: String,
+    warning: Option<FolderWarning>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+enum FolderWarning {
+    Scratch,
+    Shared,
+}
+
+impl FolderWarning {
+    fn sentence(self) -> &'static str {
+        match self {
+            Self::Scratch => {
+                "The Project’s folder isn’t here. The agent is using a scratch folder."
+            }
+            Self::Shared => "The agents are sharing this folder. It has no Git worktree.",
+        }
+    }
+}
+
+impl TodayGiveInput {
+    fn agent_id(&self) -> Option<&str> {
+        match &self.to {
+            Recipient::Agent { id } => Some(id),
+            Recipient::App { .. } => None,
+        }
+    }
+}
+
+impl Chats {
+    /// Like Assign and start, with the same Chat creation, participant and worktree receipts.
+    pub(crate) async fn give_today(
+        self: &Arc<Self>,
+        request: TodayGiveInput,
+    ) -> Outcome<TodayGiven> {
+        let _one_at_a_time = self.ticket_starts.lock().await;
+        let host = self.host()?;
+        let service = Arc::clone(self);
+        let (row, launch, existing) = blocking(move || service.plan_today_start(request))
+            .await
+            .map_err(|error| failed(error.to_string()))??;
+        let request = &launch.request;
+        self.check_agent_app(&launch.harness)?;
+        let picks = StartSettings {
+            model: launch.model.clone(),
+            effort: request.effort.clone(),
+            permission: safe_permission(&launch.harness, request.permission.clone()),
+            ..StartSettings::default()
+        };
+        let chat_id = if let Some(chat_id) = existing {
+            let (queued, has_input, last, spoken) = {
+                let workspace = self.workspace()?;
+                if workspace.chat(&chat_id)?.trashed {
+                    return Err(failed("This Chat is in Trash."));
+                }
+                (
+                    !workspace.chat_queue(&chat_id)?.is_empty(),
+                    workspace.chat_first_input_text(&chat_id)?.is_some(),
+                    workspace.chat_latest_turn(&chat_id)?,
+                    workspace
+                        .today_chat_rows()?
+                        .get(&chat_id)
+                        .is_some_and(|(_, spoken)| *spoken),
+                )
+            };
+            let live = self.live(&chat_id);
+            if queued && live.activity == Activity::Idle {
+                host.prepare_first_send(&chat_id, picks.clone()).await?;
+                match host.resume_queue(&chat_id).await {
+                    Ok(()) | Err(HostError::Working) => {}
+                    Err(error) => return Err(error.into()),
+                }
+                chat_id
+            } else if has_input {
+                if !spoken
+                    && live.activity == Activity::Idle
+                    && let Some(turn) = last.filter(|turn| turn.state == ChatTurnState::Failed)
+                {
+                    let retry = format!("{}:retry:{}", request.request_id, turn.id);
+                    if let Some(agent) = request.agent_id() {
+                        self.workspace()?
+                            .prepare_chat_input(&retry, &chat_id, Some(agent), &[])?;
+                    }
+                    host.send(
+                        &chat_id,
+                        Some(&retry),
+                        &launch.message,
+                        ticketd_chat_host::SendMode::Auto,
+                    )
+                    .await?;
+                }
+                chat_id
+            } else {
+                self.create_today_chat(&launch, picks).await?
+            }
+        } else {
+            self.create_today_chat(&launch, picks).await?
+        };
+        self.workspace()?.record_today_delegation(
+            request.request_id,
+            &row,
+            request.agent_id().map(str::to_owned),
+            &launch.agent_name,
+        )?;
+        crate::wake::CHANGED.notify();
+        Ok(TodayGiven {
+            chat_id,
+            row,
+            notice: launch.warning.map(FolderWarning::sentence),
+        })
+    }
+
+    fn plan_today_start(
+        &self,
+        request: TodayGiveInput,
+    ) -> Outcome<(String, Launch, Option<String>)> {
+        let mut workspace = self.workspace()?;
+        if let Some(saved) = workspace.today_chat_start(request.request_id)? {
+            let launch: Launch =
+                serde_json::from_str(&saved.plan).map_err(|error| failed(error.to_string()))?;
+            if launch.request != request {
+                return Err(
+                    ticketd_core::Error::RequestConflict(request.request_id.to_string()).into(),
+                );
+            }
+            workspace.today_todo_for_start(&saved.todo_id)?;
+            return Ok((saved.todo_id, launch, saved.chat_id));
+        }
+        let (harness, agent_name, model) = match &request.to {
+            Recipient::Agent { id } => {
+                let agent = workspace.agent(id)?;
+                (
+                    agent.runs_with.harness.as_str().to_owned(),
+                    agent.name,
+                    agent.runs_with.model,
+                )
+            }
+            Recipient::App { id } => {
+                self.check_agent_app(id)?;
+                (id.clone(), harness_name(id).to_owned(), None)
+            }
+        };
+        self.check_agent_app(&harness)?;
+        let remembered = model.or_else(|| request.model.clone());
+        let mut links = Vec::new();
+        let earlier = request
+            .earlier_chat
+            .as_ref()
+            .map(|id| workspace.chat(id))
+            .transpose()?;
+        if let Some(earlier) = &earlier {
+            if earlier.trashed {
+                return Err(failed("This Chat is in Trash."));
+            }
+            links.clone_from(&earlier.links);
+        }
+        let row = match (&request.row, &earlier) {
+            (Some(row), _) => row.clone(),
+            (None, Some(earlier)) => {
+                if let Some((row, _)) = workspace.today_chat_rows()?.get(&earlier.id) {
+                    row.clone()
+                } else {
+                    let target = links
+                        .iter()
+                        .find(|link| link.kind == ticketd_core::ChatLinkKind::Ticket)
+                        .map(|link| TodayTarget::ticket(&link.id))
+                        .unwrap_or_else(|| TodayTarget::Text {
+                            words: earlier
+                                .title
+                                .clone()
+                                .unwrap_or_else(|| "Continue this Chat".into()),
+                        });
+                    let WriteResult::Today(change) = workspace.write(
+                        Some(&format!("{}:today_add", request.request_id)),
+                        WriteRequest::Today {
+                            action: TodayAction::Add {
+                                target,
+                                note: None,
+                                day: None,
+                                tomorrow: false,
+                            },
+                        },
+                    )?
+                    else {
+                        return Err(failed("Could not add the to-do."));
+                    };
+                    change.todo.id
+                }
+            }
+            (None, None) => return Err(failed("Choose a to-do first.")),
+        };
+        let todo = workspace.today_todo_for_start(&row)?;
+        let mut folder = earlier
+            .as_ref()
+            .filter(|chat| !chat.folder_managed)
+            .map(|chat| chat.execution_folder.clone());
+        let mut ticket_ref = None;
+        let message = match todo.target {
+            TodayTarget::Record { id, .. } => {
+                let reference = workspace
+                    .ticket_reference_of(&id)?
+                    .ok_or_else(|| failed("The ticket did not arrive on this computer."))?;
+                let ticket = workspace.show_ticket(&reference)?;
+                let link = ticketd_core::ChatLink {
+                    kind: ticketd_core::ChatLinkKind::Ticket,
+                    id: ticket.id,
+                };
+                if !links.contains(&link) {
+                    links.insert(0, link);
+                }
+                if let Some(project_id) = ticket.project_id {
+                    folder = workspace
+                        .list_projects()?
+                        .into_iter()
+                        .find(|project| project.id == project_id && !project.archived)
+                        .map(|project| project.path)
+                        .filter(|path| !path.is_empty());
+                }
+                ticket_ref = Some(ticket.reference.clone());
+                format!(
+                    "{}{}: {}",
+                    crate::chat_view::WORK_ON_LEAD,
+                    ticket.reference,
+                    ticket.title
+                )
+            }
+            TodayTarget::Text { words } => match todo.note {
+                Some(note) if !note.trim().is_empty() => format!("{words}\n\n{note}"),
+                _ => words,
+            },
+        };
+        let mut base_ref = None;
+        let mut warning = None;
+        if let Some(path) = &folder {
+            if !Path::new(path).is_dir() {
+                folder = None;
+                warning = Some(FolderWarning::Scratch);
+            } else {
+                let live = self.live_states();
+                let physical = std::fs::canonicalize(path).ok();
+                let shares = folder_users(&workspace)?.into_iter().any(|chat| {
+                    live.get(&chat.id).is_some_and(|state| {
+                        state.activity != Activity::Idle || state.background_tasks > 0
+                    }) && (chat.execution_folder == *path
+                        || physical.as_ref().is_some_and(|physical| {
+                            std::fs::canonicalize(&chat.execution_folder).as_ref().ok()
+                                == Some(physical)
+                        }))
+                });
+                if shares {
+                    base_ref = workspace
+                        .worktree_branch_choices(Path::new(path))?
+                        .map(|choices| choices.default_ref);
+                    if base_ref.is_none() {
+                        warning = Some(FolderWarning::Shared);
+                    }
+                }
+            }
+        }
+
+        let launches = workspace.today_chat_rows()?;
+        for (chat_id, (todo_id, spoken)) in launches {
+            if todo_id != row || spoken || earlier.as_ref().is_some_and(|chat| chat.id == chat_id) {
+                continue;
+            }
+            let live = self.live(&chat_id);
+            if live.activity != Activity::Idle || live.delivery_unconfirmed {
+                return Err(failed("An agent is already starting on this to-do."));
+            }
+            if !workspace.chat(&chat_id)?.trashed {
+                workspace.set_chat_trashed(&chat_id, true)?;
+            }
+        }
+        if let (Some(reference), Some(agent)) = (ticket_ref, request.agent_id()) {
+            let expected = workspace
+                .show_ticket(&reference)?
+                .assigned_agent
+                .map(|agent| agent.id);
+            if expected.as_deref() != Some(agent) {
+                workspace.assign_agent_to_start(&reference, agent, expected)?;
+            }
+        }
+        let launch = Launch {
+            request,
+            harness,
+            agent_name,
+            model: remembered,
+            folder,
+            base_ref,
+            links,
+            message,
+            warning,
+        };
+        let plan = serde_json::to_string(&launch).map_err(|error| failed(error.to_string()))?;
+        workspace.save_today_chat_start(launch.request.request_id, &row, &plan)?;
+        Ok((row, launch, None))
+    }
+
+    async fn create_today_chat(
+        self: &Arc<Self>,
+        launch: &Launch,
+        picks: StartSettings,
+    ) -> Outcome<String> {
+        let id = launch.request.request_id;
+        let links: Vec<LinkRef> = launch.links.iter().cloned().map(LinkRef::from).collect();
+        let follows = launch.request.agent_id().and_then(|agent_id| {
+            if let Some(ticket) = links.iter().find(|link| link.kind == LinkKind::Ticket) {
+                Some(super::participation::Follows::Ticket {
+                    ticket_id: ticket.id.clone(),
+                    agent_id: agent_id.to_owned(),
+                })
+            } else if let Some(chat_id) = &launch.request.earlier_chat {
+                Some(super::participation::Follows::Chat {
+                    chat_id: chat_id.clone(),
+                    agent_id: agent_id.to_owned(),
+                    excluded: Vec::new(),
+                })
+            } else {
+                None
+            }
+        });
+        let created = self
+            .create_following(
+                NewChatInput {
+                    home: None,
+                    command_id: id.to_string(),
+                    harness_id: launch.harness.clone(),
+                    codex_account_id: None,
+                    folder: launch.folder.clone(),
+                    new_worktree: launch.base_ref.as_ref().map(|base_ref| NewManagedWorktree {
+                        base_ref: base_ref.clone(),
+                        branch: format!("today/{}", id.simple()),
+                    }),
+                    worktree_id: None,
+                    links,
+                    message: launch.message.clone(),
+                    attachments: Vec::new(),
+                    notes: Vec::new(),
+                    board: None,
+                    model: picks.model,
+                    effort: picks.effort,
+                    permission: picks.permission,
+                },
+                follows,
+                Some((id, launch.request.agent_id().map(str::to_owned))),
+            )
+            .await?;
+        if let Some(error) = created.send_error {
+            return Err(failed(error));
+        }
+        Ok(created.chat_id)
+    }
+
+    pub(crate) fn today_start_status(&self, chat_id: &str) -> Outcome<TodayStartStatus> {
+        let workspace = self.workspace()?;
+        let starts = workspace.today_chat_rows()?;
+        let (_, spoken) = starts
+            .get(chat_id)
+            .ok_or_else(|| failed("This start is unavailable."))?;
+        let live = self.live(chat_id);
+        if *spoken || live.activity == Activity::WaitingForYou {
+            return Ok(TodayStartStatus::Started);
+        }
+        if let Some(problem) = &live.problem {
+            let detail = match problem {
+                ChatProblem::OpenFailed { problem, .. } => problem.message.clone(),
+                ChatProblem::DispatchRefused { detail } | ChatProblem::RuntimeLost { detail } => {
+                    detail.clone()
+                }
+                _ => "The agent could not start.".into(),
+            };
+            return Ok(TodayStartStatus::Failed { message: detail });
+        }
+        if let Some(turn) = workspace.chat_latest_turn(chat_id)?
+            && turn.state != ChatTurnState::Active
+        {
+            if turn.state == ChatTurnState::Completed {
+                return Ok(TodayStartStatus::Started);
+            }
+            return Ok(TodayStartStatus::Failed {
+                message: turn
+                    .detail
+                    .unwrap_or_else(|| "The agent stopped before replying.".into()),
+            });
+        }
+        Ok(TodayStartStatus::Starting)
+    }
+}
+
+fn safe_permission(harness: &str, permission: Option<String>) -> Option<String> {
+    // Delegation can outlive the window that queued it. Use only restricted picks.
+    permission.filter(|permission| match harness {
+        "codex" => matches!(permission.as_str(), "read-only" | "workspace-write"),
+        "claude-code" => matches!(permission.as_str(), "default" | "acceptEdits" | "plan"),
+        _ => false,
+    })
+}

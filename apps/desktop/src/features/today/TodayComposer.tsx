@@ -7,6 +7,7 @@ import {
   type TodayTarget,
 } from "@/lib/api/today";
 import { read, useRead } from "@/lib/workspace-reads";
+import { mentionOnToday, type GiveChoice } from "./TodayGivePicker";
 import { TodayTicketDetails } from "./TodayTicketDetails";
 
 const choiceRead = read({
@@ -41,24 +42,34 @@ const choiceRead = read({
 type Props = {
   inputRef: Ref<HTMLTextAreaElement>;
   initialOpen: boolean;
+  compact?: boolean;
   busy: boolean;
   disabled: boolean;
-  onAdd: (targets: TodayTarget[], remaining?: number) => Promise<boolean>;
+  onAdd: (
+    targets: TodayTarget[],
+    remaining?: number,
+    give?: GiveChoice,
+  ) => Promise<boolean>;
+  giveChoices?: GiveChoice[] | undefined;
 };
 
 export function TodayComposer({
   inputRef,
   initialOpen,
+  compact = false,
   busy,
   disabled,
   onAdd,
+  giveChoices,
 }: Props) {
   const [choosing, setChoosing] = useState(initialOpen);
   const [draft, setDraft] = useState("");
   const [limit, setLimit] = useState({ query: "", pages: 1 });
   const [expanded, setExpanded] = useState<string>();
   const query = draft.trim();
-  const searchable = query !== "" && !draft.includes("\n");
+  const mention = mentionOnToday(draft, giveChoices);
+  const searchable =
+    query !== "" && !draft.includes("\n") && !mention?.matches.length;
   const results = useRead(
     choiceRead,
     {
@@ -79,9 +90,12 @@ export function TodayComposer({
     setExpanded(undefined);
   }
 
-  async function submit(input = draft) {
+  async function submit(input = draft, choice?: GiveChoice) {
     if (disabled || busy || !input.trim()) return;
-    const lines = input.split(/\r?\n/).flatMap((line) => {
+    const recipient = mentionOnToday(input, giveChoices);
+    const give = recipient?.words ? (choice ?? recipient.exact) : undefined;
+    const words = give ? (recipient?.words ?? input) : input;
+    const lines = words.split(/\r?\n/).flatMap((line) => {
       const bare = line.trim().replace(/^(?:[-*+•]|\d+[.)])\s+/, "");
       const words = bare.replace(/^\[ \]\s*/, "");
       return !words || /^\[x\]\s*/i.test(bare) ? [] : [{ line, words }];
@@ -92,7 +106,7 @@ export function TodayComposer({
     }));
     if (!targets.length) return;
     const remaining = lines.slice(50);
-    if (await onAdd(targets, remaining.length)) {
+    if (await onAdd(targets, remaining.length, give)) {
       setDraft((current) =>
         current === input
           ? remaining.map(({ line }) => line).join("\n")
@@ -135,7 +149,9 @@ export function TodayComposer({
           placeholder={
             choosing
               ? "Write a to-do, or find a ticket"
-              : "Write a to-do, or find anything"
+              : compact
+                ? "Add a to-do"
+                : "Write a to-do, or find anything"
           }
           rows={draft.includes("\n") ? 4 : 1}
           value={draft}
@@ -176,18 +192,58 @@ export function TodayComposer({
             }
           }}
         />
+        {compact && !choosing && !query && !disabled && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={false}
+            onClick={() => setChoosing(true)}
+          >
+            Choose tickets
+          </Button>
+        )}
         {query && (
           <Button type="submit" size="sm" disabled={busy || disabled}>
             Add
           </Button>
         )}
       </form>
+      {!disabled && !!mention?.words && mention.matches.length > 0 && (
+        <ul
+          aria-label="Matching agents"
+          className="rounded-md border border-border bg-popover p-1 shadow-md"
+        >
+          {mention.matches.map((choice) => (
+            <li key={`${choice.to.kind}:${choice.to.id}`}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-today-choice
+                className="w-full justify-between"
+                disabled={busy}
+                onClick={() => {
+                  void submit(draft, choice);
+                  container.current?.querySelector("textarea")?.focus();
+                }}
+              >
+                {choice.name}
+                {choice.description && (
+                  <span className="truncate text-muted-foreground">
+                    {choice.description}
+                  </span>
+                )}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {draft.split(/\r?\n/).length > 50 && (
         <p className="text-sm text-muted-foreground">
           Up to 50 to-dos at a time. The remaining lines stay here.
         </p>
       )}
-      {!disabled && (
+      {!disabled && (!compact || choosing || searchable) && (
         <div className="mt-4">
           <div className="flex items-center justify-between">
             {choosing ? (
@@ -195,14 +251,16 @@ export function TodayComposer({
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
             ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={false}
-                onClick={() => setChoosing(true)}
-              >
-                Choose tickets
-              </Button>
+              !compact && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={false}
+                  onClick={() => setChoosing(true)}
+                >
+                  Choose tickets
+                </Button>
+              )
             )}
             {choosing && (
               <Button
