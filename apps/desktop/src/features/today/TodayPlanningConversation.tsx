@@ -68,6 +68,7 @@ export function TodayPlanningConversation({
     turn?.state === "finished" ? turn.question?.split("\n", 1)[0] : null;
   const changes = conversation?.changes ?? [];
   const actions = conversation?.actions ?? [];
+  const saved = [...changes, ...actions];
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -315,10 +316,13 @@ export function TodayPlanningConversation({
                       </span>
                     ) : (
                       <div className="line-clamp-4 whitespace-pre-wrap">
-                        {question ??
-                          (changes.length || actions.length
-                            ? [...changes, ...actions].join(". ") + "."
-                            : (reply ?? "Nothing was added to the day."))}
+                        {saved.length ? saved.join(". ") + "." : null}
+                        {question
+                          ? (saved.length ? "\n" : "") + question
+                          : null}
+                        {!question &&
+                          !saved.length &&
+                          (reply ?? "Nothing was added to the day.")}
                       </div>
                     )}
                   </div>

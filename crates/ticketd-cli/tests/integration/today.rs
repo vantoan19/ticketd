@@ -236,6 +236,36 @@ fn planning_messages_authorize_only_the_named_start_and_never_a_permission() {
     );
     assert_eq!(result.changes, ["Added Order paper"]);
 
+    let claim = workspace
+        .begin_planning_message(
+            &planner.id,
+            "Create a ticket called Printer maintenance",
+            true,
+        )
+        .unwrap();
+    let created = run(
+        &["create", "Printer maintenance"],
+        &planner.id,
+        Some(&claim),
+    );
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let ticket: serde_json::Value = serde_json::from_slice(&created.stdout).unwrap();
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+    let turn = workspace.latest_planning_turn(day).unwrap().unwrap();
+    let conversation = workspace.planning_conversation(&turn).unwrap();
+    assert_eq!(
+        conversation.actions,
+        [format!(
+            "Created {} · Printer maintenance",
+            ticket["reference"].as_str().unwrap()
+        )]
+    );
+    assert!(!conversation.can_undo);
+
     let give = ["today", "give", row, "--to", "codex"];
     let outside = run(&give, &worker.id, None);
     assert!(

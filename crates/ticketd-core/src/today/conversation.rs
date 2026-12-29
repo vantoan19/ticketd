@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{PlanningHelper, TodayAction, TodayBucket, TodayChange, invalid, load_tick, load_todo};
 use crate::format::{ChangeToken, Table, named::Migration};
-use crate::{ChatInteractionKind, ChatItem, ChatLinkKind, Error, Workspace, WriteRequest};
+use crate::{ChatInteractionKind, ChatItem, ChatLinkKind, Error, Ticket, Workspace, WriteRequest};
 
 pub(crate) const MIGRATION: Migration = Migration {
     id: "today.conversation",
@@ -179,14 +179,14 @@ impl Workspace {
         }
     }
 
-    pub fn planning_ticket_write<T>(
+    pub fn planning_ticket_write(
         &mut self,
         chat: &str,
         claim: &str,
         create: bool,
         target: &str,
-        write: impl FnOnce(&mut Workspace) -> Result<T, Error>,
-    ) -> Result<T, Error> {
+        write: impl FnOnce(&mut Workspace) -> Result<Ticket, Error>,
+    ) -> Result<Ticket, Error> {
         self.in_immediate_write(|workspace| {
             let request = workspace.direct_planning_request(chat, claim)?;
             let allowed = if create {
@@ -210,7 +210,25 @@ impl Workspace {
                     "ask the person to name the ticket change in their message",
                 ));
             }
-            write(workspace)
+            let before = (!create)
+                .then(|| workspace.show_ticket(target))
+                .transpose()?;
+            let saved = write(workspace)?;
+            if before.as_ref() != Some(&saved) {
+                let verb = if create { "Created" } else { "Changed" };
+                let outcome = format!("{verb} {} · {}", saved.reference, saved.title);
+                let receipt = serde_json::json!({ "kind": "ticket", "ticket": saved.id });
+                workspace.connection.execute(
+                    "INSERT INTO today_planning_actions VALUES(?1, ?2, ?3, 'finished', ?4)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        claim,
+                        receipt.to_string(),
+                        outcome
+                    ],
+                )?;
+            }
+            Ok(saved)
         })
     }
 
