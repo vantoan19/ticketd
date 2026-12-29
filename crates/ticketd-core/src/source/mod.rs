@@ -1469,6 +1469,7 @@ impl Workspace {
                 )?;
             }
             if let Some(origin) = &shared {
+                origin.recheck(transaction)?;
                 crate::keys::Keys::link_source_references(transaction, id, origin.references())?;
             }
             reserve_credential_environment(transaction, id, &names)?;
