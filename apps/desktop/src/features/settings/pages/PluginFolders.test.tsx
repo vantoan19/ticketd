@@ -11,6 +11,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type EventCallback } from "@tauri-apps/api/event";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
+import type { DragDropEvent } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { afterEach, expect, test, vi } from "vitest";
 import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
@@ -18,6 +20,13 @@ import { PluginsPage } from "./PluginsPage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+const { onDragDropEvent } = vi.hoisted(() => ({
+  onDragDropEvent:
+    vi.fn<(handler: EventCallback<DragDropEvent>) => Promise<() => void>>(),
+}));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent }),
+}));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
 afterEach(() => {
@@ -157,6 +166,60 @@ test("choosing a folder discloses its publisher, address and tools before approv
   expect(
     await screen.findByRole("button", { name: "Connect Harbor CRM" }),
   ).toBeTruthy();
+});
+
+test("dropping another folder on installed plugins opens its review", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  onDragDropEvent.mockResolvedValue(() => undefined);
+  const nextFolder = "/fixtures/archive";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case "list_plugin_connectors":
+        return [connector];
+      case "list_plugin_folders":
+        return [directory];
+      case "plugin_folder_prepare":
+        return {
+          ...directory,
+          id: "archive-preview",
+          origin: nextFolder,
+          folder: { ...directory.folder, display_name: "Archive" },
+        };
+      case "plugin_folder_cancel":
+        return null;
+      default:
+        throw new Error(command);
+    }
+  });
+
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  const installed = await screen.findByRole("list", { name: "Your plugins" });
+  installed.getBoundingClientRect = () => new DOMRect(0, 0, 300, 64);
+  await waitFor(() => expect(onDragDropEvent).toHaveBeenCalledOnce());
+  const [drop] = onDragDropEvent.mock.calls[0] ?? [];
+  if (!drop) throw new Error("Expected the native drop handler");
+  drop({
+    event: "tauri://drag-drop",
+    id: 1,
+    payload: {
+      type: "drop",
+      paths: [nextFolder],
+      position: new PhysicalPosition(30, 30),
+    },
+  });
+
+  const review = within(
+    await screen.findByRole("dialog", { name: "Add Archive?" }),
+  );
+  expect(invoke).toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: nextFolder,
+  });
+  fireEvent.click(review.getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Add plugin" }),
+    ),
+  );
 });
 
 test("a queued CLI request shows program facts and cancels without approving", async () => {
