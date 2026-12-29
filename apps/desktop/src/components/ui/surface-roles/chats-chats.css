@@ -2026,7 +2026,7 @@ button.chat-steps:hover .chat-step-command {
   color: var(--foreground);
   font-size: var(--text-row);
   line-height: var(--text-row-line);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .inspect-back-crumb {
@@ -2243,6 +2243,10 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   font-variant-numeric: tabular-nums;
+}
+
+[data-chat-rail] .rail-row-meta[data-tone="error"] {
+  color: var(--error-foreground);
 }
 
 /* Design v4: the branch row's ahead count is a plain muted note. */
