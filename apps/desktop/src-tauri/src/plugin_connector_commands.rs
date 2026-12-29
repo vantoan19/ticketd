@@ -13,7 +13,8 @@ fn list_plugin_connectors(
     github: State<'_, GithubReadinessChecks>,
 ) -> Result<Vec<PluginConnector>, BridgeFailure> {
     let linear = open_workspace()?.linear_connector()?;
-    let readiness = github.check(&sources.engine()?, "github.com", false)?;
+    let engine = sources.engine().map_err(ticketd_core::Error::from)?;
+    let readiness = github.check(&engine, "github.com", false)?;
     Ok(vec![PluginConnector::github(readiness), linear])
 }
 
