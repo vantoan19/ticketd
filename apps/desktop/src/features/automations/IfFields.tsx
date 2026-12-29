@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { Check, CircleDot, Folder, Tag, X } from "@/lib/icons";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import {
   projectName,
-  projectStatuses,
+  namedStatuses,
   statusText,
 } from "@/features/automations/automation-text";
 import type {
@@ -20,7 +21,7 @@ import type {
   AutomationCondition,
 } from "@/features/automations/client";
 import { checkWords } from "@/features/automations/flow-cards";
-import { Pick } from "@/features/automations/TriggerPanel";
+import { NamedStatusGroups, Pick } from "@/features/automations/TriggerPanel";
 import type { Project } from "@/lib/api/client";
 import { ticketStatuses } from "@/lib/statuses";
 
@@ -94,13 +95,15 @@ export function IfFields({
 }) {
   const set = (index: number, check: AutomationCheck) =>
     onChange(checks.map((item, at) => (at === index ? check : item)));
-  const statuses = projectStatuses(projects, conditions);
+  const workspaceStatuses = useWorkspaceStatusColumns();
+  const statuses = namedStatuses(projects, conditions, workspaceStatuses);
   return (
     <div className="flow-panel-section">
       <h4>Check the ticket</h4>
       {checks.map((check, index) => {
         const label = LABELS[check.kind];
-        const words = checkWords(check, projects) || label.toLowerCase();
+        const words =
+          checkWords(check, projects, workspaceStatuses) || label.toLowerCase();
         const project =
           check.kind === "project" &&
           (check.project_id === undefined
@@ -110,7 +113,12 @@ export function IfFields({
               : projectName(check.project_id, projects));
         const status =
           check.kind === "status" && check.status
-            ? statusText(check.status, check.project_status, projects)
+            ? statusText(
+                check.status,
+                check.project_status,
+                projects,
+                workspaceStatuses,
+              )
             : "Choose a status";
         return (
           // Rows have no identity of their own, and none is reordered.
@@ -173,22 +181,28 @@ export function IfFields({
                           {status}
                         </DropdownMenuItem>
                       ))}
-                      {statuses.length > 0 && <DropdownMenuSeparator />}
-                      {statuses.map(({ id, kind, color, label }) => (
-                        <DropdownMenuItem
-                          key={id}
-                          onSelect={() =>
-                            set(index, {
-                              ...check,
-                              status: kind,
-                              project_status: id,
-                            })
-                          }
-                        >
-                          <StatusIcon status={kind} color={color} decorative />
-                          {label}
-                        </DropdownMenuItem>
-                      ))}
+                      <NamedStatusGroups
+                        statuses={statuses}
+                        item={({ id, kind, color, label }) => (
+                          <DropdownMenuItem
+                            key={id}
+                            onSelect={() =>
+                              set(index, {
+                                ...check,
+                                status: kind,
+                                project_status: id,
+                              })
+                            }
+                          >
+                            <StatusIcon
+                              status={kind}
+                              color={color}
+                              decorative
+                            />
+                            {label}
+                          </DropdownMenuItem>
+                        )}
+                      />
                     </Pick>
                   ) : (
                     <Pick

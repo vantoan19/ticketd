@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -33,7 +34,11 @@ import { TakenOverLine } from "@/features/automations/TakenOver";
 import { ChatDetail } from "@/features/chats/ChatDetail";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { useWaitingDelay } from "@/lib/waiting";
-import { client, type Project } from "@/lib/api/client";
+import {
+  client,
+  type Project,
+  type ProjectStatusColumn,
+} from "@/lib/api/client";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { useVisible } from "@/lib/workspace-reads";
 import "./run-view.css";
@@ -70,6 +75,7 @@ function stepsEnded(
   after: AutomationRunDetail,
   agents: AutomationAgent[],
   projects?: Project[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
 ): string {
   const running = new Set(
     before.steps
@@ -83,7 +89,7 @@ function stepsEnded(
       if (!step || !running.has(record.step_id) || record.status === "running")
         return [];
       const ended = record.status === "failed" ? "failed" : "finished";
-      return `${cardName(stepCard(step, agents, projects))} ${ended}`;
+      return `${cardName(stepCard(step, agents, projects, undefined, workspaceStatuses))} ${ended}`;
     })
     .join(". ");
 }
@@ -121,6 +127,7 @@ export function RunView({
   onRead: ReportRead;
 }) {
   const catalog = useHarnessCatalog();
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const { requestChat } = useChatRequests();
   const untilTakenOver = useRef<string | null>(null);
   /** The timeline beside the canvas, until the person closes it. */
@@ -157,7 +164,8 @@ export function RunView({
         return;
       // Said once: it changes only when a step that was running has ended.
       const said =
-        last.current && stepsEnded(last.current, loaded, agents, projects);
+        last.current &&
+        stepsEnded(last.current, loaded, agents, projects, workspaceStatuses);
       if (said) setEnded(said);
       last.current = loaded;
       setRun(loaded);
@@ -172,7 +180,7 @@ export function RunView({
         return opens?.step_id ?? (going ? undefined : null);
       });
     },
-    [agents, projects],
+    [agents, projects, workspaceStatuses],
   );
   const load = useCallback(
     (signal?: AbortSignal, reportFailure = true) => {

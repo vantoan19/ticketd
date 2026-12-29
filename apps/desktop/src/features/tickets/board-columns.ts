@@ -1,4 +1,5 @@
 import type {
+  BoardStatusLayout,
   BrowseTicket,
   FindFilter,
   Project,
@@ -21,6 +22,8 @@ export type BoardColumnSpec = {
   color?: TicketTagColor;
   /** A kind without a status of the Project: shown only while it has tickets. */
   hideWhenEmpty?: boolean;
+  /** Other statuses of a kind that already has named columns in this view. */
+  unmapped?: boolean;
 };
 
 /**
@@ -86,17 +89,50 @@ export const builtInBoardColumns: BoardColumnSource = {
 };
 
 /**
- * The statuses a ticket of a Project can be given, in order. A kind without one
- * of the Project's statuses is offered only while the ticket has it (`kind`).
+ * A ticket's named choices in order. A kind without a named status is offered
+ * only while the ticket has it (`kind`).
  */
 export function statusChoices(
-  statuses: Project["statuses"],
+  statuses: readonly ProjectStatusColumn[] | undefined,
   kind?: string,
 ): readonly BoardColumnSpec[] {
   if (!statuses?.length) return builtInBoardColumns.columns;
   return projectBoardColumns(statuses).columns.filter(
     (column) => !column.hideWhenEmpty || column.id === kind,
   );
+}
+
+export function statusColumnsFor(
+  projectId: string | null,
+  projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[] | undefined,
+) {
+  if (projectId === null) return workspaceStatuses;
+  const project = projects.find(({ id }) => id === projectId);
+  if (project?.status_source === "workspace") return workspaceStatuses;
+  return project?.status_source === "built_in" ? undefined : project?.statuses;
+}
+
+/** A drop is available when the ticket can actually land in that column. */
+export function canDropInStatusColumn(
+  ticket: BrowseTicket,
+  column: BoardColumnSpec,
+  projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
+) {
+  if (column.id === column.kind && !column.unmapped) return true;
+  const available = statusColumnsFor(
+    ticket.project_id,
+    projects,
+    workspaceStatuses,
+  );
+  if (column.unmapped)
+    return !available?.some(
+      ({ id, kind }) =>
+        kind === column.kind &&
+        workspaceStatuses.some((status) => status.id === id),
+    );
+  return available?.some(({ id }) => column.id === id) === true;
 }
 
 /** The Project status a choice names; a built-in one names only its kind. */
@@ -129,12 +165,14 @@ export function columnSpec(column: {
   id?: string;
   name?: string;
   color?: TicketTagColor | undefined;
+  unmapped?: boolean | undefined;
 }): BoardColumnSpec {
   return {
     id: column.id ?? column.status,
     kind: column.status,
     name: column.name ?? column.status,
     ...(column.color && { color: column.color }),
+    ...(column.unmapped && { unmapped: true }),
   };
 }
 
@@ -145,6 +183,7 @@ export function columnSpec(column: {
  */
 export function projectBoardColumns(
   statuses: readonly ProjectStatusColumn[],
+  showUnmapped = false,
 ): BoardColumnSource {
   const own = new Map(statuses.map((status) => [status.id, status]));
   const columns: BoardColumnSpec[] = statuses.map(
@@ -153,21 +192,34 @@ export function projectBoardColumns(
   const missing = (kind: TicketStatus) =>
     !statuses.some((status) => status.kind === kind);
   const builtIn = (kind: TicketStatus) => ({ id: kind, kind, name: kind });
+  const fallback = (kind: TicketStatus) => ({
+    ...builtIn(kind),
+    ...(showUnmapped &&
+      !missing(kind) && {
+        hideWhenEmpty: true,
+        unmapped: true,
+      }),
+  });
   const done = columns.findIndex((column) => column.kind === "Done");
   columns.splice(
     done < 0 ? columns.length : done,
     0,
     ...(["Todo", "In progress", "In review"] as const)
-      .filter(missing)
-      .map((kind) => ({ ...builtIn(kind), hideWhenEmpty: true })),
+      .filter((kind) => showUnmapped || missing(kind))
+      .map((kind) => ({ ...fallback(kind), hideWhenEmpty: true })),
   );
   columns.push(
     ...(["Done", "Canceled", "Duplicate"] as const)
-      .filter(missing)
-      .map(builtIn),
+      .filter((kind) => showUnmapped || missing(kind))
+      .map(fallback),
   );
   const total = (counts: StatusCounts, id: string) =>
-    own.has(id) ? (counts.project_statuses?.[id] ?? 0) : counts[countKey(id)];
+    own.has(id)
+      ? (counts.project_statuses?.[id] ?? 0)
+      : ((showUnmapped
+          ? counts.unmapped_statuses?.[countKey(id)]
+          : undefined) ??
+        (missing(id as TicketStatus) ? counts[countKey(id)] : 0));
   return {
     columns,
     columnOf: (ticket) => {
@@ -193,13 +245,20 @@ export function projectBoardColumns(
     filterFor: (column, filter) =>
       own.has(column.id)
         ? { ...filter, status: null, project_statuses: [column.id] }
-        : { ...filter, status: column.kind },
+        : {
+            ...filter,
+            status: column.kind,
+            ...(column.unmapped && { board_unmapped_status: true }),
+          },
     total: (counts, column) => total(counts, column.id),
     recount(counts, from, to) {
       if (from && !total(counts, from)) return counts;
       const next = {
         ...counts,
         project_statuses: { ...counts.project_statuses },
+        ...(counts.unmapped_statuses && {
+          unmapped_statuses: { ...counts.unmapped_statuses },
+        }),
       };
       for (const [id, by] of [
         [from, -1],
@@ -208,6 +267,8 @@ export function projectBoardColumns(
         if (!id) continue;
         if (own.has(id))
           next.project_statuses[id] = (next.project_statuses[id] ?? 0) + by;
+        else if (showUnmapped && next.unmapped_statuses)
+          next.unmapped_statuses[countKey(id)] += by;
         else next[countKey(id)] += by;
         next.total += by;
       }
@@ -217,4 +278,12 @@ export function projectBoardColumns(
       statuses.find((status) => status.kind === kind && status.default)?.id ??
       kind,
   };
+}
+
+export function layoutBoardColumns(
+  layout: BoardStatusLayout,
+): BoardColumnSource {
+  return layout.scope === "kinds" || layout.columns.length === 0
+    ? builtInBoardColumns
+    : projectBoardColumns(layout.columns, layout.scope === "workspace");
 }

@@ -42,10 +42,11 @@ use crate::{
     TicketTagColor, Workspace,
     agent_memory::may_keep,
     sync_files::{
-        DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, GUIDE_FIELD, GuideSelection,
-        MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS, archive_displaced_evidence,
-        copy_ticket_entries, find_record, from_newer_version, is_guid, merge_evidence_part,
-        resolve_ticket_names, resolve_ticket_references, workflow_guide_trashed, write_source,
+        DUPLICATE_RESTORE_PROJECT_STATUS, EVIDENCE_CONTENT_FIELDS, FIELD_PROMOTION_FENCE,
+        GUIDE_FIELD, GuideSelection, MAX_FILE_BYTES, PROJECT_GUIDE_FIELD, PROJECT_STATUS,
+        archive_displaced_evidence, copy_ticket_entries, find_record, from_newer_version, is_guid,
+        merge_evidence_part, resolve_ticket_names, resolve_ticket_references,
+        workflow_guide_trashed, write_source,
     },
 };
 
@@ -106,6 +107,7 @@ struct UploadPayload {
     stored: Stored,
     local: SyncRecord,
     text: String,
+    ticket_format: Option<i64>,
     page_evidence_history: bool,
 }
 
@@ -133,7 +135,7 @@ fn execute_remote_upload(
             remote,
             folder,
             payload.kind,
-            payload.local.has_ticket_entries(),
+            payload.ticket_format,
             &payload.text,
         )?
     {
@@ -1597,6 +1599,52 @@ fn settle_discussion(top: &mut Merged) {
     });
 }
 
+fn hold_legacy_changes_to_a_promoted_field(
+    base: &Fields,
+    local: &SyncRecord,
+    remote: &SyncRecord,
+    top: &mut Merged,
+) {
+    let protected = Some(&SyncValue::Flag(true));
+    if !matches!(
+        local.kind,
+        SyncKind::TicketField | SyncKind::TicketFieldOption
+    ) || local.fields.get(FIELD_PROMOTION_FENCE) != protected
+        || remote.fields.get(FIELD_PROMOTION_FENCE) == protected
+    {
+        return;
+    }
+    // A legacy write may land before the protected copy is published. Its absence
+    // of the marker cannot remove it or make a definition edit safe to merge.
+    top.fields
+        .insert(FIELD_PROMOTION_FENCE.into(), SyncValue::Flag(true));
+    top.conflicts
+        .retain(|conflict| conflict.field != FIELD_PROMOTION_FENCE);
+    for key in ["name", "type", "field", "color", "position", "trashed"] {
+        let (previous, ours, theirs) =
+            (base.get(key), local.fields.get(key), remote.fields.get(key));
+        if theirs == previous
+            || theirs == ours
+            || top.conflicts.iter().any(|conflict| conflict.field == key)
+        {
+            continue;
+        }
+        top.conflicts.push(Conflict {
+            field: key.to_owned(),
+            base: previous.cloned(),
+            local: ours.cloned(),
+            remote: theirs.cloned(),
+        });
+        if let Some(value) = ours {
+            top.fields.insert(key.to_owned(), value.clone());
+        } else {
+            top.fields.remove(key);
+        }
+    }
+    top.conflicts
+        .sort_by(|left, right| left.field.cmp(&right.field));
+}
+
 fn merge_records(
     base: Option<&SyncRecord>,
     local: &SyncRecord,
@@ -1622,7 +1670,9 @@ fn merge_records(
     // Where a status, an option or a field stands: nobody can answer a question about a
     // number, so the file's is taken and every desktop ends with it.
     top.conflicts.retain(|conflict| {
-        if conflict.field != "position" {
+        if conflict.field != "position"
+            && !(local.kind == SyncKind::ProjectField && conflict.field == "position_override")
+        {
             return true;
         }
         if let Some(theirs) = &conflict.remote {
@@ -1630,6 +1680,7 @@ fn merge_records(
         }
         false
     });
+    hold_legacy_changes_to_a_promoted_field(base_fields, local, remote, &mut top);
     if ticket_tags::collection(local.kind).is_some() {
         for marker in [ticket_tags::GROUP_VALUES, ticket_tags::SCOPED_TICKET] {
             if [base_fields, &local.fields, &remote.fields]
@@ -1808,8 +1859,22 @@ fn unapplied_record(
 /// A status that arrived can leave a ticket here naming one it can no longer show. The
 /// ticket takes the one it would take on a move, and the status it named waits, as one
 /// that has not arrived does. Nothing is uploaded: every desktop does the same.
-fn settle_statuses(connection: &Connection, status_id: &str) -> Result<(), Error> {
-    for id in crate::statuses::stranded(connection, status_id)? {
+fn settle_statuses(connection: &Connection, kind: SyncKind, record_id: &str) -> Result<(), Error> {
+    let stranded = match kind {
+        SyncKind::ProjectStatus => crate::statuses::stranded(connection, record_id)?,
+        SyncKind::Project => connection
+            .prepare(&format!(
+            "SELECT t.id FROM tickets t WHERE t.project_id = ?1 AND t.project_status_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM project_statuses s
+                  WHERE s.id = t.project_status_id AND s.project_id IS {}
+                    AND s.kind = t.status AND s.trashed = 0)",
+            crate::statuses::owner_sql("t.project_id")
+        ))?
+            .query_map([record_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?,
+        _ => return Ok(()),
+    };
+    for id in stranded {
         let kind = SyncKind::Ticket;
         let mut stored = stored(connection, kind, &id)?;
         let Some(intended) = local_view(connection, kind, &id, &stored)? else {
@@ -2888,6 +2953,10 @@ impl Workspace {
             } else {
                 None
             };
+            let had_field_fence = kind == SyncKind::TicketField
+                && local
+                    .as_ref()
+                    .is_some_and(|record| record.fields.contains_key(FIELD_PROMOTION_FENCE));
             let (mut merged, conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
@@ -2919,7 +2988,19 @@ impl Workspace {
                 }
                 None => {
                     arrived.insert(id.to_owned());
-                    (incoming.clone(), Vec::new())
+                    let mut first = incoming.clone();
+                    if kind == SyncKind::TicketFieldOption
+                        && !first.fields.contains_key(FIELD_PROMOTION_FENCE)
+                        && let Some(SyncValue::Text(field)) = first.fields.get("field")
+                        && find_record(&workspace.connection, SyncKind::TicketField, field)?
+                            .is_some_and(|parent| parent.fields.contains_key(FIELD_PROMOTION_FENCE))
+                    {
+                        // Publish a new option under the same fence as its parent.
+                        first
+                            .fields
+                            .insert(FIELD_PROMOTION_FENCE.into(), SyncValue::Flag(true));
+                    }
+                    (first, Vec::new())
                 }
             };
             let guide_field = match kind {
@@ -2967,8 +3048,19 @@ impl Workspace {
             });
             let missing =
                 workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;
-            if kind == SyncKind::ProjectStatus {
-                settle_statuses(&workspace.connection, id)?;
+            settle_statuses(&workspace.connection, kind, id)?;
+            if kind == SyncKind::TicketField
+                && !had_field_fence
+                && merged.fields.contains_key(FIELD_PROMOTION_FENCE)
+            {
+                // An option seen only by this receiver still needs a protected file.
+                let connection = &workspace.connection;
+                let mut options = connection.prepare_cached(
+                    "SELECT id FROM ticket_field_options WHERE field_id = ?1 AND promotion_fence = 0",
+                )?;
+                for option in options.query_map([id], |row| row.get::<_, String>(0))? {
+                    mark_dirty(connection, RecordKind::TicketFieldOption, &option?)?;
+                }
             }
             if let Some(other) = demoted {
                 workspace.apply_sync_record(&other)?;
@@ -3148,6 +3240,7 @@ impl Workspace {
                     mark_dirty(connection, RecordKind::Project, &id)?;
                 }
                 let missing = workspace.apply_sync_record(&wanted)?;
+                settle_statuses(&workspace.connection, kind, &id)?;
                 for target in &missing {
                     if let Some(item) = ticket_tags::waiting_target(&wanted, target) {
                         let candidates = ticket_tags::waiting_candidates(
@@ -3667,12 +3760,8 @@ impl Workspace {
             }
             _ => None,
         };
-        let text = with_header_comments(
-            &self.sync_file_text(&local)?,
-            device,
-            status_origin.as_deref(),
-            kind,
-        );
+        let (text, ticket_format) = self.sync_file_text_and_ticket_format(&local)?;
+        let text = with_header_comments(&text, device, status_origin.as_deref(), kind);
         let page_evidence_history = if text.len() as u64 > MAX_FILE_BYTES
             && let Some(without_history) = record_pages::without_evidence_history(&local)
         {
@@ -3700,6 +3789,7 @@ impl Workspace {
             stored,
             local,
             text,
+            ticket_format,
             page_evidence_history,
         })))
     }
@@ -4102,8 +4192,11 @@ impl Workspace {
             ));
         }
         let missing = self.apply_sync_record(&record)?;
-        if kind == SyncKind::ProjectStatus {
-            settle_statuses(&self.connection, id)?;
+        if matches!(kind, SyncKind::Project | SyncKind::ProjectStatus) {
+            // Publish the chosen record and reconcile affected tickets as incoming data.
+            self.applying_incoming(None, |workspace| {
+                settle_statuses(&workspace.connection, kind, id)
+            })?;
         }
         if !missing.is_empty() || stored.wanted.is_some() {
             // A chosen value that names a record which has not arrived is kept

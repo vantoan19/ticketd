@@ -19,6 +19,13 @@
   background: var(--border);
   pointer-events: none;
 }
+.workspace.settings-open
+  > .content-panel:has(.settings-panel-bar[data-compact])::after {
+  display: none;
+}
+.settings-panel-bar[data-compact] {
+  border-bottom: 1px solid var(--border);
+}
 .settings-panel-bar ol {
   list-style: none;
 }

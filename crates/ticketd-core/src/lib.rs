@@ -70,7 +70,8 @@ pub use agent_memory::{
 };
 pub use fields::{
     FieldOption, FieldOptionRemoval, FieldType, ProjectField, ProjectFieldColumn, ProjectFieldEdit,
-    ProjectFieldRemoval, TicketFieldRef, TicketFieldValue,
+    ProjectFieldOverride, ProjectFieldRemoval, TicketFieldRef, TicketFieldValue,
+    WorkspaceFieldDelete,
 };
 mod backlinks;
 pub use backlinks::{
@@ -225,11 +226,16 @@ mod projects;
 mod relationships;
 pub use relationships::RelationshipKind;
 mod status_columns;
-pub use status_columns::ProjectStatusColumn;
+pub use status_columns::{
+    BoardStatusLayout, BoardStatusScope, BoardStatusSummary, ProjectStatusCatalog,
+    ProjectStatusColumn, ProjectStatusSource,
+};
 mod statuses;
 pub use statuses::{
     ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatusRemovalPreview,
-    ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket, StatusPlace,
+    ProjectStatusSourceChange, ProjectStatusSourceOutcome, ProjectStatusSourcePreview,
+    ProjectStatusSourceSample, ProjectStatuses, RemovedProjectStatus, RemovedStatusTicket,
+    StatusChange, StatusChangePreview, StatusImpactProject, StatusPlace,
 };
 mod search;
 pub use search::{

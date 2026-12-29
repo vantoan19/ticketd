@@ -5,7 +5,9 @@ use std::borrow::Cow;
 
 use crate::{
     Error, SyncKind, SyncPartKind, SyncRecord,
-    sync_files::{FILE_FORMAT_WITH_TICKET_ENTRIES, MAX_FILE_BYTES},
+    sync_files::{
+        FILE_FORMAT_WITH_TICKET_ENTRIES, FILE_FORMAT_WITH_WORKSPACE_STATUS, MAX_FILE_BYTES,
+    },
 };
 
 use super::super::{
@@ -25,9 +27,13 @@ fn header(kind: SyncKind, format: i64) -> String {
 fn index(kind: SyncKind, root: &str) -> Option<&str> {
     // Only a ticket has entries, and a desktop that reads format 13 but not
     // theirs must not take its pages apart and replace the record.
-    [PAGED_FORMAT, FILE_FORMAT_WITH_TICKET_ENTRIES]
-        .into_iter()
-        .find_map(|format| root.strip_prefix(&header(kind, format)))
+    [
+        PAGED_FORMAT,
+        FILE_FORMAT_WITH_TICKET_ENTRIES,
+        FILE_FORMAT_WITH_WORKSPACE_STATUS,
+    ]
+    .into_iter()
+    .find_map(|format| root.strip_prefix(&header(kind, format)))
 }
 
 pub(super) fn is_paged(kind: SyncKind, text: &str) -> bool {
@@ -58,15 +64,11 @@ pub(super) fn write(
     remote: &dyn RemoteStorage,
     folder: &str,
     kind: SyncKind,
-    ticket_entries: bool,
+    ticket_format: Option<i64>,
     record_text: &str,
 ) -> Result<Option<String>, Error> {
     let pages = write_pages(remote, folder, record_text.as_bytes())?;
-    let format = if ticket_entries {
-        FILE_FORMAT_WITH_TICKET_ENTRIES
-    } else {
-        PAGED_FORMAT
-    };
+    let format = ticket_format.unwrap_or(PAGED_FORMAT);
     let root = format!(
         "{}{}\n",
         header(kind, format),

@@ -116,12 +116,27 @@ export function DisplayMenu({
             ]}
           />
         </div>
-        {!rowsOnly && project && openWorkflow && (
+        {!rowsOnly && openWorkflow && (
           <div className="display-foot">
             <PopoverFooter>
-              <PopoverFooterRow onClick={() => openWorkflow(project)}>
-                Edit workflow…
-              </PopoverFooterRow>
+              {project ? (
+                <PopoverFooterRow onClick={() => openWorkflow(project)}>
+                  Edit workflow…
+                </PopoverFooterRow>
+              ) : (
+                <>
+                  <PopoverFooterRow
+                    onClick={() => openWorkflow({ tab: "statuses" })}
+                  >
+                    Workspace workflow…
+                  </PopoverFooterRow>
+                  <PopoverFooterRow
+                    onClick={() => openWorkflow({ tab: "fields" })}
+                  >
+                    Workspace fields…
+                  </PopoverFooterRow>
+                </>
+              )}
             </PopoverFooter>
           </div>
         )}

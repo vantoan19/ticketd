@@ -1,4 +1,5 @@
 import { projectStatusRefSchema } from "./project-status-ref";
+import { projectStatusSourceSchema } from "./project-status-source";
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { githubPullRequestSchema } from "./github-pull-requests";
 import { latestUpdateSchema } from "./progress";
@@ -441,19 +442,38 @@ const projectStatusSchema = lazySchema(() =>
   }),
 );
 export type ProjectStatusColumn = z.infer<typeof projectStatusSchema>;
+const boardStatusLayoutSchema = lazySchema(() =>
+  z.object({
+    scope: z.enum(["workspace", "project", "kinds"]),
+    columns: z.array(projectStatusSchema),
+  }),
+);
+export type BoardStatusLayout = z.infer<typeof boardStatusLayoutSchema>;
 /** One of a Project's fields, without the values tickets hold. */
-const projectFieldSchema = lazySchema(() =>
+export const projectFieldSchema = lazySchema(() =>
   z.object({
     id: z.string(),
     name: z.string(),
     type: fieldTypeSchema,
     on_cards: z.boolean(),
+    workspace: z.boolean().optional(),
+    position: z.number().int().optional(),
     /** The ticket types it shows on; empty means all. */
     types: z.array(z.string()),
     options: z.array(fieldOptionSchema),
   }),
 );
 export type ProjectField = z.infer<typeof projectFieldSchema>;
+const projectFieldOverrideSchema = lazySchema(() =>
+  z.object({
+    id: z.string(),
+    position: z.number().int().nullish(),
+    on_cards: z.boolean().nullish(),
+    types: z.array(z.string()).nullish(),
+    excluded: z.boolean(),
+  }),
+);
+export type ProjectFieldOverride = z.infer<typeof projectFieldOverrideSchema>;
 export const projectSchema = lazySchema(() =>
   z.object({
     id: z.string(),
@@ -462,10 +482,14 @@ export const projectSchema = lazySchema(() =>
     paths: z.array(z.string()),
     remote: z.string().nullish(),
     archived: z.boolean().optional(),
-    /** Its own statuses in order; absent while it uses the built-in ones. */
+    status_source: projectStatusSourceSchema.optional(),
+    /** Private status names kept for saved references after a source change. */
+    retained_status_names: z.record(z.string(), z.string()).optional(),
+    /** Its private statuses in order. Workspace statuses are read once. */
     statuses: z.array(projectStatusSchema).optional(),
     /** Its fields in order; absent while it has none. */
     fields: z.array(projectFieldSchema).optional(),
+    field_overrides: z.array(projectFieldOverrideSchema).optional(),
   }),
 );
 export type Project = z.infer<typeof projectSchema>;
@@ -629,6 +653,10 @@ export type FindFilter = {
   query: string;
   project: string | null;
   unlinked: boolean;
+  /** Only tickets that use the Workspace's statuses, including unlinked tickets. */
+  workspace_status_scope?: boolean;
+  /** In a Board with named columns, only tickets in the fallback kind column. */
+  board_unmapped_status?: boolean;
   plan: string | null;
   status: string | null;
   /** Project statuses by ID; a ticket passes with `status` or one of these. */
@@ -649,20 +677,27 @@ export type FindFilter = {
   limit: number;
   offset: number;
 };
-export const statusCountsSchema = lazySchema(() =>
+const kindCountsSchema = lazySchema(() =>
   z.object({
-    /** The column each pending card was counted in: its status on kind columns. */
-    counted: z.record(z.string(), z.string().nullable()).optional(),
-    /** The Project status each `counted` ticket shows, on a Board of them. */
-    counted_statuses: z.record(z.string(), z.string()).optional(),
-    /** How many tickets show each status of the one filtered Project. */
-    project_statuses: z.record(z.string(), z.number()).optional(),
     todo: z.number().int().nonnegative(),
     in_progress: z.number().int().nonnegative(),
     in_review: z.number().int().nonnegative(),
     done: z.number().int().nonnegative(),
     canceled: z.number().int().nonnegative(),
     duplicate: z.number().int().nonnegative(),
+  }),
+);
+export const statusCountsSchema = lazySchema(() =>
+  z.object({
+    /** The column each pending card was counted in: its status on kind columns. */
+    counted: z.record(z.string(), z.string().nullable()).optional(),
+    /** The Project status each `counted` ticket shows, on a Board of them. */
+    counted_statuses: z.record(z.string(), z.string()).optional(),
+    /** How many tickets are in each exact named column. */
+    project_statuses: z.record(z.string(), z.number()).optional(),
+    unmapped_statuses: kindCountsSchema.optional(),
+    layout: boardStatusLayoutSchema.optional(),
+    ...kindCountsSchema.shape,
     /** Every ticket of the result, summed by the core. */
     total: z.number().int().nonnegative(),
   }),
@@ -983,6 +1018,16 @@ export const client = {
           ? invoke("list_plans")
           : invoke("list_plans", { limit, offset })),
       );
+  },
+  async boardStatusLayout(filter: FindFilter) {
+    return boardStatusLayoutSchema.parse(
+      await invoke("board_status_layout", { filter }),
+    );
+  },
+  async workspaceStatusColumns() {
+    return z
+      .array(projectStatusSchema)
+      .parse(await invoke("workspace_status_columns"));
   },
   async listProjects() {
     return z.array(projectSchema).parse(await invoke("list_projects"));

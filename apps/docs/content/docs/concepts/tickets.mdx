@@ -19,8 +19,8 @@ ticketd show T-RL12
 
 ## Status
 
-Every status has one of six **kinds**. Without statuses of its own, a Project
-shows the kinds themselves:
+Every status has one of six **kinds**. A Workspace or Project can display a name
+for a status of that kind:
 
 | Status      | Meaning                                           |
 | ----------- | ------------------------------------------------- |
@@ -36,6 +36,52 @@ ticketd change T-RL12 --status "In review" --agent coding-agent
 ```
 
 Changing one ticket's status never changes another ticket's status.
+
+### Workspace statuses
+
+Open **Settings → Workflow** to see the Workspace’s statuses. Tickets without
+a Project and Projects that share these settings use the same names, colors and
+order. The **No project** Board shows one column for each status. If you have
+no Workspace statuses, the built-in names still apply.
+
+Select a status to see tickets using it. Before deleting it or changing its
+kind, review the affected Projects and tickets, including those in Trash.
+If the counts change, review them again before you confirm.
+
+Choose a Project beside **Workflow** to see its settings. You stay on
+**Statuses** or **Fields** as you switch. **Back** returns to the view where
+you opened Settings. Switching alone changes no tickets.
+
+All tickets and Plan Boards use Workspace status columns when their Projects
+share that workflow. All tickets looks at the active Projects or the Project
+selected in the filter. A Plan looks at all its non-trashed tickets, including
+those beyond the current page. When the workflows differ, columns show kinds
+and the ticket cards still show their status names. Saved status filters pause
+when they leave the current workflow and apply again when it returns.
+
+### All tickets and Plans
+
+When all active Projects share Workspace statuses, **All tickets** uses those
+columns, list groups and filters. A Plan uses the Projects of its tickets,
+even when you’ve filtered some tickets out of view. If a Project in scope
+uses its own or built-in statuses, tickets group by kind and show their
+individual status names.
+
+A saved status filter pauses when that status is unavailable in the current
+view. It applies again when you return to a compatible view. Ready, Blocked
+and Plan progress always use status kinds.
+
+### A Project's status source
+
+A Project can follow the Workspace, make a private copy of the statuses it
+uses, or keep the built-in kinds. The first edit in a Project that follows the
+Workspace asks where the change should apply. A private copy keeps the names and
+kinds of its tickets’ statuses. Later Workspace edits stay in the Workspace.
+
+Before returning to the Workspace workflow, ticketd shows how many tickets will
+display a different status. Each ticket gets its same name and kind if available
+or the kind’s default. Undo restores the previous workflow and preserves later
+ticket edits. Changing the status source starts no Automations.
 
 ### A Project's own statuses
 
@@ -53,11 +99,27 @@ deletion nor a kind change starts an Automation.
 
 ## Fields
 
-A Project can add **fields** to its tickets: text, number, date, link, checkbox,
-single choice or multiple choice. Choice fields have named, colored options.
-Projects that use one field share its options. A ticket keeps its values when its
-type or Project changes, and when a field is removed from a Project, so restoring
-the field brings them back.
+Open **Settings → Workflow → Fields** to add a field across the Workspace.
+Choose text, number, date, link, checkbox, single choice or multiple choice.
+Projects that use one choice field share its options and colors.
+
+Choose a Project at the top of the page to see its own fields alongside
+Workspace fields. You can change the order, **Show on cards** or the ticket
+types for that Project. Each setting you leave alone follows the Workspace.
+Use **Edit Workspace field** to change the shared name or options.
+
+**Leave out** hides a Workspace field in one Project. Tickets keep their
+values, so you can still filter and sort by the field in **All tickets**.
+**Bring back** restores the earlier Project settings.
+
+To share a Project field with everyone, select it and choose **Make Workspace
+field…**. Review the change before you confirm. **Cancel** leaves the field
+with the Project. Once you confirm, the field permanently belongs to the
+Workspace.
+
+The Workspace uses that Project’s settings. Other Projects already using the
+field keep their settings. All values and options stay in place. If a different
+field has the same name, rename one of them first.
 
 ## Assigned Agent
 
@@ -67,9 +129,12 @@ tickets, shown as unavailable.
 
 ## Workflow page
 
-In the desktop app, open a Project's menu in the sidebar and choose
-**Workflow**. **Statuses** adds, orders, renames and deletes statuses and sets
-what starts at each. **Fields** does the same for fields and their options.
+Open **Settings → Workflow** to start with the Workspace. Choose a Project at
+the top of the page to see its settings on the same tab. You can also open
+**Workflow** from a Project’s sidebar menu to go straight to that Project.
+
+Use **Statuses** to add, order, rename or delete statuses and choose what
+starts at each one. Use **Fields** to manage fields and their options.
 
 ## Parent tickets and subtickets
 

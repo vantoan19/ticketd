@@ -5,7 +5,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PlaceStore } from "@/app/navigation";
-import type { Ticket } from "@/lib/api/client";
+import type { FindFilter, Ticket } from "@/lib/api/client";
+import { setPreference } from "@/lib/preferences";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { deferred, settle, wrap } from "@/lib/workspace-reads/test-support";
 import { ALL_TICKETS, type TicketsPlace } from "./tickets-place";
@@ -60,6 +61,22 @@ function store(): PlaceStore {
   };
 }
 const TRASH = "trash:all:";
+const UNLINKED = "all:unlinked:";
+const privateStatus = {
+  id: "private-ready",
+  name: "Ready to write",
+  kind: "Todo",
+  color: "neutral",
+  default: true,
+};
+const privateProject = {
+  id: "p1",
+  name: "Press",
+  path: "/press",
+  paths: ["/press"],
+  status_source: "private",
+  statuses: [privateStatus],
+};
 
 function workspace(places: PlaceStore) {
   return renderHook(
@@ -102,6 +119,227 @@ test("a recalled ticket stays open when its check fails for any reason but not_f
   await settle();
   expect(result.current.selected).toBe("T-KQ1");
 });
+
+test("No project preserves a saved private status without using it to filter tickets", async () => {
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) =>
+      command === "list_projects"
+        ? [privateProject]
+        : bridgeDefault(command, args),
+  );
+  const places = store();
+  const remembered = place(null);
+  remembered.filters.status = privateStatus.id;
+  places.remember("tickets", UNLINKED, remembered);
+  const { result } = workspace(places);
+  act(() => result.current.scope("all", "unlinked"));
+  await vi.waitFor(() =>
+    expect(result.current.statusMissing).toEqual({
+      name: "Ready to write",
+      reason: "Unavailable in this view",
+    }),
+  );
+  expect(result.current.status).toBe("");
+  expect(places.recall("tickets", UNLINKED)?.filters.status).toBe(
+    privateStatus.id,
+  );
+});
+
+test("a private Project restores a filtered list and Board when Workspace statuses fail to load", async () => {
+  const places = store();
+  const remembered = place(null);
+  remembered.filters.status = privateStatus.id;
+  places.remember("tickets", "all:p1:", remembered);
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "list_projects") return [privateProject];
+      if (command === "workspace_status_columns")
+        throw new Error("Workspace catalog unavailable");
+      if (command === "find_tickets_with_updates") {
+        const filter = args?.filter as FindFilter;
+        if (
+          filter.project === privateProject.id &&
+          filter.project_statuses?.includes(privateStatus.id)
+        )
+          return [
+            {
+              ticket: { ...ticket, project_id: privateProject.id },
+              latest_update: null,
+            },
+          ];
+        return [];
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  try {
+    const { result } = workspace(places);
+    act(() => result.current.restore("all:p1:", null));
+    await vi.waitFor(() => {
+      expect(result.current.status).toBe(privateStatus.id);
+      expect(result.current.statusLayout.failure).toBeNull();
+      expect(result.current.tickets.map(({ id }) => id)).toEqual([ticket.id]);
+    });
+
+    act(() => setPreference("ticketLayout", "board"));
+    await vi.waitFor(() => {
+      expect(
+        result.current.board.columns
+          .find(({ id }) => id === privateStatus.id)
+          ?.tickets.map(({ id }) => id),
+      ).toEqual([ticket.id]);
+    });
+  } finally {
+    setPreference("ticketLayout", "list");
+  }
+});
+
+test("a saved Workspace status stays paused in a private Project while its label loads and retries", async () => {
+  const places = store();
+  const projectPlace = "all:p1:";
+  const sharedStatus = {
+    ...privateStatus,
+    id: "1bfcbb98-3271-4405-9f83-9cee63ea9335",
+    name: "Workspace ready",
+  };
+  const remembered = place(null);
+  remembered.filters.status = sharedStatus.id;
+  places.remember("tickets", projectPlace, remembered);
+  const catalog = deferred<(typeof sharedStatus)[]>();
+  let catalogResult = catalog.promise;
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) => {
+      if (command === "list_projects") return [privateProject];
+      if (command === "workspace_status_columns") return catalogResult;
+      if (command === "find_tickets_with_updates") {
+        const filter = args?.filter as FindFilter;
+        if (
+          filter.project === privateProject.id &&
+          !filter.project_statuses?.length
+        )
+          return [
+            {
+              ticket: { ...ticket, project_id: privateProject.id },
+              latest_update: null,
+            },
+          ];
+        return [];
+      }
+      return bridgeDefault(command, args);
+    },
+  );
+  const { result } = workspace(places);
+  act(() => result.current.restore(projectPlace, null));
+  await vi.waitFor(() =>
+    expect(result.current.tickets.map(({ id }) => id)).toEqual([ticket.id]),
+  );
+  const placeholder = {
+    name: "Saved status",
+    reason: "Unavailable in this view",
+  };
+  expect(result.current.statusMissing).toEqual(placeholder);
+  await act(async () =>
+    catalog.reject(new Error("Workspace catalog unavailable")),
+  );
+  await vi.waitFor(() =>
+    expect(result.current.statusLayout.failure).not.toBeNull(),
+  );
+  expect(result.current.statusMissing).toEqual(placeholder);
+  expect(result.current.statusFilter).toBe(sharedStatus.id);
+  expect(places.recall("tickets", projectPlace)?.filters.status).toBe(
+    sharedStatus.id,
+  );
+
+  catalogResult = Promise.resolve([sharedStatus]);
+  await act(() => result.current.statusLayout.retry());
+  await vi.waitFor(() =>
+    expect(result.current.statusMissing).toEqual({
+      ...placeholder,
+      name: "Workspace ready",
+    }),
+  );
+  expect(result.current.status).toBe("");
+  expect(result.current.statusLayout.failure).toBeNull();
+});
+
+test.each([
+  { mixed: true, plan: "", probeFailures: 0, inPlan: false },
+  { mixed: false, plan: "", probeFailures: 0, inPlan: false },
+  { mixed: false, plan: "mixed-plan", probeFailures: 0, inPlan: false },
+  { mixed: true, plan: "workspace-plan", probeFailures: 0, inPlan: false },
+  { mixed: true, plan: "workspace-plan", probeFailures: 0, inPlan: true },
+  { mixed: false, plan: "mixed-plan", probeFailures: 1, inPlan: false },
+  { mixed: true, plan: "workspace-plan", probeFailures: 1, inPlan: false },
+  { mixed: false, plan: "mixed-plan", probeFailures: Infinity, inPlan: false },
+])(
+  "a jump checks the named status in the remaining scope (mixed: $mixed, Plan: $plan, in Plan: $inPlan, probe failures: $probeFailures)",
+  async ({ mixed, plan, probeFailures, inPlan }) => {
+    const places = store();
+    const sharedStatus = { ...privateStatus, id: "workspace-ready" };
+    const target = { ...ticket, plan_id: inPlan ? plan : null };
+    const remembered = place(null);
+    remembered.filters = {
+      ...remembered.filters,
+      plan,
+      status: sharedStatus.id,
+      tags: "board",
+    };
+    let allTicketsLayoutFailures = 0;
+    bridge.invoke.mockImplementation(
+      async (command: string, args?: Record<string, unknown>) => {
+        if (command === "list_projects") return mixed ? [privateProject] : [];
+        if (command === "show_ticket") return target;
+        if (command === "workspace_status_columns") return [sharedStatus];
+        if (command === "board_status_layout") {
+          const filter = args?.filter as FindFilter;
+          if (!filter.plan && allTicketsLayoutFailures > 0) {
+            allTicketsLayoutFailures--;
+            throw new Error("Layout unavailable");
+          }
+          const mixedScope = filter.plan ? filter.plan === "mixed-plan" : mixed;
+          return mixedScope
+            ? { scope: "kinds", columns: [] }
+            : { scope: "workspace", columns: [sharedStatus] };
+        }
+        if (
+          command === "find_tickets_with_updates" &&
+          args?.projection === "metadata"
+        ) {
+          const filter = args.filter as FindFilter;
+          const matchesPlan =
+            inPlan && filter.plan === plan && !filter.project_statuses?.length;
+          return { items: matchesPlan ? [target] : [], omitted: false };
+        }
+        return bridgeDefault(command, args);
+      },
+    );
+    const { result } = workspace(places);
+    act(() => result.current.scope("all", "unlinked"));
+    await settle();
+    places.remember("tickets", ALL_TICKETS, remembered);
+    allTicketsLayoutFailures = probeFailures;
+
+    act(() => void result.current.jump(ticket.reference, false));
+    const statusPaused = mixed && !inPlan;
+    const layoutUnavailable = probeFailures === Infinity;
+    await vi.waitFor(() => {
+      expect(result.current.tags).toBe("");
+      expect(result.current.plan).toBe(inPlan ? plan : "");
+      expect(result.current.statusFilter).toBe(
+        statusPaused || layoutUnavailable ? sharedStatus.id : "",
+      );
+      if (statusPaused) {
+        expect(result.current.statusMissing?.name).toBe(sharedStatus.name);
+      }
+      if (layoutUnavailable) {
+        expect(result.current.statusLayout.failure).not.toBeNull();
+      }
+    });
+    expect(places.recall("tickets", ALL_TICKETS)?.filters).toEqual(
+      remembered.filters,
+    );
+  },
+);
 
 test("a recalled ticket that is not found closes", async () => {
   answer(async () => {

@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { useId, type ReactNode } from "react";
 import {
@@ -16,6 +17,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -29,7 +32,8 @@ import {
   dayName,
   OR,
   projectName,
-  projectStatuses,
+  namedStatuses,
+  STATUS_GROUPS,
   sourceName,
   statusText,
 } from "@/features/automations/automation-text";
@@ -46,13 +50,12 @@ import { ticketStatuses } from "@/lib/statuses";
 /* What the trigger's panel holds: the trigger's own values, then its conditions. */
 
 /**
- * The kinds, then the statuses of the Projects the Automation works on. A radio
- * item stands for a kind by its name and for a Project's status by its ID.
+ * Kinds use their names. Workspace and private statuses use their IDs.
  */
 function StatusItems({
   statuses,
 }: {
-  statuses: ReturnType<typeof projectStatuses>;
+  statuses: ReturnType<typeof namedStatuses>;
 }) {
   return (
     <>
@@ -62,15 +65,38 @@ function StatusItems({
           {status}
         </DropdownMenuRadioItem>
       ))}
-      {statuses.length > 0 && <DropdownMenuSeparator />}
-      {statuses.map(({ id, kind, color, label }) => (
-        <DropdownMenuRadioItem key={id} value={id}>
-          <StatusIcon status={kind} color={color} decorative />
-          {label}
-        </DropdownMenuRadioItem>
-      ))}
+      <NamedStatusGroups
+        statuses={statuses}
+        item={({ id, kind, color, label }) => (
+          <DropdownMenuRadioItem key={id} value={id}>
+            <StatusIcon status={kind} color={color} decorative />
+            {label}
+          </DropdownMenuRadioItem>
+        )}
+      />
     </>
   );
+}
+
+/** Workspace and Project choices each carry their own menu heading. */
+export function NamedStatusGroups({
+  statuses,
+  item,
+}: {
+  statuses: ReturnType<typeof namedStatuses>;
+  item: (status: ReturnType<typeof namedStatuses>[number]) => ReactNode;
+}) {
+  return STATUS_GROUPS.map((group) => {
+    const choices = statuses.filter((status) => status.group === group);
+    if (!choices.length) return null;
+    return (
+      <DropdownMenuGroup key={group} aria-label={group}>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>{group}</DropdownMenuLabel>
+        {choices.map(item)}
+      </DropdownMenuGroup>
+    );
+  });
 }
 
 /** A value chosen from a menu. `name` is the control's name with its value. */
@@ -277,7 +303,8 @@ function StatusTriggerFields({
   conditions: AutomationCondition[];
   onChange: (trigger: AutomationTrigger) => void;
 }) {
-  const statuses = projectStatuses(projects, conditions);
+  const workspaceStatuses = useWorkspaceStatusColumns();
+  const statuses = namedStatuses(projects, conditions, workspaceStatuses);
   /** The trigger with this side set to what a radio value stands for. */
   const set = (side: "to" | "from", value: string) => {
     const own = statuses.find((status) => status.id === value);
@@ -293,7 +320,13 @@ function StatusTriggerFields({
   const text = (side: "to" | "from") => {
     const kind = trigger[side];
     return (
-      kind && statusText(kind, trigger[`${side}_project_status`], projects)
+      kind &&
+      statusText(
+        kind,
+        trigger[`${side}_project_status`],
+        projects,
+        workspaceStatuses,
+      )
     );
   };
   return (

@@ -2,12 +2,17 @@ import type {
   BrowseTicket,
   DuplicateTarget,
   Project,
+  ProjectStatusColumn,
   Ticket,
   ExternalSource,
 } from "@/lib/api/client";
 import type { SourceEntry } from "@/lib/api/sources";
 import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
-import { statusChoices, type BoardColumnSpec } from "./board-columns";
+import {
+  statusChoices,
+  statusColumnsFor,
+  type BoardColumnSpec,
+} from "./board-columns";
 
 /** External choices come from the core; retained provenance does not imply ownership. */
 export function ticketStatusChoices(ticket: BrowseTicket): readonly string[] {
@@ -27,17 +32,19 @@ export function attribution(
 }
 
 /**
- * What every status menu offers for a ticket: its Project's own statuses, else
- * the kinds, and only those its source allows.
+ * The ticket's named statuses or built-in kinds, filtered by its source.
  */
 export function ticketStatusOptions(
   ticket: BrowseTicket,
   projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
 ): readonly BoardColumnSpec[] {
   const kinds = ticketStatusChoices(ticket);
-  const statuses = projects.find(
-    (project) => project.id === ticket.project_id,
-  )?.statuses;
+  const statuses = statusColumnsFor(
+    ticket.project_id,
+    projects,
+    workspaceStatuses,
+  );
   if (!statuses?.length)
     return kinds.map((kind) => ({
       id: kind,

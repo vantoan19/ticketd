@@ -3579,10 +3579,14 @@ fn synced_connector_requests_need_local_consent_and_removals_revoke_it() {
 
     let (kind, id) = (RemoteKind::AutomationAgent, agent.id.as_str());
     let (_, remote) = desks.remote_text(kind, id);
-    assert!(remote.contains("\nformat: 21\n"), "{remote}");
+    assert!(remote.contains("\nformat: 22\n"), "{remote}");
     assert!(remote.contains("connector_requests:\n"), "{remote}");
     assert!(remote.contains(connector));
     assert!(!remote.contains(description));
+    // A preview wrote connector requests before Workspace statuses took format 21.
+    let preview = remote.replacen("format: 22", "format: 21", 1);
+    assert_eq!(SyncRecord::parse(&preview).unwrap().to_markdown(), remote);
+    assert!(SyncRecord::parse(&preview.replacen("format: 21", "format: 20", 1)).is_err());
     assert!(
         desks.workspaces[1]
             .automation_connector_choices(id)
@@ -3689,10 +3693,9 @@ fn synced_connector_requests_need_local_consent_and_removals_revoke_it() {
             .is_empty()
     );
 
-    // Model a reader one version behind by moving the same agent file one
-    // format ahead. Its local edit must wait with the remote bytes untouched.
+    // An older reader must hold its local edit and leave the remote bytes untouched.
     let (_, remote) = desks.remote_text(kind, id);
-    let newer = remote.replacen("format: 21", "format: 22", 1);
+    let newer = remote.replacen("format: 22", "format: 999", 1);
     desks.hand_edit(kind, id, &newer);
     assert_eq!(desks.sync(1).skipped, 1);
     desks.workspaces[1]
@@ -4756,7 +4759,8 @@ fn a_desktop_that_knows_no_status_field_or_agent_keeps_their_entries_through_its
     devices.settle([2, 0, 1]);
 
     let (_, written) = devices.remote_text(RemoteKind::Ticket, &id);
-    assert!(written.contains("\nformat: 20\n"), "{written}");
+    // An unlinked ticket may be holding a Workspace status that has not arrived yet.
+    assert!(written.contains("\nformat: 21\n"), "{written}");
     for line in ENTRIES.lines() {
         assert!(
             written.contains(&format!("\n{line}\n")),
@@ -4875,7 +4879,7 @@ fn the_two_status_lines_go_to_review_together() {
 }
 
 #[test]
-fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
+fn a_ticket_split_into_pages_protects_an_unlinked_status_id() {
     let mut devices = Devices::new(&["Writer", "Reader"]);
     let writer = &mut devices.workspaces[0];
     let ticket = writer.create_ticket("Large verification report").unwrap();
@@ -4899,8 +4903,8 @@ fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
     devices.sync(0);
 
     let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
-    // An older ticketd reads pages under format 13 only; this one it leaves alone.
-    assert!(root.starts_with("---\nkind: ticket\nformat: 20\n---\n"));
+    // Protect the root too, so an older ticketd cannot unpack and replace its record.
+    assert!(root.starts_with("---\nkind: ticket\nformat: 21\n---\n"));
     assert!(root.len() < 10_000);
     assert_eq!(devices.sync(1).skipped, 0);
     devices.workspaces[1]
@@ -4908,7 +4912,7 @@ fn a_ticket_split_into_pages_says_format_20_when_it_has_entries() {
         .unwrap();
     devices.sync(1);
     let (_, root) = devices.remote_text(RemoteKind::Ticket, &ticket.id);
-    assert!(root.starts_with("---\nkind: ticket\nformat: 20\n---\n"));
+    assert!(root.starts_with("---\nkind: ticket\nformat: 21\n---\n"));
 }
 
 #[test]
