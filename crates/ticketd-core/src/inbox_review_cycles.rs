@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +11,11 @@ pub(super) const MIGRATION: Migration = Migration {
     apply: migrate,
     tables: &[
         Table::exported("inbox_review_settings", "id, imported_before", Moves),
-        Table::exported("inbox_review_decisions", "id, dismissed, changed_at", Moves),
+        Table::exported(
+            "inbox_review_decisions",
+            "id, dismissed, changed_at, deferred_until",
+            Moves,
+        ),
         Table::exported("inbox_review_reads", "id, read", Moves),
         Table::exported("inbox_review_resumptions", "number, origin_id", Moves),
     ],
@@ -38,6 +43,7 @@ pub struct ReviewCycle {
     pub plan_id: Option<String>,
     pub plan_name: Option<String>,
     pub started_at: Option<String>,
+    pub deferred_until: Option<String>,
 }
 
 // The raw row identifies the current status cycle on this device. Its origin
@@ -114,7 +120,8 @@ pub(super) fn overlay(
               WHERE e.ticket_id = t.id AND e.type = 'ticket.status_changed'
                 AND e.at = COALESCE(o.created_at, h.timestamp)
                 AND json_extract(e.current, '$._inbox_review[0]') = {ENTRY_NUMBER}
-                AND i.ticket_id = t.id AND i.person = 'local-person')
+                AND i.ticket_id = t.id AND i.person = 'local-person'),
+            (SELECT deferred_until FROM inbox_review_decisions WHERE id = {ID})
          {CURRENT}",
         crate::statuses::ref_sql("t"),
     ))?;
@@ -136,6 +143,7 @@ pub(super) fn overlay(
             plan_id: row.get(4)?,
             plan_name: row.get(5)?,
             started_at: row.get(14)?,
+            deferred_until: row.get(16)?,
         };
         let number: i64 = row.get(1)?;
         let reference: String = row.get(2)?;
@@ -268,6 +276,24 @@ pub(super) fn set_read(connection: &Connection, id: i64, read: bool) -> Result<(
 impl Workspace {
     /// Dismiss or restore the named review cycles. A changed cycle is never affected.
     pub fn set_reviews_dismissed(&mut self, ids: &[String], dismissed: bool) -> Result<(), Error> {
+        self.set_review_decisions(ids, dismissed, None)
+    }
+
+    /// Hide a review from Today until the supplied date. It stays in the Inbox.
+    pub fn set_reviews_deferred(
+        &mut self,
+        ids: &[String],
+        until: Option<NaiveDate>,
+    ) -> Result<(), Error> {
+        self.set_review_decisions(ids, false, until)
+    }
+
+    fn set_review_decisions(
+        &mut self,
+        ids: &[String],
+        dismissed: bool,
+        until: Option<NaiveDate>,
+    ) -> Result<(), Error> {
         if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| id.len() > 100) {
             return Err(Error::InvalidBatch(
                 "supply 1 to 100 review cycle ids".into(),
@@ -275,13 +301,16 @@ impl Workspace {
         }
         crate::write_scope::run(&self.connection, |scope| {
             let mut stmt = scope.prepare_cached(&format!(
-                "INSERT INTO inbox_review_decisions(id, dismissed, changed_at)
-                 SELECT {ID}, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now') {CURRENT} AND {ID} = ?1
-                 ON CONFLICT(id) DO UPDATE SET dismissed = excluded.dismissed, changed_at = excluded.changed_at
-                 WHERE inbox_review_decisions.dismissed IS NOT excluded.dismissed"
+                "INSERT INTO inbox_review_decisions(id, dismissed, changed_at, deferred_until)
+                 SELECT {ID}, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3 {CURRENT} AND {ID} = ?1
+                 ON CONFLICT(id) DO UPDATE SET dismissed = excluded.dismissed,
+                   changed_at = excluded.changed_at, deferred_until = excluded.deferred_until
+                 WHERE inbox_review_decisions.dismissed IS NOT excluded.dismissed
+                    OR inbox_review_decisions.deferred_until IS NOT excluded.deferred_until"
             ))?;
+            let until = until.map(|day| day.to_string());
             for id in ids {
-                stmt.execute(params![id, dismissed])?;
+                stmt.execute(params![id, dismissed, until])?;
             }
             Ok(())
         })

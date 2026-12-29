@@ -43,10 +43,13 @@ pub enum RecordKind {
     ProjectField,
     RecordOrigin,
     Discussion,
+    TodayTodo,
+    TodayTick,
+    ReviewDecision,
 }
 
 impl RecordKind {
-    pub(super) fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Ticket => "ticket",
             Self::TicketTagLayout => "ticket_tag_layout",
@@ -69,6 +72,9 @@ impl RecordKind {
             Self::ProjectField => "project_field",
             Self::RecordOrigin => "record_origin",
             Self::Discussion => "discussion",
+            Self::TodayTodo => "today_todo",
+            Self::TodayTick => "today_tick",
+            Self::ReviewDecision => "review_decision",
         }
     }
 }
@@ -97,6 +103,9 @@ impl FromSql for RecordKind {
             "project_field" => Ok(Self::ProjectField),
             "record_origin" => Ok(Self::RecordOrigin),
             "discussion" => Ok(Self::Discussion),
+            "today_todo" => Ok(Self::TodayTodo),
+            "today_tick" => Ok(Self::TodayTick),
+            "review_decision" => Ok(Self::ReviewDecision),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -210,9 +219,15 @@ pub(crate) fn capture_table(
         ("update", update, mark("OLD") + &mark("NEW")),
         ("delete", "DELETE", mark("OLD")),
     ] {
+        let row = if name == "delete" { "OLD" } else { "NEW" };
+        let filter = if table == "inbox_review_decisions" {
+            format!(" AND length({row}.id) = 36")
+        } else {
+            String::new()
+        };
         connection.execute_batch(&format!(
             "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_{name} AFTER {event} ON \"{table}\"
-                 WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {marks} END;"
+                 WHEN (SELECT applying FROM sync_capture) = 0{filter} BEGIN {marks} END;"
         ))?;
     }
     Ok(())
@@ -295,6 +310,12 @@ fn capture_tables(
     for &(table, record, column) in tables {
         let kind = record.as_str();
         let (old, new) = (mark(kind, "OLD", column), mark(kind, "NEW", column));
+        let row = if name == "delete" { "OLD" } else { "NEW" };
+        let filter = if table == "inbox_review_decisions" {
+            format!(" AND length({row}.id) = 36")
+        } else {
+            String::new()
+        };
         connection.execute_batch(&format!(
             "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON {table}
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
