@@ -479,7 +479,7 @@
 }
 
 /* Where the composer was, while the Chat waits on the person. */
-.agent-paused {
+[data-agent-paused] {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -490,7 +490,7 @@
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
-.agent-paused button {
+[data-agent-paused] button {
   color: var(--foreground);
 }
 

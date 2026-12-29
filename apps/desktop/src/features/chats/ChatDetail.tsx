@@ -2453,7 +2453,7 @@ function Conversation({
                     />
                   )
                 ) : paused ? (
-                  <Card variant="composer" className="agent-paused">
+                  <Card variant="composer" data-agent-paused="">
                     <span>{paused}</span>
                     {onDiscussion && (
                       <Button
