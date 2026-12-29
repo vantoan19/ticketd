@@ -592,9 +592,11 @@ pub(super) fn preview_copy_removal(
     status: &str,
 ) -> Result<StatusChangePreview, Error> {
     let change = transition(connection, project, ProjectStatusSource::Private)?;
-    let rows = change
-        .copy
-        .expect("a switch to private copies the current statuses");
+    let rows = change.copy.ok_or_else(|| {
+        Error::ProjectStatus(
+            "This Project already uses private statuses. Refresh the preview.".into(),
+        )
+    })?;
     let row = required_after_copy(&rows, status, Some(project))?;
     keep_one(connection, Some(project), &rows, row)?;
     let affected = change

@@ -163,7 +163,7 @@ fn workspace_triggers_follow_identity_and_conditions_across_source_changes() {
     to(w, &unlinked, &id);
     to(w, &shared, &id);
     assert_eq!(started(w, &exact), [unlinked.clone(), shared.clone()]);
-    assert_eq!(started(w, &limited), [shared.clone()]);
+    assert_eq!(started(w, &limited), [shared.as_str()]);
     let source = ProjectStatusSource::Private;
     let preview = w.preview_project_status_source(&project, source).unwrap();
     assert_eq!(preview.automations, 2);
@@ -267,6 +267,7 @@ fn a_workspace_action_and_check_use_the_same_id_with_and_without_a_project() {
     check_and_change(world, editing, vec![shared, unlinked]);
 }
 
+#[allow(clippy::panic)] // Report the unexpected action when a test run misses its notification.
 fn check_and_change(mut world: World, editing: String, here: Vec<String>) {
     let other_dir = tempfile::tempdir().unwrap();
     let other = world
