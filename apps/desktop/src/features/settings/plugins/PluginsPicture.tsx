@@ -81,5 +81,20 @@ export function ConnectorMark({ id }: { id: string }) {
   if (id === "github") return <GithubMark />;
   if (id === "linear") return <LinearMark />;
   if (id === "notion") return <NotionMark />;
+  if (id === "atlassian") return <AtlassianMark />;
   return <Plug size={18} />;
+}
+
+function AtlassianMark() {
+  return (
+    <svg
+      viewBox="-1.5 -1.5 27 27"
+      width="18"
+      height="18"
+      fill="#1868db"
+      aria-hidden="true"
+    >
+      <path d="M7.12 11.084a.683.683 0 00-1.16.126L.075 22.974a.703.703 0 00.63 1.018h8.19a.678.678 0 00.628-.388l1.772-3.658a.722.722 0 00.003-.624c-.92-1.902-2.224-5.547-4.178-8.238ZM11.434.386a15.515 15.515 0 00-.906 15.317l3.95 7.9a.703.703 0 00.628.388h8.19a.703.703 0 00.628-1.017L12.63.38a.664.664 0 00-1.196.006Z" />
+    </svg>
+  );
 }

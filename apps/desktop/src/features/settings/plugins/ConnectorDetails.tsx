@@ -25,6 +25,11 @@ const chatExamples = {
     "Summarize a Linear project and its latest issues.",
     "Draft a Linear issue for me to review.",
   ],
+  atlassian: [
+    "Find the Jira issues about keyboard shortcuts.",
+    "Summarize the Confluence launch brief and its comments.",
+    "Draft a Jira issue comment for me to review.",
+  ],
   notion: [
     "Find the Notion brief for this project.",
     "Summarize the brief and its comments.",
@@ -49,7 +54,9 @@ export function ConnectorDetails({
   const [refreshing, setRefreshing] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const examples =
-    connector.id === "linear" || connector.id === "notion"
+    connector.id === "linear" ||
+    connector.id === "notion" ||
+    connector.id === "atlassian"
       ? chatExamples[connector.id]
       : [];
   const canRefresh = status === "keychain_locked" || status === "unavailable";

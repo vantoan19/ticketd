@@ -1,5 +1,7 @@
 //! Workspace workflows for inspecting, connecting and disconnecting connectors.
 
+mod atlassian;
+pub use atlassian::{ATLASSIAN_ADDRESS, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool};
 mod credentials;
 mod notion;
 pub use notion::{NotionTool, notion_tool};
@@ -34,6 +36,7 @@ pub enum PluginConnectorId {
     Github,
     Linear,
     Notion,
+    Atlassian,
     Development,
 }
 
@@ -43,6 +46,7 @@ impl PluginConnectorId {
             Self::Github => "github",
             Self::Linear => "linear",
             Self::Notion => "notion",
+            Self::Atlassian => "atlassian",
             Self::Development => crate::connector_calls::DEVELOPMENT_CONNECTOR,
         }
     }
@@ -209,6 +213,27 @@ impl PluginConnector {
         }
     }
 
+    fn atlassian(
+        status: PluginConnectorStatus,
+        account: Option<&Account>,
+        uses_browser: bool,
+    ) -> Self {
+        Self {
+            id: PluginConnectorId::Atlassian,
+            name: "Jira and Confluence",
+            description: "Find, read and write issues and pages.",
+            host: Some("mcp.atlassian.com".into()),
+            opens: "Everything you can open on the sites you select at Atlassian.",
+            reads: "Agents can search and read Jira issues, Confluence pages and comments.",
+            asks: "Agents ask before creating or changing an issue or page, or adding a comment.",
+            sign_in: PluginConnectorSignIn::Browser,
+            uses_browser,
+            status,
+            account: account.map(Account::display),
+            last_used_at: None,
+        }
+    }
+
     fn saved(
         connector: PluginConnectorId,
         status: PluginConnectorStatus,
@@ -224,6 +249,7 @@ impl PluginConnector {
             PluginConnectorId::Github => Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => Ok(Self::linear(status, account, saved.browser)),
             PluginConnectorId::Notion => Ok(Self::notion(status, account, saved.browser)),
+            PluginConnectorId::Atlassian => Ok(Self::atlassian(status, account, saved.browser)),
             PluginConnectorId::Development => Err(ConnectorFailure::NoSignIn.into()),
         }
     }
@@ -278,6 +304,8 @@ pub enum SignInError {
     InvalidKey,
     #[error("Linear refused this key. Check that it is active and has Read access")]
     Refused,
+    #[error("An Atlassian administrator must allow ticketd")]
+    AdministratorApproval,
     #[error("Linear is limiting requests. Wait a moment and try again")]
     RateLimited,
     #[error("Linear did not respond in time. Try again")]
@@ -293,6 +321,7 @@ impl SignInError {
         match self {
             Self::InvalidKey => "invalid_key",
             Self::Refused => "sign_in_refused",
+            Self::AdministratorApproval => "atlassian_admin_approval",
             Self::RateLimited => "sign_in_rate_limited",
             Self::Timeout => "sign_in_timeout",
             Self::Unavailable => "sign_in_unavailable",
@@ -332,6 +361,8 @@ pub enum BrowserSignInError {
     OpenFailed,
     #[error("Sign-in was declined by you or your organization. Nothing was saved")]
     Denied,
+    #[error("Ask an Atlassian administrator to allow ticketd for your organization")]
+    AdministratorApproval,
     #[error("Sign-in was cancelled")]
     Cancelled,
     #[error("Sign-in timed out. Start again")]
@@ -348,6 +379,7 @@ impl BrowserSignInError {
             Self::Unavailable => "browser_sign_in_unavailable",
             Self::OpenFailed => "browser_open_failed",
             Self::Denied => "browser_sign_in_denied",
+            Self::AdministratorApproval => "atlassian_admin_approval",
             Self::Cancelled => "browser_sign_in_cancelled",
             Self::Timeout => "browser_sign_in_timeout",
             Self::UnexpectedReply => "browser_unexpected_reply",
@@ -524,8 +556,11 @@ impl PendingBrowserSignIn {
         tools: Vec<ToolShape>,
     ) -> Result<CheckedConnectorSignIn, Error> {
         if tools.is_empty()
-            || self.0.connector == PluginConnectorId::Notion
-                && (account.is_none() || grant.resource != address)
+            || matches!(
+                self.0.connector,
+                PluginConnectorId::Notion | PluginConnectorId::Atlassian
+            ) && (account.is_none() || grant.resource != address)
+            || self.0.connector == PluginConnectorId::Atlassian && address != ATLASSIAN_ADDRESS
             || account.as_ref().is_some_and(|account| !account.valid())
         {
             return Err(BrowserSignInError::UnexpectedReply.into());
@@ -654,7 +689,9 @@ impl Workspace {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
             PluginConnectorId::Linear => {}
-            PluginConnectorId::Notion => return Err(ConnectorFailure::UseBrowser.into()),
+            PluginConnectorId::Notion | PluginConnectorId::Atlassian => {
+                return Err(ConnectorFailure::UseBrowser.into());
+            }
             PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
         }
         let key = key.trim();
@@ -671,7 +708,9 @@ impl Workspace {
     ) -> Result<PendingBrowserSignIn, Error> {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
-            PluginConnectorId::Linear | PluginConnectorId::Notion => {}
+            PluginConnectorId::Linear
+            | PluginConnectorId::Notion
+            | PluginConnectorId::Atlassian => {}
             PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
         }
         Ok(PendingBrowserSignIn(
@@ -757,7 +796,9 @@ impl Workspace {
     ) -> Result<(PluginConnector, Option<BrowserRevocation>), Error> {
         match connector {
             PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
-            PluginConnectorId::Linear | PluginConnectorId::Notion => {}
+            PluginConnectorId::Linear
+            | PluginConnectorId::Notion
+            | PluginConnectorId::Atlassian => {}
             PluginConnectorId::Development => return Err(ConnectorFailure::NoSignIn.into()),
         }
         let id = connector.into();
@@ -859,6 +900,9 @@ fn seed_connector_tools(
             }
             PluginConnectorId::Notion => {
                 notion_tool(&tool.name).map(|reviewed| reviewed.reviewed(tool))
+            }
+            PluginConnectorId::Atlassian => {
+                atlassian_tool(&tool.name).map(|reviewed| reviewed.reviewed(tool))
             }
             _ => None,
         })

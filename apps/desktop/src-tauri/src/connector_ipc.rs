@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use ticketd_connectors::{
-    Notion,
+    Atlassian, Notion,
     reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, ReadServer, linear},
 };
 
@@ -34,7 +34,11 @@ pub(crate) fn broker(open_workspace: OpenWorkspaceFn, changes_recovered: bool) -
     };
     #[cfg(not(debug_assertions))]
     let broker = { ReadBroker::new(open_workspace, servers) };
-    Arc::new(broker.with_remote_connector(Arc::new(Notion), changes_recovered))
+    Arc::new(
+        broker
+            .with_remote_connector(Arc::new(Notion), changes_recovered)
+            .with_remote_connector(Arc::new(Atlassian), changes_recovered),
+    )
 }
 
 pub(crate) fn part(broker: Arc<ReadBroker>, chats: Arc<crate::chats::Chats>) -> AppPart {

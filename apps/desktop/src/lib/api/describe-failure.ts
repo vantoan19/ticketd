@@ -136,6 +136,8 @@ function plainCause(
       return "Check your connection and try again.";
     case "browser_open_failed":
       return "ticketd couldn’t open your system browser. Try again.";
+    case "atlassian_admin_approval":
+      return "Ask an Atlassian administrator to allow ticketd for your organization.";
     case "browser_sign_in_denied":
       return "You or your organization declined this sign-in. Nothing was saved.";
     case "browser_sign_in_cancelled":
@@ -213,6 +215,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
     case "sign_in_refused":
     case "browser_requires_key":
     case "browser_insecure_page":
+    case "atlassian_admin_approval":
       return "choose_another";
     case "connector_changed":
       return "reload";

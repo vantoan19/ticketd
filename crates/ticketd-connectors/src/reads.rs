@@ -1,5 +1,6 @@
 //! Authenticated Connector discovery, dispatch, and result pickup.
 
+pub(crate) mod atlassian;
 mod automation;
 pub use automation::AutomationConnector;
 mod changes;

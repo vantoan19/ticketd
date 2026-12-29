@@ -93,13 +93,19 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   how Agents can use its tools. GitHub displays its existing `gh` sign-in.
   ticketd checks a pasted Linear key with the service before saving it. A
   refused check leaves the current sign-in intact.
-- **Browser sign-in:** Notion connects through the system browser. Linear
+- **Browser sign-in:** Notion and Jira with Confluence connect through the system browser. Linear
   also offers browser sign-in. ticketd discovers and displays the sign-in
   host before opening the page. You can open it again or cancel while
   ticketd waits. It saves the browser sign-in after checking the tools
   available to the connection. For Notion, it also verifies the account and
   workspace. The connection can access private pages the connected account
   can open in that workspace.
+- **Jira and Confluence:** One Atlassian sign-in covers the sites selected at
+  Atlassian. Agents can search and read issues, pages and comments by default.
+  Creating or changing an issue or page, or adding a comment, asks first.
+  Issue edits show the affected fields. Page edits show the old and new
+  passages. ticketd checks site access and reads the affected content again
+  before sending the approved edit.
 - **Device-local credentials:** Each connector has one sign-in. Keys live in
   the operating system keychain, with a session-only fallback if Linux has no
   Secret Service. For a pasted Linear key, the connector shows the verified

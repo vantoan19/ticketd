@@ -32,6 +32,20 @@ pub trait RemoteConnector: Send + Sync {
         true
     }
 
+    /// A provider-owned, argument-free read required before its public tools.
+    fn session_probe(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn check_session_probe(
+        &self,
+        _result: &Value,
+        _input: Option<&Input>,
+        _saved_scope: Option<&str>,
+    ) -> Result<(), SessionProbeError> {
+        Ok(())
+    }
+
     /// Describe a hidden, read-only status check for an admitted change.
     fn poll_change(&self, _result: &Value) -> Option<ChangePoll> {
         None
@@ -55,6 +69,12 @@ pub trait RemoteConnector: Send + Sync {
     fn read_error(&self, _result: &Value) -> Option<ReadError> {
         None
     }
+}
+
+pub enum SessionProbeError {
+    Expired,
+    Reconnect,
+    Refused(ReadError),
 }
 
 pub struct ChangePoll {
@@ -101,6 +121,9 @@ use mcp::{
 };
 use transport::{FirstEffect, GuardedClient, WriteDispatch};
 
+type RemoteLine = RunningService<RoleClient, InventoryClient>;
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct RemoteRead {
@@ -257,6 +280,86 @@ impl RemoteRead {
             .collect()
     }
 
+    async fn probe(
+        &self,
+        line: &RemoteLine,
+        inventory: &[Tool],
+        pin: &CredentialPin,
+        previous: Option<&ConnectorCredential>,
+        input: Option<&Input>,
+        write: Option<&WriteDispatch>,
+    ) -> Result<(), Fault> {
+        let Some(tool) = self.adapter.session_probe() else {
+            return Ok(());
+        };
+        let schema = self.hidden_schema(tool, &pin.binding, inventory)?;
+        let args = Input::new();
+        let probe = async {
+            check_input(schema.input.clone(), args.clone()).await?;
+            if let Some(write) = write {
+                write.allow_status(tool, args.clone())?;
+            }
+            complete_call(line, tool, args).await
+        };
+        let result = tokio::time::timeout(PROBE_TIMEOUT, probe).await;
+        if let Some(write) = write {
+            write.end_status();
+        }
+        let (_, result) = result.map_err(|_| discovery_timeout())??;
+        if !safe_value(&result, &pin.secret, previous) {
+            return Err(withheld().into());
+        }
+        match self
+            .adapter
+            .check_session_probe(&result, input, pin.binding.browser_workspace_id())
+        {
+            Ok(()) => Ok(()),
+            Err(SessionProbeError::Expired) if previous.is_none() && write.is_none() => {
+                Err(Fault::Unauthorized)
+            }
+            Err(SessionProbeError::Expired | SessionProbeError::Reconnect) => {
+                let binding = pin.binding.clone();
+                let secret = pin.secret.clone();
+                tokio::task::spawn_blocking(move || binding.end_browser_sign_in(&secret))
+                    .await
+                    .map_err(|_| unavailable())?
+                    .map_err(credential_error)?;
+                Err(credential_error(
+                    ticketd_core::connector_setup::ConnectorCredentialError::SignInAgain,
+                )
+                .into())
+            }
+            Err(SessionProbeError::Refused(error)) => Err(error.into()),
+        }
+    }
+
+    fn hidden_schema<'a>(
+        &self,
+        tool: &str,
+        binding: &'a ConnectorCredentials,
+        inventory: &[Tool],
+    ) -> Result<&'a ToolShape, ReadError> {
+        let mut saved = binding.tools().iter().filter(|saved| saved.name == tool);
+        let shape = saved.next().ok_or_else(changed_tool)?;
+        let mut actual = inventory.iter().filter(|actual| actual.name == tool);
+        let live = actual.next().ok_or_else(changed_tool)?;
+        if saved.next().is_some()
+            || actual.next().is_some()
+            || shape.kind != ToolKind::Read
+            || shape.input.as_object() != Some(live.input_schema.as_ref())
+            || shape.output.as_ref().and_then(Value::as_object) != live.output_schema.as_deref()
+            || live
+                .annotations
+                .as_ref()
+                .and_then(|hint| hint.read_only_hint)
+                == Some(false)
+            || !self.adapter.supports(tool, &shape.input)
+        {
+            return Err(changed_tool());
+        }
+        Ok(shape)
+    }
+
     pub(super) async fn pin_change(
         &self,
         tool: &str,
@@ -319,6 +422,19 @@ impl RemoteRead {
         {
             return Delivery::Unsent(changed_tool());
         }
+        if let Err(error) = self
+            .probe(
+                &line,
+                &inventory,
+                &pin,
+                None,
+                Some(&call.input),
+                Some(&write),
+            )
+            .await
+        {
+            return Delivery::Unsent(error.guidance());
+        }
         let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
         let result =
             tokio::time::timeout_at(deadline, call_once(&line, tool, call.input.clone())).await;
@@ -337,38 +453,14 @@ impl RemoteRead {
                 return Delivery::Unconfirmed;
             }
             remaining_polls -= 1;
-            let saved = pin
-                .binding
-                .tools()
-                .iter()
-                .find(|saved| saved.name == poll.tool && saved.kind == ToolKind::Read);
-            let live = inventory.iter().find(|actual| actual.name == poll.tool);
-            let (Some(saved), Some(live)) = (saved, live) else {
+            let Ok(schema) = self.hidden_schema(poll.tool, &pin.binding, &inventory) else {
                 return Delivery::Unconfirmed;
             };
-            if saved.input.as_object() != Some(live.input_schema.as_ref())
-                || saved.output.as_ref().and_then(Value::as_object) != live.output_schema.as_deref()
-                || live
-                    .annotations
-                    .as_ref()
-                    .and_then(|hints| hints.read_only_hint)
-                    == Some(false)
-                || inventory
-                    .iter()
-                    .filter(|actual| actual.name == poll.tool)
-                    .count()
-                    != 1
-                || !safe_value(&poll.input, &pin.secret, None)
-                || !self.adapter.supports(poll.tool, &saved.input)
-            {
+            if !safe_value(&poll.input, &pin.secret, None) {
                 return Delivery::Unconfirmed;
             }
-            let schema = saved.input.clone();
-            let input = poll.input.clone();
             let next = async {
-                tokio::task::spawn_blocking(move || validate_input(&schema, &input))
-                    .await
-                    .map_err(|_| unavailable())??;
+                check_input(schema.input.clone(), poll.input.clone()).await?;
                 tokio::time::sleep(poll.delay.max(Duration::from_secs(1))).await;
                 write.allow_status(poll.tool, poll.input.clone())?;
                 call_once(&line, poll.tool, poll.input).await
@@ -403,6 +495,15 @@ impl RemoteRead {
             &pin.secret,
             previous,
             permit,
+            None,
+        )
+        .await?;
+        self.probe(
+            &line,
+            &inventory,
+            pin,
+            previous,
+            call.map(|call| &call.input),
             None,
         )
         .await?;

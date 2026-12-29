@@ -29,16 +29,22 @@ fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
 ) -> Result<Vec<PluginConnector>, BridgeFailure> {
-    let (linear, notion) = {
+    let (linear, notion, atlassian) = {
         let workspace = open_workspace()?;
         (
             workspace.plugin_connector(PluginConnectorId::Linear)?,
             workspace.plugin_connector(PluginConnectorId::Notion)?,
+            workspace.plugin_connector(PluginConnectorId::Atlassian)?,
         )
     };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
     let readiness = github.check(&engine, "github.com", false)?;
-    let connectors = vec![PluginConnector::github(readiness), linear, notion];
+    let connectors = vec![
+        PluginConnector::github(readiness),
+        linear,
+        notion,
+        atlassian,
+    ];
     #[cfg(debug_assertions)]
     let connectors = {
         let mut connectors = connectors;
