@@ -33,7 +33,6 @@ pub const PART: &str = "connector";
 pub const STEP_RECORD: &str = "ticketd.connector.call";
 pub const CHANGE_STEP_RECORD: &str = "ticketd.connector.change";
 pub const DEVELOPMENT_CONNECTOR: &str = "development";
-pub const MAX_INPUT_BYTES: usize = 128 * 1024;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],

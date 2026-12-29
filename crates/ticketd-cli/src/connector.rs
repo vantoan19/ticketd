@@ -2,8 +2,8 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use ticketd_core::app_channel::{self, AppReply, CallerClaims, SessionSecret};
-use ticketd_core::connector_calls::{CallPage, CallState, ConnectorAction, MAX_INPUT_BYTES};
-use ticketd_core::terminal_ipc::TerminalIpcError;
+use ticketd_core::connector_calls::{CallPage, CallState, ConnectorAction};
+use ticketd_core::terminal_ipc::{MAX_REQUEST_BYTES, TerminalIpcError};
 use uuid::Uuid;
 
 #[derive(clap::Subcommand)]
@@ -60,23 +60,46 @@ impl std::fmt::Display for PrintedOutcome {
 
 impl std::error::Error for PrintedOutcome {}
 
-fn read_input(path: PathBuf) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+#[derive(Debug)]
+struct InputIoError {
+    action: &'static str,
+    source: std::io::Error,
+}
+
+impl std::fmt::Display for InputIoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Could not {} --input: {}", self.action, self.source)
+    }
+}
+
+impl std::error::Error for InputIoError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+fn read_input(path: PathBuf) -> Result<serde_json::Map<String, serde_json::Value>, InputIoError> {
     let source: Box<dyn Read> = if path.as_os_str() == "-" {
         Box::new(std::io::stdin())
     } else {
-        Box::new(
-            std::fs::File::open(path)
-                .map_err(|error| format!("Could not open --input: {error}"))?,
-        )
+        Box::new(std::fs::File::open(path).map_err(|source| InputIoError {
+            action: "open",
+            source,
+        })?)
     };
-    let limit = 2 * MAX_INPUT_BYTES + 2;
+    // Allow twice the channel budget for a UTF-16 file, plus its byte-order mark.
+    // The app channel checks the actual encoded request, including escaping.
+    let limit = 2 * MAX_REQUEST_BYTES + 2;
     let mut bytes = Vec::new();
     source
         .take((limit + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("Could not read --input: {error}"))?;
+        .map_err(|source| InputIoError {
+            action: "read",
+            source,
+        })?;
     if bytes.len() > limit {
-        return Err("Connector input exceeds 128 KiB.".into());
+        invalid_input("The --input file exceeds the 512 KiB read budget. Use a smaller JSON file.");
     }
     let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         let word = if bytes[0] == 0xff {
@@ -86,19 +109,20 @@ fn read_input(path: PathBuf) -> Result<serde_json::Map<String, serde_json::Value
         };
         let (chunks, remainder) = bytes[2..].as_chunks::<2>();
         if !remainder.is_empty() {
-            return Err("Connector input contains an incomplete UTF-16 character.".into());
+            invalid_input("Connector input contains an incomplete UTF-16 character.");
         }
         String::from_utf16(&chunks.iter().copied().map(word).collect::<Vec<_>>())
-            .map_err(|_| "Connector input is invalid UTF-16.")?
+            .unwrap_or_else(|_| invalid_input("Connector input is invalid UTF-16."))
     } else {
-        String::from_utf8(bytes)
-            .map_err(|_| "Connector input must be UTF-8 or UTF-16 with a byte-order mark.")?
+        String::from_utf8(bytes).unwrap_or_else(|_| {
+            invalid_input("Connector input must be UTF-8 or UTF-16 with a byte-order mark.")
+        })
     };
-    if text.len() > MAX_INPUT_BYTES {
-        return Err("Connector input exceeds 128 KiB.".into());
-    }
-    serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|error| format!("Give --input a valid JSON object: {error}"))
+    Ok(
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_else(|error| {
+            invalid_input(&format!("Give --input a valid JSON object: {error}"))
+        }),
+    )
 }
 
 pub fn run(
@@ -119,13 +143,7 @@ pub fn run(
         } => ConnectorAction::Call {
             connector,
             tool,
-            input: input
-                .map(read_input)
-                .transpose()
-                .unwrap_or_else(|message| {
-                    super::usage_error(clap::error::ErrorKind::InvalidValue, &message)
-                })
-                .unwrap_or_default(),
+            input: input.map(read_input).transpose()?.unwrap_or_default(),
             set,
             again,
         },
@@ -167,7 +185,10 @@ pub fn run(
         proof,
         command,
     )
-    .map_err(channel_error)?;
+    .map_err(|error| match error {
+        TerminalIpcError::RequestTooLarge => invalid_input(&error.to_string()),
+        other => channel_error(other),
+    })?;
     let successful = match &result.reply {
         AppReply::Success { output: value } if matches!(action, ConnectorAction::Tools { .. }) => {
             writeln!(output, "{}", serde_json::to_string(value)?)?;
@@ -194,6 +215,10 @@ pub fn run(
     } else {
         Err(PrintedOutcome.into())
     }
+}
+
+fn invalid_input(message: &str) -> ! {
+    super::usage_error(clap::error::ErrorKind::InvalidValue, message)
 }
 
 fn channel_error(error: TerminalIpcError) -> String {

@@ -70,10 +70,6 @@ pub trait RemoteConnector: Send + Sync {
         tool
     }
 
-    fn disconnected_reads(&self) -> Vec<ReadTool> {
-        Vec::new()
-    }
-
     fn discovered_tool(&self, tool: ReadTool, _schema: &ToolShape) -> ReadTool {
         tool
     }
@@ -1083,7 +1079,22 @@ impl ReadServer for RemoteRead {
         Box::pin(async move {
             match self.run_read(permit, None).await {
                 Ok(ResultOfRead::Tools(tools)) => Ok(tools),
-                Err(error) if error.code == "disconnected" => Ok(self.adapter.disconnected_reads()),
+                Err(error) if error.code == "disconnected" => {
+                    // Built-in reads can be found before sign-in. A folder's tools
+                    // require a verified connection, and schemas always require review.
+                    let tools = if self.adapter.folder().is_none() {
+                        self.tools()
+                            .into_iter()
+                            .map(|mut tool| {
+                                tool.input = Value::Null;
+                                tool
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    Ok(tools)
+                }
                 Err(error) => Err(error),
                 Ok(ResultOfRead::Answer(_)) => Err(unexpected()),
             }

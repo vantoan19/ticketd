@@ -61,7 +61,13 @@ fn connector_waiting_prints_the_original_id_and_result_flushes_before_acknowledg
     .unwrap();
     let path = directory.path().join("note.json");
     let mut input = vec![0xff, 0xfe];
-    input.extend(r#"{"query":"café"}"#.encode_utf16().flat_map(u16::to_le_bytes));
+    let long_text = "x".repeat(150 * 1024);
+    input.extend(
+        json!({"query": "café", "text": long_text})
+            .to_string()
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
     std::fs::write(path, input).unwrap();
     let worker = thread::spawn(move || {
         let mut original_id = None;
@@ -91,7 +97,12 @@ fn connector_waiting_prints_the_original_id_and_result_flushes_before_acknowledg
                     ConnectorAction::Call {
                         connector: "fixture".into(),
                         tool: "read_note".into(),
-                        input: [("query".into(), json!("café"))].into_iter().collect(),
+                        input: [
+                            ("query".into(), json!("café")),
+                            ("text".into(), json!(long_text)),
+                        ]
+                        .into_iter()
+                        .collect(),
                         set: vec!["id=/notes/42".into()],
                         again: false,
                     },
@@ -143,4 +154,42 @@ fn connector_waiting_prints_the_original_id_and_result_flushes_before_acknowledg
         format!("{{\"id\":\"{id}\",\"state\":\"made\",\"answer\":\"A synthetic note\"}}\n")
     );
     worker.join().unwrap();
+
+    let escaped = json!({"text": "\"".repeat(90 * 1024)});
+    std::fs::write(directory.path().join("escaped.json"), escaped.to_string()).unwrap();
+    let rejected = invoke(
+        directory.path(),
+        &[
+            "connector",
+            "call",
+            "fixture",
+            "read_note",
+            "--input",
+            "escaped.json",
+        ],
+    );
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("encoded command exceeds 256 KiB"));
+}
+
+#[test]
+fn connector_input_distinguishes_io_from_invalid_json() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut args = [
+        "connector",
+        "call",
+        "fixture",
+        "read_note",
+        "--input",
+        "missing.json",
+    ];
+    let unreadable = invoke(directory.path(), &args);
+    assert_eq!(unreadable.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unreadable.stderr).contains("Could not open --input"));
+
+    std::fs::write(directory.path().join("invalid.json"), b"{").unwrap();
+    args[5] = "invalid.json";
+    let invalid = invoke(directory.path(), &args);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("Give --input a valid JSON object"));
 }

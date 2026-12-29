@@ -168,12 +168,6 @@ impl RemoteConnector for LinearTools {
         linear_change_tool(tool).is_none_or(|tool| tool.supports(input))
     }
 
-    fn disconnected_reads(&self) -> Vec<ReadTool> {
-        // The permitted reads can be found before sign-in. Their schema is
-        // withheld until the server has matched the saved tool inventory.
-        READS.iter().map(|tool| tool.offered(Value::Null)).collect()
-    }
-
     fn discovered_tool(&self, mut tool: ReadTool, schema: &ToolShape) -> ReadTool {
         if schema.kind == ToolKind::Read {
             tool.input = schema.input.clone();

@@ -46,6 +46,8 @@ pub enum TerminalIpcError {
     EndpointSetup(String),
     #[error("terminal IPC communication failed: {0}")]
     Transport(String),
+    #[error("The encoded command exceeds 256 KiB. Reduce the input and try again.")]
+    RequestTooLarge,
     #[error("terminal IPC returned an invalid response: {0}")]
     Protocol(String),
     #[error("{message}")]

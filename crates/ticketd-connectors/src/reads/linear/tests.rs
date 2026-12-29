@@ -1502,3 +1502,61 @@ fn linear_does_not_confirm_a_change_that_contradicts_the_approved_issue_or_text(
     assert!(issue.project_change(&update, &[], failed).is_err());
     assert!(issue.project_change(&comment, &[], wrong_issue).is_err());
 }
+
+#[tokio::test]
+async fn fresh_chat_discovers_public_built_ins_before_sign_in() {
+    let fixture = Fixture::new().await;
+    fixture
+        .broker
+        .register_remote_connector(Arc::new(crate::Notion), true);
+    fixture
+        .broker
+        .register_remote_connector(Arc::new(crate::Atlassian), true);
+
+    let output = fixture
+        .answer(
+            ConnectorAction::Tools {
+                words: String::new(),
+            }
+            .command()
+            .unwrap(),
+        )
+        .await;
+    let listing = output.as_array().unwrap();
+    assert!(listing.contains(&json!({"connector":"notion","tool":"notion-fetch"})));
+    assert!(listing.contains(&json!({"connector":"atlassian","tool":"getJiraIssue"})));
+    assert!(
+        !listing
+            .iter()
+            .any(|row| row["tool"] == "notion-get-async-task"
+                || row["tool"] == "getAccessibleAtlassianResources")
+    );
+
+    let search = fixture
+        .answer(
+            ConnectorAction::Tools {
+                words: "notion-fetch".into(),
+            }
+            .command()
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(search[0]["tool"], "notion-fetch");
+    assert!(search[0].get("input").is_none());
+
+    let mut unattended = fixture.caller.clone();
+    unattended.caller.run_id = Some("fixture-run".into());
+    let reply = fixture
+        .broker
+        .clone()
+        .answers(
+            unattended,
+            ConnectorAction::Tools {
+                words: String::new(),
+            }
+            .command()
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(reply, AppReply::Success { output: json!([]) });
+}

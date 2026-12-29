@@ -176,8 +176,8 @@ fn send_command(
         claims,
         command,
     };
-    let encoded = encode_frame(&request, MAX_REQUEST_BYTES)
-        .map_err(|_| TerminalIpcError::Protocol("request exceeds size limit".into()))?;
+    let encoded =
+        encode_frame(&request, MAX_REQUEST_BYTES).map_err(|_| TerminalIpcError::RequestTooLarge)?;
 
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port));
     let mut stream =

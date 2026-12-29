@@ -5,6 +5,7 @@ mod automation;
 pub use automation::AutomationConnector;
 mod changes;
 mod checks;
+mod discovery;
 pub use checks::ConnectionCheck;
 mod policy;
 #[cfg(debug_assertions)]
@@ -32,7 +33,7 @@ use ticketd_core::app_channel::{AppCommand, AppReply};
 pub use ticketd_core::connector_calls::CallState;
 use ticketd_core::connector_calls::{
     CallPage, CallStep, ConnectorAction, ConnectorApproval, ConnectorToolKey, FinishedRead,
-    MAX_INPUT_BYTES, ReadRecovery, ReviewedConnectorTool, ToolChoice,
+    ReadRecovery, ReviewedConnectorTool, ToolChoice,
 };
 use ticketd_core::connector_setup::ToolKind;
 use tokio::sync::{Semaphore, watch};
@@ -708,6 +709,7 @@ impl ReadBroker {
         let mutations = self.changes.clone();
         let aliases = self.aliases();
         let matching_aliases = aliases.clone();
+        let names_only = query.is_empty();
         let matching = tokio::task::spawn_blocking(move || {
             let workspace = store()?;
             workspace.read(|workspace| {
@@ -762,11 +764,9 @@ impl ReadBroker {
             return app_error(ReadError::stopped());
         }
         match matching {
-            Ok(Ok(tools)) => reply(
-                tools
-                    .into_iter()
-                    .map(|tool| present_tool(tool, &aliases))
-                    .collect::<Vec<_>>(),
+            Ok(Ok(tools)) => discovery::tools_reply(
+                tools.into_iter().map(|tool| present_tool(tool, &aliases)),
+                names_only,
             ),
             _ => AppReply::error(
                 "workspace_error",
@@ -831,11 +831,11 @@ impl ReadBroker {
         if !query.is_empty() {
             matches.truncate(10);
         }
-        reply(
+        discovery::tools_reply(
             matches
                 .into_iter()
-                .map(|(_, tool)| present_tool(tool, &aliases))
-                .collect::<Vec<_>>(),
+                .map(|(_, tool)| present_tool(tool, &aliases)),
+            query.is_empty(),
         )
     }
 
@@ -1463,10 +1463,6 @@ fn fill_input(shape: &Value, mut input: Input, set: Vec<String>) -> Result<Input
             serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.into()))
         };
         input.insert(name.into(), value);
-    }
-    let count = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
-    if count > MAX_INPUT_BYTES {
-        return Err(ReadError::invalid("Connector input exceeds 128 KiB."));
     }
     Ok(input)
 }

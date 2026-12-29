@@ -12,10 +12,16 @@ ticketd connector call development search_notes --set=query=launch
 ticketd connector call development read_note --set=id=launch
 ```
 
-Discovery with a query shows matching tools and their input schemas. Pass
-simple named inputs as `--set=NAME=VALUE`, with the equals signs in the same
+Discovery without a query lists connector and tool names, including built-in
+services you can connect. A query returns up to ten matching tools and includes
+input schemas as space permits for connected tools. Search for an exact tool
+name to narrow the results.
+
+Pass simple named inputs as `--set=NAME=VALUE`, with the equals signs in the same
 argument. For more complex inputs, pass a JSON object in a file with
-`--input FILE`, or pipe it to `--input -`. The CLI reads the file itself.
+`--input FILE`, or pipe it to `--input -`. The CLI reads the file itself. The
+encoded command, including names, inputs and their JSON escaping, can be up to
+256 KiB.
 
 The read adds no ticketd approval. If your harness asks whether to run the
 command, its usual permission rules apply. If the harness blocks the local
@@ -60,7 +66,7 @@ earlier change is unclear.
 ## Turn a Notion brief into work and a result page
 
 Connect Notion in **Settings › Plugins** and run these commands in the Chat.
-Discover the tools first. Only tools verified for the connection appear.
+Discover the tools first. After sign-in, discovery shows the tools verified for that connection.
 
 ```sh
 ticketd connector tools notion
