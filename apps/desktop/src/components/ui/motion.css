@@ -89,10 +89,8 @@
 /* Shimmer: a band lighter than the words travels through them. A window with soft
    edges slides across while the lit copy inside it slides back by as much, so the
    words stay still. Both are transforms, which the browser moves without drawing the
-   page again. The light is the text's own colour mixed toward white, so it reads
-   lighter in both themes whatever the text colour. */
+   page again. */
 .ui-shimmer {
-  --shimmer-light: color-mix(in srgb, currentcolor, white 60%);
   position: relative;
   display: inline-block;
   max-width: 100%;
@@ -121,7 +119,12 @@
 }
 .ui-shimmer-window::before {
   content: attr(data-words);
-  color: var(--shimmer-light);
+  /* A light tint of muted ink stays readable on light paper, even at the
+     center of the band. On dark paper the lift toward white raises contrast. */
+  color: light-dark(
+    color-mix(in srgb, var(--muted-foreground), var(--surface) 7%),
+    color-mix(in srgb, currentcolor, white 60%)
+  );
   /* Reversing the animation also reverses when each step jumps. Keep the
      timing direction and move the lit copy in the opposite direction. */
   animation: ui-shimmer-counter var(--dur-shimmer) steps(45) infinite;
