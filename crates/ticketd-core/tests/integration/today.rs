@@ -116,3 +116,118 @@ fn a_ticket_has_one_todo_and_the_reminder_and_ticks_are_independent() {
         ticket.status
     );
 }
+#[test]
+fn reordered_items_stay_in_order_and_undo_refuses_newer_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let day = date("2026-12-28");
+    let add = |words: &str| TodayAction::Add {
+        target: TodayTarget::Text {
+            words: words.into(),
+        },
+        note: None,
+        day: Some(day),
+        tomorrow: false,
+    };
+    let first = change(&mut workspace, "first", add("First"));
+    let second = change(&mut workspace, "second", add("Second"));
+    change(
+        &mut workspace,
+        "reorder",
+        TodayAction::Change {
+            row: second.todo.id.clone(),
+            words: None,
+            note: Some("Bring the charger".into()),
+            day: None,
+            tomorrow: false,
+            before: Some(first.todo.id.clone()),
+            after: None,
+        },
+    );
+    drop(workspace);
+    let mut workspace = Workspace::open(&path).unwrap();
+    let rows = workspace.today_list(day).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.source.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Second", "First"]
+    );
+    assert_eq!(rows[0].todo.note.as_deref(), Some("Bring the charger"));
+    assert!(matches!(
+        workspace.write(
+            Some("undo-add"),
+            WriteRequest::Today {
+                action: TodayAction::Undo {
+                    request_id: "second".into()
+                },
+            }
+        ),
+        Err(ticketd_core::Error::TodayUndoChanged),
+    ));
+    change(
+        &mut workspace,
+        "delete",
+        TodayAction::Remove {
+            row: second.todo.id.clone(),
+        },
+    );
+    assert_eq!(workspace.today_list(day).unwrap().len(), 1);
+    change(
+        &mut workspace,
+        "restore",
+        TodayAction::Undo {
+            request_id: "delete".into(),
+        },
+    );
+    let restored = workspace.today_list(day).unwrap();
+    assert_eq!(restored.len(), 2);
+    assert_eq!(restored[0].todo.id, second.todo.id);
+    assert_eq!(restored[0].todo.note.as_deref(), Some("Bring the charger"));
+}
+
+#[test]
+fn readding_a_finished_todo_keeps_its_earlier_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace.create_ticket("Pack cables").unwrap();
+    let monday = date("2026-12-28");
+    let wednesday = date("2026-12-30");
+    let add = |target, day| TodayAction::Add {
+        target,
+        note: None,
+        day: Some(day),
+        tomorrow: false,
+    };
+    let original = change(
+        &mut workspace,
+        "add",
+        add(TodayTarget::ticket(&ticket.reference), monday),
+    );
+    change(
+        &mut workspace,
+        "tick",
+        TodayAction::Done {
+            row: original.todo.id.clone(),
+            day: Some(monday),
+            undo: false,
+        },
+    );
+    assert!(
+        workspace
+            .today_list_through("2026-12-29".parse().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+    let added_again = change(
+        &mut workspace,
+        "again",
+        add(TodayTarget::ticket(&ticket.id), wednesday),
+    );
+    assert_eq!(added_again.todo.id, original.todo.id);
+    let monday = workspace.today_list(monday).unwrap();
+    assert!(monday[0].tick.as_ref().unwrap().done);
+    let wednesday = workspace.today_list(wednesday).unwrap();
+    assert!(wednesday[0].tick.is_none());
+}
