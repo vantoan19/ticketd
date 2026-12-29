@@ -1,6 +1,7 @@
 //! A reviewed provider behind the broker's Streamable HTTP transport.
 
-pub(super) mod transport;
+pub(super) mod mcp;
+mod transport;
 
 use serde_json::Value;
 use ticketd_core::{
@@ -91,15 +92,13 @@ use ticketd_core::{
     connector_setup::{ConnectorCredential, ConnectorCredentials, ToolShape},
 };
 
-use super::{
-    OpenWorkspace, ReadPermit, ReadServer, changed_tool,
-    linear::{
-        Fault, InventoryClient, connection_changed, credential_error, discovery_timeout,
-        initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
-        unexpected, withheld,
-    },
-};
+use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool};
 use crate::linear::RESPONSE_LIMIT;
+use mcp::{
+    Fault, InventoryClient, connection_changed, credential_error, discovery_timeout,
+    initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
+    unexpected, withheld,
+};
 use transport::{FirstEffect, GuardedClient, WriteDispatch};
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -505,6 +504,9 @@ async fn call_once(
     let CallToolResponse::Complete(response) = result else {
         return Err(unexpected());
     };
+    if line.service().0.load(Ordering::Acquire) {
+        return Err(unexpected());
+    }
     if response.is_error == Some(true) {
         return Err(unexpected());
     }

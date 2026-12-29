@@ -565,14 +565,17 @@ impl ReadBroker {
                                 })
                                 .map_err(|_| claim_error())?
                             {
-                                let refusal = workspace.connector_change_result(&call.owner, call.id)
+                                let refusal = workspace
+                                    .connector_change_result(&call.owner, call.id)
                                     .map_err(|_| claim_error())?
                                     .filter(|record| record.state == CallState::Blocked)
                                     .and_then(|record| record.why);
-                                return Err(refusal.map_or_else(ReadError::stopped, |why| ReadError {
-                                    code: "blocked",
-                                    why: why.into(),
-                                    next: "Review the Automation agent’s connector choices.",
+                                return Err(refusal.map_or_else(ReadError::stopped, |why| {
+                                    ReadError {
+                                        code: "blocked",
+                                        why: why.into(),
+                                        next: "Review the Automation agent’s connector choices.",
+                                    }
                                 }));
                             }
                             let approval = asked_person.then_some(&approval);
@@ -587,12 +590,24 @@ impl ReadBroker {
                             };
                             sent.map_err(|_| claim_error())?.ok_or_else(|| ReadError {
                                 code: "dispatch_access_revoked",
-                                ..if call.owner.run_id.is_some() { automation_blocked() } else { blocked_tool() }
+                                ..if call.owner.run_id.is_some() {
+                                    automation_blocked()
+                                } else {
+                                    blocked_tool()
+                                }
                             })?
                         };
                         match (lane.server, pin) {
                             (ChangeServer::Remote(adapter), Some(pin)) => {
-                                let delivery = adapter.write(shape.tool, prepared, permit, pin, Box::new(first_effect)).await;
+                                let delivery = adapter
+                                    .write(
+                                        shape.tool,
+                                        prepared,
+                                        permit,
+                                        pin,
+                                        Box::new(first_effect),
+                                    )
+                                    .await;
                                 match delivery {
                                     Delivery::Unsent(error) => unsent(error),
                                     confirmed => self.finish_delivery(id, &owner, confirmed),

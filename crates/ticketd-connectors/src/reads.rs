@@ -544,7 +544,11 @@ impl ReadBroker {
         let caller = admission.caller.clone();
         let store = self.open_workspace.clone();
         let mut inventory = self.changes.development_tools();
-        inventory.extend(self.servers.values().flat_map(|server| server.searchable_tools()));
+        inventory.extend(
+            self.servers
+                .values()
+                .flat_map(|server| server.searchable_tools()),
+        );
         let inventories = self.servers.clone();
         let mutations = self.changes.clone();
         let matching = tokio::task::spawn_blocking(move || {
@@ -577,9 +581,9 @@ impl ReadBroker {
                 }
             }
             matches.sort_by(|(left, a), (right, b)| {
-                right
-                    .cmp(left)
-                    .then_with(|| (a.connector.as_ref(), a.tool).cmp(&(b.connector.as_ref(), b.tool)))
+                right.cmp(left).then_with(|| {
+                    (a.connector.as_ref(), a.tool).cmp(&(b.connector.as_ref(), b.tool))
+                })
             });
             if !query.is_empty() {
                 matches.truncate(10);
