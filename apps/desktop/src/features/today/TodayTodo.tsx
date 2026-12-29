@@ -301,7 +301,7 @@ export function TodayTodo({
               className="field-sizing-content min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring"
               rows={Math.min(4, draft.words.split("\n").length)}
               value={draft.words}
-              readOnly={!canEdit}
+              readOnly={!canEdit || busy}
               onChange={(event) =>
                 setDraft({ ...draft, words: event.currentTarget.value })
               }
@@ -465,7 +465,7 @@ export function TodayTodo({
                   rows={1}
                   placeholder="Add a note"
                   value={draft.note}
-                  readOnly={!canEdit}
+                  readOnly={!canEdit || busy}
                   onChange={(event) =>
                     setDraft({ ...draft, note: event.currentTarget.value })
                   }

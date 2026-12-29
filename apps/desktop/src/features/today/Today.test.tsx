@@ -405,6 +405,37 @@ test("keeps the old day while a field is focused and rolls forward on blur", asy
   expect(await screen.findByText("Wednesday")).toBeTruthy();
 });
 
+test("a blocked ticket keeps its Give action disabled", async () => {
+  const day = "2026-12-29";
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [
+      {
+        todo: {
+          id: "blocked",
+          target: { type: "record", kind: "ticket", id: "ticket-id" },
+          bucket: { date: day },
+          origin: { actor: null },
+          note: null,
+        },
+        source: {
+          title: "Check the proof",
+          reference: "T-PF1",
+          status: "Todo",
+          blocked: true,
+        },
+        tick: null,
+      },
+    ],
+  });
+  renderTodayGiving();
+  const give = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "Give Check the proof to an agent",
+  });
+  expect(give.disabled).toBe(true);
+  expect(bridge.give).not.toHaveBeenCalled();
+});
+
 test("Upcoming offers Give and keeps the date until the Chat starts", async () => {
   const day = "2026-12-29";
   const bucket = { date: "2026-12-30" };

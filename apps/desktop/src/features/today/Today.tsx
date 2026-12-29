@@ -761,7 +761,6 @@ function TodayListContent({
       !source.trashed &&
       !source.missing &&
       !source.archived &&
-      !source.blocked &&
       (!source.status ||
         source.status === "Todo" ||
         source.status === "In progress") &&
@@ -800,6 +799,7 @@ function TodayListContent({
               choices={recipients}
               disabled={
                 Boolean(disabledReason) ||
+                source.blocked === true ||
                 giving.pending ||
                 attempt?.state === "starting"
               }

@@ -356,6 +356,8 @@ export function TodayPlanning({
         const current = items.filter((item) =>
           before.suggestions.some(({ id }) => id === item.id),
         );
+        if (current.length !== items.length)
+          throw new Error("A suggestion changed before it could be accepted.");
         for (const item of current) {
           const recipient = recipientFor(item);
           if (item.recipient && (!recipient || recipient.unavailable)) continue;
