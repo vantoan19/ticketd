@@ -107,7 +107,7 @@ export function statusColumnsFor(
   if (projectId === null) return workspaceStatuses;
   const project = projects.find(({ id }) => id === projectId);
   if (project?.status_source === "workspace") return workspaceStatuses;
-  return project?.status_source === "builtin" ? undefined : project?.statuses;
+  return project?.status_source === "built_in" ? undefined : project?.statuses;
 }
 
 /** The Project status a choice names; a built-in one names only its kind. */

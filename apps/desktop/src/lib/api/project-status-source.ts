@@ -2,17 +2,17 @@ import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
 
-const sourceSchema = lazySchema(() =>
+export const projectStatusSourceSchema = lazySchema(() =>
   z.enum(["workspace", "private", "built_in"]),
 );
-export type ProjectStatusSource = z.infer<typeof sourceSchema>;
+export type ProjectStatusSource = z.infer<typeof projectStatusSourceSchema>;
 
 const previewSchema = lazySchema(() => {
   const count = z.number().int().nonnegative();
   return z.object({
     project_id: z.string(),
-    from: sourceSchema,
-    to: sourceSchema,
+    from: projectStatusSourceSchema,
+    to: projectStatusSourceSchema,
     affected_tickets: count,
     affected_trashed_tickets: count,
     remapped_tickets: count,

@@ -67,10 +67,13 @@ export function ProjectStatusSourceDialog({
     ({ id, status_source }) =>
       id === project.id || status_source === "workspace",
   );
-  const reach = new Intl.ListFormat().format([
-    ...sharing.map(({ name }) => name),
-    "tickets without a Project",
-  ]);
+  const reach =
+    sharing.length > 3
+      ? `${sharing.length} Projects and tickets without a Project`
+      : new Intl.ListFormat().format([
+          ...sharing.map(({ name }) => name),
+          "tickets without a Project",
+        ]);
 
   async function apply() {
     if (!source || !impact || writing.current) return;

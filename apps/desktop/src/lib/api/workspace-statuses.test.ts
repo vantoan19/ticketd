@@ -26,3 +26,18 @@ test("Workspace columns and Workflow counts load without a Project", async () =>
   invoke.mockResolvedValueOnce([{ ...doing, kind: "unknown" }]);
   await expect(client.workspaceStatusColumns()).rejects.toThrow();
 });
+
+test("list_projects decodes the built-in status source emitted by Rust", async () => {
+  const project = {
+    id: "press",
+    name: "Press kit",
+    path: "/press",
+    paths: ["/press"],
+    status_source: "built_in",
+  };
+  invoke.mockImplementationOnce(async (command: string) => {
+    expect(command).toBe("list_projects");
+    return [project];
+  });
+  await expect(client.listProjects()).resolves.toEqual([project]);
+});

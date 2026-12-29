@@ -1,4 +1,5 @@
 import { projectStatusRefSchema } from "./project-status-ref";
+import { projectStatusSourceSchema } from "./project-status-source";
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { githubPullRequestSchema } from "./github-pull-requests";
 import { latestUpdateSchema } from "./progress";
@@ -474,7 +475,7 @@ export const projectSchema = lazySchema(() =>
     paths: z.array(z.string()),
     remote: z.string().nullish(),
     archived: z.boolean().optional(),
-    status_source: z.enum(["workspace", "private", "builtin"]).optional(),
+    status_source: projectStatusSourceSchema.optional(),
     /** Its private statuses in order. Workspace statuses are read once. */
     statuses: z.array(projectStatusSchema).optional(),
     /** Its fields in order; absent while it has none. */

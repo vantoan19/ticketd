@@ -191,7 +191,7 @@ export function StatusFlow({
   const reportedSource = sourceOverride?.source ?? project?.status_source;
   const sharesWorkspace =
     reportedSource === "workspace" && !statuses.value?.own;
-  const needsOwnStatuses = sharesWorkspace || reportedSource === "builtin";
+  const needsOwnStatuses = sharesWorkspace || reportedSource === "built_in";
   const sharesNamedStatuses =
     sharesWorkspace && statuses.value?.statuses.some(({ id }) => id !== null);
   const readOnly = project?.archived === true;
@@ -295,7 +295,7 @@ export function StatusFlow({
     const setSource = (source: ProjectStatusSource) =>
       setSourceOverride({
         previous: project?.status_source,
-        source: source === "built_in" ? "builtin" : source,
+        source,
       });
     await wrote();
     setSource(to);
@@ -868,7 +868,7 @@ export function StatusFlow({
                   >
                     Use Workspace statuses…
                   </Button>
-                  {reportedSource === "builtin" ? (
+                  {reportedSource === "built_in" ? (
                     <Button
                       variant="outline"
                       size="sm"

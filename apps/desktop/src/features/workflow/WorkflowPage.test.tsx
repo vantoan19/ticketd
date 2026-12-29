@@ -333,6 +333,37 @@ test("the private choice copies both named statuses and continues the edit with 
   ).toBe(false);
 });
 
+test("the first edit summarizes the reach of many sharing Projects", async () => {
+  const sharing: Project[] = Array.from({ length: 12 }, (_, i) => ({
+    ...project,
+    id: `project-${i}`,
+    name: `Project ${i}`,
+    status_source: "workspace",
+  }));
+  statuses = { own: false, statuses: marketing };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <WorkflowPage
+          projects={sharing}
+          projectId="project-0"
+          known
+          onTickets={() => {}}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  fireEvent.keyDown(await card("Scheduled"), { key: "F2" });
+  const prompt = within(
+    await screen.findByRole("dialog", {
+      name: "Who should this change apply to?",
+    }),
+  );
+  expect(
+    prompt.getByText("Used by 12 Projects and tickets without a Project."),
+  ).toBeTruthy();
+});
+
 test("a Project can choose built-ins, review a stale return to Workspace and undo it", async () => {
   const user = userEvent.setup();
   const builtin = {
