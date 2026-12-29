@@ -1,6 +1,6 @@
 import { todayClient } from "@/lib/api/today";
 import { describeFailure } from "@/lib/api/describe-failure";
-import { TodayMenusContext } from "@/features/today/TodayMenuItem";
+import { TodayMenusContext } from "@/features/today/today-context";
 import {
   ARTIFACTS_PLACE_KEY,
   freshArtifactsPlace,
@@ -1035,6 +1035,9 @@ function AppContent() {
       (firstCreated &&
         workspace.tickets.length === 0 &&
         !workspace.refreshFailed));
+  // Writes made outside a ticket's page (the palette, bulk edits) report to the
+  // Ticket reads, so the loaded List and an open ticket show them at once.
+  const reportChange = useTicketChanged();
   const createTicket = async (...args: Parameters<typeof create>) => {
     if (firstRun) setFirstCreated(true);
     try {
@@ -1217,9 +1220,6 @@ function AppContent() {
       });
     }
   };
-  // Writes made outside a ticket's page (the palette, bulk edits) report to the
-  // Ticket reads, so the loaded List and an open ticket show them at once.
-  const reportChange = useTicketChanged();
   const pendingSourceSetup =
     projectSource?.mode === "setup" ? projectSource : null;
   const scopedProject = projects.find((item) => item.id === navigation.project);

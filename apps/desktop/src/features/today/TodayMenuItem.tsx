@@ -1,17 +1,12 @@
-import { createContext, use } from "react";
+import { use } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { todayClient, type TodayRecordTarget } from "@/lib/api/today";
-import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 
-export const TodayMenusContext = createContext(false);
-export const todayRead = read({
-  key: "today",
-  call: (_: null) => todayClient.list(),
-  failure: "read Today",
-});
+import { TodayMenusContext, todayRead } from "./today-context";
 
 export function TodayMenuItem({
   kind,
