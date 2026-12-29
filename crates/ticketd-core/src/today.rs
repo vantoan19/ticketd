@@ -111,6 +111,8 @@ pub struct TodayDelegation {
     pub device_id: String,
     pub device_label: String,
     pub since: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1046,6 +1048,7 @@ pub struct TodayTicketWork {
 pub struct TodayCompletedTicket {
     pub reference: String,
     pub title: String,
+    pub agent: Option<String>,
 }
 impl Workspace {
     pub fn today_device(&self) -> Result<(String, Option<String>), Error> {
@@ -1095,7 +1098,7 @@ impl Workspace {
             .and_then(|start| zone.from_local_datetime(&start).earliest())
             .ok_or_else(|| invalid("the day starts at an invalid local time"))?;
         let mut statement = self.connection.prepare_cached(
-            "SELECT t.reference, t.title, h.timestamp
+            "SELECT t.reference, t.title, h.timestamp, h.editing_agent
              FROM tickets t JOIN ticket_history h ON h.number = (
                  SELECT h2.number FROM ticket_history h2
                  WHERE h2.ticket_id = t.id AND h2.kind = 'status' AND h2.from_value <> h2.to_value
@@ -1114,6 +1117,7 @@ impl Workspace {
                 TodayCompletedTicket {
                     reference: row.get(0)?,
                     title: row.get(1)?,
+                    agent: row.get(3)?,
                 },
                 row.get::<_, String>(2)?,
             ))

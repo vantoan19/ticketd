@@ -85,6 +85,47 @@ impl TodayGiveInput {
 }
 
 impl Chats {
+    pub(crate) fn settle_today_delegations(
+        &self,
+        rows: &[super::Summary],
+        trashed: &[super::Summary],
+    ) {
+        let mut workspace = None;
+        let mut changed = false;
+        for chat in rows.iter().chain(trashed) {
+            let Some(row) = chat.today_todo_id.as_deref() else {
+                continue;
+            };
+            let stopped = chat.interruption == Some("stopped");
+            if !stopped
+                && !chat.turn_running
+                && chat.today_answer.is_none()
+                && chat.retention != "trashed"
+            {
+                continue;
+            }
+            if workspace.is_none() {
+                workspace = self.workspace().ok();
+            }
+            let Some(workspace) = workspace.as_mut() else {
+                break;
+            };
+            match workspace.settle_today_delegation(
+                row,
+                &chat.id,
+                chat.today_answer
+                    .as_ref()
+                    .map(|answer| answer.turn.as_str()),
+                stopped,
+            ) {
+                Ok(updated) => changed |= updated,
+                Err(error) => tracing::warn!(?error, "could not settle Today delegation"),
+            }
+        }
+        if changed {
+            crate::wake::CHANGED.notify();
+        }
+    }
     /// Like Assign and start, with the same Chat creation, participant and worktree receipts.
     pub(crate) async fn give_today(
         self: &Arc<Self>,

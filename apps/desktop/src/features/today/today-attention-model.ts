@@ -146,6 +146,32 @@ export function attentionRows(
     if (tiedReview && !tiedReview.problem) tiedReview.problem = chat;
     else waiting.push(row);
   }
+  for (const chat of attention.chats) {
+    if (
+      chat.retention !== "active" ||
+      chat.planning ||
+      chat.sub_agent ||
+      !chat.today_answer ||
+      (!chat.today_todo_id && !chat.tracked_main_turn) ||
+      now - Date.parse(chat.today_answer.ended_at) >= 7 * 86_400_000 ||
+      chat.tickets.some(({ status }) =>
+        ["Done", "Canceled", "Duplicate", "In review"].includes(status),
+      ) ||
+      [...chatTickets(chat)].some(
+        (reference) => occupied.has(reference) || reviewed.has(reference),
+      )
+    )
+      continue;
+    const row = {
+      key: "chat:" + chat.id,
+      kind: "chat",
+      chat,
+      waitingSince: chat.today_answer.ended_at,
+    } as const;
+    if (deferred(row)) continue;
+    waiting.push(row);
+    for (const reference of chatTickets(chat)) occupied.add(reference);
+  }
   waiting.push(
     ...runs.filter(
       (row) => row.kind === "run" && !reviewed.has(row.entry.reference),

@@ -258,6 +258,7 @@ pub fn watch_overview(app: &AppHandle) {
         let current = read_labels(&chats);
         let current_sub_links = chats.sub_agent_link_digest().ok();
         let sent = if let Ok((overview, rows, trashed)) = chats.overview_digest() {
+            chats.settle_today_delegations(&rows, &trashed);
             notify(&app, &chats, &mut notifier, &rows);
             shown = Some((rows, trashed));
             set_badge(&app, overview.app_icon);
@@ -349,6 +350,7 @@ pub fn watch_overview(app: &AppHandle) {
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
             };
+            chats.settle_today_delegations(&rows, &trashed);
             notify(&app, &chats, &mut notifier, &rows);
             let current = read_labels(&chats);
             let current_sub_links = chats.sub_agent_link_digest().ok();
