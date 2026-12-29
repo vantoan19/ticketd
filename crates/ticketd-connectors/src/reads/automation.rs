@@ -153,8 +153,11 @@ impl ReadBroker {
         workspace: &Workspace,
         id: &str,
     ) -> Result<(String, PluginConnectorStatus), Error> {
-        if self.server(id).is_none() {
+        let Some(server) = self.server(id) else {
             return Ok((id.to_owned(), PluginConnectorStatus::Unavailable));
+        };
+        if let Some(status) = server.setup_status(workspace)? {
+            return Ok((server.display_name().unwrap_or(id).to_owned(), status));
         }
         match id {
             linear::CONNECTOR => {

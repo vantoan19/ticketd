@@ -168,6 +168,10 @@ impl Workspace {
             return Err(ConnectorCredentialError::SignInAgain);
         }
         let revision = binding.revision;
+        let browser_workspace_id = binding
+            .browser_account
+            .as_ref()
+            .map(|account| account.workspace_id.clone());
         let tools = binding.inventory().ok_or(BINDING_UNAVAILABLE)?;
         Ok(ConnectorCredentials {
             connector,
@@ -180,7 +184,7 @@ impl Workspace {
             browser: saved.browser,
             folder,
             tools,
-            browser_workspace_id: binding.browser_account.map(|account| account.workspace_id),
+            browser_workspace_id,
         })
     }
 }
@@ -207,15 +211,18 @@ impl ConnectorCredentials {
         if !self.browser || previous.reference != self.reference {
             return Err(ConnectorCredentialError::SignInAgain);
         }
-        let _entry = keys::lock_entry(&self.workspace, self.reference, Duration::from_secs(20))
+        let reference = self
+            .reference
+            .ok_or(ConnectorCredentialError::SignInAgain)?;
+        let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
             .map_err(|_| RETRY_LATER)?;
         self.check_current()?;
-        let mut stored = StoredBrowserGrant::parse(&self.keys.read(self.reference)?)?;
+        let mut stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
         if previous.access_token() != stored.grant.access_token {
             return Err(RETRY_LATER);
         }
         stored.ended = true;
-        self.store(&stored)
+        self.store(reference, &stored)
     }
 
     pub fn revision(&self) -> Uuid {

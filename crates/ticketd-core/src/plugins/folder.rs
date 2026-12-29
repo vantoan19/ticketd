@@ -308,6 +308,7 @@ fn builtin(name: &str) -> bool {
         name.trim().to_ascii_lowercase().as_str(),
         "ticketd"
             | "github"
+            | "development"
             | "notion"
             | "linear"
             | "atlassian"

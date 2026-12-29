@@ -195,6 +195,14 @@ pub trait ReadServer: Send + Sync {
 
     fn tools(&self) -> Vec<ReadTool>;
 
+    fn setup_status(
+        &self,
+        _: &ticketd_core::Workspace,
+    ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, ticketd_core::Error>
+    {
+        Ok(None)
+    }
+
     fn searchable_tools(&self) -> Vec<ReadTool> {
         self.tools()
     }
@@ -489,19 +497,14 @@ impl ReadBroker {
             .unwrap_or_else(|| requested.to_ascii_lowercase())
     }
 
-    fn present_tool(&self, mut tool: ReadTool) -> ReadTool {
-        let directory = self
-            .directory
+    fn aliases(&self) -> HashMap<String, String> {
+        self.directory
             .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some((alias, _)) = directory
+            .unwrap_or_else(PoisonError::into_inner)
             .aliases
             .iter()
-            .find(|(_, id)| **id == tool.connector)
-        {
-            tool.connector = alias.clone().into();
-        }
-        tool
+            .map(|(alias, id)| (id.clone(), alias.clone()))
+            .collect()
     }
 
     pub fn new(
@@ -612,6 +615,8 @@ impl ReadBroker {
                 .flat_map(|server| server.searchable_tools()),
         );
         let mutations = self.changes.clone();
+        let aliases = self.aliases();
+        let matching_aliases = aliases.clone();
         let matching = tokio::task::spawn_blocking(move || {
             let mut workspace = store()?;
             let mut matches = Vec::new();
@@ -634,7 +639,7 @@ impl ReadBroker {
                         .iter()
                         .find(|shape| shape.connector == id && shape.tool == tool.key.tool)
                     {
-                        let score = matches_query(shape, &query);
+                        let score = matches_query(shape, &query, &matching_aliases);
                         if score > 0 || query.is_empty() {
                             matches.push((score, shape.clone()));
                         }
@@ -664,7 +669,7 @@ impl ReadBroker {
             Ok(Ok(tools)) => reply(
                 tools
                     .into_iter()
-                    .map(|tool| self.present_tool(tool))
+                    .map(|tool| present_tool(tool, &aliases))
                     .collect::<Vec<_>>(),
             ),
             _ => AppReply::error(
@@ -681,12 +686,13 @@ impl ReadBroker {
             shutdown: self.shutdown.clone(),
             policy: None,
         };
+        let aliases = self.aliases();
         let mut discoveries = tokio::task::JoinSet::new();
         for server in self.servers().into_values() {
             if !server
                 .searchable_tools()
                 .iter()
-                .any(|tool| matches_query(tool, &query) > 0 || query.is_empty())
+                .any(|tool| matches_query(tool, &query, &aliases) > 0 || query.is_empty())
             {
                 continue;
             }
@@ -698,7 +704,7 @@ impl ReadBroker {
             .development_tools()
             .into_iter()
             .filter_map(|tool| {
-                let score = matches_query(&tool, &query);
+                let score = matches_query(&tool, &query, &aliases);
                 (score > 0 || query.is_empty()).then_some((score, tool))
             })
             .collect();
@@ -706,7 +712,7 @@ impl ReadBroker {
         while let Some(result) = discoveries.join_next().await {
             match result {
                 Ok(Ok(tools)) => matches.extend(tools.into_iter().filter_map(|tool| {
-                    let score = matches_query(&tool, &query);
+                    let score = matches_query(&tool, &query, &aliases);
                     (score > 0 || query.is_empty()).then_some((score, tool))
                 })),
                 Ok(Err(error)) => failure = Some(error),
@@ -732,7 +738,7 @@ impl ReadBroker {
         reply(
             matches
                 .into_iter()
-                .map(|(_, tool)| self.present_tool(tool))
+                .map(|(_, tool)| present_tool(tool, &aliases))
                 .collect::<Vec<_>>(),
         )
     }
@@ -1242,9 +1248,19 @@ struct ReadRequest {
     id: Uuid,
 }
 
-fn matches_query(tool: &ReadTool, query: &str) -> usize {
+fn present_tool(mut tool: ReadTool, aliases: &HashMap<String, String>) -> ReadTool {
+    if let Some(alias) = aliases.get(tool.connector.as_ref()) {
+        tool.connector = alias.clone().into();
+    }
+    tool
+}
+
+fn matches_query(tool: &ReadTool, query: &str, aliases: &HashMap<String, String>) -> usize {
     let description = tool.description.to_ascii_lowercase();
-    let name = format!("{} {}", tool.connector, tool.tool);
+    let connector = aliases
+        .get(tool.connector.as_ref())
+        .map_or(tool.connector.as_ref(), String::as_str);
+    let name = format!("{connector} {}", tool.tool).to_ascii_lowercase();
     let score: usize = query
         .split_whitespace()
         .map(|word| {
@@ -1255,7 +1271,7 @@ fn matches_query(tool: &ReadTool, query: &str) -> usize {
             }
         })
         .sum();
-    score + 100 * usize::from(tool.tool == query || name == query)
+    score + 100 * usize::from(tool.tool.eq_ignore_ascii_case(query) || name == query)
 }
 
 fn fingerprint(connector: &str, tool: &str, input: &Input) -> [u8; 32] {

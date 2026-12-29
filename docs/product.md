@@ -184,6 +184,8 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 
 ### Plugin folders
 
+- **Folder approval.** Drop or choose an Agent Plugins folder in Settings → Plugins, or run `ticketd plugin add FOLDER` to open the same review. Review the publisher, server address, declared tools and skipped entries before adding the folder. Adding keeps an approved copy on this computer. Nothing contacts an online server until you select **Connect**. Online servers run no code from the folder on this computer.
+- **Tools from a folder.** The connector names the plugin it came from and uses the same permissions and history as built-in connectors. After you connect, ticketd checks the server’s tool list. A folder declaration describes what a tool does, or ticketd uses the server’s hints. A server can rule out reading, an unclassified tool counts as a change and an explicit delete always asks.
 - **Static check.** `ticketd plugin check FOLDER` reads an Agent Plugins 1.1.0 folder with the desktop closed or open. It reports usable servers and their declared hosts, sign-in fields, tools and ticket source. It reads local name registrations to catch conflicts with built-in connectors, ticket sources and other plugins. It runs without opening or migrating the Workspace, installing the folder, starting programs or contacting services.
 - **Partial results.** The check names unusable entries and keeps usable siblings. It names skipped skills, hooks and links that lead out of the folder. The `dev.ticketd` declarations are optional. A folder with a compatible server can pass using only the standard fields.
 

@@ -637,7 +637,7 @@ impl ReadBroker {
                             }
                             (ChangeServer::Development(adapter), None) => {
                                 let sent = tokio::task::spawn_blocking(move || {
-                                    let reviewed = adapter.kind(shape.tool) == kind
+                                    let reviewed = adapter.kind(&shape.tool) == kind
                                         && adapter.tools().iter().any(|current| {
                                             current.connector == shape.connector
                                                 && current.tool == shape.tool

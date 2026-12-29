@@ -27,6 +27,14 @@ pub trait RemoteConnector: Send + Sync {
         self.address()
     }
 
+    fn setup_status(
+        &self,
+        _: &Workspace,
+    ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, ticketd_core::Error>
+    {
+        Ok(None)
+    }
+
     fn uses_bearer(&self) -> bool {
         true
     }
@@ -757,6 +765,14 @@ fn safe_answer(
 impl ReadServer for RemoteRead {
     fn display_name(&self) -> Option<&str> {
         Some(self.adapter.service())
+    }
+
+    fn setup_status(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, ticketd_core::Error>
+    {
+        self.adapter.setup_status(workspace)
     }
 
     fn tools(&self) -> Vec<ReadTool> {

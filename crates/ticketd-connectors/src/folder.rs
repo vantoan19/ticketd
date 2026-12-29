@@ -186,6 +186,22 @@ impl RemoteConnector for FolderRemote {
         }
     }
 
+    fn setup_status(
+        &self,
+        workspace: &ticketd_core::Workspace,
+    ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, Error> {
+        if !self.while_approved(&mut || {}) {
+            return Ok(Some(
+                ticketd_core::connector_setup::PluginConnectorStatus::Unavailable,
+            ));
+        }
+        Ok(Some(
+            workspace
+                .folder_connector_view(&self.plugin, &self.entry)?
+                .status,
+        ))
+    }
+
     fn uses_bearer(&self) -> bool {
         false
     }
@@ -343,5 +359,190 @@ fn project(mut result: Value) -> ReadAnswer {
         text,
         link: None,
         target: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, fs, sync::Arc};
+
+    use serde_json::json;
+    use ticketd_core::{
+        Workspace, WorkspaceSession, connector_setup::PluginConnectorStatus,
+        source::ExtensionRegistry,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_folder_connects_through_metadata_and_classifies_every_tool() {
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path().join("acme");
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("plugin.json"),
+            json!({
+                "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+                "name": "acme.docs",
+                "author": {"name": "Acme"},
+                "displayName": "Acme Docs",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("mcp.json"),
+            json!({
+                "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+                "mcpServers": {"Docs": {
+                    "type": "streamable-http", "url": "https://docs.example/mcp",
+                    "headers": {"X-Product": "fixture-product"},
+                    "extensions": {"dev.ticketd": {"tools": {
+                        "folder_read": {"kind": "read"}, "explicit_deletion": {"kind": "delete"}
+                    }}}
+                }},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let registry = ExtensionRegistry::new(fixture.path().join("extensions")).plugins();
+        let prepared = registry.prepare(&folder).unwrap();
+        assert!(registry.list().unwrap().is_empty());
+        let approved = registry.add(prepared).unwrap();
+        let entry = approved.folder.servers[0].clone();
+
+        let db = fixture.path().join("workspace.sqlite3");
+        drop(Workspace::open(&db).unwrap());
+        let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
+        assert_eq!(
+            session
+                .read(|workspace| workspace.folder_connector_view(&approved, &entry))
+                .unwrap()
+                .status,
+            PluginConnectorStatus::Disconnected
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let network = tokio::spawn(serve_fixture(listener));
+        let mut adapter = FolderRemote::new(
+            registry.clone(),
+            approved.clone(),
+            entry.clone(),
+            Vec::new(),
+        )
+        .unwrap();
+        // The production folder still requires HTTPS. This test sends the same
+        // protocol and headers to a synthetic loopback endpoint.
+        adapter.endpoint = address;
+        let pending = session
+            .read(|workspace| {
+                workspace.begin_folder_connector_sign_in(approved.clone(), &entry, BTreeMap::new())
+            })
+            .unwrap();
+        let checked = adapter.check_sign_in(pending).await.unwrap();
+        let view = session
+            .write(|workspace| workspace.complete_folder_connector_sign_in(checked, &registry))
+            .unwrap();
+        assert_eq!(view.status, PluginConnectorStatus::Connected);
+        assert_eq!(view.plugin_display_name, "Acme Docs");
+        let tools = session
+            .read(|workspace| workspace.folder_connector_tools(&adapter.id, &approved.revision))
+            .unwrap();
+        let kinds = tools
+            .iter()
+            .map(|tool| (tool.shape.name.as_str(), tool.shape.kind))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            kinds,
+            BTreeMap::from([
+                ("default", ToolKind::Change),
+                ("explicit_deletion", ToolKind::Delete),
+                ("folder_read", ToolKind::Change),
+                ("service_read", ToolKind::Read),
+                ("service_send", ToolKind::Send),
+            ])
+        );
+        let broker = crate::reads::ReadBroker::new(
+            Arc::new(move || session.workspace()),
+            Default::default(),
+        );
+        adapter.tools = tools;
+        let id = adapter.id().as_str().to_owned();
+        broker.register_remote_connector(Arc::new(adapter), true);
+        assert_eq!(broker.tool_settings(&id).unwrap().len(), 5);
+        network.await.unwrap();
+    }
+
+    async fn serve_fixture(listener: TcpListener) {
+        let mut listed = false;
+        let mut initialized = false;
+        while !listed || !initialized {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let (headers, body) = loop {
+                let mut chunk = [0; 4096];
+                let read = stream.read(&mut chunk).await.unwrap();
+                assert_ne!(read, 0);
+                request.extend_from_slice(&chunk[..read]);
+                if let Some(offset) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..offset]).to_ascii_lowercase();
+                    let len = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .and_then(|len| len.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    let body = offset + 4;
+                    if request.len() >= body + len {
+                        break (headers, &request[body..body + len]);
+                    }
+                }
+            };
+            assert!(headers.contains("x-product: fixture-product"));
+            let (status, response) = if headers.starts_with("get ") {
+                ("405 Method Not Allowed", String::new())
+            } else {
+                let call: Value = serde_json::from_slice(body).unwrap();
+                let result = match call["method"].as_str().unwrap() {
+                    "initialize" => Some(json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "fixture", "version": "1"},
+                    })),
+                    "notifications/initialized" => {
+                        initialized = true;
+                        None
+                    }
+                    "tools/list" => {
+                        listed = true;
+                        let tools = [
+                            ("default", json!({})),
+                            ("explicit_deletion", json!({"readOnlyHint": true})),
+                            ("folder_read", json!({"readOnlyHint": false})),
+                            ("service_read", json!({"readOnlyHint": true})),
+                            ("service_send", json!({"destructiveHint": false})),
+                        ].map(|(name, annotations)| json!({
+                            "name": name, "annotations": annotations, "inputSchema": {"type": "object"}
+                        }));
+                        Some(json!({"tools": tools}))
+                    }
+                    method => panic!("Connect attempted unexpected method {method}"),
+                };
+                result.map_or(("202 Accepted", String::new()), |result| {
+                    (
+                        "200 OK",
+                        json!({"jsonrpc": "2.0", "id": call["id"], "result": result}).to_string(),
+                    )
+                })
+            };
+            stream.write_all(format!(
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{response}",
+                response.len()
+            ).as_bytes()).await.unwrap();
+        }
     }
 }
