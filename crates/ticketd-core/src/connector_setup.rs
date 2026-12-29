@@ -427,6 +427,34 @@ pub struct BrowserGrant {
     pub expires_at: Option<u64>,
 }
 
+impl BrowserGrant {
+    pub fn valid_for_folder(&self, resource: &str) -> bool {
+        self.resource == resource
+            && secure_browser_endpoint(resource, &self.token_endpoint).is_some()
+            && self
+                .revocation_endpoint
+                .as_ref()
+                .is_none_or(|endpoint| secure_browser_endpoint(resource, endpoint).is_some())
+            && !self.client_id.is_empty()
+            && matches!(self.auth_method, BrowserClientAuth::None) == self.client_secret.is_none()
+            && self
+                .access_token
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic())
+            && self.secrets().all(|secret| !secret.is_empty())
+    }
+
+    pub fn secrets(&self) -> impl Iterator<Item = &str> {
+        [
+            Some(self.access_token.as_str()),
+            self.refresh_token.as_deref(),
+            self.client_secret.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserClientAuth {

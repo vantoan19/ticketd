@@ -29,10 +29,19 @@ async fn service(
                 let (status, body) = match path {
                     "/mcp" => ("401 Unauthorized", "{}".into()),
                     "/.well-known/oauth-protected-resource/mcp"
-                    | "/.well-known/oauth-protected-resource" => (
+                    | "/.well-known/oauth-protected-resource"
+                    | "/challenged-resource" => (
                         "200 OK",
                         serde_json::json!({
                             "resource": format!("{base}/mcp"),
+                            "authorization_servers": [base],
+                        })
+                        .to_string(),
+                    ),
+                    "/broader-resource" => (
+                        "200 OK",
+                        serde_json::json!({
+                            "resource": format!("{base}/"),
                             "authorization_servers": [base],
                         })
                         .to_string(),
@@ -103,7 +112,14 @@ async fn service(
 #[tokio::test]
 async fn discovered_host_is_shown_and_wrong_state_cannot_complete_a_sign_in() {
     let (resource, exchanges, service) = service(None).await;
-    let attempt = BrowserSignIn::prepare(&resource, None).await.unwrap();
+    let metadata = Url::parse(&resource)
+        .unwrap()
+        .join("/challenged-resource")
+        .unwrap();
+    let challenge = format!("Bearer resource_metadata=\"{metadata}\"");
+    let attempt = BrowserSignIn::prepare_folder(&resource, Some(&challenge))
+        .await
+        .unwrap();
     assert_eq!(attempt.host(), Url::parse(&resource).unwrap().authority());
     let query: std::collections::HashMap<_, _> = attempt.authorization_url.query_pairs().collect();
     assert_eq!(query["code_challenge_method"], "S256");
@@ -126,6 +142,22 @@ async fn discovered_host_is_shown_and_wrong_state_cannot_complete_a_sign_in() {
     assert_eq!(grant.refresh_token.as_deref(), Some("synthetic-refresh"));
     assert!(grant.expires_at.is_some());
     assert_eq!(exchanges.load(Ordering::SeqCst), 1);
+    service.abort();
+}
+
+#[tokio::test]
+async fn hosted_sign_in_rejects_metadata_for_a_broader_resource() {
+    let (resource, exchanges, service) = service(None).await;
+    let metadata = Url::parse(&resource)
+        .unwrap()
+        .join("/broader-resource")
+        .unwrap();
+    let challenge = format!("Bearer resource_metadata=\"{metadata}\"");
+    assert!(matches!(
+        BrowserSignIn::prepare_folder(&resource, Some(&challenge)).await,
+        Err(BrowserSignInError::UnexpectedReply)
+    ));
+    assert_eq!(exchanges.load(Ordering::SeqCst), 0);
     service.abort();
 }
 

@@ -85,10 +85,33 @@ impl BrowserSignIn {
         client_metadata_url: Option<&str>,
         expected_issuer: Option<&str>,
     ) -> Result<Self, BrowserSignInError> {
+        Self::prepare_bounded(address, client_metadata_url, expected_issuer, false, None).await
+    }
+
+    pub(crate) async fn prepare_folder(
+        address: &str,
+        challenge: Option<&str>,
+    ) -> Result<Self, BrowserSignInError> {
+        Self::prepare_bounded(address, None, None, true, challenge).await
+    }
+
+    async fn prepare_bounded(
+        address: &str,
+        client_metadata_url: Option<&str>,
+        expected_issuer: Option<&str>,
+        exact_resource: bool,
+        challenge: Option<&str>,
+    ) -> Result<Self, BrowserSignInError> {
         tokio::time::timeout(
             PREPARE_TIMEOUT,
-            Self::prepare_inner(address, client_metadata_url, expected_issuer)
-                .with_subscriber(NoSubscriber::default()),
+            Self::prepare_inner(
+                address,
+                client_metadata_url,
+                expected_issuer,
+                exact_resource,
+                challenge,
+            )
+            .with_subscriber(NoSubscriber::default()),
         )
         .await
         .map_err(|_| BrowserSignInError::Timeout)?
@@ -98,6 +121,8 @@ impl BrowserSignIn {
         address: &str,
         client_metadata_url: Option<&str>,
         expected_issuer: Option<&str>,
+        exact_resource: bool,
+        challenge: Option<&str>,
     ) -> Result<Self, BrowserSignInError> {
         let secure_url = |endpoint: &str| {
             secure_browser_endpoint(address, endpoint).ok_or(BrowserSignInError::InsecurePage)
@@ -109,7 +134,7 @@ impl BrowserSignIn {
             .await
             .map_err(|_| BrowserSignInError::Unavailable)?;
         let resolution = manager
-            .resolve_metadata()
+            .resolve_metadata_from_challenge(challenge)
             .await
             .map_err(|_| BrowserSignInError::Unavailable)?;
         if !resolution.source.is_discovered() {
@@ -183,7 +208,7 @@ impl BrowserSignIn {
         let authorization_url = secure_url(session.get_authorization_url())?;
         let resource = single_query_parameter(&authorization_url, "resource")
             .ok_or(BrowserSignInError::UnexpectedReply)?;
-        if expected_issuer.is_some() && resource != base.as_str()
+        if (exact_resource || expected_issuer.is_some()) && resource != base.as_str()
             || single_query_parameter(&authorization_url, "state").is_none()
         {
             return Err(BrowserSignInError::UnexpectedReply);

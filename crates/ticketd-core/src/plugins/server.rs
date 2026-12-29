@@ -105,6 +105,16 @@ impl ServerEntry {
         }
     }
 
+    /// Browser discovery can send the resource URL to the authorization server.
+    /// An explicit header, sign-in field, or private query belongs only to MCP.
+    pub fn browser_resource(&self) -> Option<&str> {
+        let remote = self.remote()?;
+        (self.sign_in_fields.is_empty()
+            && remote.headers().is_empty()
+            && remote.endpoint().query().is_none())
+        .then(|| remote.endpoint().as_str())
+    }
+
     pub fn program(&self) -> Option<&ProgramDescriptor> {
         match self.descriptor.as_ref()? {
             ServerDescriptor::Program(program) => Some(program),

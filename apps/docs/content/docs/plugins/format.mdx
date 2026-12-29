@@ -35,7 +35,9 @@ Put optional ticketd settings under the server entry's `extensions["dev.ticketd"
 
 Use uppercase environment-style names with a service prefix. Start with a letter. Avoid reserved names such as `PATH`, proxy, locale or certificate variables, `PLUGIN_ROOT`, `PLUGIN_DATA`, and `TICKETD_…`. Each field needs a `title` and can include `help`. Set `"secret": true` explicitly for a key. Omitted `secret` means ordinary text.
 
-For a program, ticketd puts the values in its environment. For a hosted server expecting a key in a header, set `header` on the field, for example `"Authorization: Bearer {value}"`. For a hosted server that needs no credentials, omit `signIn`. Use a token-based header for authenticated custom hosted servers. Use the browser sign-in offered by supported built-in Connectors. Programs use pasted keys or other declared fields.
+For a program, ticketd puts the values in its environment. For a hosted server expecting a key in a header, set `header` on the field, for example `"Authorization: Bearer {value}"`.
+
+Omit `signIn` for an anonymous or OAuth-only hosted MCP server. For OAuth, leave static headers and URL query parameters out of the server declaration. When you select **Connect**, ticketd first tries anonymous MCP. An HTTP 401 starts OAuth discovery and shows the sign-in host before you open the browser. The OAuth resource must match the approved MCP address. ticketd verifies the connector's tools before saving the sign-in on this computer.
 
 Ask for the installation address once in a plain field such as `ACME_URL` if both the Connector and Ticket source use it. Use the full HTTPS base URL including any installation path and nonstandard port, with no credentials, query or fragment. Give a fixed service without an address field one permanent tracker-wide namespace for its IDs. Keep credentials out of source code, manifests, arguments, responses and logs. Send a key only to the configured destination, including when handling redirects. Changing a plain sign-in field can require fresh keys. The person can explicitly share an existing checked sign-in between the Connector and a Ticket source from the same server.
 

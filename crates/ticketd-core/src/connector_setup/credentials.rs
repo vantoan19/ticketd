@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::{
     Error, Workspace,
     keys::{self, KeychainError, Keys},
+    plugins::{ApprovedPlugin, ServerEntry},
 };
 
 use super::{
@@ -78,6 +79,15 @@ impl ConnectorCredential {
         matches!(&self.value, CredentialValue::Browser(_))
     }
 
+    pub fn folder_browser_token(&self, resource: &str) -> Option<&str> {
+        match &self.value {
+            CredentialValue::Browser(grant) if grant.valid_for_folder(resource) => {
+                Some(&grant.access_token)
+            }
+            _ => None,
+        }
+    }
+
     /// Include every secret in answer rejection and transport redaction.
     pub fn secrets(&self) -> impl Iterator<Item = &str> {
         let (refresh, client) = match &self.value {
@@ -111,6 +121,7 @@ pub struct ConnectorCredentials {
     revision: Uuid,
     reference: Option<Uuid>,
     browser: bool,
+    browser_resource: Option<String>,
     folder: bool,
     tools: Vec<ToolShape>,
     browser_workspace_id: Option<String>,
@@ -151,7 +162,31 @@ impl Workspace {
         connector: impl Into<ConnectorId>,
         address: &str,
     ) -> Result<ConnectorCredentials, ConnectorCredentialError> {
-        let connector = connector.into();
+        self.credentials_for(connector.into(), address, None)
+    }
+
+    pub fn folder_connector_credentials(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<ConnectorCredentials, ConnectorCredentialError> {
+        let entry = plugin
+            .folder
+            .servers
+            .iter()
+            .find(|approved| approved.name == server.name)
+            .ok_or(BINDING_UNAVAILABLE)?;
+        let id =
+            ConnectorId::from_plugin(&plugin.folder, &entry.name).ok_or(BINDING_UNAVAILABLE)?;
+        self.credentials_for(id, &plugin.revision, entry.browser_resource())
+    }
+
+    fn credentials_for(
+        &self,
+        connector: ConnectorId,
+        address: &str,
+        browser_resource: Option<&str>,
+    ) -> Result<ConnectorCredentials, ConnectorCredentialError> {
         let saved = storage::read(&self.connection, &connector).map_err(|_| BINDING_UNAVAILABLE)?;
         let Some(binding) = saved.binding else {
             return Err(ConnectorCredentialError::Disconnected);
@@ -164,7 +199,7 @@ impl Workspace {
         if saved.address.as_deref() != Some(address) {
             return Err(ConnectorCredentialError::SignInAgain);
         }
-        if binding.key_refused {
+        if binding.key_refused || saved.browser && folder && browser_resource.is_none() {
             return Err(ConnectorCredentialError::SignInAgain);
         }
         let revision = binding.revision;
@@ -182,6 +217,7 @@ impl Workspace {
             revision,
             reference,
             browser: saved.browser,
+            browser_resource: browser_resource.map(str::to_owned),
             folder,
             tools,
             browser_workspace_id,
@@ -217,7 +253,7 @@ impl ConnectorCredentials {
         let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
             .map_err(|_| RETRY_LATER)?;
         self.check_current()?;
-        let mut stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
+        let mut stored = self.stored_browser(reference)?;
         if previous.access_token() != stored.grant.access_token {
             return Err(RETRY_LATER);
         }
@@ -293,7 +329,7 @@ impl ConnectorCredentials {
         let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
             .map_err(|_| RETRY_LATER)?;
         self.check_current()?;
-        let stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
+        let stored = self.stored_browser(reference)?;
         if stored.ended || stored.access_refused || !access_valid_for(&stored.grant, unix_now(), 0)
         {
             return Err(ConnectorCredentialError::SignInAgain);
@@ -413,7 +449,7 @@ impl ConnectorCredentials {
                 )
             })?;
         self.check_current()?;
-        let mut stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
+        let mut stored = self.stored_browser(reference)?;
         if stored.ended {
             return Err(ConnectorCredentialError::SignInAgain);
         }
@@ -438,7 +474,8 @@ impl ConnectorCredentials {
                 Err(ConnectorCredentialError::SignInAgain)
             };
         }
-        match oauth::refresh(&self.address, grant) {
+        let resource = self.browser_resource.as_deref().unwrap_or(&self.address);
+        match oauth::refresh(resource, grant) {
             Ok(rotated) => {
                 stored.access_refused &= rotated.access_token == grant.access_token;
                 grant.access_token = rotated.access_token;
@@ -470,6 +507,22 @@ impl ConnectorCredentials {
             }
             Err(oauth::RefreshError::Temporary) => Err(RETRY_LATER),
         }
+    }
+
+    fn stored_browser(
+        &self,
+        reference: Uuid,
+    ) -> Result<StoredBrowserGrant, ConnectorCredentialError> {
+        let stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
+        if self.folder
+            && !self
+                .browser_resource
+                .as_deref()
+                .is_some_and(|resource| stored.grant.valid_for_folder(resource))
+        {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
+        Ok(stored)
     }
 
     fn store(

@@ -95,24 +95,73 @@ pub(crate) async fn inspect<T>(
     inspect_inner(client, endpoint, Some(key), verify)
         .with_subscriber(NoSubscriber::default())
         .await
+        .map_err(InspectError::guidance)
 }
 
 pub(crate) async fn inspect_folder(
     client: &Client,
     endpoint: &str,
-) -> Result<Vec<Tool>, SignInError> {
+    key: Option<&str>,
+) -> Result<Vec<Tool>, InspectError> {
     tokio::time::timeout(
-        Duration::from_secs(30),
+        DEADLINE,
         inspect_inner(
             client,
             endpoint,
-            None,
+            key,
             async |_: &Peer<RoleClient>, tools| Ok(tools),
         )
         .with_subscriber(NoSubscriber::default()),
     )
     .await
-    .map_err(|_| SignInError::Timeout)?
+    .map_err(|_| InspectError::Service(SignInError::Timeout))?
+}
+
+/// Only an actual HTTP 401 can start reactive browser discovery.
+pub(crate) enum InspectError {
+    Unauthorized(Option<String>),
+    Service(SignInError),
+}
+
+impl InspectError {
+    pub(crate) fn guidance(self) -> SignInError {
+        match self {
+            Self::Unauthorized(_) => SignInError::Refused,
+            Self::Service(error) => error,
+        }
+    }
+
+    fn transport(error: &rmcp::transport::DynamicTransportError) -> Self {
+        match error
+            .error
+            .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+        {
+            Some(StreamableHttpError::AuthRequired(challenge)) => {
+                Self::Unauthorized(Some(challenge.www_authenticate_header.clone()))
+            }
+            Some(StreamableHttpError::HttpStatus(status)) if status.status == 401 => {
+                Self::Unauthorized(None)
+            }
+            // The reqwest adapter formats this prefix itself. Error bodies are disabled.
+            Some(StreamableHttpError::UnexpectedServerResponse(status))
+                if status.starts_with("HTTP 401 ") =>
+            {
+                Self::Unauthorized(None)
+            }
+            Some(StreamableHttpError::Client(error))
+                if error.status() == Some(StatusCode::UNAUTHORIZED) =>
+            {
+                Self::Unauthorized(None)
+            }
+            _ => Self::Service(transport_error(error)),
+        }
+    }
+}
+
+impl From<SignInError> for InspectError {
+    fn from(error: SignInError) -> Self {
+        Self::Service(error)
+    }
 }
 
 async fn inspect_inner<T>(
@@ -120,7 +169,7 @@ async fn inspect_inner<T>(
     endpoint: &str,
     key: Option<&str>,
     verify: impl AsyncFnOnce(&Peer<RoleClient>, Vec<Tool>) -> Result<T, SignInError>,
-) -> Result<T, SignInError> {
+) -> Result<T, InspectError> {
     let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint.to_owned())
         .max_json_response_size(RESPONSE_LIMIT)
         .max_sse_event_size(RESPONSE_LIMIT)
@@ -140,7 +189,7 @@ async fn inspect_inner<T>(
     .map_err(initialize_error)?;
     let result = async {
         let tools = list_tools(&line, key).await?;
-        verify(&line, tools).await
+        verify(&line, tools).await.map_err(InspectError::Service)
     }
     .await;
     // Close the setup line before a verified sign-in can be installed.
@@ -173,7 +222,7 @@ pub(crate) fn checked_shapes(
     Ok(tools)
 }
 
-async fn list_tools(line: &Peer<RoleClient>, key: Option<&str>) -> Result<Vec<Tool>, SignInError> {
+async fn list_tools(line: &Peer<RoleClient>, key: Option<&str>) -> Result<Vec<Tool>, InspectError> {
     let mut tools = Vec::new();
     let mut cursor = None;
     let mut names = HashSet::new();
@@ -182,11 +231,11 @@ async fn list_tools(line: &Peer<RoleClient>, key: Option<&str>) -> Result<Vec<To
         let params =
             cursor.map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
         let page = line.list_tools(params).await.map_err(|error| match error {
-            rmcp::ServiceError::TransportSend(error) => transport_error(&error),
-            _ => SignInError::UnexpectedReply,
+            rmcp::ServiceError::TransportSend(error) => InspectError::transport(&error),
+            _ => InspectError::Service(SignInError::UnexpectedReply),
         })?;
         if page.tools.len() > TOOL_COUNT_LIMIT - tools.len() {
-            return Err(SignInError::UnexpectedReply);
+            return Err(SignInError::UnexpectedReply.into());
         }
         for tool in &page.tools {
             let name = tool.name.as_ref();
@@ -197,7 +246,7 @@ async fn list_tools(line: &Peer<RoleClient>, key: Option<&str>) -> Result<Vec<To
                 || key.is_some_and(|key| encoded.contains(key))
                 || encoded.len() > bytes_left
             {
-                return Err(SignInError::UnexpectedReply);
+                return Err(SignInError::UnexpectedReply.into());
             }
             bytes_left -= encoded.len();
         }
@@ -207,13 +256,13 @@ async fn list_tools(line: &Peer<RoleClient>, key: Option<&str>) -> Result<Vec<To
             return Ok(tools);
         }
     }
-    Err(SignInError::UnexpectedReply)
+    Err(SignInError::UnexpectedReply.into())
 }
 
-fn initialize_error(error: ClientInitializeError) -> SignInError {
+fn initialize_error(error: ClientInitializeError) -> InspectError {
     match error {
-        ClientInitializeError::TransportError { error, .. } => transport_error(&error),
-        _ => SignInError::UnexpectedReply,
+        ClientInitializeError::TransportError { error, .. } => InspectError::transport(&error),
+        _ => SignInError::UnexpectedReply.into(),
     }
 }
 
@@ -271,4 +320,54 @@ pub(crate) fn no_arguments(tool: &Tool, name: &str) -> bool {
                     _ => value.as_object().is_some_and(serde_json::Map::is_empty),
                 })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn only_an_http_401_carries_the_browser_discovery_challenge() {
+        for (status, unauthorized, challenge) in [
+            ("401 Unauthorized", true, true),
+            ("401 Unauthorized", true, false),
+            ("403 Forbidden", false, true),
+            ("200 OK", false, false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+            let challenge_line = "Bearer resource_metadata=\"https://synthetic.example/metadata\"";
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer).await.unwrap();
+                let headers = if challenge {
+                    format!("WWW-Authenticate: {challenge_line}\r\n")
+                } else {
+                    String::new()
+                };
+                let body = r#"{"jsonrpc":"2.0","id":0,"error":{"code":-32000,"message":"HTTP 401 Unauthorized"}}"#;
+                stream.write_all(format!(
+                    "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes()).await.unwrap();
+            });
+            let error = inspect_folder(&setup_client().unwrap(), &endpoint, None)
+                .await
+                .unwrap_err();
+            if unauthorized {
+                assert!(
+                    matches!(error, InspectError::Unauthorized(value) if value.as_deref() == challenge.then_some(challenge_line))
+                );
+            } else {
+                assert!(matches!(error, InspectError::Service(_)));
+            }
+            server.await.unwrap();
+        }
+    }
 }

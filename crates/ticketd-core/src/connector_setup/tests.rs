@@ -644,6 +644,7 @@ fn browser_grant() -> BrowserGrant {
     }
 }
 
+mod hosted;
 mod renewal;
 
 #[tokio::test]
