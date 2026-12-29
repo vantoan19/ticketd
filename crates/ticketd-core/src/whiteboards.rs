@@ -539,8 +539,7 @@ fn put_beside(
             Err(error) => return Err(error),
         }
     }
-    let notes = read_notes(tx, &note.board_id)?;
-    let taken = taken_on(tx, &note.board_id, &notes)?;
+    let (taken, _) = board_taken_bounds(tx, &note.board_id, None)?;
     let height =
         estimated_height(body, NOTE_WIDTH) + foot_height(&note.tags, mark.author.is_some());
     let (x, y) = spot(&taken, (NOTE_WIDTH, height), Some((note.x, note.y)), None);
@@ -592,41 +591,191 @@ pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
 }
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
-    let mut statement = c.prepare_cached(&note_select(
-        "WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL ORDER BY created_at, rowid",
-    ))?;
-    Ok(statement
-        .query_map([board_id], note_from_row)?
-        .collect::<Result<_, _>>()?)
+    let mut statement = c.prepare_cached(
+        "SELECT id, board_id, body, x, y, width, color, created_at, author, group_id, connects
+         FROM notes
+         WHERE board_id = ?1 AND NOT withdrawn AND trashed_at IS NULL
+         ORDER BY created_at, rowid",
+    )?;
+    let mut raw_notes: Vec<(Note, Option<String>, String)> = statement
+        .query_map([board_id], |row| {
+            Ok((
+                Note {
+                    id: row.get(0)?,
+                    board_id: row.get(1)?,
+                    body: row.get(2)?,
+                    x: row.get(3)?,
+                    y: row.get(4)?,
+                    width: row.get(5)?,
+                    color: row.get(6)?,
+                    created_at: row.get(7)?,
+                    author: row.get(8)?,
+                    chat_id: None,
+                    group: None,
+                    connects: Vec::new(),
+                    tags: Vec::new(),
+                },
+                row.get(9)?,
+                row.get(10)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    drop(statement);
+    if raw_notes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let has_any_group = raw_notes.iter().any(|(_, group_id, _)| group_id.is_some());
+    let valid_groups = if has_any_group {
+        arranged::board_group_ids(c, board_id)?
+    } else {
+        std::collections::HashSet::new()
+    };
+    let has_any_connects = raw_notes.iter().any(|(_, _, connects)| connects != "[]");
+    let active_ids: std::collections::HashSet<String> = if has_any_connects {
+        raw_notes
+            .iter()
+            .map(|(note, _, _)| note.id.clone())
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut tags_by_note = std::collections::HashMap::<String, Vec<String>>::new();
+    {
+        let mut tag_stmt = c.prepare_cached(
+            "SELECT nt.note_id, nt.tag_name
+             FROM notes n
+             JOIN note_tags nt ON nt.note_id = n.id
+             WHERE n.board_id = ?1 AND NOT n.withdrawn AND n.trashed_at IS NULL
+             ORDER BY nt.rowid",
+        )?;
+        let mut rows = tag_stmt.query([board_id])?;
+        while let Some(row) = rows.next()? {
+            tags_by_note
+                .entry(row.get(0)?)
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    let mut chat_by_note = std::collections::HashMap::<String, String>::new();
+    {
+        let mut chat_stmt = c.prepare_cached(
+            "SELECT o.note_id, o.chat_id
+             FROM notes n
+             JOIN note_chat_origins o ON o.note_id = n.id
+             WHERE n.board_id = ?1 AND NOT n.withdrawn AND n.trashed_at IS NULL AND o.current",
+        )?;
+        let mut rows = chat_stmt.query([board_id])?;
+        while let Some(row) = rows.next()? {
+            chat_by_note.entry(row.get(0)?).or_insert(row.get(1)?);
+        }
+    }
+    let mut notes = Vec::with_capacity(raw_notes.len());
+    for (mut note, group_id, raw_connects) in raw_notes.drain(..) {
+        if let Some(group_id) = group_id
+            && valid_groups.contains(&group_id)
+        {
+            note.group = Some(group_id);
+        }
+        if raw_connects != "[]" {
+            let mut ids: Vec<String> = serde_json::from_str(&raw_connects)?;
+            ids.retain(|id| active_ids.contains(id));
+            ids.sort();
+            note.connects = ids;
+        }
+        if let Some(tags) = tags_by_note.remove(&note.id) {
+            note.tags = tags;
+        }
+        note.chat_id = chat_by_note.remove(&note.id);
+        notes.push(note);
+    }
+    Ok(notes)
 }
 
-/// The boxes a board's groups are drawn as: 8px around their notes and 44px for
-/// the name. Nothing new is placed on one.
-fn wells(notes: &[Note]) -> Vec<Bounds> {
-    let mut groups = std::collections::BTreeMap::<&str, (i64, i64, i64, i64)>::new();
-    for note in notes {
-        let Some(group) = note.group.as_deref() else {
-            continue;
+type TakenBounds = (Vec<Bounds>, Option<(i64, i64)>);
+
+/// What already lies on a board: its notes (with the footer row for tags, agent name or
+/// links) and its groups' boxes, plus the optional `(x, y)` of `near_id`.
+fn board_taken_bounds(
+    c: &Connection,
+    board_id: &str,
+    near_id: Option<&str>,
+) -> Result<TakenBounds, Error> {
+    let mut statement = c.prepare_cached(
+        "SELECT n.id, n.body, n.x, n.y, n.width,
+                n.author IS NOT NULL
+                    OR EXISTS(SELECT 1 FROM note_tags nt WHERE nt.note_id = n.id),
+                EXISTS(SELECT 1 FROM note_links nl WHERE nl.note_id = n.id),
+                n.group_id
+         FROM notes n
+         WHERE n.board_id = ?1 AND NOT n.withdrawn AND n.trashed_at IS NULL",
+    )?;
+    let mut taken = Vec::new();
+    let mut grouped: Vec<(String, Bounds)> = Vec::new();
+    let mut near = None;
+    let mut rows = statement.query([board_id])?;
+    while let Some(row) = rows.next()? {
+        let x: i64 = row.get(2)?;
+        let y: i64 = row.get(3)?;
+        if let Some(wanted) = near_id {
+            let id = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if id == wanted {
+                near = Some((x, y));
+            }
+        }
+        let body = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+        let width: i64 = row.get(4)?;
+        let has_footer: bool = row.get(5)?;
+        let has_link: bool = row.get(6)?;
+        let base = Bounds {
+            x,
+            y,
+            width,
+            height: estimated_height(body, width) + if has_footer { 28 } else { 0 },
         };
-        let b = Bounds::of(note);
-        let (right, bottom) = (b.x + b.width, b.y + b.height);
-        let all = groups.entry(group).or_insert((b.x, b.y, right, bottom));
-        *all = (
-            all.0.min(b.x),
-            all.1.min(b.y),
-            all.2.max(right),
-            all.3.max(bottom),
-        );
+        let mut note_bounds = base;
+        // Chips, the name and links share one row.
+        if has_link && !has_footer {
+            note_bounds.height += LINKS_HEIGHT;
+        }
+        taken.push(note_bounds);
+        if let Some(group_id) = row.get::<_, Option<String>>(7)? {
+            grouped.push((group_id, base));
+        }
     }
-    groups
-        .into_values()
-        .map(|(left, top, right, bottom)| Bounds {
-            x: left - 8,
-            y: top - 44,
-            width: right - left + 16,
-            height: bottom - top + 52,
-        })
-        .collect()
+    drop(rows);
+    drop(statement);
+    if !grouped.is_empty() {
+        let valid_groups = arranged::board_group_ids(c, board_id)?;
+        if !valid_groups.is_empty() {
+            let mut groups = std::collections::BTreeMap::<&str, (i64, i64, i64, i64)>::new();
+            for (group_id, b) in &grouped {
+                if !valid_groups.contains(group_id.as_str()) {
+                    continue;
+                }
+                let (right, bottom) = (b.x + b.width, b.y + b.height);
+                let all = groups
+                    .entry(group_id.as_str())
+                    .or_insert((b.x, b.y, right, bottom));
+                *all = (
+                    all.0.min(b.x),
+                    all.1.min(b.y),
+                    all.2.max(right),
+                    all.3.max(bottom),
+                );
+            }
+            taken.extend(
+                groups
+                    .into_values()
+                    .map(|(left, top, right, bottom)| Bounds {
+                        x: left - 8,
+                        y: top - 44,
+                        width: right - left + 16,
+                        height: bottom - top + 52,
+                    }),
+            );
+        }
+    }
+    Ok((taken, near))
 }
 
 /// Where a note lies, with the height the core estimates for it.
@@ -869,8 +1018,10 @@ impl Workspace {
             let (x, y) = match &note.place {
                 Place::At { x, y } => (*x, *y),
                 Place::Free { after, view_width } => {
-                    let notes = read_notes(tx, board_id)?;
-                    let taken = taken_on(tx, board_id, &notes)?;
+                    let near_id = (board_id != SCRATCHPAD_BOARD_ID)
+                        .then_some(after.as_deref())
+                        .flatten();
+                    let (taken, near) = board_taken_bounds(tx, board_id, near_id)?;
                     // Named below: by the Chat it came from, or the Chat running this.
                     let named = note.from.is_some() || chat_writer(tx)?.is_some();
                     let height =
@@ -878,10 +1029,6 @@ impl Workspace {
                     if board_id == SCRATCHPAD_BOARD_ID {
                         on_top(&taken, height)
                     } else {
-                        let near = after
-                            .as_ref()
-                            .and_then(|id| notes.iter().find(|note| note.id == *id))
-                            .map(|note| (note.x, note.y));
                         spot(&taken, (NOTE_WIDTH, height), near, *view_width)
                     }
                 }
@@ -1109,25 +1256,6 @@ pub(crate) fn insert_board(tx: &Connection, name: &str) -> Result<Board, Error> 
     })
 }
 
-/// What already lies on a board: its notes, with the row naming what was made
-/// from one, and its groups' boxes.
-fn taken_on(c: &Connection, board_id: &str, notes: &[Note]) -> Result<Vec<Bounds>, Error> {
-    let linked = crate::note_links::linked_notes(c, board_id)?;
-    let mut taken: Vec<Bounds> = notes
-        .iter()
-        .map(|note| {
-            let mut bounds = Bounds::of(note);
-            // Chips, the name and links share one row.
-            if linked.contains(&note.id) && note.tags.is_empty() && note.author.is_none() {
-                bounds.height += LINKS_HEIGHT;
-            }
-            bounds
-        })
-        .collect();
-    taken.extend(wells(notes));
-    Ok(taken)
-}
-
 /// Where notes arriving from another board go, one after another: the next free
 /// place in reading order. Read before they move, while their links are theirs.
 pub(crate) fn free_spots(
@@ -1135,7 +1263,7 @@ pub(crate) fn free_spots(
     board_id: &str,
     arriving: &[Note],
 ) -> Result<Vec<(i64, i64)>, Error> {
-    let mut taken = taken_on(c, board_id, &read_notes(c, board_id)?)?;
+    let (mut taken, _) = board_taken_bounds(c, board_id, None)?;
     let mut linked_by_board: std::collections::HashMap<&str, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     let mut spots = Vec::with_capacity(arriving.len());

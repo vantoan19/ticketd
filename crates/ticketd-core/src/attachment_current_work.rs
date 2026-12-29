@@ -30,7 +30,9 @@ use crate::{
     Attachment, AttachmentBrowseType, AttachmentFamily, AttachmentHome, AttachmentHomePlan,
     AttachmentKind, AttachmentState, Error, LibraryTagFilter, Status, TagCollection, Workspace,
     attachment_home::{home_ctes, home_from_row},
-    attachment_library::{ATTACHMENT_TAGS_COLUMN, USED_ATTACHMENTS, attachment_tags_from_row},
+    attachment_library::{
+        ATTACHMENT_IS_UNUSED, ATTACHMENT_IS_USED, ATTACHMENT_TAGS_COLUMN, attachment_tags_from_row,
+    },
     attachments::{ATTACHMENT_COLUMNS, attachment_row},
     document_links::document_linked_tickets_from,
     documents::OPEN_TICKET_STATUSES,
@@ -571,15 +573,20 @@ impl Workspace {
             return Ok(AttachmentFilesSearch::default());
         }
         self.recover_uploads()?;
-        let state = match state {
-            AttachmentState::All => "all",
-            AttachmentState::InUse => "in_use",
-            AttachmentState::Unused => "unused",
-            AttachmentState::Quarantined => "quarantined",
+        let state_clause = match state {
+            AttachmentState::All => "a.quarantined = 0 AND a.purge_state = 'retained'".to_owned(),
+            AttachmentState::InUse => {
+                format!("a.quarantined = 0 AND a.purge_state = 'retained' AND {ATTACHMENT_IS_USED}")
+            }
+            AttachmentState::Unused => format!(
+                "a.quarantined = 0 AND a.purge_state = 'retained' AND {ATTACHMENT_IS_UNUSED}"
+            ),
+            AttachmentState::Quarantined => {
+                "a.quarantined = 1 AND a.purge_state <> 'purged'".to_owned()
+            }
         };
         let mut values = vec![
             query.to_owned().into(),
-            state.to_owned().into(),
             limit.into(),
             file_type.key().to_owned().into(),
         ];
@@ -589,7 +596,7 @@ impl Workspace {
         // A file appears at most once: its name takes precedence over its ticket,
         // and its ticket takes precedence over its Plan. Rank a whole stack by its newest file.
         let mut statement = self.connection.prepare_cached(&format!(
-            "WITH {USED_ATTACHMENTS}, matching_tickets(id) AS (
+            "WITH matching_tickets(id) AS (
                 SELECT id FROM tickets
                 WHERE trashed = 0
                   AND (instr(lower(title), lower(?1)) > 0 OR instr(lower(reference), lower(?1)) > 0)
@@ -627,12 +634,9 @@ impl Workspace {
              ), attachment_ids AS MATERIALIZED (
                 SELECT a.id FROM attachments a
                 WHERE a.id IN (SELECT id FROM candidate_ids)
-                  AND ((?2 = 'quarantined' AND quarantined = 1 AND purge_state <> 'purged')
-                   OR (quarantined = 0 AND purge_state = 'retained' AND
-                       (?2 = 'all' OR (?2 = 'in_use' AND id IN used) OR
-                        (?2 = 'unused' AND id NOT IN used))))
+                  AND ({state_clause})
                    AND NOT EXISTS (SELECT 1 FROM active_attachment_merges m WHERE m.source_id=a.id)
-                   AND (?4 = 'all' OR attachment_browse_type(original_filename) = ?4){tags}
+                   AND (?3 = 'all' OR attachment_browse_type(a.original_filename) = ?3){tags}
              ), {homes}, matches AS (
                 SELECT f.id AS attachment_id, a.added_at, a.rowid AS added_order,
                        h.ticket_id, h.plan_id,
@@ -674,7 +678,7 @@ impl Workspace {
                            PARTITION BY m.name_match, h.priority, h.source_id
                        ) END AS source_count
                 FROM ranked_entries m LEFT JOIN attachment_homes h ON h.attachment_id = m.attachment_id
-                WHERE entry_rank <= ?3
+                WHERE entry_rank <= ?2
              ), {usage}
              SELECT {ATTACHMENT_COLUMNS}, {ATTACHMENT_TAGS_COLUMN}, w.*, totals.*, o.last_opened_at, pdf.pages AS pdf_pages,
                     coalesce(u.used_in, 0) AS used_in,

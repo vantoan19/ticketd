@@ -5,7 +5,7 @@
 //! File row until the attempt is finished, so nothing lists, syncs or expires them.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{Read, Seek},
     path::{Path, PathBuf},
@@ -15,6 +15,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use uuid::Uuid;
+
+type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
 
 use super::{
     ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesign, ArtifactMember, ArtifactSave,
@@ -284,6 +286,164 @@ struct Incoming {
     folder: Option<TempDir>,
     /// A revision of a File that must be recorded in the history.
     existing: bool,
+}
+
+enum AttemptCheck {
+    Registered(Result<Attachment, Error>),
+    Unregistered,
+}
+
+type PreparedExisting = Result<(Attachment, attachment_revisions::Revision), Error>;
+type SnapshotResult = Result<Attachment, Error>;
+
+enum HoldJob<'a> {
+    Path {
+        name: String,
+        role: String,
+        path: &'a Path,
+        candidates: Vec<(&'a ArtifactMember, AttemptCheck)>,
+    },
+    File {
+        name: String,
+        role: String,
+        id: &'a str,
+        prepared: Box<PreparedExisting>,
+    },
+    Member {
+        name: String,
+        role: String,
+        kept: Result<(&'a ArtifactMember, SnapshotResult), Error>,
+    },
+}
+
+fn verify_attempt_check(
+    root: &Path,
+    canonical_root: Result<&Path, &crate::attachment_previews::SnapshotFailure>,
+    member: &ArtifactMember,
+    check: AttemptCheck,
+) -> Result<(), Error> {
+    match check {
+        AttemptCheck::Registered(snapshot) => {
+            super::verify_member_under(canonical_root, snapshot, member)
+        }
+        AttemptCheck::Unregistered => {
+            let missing = |reason: String| {
+                invalid(format!("member '{}' is unavailable: {reason}", member.name))
+            };
+            let path = root.join(locator(
+                &member.file_id,
+                &member.payload_id,
+                &member.filename,
+            ));
+            let mut file = File::open(path).map_err(|error| missing(error.to_string()))?;
+            if backup_archive::digest(&mut file)? != member.sha256 {
+                return Err(missing("its stored bytes changed".into()));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn run_hold_job(
+    root: &Path,
+    canonical_root: Result<&Path, &crate::attachment_previews::SnapshotFailure>,
+    limit: u64,
+    job: HoldJob<'_>,
+) -> Result<Incoming, Error> {
+    match job {
+        HoldJob::Path {
+            name,
+            role,
+            path,
+            candidates,
+        } => {
+            if !candidates.is_empty() {
+                let digest = path_digest(path);
+                for (kept, check) in candidates {
+                    if Some(&kept.sha256) == digest.as_ref()
+                        && verify_attempt_check(root, canonical_root, kept, check).is_ok()
+                    {
+                        return Ok(Incoming {
+                            member: ArtifactMember {
+                                name,
+                                role,
+                                ..kept.clone()
+                            },
+                            folder: None,
+                            existing: false,
+                        });
+                    }
+                }
+            }
+            let Staged::New {
+                folder,
+                file,
+                sha256,
+            } = super::stage_member_with_limit(root, path, limit)?
+            else {
+                return Err(invalid("could not copy the file"));
+            };
+            Ok(Incoming {
+                member: ArtifactMember {
+                    name,
+                    role,
+                    file_id: file.id.clone(),
+                    revision_id: file.id.clone(),
+                    payload_id: file.id.clone(),
+                    filename: file.original_filename.clone(),
+                    size_bytes: file.size_bytes.unwrap_or_default(),
+                    sha256,
+                },
+                folder: Some(folder),
+                existing: false,
+            })
+        }
+        HoldJob::File {
+            name,
+            role,
+            id,
+            prepared,
+        } => {
+            let (file, revision) = (*prepared)?;
+            let payload_id = revision.payload_id.clone();
+            let revision_id = revision.entry.id.clone();
+            let root_path = canonical_root
+                .map_err(|failure| invalid(format!("File {id}: {}", failure.message)))?;
+            let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(
+                root_path,
+                &revision.snapshot(file),
+            )
+            .map_err(|error| invalid(format!("File {id}: {}", error.message)))?;
+            let sha256 = backup_archive::digest(&mut bytes)?;
+            Ok(Incoming {
+                member: ArtifactMember {
+                    name,
+                    role,
+                    file_id: id.to_owned(),
+                    revision_id,
+                    payload_id,
+                    filename: revision.entry.filename,
+                    size_bytes: revision.entry.size_bytes,
+                    sha256,
+                },
+                folder: None,
+                existing: true,
+            })
+        }
+        HoldJob::Member { name, role, kept } => {
+            let (found, snapshot) = kept?;
+            super::verify_member_under(canonical_root, snapshot, found)?;
+            Ok(Incoming {
+                member: ArtifactMember {
+                    name,
+                    role,
+                    ..found.clone()
+                },
+                folder: None,
+                existing: false,
+            })
+        }
+    }
 }
 
 /// The state with quiet worked out at the time of reading: there is no timer.
@@ -600,13 +760,25 @@ impl Workspace {
         Ok(match &member.source {
             ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
                 let filename = path.file_name().and_then(|name| name.to_str());
-                let digest = path_digest(path);
-                if let Some(found) = held.iter().chain(base_members).find(|kept| {
-                    Some(kept.filename.as_str()) == filename
-                        && Some(&kept.sha256) == digest.as_ref()
-                        && self.open_attempt_member(kept).is_ok()
-                }) {
-                    return Ok(reused(named(found)));
+                let size = fs::metadata(path)
+                    .ok()
+                    .filter(|metadata| metadata.is_file())
+                    .map(|metadata| metadata.len());
+                let has_candidate = filename.is_some()
+                    && size.is_some()
+                    && held.iter().chain(base_members).any(|kept| {
+                        Some(kept.filename.as_str()) == filename && Some(kept.size_bytes) == size
+                    });
+                if has_candidate {
+                    let digest = path_digest(path);
+                    if let Some(found) = held.iter().chain(base_members).find(|kept| {
+                        Some(kept.filename.as_str()) == filename
+                            && Some(kept.size_bytes) == size
+                            && Some(&kept.sha256) == digest.as_ref()
+                            && self.open_attempt_member(kept).is_ok()
+                    }) {
+                        return Ok(reused(named(found)));
+                    }
                 }
                 let Staged::New {
                     folder,
@@ -674,23 +846,141 @@ impl Workspace {
         })
     }
 
+    /// Ready all incoming members, staging in parallel when multiple arrive together.
+    fn hold_all(
+        &self,
+        root: &Path,
+        members: &[NewArtifactMember],
+        held: &[ArtifactMember],
+        base: Option<&ArtifactVersion>,
+    ) -> Result<Vec<Incoming>, Error> {
+        if members.is_empty() {
+            return Ok(Vec::new());
+        }
+        if members.len() == 1 {
+            return Ok(vec![self.hold(root, &members[0], held, base)?]);
+        }
+        let base_members = base.map_or(&[][..], |version| &version.members);
+        let limit = self.attachment_upload_limit()?;
+        let kept_ids: Vec<&str> = held
+            .iter()
+            .chain(base_members)
+            .map(|member| member.file_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let by_id = super::read_attachments_by_id(&self.connection, &kept_ids)?;
+        let mut jobs: Vec<Option<HoldJob<'_>>> = Vec::with_capacity(members.len());
+        for member in members {
+            let name = member.name.clone().unwrap_or_default();
+            let role = member.role.clone();
+            let job = match &member.source {
+                ArtifactSource::Path(path) | ArtifactSource::ChatCopy { path, .. } => {
+                    let filename = path.file_name().and_then(|value| value.to_str());
+                    let size = fs::metadata(path)
+                        .ok()
+                        .filter(|metadata| metadata.is_file())
+                        .map(|metadata| metadata.len());
+                    let candidates = if filename.is_some() && size.is_some() {
+                        held.iter()
+                            .chain(base_members)
+                            .filter(|kept| {
+                                Some(kept.filename.as_str()) == filename
+                                    && Some(kept.size_bytes) == size
+                            })
+                            .map(|kept| {
+                                let check = if by_id.contains_key(&kept.file_id) {
+                                    AttemptCheck::Registered(super::member_snapshot_file(
+                                        &self.connection,
+                                        &by_id,
+                                        kept,
+                                    ))
+                                } else {
+                                    AttemptCheck::Unregistered
+                                };
+                                (kept, check)
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    HoldJob::Path {
+                        name,
+                        role,
+                        path,
+                        candidates,
+                    }
+                }
+                ArtifactSource::File { id, revision } => HoldJob::File {
+                    name,
+                    role,
+                    id: id.as_str(),
+                    prepared: Box::new(attachment_revisions::pinnable_revision(
+                        &self.connection,
+                        id,
+                        revision.as_deref(),
+                    )),
+                },
+                ArtifactSource::Member(source) => {
+                    let kept = match base_members.iter().find(|kept| kept.name == *source) {
+                        Some(found) => Ok((
+                            found,
+                            super::member_snapshot_file(&self.connection, &by_id, found),
+                        )),
+                        None => Err(invalid(format!(
+                            "the starting version has no member '{source}'"
+                        ))),
+                    };
+                    HoldJob::Member { name, role, kept }
+                }
+            };
+            jobs.push(Some(job));
+        }
+        let canonical_root =
+            crate::attachment_previews::canonical_attachment_root(&self.connection);
+        let root_ref = canonical_root.as_deref();
+        let workers = crate::attachment_previews::io_worker_count(jobs.len());
+        let chunk_size = jobs.len().div_ceil(workers);
+        let mut results: Vec<Option<Result<Incoming, Error>>> =
+            (0..jobs.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            for (job_chunk, out_chunk) in jobs
+                .chunks_mut(chunk_size)
+                .zip(results.chunks_mut(chunk_size))
+            {
+                scope.spawn(move || {
+                    for (job_slot, out_slot) in job_chunk.iter_mut().zip(out_chunk.iter_mut()) {
+                        if let Some(job) = job_slot.take() {
+                            *out_slot = Some(run_hold_job(root, root_ref, limit, job));
+                        }
+                    }
+                });
+            }
+        });
+        results.into_iter().flatten().collect()
+    }
+
     /// Put new contents in place and name them on the attempt, inside the caller's write.
+    /// Returns whether a staged folder was moved into `root` (caller must sync `root`).
     fn keep(
         tx: &Connection,
         root: &Path,
         attempt_id: &str,
         incoming: &Incoming,
         published: &mut Vec<PathBuf>,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let member = &incoming.member;
-        if let Some(folder) = &incoming.folder {
-            File::create(folder.path().join(ATTEMPT_MARKER))?.sync_all()?;
+        let moved = if let Some(folder) = &incoming.folder {
+            let marker = File::create(folder.path().join(ATTEMPT_MARKER))?;
+            backup_archive::sync_file(&marker)?;
             fs::remove_file(folder.path().join(PENDING_MARKER))?;
             let destination = root.join(&member.file_id);
             fs::rename(folder.path(), &destination)?;
             published.push(destination);
-            attachments::sync_directory(root)?;
-        }
+            true
+        } else {
+            false
+        };
         if incoming.existing {
             let (_, revision) = attachment_revisions::pinnable_revision(
                 tx,
@@ -718,7 +1008,7 @@ impl Workspace {
                 member.sha256
             ],
         )?;
-        Ok(())
+        Ok(moved)
     }
 
     /// Remove the folders of these contents that nothing holds any more.
@@ -875,8 +1165,10 @@ impl Workspace {
                     time
                 ],
             )?;
-            if let Some(manifest) = &manifest {
-                Self::keep(tx, &root, &id, manifest, published)?;
+            if let Some(manifest) = &manifest
+                && Self::keep(tx, &root, &id, manifest, published)?
+            {
+                attachments::sync_directory(&root)?;
             }
             Ok(read_record(tx, &id)?.attempt)
         })
@@ -1004,10 +1296,7 @@ impl Workspace {
         resume: bool,
     ) -> Result<ArtifactAttempt, Error> {
         let root = self.attachment_directory()?;
-        let mut incoming: Vec<Incoming> = Vec::with_capacity(add.members.len());
-        for member in &add.members {
-            incoming.push(self.hold(&root, member, held, base)?);
-        }
+        let incoming = self.hold_all(&root, &add.members, held, base)?;
         let mut published = Vec::new();
         let saved = write_scope::run(&self.connection, |tx| {
             // A person may have stopped it while the Files were copied.
@@ -1019,8 +1308,12 @@ impl Workspace {
             }
             let mut dropped = Vec::new();
             if !incoming.is_empty() {
+                let mut moved = false;
                 for next in &incoming {
-                    Self::keep(tx, &root, id, next, &mut published)?;
+                    moved |= Self::keep(tx, &root, id, next, &mut published)?;
+                }
+                if moved {
+                    attachments::sync_directory(&root)?;
                 }
                 tx.execute(
                     "DELETE FROM artifact_attempt_parts WHERE attempt_id=?1 AND part=?2",
@@ -1217,8 +1510,15 @@ impl Workspace {
         &self,
         held: &[ArtifactMember],
     ) -> Result<Vec<Result<(), Error>>, Error> {
+        Ok(self.verify_attempt_members_with_attachments(held)?.0)
+    }
+
+    fn verify_attempt_members_with_attachments(
+        &self,
+        held: &[ArtifactMember],
+    ) -> Result<VerifiedAttemptMembers, Error> {
         if held.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), HashMap::new()));
         }
         let file_ids: Vec<&str> = held
             .iter()
@@ -1231,10 +1531,6 @@ impl Workspace {
         let canonical_root =
             crate::attachment_previews::canonical_attachment_root(&self.connection);
         let root_ref = canonical_root.as_deref();
-        enum AttemptCheck {
-            Registered(Result<Attachment, Error>),
-            Unregistered,
-        }
         let mut checks: Vec<Option<AttemptCheck>> = held
             .iter()
             .map(|member| {
@@ -1248,34 +1544,15 @@ impl Workspace {
                 })
             })
             .collect();
-        let check_one = |member: &ArtifactMember, check: AttemptCheck| -> Result<(), Error> {
-            match check {
-                AttemptCheck::Registered(snapshot) => {
-                    super::verify_member_under(root_ref, snapshot, member)
-                }
-                AttemptCheck::Unregistered => {
-                    let missing = |reason: String| {
-                        invalid(format!("member '{}' is unavailable: {reason}", member.name))
-                    };
-                    let path = root.join(locator(
-                        &member.file_id,
-                        &member.payload_id,
-                        &member.filename,
-                    ));
-                    let mut file = File::open(path).map_err(|error| missing(error.to_string()))?;
-                    if backup_archive::digest(&mut file)? != member.sha256 {
-                        return Err(missing("its stored bytes changed".into()));
-                    }
-                    Ok(())
-                }
-            }
-        };
         if held.len() < 2 {
-            return Ok(held
+            let outcomes = held
                 .iter()
                 .zip(checks)
-                .filter_map(|(member, reg)| reg.map(|reg| check_one(member, reg)))
-                .collect());
+                .filter_map(|(member, reg)| {
+                    reg.map(|reg| verify_attempt_check(&root, root_ref, member, reg))
+                })
+                .collect();
+            return Ok((outcomes, by_id));
         }
         let workers = crate::attachment_previews::io_worker_count(held.len());
         let chunk_size = held.len().div_ceil(workers);
@@ -1286,7 +1563,7 @@ impl Workspace {
                 .zip(checks.chunks_mut(chunk_size))
                 .zip(results.chunks_mut(chunk_size))
             {
-                let check_one = &check_one;
+                let root = &root;
                 scope.spawn(move || {
                     for ((member, check_slot), out_slot) in member_chunk
                         .iter()
@@ -1294,13 +1571,13 @@ impl Workspace {
                         .zip(out_chunk.iter_mut())
                     {
                         if let Some(reg) = check_slot.take() {
-                            *out_slot = Some(check_one(member, reg));
+                            *out_slot = Some(verify_attempt_check(root, root_ref, member, reg));
                         }
                     }
                 });
             }
         });
-        Ok(results.into_iter().flatten().collect())
+        Ok((results.into_iter().flatten().collect(), by_id))
     }
 
     fn save_finished(
@@ -1682,37 +1959,45 @@ impl Workspace {
                 }
             })
             .collect();
+        let (outcomes, by_id) = self.verify_attempt_members_with_attachments(&held)?;
         let missing: BTreeSet<&str> = held
             .iter()
-            .zip(self.verify_attempt_members(&held)?)
+            .zip(outcomes)
             .filter_map(|(member, outcome)| outcome.is_err().then_some(member.name.as_str()))
             .collect();
+        let registered_requests: Vec<(&str, &str, &str)> = held
+            .iter()
+            .filter(|member| by_id.contains_key(&member.file_id))
+            .map(|member| {
+                (
+                    member.file_id.as_str(),
+                    member.payload_id.as_str(),
+                    member.revision_id.as_str(),
+                )
+            })
+            .collect();
+        let mut targets =
+            super::view::member_targets(&self.connection, &registered_requests)?.into_iter();
         let files = held
             .iter()
-            .map(|member| {
-                Ok(ArtifactViewFile {
-                    name: member.name.clone(),
-                    role: member.role.clone(),
-                    primary: record.primary.as_ref() == Some(&member.name),
-                    file_id: member.file_id.clone(),
-                    filename: member.filename.clone(),
-                    size_bytes: member.size_bytes,
-                    locator: locator(&member.file_id, &member.payload_id, &member.filename),
-                    target: super::view::member_target(
-                        &self.connection,
-                        &member.file_id,
-                        &member.payload_id,
-                        &member.revision_id,
-                    )?
-                    .filter(|_| {
-                        matches!(is_registered(&self.connection, &member.file_id), Ok(true))
-                    }),
-                    missing: missing
-                        .contains(member.name.as_str())
-                        .then(|| "its stored bytes are unavailable".to_owned()),
-                })
+            .map(|member| ArtifactViewFile {
+                name: member.name.clone(),
+                role: member.role.clone(),
+                primary: record.primary.as_ref() == Some(&member.name),
+                file_id: member.file_id.clone(),
+                filename: member.filename.clone(),
+                size_bytes: member.size_bytes,
+                locator: locator(&member.file_id, &member.payload_id, &member.filename),
+                target: if by_id.contains_key(&member.file_id) {
+                    targets.next().flatten()
+                } else {
+                    None
+                },
+                missing: missing
+                    .contains(member.name.as_str())
+                    .then(|| "its stored bytes are unavailable".to_owned()),
             })
-            .collect::<Result<_, Error>>()?;
+            .collect();
         let chat = record
             .attempt
             .chat_id

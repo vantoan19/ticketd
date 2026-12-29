@@ -8,7 +8,7 @@
 //! **A later slice that lets something else change or point at an Artifact must add it
 //! to [`State`]**, or undo would remove it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 pub(crate) mod sync;
@@ -499,36 +499,29 @@ pub(super) fn file_snapshots(
     Ok(snapshots)
 }
 
-fn already_grouped(tx: &Connection, file_id: &str) -> Result<bool, Error> {
-    Ok(tx
-        .prepare_cached("SELECT EXISTS(SELECT 1 FROM artifact_members WHERE attachment_id=?1)")?
-        .query_row([file_id], |row| row.get(0))?)
-}
-
-/// Why the reviewed input no longer holds, if it does not.
-fn stale(tx: &Connection, proposal: &ArtifactProposal) -> Result<Option<String>, Error> {
-    let file_ids: Vec<&str> = proposal
-        .inputs
-        .iter()
-        .map(|input| input.file_id.as_str())
-        .collect();
-    let snapshots = file_snapshots(tx, &file_ids)?;
+/// Why the reviewed input no longer holds, if it does not, checked against a preloaded batch.
+fn stale_from_batch(
+    proposal: &ArtifactProposal,
+    snapshots: &HashMap<String, String>,
+    grouped: &HashSet<String>,
+    merged: &HashSet<String>,
+) -> Option<String> {
     for input in &proposal.inputs {
         let id = &input.file_id;
-        if already_grouped(tx, id)? {
-            return Ok(Some(format!("File {id} is already in an Artifact")));
+        if grouped.contains(id) {
+            return Some(format!("File {id} is already in an Artifact"));
         }
-        let unchanged = attachment_revisions::merge::ensure_unmerged(tx, id).is_ok()
+        let unchanged = !merged.contains(id)
             && snapshots
                 .get(id)
                 .is_some_and(|snapshot| snapshot == &input.snapshot);
         if !unchanged {
-            return Ok(Some(format!(
+            return Some(format!(
                 "File {id}, its revisions or its links changed since the preview; suggest again"
-            )));
+            ));
         }
     }
-    Ok(None)
+    None
 }
 
 /// A group whose members are checked and whose bytes are read.
@@ -537,8 +530,29 @@ struct Ready {
     versions: Vec<(String, Vec<NewArtifactMember>, Vec<Staged>)>,
 }
 
+struct PreparedVersion {
+    primary: String,
+    members: Vec<NewArtifactMember>,
+    pairs: Vec<(String, String)>,
+}
+
+struct PreparedGroup {
+    title: String,
+    versions: Vec<PreparedVersion>,
+}
+
+#[derive(Clone)]
+struct ExistingDigest {
+    file_id: String,
+    revision_id: String,
+    payload_id: String,
+    sha256: String,
+}
+
+type ResolvedRevision = Result<(crate::Attachment, attachment_revisions::Revision), Error>;
+
 impl Workspace {
-    fn ready_group(&self, proposal: &ArtifactProposal) -> Result<Ready, Error> {
+    fn prepare_group(&self, proposal: &ArtifactProposal) -> Result<PreparedGroup, Error> {
         let title = one_line(&proposal.title, "the title", TITLE_LIMIT)?;
         let reviewed: BTreeSet<_> = proposal
             .inputs
@@ -591,14 +605,135 @@ impl Workspace {
             .cloned();
             let primary =
                 normalize_members(&self.connection, &mut members, primary.as_deref(), None)?;
-            let staged = version
+            let pairs = version
                 .members
                 .iter()
-                .map(|member| self.existing_member(&member.file_id, Some(&member.revision_id)))
-                .collect::<Result<Vec<_>, _>>()?;
-            versions.push((primary, members, staged));
+                .map(|member| (member.file_id.clone(), member.revision_id.clone()))
+                .collect();
+            versions.push(PreparedVersion {
+                primary,
+                members,
+                pairs,
+            });
         }
-        Ok(Ready { title, versions })
+        Ok(PreparedGroup { title, versions })
+    }
+
+    /// Validate proposals and hash each distinct `(file_id, revision_id)` once in parallel.
+    fn ready_groups(&self, proposals: &[ArtifactProposal]) -> Vec<Result<Ready, String>> {
+        let prepared: Vec<Result<PreparedGroup, Error>> = proposals
+            .iter()
+            .map(|proposal| self.prepare_group(proposal))
+            .collect();
+        let mut unique_pairs: Vec<(String, String)> = Vec::new();
+        let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
+        for group in prepared.iter().flatten() {
+            for version in &group.versions {
+                for pair in &version.pairs {
+                    if seen_pairs.insert(pair.clone()) {
+                        unique_pairs.push(pair.clone());
+                    }
+                }
+            }
+        }
+        let mut resolved: Vec<Option<ResolvedRevision>> = unique_pairs
+            .iter()
+            .map(|(file_id, revision_id)| {
+                Some(attachment_revisions::pinnable_revision(
+                    &self.connection,
+                    file_id,
+                    Some(revision_id.as_str()),
+                ))
+            })
+            .collect();
+        let canonical_root =
+            crate::attachment_previews::canonical_attachment_root(&self.connection);
+        let root_ref = canonical_root.as_deref();
+        let digest_one =
+            |file_id: &str, resolved: ResolvedRevision| -> Result<ExistingDigest, String> {
+                let (file, revision) = resolved.map_err(|error| error.to_string())?;
+                let payload_id = revision.payload_id.clone();
+                let revision_id = revision.entry.id.clone();
+                let root_path = root_ref
+                    .map_err(|failure| invalid(format!("File {file_id}: {}", failure.message)))
+                    .map_err(|error| error.to_string())?;
+                let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(
+                    root_path,
+                    &revision.snapshot(file),
+                )
+                .map_err(|failure| invalid(format!("File {file_id}: {}", failure.message)))
+                .map_err(|error| error.to_string())?;
+                let sha256 =
+                    crate::backup_archive::digest(&mut bytes).map_err(|error| error.to_string())?;
+                Ok(ExistingDigest {
+                    file_id: file_id.to_owned(),
+                    revision_id,
+                    payload_id,
+                    sha256,
+                })
+            };
+        let digested: Vec<Result<ExistingDigest, String>> = if unique_pairs.len() < 2 {
+            unique_pairs
+                .iter()
+                .zip(resolved)
+                .filter_map(|((file_id, _), item)| item.map(|res| digest_one(file_id, res)))
+                .collect()
+        } else {
+            let workers = crate::attachment_previews::io_worker_count(unique_pairs.len());
+            let chunk_size = unique_pairs.len().div_ceil(workers);
+            let mut results: Vec<Option<Result<ExistingDigest, String>>> =
+                (0..unique_pairs.len()).map(|_| None).collect();
+            std::thread::scope(|scope| {
+                for ((pair_chunk, res_chunk), out_chunk) in unique_pairs
+                    .chunks(chunk_size)
+                    .zip(resolved.chunks_mut(chunk_size))
+                    .zip(results.chunks_mut(chunk_size))
+                {
+                    let digest_one = &digest_one;
+                    scope.spawn(move || {
+                        for (((file_id, _), res_slot), out_slot) in pair_chunk
+                            .iter()
+                            .zip(res_chunk.iter_mut())
+                            .zip(out_chunk.iter_mut())
+                        {
+                            if let Some(res) = res_slot.take() {
+                                *out_slot = Some(digest_one(file_id, res));
+                            }
+                        }
+                    });
+                }
+            });
+            results.into_iter().flatten().collect()
+        };
+        let by_pair: HashMap<(String, String), Result<ExistingDigest, String>> =
+            unique_pairs.into_iter().zip(digested).collect();
+        prepared
+            .into_iter()
+            .map(|group| {
+                let group = group.map_err(|error| error.to_string())?;
+                let mut versions = Vec::with_capacity(group.versions.len());
+                for version in group.versions {
+                    let mut staged = Vec::with_capacity(version.pairs.len());
+                    for pair in version.pairs {
+                        let entry = by_pair
+                            .get(&pair)
+                            .ok_or_else(|| format!("File {} is unavailable", pair.0))?
+                            .clone()?;
+                        staged.push(Staged::Existing {
+                            file_id: entry.file_id,
+                            revision_id: entry.revision_id,
+                            payload_id: entry.payload_id,
+                            sha256: entry.sha256,
+                        });
+                    }
+                    versions.push((version.primary, version.members, staged));
+                }
+                Ok(Ready {
+                    title: group.title,
+                    versions,
+                })
+            })
+            .collect()
     }
 
     /// Make one Artifact from each chosen group, in one write. A group whose reviewed
@@ -621,15 +756,44 @@ impl Workspace {
         {
             return Ok(outcome);
         }
-        // Read every member's bytes before taking the write lock.
-        let ready: Vec<_> = plan
-            .proposals
-            .iter()
-            .map(|proposal| self.ready_group(proposal))
-            .collect();
+        // Read every unique member's bytes before taking the write lock.
+        let ready = self.ready_groups(&plan.proposals);
         let root = self.attachment_directory()?;
         self.publish(request_id, &request, |tx, published| {
             let origin = RecordOrigin::capture(tx, provenance::now(tx)?, agent, Some("Artifact"))?;
+            let all_input_ids: Vec<&str> = plan
+                .proposals
+                .iter()
+                .flat_map(|proposal| proposal.inputs.iter().map(|input| input.file_id.as_str()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let snapshots = file_snapshots(tx, &all_input_ids)?;
+            let mut grouped = HashSet::<String>::new();
+            let mut merged = HashSet::<String>::new();
+            if !all_input_ids.is_empty() {
+                let ids_json = serde_json::to_string(&all_input_ids)?;
+                {
+                    let mut stmt = tx.prepare_cached(
+                        "SELECT DISTINCT attachment_id FROM artifact_members
+                         WHERE attachment_id IN (SELECT value FROM json_each(?1))",
+                    )?;
+                    let mut rows = stmt.query([&ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        grouped.insert(row.get(0)?);
+                    }
+                }
+                {
+                    let mut stmt = tx.prepare_cached(
+                        "SELECT DISTINCT source_id FROM active_attachment_merges
+                         WHERE source_id IN (SELECT value FROM json_each(?1))",
+                    )?;
+                    let mut rows = stmt.query([&ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        merged.insert(row.get(0)?);
+                    }
+                }
+            }
             let grouping_id = Uuid::new_v4().to_string();
             let mut recorded = false;
             let mut groups = Vec::with_capacity(plan.proposals.len());
@@ -640,13 +804,18 @@ impl Workspace {
                     status: GroupStatus::Refused,
                     artifact_id: None,
                     current_version_id: None,
-                    reason: stale(tx, proposal)?,
+                    reason: stale_from_batch(proposal, &snapshots, &grouped, &merged),
                 };
                 match ready {
-                    Err(error) if group.reason.is_none() => group.reason = Some(error.to_string()),
+                    Err(error) if group.reason.is_none() => group.reason = Some(error.clone()),
                     Ok(ready) if group.reason.is_none() => {
                         let artifact =
                             create(tx, &root, proposal.artifact_type, ready, &origin, published)?;
+                        for version in &proposal.versions {
+                            for member in &version.members {
+                                grouped.insert(member.file_id.clone());
+                            }
+                        }
                         if !recorded {
                             tx.execute(
                                 "INSERT INTO artifact_groupings(id, origin) VALUES (?1, ?2)",
@@ -762,11 +931,16 @@ impl Workspace {
             for (artifact_id, _) in &items {
                 states.insert(artifact_id.clone(), read_state(tx, artifact_id)?);
             }
+            let draft_pins = if items.is_empty() {
+                BTreeSet::new()
+            } else {
+                artifact_links::draft_pins(tx)?
+            };
             let mut artifacts = Vec::with_capacity(items.len());
             for (artifact_id, title) in items {
                 let (status, reason) = match states.remove(&artifact_id).flatten() {
                     Some(current) => {
-                        let work = match sync::work_here(tx, &artifact_id)? {
+                        let work = match sync::work_here(tx, &artifact_id, Some(&draft_pins))? {
                             Some(reason) => Some(reason),
                             None => sync::deliberate_work(tx, &artifact_id, grouping_id, &current)?,
                         };
@@ -774,7 +948,11 @@ impl Workspace {
                             Some(reason) => (UndoStatus::Kept, Some(reason)),
                             None => {
                                 sync::record_undo(tx, &artifact_id, &now, &origin)?;
-                                sync::reconcile(tx, &artifact_id)?;
+                                sync::reconcile_with_draft_pins(
+                                    tx,
+                                    &artifact_id,
+                                    Some(&draft_pins),
+                                )?;
                                 (UndoStatus::Removed, None)
                             }
                         }

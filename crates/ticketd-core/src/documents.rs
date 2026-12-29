@@ -310,7 +310,7 @@ pub(crate) fn summary_from_row(
     row: &rusqlite::Row<'_>,
     query: Option<&str>,
 ) -> rusqlite::Result<DocumentSummary> {
-    let body: String = row.get(3)?;
+    let body = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
     let heading: String = row.get(1)?;
     let tags: Option<String> = row.get(5)?;
     let project_id: Option<String> = row.get(13)?;
@@ -326,7 +326,7 @@ pub(crate) fn summary_from_row(
         id: row.get(0)?,
         heading: heading.clone(),
         origin_ticket: row.get(2)?,
-        snippet: plain_snippet(&body, &heading, query),
+        snippet: plain_snippet(body, &heading, query),
         tags: tags
             .map(|value| value.split('\u{1f}').map(str::to_owned).collect())
             .unwrap_or_default(),
@@ -358,16 +358,178 @@ fn json_column<T: serde::de::DeserializeOwned>(
 const CAPTURE_PLACEHOLDER: &str = "Write a thought…";
 const CAPTURE_PLACEHOLDER_CHARS: usize = 16;
 
+const SNIPPET_LIMIT: usize = 160;
+
 /// Plain text of the Markdown `body`, collapsed to one line, without the Document's own
 /// `heading` (the row already shows it) or the capture placeholder. With a `query`, the
 /// excerpt is centred on its first match so a result shows why it matched.
 fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
-    const LIMIT: usize = 160;
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let body = body.strip_prefix('\u{feff}').unwrap_or(body);
+    if query.is_none()
+        && let Some(snippet) = try_plain_snippet(body, heading)
+    {
+        return snippet;
+    }
+    plain_snippet_pulldown(body, heading, query)
+}
+
+/// Sound zero-parser fast path for plain-text Documents (optionally starting with a single
+/// plain ATX heading). Returns `Some(snippet)` only when guaranteed identical to
+/// [`plain_snippet_pulldown`] with `query = None`, and `None` otherwise.
+fn try_plain_snippet(body: &str, heading: &str) -> Option<String> {
+    const MAX_SETEXT_LOOKAHEAD_LINES: usize = 64;
+    let bound = heading.trim().chars().count() + SNIPPET_LIMIT + CAPTURE_PLACEHOLDER_CHARS + 3;
+    let mut collapsed = String::new();
+    let mut collapsed_chars = 0usize;
+    let mut pending_space = false;
+    let mut started = false;
+    let mut in_first_paragraph = false;
+    let mut rest = body;
+
+    while !rest.is_empty() {
+        let (raw, after) = match rest.find('\n') {
+            Some(pos) => (&rest[..pos], &rest[pos + 1..]),
+            None => (rest, ""),
+        };
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.as_bytes().contains(&b'\r') {
+            return None;
+        }
+        rest = after;
+        if line.bytes().all(|b| b == b' ' || b == b'\t') {
+            in_first_paragraph = false;
+            if !collapsed.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        let indent = line.bytes().take_while(|&b| b == b' ').count();
+        if indent >= 4 || line.as_bytes().get(indent) == Some(&b'\t') {
+            return None;
+        }
+        let trimmed = &line[indent..];
+        let first = *trimmed.as_bytes().first()?;
+        if !started && first == b'#' {
+            let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+            if !(1..=6).contains(&hashes) {
+                return None;
+            }
+            let after_hashes = &trimmed[hashes..];
+            if !matches!(after_hashes.as_bytes().first(), None | Some(b' ' | b'\t')) {
+                return None;
+            }
+            started = true;
+            continue;
+        }
+        if matches!(
+            first,
+            b'#' | b'-'
+                | b'+'
+                | b'*'
+                | b'>'
+                | b'='
+                | b'_'
+                | b'`'
+                | b'~'
+                | b'<'
+                | b'['
+                | b'|'
+                | b':'
+                | b'0'..=b'9'
+        ) {
+            return None;
+        }
+        if !started {
+            if !rest.is_empty() {
+                let next_raw = rest.split('\n').next().unwrap_or("");
+                let next_line = next_raw.strip_suffix('\r').unwrap_or(next_raw);
+                if next_line.as_bytes().contains(&b'\r') {
+                    return None;
+                }
+                let next_indent = next_line.bytes().take_while(|&b| b == b' ').count();
+                if next_indent < 4
+                    && matches!(next_line.as_bytes().get(next_indent), Some(b'-' | b'='))
+                {
+                    return None;
+                }
+            }
+            started = true;
+            in_first_paragraph = true;
+        }
+        let content = trimmed.trim_matches([' ', '\t']);
+        if content.bytes().any(|b| {
+            matches!(
+                b,
+                b'*' | b'_' | b'~' | b'`' | b'[' | b']' | b'<' | b'>' | b'\\' | b'&' | b'!' | b'|'
+            ) || (b < 0x20 && b != b'\t')
+        }) {
+            return None;
+        }
+        for c in content.chars() {
+            if c.is_whitespace() {
+                if !collapsed.is_empty() {
+                    pending_space = true;
+                }
+            } else {
+                if pending_space {
+                    collapsed.push(' ');
+                    collapsed_chars += 1;
+                    pending_space = false;
+                    if collapsed_chars >= bound {
+                        break;
+                    }
+                }
+                collapsed.push(c);
+                collapsed_chars += 1;
+                if collapsed_chars >= bound {
+                    break;
+                }
+            }
+        }
+        if !collapsed.is_empty() {
+            pending_space = true;
+        }
+        if collapsed_chars >= bound {
+            if in_first_paragraph {
+                let mut lookahead = rest;
+                let mut seen = 0usize;
+                while !lookahead.is_empty() {
+                    if seen >= MAX_SETEXT_LOOKAHEAD_LINES {
+                        return None;
+                    }
+                    seen += 1;
+                    let (la_raw, la_after) = match lookahead.find('\n') {
+                        Some(pos) => (&lookahead[..pos], &lookahead[pos + 1..]),
+                        None => (lookahead, ""),
+                    };
+                    let la_line = la_raw.strip_suffix('\r').unwrap_or(la_raw);
+                    if la_line.as_bytes().contains(&b'\r') {
+                        return None;
+                    }
+                    if la_line.bytes().all(|b| b == b' ' || b == b'\t') {
+                        break;
+                    }
+                    let la_indent = la_line.bytes().take_while(|&b| b == b' ').count();
+                    if la_indent < 4
+                        && matches!(la_line.as_bytes().get(la_indent), Some(b'-' | b'='))
+                    {
+                        return None;
+                    }
+                    lookahead = la_after;
+                }
+            }
+            break;
+        }
+    }
+
+    Some(finalize_snippet(&collapsed, heading, None))
+}
+
+fn plain_snippet_pulldown(body: &str, heading: &str, query: Option<&str>) -> String {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let prefix_bound = query
         .is_none()
-        .then(|| heading.trim().chars().count() + LIMIT + CAPTURE_PLACEHOLDER_CHARS + 3);
+        .then(|| heading.trim().chars().count() + SNIPPET_LIMIT + CAPTURE_PLACEHOLDER_CHARS + 3);
     let mut collapsed = String::new();
     let mut collapsed_chars = 0usize;
     let mut pending_space = false;
@@ -441,11 +603,15 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
             _ => {}
         }
     }
+    finalize_snippet(&collapsed, heading, query)
+}
+
+fn finalize_snippet(collapsed: &str, heading: &str, query: Option<&str>) -> String {
     // A search excerpt shows why the Document matched, even when that is the heading.
     let text = if query.is_some() {
-        collapsed.as_str()
+        collapsed
     } else {
-        without_repeated_heading(&collapsed, heading)
+        without_repeated_heading(collapsed, heading)
     };
     let text = text
         .strip_suffix(CAPTURE_PLACEHOLDER)
@@ -467,7 +633,7 @@ fn plain_snippet(body: &str, heading: &str, query: Option<&str>) -> String {
             .map_or(text.len(), |(i, _)| i)
     };
     let rest = &text[start_byte..];
-    let (end_offset, truncated) = match rest.char_indices().nth(LIMIT) {
+    let (end_offset, truncated) = match rest.char_indices().nth(SNIPPET_LIMIT) {
         Some((i, _)) => (i, true),
         None => (rest.len(), false),
     };
@@ -1188,11 +1354,13 @@ mod tests {
         instructions_plan.assert_target_first_document_tickets_plan("instructions guides", |sql| {
             sql.contains("WHERE d.role = 'workflow_guide'")
         });
-        instructions_plan
-            .assert_target_first_document_tickets_plan("instructions topic rows", |sql| {
+        instructions_plan.assert_target_first_document_tickets_plan(
+            "instructions topic rows",
+            |sql| {
                 sql.contains("WHERE d.role IS NOT NULL")
                     && sql.contains("d.role <> 'workflow_guide'")
-            });
+            },
+        );
 
         let activity = fixture
             .workspace
@@ -1233,5 +1401,135 @@ mod tests {
             |sql| sql.contains("document_fts MATCH") && sql.contains("UNION ALL"),
             1,
         );
+    }
+
+    #[test]
+    fn plain_snippet_fast_path_matches_pulldown_parity() {
+        use super::{
+            CAPTURE_PLACEHOLDER, plain_snippet, plain_snippet_pulldown, try_plain_snippet,
+        };
+
+        let long_para = "word ".repeat(60);
+        let long_with_setext = format!("{long_para}\n---");
+        let long_multiline_setext = format!("{}\n{}\n===", "alpha ".repeat(20), "beta ".repeat(20));
+        let long_after_heading = format!("# Heading\n\n{long_para}\n## Later section");
+        let long_cjk = "資料".repeat(100);
+        let placeholder_body = format!("First thought\n\n{CAPTURE_PLACEHOLDER}");
+        let heading_plus_placeholder = format!("Heading\n\n{CAPTURE_PLACEHOLDER}");
+
+        let cases: &[(&str, &str, Option<bool>)] = &[
+            // (body, heading, expected Some/None from try_plain_snippet; None means don't assert fast/slow)
+            ("", "Untitled", Some(true)),
+            ("   \n\t\n  ", "Untitled", Some(true)),
+            ("\u{feff}Plain body line", "Plain body line", Some(true)),
+            (
+                "\u{feff}# Title\n\nFirst paragraph line.\nSecond line.",
+                "Title",
+                Some(true),
+            ),
+            ("# Title\n\nPlain text after heading.", "Title", Some(true)),
+            ("### H3\r\n\r\nCRLF body\r\nline two.", "H3", Some(true)),
+            ("#\n\nAfter empty ATX heading", "Untitled", Some(true)),
+            (
+                "   ## Indented heading\n\nBody text",
+                "Indented heading",
+                Some(true),
+            ),
+            (
+                "# Title *with* markup #\n\nPlain paragraph",
+                "Title with markup",
+                Some(true),
+            ),
+            (
+                "Plain first line\nSecond line",
+                "Plain first line",
+                Some(true),
+            ),
+            ("Plain\twith\ttabs   and  spaces", "Other", Some(true)),
+            (
+                "Line with trailing spaces  \nNext line",
+                "Other",
+                Some(true),
+            ),
+            ("Hello\n\u{00a0}\nWorld", "Other", Some(true)),
+            (&long_para, "Untitled", Some(true)),
+            (&long_after_heading, "Heading", Some(true)),
+            (&long_cjk, "Untitled", Some(true)),
+            (&placeholder_body, "Untitled", Some(true)),
+            (&heading_plus_placeholder, "Heading", Some(true)),
+            (CAPTURE_PLACEHOLDER, "Untitled", Some(true)),
+            // Cases that MUST fall back to pulldown_cmark and match parity:
+            ("    indented code block\nPlain", "Untitled", Some(false)),
+            ("\tindented by tab\nPlain", "Untitled", Some(false)),
+            ("   \tthree spaces then tab", "Untitled", Some(false)),
+            ("#hashtag not a heading", "Untitled", Some(false)),
+            ("####### seven hashes", "Untitled", Some(false)),
+            ("Setext title\n===", "Setext title", Some(false)),
+            ("Setext title\n---", "Setext title", Some(false)),
+            ("Line one\nLine two\n---", "Line one", Some(false)),
+            (&long_with_setext, "Untitled", Some(false)),
+            (&long_multiline_setext, "Untitled", Some(false)),
+            (
+                "---\ntitle: YAML\n---\n\nBody after frontmatter",
+                "YAML",
+                Some(false),
+            ),
+            ("- bullet item\n- second", "Untitled", Some(false)),
+            ("+ plus list", "Untitled", Some(false)),
+            ("* star list", "Untitled", Some(false)),
+            ("1. ordered item", "Untitled", Some(false)),
+            ("> blockquote", "Untitled", Some(false)),
+            ("```\ncode\n```\nAfter code", "Untitled", Some(false)),
+            ("~~~\ncode\n~~~\nAfter tilde", "Untitled", Some(false)),
+            ("<p>html</p>\nAfter html", "Untitled", Some(false)),
+            ("[ref]: https://example.test\nBody", "Untitled", Some(false)),
+            ("Col A | Col B\n--- | ---\n1 | 2", "Untitled", Some(false)),
+            (":definition", "Untitled", Some(false)),
+            ("Inline *emphasis* here", "Untitled", Some(false)),
+            ("Inline _emphasis_ here", "Untitled", Some(false)),
+            ("Inline ~~strike~~ here", "Untitled", Some(false)),
+            ("Inline `code` here", "Untitled", Some(false)),
+            (
+                "Inline [link](https://example.test)",
+                "Untitled",
+                Some(false),
+            ),
+            (
+                "Inline ![alt](https://example.test/a.png)",
+                "Untitled",
+                Some(false),
+            ),
+            ("Escaped \\*literal\\*", "Untitled", Some(false)),
+            ("Entity &amp; decoded", "Untitled", Some(false)),
+            ("Standalone\rCR line break", "Untitled", Some(false)),
+            ("# Heading\rStandalone CR", "Heading", Some(false)),
+            ("Control\x00nul byte", "Untitled", Some(false)),
+            ("Control\x0cform feed", "Untitled", Some(false)),
+            ("# First\n\n## Second heading\nBody", "First", Some(false)),
+        ];
+
+        for &(body, heading, expected_fast) in cases {
+            let stripped = body.strip_prefix('\u{feff}').unwrap_or(body);
+            let fast = try_plain_snippet(stripped, heading);
+            let slow = plain_snippet_pulldown(stripped, heading, None);
+            if let Some(expect_some) = expected_fast {
+                assert_eq!(
+                    fast.is_some(),
+                    expect_some,
+                    "try_plain_snippet fast-path expectation mismatch for body={body:?}"
+                );
+            }
+            if let Some(ref fast_value) = fast {
+                assert_eq!(
+                    fast_value, &slow,
+                    "try_plain_snippet parity mismatch for body={body:?} heading={heading:?}"
+                );
+            }
+            assert_eq!(
+                plain_snippet(body, heading, None),
+                slow,
+                "plain_snippet parity mismatch for body={body:?} heading={heading:?}"
+            );
+        }
     }
 }

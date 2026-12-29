@@ -70,22 +70,30 @@ pub(crate) fn renew_workspace_id(tx: &Connection) -> Result<(), Error> {
 
 /// All Markdown destinations, including image and reference-style syntax, but never code.
 pub(crate) fn destinations(markdown: &str) -> BTreeSet<String> {
+    if !markdown.contains("ticketd") && !markdown.contains('&') {
+        return BTreeSet::new();
+    }
     destinations_in_order(markdown).collect()
 }
 
 pub(crate) fn destinations_in_order(markdown: &str) -> impl Iterator<Item = String> + '_ {
-    Parser::new_ext(
-        markdown,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    )
-    .filter_map(|event| match event {
-        Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. })
-            if dest_url.starts_with("ticketd://attachment/") =>
-        {
-            Some(dest_url.to_string())
-        }
-        _ => None,
-    })
+    let parser = (markdown.contains("ticketd") || markdown.contains('&')).then(|| {
+        Parser::new_ext(
+            markdown,
+            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+        )
+    });
+    parser
+        .into_iter()
+        .flatten()
+        .filter_map(|event| match event {
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. })
+                if dest_url.starts_with("ticketd://attachment/") =>
+            {
+                Some(dest_url.to_string())
+            }
+            _ => None,
+        })
 }
 
 /// Called inside the same transaction as every canonical body/brief write.
@@ -152,9 +160,10 @@ fn index_content(
         }
         Err(error) => return Err(error.into()),
     };
-    let want_attachments = markdown.contains("ticketd://attachment/")
-        || markdown.contains('&')
-        || markdown.contains('\\');
+    // Per CommonMark §2.4, backslash escapes only apply to ASCII punctuation, so
+    // `ticketd` cannot be formed by escaping without already appearing literally
+    // (or via an HTML entity starting with `&`).
+    let want_attachments = markdown.contains("ticketd") || markdown.contains('&');
     let want_artifacts = markdown.contains("ticketd://artifact/");
     let (next, artifact_urls) = scan_links(markdown, want_attachments, want_artifacts);
     crate::artifact_links::index_urls(tx, source_id, &artifact_urls, validate_new)?;

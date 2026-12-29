@@ -25,7 +25,12 @@ pub struct WorktreeStorageMeasurement {
 }
 
 struct TrackedPaths {
-    paths: HashSet<Vec<u8>>,
+    raw: Vec<u8>,
+    ignore_case: bool,
+}
+
+struct TrackedPathSet<'a> {
+    paths: HashSet<&'a [u8]>,
     ignore_case: bool,
 }
 
@@ -64,19 +69,28 @@ impl TrackedPaths {
         if !git.status.success() {
             return Err(io::Error::other("Git could not read the tracked paths"));
         }
-        // Git's case-insensitive index lookup folds ASCII bytes.
-        let paths = nul_paths(&git.stdout)
-            .map(|path| {
-                if ignore_case {
-                    path.to_ascii_lowercase()
-                } else {
-                    path.to_vec()
-                }
-            })
-            .collect();
-        Ok(Self { paths, ignore_case })
+        let mut raw = git.stdout;
+        if ignore_case {
+            // Git's case-insensitive index lookup folds ASCII bytes; NUL delimiters stay intact.
+            raw.make_ascii_lowercase();
+        }
+        Ok(Self { raw, ignore_case })
     }
 
+    fn index(&self) -> TrackedPathSet<'_> {
+        let count = self.raw.iter().filter(|&&byte| byte == 0).count();
+        let mut paths = HashSet::with_capacity(count);
+        for path in nul_paths(&self.raw) {
+            paths.insert(path);
+        }
+        TrackedPathSet {
+            paths,
+            ignore_case: self.ignore_case,
+        }
+    }
+}
+
+impl TrackedPathSet<'_> {
     fn contains(&self, path: &[u8], scratch: &mut Vec<u8>) -> bool {
         if self.ignore_case && path.iter().any(u8::is_ascii_uppercase) {
             scratch.clear();
@@ -137,11 +151,11 @@ fn check_ignored<'a>(
     Ok(git.stdout)
 }
 
-fn top_level_dir(path: &[u8]) -> Option<&[u8]> {
+fn ancestor_dirs(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     path.iter()
-        .position(|&byte| byte == b'/')
-        .filter(|&index| index > 0)
-        .map(|index| &path[..index])
+        .enumerate()
+        .filter_map(|(index, &byte)| (byte == b'/' && index > 0).then_some(&path[..index]))
+        .take(4)
 }
 
 fn newest_unignored(
@@ -155,17 +169,17 @@ fn newest_unignored(
     // to discover all untracked files would do a second, unbounded directory walk.
     if candidates.len() > 256 {
         let dir_stdout = {
-            let top_dirs: HashSet<&[u8]> = candidates
+            let dirs: HashSet<&[u8]> = candidates
                 .keys()
-                .filter_map(|path| top_level_dir(path))
+                .flat_map(|path| ancestor_dirs(path))
                 .collect();
-            if top_dirs.is_empty() {
+            if dirs.is_empty() {
                 None
             } else {
                 // Probe without a trailing slash so `dir/*` with `!dir/keep` does not
                 // falsely match the directory itself; per gitignore(5), an ignored
                 // directory excludes every descendant unconditionally.
-                Some(check_ignored(root, top_dirs)?)
+                Some(check_ignored(root, dirs)?)
             }
         };
         if let Some(stdout) = dir_stdout {
@@ -178,9 +192,8 @@ fn newest_unignored(
                 }
             }
             if !ignored_dirs.is_empty() {
-                candidates.retain(|path, _| {
-                    top_level_dir(path).is_none_or(|dir| !ignored_dirs.contains(dir))
-                });
+                candidates
+                    .retain(|path, _| !ancestor_dirs(path).any(|dir| ignored_dirs.contains(dir)));
                 if candidates.is_empty() {
                     return Ok(None);
                 }
@@ -199,57 +212,66 @@ fn newest_unignored(
 }
 
 pub(super) fn measure(root: &Path) -> WorktreeStorageMeasurement {
-    let tracked = TrackedPaths::read(root);
-    let mut edit_complete = tracked.is_ok();
     let mut size_complete = true;
+    let mut walk_edit_complete = true;
     let mut size = 0u64;
-    let mut latest_tracked = None;
-    let mut untracked = HashMap::new();
-    let mut scratch = Vec::new();
-    let scan = boundary::walk(
-        root,
-        |path| {
-            path.file_name()
-                .is_none_or(|name| !name.eq_ignore_ascii_case(".git"))
-        },
-        |_| false,
-        |path, entry| match entry {
-            boundary::Entry::File {
-                bytes, modified, ..
-            } => {
-                size_complete &= size.checked_add(bytes).is_some();
-                size = size.saturating_add(bytes);
-                if let Ok(tracked) = &tracked {
-                    let path_and_time = git_path(path).zip(
-                        modified
-                            .and_then(|(seconds, nanos)| DateTime::from_timestamp(seconds, nanos)),
-                    );
-                    match path_and_time {
-                        Some((path, modified)) if tracked.contains(&path, &mut scratch) => {
-                            latest_tracked = latest_tracked.max(Some(modified));
+    let mut files: Vec<(Vec<u8>, DateTime<Utc>)> = Vec::new();
+    let (tracked, scan) = std::thread::scope(|scope| {
+        let tracked = scope.spawn(|| TrackedPaths::read(root));
+        let scan = boundary::walk(
+            root,
+            |path| {
+                path.file_name()
+                    .is_none_or(|name| !name.eq_ignore_ascii_case(".git"))
+            },
+            |_| false,
+            |path, entry| match entry {
+                boundary::Entry::File {
+                    bytes, modified, ..
+                } => {
+                    size_complete &= size.checked_add(bytes).is_some();
+                    size = size.saturating_add(bytes);
+                    if walk_edit_complete {
+                        let path_and_time =
+                            git_path(path).zip(modified.and_then(|(seconds, nanos)| {
+                                DateTime::from_timestamp(seconds, nanos)
+                            }));
+                        match path_and_time {
+                            Some((path, modified)) => files.push((path.into_owned(), modified)),
+                            None => walk_edit_complete = false,
                         }
-                        Some((path, modified)) => {
-                            if latest_tracked.is_none_or(|latest| modified > latest) {
-                                untracked.insert(path.into_owned(), modified);
-                            }
-                        }
-                        None => edit_complete = false,
                     }
                 }
-            }
-            boundary::Entry::Unreadable => {
-                size_complete = false;
-                edit_complete = false;
-            }
-            _ => {}
-        },
-    );
+                boundary::Entry::Unreadable => {
+                    size_complete = false;
+                    walk_edit_complete = false;
+                }
+                _ => {}
+            },
+        );
+        let tracked = tracked
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("Git could not read the tracked paths")));
+        (tracked, scan)
+    });
     size_complete &= scan.is_ok();
-    edit_complete &= size_complete;
-    let last_file_edit = if edit_complete {
-        if let Some(latest) = latest_tracked {
-            untracked.retain(|_, modified| *modified > latest);
-        }
+    let mut edit_complete = size_complete && walk_edit_complete && tracked.is_ok();
+    let last_file_edit = if edit_complete && let Ok(tracked) = tracked {
+        let tracked_set = tracked.index();
+        let mut latest_tracked = None;
+        let mut scratch = Vec::new();
+        files.retain(|(path, modified)| {
+            if tracked_set.contains(path, &mut scratch) {
+                latest_tracked = latest_tracked.max(Some(*modified));
+                false
+            } else {
+                true
+            }
+        });
+        let untracked: HashMap<Vec<u8>, DateTime<Utc>> = files
+            .into_iter()
+            .filter(|(_, modified)| latest_tracked.is_none_or(|latest| *modified > latest))
+            .collect();
         if untracked.is_empty() {
             latest_tracked
         } else {

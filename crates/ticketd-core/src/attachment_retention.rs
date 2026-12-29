@@ -144,6 +144,11 @@ impl Workspace {
                 "invalid recovery owner, kind or revision".into(),
             ));
         }
+        let uris: std::collections::BTreeSet<String> = draft
+            .markdown
+            .iter()
+            .flat_map(|body| embedded_attachments::destinations_in_order(body))
+            .collect();
         crate::write_scope::run(&self.connection, |tx| {
             let previous: Option<i64> = tx
                 .query_row(
@@ -219,39 +224,36 @@ impl Workspace {
                     [&draft.owner],
                 )?;
             }
-            let prefix = format!(
-                "ticketd://attachment/{}/",
-                embedded_attachments::workspace_id(tx)?
-            );
-            for uri in draft
-                .markdown
-                .iter()
-                .flat_map(|body| embedded_attachments::destinations(body))
-                .collect::<std::collections::BTreeSet<_>>()
-            {
-                // Recovery must preserve broken links too. An unknown ID is unresolved, never a valid stored file.
-                let id = if let Some(target) = uri.strip_prefix(&prefix) {
-                    let (id, _) = embedded_attachments::attachment_reference(target);
-                    let exists: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
-                        [id],
-                        |r| r.get(0),
-                    )?;
-                    if exists {
-                        let file = crate::attachments::read_attachment(tx, id)?;
-                        // Private recovery must still save prose containing missing bytes.
-                        // A canonical save performs strict restore/validation before committing.
-                        if file.quarantined
-                            && crate::attachments::validate_attachment_bytes(tx, &file).is_ok()
-                        {
-                            crate::attachment_cleanup::restore_reference(tx, id)?;
+            if !uris.is_empty() {
+                let prefix = format!(
+                    "ticketd://attachment/{}/",
+                    embedded_attachments::workspace_id(tx)?
+                );
+                for uri in &uris {
+                    // Recovery must preserve broken links too. An unknown ID is unresolved, never a valid stored file.
+                    let id = if let Some(target) = uri.strip_prefix(&prefix) {
+                        let (id, _) = embedded_attachments::attachment_reference(target);
+                        let exists: bool = tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id=?1)",
+                            [id],
+                            |r| r.get(0),
+                        )?;
+                        if exists {
+                            let file = crate::attachments::read_attachment(tx, id)?;
+                            // Private recovery must still save prose containing missing bytes.
+                            // A canonical save performs strict restore/validation before committing.
+                            if file.quarantined
+                                && crate::attachments::validate_attachment_bytes(tx, &file).is_ok()
+                            {
+                                crate::attachment_cleanup::restore_reference(tx, id)?;
+                            }
                         }
-                    }
-                    exists.then_some(id)
-                } else {
-                    None
-                };
-                tx.execute("INSERT OR IGNORE INTO attachment_draft_references(owner,uri,attachment_id) VALUES (?1,?2,?3)", params![draft.owner,uri,id])?;
+                        exists.then_some(id)
+                    } else {
+                        None
+                    };
+                    tx.execute("INSERT OR IGNORE INTO attachment_draft_references(owner,uri,attachment_id) VALUES (?1,?2,?3)", params![draft.owner,uri,id])?;
+                }
             }
             Ok(DraftRetention {
                 revision: next,

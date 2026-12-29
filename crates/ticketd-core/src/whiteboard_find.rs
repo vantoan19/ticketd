@@ -151,6 +151,29 @@ fn around(line: &str, words: &str) -> String {
     format!("…{}", &shown[from..])
 }
 
+/// Zero-allocation ASCII case-insensitive subsequence scan. Because CommonMark code spans
+/// normalize line endings to spaces, an ASCII space in `needle_lower` also matches `\n`/`\r`.
+fn ascii_subsequence_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let mut needle = needle_lower.iter().copied();
+    let Some(mut wanted) = needle.next() else {
+        return true;
+    };
+    for &byte in haystack {
+        let matched = if wanted == b' ' {
+            matches!(byte, b' ' | b'\n' | b'\r')
+        } else {
+            byte.to_ascii_lowercase() == wanted
+        };
+        if matched {
+            match needle.next() {
+                Some(next) => wanted = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
 /// When a note was last written or arranged here.
 const CHANGED: &str = "COALESCE(changed_at, created_at)";
 
@@ -219,16 +242,31 @@ impl Workspace {
                 AND NOT withdrawn AND trashed_at IS NULL
               ORDER BY changed DESC, created_at DESC, rowid DESC"
         ))?;
+        let words_ascii = words.is_ascii();
         let mut rows = statement.query([active_board_ids_json])?;
         while let Some(row) = rows.next()? {
-            let board_id: String = row.get(1)?;
-            let Some(board) = board_by_id.get(board_id.as_str()) else {
+            let board_id = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let Some(board) = board_by_id.get(board_id) else {
                 continue;
             };
-            let body: String = row.get(2)?;
-            // Sound plain-text pre-check: skip Markdown parsing when no inline markup chars appear
-            // and the raw lowercased text cannot contain `words`.
-            if !body
+            let body = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            // Sound zero-alloc pre-checks before Markdown parsing.
+            if words_ascii && body.is_ascii() && !body.contains('&') {
+                if !ascii_subsequence_icase(body.as_bytes(), words.as_bytes()) {
+                    continue;
+                }
+                if !body
+                    .as_bytes()
+                    .iter()
+                    .any(|&b| matches!(b, b'*' | b'_' | b'`' | b'[' | b'~' | b'\\' | b'<'))
+                    && !body
+                        .as_bytes()
+                        .windows(words.len())
+                        .any(|window| window.eq_ignore_ascii_case(words.as_bytes()))
+                {
+                    continue;
+                }
+            } else if !body
                 .as_bytes()
                 .iter()
                 .any(|&b| matches!(b, b'*' | b'_' | b'`' | b'[' | b'~' | b'\\' | b'&' | b'<'))
@@ -236,7 +274,7 @@ impl Workspace {
             {
                 continue;
             }
-            let Some(line) = plain_lines(&body)
+            let Some(line) = plain_lines(body)
                 .into_iter()
                 .find(|line| line.to_lowercase().contains(&words))
             else {
@@ -244,7 +282,7 @@ impl Workspace {
             };
             found.notes.push(NoteMatch {
                 id: row.get(0)?,
-                board_id,
+                board_id: board_id.to_owned(),
                 board: board.name.clone(),
                 line: around(&line, &words),
                 changed_at: row.get(3)?,
@@ -486,6 +524,20 @@ mod tests {
         assert_eq!(
             around("Kraft paper scuffs.", "paper"),
             "Kraft paper scuffs."
+        );
+    }
+
+    #[test]
+    fn ascii_subsequence_preserves_markdown_and_code_span_matches() {
+        assert!(ascii_subsequence_icase(b"**Pa**per", b"paper"));
+        assert!(!ascii_subsequence_icase(b"**Kozo** mill", b"paper"));
+        // Code spans turn embedded newlines into spaces.
+        let code_span = "`foo\nbar`";
+        assert!(ascii_subsequence_icase(code_span.as_bytes(), b"foo bar"));
+        assert!(
+            plain_lines(code_span)
+                .iter()
+                .any(|line| line.to_lowercase().contains("foo bar"))
         );
     }
 }

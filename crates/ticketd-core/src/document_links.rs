@@ -268,15 +268,18 @@ pub(crate) fn index_new_activity(
     _ticket_id: &str,
     brief: &str,
 ) -> Result<(), Error> {
+    // Per CommonMark §2.4, only ASCII punctuation can be backslash-escaped, so `T-` can only
+    // appear via escaping as `T\-` and a `ticketd://` link must still contain literal `ticketd`.
     let has_entity = brief.contains('&');
     let has_escape = brief.contains('\\');
-    let has_uri = brief.contains("ticketd://");
-    let has_ref = brief.contains("T-");
-    if !has_ref && !has_uri && !has_entity && !has_escape {
+    let has_escaped_link = has_escape && brief.contains("ticketd");
+    let has_uri = brief.contains("ticketd://") || has_escaped_link;
+    let has_ref = brief.contains("T-") || brief.contains("T\\-");
+    if !has_ref && !has_uri && !has_entity {
         return Ok(());
     }
     if has_entity
-        || has_escape
+        || has_escaped_link
         || brief.contains("ticketd://attachment/")
         || brief.contains("ticketd://artifact/")
     {
@@ -376,13 +379,16 @@ fn index_mentions(
     references: References,
     is_new: bool,
 ) -> Result<(), Error> {
-    let has_ref_marker = body.contains("T-");
+    let has_ref_marker = body.contains("T-") || body.contains("T\\-");
     let has_entity = body.contains('&');
-    let has_escape = body.contains('\\');
-    let need_number_runs = include_numbers && (has_ref_marker || has_entity || has_escape);
+    let has_escaped_link = body.contains('\\') && body.contains("ticketd");
+    let need_number_runs = include_numbers && (has_ref_marker || has_entity);
     let need_number_links =
-        include_numbers && (body.contains("ticketd://ticket/") || has_entity || has_escape);
-    let need_text_pass = body.contains("ticketd://") || has_entity || (activity && has_ref_marker);
+        include_numbers && (body.contains("ticketd://ticket/") || has_entity || has_escaped_link);
+    let need_text_pass = body.contains("ticketd://")
+        || has_entity
+        || has_escaped_link
+        || (activity && has_ref_marker);
     let need_activity_runs = activity && (has_ref_marker || has_entity);
 
     let parsed = parse_mentions(

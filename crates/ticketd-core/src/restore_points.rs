@@ -506,7 +506,27 @@ fn records(folder: &Path) -> Result<Vec<(String, Record)>, Error> {
 
 fn missing_shared_files(folder: &Path, record: &Record) -> bool {
     let shared = folder.join(SHARED_FILES_FOLDER);
-    record.files.iter().any(|hash| !shared.join(hash).is_file())
+    if record.files.len() < 16 {
+        return record.files.iter().any(|hash| !shared.join(hash).is_file());
+    }
+    let Ok(entries) = fs::read_dir(&shared) else {
+        return !record.files.is_empty();
+    };
+    let mut present = HashSet::new();
+    for entry in entries.filter_map(Result::ok) {
+        let is_file = match entry.file_type() {
+            Ok(file_type) if file_type.is_file() => true,
+            Ok(file_type) if file_type.is_dir() => false,
+            _ => entry.path().is_file(),
+        };
+        if is_file && let Some(name) = entry.file_name().to_str() {
+            present.insert(name.to_owned());
+        }
+    }
+    record
+        .files
+        .iter()
+        .any(|hash| !present.contains(hash.as_str()))
 }
 
 fn scan_shared_files(folder: &Path) -> (HashSet<String>, u64) {

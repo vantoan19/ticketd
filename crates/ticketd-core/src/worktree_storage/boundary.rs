@@ -261,7 +261,6 @@ mod native {
                     Err(_) => local.push((task.relative.clone(), Entry::Unreadable)),
                 });
             entries.extend(child_entries);
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
         }
         for (path, entry) in entries {
             visit(&path, entry);
@@ -606,7 +605,6 @@ mod native {
                 }
             });
             entries.extend(child_entries);
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
         }
         for (path, entry) in entries {
             visit(&path, entry);

@@ -4,7 +4,7 @@
 //! leaves: what a board shows is worked out as it is read, so Undo and Restore
 //! bring connectors and groups back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,26 @@ pub(crate) const COLUMNS: &str = "
                  JOIN notes t ON t.id = c.value
                 WHERE t.board_id = notes.board_id AND NOT t.withdrawn AND t.trashed_at IS NULL)
     END";
+
+/// The group IDs defined on one board, read in a single row lookup.
+pub(crate) fn board_group_ids(c: &Connection, board_id: &str) -> Result<HashSet<String>, Error> {
+    let groups: Option<String> = c
+        .prepare_cached("SELECT groups FROM boards WHERE id = ?1")?
+        .query_row([board_id], |row| row.get(0))
+        .optional()?;
+    let Some(groups) = groups else {
+        return Ok(HashSet::new());
+    };
+    if groups == "[]" {
+        return Ok(HashSet::new());
+    }
+    let items: Vec<String> =
+        serde_json::from_str(&groups).map_err(|error| Error::SyncFile(error.to_string()))?;
+    Ok(items
+        .into_iter()
+        .filter_map(|item| item.split_once(' ').map(|(id, _)| id.to_owned()))
+        .collect())
+}
 
 /// A board's groups as stored: `<id> <name>` items.
 fn items(c: &Connection, board_id: &str) -> Result<Vec<String>, Error> {

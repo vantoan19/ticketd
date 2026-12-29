@@ -13,7 +13,7 @@
 //! A removed Artifact keeps its sync record here. The record goes on taking part in sync,
 //! so an old copy cannot bring the Artifact back, while later work can.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -198,11 +198,23 @@ pub(super) fn deliberate_work(
 }
 
 /// Work on this computer that never syncs and that removing the Artifact would strand.
-pub(super) fn work_here(connection: &Connection, id: &str) -> Result<Option<String>, Error> {
+pub(super) fn work_here(
+    connection: &Connection,
+    id: &str,
+    draft_pins: Option<&BTreeSet<(String, String)>>,
+) -> Result<Option<String>, Error> {
     if crate::artifacts::attempts::is_being_written(connection, id)? {
         return Ok(Some("its next version is being written".to_owned()));
     }
-    Ok(artifact_links::draft_pins(connection)?
+    let owned;
+    let pins = match draft_pins {
+        Some(pins) => pins,
+        None => {
+            owned = artifact_links::draft_pins(connection)?;
+            &owned
+        }
+    };
+    Ok(pins
         .iter()
         .any(|(artifact, _)| artifact == id)
         .then(|| "a draft on this computer links to it".to_owned()))
@@ -280,6 +292,14 @@ pub(super) fn record_undo(
 
 /// Remove or bring back one Artifact according to the facts now held.
 pub(super) fn reconcile(connection: &Connection, id: &str) -> Result<(), Error> {
+    reconcile_with_draft_pins(connection, id, None)
+}
+
+pub(super) fn reconcile_with_draft_pins(
+    connection: &Connection,
+    id: &str,
+    draft_pins: Option<&BTreeSet<(String, String)>>,
+) -> Result<(), Error> {
     let confirmed = confirmations(connection, id)?;
     if confirmed.is_empty() {
         return Ok(());
@@ -294,7 +314,7 @@ pub(super) fn reconcile(connection: &Connection, id: &str) -> Result<(), Error> 
             if confirmed
                 .iter()
                 .all(|(_, created)| changes(created, &now).is_some())
-                || work_here(connection, id)?.is_some()
+                || work_here(connection, id, draft_pins)?.is_some()
             {
                 overridden = true;
             } else {
@@ -346,8 +366,12 @@ pub(crate) fn reconcile_all(connection: &Connection) -> Result<(), Error> {
         .prepare_cached("SELECT DISTINCT artifact_id FROM artifact_grouping_undos")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let draft_pins = artifact_links::draft_pins(connection)?;
     for id in ids {
-        reconcile(connection, &id)?;
+        reconcile_with_draft_pins(connection, &id, Some(&draft_pins))?;
     }
     Ok(())
 }

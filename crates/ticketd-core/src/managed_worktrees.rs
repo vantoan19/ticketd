@@ -102,13 +102,13 @@ struct AdminIdentity {
     identity: FileIdentity,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub(super) struct FileIdentity {
     created: Option<std::time::SystemTime>,
     physical: PhysicalId,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 enum PhysicalId {
     Unix { inode: u64, device: u64 },
     Windows { volume: u64, file_id: [u8; 16] },
@@ -553,54 +553,65 @@ pub(crate) fn local_worktree_folder_filter(
     connection: &Connection,
 ) -> Result<impl Fn(&Path) -> bool, Error> {
     let mut query = connection.prepare(RECORDS)?;
-    let folders = query
-        .query_map([], StoredWorktree::read)?
-        .map(|row| {
-            let stored = StoredWorktree::decode(row?)?;
-            let path = crate::restore::reported_path(stored.worktree.path);
-            let identity = stored
-                .creation
-                .removed_branch
-                .is_none()
-                .then_some(stored.creation.folder_identity);
-            Ok((path, identity))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut roots = Vec::new();
+    let mut identities = HashSet::new();
     #[cfg(target_os = "linux")]
-    let mounts = (!folders.is_empty())
+    let mut linux_folders = Vec::new();
+    for row in query.query_map([], StoredWorktree::read)? {
+        let stored = StoredWorktree::decode(row?)?;
+        let path = crate::restore::reported_path(stored.worktree.path);
+        let identity = stored
+            .creation
+            .removed_branch
+            .is_none()
+            .then_some(stored.creation.folder_identity);
+        #[cfg(target_os = "linux")]
+        linux_folders.push((path.clone(), identity.clone()));
+        roots.push(path);
+        if let Some(identity) = identity {
+            identities.insert(identity);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let mounts = (!roots.is_empty())
         .then(|| linux_mounts::LinuxMounts::read().ok())
         .flatten();
+    let cache: std::cell::RefCell<HashMap<PathBuf, bool>> = std::cell::RefCell::new(HashMap::new());
 
     Ok(move |folder: &Path| {
-        if folders.is_empty() {
+        if roots.is_empty() {
             return false;
         }
-        let reported = crate::restore::reported_path(folder.to_owned());
-        if folders.iter().any(|(root, _)| reported.starts_with(root)) {
-            return true;
+        if let Some(&cached) = cache.borrow().get(folder) {
+            return cached;
         }
-        let Ok(canonical) = folder.canonicalize() else {
-            return false;
-        };
-        if canonical
-            .ancestors()
-            .filter_map(|path| FileIdentity::read(path).ok())
-            .any(|ancestor| {
-                folders
-                    .iter()
-                    .any(|(_, identity)| identity.as_ref() == Some(&ancestor))
-            })
-        {
-            return true;
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(mounts) = &mounts {
-            return folders.iter().any(|(root, identity)| {
-                identity.as_ref().is_some_and(|known| known.matches(root))
-                    && mounts.aliases_inside(&canonical, root)
-            });
-        }
-        false
+        let result = (|| {
+            let reported = crate::restore::reported_path(folder.to_owned());
+            if roots.iter().any(|root| reported.starts_with(root)) {
+                return true;
+            }
+            let Ok(canonical) = folder.canonicalize() else {
+                return false;
+            };
+            if !identities.is_empty()
+                && canonical
+                    .ancestors()
+                    .filter_map(|path| FileIdentity::read(path).ok())
+                    .any(|ancestor| identities.contains(&ancestor))
+            {
+                return true;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(mounts) = &mounts {
+                return linux_folders.iter().any(|(root, identity)| {
+                    identity.as_ref().is_some_and(|known| known.matches(root))
+                        && mounts.aliases_inside(&canonical, root)
+                });
+            }
+            false
+        })();
+        cache.borrow_mut().insert(folder.to_owned(), result);
+        result
     })
 }
 

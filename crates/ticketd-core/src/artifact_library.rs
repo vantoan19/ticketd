@@ -368,6 +368,17 @@ fn read_members<'a>(
     files: &Path,
     entries: impl Iterator<Item = &'a mut ArtifactLibraryEntry>,
 ) -> Result<(), Error> {
+    struct MemberRow {
+        index: usize,
+        primary: bool,
+        attachment_id: String,
+        payload_id: String,
+        filename: String,
+        size: u64,
+        primary_member: String,
+        locator: String,
+    }
+
     let mut entries: Vec<_> = entries.collect();
     if entries.is_empty() {
         return Ok(());
@@ -386,35 +397,75 @@ fn read_members<'a>(
          ORDER BY page.key, m.position",
     )?;
     let mut rows = statement.query([serde_json::to_string(&versions)?])?;
-    let mut chosen: Vec<Option<(String, String, String)>> = vec![None; entries.len()];
+    let mut members = Vec::new();
     while let Some(row) = rows.next()? {
-        let index = row.get::<_, usize>(0)?;
-        let entry = &mut entries[index];
-        let primary: bool = row.get(1)?;
         let attachment_id: String = row.get(2)?;
-        let filename: String = row.get(4)?;
-        let size: u64 = row.get(5)?;
         let payload_id: String = row.get(3)?;
+        let filename: String = row.get(4)?;
         let locator = artifacts::locator(&attachment_id, &payload_id, &filename);
-        let here = fs::metadata(files.join(&locator))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == size);
-        entry.member_count += 1;
-        entry.incomplete |= !here;
-        if primary {
-            entry.primary = row.get(6)?;
-            entry.primary_filename.clone_from(&filename);
-        }
-        let current = chosen[index].as_ref().map(|(_, _, loc)| ArtifactThumbnail {
-            attachment_id: String::new(),
-            target: None,
-            locator: loc.clone(),
+        members.push(MemberRow {
+            index: row.get(0)?,
+            primary: row.get(1)?,
+            attachment_id,
+            payload_id,
+            filename,
+            size: row.get(5)?,
+            primary_member: row.get(6)?,
+            locator,
         });
-        if here && stands_for(&filename, primary, current.as_ref()) {
-            chosen[index] = Some((attachment_id, payload_id, locator));
-        }
     }
     drop(rows);
     drop(statement);
+
+    let here = if members.len() < 16 {
+        members
+            .iter()
+            .map(|member| {
+                fs::metadata(files.join(&member.locator))
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() == member.size)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        let workers = crate::attachment_previews::io_worker_count(members.len());
+        let chunk_size = members.len().div_ceil(workers);
+        let mut present = vec![false; members.len()];
+        std::thread::scope(|scope| {
+            for (member_chunk, out_chunk) in members
+                .chunks(chunk_size)
+                .zip(present.chunks_mut(chunk_size))
+            {
+                scope.spawn(move || {
+                    for (member, out) in member_chunk.iter().zip(out_chunk.iter_mut()) {
+                        *out = fs::metadata(files.join(&member.locator)).is_ok_and(|metadata| {
+                            metadata.is_file() && metadata.len() == member.size
+                        });
+                    }
+                });
+            }
+        });
+        present
+    };
+
+    let mut chosen: Vec<Option<(String, String, String)>> = vec![None; entries.len()];
+    for (member, is_here) in members.into_iter().zip(here) {
+        let entry = &mut entries[member.index];
+        entry.member_count += 1;
+        entry.incomplete |= !is_here;
+        if member.primary {
+            entry.primary = member.primary_member;
+            entry.primary_filename.clone_from(&member.filename);
+        }
+        let current = chosen[member.index]
+            .as_ref()
+            .map(|(_, _, loc)| ArtifactThumbnail {
+                attachment_id: String::new(),
+                target: None,
+                locator: loc.clone(),
+            });
+        if is_here && stands_for(&member.filename, member.primary, current.as_ref()) {
+            chosen[member.index] = Some((member.attachment_id, member.payload_id, member.locator));
+        }
+    }
     let targets = {
         let requests: Vec<(&str, &str, &str)> = chosen
             .iter()
@@ -784,23 +835,72 @@ impl Workspace {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
+        let sql_only = query.view != ArtifactLibraryView::Unassigned
+            && query.project_id.is_none()
+            && query.author.is_none()
+            && query.text.trim().is_empty()
+            && query.changed_since.is_none()
+            && query.changed_until.is_none()
+            && query.tags.iter().all(|tag| tag.is_ascii());
         read_scope::run(&self.connection, |tx| {
             let scoped = prefilter_ids(tx, query)?;
             if scoped.is_empty() {
                 return Ok(ArtifactLibraryPage::default());
             }
             let ids_json = serde_json::to_string(&scoped)?;
-            let mut entries: Vec<_> = entries(tx, Some(&ids_json))?
-                .into_values()
-                .filter(|entry| query.matches(entry, &words))
-                .collect();
-            entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
-            let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-            let mut entries: Vec<_> = entries
-                .into_iter()
-                .skip(query.offset as usize)
-                .take(query.limit as usize)
-                .collect();
+            let (mut entries, total) = if sql_only {
+                let total = u32::try_from(scoped.len()).unwrap_or(u32::MAX);
+                let page_ids = tx
+                    .prepare_cached(
+                        "SELECT a.id,
+                                COALESCE(
+                                    MAX(
+                                        json_extract(v.origin, '$.created_at'),
+                                        (SELECT MAX(json_extract(cv.origin, '$.created_at'))
+                                         FROM artifact_contenders c
+                                         JOIN artifact_versions cv ON cv.id = c.version_id
+                                         WHERE c.artifact_id = a.id)
+                                    ),
+                                    json_extract(v.origin, '$.created_at')
+                                ) AS changed_at
+                         FROM json_each(?1) scope
+                         JOIN artifacts a ON a.id = scope.value
+                         JOIN artifact_versions v ON v.id = a.current_version_id
+                         ORDER BY changed_at DESC, a.id ASC
+                         LIMIT ?2 OFFSET ?3",
+                    )?
+                    .query_map(params![&ids_json, query.limit, query.offset], |row| {
+                        row.get::<_, String>(0)
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                if page_ids.is_empty() {
+                    return Ok(ArtifactLibraryPage {
+                        entries: Vec::new(),
+                        total,
+                    });
+                }
+                let page_ids_json = serde_json::to_string(&page_ids)?;
+                let mut by_id = entries(tx, Some(&page_ids_json))?;
+                let mut page_entries: Vec<_> = page_ids
+                    .into_iter()
+                    .filter_map(|id| by_id.remove(&id))
+                    .collect();
+                page_entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
+                (page_entries, total)
+            } else {
+                let mut entries: Vec<_> = entries(tx, Some(&ids_json))?
+                    .into_values()
+                    .filter(|entry| query.matches(entry, &words))
+                    .collect();
+                entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
+                let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+                let entries: Vec<_> = entries
+                    .into_iter()
+                    .skip(query.offset as usize)
+                    .take(query.limit as usize)
+                    .collect();
+                (entries, total)
+            };
             read_members(tx, &files, entries.iter_mut())?;
             Ok(ArtifactLibraryPage { entries, total })
         })

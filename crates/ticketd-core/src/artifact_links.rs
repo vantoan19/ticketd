@@ -670,11 +670,16 @@ pub(crate) fn pinned_by(
 
 /// The versions that recoverable drafts on this computer link, as (Artifact, version).
 pub(crate) fn draft_pins(tx: &Connection) -> Result<BTreeSet<(String, String)>, Error> {
-    let prefix = uri_prefix(tx)?;
     let drafts = tx
-        .prepare_cached("SELECT markdown FROM attachment_drafts")?
+        .prepare_cached(
+            "SELECT markdown FROM attachment_drafts WHERE instr(markdown, 'ticketd:') > 0",
+        )?
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    if drafts.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let prefix = uri_prefix(tx)?;
     let mut pins = BTreeSet::new();
     for draft in drafts {
         for body in serde_json::from_str::<Vec<String>>(&draft)? {
