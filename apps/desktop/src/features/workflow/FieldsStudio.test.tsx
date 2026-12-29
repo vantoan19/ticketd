@@ -172,10 +172,11 @@ test("making a Project field available across the Workspace requires confirmatio
   await open();
   await press(/^Word count, Number/);
   await press("Make Workspace field…");
-  expect(
-    screen.getByRole("dialog", { name: "Make Word count a Workspace field?" })
-      .textContent,
-  ).toContain("Marketing");
+  const dialog = screen.getByRole("dialog", {
+    name: "Make Word count a Workspace field?",
+  });
+  expect(dialog.textContent).toContain("Marketing");
+  expect(dialog.textContent).toContain("This change can’t be undone.");
   await press("Cancel");
   expect(writes()).toEqual([]);
   await press("Make Workspace field…");
@@ -186,6 +187,7 @@ test("making a Project field available across the Workspace requires confirmatio
   ]);
   expect(row(/^Word count, Number/).textContent).toContain("450");
   expect(screen.queryByText("Make Workspace field…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
 test("a promotion conflict names the other Project and leaves the local field editable", async () => {

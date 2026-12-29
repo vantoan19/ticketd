@@ -25,7 +25,9 @@ reconciliation and Undo do not start Automations.
 Shared fields remain available with any status source. Track Project changes to
 order, card visibility and ticket types separately so a change to one does not
 freeze the others. Excluding a placement keeps its values. Promotion keeps the
-field identity, options, values and existing placements.
+field identity, options, values and existing placements. The app asks for
+confirmation before promotion. Once confirmed, ownership stays with the
+Workspace because other Projects can immediately start using the field.
 
 ## Consequences
 
