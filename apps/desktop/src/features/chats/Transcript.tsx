@@ -2965,6 +2965,17 @@ export function Transcript({
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
   const chatId = chat.id;
+  const needsConnectorNames = items.some(
+    (item) =>
+      item.kind === "steps" &&
+      item.steps.some((step) =>
+        step.ticketd?.[0]?.connector?.startsWith("plugin:"),
+      ),
+  );
+  const connectorNames = useInstalledConnectorNames(
+    chatId,
+    needsConnectorNames,
+  );
   const folder = chat.folder.name;
   const folderPath = chat.folder.path;
   const missing = chat.folder.missing;
@@ -3175,17 +3186,6 @@ export function Transcript({
       : lastAnswerPart?.kind === "item"
         ? lastAnswerPart.item.id
         : undefined;
-  const needsConnectorNames = items.some(
-    (item) =>
-      item.kind === "steps" &&
-      item.steps.some((step) =>
-        step.ticketd?.[0]?.connector?.startsWith("plugin:"),
-      ),
-  );
-  const connectorNames = useInstalledConnectorNames(
-    chatId,
-    needsConnectorNames,
-  );
   const transcript = (
     <ArrivalsContext value={arrivals}>
       <SubAgentsContext value={subAgentBranch}>
