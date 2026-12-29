@@ -61,7 +61,12 @@ export function WorkflowPage({
         </div>
       </div>
       {tab === "statuses" ? (
-        <StatusFlow key={project.id} project={project} opened={opened} />
+        <StatusFlow
+          key={project.id}
+          project={project}
+          projects={projects}
+          opened={opened}
+        />
       ) : (
         <FieldsStudio key={project.id} project={project} projects={projects} />
       )}

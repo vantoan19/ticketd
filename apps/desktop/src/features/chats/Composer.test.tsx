@@ -622,7 +622,7 @@ test("during a live turn, a named Stop button replaces Queue while empty and sta
 
   // Empty box during a live turn: named Stop replaces Queue.
   const stop = screen.getByRole("button", { name: "Stop" });
-  expect(stop.textContent).toBe("Stop");
+  expect(stop.textContent).toBe("");
   expect(stop.getAttribute("aria-keyshortcuts")).toBe("Escape");
   expect(stop.getAttribute("type")).toBe("button");
   expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
@@ -632,13 +632,13 @@ test("during a live turn, a named Stop button replaces Queue while empty and sta
   // Whitespace-only text keeps the box empty.
   fireEvent.change(box, { target: { value: "   " } });
   expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Stop" }).textContent).toBe("Stop");
+  expect(screen.getByRole("button", { name: "Stop" })).toBe(stop);
 
   // Typing restores Queue beside Stop.
   fireEvent.change(box, { target: { value: "Run the checks too" } });
   const queue = screen.getByRole("button", { name: "Queue" });
   const stopBeside = screen.getByRole("button", { name: "Stop" });
-  expect(stopBeside.textContent).toBe("Stop");
+  expect(stopBeside).toBe(stop);
   expect(
     stopBeside.compareDocumentPosition(queue) &
       Node.DOCUMENT_POSITION_FOLLOWING,
@@ -647,7 +647,7 @@ test("during a live turn, a named Stop button replaces Queue while empty and sta
   // Clearing text returns Stop to Queue's place.
   fireEvent.change(box, { target: { value: "" } });
   expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Stop" }).textContent).toBe("Stop");
+  expect(screen.getByRole("button", { name: "Stop" })).toBe(stop);
 
   // Attaching a file also restores Queue beside Stop.
   const file = new File(["hello"], "note.txt", { type: "text/plain" });
@@ -657,5 +657,5 @@ test("during a live turn, a named Stop button replaces Queue while empty and sta
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Queue" })).toBeTruthy(),
   );
-  expect(screen.getByRole("button", { name: "Stop" }).textContent).toBe("Stop");
+  expect(screen.getByRole("button", { name: "Stop" })).toBe(stop);
 });

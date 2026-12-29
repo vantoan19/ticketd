@@ -9,7 +9,8 @@ import { read } from "@/lib/workspace-reads";
 
 export const statusesRead = read({
   key: "project-statuses",
-  call: client.list,
+  call: (projectId: string | null) =>
+    projectId === null ? client.workspaceStatuses() : client.list(projectId),
   failure: "load the statuses",
 });
 
@@ -17,8 +18,8 @@ export const statusesRead = read({
 export type Step = ProjectStatus & { key: string };
 /** The Project's own statuses, or the built-in ones a ticket can be given here. */
 const onTheLine = ({ own, statuses }: ProjectStatuses) =>
-  statuses.filter((status) =>
-    own ? status.id !== null : status.kind !== "Canceled",
+  statuses.filter(
+    (status) => status.id !== null || (!own && status.kind !== "Canceled"),
   );
 
 /** A step keeps its key through a first change, which gives built-in statuses IDs. */

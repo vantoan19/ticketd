@@ -282,7 +282,7 @@ export function useBoardStatus(workspace: {
     const status =
       own && has(own.id)
         ? own.id
-        : !defaultColumn || has(chosen)
+        : own || !defaultColumn || has(chosen)
           ? chosen
           : ticket.status === chosen
             ? columnOf(ticket)

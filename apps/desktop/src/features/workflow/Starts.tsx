@@ -164,8 +164,8 @@ export function PanelStarts({
   name: string;
   automations: readonly Automation[];
   agents: readonly Agent[];
-  onAdd: (does: Does) => void;
-  onSwitch: (automation: Automation, on: boolean) => void;
+  onAdd?: (does: Does) => void;
+  onSwitch?: (automation: Automation, on: boolean) => void;
 }) {
   const open = use(AutomationNavigation);
   return (
@@ -190,50 +190,55 @@ export function PanelStarts({
                 )}
               </small>
             </button>
-            <Switch
-              size="compact"
-              checked={automation.enabled}
-              disabled={!ready && !automation.enabled}
-              aria-label={`${automation.name} on`}
-              onCheckedChange={(on) => onSwitch(automation, on)}
-            />
+            {onSwitch && (
+              <Switch
+                size="compact"
+                checked={automation.enabled}
+                disabled={!ready && !automation.enabled}
+                aria-label={`${automation.name} on`}
+                onCheckedChange={(on) => onSwitch(automation, on)}
+              />
+            )}
           </div>
         );
       })}
-      <StartMenu name={name} agents={agents} onAdd={onAdd}>
-        <span className="wf-panel-add">
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm">
-              <DesktopIcon name="Plus" data-icon="inline-start" />
-              {automations.length
-                ? "Add another"
-                : "Start an Agent or a reminder"}
-            </Button>
-          </DropdownMenuTrigger>
-        </span>
-      </StartMenu>
+      {onAdd && (
+        <StartMenu name={name} agents={agents} onAdd={onAdd}>
+          <span className="wf-panel-add">
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm">
+                <DesktopIcon name="Plus" data-icon="inline-start" />
+                {automations.length
+                  ? "Add another"
+                  : "Start an Agent or a reminder"}
+              </Button>
+            </DropdownMenuTrigger>
+          </span>
+        </StartMenu>
+      )}
     </div>
   );
 }
 
 /**
- * On one Project's Board: the Agents that start when a card lands in this
+ * On a Project or No project Board: the Agents that start when a card lands in this
  * column. Each opens that step of the workflow.
  */
 export function ColumnStarts({
   projectId,
   column,
 }: {
-  projectId: string;
+  projectId: string | null;
   /** A built-in column's id is its kind's name. */
   column: { id: string; kind: TicketStatus };
 }) {
   const { automations, agents } = useStarts();
   const open = use(WorkflowNavigation);
+  const id = column.id === column.kind ? null : column.id;
   const starting = new Set(
     startsAt(automations, {
       projectId,
-      id: column.id === column.kind ? null : column.id,
+      id,
       kind: column.kind,
     })
       .filter(({ enabled }) => enabled)
@@ -245,7 +250,17 @@ export function ColumnStarts({
       <span key={agent.id} className="board-column-starts">
         <IconButton
           label={`${agent.name} starts when a ticket gets here`}
-          onClick={() => open?.(projectId, column.id)}
+          onClick={() => {
+            if (projectId !== null) open?.(projectId, column.id);
+            else
+              open?.({
+                tab: "statuses",
+                statusEdit: {
+                  action: "open",
+                  step: { id, name: column.kind, kind: column.kind },
+                },
+              });
+          }}
         >
           <AgentFace agent={agent} size={18} />
         </IconButton>

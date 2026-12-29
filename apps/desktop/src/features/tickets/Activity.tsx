@@ -2,6 +2,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { quoteOf } from "./update-quote";
 import { providerName } from "@/lib/api/sources";
 import { useSources } from "@/features/settings/sources/use-sources";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
 import { onTicketUpdate } from "./activity-composer-request";
 import { HarnessMark } from "@/features/chats/HarnessMark";
@@ -892,12 +893,14 @@ function RecoveredActivity({
     setShownThrough(seenNewest);
   }
   const { entries: sources } = useSources();
+  const workspaceFields = useWorkspaceFieldColumns();
   const lookups = {
     source: (id: string) => providerName(id, sources),
     project: (id: string) =>
       projects.find((project) => project.id === id)?.name,
     plan: (id: string) => plans.find((plan) => plan.id === id)?.name,
     fieldType: (id: string) =>
+      workspaceFields.find((field) => field.id === id)?.type ??
       projects
         .flatMap((project) => project.fields ?? [])
         .find((f) => f.id === id)?.type,

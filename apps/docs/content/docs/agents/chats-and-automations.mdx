@@ -77,7 +77,9 @@ Chat for that Agent.
 ## Automations and Quick Capture
 
 - **Automations** react to local Workspace events (such as a ticket moving to **In review** or receiving a tag) or schedules, check conditions, and run steps including **Notify me**, **Change ticket**, **If**, and **Run agent** (using a named **Automation agent** with explicit harness, model, instructions, allowed tools, and turn/time limits).
-- A **Status changed** trigger can name a Project's own status. **Agent assigned** reacts when you or a command on this computer assigns an Agent, but not to **Assign and start**.
-- The Project's [Workflow page](/docs/concepts/tickets#workflow-page) shows what starts at each status, and adds an Automation there, switched off until you turn it on.
+- For **Status changed**, choose a kind or a named Workspace or Project status. Moving from _Drafting_ to _Editing_ within In progress starts an Automation for _Editing_. It doesn’t trigger another change to In progress.
+- A Workspace status applies to tickets without a Project and to Projects that share those statuses. Add a **Project** condition to narrow the Automation. A private copy with the same name has a different ID.
+- The [Workflow page](/docs/concepts/tickets#workflow-page) shows what starts at each status. An Automation you add there starts switched off. When a Project leaves the Workspace workflow, review which Automations will stop starting there. Switching workflows, Undo and sync don’t start Automations.
+- **Agent assigned** reacts when you or a command on this computer assigns an Agent. **Assign and start** starts the Chat directly.
 - Automations are enabled per device and run locally on that computer. Incoming changes from Workspace sync never trigger Automations. You can inspect every run and take over an Automation agent's Chat from the **Automations** view.
 - **Tray icon and Quick Capture:** Keep ticketd accessible from the menu bar or system tray to capture a ticket from anywhere without leaving your current window.

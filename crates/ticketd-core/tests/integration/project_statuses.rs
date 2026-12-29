@@ -823,6 +823,40 @@ fn deleting_a_used_status_moves_every_ticket_in_one_step_and_undo_brings_them_ba
 }
 
 #[test]
+fn previewing_a_shared_status_delete_counts_only_this_project_without_copying() {
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Drafting", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let here = world.create("Project draft");
+    let outside = world
+        .workspace
+        .create_ticket("Other draft")
+        .unwrap()
+        .reference;
+    world.to(&here, "Drafting");
+    let id = world.to(&outside, "Drafting").project_status.unwrap().id;
+    let preview = world
+        .workspace
+        .project_status_removal(&world.project, &id)
+        .unwrap();
+    assert_eq!(preview.tickets, 1);
+    assert_eq!(world.ticket(&here).project_status.unwrap().id, id);
+    world
+        .workspace
+        .delete_project_status(
+            &world.project,
+            &id,
+            Some(&preview.suggested.unwrap().id),
+            None,
+        )
+        .unwrap();
+    assert_eq!(world.ticket(&outside).project_status.unwrap().id, id);
+    assert_ne!(world.ticket(&here).project_status.unwrap().id, id);
+}
+
+#[test]
 fn deleting_into_another_kind_follows_that_kinds_rules_and_the_last_todo_and_done_stay() {
     let mut world = world();
     // A Project with no statuses of its own answers too.

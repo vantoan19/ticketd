@@ -5,7 +5,15 @@ import type { FieldType } from "./FieldType";
 /**
  * One field of a Project.
  */
-export type ProjectField = { id: string, name: string, type: FieldType, on_cards: boolean,
+export type ProjectField = { id: string, name: string, type: FieldType,
+/**
+ * The definition belongs to the Workspace.
+ */
+workspace: boolean,
+/**
+ * The effective rank in this view, comparable across owners.
+ */
+position: number, position_overridden: boolean, cards_overridden: boolean, types_overridden: boolean, on_cards: boolean,
 /**
  * The ticket types it shows on; empty means all.
  */

@@ -15,6 +15,9 @@ import { AutomationNavigation } from "@/features/automations/navigation";
 import type { Project } from "@/lib/api/client";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
+import { ColumnStarts } from "./Starts";
+import { WorkflowNavigation } from "./navigation";
+import { StatusFlow } from "./StatusFlow";
 import { WorkflowPage } from "./WorkflowPage";
 
 type Args = Record<string, unknown>;
@@ -325,4 +328,98 @@ test("⚡ on a status still being named waits for it to be saved", async () => {
       definition: { trigger: { to_project_status: "editing" } },
     }),
   );
+});
+test("Workspace settings show starts limited to a sharing Project but not private Projects", async () => {
+  other = (command) =>
+    command === "workspace_statuses" ? statuses : undefined;
+  automations = [
+    automation("Workspace start", at("Drafting")),
+    automation("Sharing only", at("Drafting"), {
+      conditions: [{ kind: "project", any_of: [project.id] }],
+    }),
+    automation("Private only", at("Drafting"), {
+      conditions: [{ kind: "project", any_of: ["private"] }],
+    }),
+  ];
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <StatusLineRegion>
+        <StatusFlow
+          projects={[
+            { ...project, status_source: "workspace" },
+            { ...project, id: "private", status_source: "private" },
+          ]}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await screen.findByRole("button", { name: /Workspace start, on$/ });
+  expect(
+    screen.getByRole("button", { name: /Sharing only, on$/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Private only/ })).toBeNull();
+});
+
+test("Agent starts on No project and sharing Boards, with Project conditions respected", async () => {
+  automations = [
+    automation("Shared", at("Drafting")),
+    automation("Only Marketing", at("Scheduled"), {
+      conditions: [{ kind: "project", any_of: [project.id] }],
+    }),
+    automation("Kind", { to: "Done" }),
+  ];
+  const navigate = vi.fn();
+  render(
+    <TestReads signal={fakeChangeSignal()}>
+      <WorkflowNavigation value={navigate}>
+        <section aria-label="No project">
+          <ColumnStarts
+            projectId={null}
+            column={{ id: "drafting", kind: "In progress" }}
+          />
+          <ColumnStarts
+            projectId={null}
+            column={{ id: "scheduled", kind: "In progress" }}
+          />
+          <ColumnStarts
+            projectId={null}
+            column={{ id: "published", kind: "Done" }}
+          />
+        </section>
+        <section aria-label="Sharing Project">
+          <ColumnStarts
+            projectId={project.id}
+            column={{ id: "drafting", kind: "In progress" }}
+          />
+          <ColumnStarts
+            projectId={project.id}
+            column={{ id: "scheduled", kind: "In progress" }}
+          />
+        </section>
+        <section aria-label="Private Project">
+          <ColumnStarts
+            projectId="private"
+            column={{ id: "private-drafting", kind: "In progress" }}
+          />
+        </section>
+      </WorkflowNavigation>
+    </TestReads>,
+  );
+  const faces = (scope: string) =>
+    within(screen.getByRole("region", { name: scope })).queryAllByRole(
+      "button",
+      { name: /Folio starts when a ticket gets here/ },
+    );
+  await waitFor(() => expect(faces("No project")).toHaveLength(2));
+  expect(faces("Sharing Project")).toHaveLength(2);
+  expect(faces("Private Project")).toHaveLength(0);
+
+  fireEvent.click(faces("No project")[0]!);
+  expect(navigate).toHaveBeenCalledWith({
+    tab: "statuses",
+    statusEdit: {
+      action: "open",
+      step: { id: "drafting", name: "In progress", kind: "In progress" },
+    },
+  });
 });
