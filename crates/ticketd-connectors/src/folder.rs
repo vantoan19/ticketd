@@ -233,11 +233,7 @@ impl RemoteConnector for FolderRemote {
     }
 
     fn service(&self) -> &str {
-        if self.plugin.folder.servers.len() == 1 {
-            &self.plugin.folder.display_name
-        } else {
-            &self.entry.name
-        }
+        self.plugin.folder.service_name(&self.entry)
     }
 
     fn setup_status(
@@ -333,12 +329,7 @@ impl RemoteConnector for FolderRemote {
         let comparison = self.comparison(tool, &input);
         let action = tool.replace('_', " ");
         let target = self.service().to_owned();
-        let place = self
-            .entry
-            .hosts
-            .first()
-            .cloned()
-            .unwrap_or_else(|| target.clone());
+        let place = self.plugin.folder.change_place(&self.entry);
         Ok(PreparedChange {
             action,
             place,

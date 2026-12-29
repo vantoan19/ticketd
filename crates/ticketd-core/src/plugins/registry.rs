@@ -279,7 +279,7 @@ impl PluginRegistry {
         let mut ticket_providers = previous
             .as_ref()
             .map_or_else(Vec::new, |record| record.ticket_providers.clone());
-        if let Some(previous) = &previous {
+        if previous.is_some() {
             let old = self.read_copy(&registry, &id, false)?;
             add_ticket_providers(&mut ticket_providers, &old.folder);
         }

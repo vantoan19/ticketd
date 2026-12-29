@@ -128,7 +128,7 @@ pub(super) fn changed_files(
     installed: &Path,
     expected: [u8; 32],
 ) -> io::Result<usize> {
-    let approved = BTreeSet::new();
+    let mut approved = BTreeSet::new();
     let mut changed = 0;
     for entry in read(package, expected)? {
         if entry.file.is_some()

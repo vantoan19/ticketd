@@ -325,7 +325,7 @@ impl Workspace {
         let _writer = keys::lock_writer(&self.connection)?;
         registry
             .with_current(updated, || {
-                let tx = self.connection.unchecked_transaction()?;
+                let tx = crate::write_scope::begin_immediate(&self.connection)?;
                 policy::mark_plugin_changes(&tx, id.as_str(), updated.changed_tools(&server.name))?;
                 if !updated.can_resume(previous, server) {
                     tx.commit()?;
@@ -454,7 +454,7 @@ impl Workspace {
         let _writer = keys::lock_writer(&self.connection)?;
         registry
             .with_current(plugin, || {
-                let tx = self.connection.unchecked_transaction()?;
+                let tx = crate::write_scope::begin_immediate(&self.connection)?;
                 if storage::read(&tx, id)? != saved {
                     return Err(ConnectorFailure::Changed.into());
                 }
