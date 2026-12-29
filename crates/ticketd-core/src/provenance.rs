@@ -306,6 +306,23 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
             "invalid Today day on a status transition".into(),
         ));
     }
+    if field("today_order").is_some() && field("today_day").is_none() {
+        return Err(Error::SyncFile(
+            "a Today transition order needs its effective day".into(),
+        ));
+    }
+    if let Some(wall_day) = field("today_wall_day")
+        && !wall_day.parse::<chrono::NaiveDate>().is_ok_and(|date| {
+            date.to_string() == wall_day
+                && field("today_day")
+                    .and_then(|day| day.parse::<chrono::NaiveDate>().ok())
+                    .is_some_and(|day| date < day)
+        })
+    {
+        return Err(Error::SyncFile(
+            "the Today wall-clock day must precede the effective day".into(),
+        ));
+    }
     if matches!(kind, Kind::Status) {
         // A move within a kind is between two statuses of one kind.
         let within = field("from_status_id") != field("to_status_id");
@@ -364,8 +381,16 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         field("from_status").zip(field("to_status")),
     )?;
     connection.execute(
-        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3, today_day = ?4 WHERE id = ?1",
-        params![record.id, field("from_status_id"), field("to_status_id"), field("today_day")],
+        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3, today_day = ?4,
+            today_order = ?5, today_wall_day = ?6 WHERE id = ?1",
+        params![
+            record.id,
+            field("from_status_id"),
+            field("to_status_id"),
+            field("today_day"),
+            field("today_order"),
+            field("today_wall_day")
+        ],
     )?;
     if matches!(kind, Kind::Status)
         && let Some(ticket) = field("ticket_id")

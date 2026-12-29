@@ -985,9 +985,11 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         _ => &[],
     };
     let status_day: &[Field] = match block {
-        Block::Record(SyncKind::RecordOrigin) if format >= FILE_FORMAT_WITH_STATUS_DAY => {
-            &[("today_day", Type::Text, false)]
-        }
+        Block::Record(SyncKind::RecordOrigin) if format >= FILE_FORMAT_WITH_STATUS_DAY => &[
+            ("today_day", Type::Text, false),
+            ("today_order", Type::Count, false),
+            ("today_wall_day", Type::Text, false),
+        ],
         _ => &[],
     };
     let presentation = match block {
@@ -2976,11 +2978,12 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::RecordOrigin => &[(
             "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
-                    channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id, today_day FROM record_origins WHERE id = ?1",
+                    channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
+                    today_day, CAST(today_order AS TEXT), today_wall_day FROM record_origins WHERE id = ?1",
             &[
                 "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                 "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                "from_status_id", "to_status_id", "today_day",
+                "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day",
             ],
         )],
         SyncKind::Document => &[(
@@ -4888,7 +4891,10 @@ review_decision: dismissed changed_at deferred_until
                 "to_status work_action from_status_id to_status_id\n",
             );
         assert_ne!(format_20, format_19);
-        let format_22 = format_20.replace("to_status_id\n", "to_status_id today_day\n");
+        let format_22 = format_20.replace(
+            "to_status_id\n",
+            "to_status_id today_day today_order today_wall_day\n",
+        );
         assert_eq!(LATEST_FILE_FORMAT, 22);
         for (format, expected) in [
             (1, FORMAT_1),

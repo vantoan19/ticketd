@@ -349,6 +349,124 @@ fn a_completion_syncs_when_the_finishing_desk_never_saw_the_todo() {
 }
 
 #[test]
+fn a_completion_after_a_clock_rollback_reconciles_an_unseen_todo() {
+    use super::support::sync_desks::Devices;
+    use ticketd_core::{Status, TicketPatch};
+
+    let zone = FixedOffset::east_opt(0).unwrap();
+    let six = zone.with_ymd_and_hms(2100, 1, 2, 6, 0, 0).unwrap();
+    let cases = [
+        ("Added before completion", Some((true, true))),
+        ("Personally unticked", None),
+        ("Added after seeing completion", None),
+        ("Backdated on a later day", None),
+    ];
+    for first in [0, 1] {
+        let mut devices = Devices::new(&["Studio", "Laptop"]);
+        let tickets: Vec<_> = cases
+            .iter()
+            .map(|(title, _)| devices.workspaces[0].create_ticket(title).unwrap())
+            .collect();
+        devices.sync(0);
+        devices.sync(1);
+        let day = devices.workspaces[0].today_day(six).unwrap();
+        assert_eq!(devices.workspaces[1].today_day(six).unwrap(), day);
+        let bucket = TodayBucket::Date(day);
+        let done = |devices: &mut Devices, index: usize| {
+            let ticket = &tickets[index];
+            devices.workspaces[1]
+                .change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(Status::Done),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let fixture =
+                rusqlite::Connection::open(devices.desks.directory.path().join("Laptop")).unwrap();
+            fixture
+                .execute(
+                    "UPDATE record_origins SET created_at = '2100-01-02T03:30:00Z'
+                     WHERE ticket_id = ?1 AND to_status = 'Done'",
+                    [&ticket.id],
+                )
+                .unwrap();
+        };
+        let add = |devices: &mut Devices, index: usize| {
+            let ticket = &tickets[index];
+            let added = change(
+                &mut devices.workspaces[0],
+                &format!("add {index}"),
+                TodayAction::Add {
+                    target: TodayTarget::ticket(&ticket.reference),
+                    note: None,
+                    day: Some(bucket),
+                    tomorrow: false,
+                },
+            );
+            let fixture =
+                rusqlite::Connection::open(devices.desks.directory.path().join("Studio")).unwrap();
+            fixture
+                .execute(
+                    "UPDATE today_todos SET payload = json_set(payload, '$.origin.created_at', ?1)
+                     WHERE id = ?2",
+                    (six.to_rfc3339(), added.todo.id),
+                )
+                .unwrap();
+        };
+
+        done(&mut devices, 2);
+        devices.sync(1);
+        devices.sync(0);
+        for index in [0, 1, 2] {
+            add(&mut devices, index);
+        }
+        change(
+            &mut devices.workspaces[0],
+            "keep a personal untick",
+            TodayAction::Done {
+                row: tickets[1].reference.clone(),
+                day: Some(bucket),
+                undo: true,
+            },
+        );
+        for index in [0, 1, 3] {
+            done(&mut devices, index);
+        }
+        let next_day = six + chrono::TimeDelta::days(1);
+        devices.workspaces[0].today_day(next_day).unwrap();
+        add(&mut devices, 3);
+        assert!(devices.workspaces[1].today_list(bucket).unwrap().is_empty());
+
+        for device in [first, 1 - first, first, 1 - first] {
+            devices.sync(device);
+        }
+        for (name, desk) in devices.names.iter().zip(&mut devices.workspaces) {
+            let rows = desk.today_list(bucket).unwrap();
+            assert_eq!(rows.len(), cases.len());
+            for (title, expected) in cases {
+                let row = rows.iter().find(|row| row.source.title == title).unwrap();
+                let tick = row.tick.as_ref().map(|tick| (tick.done, tick.automatic));
+                assert_eq!(tick, expected, "{title} on {name}, starting with {first}");
+            }
+            let previous_tick = change(
+                desk,
+                "verify personal untick",
+                TodayAction::Done {
+                    row: tickets[1].reference.clone(),
+                    day: Some(bucket),
+                    undo: true,
+                },
+            )
+            .previous_tick
+            .unwrap();
+            assert!(!previous_tick.done && !previous_tick.automatic);
+        }
+    }
+}
+
+#[test]
 fn two_additions_of_the_same_ticket_and_competing_edits_converge() {
     let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
     let ticket = devices.workspaces[0]
@@ -1077,6 +1195,115 @@ fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
             .len(),
         3
     );
+}
+
+#[test]
+fn past_uses_the_reopening_after_a_same_day_clock_rollback() {
+    use ticketd_core::{Status, TicketPatch};
+    let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
+    let path = devices.desks.directory.path().join("Studio");
+    let workspace = &mut devices.workspaces[0];
+    let zone = FixedOffset::east_opt(0).unwrap();
+    let day = workspace
+        .today_day(zone.with_ymd_and_hms(2100, 1, 2, 6, 0, 0).unwrap())
+        .unwrap();
+
+    for (title, listed, legacy_reopen, completed) in [
+        ("Listed ticket", true, false, false),
+        ("Unlisted ticket", false, false, false),
+        ("Ticket reopened on an older client", false, true, false),
+        ("Ticket completed after rollback", false, false, true),
+    ] {
+        let ticket = workspace.create_ticket(title).unwrap();
+        if listed {
+            change(
+                workspace,
+                "add listed ticket",
+                TodayAction::Add {
+                    target: TodayTarget::ticket(&ticket.reference),
+                    note: None,
+                    day: Some(TodayBucket::Date(day)),
+                    tomorrow: false,
+                },
+            );
+        }
+        let statuses = if completed {
+            [Status::InReview, Status::Done]
+        } else {
+            [Status::Done, Status::Todo]
+        };
+        for status in statuses {
+            workspace
+                .change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+
+        // Give the saved Done and reopen events their wall times before and after rollback.
+        let fixture = rusqlite::Connection::open(&path).unwrap();
+        let late_wall_time = day
+            .and_hms_opt(23, 0, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        if legacy_reopen {
+            fixture
+                .execute(
+                    "UPDATE record_origins SET today_order = NULL, today_day = NULL
+                     WHERE ticket_id = ?1 AND kind = 'status' AND to_status = 'Todo'",
+                    [&ticket.id],
+                )
+                .unwrap();
+        }
+        let times = if completed {
+            [late_wall_time.as_str(), "2100-01-02T03:30:00Z"]
+        } else if legacy_reopen {
+            ["2100-01-02T06:00:00Z", late_wall_time.as_str()]
+        } else {
+            ["2100-01-02T06:00:00Z", "2100-01-02T03:30:00Z"]
+        };
+        for (status, time) in statuses.into_iter().zip(times) {
+            let status = status.to_string();
+            fixture
+                .execute(
+                    "UPDATE ticket_history SET timestamp = ?1 WHERE ticket_id = ?2 AND kind = 'status' AND to_value = ?3",
+                    (time, &ticket.id, &status),
+                )
+                .unwrap();
+            fixture
+                .execute(
+                    "UPDATE record_origins SET created_at = ?1 WHERE ticket_id = ?2 AND kind = 'status' AND to_status = ?3",
+                    (time, &ticket.id, status),
+                )
+                .unwrap();
+        }
+    }
+    let next_day = workspace
+        .today_day(zone.with_ymd_and_hms(2100, 1, 3, 6, 0, 0).unwrap())
+        .unwrap();
+    // Both transitions reach the laptop together, without earlier ticket snapshots.
+    devices.sync(0);
+    devices.sync(1);
+    for (name, desk) in devices.names.iter().zip(&devices.workspaces) {
+        let past = desk.today_past(next_day, 0, 10).unwrap();
+        assert_eq!(past.len(), 1, "Past on {name}: {past:?}");
+        assert_eq!(past[0].day, day);
+        assert!(past[0].rows.is_empty());
+        let completed = &past[0].completed_tickets;
+        assert_eq!(
+            completed.len(),
+            1,
+            "Completed tickets on {name}: {completed:?}"
+        );
+        assert_eq!(completed[0].title, "Ticket completed after rollback");
+    }
 }
 
 #[test]

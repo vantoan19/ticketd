@@ -75,6 +75,22 @@ pub(crate) const STORAGE: Storage = Storage {
                 ChangeToken::Moves,
             ).legacy_export_order(33)],
         },
+        Migration {
+            id: "today.status_reconciliation",
+            requires: &["today.status_days"],
+            apply: |tx| {
+                tx.execute_batch(
+                    "ALTER TABLE record_origins ADD COLUMN today_order INTEGER;
+                     ALTER TABLE record_origins ADD COLUMN today_wall_day TEXT;",
+                )?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "record_origins",
+                "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id, today_day, today_order, today_wall_day",
+                ChangeToken::Moves,
+            ).legacy_export_order(33)],
+        },
         chat_starts::PENDING_MOVES,
         chat_starts::RETRY_REQUESTS,
         planning::MIGRATION,
@@ -169,6 +185,10 @@ pub struct TodayTodo {
     pub bucket: TodayBucket,
     pub rank: i64,
     pub origin: RecordOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_day: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_completion: Option<String>,
     pub delegation: Option<TodayDelegation>,
     pub updated_at: String,
     pub revision: String,
@@ -428,6 +448,8 @@ impl Workspace {
                                 None,
                                 None,
                             )?,
+                            added_day: None,
+                            seen_completion: None,
                             delegation: None,
                             revision: String::new(),
                             updated_at: time,
@@ -440,6 +462,19 @@ impl Workspace {
                 }
                 if matches!(todo.target, TodayTarget::Record { .. }) {
                     todo.source_title = Some(source.title.clone());
+                }
+                if let TodayTarget::Record {
+                    kind: TodayRecordKind::Ticket,
+                    id,
+                } = &todo.target
+                    && (previous.is_none() || todo.deleted_at.is_some())
+                {
+                    todo.added_day = Some(self.today_day(Local::now())?);
+                    todo.seen_completion = if source.status == Some(Status::Done) {
+                        crate::history::current_status_origin(connection, id, "Done")?
+                    } else {
+                        None
+                    };
                 }
                 todo.bucket = day;
                 todo.rank = position(connection, day, &todo.id, None, None)?;
@@ -1028,14 +1063,22 @@ pub(crate) fn record_ticket_status(
     let target = TodayTarget::ticket(id);
     let todo_id = target.todo_id()?;
     let todo = load_todo(connection, &todo_id)?.filter(|todo| todo.deleted_at.is_none());
-    let day = current_day(connection, Local::now())?;
+    let local = Local::now();
+    let day = current_day(connection, local)?;
     if before == Status::Done || after == Status::Done {
+        let wall_day = today_date(local.naive_local())?;
+        let rollback = (wall_day < day).then(|| wall_day.to_string());
+        // A peer may receive all of a day's origins without seeing each ticket snapshot.
         connection.execute(
-            "UPDATE record_origins SET today_day = ?2 WHERE id = (
+            "UPDATE record_origins SET today_day = ?2, today_wall_day = ?4, today_order = (
+                 SELECT MIN(COALESCE(MAX(o.today_order), 0) + 1, ?3)
+                 FROM record_origins o
+                 WHERE o.kind = 'status' AND o.ticket_id = ?1 AND o.today_day = ?2
+             ) WHERE id = (
                  SELECT origin_id FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
                  ORDER BY number DESC LIMIT 1
              )",
-            params![id, day.to_string()],
+            params![id, day.to_string(), u32::MAX, rollback],
         )?;
     }
     if todo.is_none() && (!local_person || after != Status::InProgress) {
@@ -1056,6 +1099,8 @@ pub(crate) fn record_ticket_status(
             note: None,
             bucket,
             origin: provenance::RecordOrigin::capture(connection, time.clone(), None, None)?,
+            added_day: Some(day),
+            seen_completion: None,
             delegation: None,
             updated_at: time,
             revision: String::new(),
@@ -1081,9 +1126,10 @@ fn reconcile_ticket_on_day(
     else {
         return Ok(());
     };
-    let transition: Option<(String, String, String, Option<String>)> = connection
+    let transition = connection
         .query_row(
-            "SELECT t.status, COALESCE(o.created_at, h.timestamp), COALESCE(o.id, h.timestamp), o.today_day
+            "SELECT t.status, COALESCE(o.created_at, h.timestamp), COALESCE(o.id, h.timestamp),
+                    o.today_day, o.today_wall_day IS NOT NULL
          FROM tickets t JOIN ticket_history h ON h.number = (
              SELECT latest.number FROM ticket_history latest
              WHERE latest.ticket_id = t.id AND latest.kind = 'status'
@@ -1094,10 +1140,18 @@ fn reconcile_ticket_on_day(
          WHERE t.id = ?1 AND t.trashed = 0 AND t.status = h.to_value
            AND (h.sync_snapshot = 0 OR h.origin_id IS NULL OR o.id IS NOT NULL)",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((status, time, origin, saved_day)) = transition else {
+    let Some((status, time, origin, saved_day, rolled_back)) = transition else {
         return Ok(());
     };
     let instant = DateTime::parse_from_rfc3339(&time)
@@ -1112,12 +1166,18 @@ fn reconcile_ticket_on_day(
     if previous.as_ref().is_some_and(|tick| !tick.automatic) {
         return Ok(());
     }
+    // During a recorded rollback, only the effective day and a completion the
+    // adding device already saw can establish that the to-do is newer.
+    let added_after_completion = recorded_here.is_none()
+        && (todo.seen_completion.as_deref() == Some(origin.as_str())
+            || todo.added_day.is_some_and(|added| added > day)
+            || ((!rolled_back || todo.added_day.is_none())
+                && DateTime::parse_from_rfc3339(&todo.origin.created_at)
+                    .is_ok_and(|created| created > instant)));
     if previous.is_none()
         && (!done
             || !matches!(todo.bucket, TodayBucket::Date(date) if date <= day)
-            || (recorded_here.is_none()
-                && DateTime::parse_from_rfc3339(&todo.origin.created_at)
-                    .is_ok_and(|created| created > instant)))
+            || added_after_completion)
     {
         return Ok(());
     }
@@ -1434,6 +1494,8 @@ impl Workspace {
                                 source_label: None,
                                 work_action: None,
                             },
+                            added_day: None,
+                            seen_completion: None,
                             delegation: None,
                             updated_at: due_at.clone(),
                             revision,
@@ -1586,18 +1648,26 @@ impl Workspace {
             let transitions = "SELECT t.id, t.reference, t.title,
                      COALESCE(o.today_day, date(h.timestamp, 'localtime', '-4 hours')) AS day,
                      COALESCE(h.editing_agent, o.actor) AS agent, h.to_value AS status,
-                     julianday(h.timestamp) AS instant, h.origin_id, h.number
+                     julianday(h.timestamp) AS instant, h.origin_id, h.number, o.today_order
                  FROM visible_ticket_history h JOIN tickets t ON t.id = h.ticket_id
                  LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
                  WHERE h.kind = 'status' AND h.from_value <> h.to_value AND t.trashed = 0
+                   AND (h.from_value = 'Done' OR h.to_value = 'Done')
                    AND NOT EXISTS (SELECT 1 FROM external_ownership e
                                    WHERE e.ticket_id = t.id AND e.authority = 'external')";
+            // Compare a numbered sequence to legacy transitions at its latest wall time.
             let mut page = self.connection.prepare_cached(&format!(
-                "WITH transitions AS ({transitions}), latest AS (
-                     SELECT *, row_number() OVER (
-                         PARTITION BY id, day ORDER BY instant DESC, origin_id DESC, number DESC
-                     ) AS position
+                "WITH transitions AS ({transitions}), ordered AS (
+                     SELECT *, CASE WHEN today_order IS NULL THEN instant ELSE
+                         MAX(CASE WHEN today_order IS NOT NULL THEN instant END)
+                             OVER (PARTITION BY id, day)
+                     END AS order_instant
                      FROM transitions WHERE day < ?1
+                 ), latest AS (
+                     SELECT *, row_number() OVER (
+                         PARTITION BY id, day ORDER BY order_instant DESC, today_order DESC, origin_id DESC, number DESC
+                     ) AS position
+                     FROM ordered
                  ), completions AS (
                      SELECT * FROM latest WHERE position = 1 AND status = 'Done'
                  ), page AS (
