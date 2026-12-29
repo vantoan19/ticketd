@@ -198,26 +198,7 @@ pub(crate) fn validate_current(db: &Connection, version: i64) -> Result<(), Erro
             }
         }
         if connectors {
-            let mut statement = db.prepare(
-                "SELECT connector, address, field, reference, plain FROM connector_sign_ins",
-            )?;
-            let mut rows = statement.query([])?;
-            while let Some(row) = rows.next()? {
-                let _: (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
-                let key: Option<String> = row.get(3)?;
-                let plain: Option<String> = row.get(4)?;
-                match (key, plain) {
-                    (Some(_), None) => {
-                        reference(row, 3)?;
-                    }
-                    (None, Some(_)) => {}
-                    _ => {
-                        return Err(Error::Backup(
-                            "a connector sign-in record is invalid".into(),
-                        ));
-                    }
-                }
-            }
+            crate::connector_setup::storage::validate_saved(db)?;
             let mut statement = db.prepare("SELECT reference FROM keychain_leftovers")?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {

@@ -78,7 +78,7 @@ fn expires_in(seconds: u64) -> u64 {
         + seconds
 }
 
-fn install(workspace: &Workspace, server: &OAuthServer, expires_at: Option<u64>) {
+fn install(workspace: &mut Workspace, server: &OAuthServer, expires_at: Option<u64>) {
     install_grant(
         workspace,
         server.address,
@@ -96,7 +96,7 @@ fn install(workspace: &Workspace, server: &OAuthServer, expires_at: Option<u64>)
     );
 }
 
-fn install_grant(workspace: &Workspace, address: &'static str, grant: BrowserGrant) {
+fn install_grant(workspace: &mut Workspace, address: &'static str, grant: BrowserGrant) {
     let checked = workspace
         .begin_plugin_connector_browser_sign_in(PluginConnectorId::Linear)
         .unwrap()
@@ -112,9 +112,9 @@ fn simultaneous_callers_use_the_same_saved_rotation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let server = OAuthServer::new();
-    install(&workspace, &server, Some(1));
+    install(&mut workspace, &server, Some(1));
     let first = workspace.linear_credentials(server.address).unwrap();
     let second = workspace.linear_credentials(server.address).unwrap();
     drop(workspace);
@@ -172,9 +172,9 @@ fn simultaneous_callers_use_the_same_saved_rotation() {
 fn a_late_refusal_uses_the_rotation_without_retiring_the_original_call() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
-    let workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    let mut workspace = open(&path, &Arc::new(MemoryKeychain::default()));
     let server = OAuthServer::new();
-    install(&workspace, &server, None);
+    install(&mut workspace, &server, None);
     let active = workspace.linear_credentials(server.address).unwrap();
     let other_chat = workspace.linear_credentials(server.address).unwrap();
     drop(workspace);
@@ -216,9 +216,9 @@ fn oauth_refusal_ends_the_sign_in_but_service_and_network_failures_preserve_it()
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspace.ticketd");
         let keychain = Arc::new(MemoryKeychain::default());
-        let workspace = open(&path, &keychain);
+        let mut workspace = open(&path, &keychain);
         let server = OAuthServer::new();
-        install(&workspace, &server, Some(1));
+        install(&mut workspace, &server, Some(1));
         let saved = workspace.linear_credentials(server.address).unwrap();
         drop(workspace);
         let failure = std::thread::scope(|scope| {
@@ -247,9 +247,9 @@ fn a_temporary_renewal_failure_only_falls_back_to_an_unrefused_token_with_time_l
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let server = OAuthServer::new();
-    install(&workspace, &server, Some(expires_in(55)));
+    install(&mut workspace, &server, Some(expires_in(55)));
     let address = server.address;
     let saved = workspace.linear_credentials(address).unwrap();
     drop(workspace);
@@ -278,9 +278,9 @@ fn disconnect_removes_the_sign_in_before_revoking_its_registered_client_token() 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let server = OAuthServer::new();
-    install(&workspace, &server, None);
+    install(&mut workspace, &server, None);
     let saved = workspace.linear_credentials(server.address).unwrap();
     let (status, revoke) = workspace
         .disconnect_plugin_connector_with_grant(PluginConnectorId::Linear)
@@ -326,10 +326,10 @@ fn disconnect_removes_the_sign_in_before_revoking_its_registered_client_token() 
 fn disconnecting_a_client_without_revocation_only_unlinks_locally() {
     let directory = tempfile::tempdir().unwrap();
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
+    let mut workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
     let mut grant = browser_grant();
     grant.revocation_endpoint = None;
-    install_grant(&workspace, ADDRESS, grant);
+    install_grant(&mut workspace, ADDRESS, grant);
     let (status, revoke) = workspace
         .disconnect_plugin_connector_with_grant(PluginConnectorId::Linear)
         .unwrap();
@@ -342,7 +342,7 @@ fn disconnecting_a_client_without_revocation_only_unlinks_locally() {
 async fn a_refused_pasted_key_does_not_retire_a_replacement_connection() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
-    let workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    let mut workspace = open(&path, &Arc::new(MemoryKeychain::default()));
     workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
         .unwrap();
@@ -382,9 +382,9 @@ fn a_rotation_that_could_not_be_saved_does_not_escape_the_keeper() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let server = OAuthServer::new();
-    install(&workspace, &server, Some(1));
+    install(&mut workspace, &server, Some(1));
     let saved = workspace.linear_credentials(server.address).unwrap();
     drop(workspace);
 
@@ -411,9 +411,9 @@ fn renewal_requires_a_distinct_token_after_refusal_even_after_reopen() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let server = OAuthServer::new();
-    install(&workspace, &server, None);
+    install(&mut workspace, &server, None);
     let saved = workspace.linear_credentials(server.address).unwrap();
     drop(workspace);
     let refused = saved.read().unwrap();

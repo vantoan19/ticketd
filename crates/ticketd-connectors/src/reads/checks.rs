@@ -87,32 +87,36 @@ impl ConnectionCheck<'_> {
         permit.policy = Some(
             tokio::task::spawn_blocking(move || {
                 let workspace = store().map_err(|_| ReadError::stopped())?;
-                let shape = server
-                    .policy_tools(&workspace)
-                    .into_iter()
-                    .find(|entry| entry.tool == tool && entry.kind == ToolKind::Read)
-                    .ok_or_else(changed_tool)?;
-                let setting = workspace
-                    .connector_tool_setting(&shape)
-                    .map_err(|_| ReadError::stopped())?
-                    .ok_or_else(changed_tool)?;
-                if caller.run_id.is_none()
-                    && !workspace
-                        .connector_read_allowed(&setting.key, &caller.chat_id, None)
-                        .map_err(|_| ReadError::stopped())?
-                {
-                    return Err(blocked_tool());
-                }
-                let generation = workspace
-                    .chat_change_cursor()
-                    .map_err(|_| ReadError::stopped())?
-                    .0;
+                let (shape, key, generation) = workspace
+                    .read(|workspace| {
+                        let Some(shape) = server
+                            .policy_tools(workspace)?
+                            .into_iter()
+                            .find(|entry| entry.tool == tool && entry.kind == ToolKind::Read)
+                        else {
+                            return Ok(Err(changed_tool()));
+                        };
+                        let Some(setting) = workspace.connector_tool_setting(&shape)? else {
+                            return Ok(Err(changed_tool()));
+                        };
+                        if caller.run_id.is_none()
+                            && !workspace.connector_read_allowed(
+                                &setting.key,
+                                &caller.chat_id,
+                                None,
+                            )?
+                        {
+                            return Ok(Err(blocked_tool()));
+                        }
+                        Ok(Ok((shape, setting.key, workspace.chat_change_cursor()?.0)))
+                    })
+                    .map_err(|_| ReadError::stopped())??;
                 drop(workspace);
                 Ok(ReadPolicy {
                     store,
                     server,
                     shape,
-                    key: setting.key,
+                    key,
                     approval: None,
                     generation,
                 })

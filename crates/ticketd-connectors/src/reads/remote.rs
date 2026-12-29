@@ -284,13 +284,18 @@ impl RemoteRead {
             .collect()
     }
 
-    fn policy(&self, workspace: &Workspace, tools: Vec<ReadTool>) -> Vec<ReviewedConnectorTool> {
-        let Ok(Some(checked)) =
-            workspace.connector_tool_inventory(self.adapter.id(), self.adapter.binding_address())
+    fn policy(
+        &self,
+        workspace: &Workspace,
+        tools: Vec<ReadTool>,
+    ) -> Result<Vec<ReviewedConnectorTool>, ticketd_core::Error> {
+        let Some(checked) = workspace
+            .connector_tool_inventory(self.adapter.id(), self.adapter.binding_address())?
         else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        self.selected(tools, &checked)
+        Ok(self
+            .selected(tools, &checked)
             .into_iter()
             .map(|(tool, schema)| {
                 ReviewedConnectorTool::new(
@@ -301,7 +306,7 @@ impl RemoteRead {
                     &self.adapter.shape_for_review(&schema),
                 )
             })
-            .collect()
+            .collect())
     }
 
     pub(super) fn change_tools(&self) -> Vec<ReadTool> {
@@ -312,7 +317,10 @@ impl RemoteRead {
             .collect()
     }
 
-    pub(super) fn change_policy(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
+    pub(super) fn change_policy(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<Vec<ReviewedConnectorTool>, ticketd_core::Error> {
         self.policy(workspace, self.change_tools())
     }
 
@@ -820,7 +828,14 @@ impl ReadServer for RemoteRead {
         tools
     }
 
-    fn policy_tools(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
+    fn uses_saved_review(&self) -> bool {
+        true
+    }
+
+    fn policy_tools(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<Vec<ReviewedConnectorTool>, ticketd_core::Error> {
         self.policy(workspace, self.tools())
     }
 

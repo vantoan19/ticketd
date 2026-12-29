@@ -193,7 +193,7 @@ impl Workspace {
     }
 
     pub fn complete_program_connector_sign_in(
-        &self,
+        &mut self,
         pending: PendingProgramSignIn,
         registry: &PluginRegistry,
         tools: Vec<FolderTool>,

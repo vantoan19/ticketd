@@ -193,7 +193,7 @@ impl Workspace {
     }
 
     pub fn complete_linear_source_sign_in(
-        &self,
+        &mut self,
         registry: &ExtensionRegistry,
         sign_in: CheckedLinearSourceSignIn,
     ) -> Result<PluginConnector, Error> {

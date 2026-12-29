@@ -19,17 +19,71 @@ pub(super) fn approval_tool_label(setting: &ConnectorToolSetting) -> Option<Stri
 }
 
 impl ReadBroker {
-    pub(super) fn reviewed_inventory(
+    fn reviewed_inventory(
         &self,
         workspace: &Workspace,
         connector: &str,
-    ) -> Vec<ReviewedConnectorTool> {
-        let mut inventory = self
-            .server(connector)
-            .map(|server| server.policy_tools(workspace))
-            .unwrap_or_default();
-        inventory.extend(self.changes.reviewed_tools(workspace, connector));
-        inventory
+        server: Option<&dyn ReadServer>,
+    ) -> Result<Vec<ReviewedConnectorTool>, ticketd_core::Error> {
+        let mut inventory = match server {
+            Some(server) => server.policy_tools(workspace)?,
+            None => Vec::new(),
+        };
+        inventory.extend(self.changes.reviewed_tools(workspace, connector)?);
+        Ok(inventory)
+    }
+
+    /// Remote sign-in and refresh commit reviews together with the inventory.
+    /// An observer can only use the review that matches its binding snapshot.
+    fn saved_reviews(
+        &self,
+        workspace: &Workspace,
+        connector: &str,
+        server: Option<&dyn ReadServer>,
+    ) -> Result<Vec<(ConnectorToolSetting, ReviewedConnectorTool)>, ticketd_core::Error> {
+        workspace.read(|workspace| {
+            let mut reviews = Vec::new();
+            for shape in self.reviewed_inventory(workspace, connector, server)? {
+                if let Some(setting) = workspace.connector_tool_setting(&shape)? {
+                    reviews.push((setting, shape));
+                }
+            }
+            Ok(reviews)
+        })
+    }
+
+    pub(super) fn saved_tool_settings(
+        &self,
+        workspace: &Workspace,
+        connector: &str,
+    ) -> Result<Vec<ConnectorToolSetting>, ticketd_core::Error> {
+        let server = self.server(connector);
+        Ok(self
+            .saved_reviews(workspace, connector, server.as_deref())?
+            .into_iter()
+            .map(|(setting, _)| setting)
+            .collect())
+    }
+
+    fn resolve_reviews(
+        &self,
+        workspace: &mut Workspace,
+        connector: &str,
+    ) -> Result<Vec<(ConnectorToolSetting, ReviewedConnectorTool)>, ticketd_core::Error> {
+        let server = self.server(connector);
+        if server
+            .as_ref()
+            .is_some_and(|server| server.uses_saved_review())
+        {
+            return self.saved_reviews(workspace, connector, server.as_deref());
+        }
+        if server.is_none() && connector != ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR {
+            return Ok(Vec::new());
+        }
+        // Development and injected adapters have no persisted sign-in.
+        let inventory = self.reviewed_inventory(workspace, connector, server.as_deref())?;
+        let settings = workspace.review_connector_tools(connector, &inventory)?;
+        Ok(settings.into_iter().zip(inventory).collect())
     }
 
     pub fn tool_settings(
@@ -37,8 +91,11 @@ impl ReadBroker {
         connector: &str,
     ) -> Result<Vec<ConnectorToolSetting>, ticketd_core::Error> {
         let mut workspace = (self.open_workspace)()?;
-        let inventory = self.reviewed_inventory(&workspace, connector);
-        workspace.review_connector_tools(connector, &inventory)
+        Ok(self
+            .resolve_reviews(&mut workspace, connector)?
+            .into_iter()
+            .map(|(setting, _)| setting)
+            .collect())
     }
 
     pub fn choose_tools(
@@ -49,14 +106,11 @@ impl ReadBroker {
         choice: ToolChoice,
     ) -> Result<Vec<ConnectorToolSetting>, ticketd_core::Error> {
         let mut workspace = (self.open_workspace)()?;
-        let inventory = self.reviewed_inventory(&workspace, connector);
-        let settings = workspace.review_connector_tools(connector, &inventory)?;
-        let keys: Vec<_> = settings
+        let reviews = self.resolve_reviews(&mut workspace, connector)?;
+        let keys: Vec<_> = reviews
             .into_iter()
-            .filter(|setting| {
-                setting.key.kind == kind && tool.as_ref().is_none_or(|tool| &setting.key == tool)
-            })
-            .map(|setting| setting.key)
+            .map(|(setting, _)| setting.key)
+            .filter(|key| key.kind == kind && tool.as_ref().is_none_or(|tool| key == tool))
             .collect();
         if tool.is_some() && keys.is_empty() {
             return Err(ticketd_core::Error::Chat(
@@ -64,7 +118,11 @@ impl ReadBroker {
             ));
         }
         workspace.choose_connector_tools(&keys, tool.is_some(), choice)?;
-        workspace.review_connector_tools(connector, &inventory)
+        Ok(self
+            .resolve_reviews(&mut workspace, connector)?
+            .into_iter()
+            .map(|(setting, _)| setting)
+            .collect())
     }
 
     pub(super) fn review_selection(
@@ -73,13 +131,10 @@ impl ReadBroker {
         connector: &str,
         tool: &str,
     ) -> Result<Option<(ConnectorToolSetting, ReviewedConnectorTool)>, ticketd_core::Error> {
-        let inventory = self.reviewed_inventory(workspace, connector);
-        let settings = workspace.review_connector_tools(connector, &inventory)?;
-        let setting = settings
+        Ok(self
+            .resolve_reviews(workspace, connector)?
             .into_iter()
-            .find(|setting| setting.key.tool == tool);
-        let shape = inventory.into_iter().find(|entry| entry.tool == tool);
-        Ok(setting.zip(shape))
+            .find(|(setting, _)| setting.key.tool == tool))
     }
 
     pub(super) async fn decide(
@@ -113,30 +168,28 @@ pub(super) struct ReadPolicy {
 impl ReadPolicy {
     pub(super) fn check(&self, caller: &ReadCaller) -> Result<WorkspaceGuard, ReadError> {
         let workspace = (self.store)().map_err(|_| ReadError::stopped())?;
-        if workspace
-            .chat_change_cursor()
-            .map_err(|_| ReadError::stopped())?
-            .0
-            != self.generation
-        {
-            return Err(ReadError::stopped());
-        }
-        if !self.server.policy_tools(&workspace).contains(&self.shape) {
-            return Err(changed_tool());
-        }
-        if caller.run_id.is_some() {
-            if !caller
-                .automation_allowed(&workspace, &self.key)
-                .map_err(|_| ReadError::stopped())?
-            {
-                return Err(automation_blocked());
-            }
-        } else if !workspace
-            .connector_read_allowed(&self.key, &caller.chat_id, self.approval.as_ref())
-            .map_err(|_| ReadError::stopped())?
-        {
-            return Err(blocked_tool());
-        }
+        workspace
+            .read(|workspace| {
+                if workspace.chat_change_cursor()?.0 != self.generation {
+                    return Ok(Err(ReadError::stopped()));
+                }
+                if !self.server.policy_tools(workspace)?.contains(&self.shape) {
+                    return Ok(Err(changed_tool()));
+                }
+                if caller.run_id.is_some() {
+                    if !caller.automation_allowed(workspace, &self.key)? {
+                        return Ok(Err(automation_blocked()));
+                    }
+                } else if !workspace.connector_read_allowed(
+                    &self.key,
+                    &caller.chat_id,
+                    self.approval.as_ref(),
+                )? {
+                    return Ok(Err(blocked_tool()));
+                }
+                Ok(Ok(()))
+            })
+            .map_err(|_| ReadError::stopped())??;
         Ok(workspace)
     }
 }

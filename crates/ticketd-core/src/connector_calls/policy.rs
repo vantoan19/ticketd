@@ -205,6 +205,10 @@ pub(crate) fn forget(db: &Connection, connector: &str) -> Result<(), Error> {
         "DELETE FROM connector_tool_settings WHERE connector = ?1",
         [connector],
     )?;
+    db.execute(
+        "DELETE FROM automation_connector_choices WHERE connector = ?1",
+        [connector],
+    )?;
     Ok(())
 }
 
@@ -392,12 +396,17 @@ impl Workspace {
                 if key.kind == ToolKind::Delete && selected == ToolChoice::Allow {
                     return Err(crate::Error::Chat("Delete tools must ask before running".into()));
                 }
-                db.execute(
+                let updated = db.execute(
                     "UPDATE connector_tool_settings SET choice = ?1, review = NULL, always_at = NULL
                      WHERE connector = ?2 AND tool = ?3 AND revision = ?4
                        AND kind = ?5 AND active AND (?6 OR review IS NULL)",
                     params![selected.name(), key.connector, key.tool, key.revision, key.kind.name(), single],
                 )?;
+                if single && updated == 0 {
+                    return Err(crate::Error::Chat(
+                        "This tool changed. Reopen its settings and choose again.".into(),
+                    ));
+                }
             }
             Ok(())
         })

@@ -150,16 +150,16 @@ impl Changes {
         &self,
         workspace: &ticketd_core::Workspace,
         connector: &str,
-    ) -> Vec<ReviewedConnectorTool> {
+    ) -> Result<Vec<ReviewedConnectorTool>, ticketd_core::Error> {
         match self.lane(connector).map(|lane| lane.server) {
-            Some(ChangeServer::Development(adapter)) => adapter
+            Some(ChangeServer::Development(adapter)) => Ok(adapter
                 .tools()
                 .iter()
                 .filter(|tool| tool.connector == connector)
                 .map(|tool| tool.reviewed(adapter.kind(&tool.tool)))
-                .collect(),
+                .collect()),
             Some(ChangeServer::Remote(adapter)) => adapter.change_policy(workspace),
-            None => Vec::new(),
+            None => Ok(Vec::new()),
         }
     }
 

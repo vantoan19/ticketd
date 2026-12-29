@@ -499,51 +499,52 @@ impl Workspace {
         owner: &ChangeOwner,
         id: Uuid,
     ) -> Result<Option<ChangeRecord>, Error> {
-        ensure_generation(&self.connection, owner)?;
-        let result = self
-            .connection
-            .query_row(
-                "SELECT id, state, link, why, next
+        crate::read_scope::run(&self.connection, |db| {
+            ensure_generation(db, owner)?;
+            let result = db
+                .query_row(
+                    "SELECT id, state, link, why, next
              FROM connector_calls
              WHERE id = COALESCE((SELECT call_id FROM connector_call_aliases WHERE id = ?1), ?1)
                AND kind <> 'read' AND chat_id = ?2 AND run_id IS ?3 AND generation = ?4",
-                params![
-                    id.to_string(),
-                    owner.chat_id,
-                    owner.run_id,
-                    owner.generation
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        result
-            .map(|(id, state, link, why, next)| {
-                let state = match state.as_str() {
-                    "waiting" | "sending" => CallState::Waiting,
-                    "made" => CallState::Made,
-                    "not_made" => CallState::NotMade,
-                    "not_confirmed" => CallState::NotConfirmed,
-                    "blocked" => CallState::Blocked,
-                    _ => return Err(Error::Chat("Unexpected connector change state.".into())),
-                };
-                Ok(ChangeRecord {
-                    id: Uuid::parse_str(&id)
-                        .map_err(|_| Error::Chat("Invalid connector change ID.".into()))?,
-                    state,
-                    link,
-                    why,
-                    next,
+                    params![
+                        id.to_string(),
+                        owner.chat_id,
+                        owner.run_id,
+                        owner.generation
+                    ],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            result
+                .map(|(id, state, link, why, next)| {
+                    let state = match state.as_str() {
+                        "waiting" | "sending" => CallState::Waiting,
+                        "made" => CallState::Made,
+                        "not_made" => CallState::NotMade,
+                        "not_confirmed" => CallState::NotConfirmed,
+                        "blocked" => CallState::Blocked,
+                        _ => return Err(Error::Chat("Unexpected connector change state.".into())),
+                    };
+                    Ok(ChangeRecord {
+                        id: Uuid::parse_str(&id)
+                            .map_err(|_| Error::Chat("Invalid connector change ID.".into()))?,
+                        state,
+                        link,
+                        why,
+                        next,
+                    })
                 })
-            })
-            .transpose()
+                .transpose()
+        })
     }
 
     /// Pending summaries, for delivery with a later message in the same Chat.
@@ -787,7 +788,7 @@ impl Workspace {
         chat: &str,
         approval: Option<&ConnectorApproval>,
     ) -> Result<bool, Error> {
-        read_allowed(&self.connection, key, chat, approval)
+        crate::read_scope::run(&self.connection, |db| read_allowed(db, key, chat, approval))
     }
 
     pub fn dispatch_connector_read<T>(

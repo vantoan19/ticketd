@@ -261,7 +261,7 @@ impl Workspace {
         agent: &str,
         key: &ConnectorToolKey,
     ) -> Result<bool, Error> {
-        allowed(&self.connection, chat, run, agent, key)
+        crate::read_scope::run(&self.connection, |db| allowed(db, chat, run, agent, key))
     }
     pub fn dispatch_automation_connector_read<T>(
         &mut self,

@@ -303,7 +303,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             .publish_ticket_from_shell(&engine, &tracker.reference, &options(&tracker.connection))
             .is_err()
     );
-    let plugin = connect(&workspace, &registry);
+    let plugin = connect(&mut workspace, &registry);
     let chat = workspace
         .create_chat(
             None,
@@ -445,7 +445,10 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     registry.shutdown();
 }
 
-fn connect(workspace: &Workspace, registry: &ExtensionRegistry) -> crate::plugins::ApprovedPlugin {
+fn connect(
+    workspace: &mut Workspace,
+    registry: &ExtensionRegistry,
+) -> crate::plugins::ApprovedPlugin {
     use crate::connector_setup::{FolderTool, ProgramAccount, ToolKind, ToolShape};
     let plugins = registry.plugins();
     let plugin = plugins.list().unwrap().remove(0);
@@ -492,7 +495,7 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
     };
     let tracker = Tracker::new();
     let (mut workspace, registry) = open(tracker.root.path());
-    let plugin = connect(&workspace, &registry);
+    let plugin = connect(&mut workspace, &registry);
     let engine = registry.engine().unwrap();
     let id = ConnectorId::from_plugin(&plugin.folder, "server").unwrap();
     let create = workspace

@@ -663,19 +663,28 @@ impl Workspace {
 
     pub fn plugin_connector(&self, connector: PluginConnectorId) -> Result<PluginConnector, Error> {
         let id = connector.into();
-        let mut saved = storage::read(&self.connection, &id)?;
+        let metadata = || {
+            self.read(|workspace| {
+                Ok((
+                    storage::read(&workspace.connection, &id)?,
+                    workspace.connector_last_used_at(connector.as_str())?,
+                ))
+            })
+        };
+        let (mut saved, mut last_used_at) = metadata()?;
         let mut status = self.connector_status(&saved);
         if status == PluginConnectorStatus::SignInAgain {
             // A concurrent sign-in can displace this reference while the
             // keychain is open. Read the new binding once before asking again.
-            let current = storage::read(&self.connection, &id)?;
+            let (current, current_last_used_at) = metadata()?;
             if current != saved {
                 status = self.connector_status(&current);
                 saved = current;
+                last_used_at = current_last_used_at;
             }
         }
         let mut setup = PluginConnector::saved(connector, status, &saved)?;
-        setup.last_used_at = self.connector_last_used_at(connector.as_str())?;
+        setup.last_used_at = last_used_at;
         Ok(setup)
     }
 
@@ -767,7 +776,7 @@ impl Workspace {
     }
 
     pub fn complete_plugin_connector_sign_in(
-        &self,
+        &mut self,
         checked: CheckedConnectorSignIn,
     ) -> Result<PluginConnector, Error> {
         self.complete_plugin_connector_sign_in_if(checked, || true)
@@ -776,7 +785,7 @@ impl Workspace {
     /// The permission to commit is checked after keychain staging, inside the
     /// same write that will replace the binding. A refusal discards the staged key.
     pub fn complete_plugin_connector_sign_in_if(
-        &self,
+        &mut self,
         checked: CheckedConnectorSignIn,
         allow_commit: impl FnOnce() -> bool,
     ) -> Result<PluginConnector, Error> {
@@ -820,7 +829,7 @@ impl Workspace {
     }
 
     pub fn disconnect_plugin_connector(
-        &self,
+        &mut self,
         connector: PluginConnectorId,
     ) -> Result<PluginConnector, Error> {
         self.disconnect_plugin_connector_with_grant(connector)
@@ -828,7 +837,7 @@ impl Workspace {
     }
 
     pub fn disconnect_plugin_connector_with_grant(
-        &self,
+        &mut self,
         connector: PluginConnectorId,
     ) -> Result<(PluginConnector, Option<BrowserRevocation>), Error> {
         match connector {

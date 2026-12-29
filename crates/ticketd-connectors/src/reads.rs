@@ -213,11 +213,19 @@ pub trait ReadServer: Send + Sync {
         self.tools()
     }
 
-    fn policy_tools(&self, _: &ticketd_core::Workspace) -> Vec<ReviewedConnectorTool> {
-        self.tools()
+    fn policy_tools(
+        &self,
+        _: &ticketd_core::Workspace,
+    ) -> Result<Vec<ReviewedConnectorTool>, ticketd_core::Error> {
+        Ok(self
+            .tools()
             .iter()
             .map(|tool| tool.reviewed(ToolKind::Read))
-            .collect()
+            .collect())
+    }
+
+    fn uses_saved_review(&self) -> bool {
+        false
     }
 
     fn validate_policy_input(
@@ -631,48 +639,53 @@ impl ReadBroker {
         let aliases = self.aliases();
         let matching_aliases = aliases.clone();
         let matching = tokio::task::spawn_blocking(move || {
-            let mut workspace = store()?;
-            let mut matches = Vec::new();
-            let choices = workspace
-                .automation_connector_choices(caller.agent_id.as_deref().unwrap_or_default())?;
-            for (id, server) in inventories {
-                if !choices
-                    .iter()
-                    .any(|choice| choice.connector == id && choice.tool.is_empty())
-                {
-                    continue;
-                }
-                let mut reviewed = server.policy_tools(&workspace);
-                reviewed.extend(mutations.reviewed_tools(&workspace, &id));
-                for tool in workspace.review_connector_tools(&id, &reviewed)? {
-                    if !caller.automation_allowed(&workspace, &tool.key)? {
+            let workspace = store()?;
+            workspace.read(|workspace| {
+                let mut matches = Vec::new();
+                let choices = workspace
+                    .automation_connector_choices(caller.agent_id.as_deref().unwrap_or_default())?;
+                for (id, server) in inventories {
+                    if !choices
+                        .iter()
+                        .any(|choice| choice.connector == id && choice.tool.is_empty())
+                    {
                         continue;
                     }
-                    if let Some(shape) = inventory
-                        .iter()
-                        .find(|shape| shape.connector == id && shape.tool == tool.key.tool)
-                    {
-                        let score = matches_query(shape, &query, &matching_aliases);
-                        if score > 0 || query.is_empty() {
-                            matches.push((score, shape.clone()));
+                    let mut reviewed = server.policy_tools(workspace)?;
+                    reviewed.extend(mutations.reviewed_tools(workspace, &id)?);
+                    for shape in &reviewed {
+                        let Some(tool) = workspace.connector_tool_setting(shape)? else {
+                            continue;
+                        };
+                        if !caller.automation_allowed(workspace, &tool.key)? {
+                            continue;
+                        }
+                        if let Some(shape) = inventory
+                            .iter()
+                            .find(|shape| shape.connector == id && shape.tool == tool.key.tool)
+                        {
+                            let score = matches_query(shape, &query, &matching_aliases);
+                            if score > 0 || query.is_empty() {
+                                matches.push((score, shape.clone()));
+                            }
                         }
                     }
                 }
-            }
-            matches.sort_by(|(left, a), (right, b)| {
-                right.cmp(left).then_with(|| {
-                    (a.connector.as_ref(), &a.tool).cmp(&(b.connector.as_ref(), &b.tool))
-                })
-            });
-            if !query.is_empty() {
-                matches.truncate(10);
-            }
-            Ok::<_, ticketd_core::Error>(
-                matches
-                    .into_iter()
-                    .map(|(_, tool)| tool)
-                    .collect::<Vec<_>>(),
-            )
+                matches.sort_by(|(left, a), (right, b)| {
+                    right.cmp(left).then_with(|| {
+                        (a.connector.as_ref(), &a.tool).cmp(&(b.connector.as_ref(), &b.tool))
+                    })
+                });
+                if !query.is_empty() {
+                    matches.truncate(10);
+                }
+                Ok::<_, ticketd_core::Error>(
+                    matches
+                        .into_iter()
+                        .map(|(_, tool)| tool)
+                        .collect::<Vec<_>>(),
+                )
+            })
         })
         .await;
         if !admission.is_current() {

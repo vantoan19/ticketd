@@ -100,14 +100,23 @@ impl Workspace {
     ) -> Result<FolderConnectorView, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
-        let saved = storage::read(&self.connection, &id)?;
+        let (saved, last_used_at) = self.read(|workspace| {
+            Ok((
+                storage::read(&workspace.connection, &id)?,
+                workspace.connector_last_used_at(id.as_str())?,
+            ))
+        })?;
         let mut status = PluginConnectorStatus::Disconnected;
         if saved.address.as_deref() == Some(plugin.revision.as_str())
             && let Some(binding) = &saved.binding
-            && binding.folder.is_some()
+            && let Some(tools) = &binding.folder
         {
             status = if binding.key_refused {
                 PluginConnectorStatus::SignInAgain
+            } else if tools.is_empty() && saved.program.is_none() {
+                // A hosted connection survives an update while its new tool
+                // listing is pending. A successful hosted check has tools.
+                PluginConnectorStatus::Unavailable
             } else if saved.reference.is_none() {
                 PluginConnectorStatus::Connected
             } else {
@@ -180,7 +189,7 @@ impl Workspace {
                         ),
                     details: server.address.clone(),
                 }),
-            last_used_at: self.connector_last_used_at(id.as_str())?,
+            last_used_at,
         })
     }
 
@@ -207,18 +216,7 @@ impl Workspace {
     ) -> Result<PendingFolderSignIn, Error> {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
-        if values.len() != server.sign_in_fields.len()
-            || server.sign_in_fields.iter().any(|field| {
-                values.get(&field.key).is_none_or(|value| {
-                    value.trim().is_empty()
-                        || value.len() > 4096
-                        || value.chars().any(char::is_control)
-                })
-            })
-            || serde_json::to_vec(&values)?.len() > ticketd_source_sdk::VALUE_LIMIT
-        {
-            return Err(ConnectorFailure::Service(super::SignInError::InvalidKey).into());
-        }
+        validate_values(server, &values)?;
         Ok(PendingFolderSignIn {
             workspace: connector_workspace_path(&self.connection)?,
             before: storage::read(&self.connection, &id)?,
@@ -230,7 +228,7 @@ impl Workspace {
     }
 
     pub fn complete_folder_connector_sign_in(
-        &self,
+        &mut self,
         checked: CheckedFolderSignIn,
         registry: &PluginRegistry,
     ) -> Result<FolderConnectorView, Error> {
@@ -266,16 +264,18 @@ impl Workspace {
             key_refused: false,
             folder: Some(tools),
         };
-        let _writer = self.keys.save_with(
-            &self.connection,
-            values,
-            |_, error| match error {
-                KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()).into(),
-                _ => ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
-            },
-            |tx, staged| {
-                registry
-                    .with_current(&pending.plugin, || {
+        let _writer = registry
+            .with_current(&pending.plugin, || {
+                self.keys.save_with(
+                    &self.connection,
+                    values,
+                    |_, error| match error {
+                        KeychainError::Locked => {
+                            ConnectorFailure::KeychainLocked(error.guidance()).into()
+                        }
+                        _ => ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
+                    },
+                    |tx, staged| {
                         let current = storage::read(tx, &pending.id)?;
                         if current != pending.before {
                             return Err(ConnectorFailure::Changed.into());
@@ -296,11 +296,11 @@ impl Workspace {
                             pending.plugin.added_tools(&pending.server),
                         )?;
                         Ok(current.into_references())
-                    })
-                    .map_err(|_| ConnectorFailure::Damaged)?
-                    .ok_or(ConnectorFailure::Changed)?
-            },
-        )?;
+                    },
+                )
+            })
+            .map_err(|_| ConnectorFailure::Damaged)?
+            .ok_or(ConnectorFailure::Changed)??;
         let server = pending
             .plugin
             .folder
@@ -314,7 +314,7 @@ impl Workspace {
     /// Rebind the saved sign-in to an approved update. This does not read or
     /// copy its secrets. No tool is available until its new inventory is checked.
     pub fn resume_plugin_connector(
-        &self,
+        &mut self,
         registry: &PluginRegistry,
         previous: &ApprovedPlugin,
         updated: &ApprovedPlugin,
@@ -322,9 +322,9 @@ impl Workspace {
     ) -> Result<bool, Error> {
         let id = ConnectorId::from_plugin(&updated.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
-        let _writer = keys::lock_writer(&self.connection)?;
         registry
             .with_current(updated, || {
+                let _writer = keys::lock_writer(&self.connection)?;
                 let tx = crate::write_scope::begin_immediate(&self.connection)?;
                 policy::mark_plugin_changes(&tx, id.as_str(), updated.changed_tools(&server.name))?;
                 if !updated.can_resume(previous, server) {
@@ -385,7 +385,13 @@ impl Workspace {
         let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
             .ok_or(ConnectorFailure::Damaged)?;
         let saved = storage::read(&self.connection, &id)?;
-        if saved.address.as_deref() != Some(plugin.revision.as_str()) {
+        if saved.address.as_deref() != Some(plugin.revision.as_str())
+            || saved.program.is_some()
+            || saved
+                .binding
+                .as_ref()
+                .is_none_or(|binding| binding.key_refused || binding.folder.is_none())
+        {
             return Err(ConnectorFailure::Changed.into());
         }
         let values = match saved.reference {
@@ -394,19 +400,33 @@ impl Workspace {
                     .keys
                     .read(reference)
                     .map_err(super::program::key_error)?;
-                serde_json::from_str(&value)?
+                serde_json::from_str(&value).map_err(|_| ConnectorFailure::Damaged)?
             }
             None => BTreeMap::new(),
         };
-        self.begin_folder_connector_sign_in(plugin, server, values)
+        validate_values(server, &values)?;
+        if saved != storage::read(&self.connection, &id)? {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        Ok(PendingFolderSignIn {
+            workspace: connector_workspace_path(&self.connection)?,
+            before: saved,
+            id,
+            plugin,
+            server: server.name.clone(),
+            values,
+        })
     }
 
     pub fn refresh_resumed_folder_tools(
-        &self,
+        &mut self,
         registry: &PluginRegistry,
         checked: CheckedFolderSignIn,
     ) -> Result<(), Error> {
         let CheckedFolderSignIn { pending, tools } = checked;
+        if connector_workspace_path(&self.connection)? != pending.workspace {
+            return Err(ConnectorFailure::Changed.into());
+        }
         self.refresh_resumed_plugin_tools(
             registry,
             &pending.plugin,
@@ -418,7 +438,7 @@ impl Workspace {
     }
 
     pub fn refresh_resumed_program_tools(
-        &self,
+        &mut self,
         registry: &PluginRegistry,
         plugin: &ApprovedPlugin,
         server: &ServerEntry,
@@ -443,7 +463,7 @@ impl Workspace {
     }
 
     fn refresh_resumed_plugin_tools(
-        &self,
+        &mut self,
         registry: &PluginRegistry,
         plugin: &ApprovedPlugin,
         server: &str,
@@ -451,9 +471,9 @@ impl Workspace {
         saved: Snapshot,
         tools: Vec<FolderTool>,
     ) -> Result<(), Error> {
-        let _writer = keys::lock_writer(&self.connection)?;
         registry
             .with_current(plugin, || {
+                let _writer = keys::lock_writer(&self.connection)?;
                 let tx = crate::write_scope::begin_immediate(&self.connection)?;
                 if storage::read(&tx, id)? != saved {
                     return Err(ConnectorFailure::Changed.into());
@@ -499,7 +519,7 @@ impl Workspace {
     }
 
     pub fn disconnect_folder_connector(
-        &self,
+        &mut self,
         plugin: &ApprovedPlugin,
         server: &ServerEntry,
     ) -> Result<FolderConnectorView, Error> {
@@ -529,4 +549,18 @@ impl Workspace {
         self.keys.clean_pending(&self.connection);
         self.folder_connector_view(plugin, server)
     }
+}
+
+fn validate_values(server: &ServerEntry, values: &BTreeMap<String, String>) -> Result<(), Error> {
+    if values.len() != server.sign_in_fields.len()
+        || server.sign_in_fields.iter().any(|field| {
+            values.get(&field.key).is_none_or(|value| {
+                value.trim().is_empty() || value.len() > 4096 || value.chars().any(char::is_control)
+            })
+        })
+        || serde_json::to_vec(values)?.len() > ticketd_source_sdk::VALUE_LIMIT
+    {
+        return Err(ConnectorFailure::Service(super::SignInError::InvalidKey).into());
+    }
+    Ok(())
 }

@@ -568,9 +568,43 @@ mod tests {
             Default::default(),
         );
         adapter.tools = tools;
+        let adapter = Arc::new(adapter);
         let id = adapter.id().as_str().to_owned();
-        broker.register_remote_connector(Arc::new(adapter), true);
-        assert_eq!(broker.tool_settings(&id).unwrap().len(), 5);
+        broker.register_remote_connector(adapter.clone(), true);
+        let settings = broker.tool_settings(&id).unwrap();
+        assert_eq!(settings.len(), 5);
+        let send = settings
+            .iter()
+            .find(|setting| setting.key.tool == "service_send")
+            .unwrap();
+        broker
+            .choose_tools(
+                &id,
+                ToolKind::Send,
+                Some(send.key.clone()),
+                ticketd_core::connector_calls::ToolChoice::Block,
+            )
+            .unwrap();
+
+        let partial_session = Arc::clone(&session);
+        let partial = crate::reads::ReadBroker::new(
+            Arc::new(move || partial_session.workspace()),
+            Default::default(),
+        );
+        partial.register_remote_connector(adapter, false);
+        assert_eq!(partial.tool_settings(&id).unwrap().len(), 1);
+
+        let current = broker.tool_settings(&id).unwrap();
+        let current = current
+            .iter()
+            .find(|setting| setting.key.tool == "service_send")
+            .unwrap();
+        assert_eq!(current.key, send.key);
+        assert!(current.review.is_none());
+        assert_eq!(
+            current.choice,
+            ticketd_core::connector_calls::ToolChoice::Block
+        );
         let agent = session
             .write(|workspace| {
                 let agent = workspace.create_new_automation_agent()?;

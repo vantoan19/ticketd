@@ -8,12 +8,25 @@ use super::{API_KEY, BROWSER_GRANT, Binding, ConnectorFailure, ConnectorId, Snap
 const PROGRAM_KEY: &str = "program-key:";
 
 pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error> {
+    read_saved(db, id.as_str())
+}
+
+pub(crate) fn validate_saved(db: &Connection) -> Result<(), Error> {
+    let mut statement = db.prepare("SELECT DISTINCT connector FROM connector_sign_ins")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        read_saved(db, &row.get::<_, String>(0)?)?;
+    }
+    Ok(())
+}
+
+fn read_saved(db: &Connection, connector: &str) -> Result<Snapshot, Error> {
     // Read the revision, account, tool inventory, destination and reference in
     // a single SQLite snapshot without opening a transaction across service I/O.
     let mut query = db.prepare_cached(
         "SELECT address, field, reference, plain FROM connector_sign_ins WHERE connector = ?1",
     )?;
-    let mut rows = query.query([id.as_str()])?;
+    let mut rows = query.query([connector])?;
     let mut snapshot = Snapshot::default();
     while let Some(row) = rows.next()? {
         let address: String = row.get(0)?;
@@ -61,7 +74,7 @@ pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error>
             _ => false,
         };
         let folder_consistent = binding.folder.as_ref().is_none_or(|_| {
-            id.as_str().starts_with("plugin:")
+            connector.starts_with("plugin:")
                 && binding.sign_in.is_none()
                 && binding.browser_tools.is_none()
                 && binding.browser_account.is_none()

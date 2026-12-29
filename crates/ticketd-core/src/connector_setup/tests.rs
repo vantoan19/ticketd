@@ -19,6 +19,7 @@ struct MemoryKeychain {
     entries: Mutex<HashMap<Uuid, Vec<u8>>>,
     locked: Mutex<bool>,
     fail_put: Mutex<bool>,
+    on_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Keychain for MemoryKeychain {
@@ -36,12 +37,12 @@ impl Keychain for MemoryKeychain {
         if *self.locked.lock().unwrap() {
             return Err(KeychainError::Locked);
         }
-        self.entries
-            .lock()
-            .unwrap()
-            .get(&id)
-            .cloned()
-            .ok_or(KeychainError::Missing)
+        let value = self.entries.lock().unwrap().get(&id).cloned();
+        let on_read = self.on_read.lock().unwrap().take();
+        if let Some(on_read) = on_read {
+            on_read();
+        }
+        value.ok_or(KeychainError::Missing)
     }
     fn delete(&self, id: Uuid) -> Result<(), KeychainError> {
         if *self.locked.lock().unwrap() {
@@ -93,7 +94,7 @@ async fn refused_replacement_leaves_the_current_sign_in_and_key_intact() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     assert_eq!(
         workspace.linear_connector().unwrap().status,
         PluginConnectorStatus::Disconnected
@@ -121,11 +122,11 @@ async fn the_latest_connector_choice_wins_and_displaced_keys_are_cleaned_up() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
 
     let stale = checked(begin(&workspace, PLANTED), "Riley Hart").await;
     let winning = checked(begin(&workspace, REPLACEMENT), "Mika Vale").await;
-    let second = open(&path, &keychain);
+    let mut second = open(&path, &keychain);
     second.complete_plugin_connector_sign_in(winning).unwrap();
     let refused = workspace
         .complete_plugin_connector_sign_in(stale)
@@ -166,7 +167,7 @@ async fn locked_keychain_does_not_end_the_sign_in_and_retries_deletion_on_reopen
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("workspace.sqlite3");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
         .unwrap();
@@ -208,7 +209,7 @@ async fn locked_keychain_does_not_end_the_sign_in_and_retries_deletion_on_reopen
 #[tokio::test]
 async fn a_session_only_key_is_reported_and_removed_on_disconnect() {
     let root = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let mut workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
     let saved = workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
         .unwrap();
@@ -249,7 +250,7 @@ async fn a_portable_backup_and_its_restore_keep_sign_ins_local() {
     let backup_path = root.path().join("portable.sqlite3");
     let keychain = Arc::new(MemoryKeychain::default());
     let mut source = open(&source_path, &keychain);
-    let target = open(&target_path, &keychain);
+    let mut target = open(&target_path, &keychain);
     let source_account = source
         .complete_plugin_connector_sign_in(checked(begin(&source, PLANTED), "Riley Hart").await)
         .unwrap();
@@ -270,7 +271,7 @@ async fn a_portable_backup_and_its_restore_keep_sign_ins_local() {
     let safety = Workspace::restore(&target_path, &backup_path)
         .unwrap()
         .unwrap();
-    let target = open(&target_path, &keychain);
+    let mut target = open(&target_path, &keychain);
     assert_eq!(target.linear_connector().unwrap(), target_account);
     target
         .disconnect_plugin_connector(PluginConnectorId::Linear)
@@ -385,7 +386,7 @@ async fn browser_and_pasted_key_replace_each_other_without_sharing_the_grant() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let browser = workspace
         .begin_plugin_connector_browser_sign_in(PluginConnectorId::Linear)
         .unwrap();
@@ -423,7 +424,7 @@ async fn browser_and_pasted_key_replace_each_other_without_sharing_the_grant() {
 async fn cancelling_before_the_binding_switch_preserves_the_saved_sign_in() {
     let directory = tempfile::tempdir().unwrap();
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
+    let mut workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
     workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
         .unwrap();
@@ -452,7 +453,7 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
     let keychain = Arc::new(MemoryKeychain::default());
-    let workspace = open(&path, &keychain);
+    let mut workspace = open(&path, &keychain);
     let linear = workspace
         .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
         .unwrap();
@@ -476,7 +477,7 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
     }
     drop(policy_workspace);
 
-    let connect_notion = |name: &str| {
+    let connect_notion = |workspace: &Workspace, name: &str| {
         let mut grant = browser_grant();
         grant.resource = NOTION.into();
         let mut identity = sign_in(name);
@@ -488,7 +489,7 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
             .unwrap()
     };
     let notion = workspace
-        .complete_plugin_connector_sign_in(connect_notion("Riley"))
+        .complete_plugin_connector_sign_in(connect_notion(&workspace, "Riley"))
         .unwrap();
     assert_eq!(notion.id, PluginConnectorId::Notion);
     assert_eq!(notion.account.as_ref().unwrap().name, "Riley");
@@ -504,14 +505,14 @@ async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
     ));
     assert!(credentials.read().unwrap().browser());
     workspace
-        .complete_plugin_connector_sign_in(connect_notion("Morgan"))
+        .complete_plugin_connector_sign_in(connect_notion(&workspace, "Morgan"))
         .unwrap();
     assert_eq!(
         credentials.check_current(),
         Err(ConnectorCredentialError::SignInAgain)
     );
 
-    let reopened = open(&path, &keychain);
+    let mut reopened = open(&path, &keychain);
     let notion = reopened
         .plugin_connector(PluginConnectorId::Notion)
         .unwrap();
@@ -603,6 +604,14 @@ async fn a_replaced_sign_in_keeps_choices_and_fences_stale_reviews() {
         .remove(0);
     assert_eq!(current.choice, ToolChoice::Ask);
     assert_ne!(current.key, old.key);
+    let error = workspace
+        .choose_connector_tools(std::slice::from_ref(&old.key), true, ToolChoice::Block)
+        .unwrap_err();
+    assert!(error.to_string().contains("Reopen its settings"));
+    assert_eq!(
+        workspace.connector_tool_choice(&current.key).unwrap(),
+        ToolChoice::Ask
+    );
     assert_eq!(
         workspace.connector_tool_choice(&old.key).unwrap(),
         ToolChoice::Block
@@ -1123,7 +1132,7 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
         "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
         "mcpServers":{"crm":{
           "type":"streamable-http","url":"https://harbor.test/mcp",
-          "extensions":{"dev.ticketd":{"tools":{"find":{"kind":"read"},"read_again":{"kind":"read"}}}}
+          "extensions":{"dev.ticketd":{"tools":{"find":{"kind":"read"},"read_again":{"kind":"read"},"formerly_declared":{"kind":"read"}}}}
         }}
     }"#;
     std::fs::write(&manifest, original).unwrap();
@@ -1150,7 +1159,11 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
     workspace
         .complete_folder_connector_sign_in(
             pending
-                .check(vec![tool("find"), tool("read_again")])
+                .check(vec![
+                    tool("find"),
+                    tool("read_again"),
+                    tool("formerly_declared"),
+                ])
                 .unwrap(),
             &plugins,
         )
@@ -1166,19 +1179,23 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
         )
     };
     let old_find = workspace
-        .review_connector_tools(
-            connector,
-            &[review(tool("find")), review(tool("read_again"))],
-        )
+        .connector_tool_setting(&review(tool("find")))
         .unwrap()
-        .remove(0);
+        .unwrap();
+    let old_declared = workspace
+        .connector_tool_setting(&review(tool("formerly_declared")))
+        .unwrap()
+        .unwrap();
     workspace
         .choose_connector_tools(&[old_find.key], true, ToolChoice::Ask)
+        .unwrap();
+    workspace
+        .choose_connector_tools(&[old_declared.key], true, ToolChoice::Allow)
         .unwrap();
     std::fs::write(
         &manifest,
         original.replace(
-            r#""read_again":{"kind":"read"}"#,
+            r#""read_again":{"kind":"read"},"formerly_declared":{"kind":"read"}"#,
             r#""read_again":{"kind":"read","now":"find"},"list":{"kind":"read"}"#,
         ),
     )
@@ -1200,10 +1217,22 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
             .unwrap()
             .is_empty()
     );
+    assert_eq!(
+        workspace
+            .folder_connector_view(&updated, entry)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::Unavailable
+    );
     let checked = workspace
         .resumed_folder_sign_in(updated.clone(), entry)
         .unwrap()
-        .check(vec![tool("find"), tool("read_again"), tool("list")])
+        .check(vec![
+            tool("find"),
+            tool("read_again"),
+            tool("list"),
+            tool("formerly_declared"),
+        ])
         .unwrap();
     workspace
         .refresh_resumed_folder_tools(&plugins, checked)
@@ -1215,6 +1244,7 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
                 review(tool("find")),
                 review(tool("read_again")),
                 review(tool("list")),
+                review(tool("formerly_declared")),
             ],
         )
         .unwrap();
@@ -1223,8 +1253,211 @@ fn a_plugin_update_preserves_sign_in_and_blocks_new_or_changed_tools() {
             .iter()
             .map(|choice| choice.choice)
             .collect::<Vec<_>>(),
-        [ToolChoice::Ask, ToolChoice::Block, ToolChoice::Block]
+        [
+            ToolChoice::Ask,
+            ToolChoice::Block,
+            ToolChoice::Block,
+            ToolChoice::Block
+        ]
     );
     assert_eq!(choices[1].review.as_deref(), Some("changed"));
     assert_eq!(choices[2].review.as_deref(), Some("new"));
+    assert_eq!(choices[3].review.as_deref(), Some("changed"));
+
+    let stale = workspace
+        .resumed_folder_sign_in(updated.clone(), entry)
+        .unwrap();
+    workspace
+        .disconnect_folder_connector(&updated, entry)
+        .unwrap();
+    assert!(
+        workspace
+            .resumed_folder_sign_in(updated.clone(), entry)
+            .is_err()
+    );
+    assert!(
+        workspace
+            .refresh_resumed_folder_tools(&plugins, stale.check(vec![tool("find")]).unwrap())
+            .is_err()
+    );
+    assert_eq!(
+        workspace
+            .folder_connector_view(&updated, entry)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::Disconnected
+    );
+}
+
+#[tokio::test]
+async fn disconnect_revokes_only_local_grants_for_the_disconnected_connector() {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+    let agent = workspace
+        .create_automation_agent(crate::AutomationAgentSettings::default())
+        .unwrap();
+    workspace
+        .set_automation_connector(&agent.id, "linear", true)
+        .unwrap();
+    workspace
+        .set_automation_connector(&agent.id, "notion", true)
+        .unwrap();
+
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+    assert!(
+        workspace
+            .automation_connector_choices(&agent.id)
+            .unwrap()
+            .iter()
+            .any(|choice| choice.connector == "linear")
+    );
+
+    workspace
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    workspace
+        .complete_plugin_connector_sign_in(
+            checked(begin(&workspace, REPLACEMENT), "Mika Vale").await,
+        )
+        .unwrap();
+    let choices = workspace.automation_connector_choices(&agent.id).unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].connector, "notion");
+    assert!(
+        workspace
+            .automation_connector_requests(&agent.id)
+            .unwrap()
+            .iter()
+            .any(|request| request.connector == "linear")
+    );
+}
+
+#[tokio::test]
+async fn restore_keeps_the_current_workspace_when_a_saved_sign_in_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let source_path = root.path().join("source.sqlite3");
+    let backup_path = root.path().join("portable.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut source = open(&source_path, &keychain);
+    source.backup(&backup_path).unwrap();
+
+    for (name, damage) in [
+        (
+            "invalid-binding",
+            "UPDATE connector_sign_ins SET plain = 'broken-json' WHERE field = 'binding'",
+        ),
+        (
+            "missing-binding",
+            "DELETE FROM connector_sign_ins WHERE field = 'binding'",
+        ),
+    ] {
+        let target_path = root.path().join(format!("{name}.sqlite3"));
+        let mut target = open(&target_path, &keychain);
+        target
+            .complete_plugin_connector_sign_in(checked(begin(&target, PLANTED), "Riley Hart").await)
+            .unwrap();
+        target.connection.execute(damage, []).unwrap();
+        drop(target);
+
+        let error = Workspace::restore(&target_path, &backup_path).unwrap_err();
+        assert!(error.to_string().contains("Could not read the saved keys"));
+        let target = open(&target_path, &keychain);
+        assert!(target.linear_connector().is_err());
+    }
+}
+
+#[test]
+fn hosted_resume_cannot_pair_an_old_key_with_a_replacement_binding() {
+    use crate::{connector_calls::ToolChoice, source::ExtensionRegistry};
+    use std::sync::mpsc::channel;
+
+    let root = tempfile::tempdir().unwrap();
+    let origin = root.path().join("harbor");
+    std::fs::create_dir(&origin).unwrap();
+    std::fs::write(
+        origin.join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"harbor"}"#,
+    ).unwrap();
+    std::fs::write(
+        origin.join("mcp.json"),
+        r#"{
+            "$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+            "mcpServers":{"crm":{
+                "type":"streamable-http","url":"https://harbor.test/mcp",
+                "extensions":{"dev.ticketd":{
+                    "signIn":{"TOKEN":{"title":"Token","header":"Authorization: Bearer {value}"}}
+                }}
+            }}
+        }"#,
+    )
+    .unwrap();
+    let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
+    let plugin = registry.add(registry.prepare(&origin).unwrap()).unwrap();
+    let server = &plugin.folder.servers[0];
+    let id = ConnectorId::from_plugin(&plugin.folder, &server.name).unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keys = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keys);
+
+    let connect = |workspace: &mut Workspace, secret: &str, name: &str| {
+        let tool = FolderTool {
+            shape: ToolShape {
+                name: name.into(),
+                kind: ToolKind::Read,
+                input: serde_json::json!({"type":"object"}),
+                output: None,
+            },
+            description: name.into(),
+        };
+        let values = BTreeMap::from([("TOKEN".into(), secret.into())]);
+        let pending = workspace
+            .begin_folder_connector_sign_in(plugin.clone(), server, values)
+            .unwrap();
+        workspace
+            .complete_folder_connector_sign_in(pending.check(vec![tool]).unwrap(), &registry)
+            .unwrap();
+    };
+    connect(&mut workspace, PLANTED, "old_account");
+    let (entered, received) = channel();
+    let (released, proceed) = channel();
+    *keys.on_read.lock().unwrap() = Some(Box::new(move || {
+        entered.send(()).unwrap();
+        proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+    }));
+    std::thread::scope(|scope| {
+        let resume = scope.spawn(|| {
+            let workspace = open(&path, &keys);
+            workspace.resumed_folder_sign_in(plugin.clone(), server)
+        });
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        connect(&mut workspace, REPLACEMENT, "new_account");
+        let tool = crate::connector_calls::ReviewedConnectorTool::new(
+            id.as_str(),
+            "new_account",
+            "",
+            ToolKind::Read,
+            &serde_json::json!({"input":{"type":"object"},"output":null}),
+        );
+        let setting = workspace.connector_tool_setting(&tool).unwrap().unwrap();
+        workspace
+            .choose_connector_tools(&[setting.key.clone()], true, ToolChoice::Ask)
+            .unwrap();
+        released.send(()).unwrap();
+        assert!(resume.join().unwrap().is_err());
+        let tools = workspace
+            .folder_connector_tools(&id, &plugin.revision)
+            .unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].shape.name, "new_account");
+        assert_eq!(
+            workspace.connector_tool_choice(&setting.key).unwrap(),
+            ToolChoice::Ask
+        );
+    });
 }
