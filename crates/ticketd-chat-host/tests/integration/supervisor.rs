@@ -833,7 +833,7 @@ async fn stop_reaches_the_live_harness_while_workspace_checkout_waits() {
     assert_eq!(f.submits().len(), 1);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)]
 async fn a_delayed_turn_receipt_excludes_later_writes_even_if_the_cutoff_was_unavailable() {
     use ticketd_core::ChatAgentChange;
 
