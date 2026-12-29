@@ -727,7 +727,9 @@ impl Workspace {
             Ok(_) => Connected,
             Err(KeychainError::Missing) => SignInAgain,
             Err(KeychainError::Locked) => KeychainLocked,
-            Err(_) => Unavailable,
+            Err(KeychainError::Failed) => Unavailable,
+            #[cfg(any(target_os = "linux", test))]
+            Err(KeychainError::Unavailable) => Unavailable,
         }
     }
 
@@ -811,10 +813,7 @@ impl Workspace {
         let _writer = self.keys.save_with(
             &self.connection,
             BTreeMap::from([(field.into(), key)]),
-            |_, error| match error {
-                KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()).into(),
-                _ => ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
-            },
+            |_, error| program::key_error(error),
             |tx, added| {
                 let current = storage::read(tx, &id)?;
                 if current != context.before {
@@ -954,7 +953,9 @@ fn seed_connector_tools(
             PluginConnectorId::Atlassian => {
                 atlassian_tool(&tool.name).map(|reviewed| reviewed.reviewed(tool))
             }
-            _ => None,
+            PluginConnectorId::Linear
+            | PluginConnectorId::Github
+            | PluginConnectorId::Development => None,
         })
         .collect();
     if connector == PluginConnectorId::Linear {

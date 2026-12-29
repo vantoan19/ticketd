@@ -89,6 +89,18 @@ pub(in crate::reads) fn safe_value(
     current: &ConnectorCredential,
     previous: Option<&ConnectorCredential>,
 ) -> bool {
+    safe_value_with_secrets(
+        value,
+        current
+            .secrets()
+            .chain(previous.into_iter().flat_map(ConnectorCredential::secrets)),
+    )
+}
+
+pub(super) fn safe_value_with_secrets<'a>(
+    value: &impl serde::Serialize,
+    secrets: impl Iterator<Item = &'a str>,
+) -> bool {
     let Ok(value) = serde_json::to_value(value) else {
         return false;
     };
@@ -102,9 +114,7 @@ pub(in crate::reads) fn safe_value(
             _ => false,
         }
     }
-    !current
-        .secrets()
-        .chain(previous.into_iter().flat_map(ConnectorCredential::secrets))
+    !secrets
         .filter(|secret| !secret.is_empty())
         .any(|secret| contains(&value, secret))
 }

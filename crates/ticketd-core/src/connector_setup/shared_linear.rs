@@ -180,7 +180,11 @@ impl Workspace {
             .map_err(|error| match error {
                 KeychainError::Missing => ConnectorFailure::LinearSourceChanged,
                 KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
-                _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
+                KeychainError::Failed => ConnectorFailure::KeychainUnavailable(error.guidance()),
+                #[cfg(any(target_os = "linux", test))]
+                KeychainError::Unavailable => {
+                    ConnectorFailure::KeychainUnavailable(error.guidance())
+                }
             })?;
         validate_pasted_api_key(&key).map_err(ConnectorFailure::Service)?;
         Ok(PendingLinearSourceSignIn {

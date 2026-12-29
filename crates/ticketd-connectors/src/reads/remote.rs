@@ -433,10 +433,8 @@ impl RemoteRead {
         {
             Ok(()) if is_error => Err(unexpected().into()),
             Ok(()) => Ok(()),
-            Err(SessionProbeError::Expired) if previous.is_none() && write.is_none() => {
-                Err(Fault::Unauthorized)
-            }
-            Err(SessionProbeError::Expired | SessionProbeError::Reconnect) => {
+            Err(SessionProbeError::Expired) => Err(Fault::Unauthorized),
+            Err(SessionProbeError::Reconnect) => {
                 let binding = pin.binding.clone();
                 let secret = pin.secret.clone();
                 tokio::task::spawn_blocking(move || binding.end_browser_sign_in(&secret))
@@ -481,6 +479,15 @@ impl RemoteRead {
         let preview = change_preview(call);
         if !safe_value(&preview, &secret, None) {
             return Err(withheld());
+        }
+        if let Some(adapter) = self.adapter.program() {
+            let sign_in = self.program_sign_in(adapter, &binding).await?;
+            if !mcp::safe_value_with_secrets(
+                &preview,
+                sign_in.given().secrets.values().map(String::as_str),
+            ) {
+                return Err(withheld());
+            }
         }
         let schema = self
             .selected(self.change_tools(), binding.tools())

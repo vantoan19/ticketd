@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     Error, Workspace,
     connector_calls::{ReviewedConnectorTool, policy},
-    keys::{self, Key, KeychainError},
+    keys::{self, Key},
     plugins::{ApprovedPlugin, PluginRegistry, ProgramPreview, ServerEntry, SignInField},
 };
 
@@ -267,12 +267,7 @@ impl Workspace {
                 self.keys.save_with(
                     &self.connection,
                     values,
-                    |_, error| match error {
-                        KeychainError::Locked => {
-                            ConnectorFailure::KeychainLocked(error.guidance()).into()
-                        }
-                        _ => ConnectorFailure::KeychainUnavailable(error.guidance()).into(),
-                    },
+                    |_, error| super::program::key_error(error),
                     |tx, staged| {
                         let current = storage::read(tx, &pending.id)?;
                         if current != pending.before {

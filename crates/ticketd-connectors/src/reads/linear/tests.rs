@@ -10,11 +10,12 @@ use std::{
 
 use serde_json::{Map, json};
 use ticketd_core::{
-    ChatItem, ChatObservation, NewChat, Workspace, WorkspaceSession,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatObservation, ChatOwner, NewChat,
+    Workspace, WorkspaceSession,
     app_channel::{AppCommand, AppReply},
     connector_calls::{
-        CallPage, CallState, CallStep, ConnectorAction, ConnectorChangePassage, ReadRecovery,
-        STEP_RECORD, ToolChoice,
+        CHANGE_STEP_RECORD, CallPage, CallState, CallStep, ConnectorAction, ConnectorChangePassage,
+        ReadRecovery, STEP_RECORD, ToolChoice,
     },
     connector_setup::{
         BrowserClientAuth, BrowserGrant, ConnectorId, PluginConnectorId, PluginConnectorStatus,
@@ -47,6 +48,7 @@ struct Service {
     called: AtomicUsize,
     refreshed: AtomicUsize,
     writes: AtomicUsize,
+    rotated_writes: AtomicUsize,
     status_calls: AtomicUsize,
     entered: Notify,
     release: Notify,
@@ -71,6 +73,7 @@ const WRITE_DONE: usize = 16;
 const WRITE_PAUSE_BEFORE_SEND: usize = 17;
 const LINEAR_SAVES: usize = 18;
 const WRITE_SWITCHED_TASK: usize = 19;
+const INITIALIZE_AUTH: usize = 20;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -297,6 +300,10 @@ impl Fixture {
     }
 
     fn steps(&self) -> Vec<CallStep> {
+        self.steps_named(STEP_RECORD)
+    }
+
+    fn steps_named(&self, name: &str) -> Vec<CallStep> {
         self.session
             .read(|workspace| {
                 Ok(workspace
@@ -304,7 +311,7 @@ impl Fixture {
                     .items
                     .into_iter()
                     .filter_map(|item| match item {
-                        ChatItem::Tool(tool) if tool.name == STEP_RECORD => {
+                        ChatItem::Tool(tool) if tool.name == name => {
                             assert!(tool.output.is_none());
                             assert!(!tool.input.contains(KEY));
                             assert!(!tool.input.contains(REFRESH));
@@ -410,6 +417,18 @@ async fn proven_key_refusal_offers_sign_in_again_in_the_chat_and_plugin_status()
         PluginConnectorStatus::SignInAgain
     );
     assert_eq!(fixture.service.called.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_second_401_marks_the_renewed_read_credential_refused() {
+    let fixture = Fixture::new().await;
+    fixture.connect_browser();
+    fixture.service.mode.store(EXPIRED, Ordering::SeqCst);
+
+    let read = fixture.call().await;
+    assert_eq!(read.state, CallState::NotMade);
+    assert_eq!(fixture.service.called.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.steps()[0].recovery, Some(ReadRecovery::SignInAgain));
 }
 
 #[tokio::test]
@@ -528,7 +547,17 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     service.requested.fetch_add(1, Ordering::SeqCst);
     if headers.starts_with("POST /token ") {
         assert!(body.contains(REFRESH));
-        service.refreshed.fetch_add(1, Ordering::SeqCst);
+        let renewals = service.refreshed.fetch_add(1, Ordering::SeqCst);
+        if renewals > 0 && service.mode.load(Ordering::SeqCst) == EXPIRED {
+            write_http(
+                socket,
+                "400 Bad Request",
+                "",
+                json!({"error": "invalid_grant"}).to_string(),
+            )
+            .await;
+            return;
+        }
         write_http(socket, "200 OK", "", json!({
             "access_token": ROTATED, "refresh_token": REFRESH, "token_type": "Bearer", "expires_in": 1200,
         }).to_string()).await;
@@ -553,6 +582,7 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
     let rpc = |result| json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string();
     let mode = service.mode.load(Ordering::SeqCst);
     let (status, extra, response) = match request["method"].as_str().unwrap() {
+        "initialize" if mode == INITIALIZE_AUTH => ("401 Unauthorized", "", KEY.into()),
         "initialize" => (
             "200 OK",
             if mode == WRITE_SESSION {
@@ -629,6 +659,9 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
         }
         "tools/call" if request["params"]["name"] == WRITE_TOOL => {
             service.writes.fetch_add(1, Ordering::SeqCst);
+            if authorization == rotated {
+                service.rotated_writes.fetch_add(1, Ordering::SeqCst);
+            }
             assert_eq!(
                 request["params"]["arguments"]["markdown"],
                 "Approved comment"
@@ -930,6 +963,126 @@ async fn change_approval_uses_the_reviewed_tool_name_for_its_grant() {
 }
 
 #[tokio::test]
+async fn a_change_uses_the_rotated_credential_after_the_person_approves() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    fixture.service.mode.store(WRITE_DONE, Ordering::SeqCst);
+    fixture
+        .broker
+        .choose_tools("notion", ToolKind::Send, None, ToolChoice::Ask)
+        .unwrap();
+
+    let (asked, mut approvals) = tokio::sync::mpsc::unbounded_channel();
+    fixture.caller.change_approval = Some(ChangeApproval {
+        while_current: fixture.caller.while_current.clone(),
+        ask: Arc::new(move |approval| {
+            let (answer, answered) = tokio::sync::oneshot::channel();
+            asked.send((approval, answer)).unwrap();
+            Box::pin(async move { answered.await.ok() })
+        }),
+    });
+    let command = write_comment("rotated", "notion");
+    let pending = fixture.answer(command);
+    let authorize = async {
+        let (approval, answer) = approvals.recv().await.unwrap();
+        assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+        let binding = fixture
+            .session
+            .read(|workspace| {
+                Ok(workspace
+                    .connector_credentials(PluginConnectorId::Notion, fixture.address)
+                    .unwrap())
+            })
+            .unwrap();
+        tokio::task::spawn_blocking(move || {
+            let previous = binding.read().unwrap();
+            assert!(binding.refused(&previous).is_ok());
+        })
+        .await
+        .unwrap();
+        fixture
+            .session
+            .write(|workspace| {
+                let interaction_id = approval.interaction_id();
+                workspace.record_chat_observations(
+                    &fixture.caller.caller.chat_id,
+                    vec![
+                        ChatObservation::InteractionRequested {
+                            interaction_id: interaction_id.clone(),
+                            turn_id: None,
+                            owner: ChatOwner::Main,
+                            kind: ChatInteractionKind::ConnectorApproval,
+                            native_request_id: None,
+                            prompt: "Send the fixture change".into(),
+                            reason: Some(serde_json::to_string(&approval).unwrap()),
+                            tool_id: None,
+                        },
+                        ChatObservation::InteractionResolved {
+                            interaction_id,
+                            state: ChatInteractionState::Answered,
+                            response: Some("allow".into()),
+                        },
+                    ],
+                )
+            })
+            .unwrap();
+        answer.send(true).unwrap();
+    };
+    let (outcome, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(pending, authorize)
+    })
+    .await
+    .unwrap();
+    assert_eq!(outcome["state"], "made");
+    assert_eq!(fixture.service.rotated_writes.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_change_without_a_connection_has_a_durable_connect_step() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    fixture
+        .session
+        .write(|workspace| workspace.disconnect_plugin_connector(PluginConnectorId::Notion))
+        .unwrap();
+
+    let command = write_comment("disconnected", "notion");
+    let id = command.id;
+    let result = fixture.answer(command).await;
+    assert_eq!(result["state"], "not_made", "{result}");
+    assert_eq!(
+        fixture.steps_named(CHANGE_STEP_RECORD)[0].recovery,
+        Some(ReadRecovery::Connect)
+    );
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+    let reopened = fixture
+        .answer(ConnectorAction::Result { id, from: 0 }.command().unwrap())
+        .await;
+    assert_eq!(reopened["why"], result["why"]);
+}
+
+#[tokio::test]
+async fn a_401_at_change_start_updates_the_keeper_without_sending_the_change() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    fixture
+        .service
+        .mode
+        .store(INITIALIZE_AUTH, Ordering::SeqCst);
+    let result = fixture.answer(write_comment("pre-send", "notion")).await;
+    assert_eq!(result["state"], "not_made", "{result}");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.service.refreshed.load(Ordering::SeqCst), 1);
+    assert!(
+        result["why"]
+            .as_str()
+            .unwrap()
+            .contains("refused the sign-in")
+    );
+}
+
+#[tokio::test]
 async fn ambiguous_remote_change_responses_never_resend_the_approved_post() {
     let mut fixture = Fixture::new().await;
     fixture.register_remote_fixture();
@@ -946,6 +1099,23 @@ async fn ambiguous_remote_change_responses_never_resend_the_approved_post() {
         let before = fixture.service.writes.load(Ordering::SeqCst);
         let result = fixture.answer(call.clone()).await;
         assert_eq!(result["state"], "not_confirmed", "{mode}: {result}");
+        if mode == WRITE_LIMIT {
+            assert!(
+                result["why"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Try again in 2 seconds")
+            );
+        }
+        if mode == WRITE_AUTH {
+            assert!(
+                result["why"]
+                    .as_str()
+                    .unwrap()
+                    .contains("refused the sign-in")
+            );
+            assert_eq!(fixture.service.refreshed.load(Ordering::SeqCst), 1);
+        }
         assert_eq!(fixture.service.writes.load(Ordering::SeqCst), before + 1);
         let reused = fixture.answer(write_comment(&page, " NoTiOn ")).await;
         assert_eq!(reused["id"], result["id"]);
