@@ -68,7 +68,10 @@ mod conformance;
 mod connect_source;
 mod contract;
 pub(crate) mod conversation;
+mod plugin_sign_in;
 pub(crate) mod plugin_tickets;
+pub use plugin_sign_in::PluginSignInChoice;
+pub(crate) use plugin_sign_in::SharedSourceOrigin;
 pub(crate) mod credentials;
 mod engine;
 mod extension;
@@ -1351,7 +1354,26 @@ impl Workspace {
         previous: Option<&'a ConfiguredSource>,
         raw: &ConfigValues,
     ) -> Result<PreparedSource<'a>, Error> {
-        let (scoped, namespace) = self.source_draft_engine(engine, provider, Some(id), raw)?;
+        self.prepare_source_write_with_sign_in(engine, provider, id, previous, raw, None)
+    }
+
+    fn prepare_source_write_with_sign_in<'a>(
+        &self,
+        engine: &'a Engine,
+        provider: &'a str,
+        id: &'a str,
+        previous: Option<&'a ConfiguredSource>,
+        raw: &ConfigValues,
+        shared: Option<crate::connector_setup::SharedProgramOrigin>,
+    ) -> Result<PreparedSource<'a>, Error> {
+        let (scoped, namespace) = if let Some(origin) = &shared {
+            (
+                self.bind_plugin_sign_in(engine, provider, id, raw, origin)?,
+                None,
+            )
+        } else {
+            self.source_draft_engine(engine, provider, Some(id), raw)?
+        };
         if let Some(previous) = previous {
             previous.verify_effective_site(&scoped)?;
         }
@@ -1362,6 +1384,9 @@ impl Workspace {
         });
         let (preview, derived, verified) =
             self.preview_source_with_config(&scoped, provider, &check_config)?;
+        if let Some(origin) = &shared {
+            origin.verify_account(&verified)?;
+        }
         let (config, keys) = split_saved_keys(&scoped.descriptor(provider)?.schema, config);
         let description = serde_json::to_string(&engine.description(provider)?)?;
         Ok(PreparedSource {
@@ -1376,6 +1401,7 @@ impl Workspace {
             preview,
             derived,
             verified,
+            shared,
         })
     }
 
@@ -1397,6 +1423,7 @@ impl Workspace {
             preview,
             derived,
             verified,
+            shared,
         } = prepared;
         let account_key = verified.account_key();
         // A completed discovery still needs approval at the Workspace commit.
@@ -1459,6 +1486,9 @@ impl Workspace {
                     namespace.as_deref(),
                 )?;
             }
+            if let Some(origin) = &shared {
+                crate::keys::Keys::link_source_references(transaction, id, origin.references())?;
+            }
             reserve_credential_environment(transaction, id, &names)?;
             cache_description(transaction, provider, &description)?;
             clear_source_auth_error(transaction, id)?;
@@ -1483,6 +1513,7 @@ struct PreparedSource<'a> {
     preview: DiscoveryPreview,
     derived: DerivedConfiguration,
     verified: ConnectionInfo,
+    shared: Option<crate::connector_setup::SharedProgramOrigin>,
 }
 
 fn update_saved_configuration(

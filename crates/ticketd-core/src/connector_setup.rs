@@ -4,7 +4,10 @@ mod atlassian;
 pub use atlassian::{ATLASSIAN_ADDRESS, ATLASSIAN_TOOLS, AtlassianTool, atlassian_tool};
 mod credentials;
 mod folder;
+mod program;
 pub use folder::{CheckedFolderSignIn, FolderConnectorView, FolderTool, PendingFolderSignIn};
+pub(crate) use program::SharedProgramOrigin;
+pub use program::{PendingProgramSignIn, ProgramAccount, ProgramConnectorSignIn};
 mod linear_tools;
 pub use linear_tools::{
     LINEAR_CHANGES, LINEAR_CREATE_ISSUE, LINEAR_MCP_ADDRESS, LinearChangeTool, linear_change_tool,
@@ -495,6 +498,8 @@ struct Snapshot {
     binding: Option<Binding>,
     reference: Option<Uuid>,
     browser: bool,
+    program: Option<program::ProgramBinding>,
+    program_keys: crate::keys::References,
 }
 
 /// A key and the connection state as it was when the person began signing in.

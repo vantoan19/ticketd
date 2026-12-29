@@ -109,6 +109,31 @@ impl Workspace {
             } else {
                 self.connector_status(&saved)
             };
+            if let Some(program) = &saved.program {
+                status = if binding.key_refused || program.generation != plugin.generation {
+                    PluginConnectorStatus::SignInAgain
+                } else if saved
+                    .program_keys
+                    .values()
+                    .any(|reference| reference.get_version() == Some(uuid::Version::Custom))
+                {
+                    if crate::keys::Keys::session_fields(&saved.program_keys).len()
+                        == saved
+                            .program_keys
+                            .values()
+                            .filter(|reference| {
+                                reference.get_version() == Some(uuid::Version::Custom)
+                            })
+                            .count()
+                    {
+                        PluginConnectorStatus::SessionOnly
+                    } else {
+                        PluginConnectorStatus::SignInAgain
+                    }
+                } else {
+                    PluginConnectorStatus::Connected
+                };
+            }
         }
         let host = server.hosts.first().cloned();
         let name = if plugin.folder.servers.len() == 1 {
@@ -137,7 +162,14 @@ impl Workspace {
             account: (status == PluginConnectorStatus::Connected
                 || status == PluginConnectorStatus::SessionOnly)
                 .then(|| PluginConnectorAccount {
-                    name: host.unwrap_or_else(|| server.name.clone()),
+                    name: saved
+                        .program
+                        .as_ref()
+                        .and_then(|program| program.account.as_ref())
+                        .map_or_else(
+                            || host.unwrap_or_else(|| server.name.clone()),
+                            |account| account.name.clone(),
+                        ),
                     details: server.address.clone(),
                 }),
             last_used_at: self.connector_last_used_at(id.as_str())?,
@@ -249,7 +281,7 @@ impl Workspace {
                             reference,
                         )?;
                         policy::review(tx, pending.id.as_str(), &reviewed, true)?;
-                        Ok(current.reference.into_iter().collect())
+                        Ok(current.into_references())
                     })
                     .map_err(|_| ConnectorFailure::Damaged)?
                     .ok_or_else(|| ConnectorFailure::Changed.into())?
@@ -291,7 +323,7 @@ impl Workspace {
             };
             storage::replace(tx, &id, &plugin.revision, &binding, None)?;
             policy::forget(tx, id.as_str())?;
-            Ok(((), current.reference.into_iter().collect()))
+            Ok(((), current.into_references()))
         })?;
         self.keys.clean_pending(&self.connection);
         self.folder_connector_view(plugin, server)

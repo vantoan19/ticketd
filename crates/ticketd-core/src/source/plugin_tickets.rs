@@ -96,7 +96,7 @@ pub(in crate::source) struct PluginSource {
     pub(in crate::source) plugin: String,
     pub(in crate::source) revision: String,
     pub(in crate::source) generation: uuid::Uuid,
-    pub(super) server: ServerEntry,
+    pub(in crate::source) server: ServerEntry,
     pub(in crate::source) provider: String,
     pub(in crate::source) name: String,
     place: String,
@@ -692,6 +692,20 @@ pub(super) fn start_error(error: StartError) -> SourceError {
             SourceError::NotSent(error.to_string())
         }
     }
+}
+
+pub(crate) async fn check_account(
+    program: &Program,
+) -> Result<crate::connector_setup::ProgramAccount, SourceError> {
+    check_tools(&program.tools())?;
+    let result = program.call(ME, Map::new(), CALL_LIMIT).await;
+    let account: Label = decode(ME, result, Read::Source)?;
+    nonempty(ME, "id", &account.id)?;
+    nonempty(ME, "name", &account.name)?;
+    Ok(crate::connector_setup::ProgramAccount {
+        id: account.id,
+        name: account.name,
+    })
 }
 
 fn decode<T: DeserializeOwned>(
