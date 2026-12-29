@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -331,5 +332,88 @@ test.each(["denied", "cancelled"])(
       result.reject({ code: "browser_sign_in_cancelled" });
     }
     expect(screen.queryByRole("button", { name: "Open Linear" })).toBeNull();
+  },
+);
+
+test.each(["finish first", "cancel first"])(
+  "cancelling browser sign-in closes the dialog when %s",
+  async (order) => {
+    const result = deferred<never>();
+    const cancellation = deferred<boolean>();
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([linear])
+      .mockResolvedValueOnce(browserAttempt)
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(result.promise)
+      .mockReturnValueOnce(cancellation.promise);
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Connect Linear" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue in browser" }),
+    );
+    const waiting = await screen.findByRole("dialog", {
+      name: "Waiting for Linear",
+    });
+    fireEvent.click(within(waiting).getByRole("button", { name: "Cancel" }));
+
+    if (order === "finish first") {
+      await act(async () => {
+        result.reject({
+          code: "browser_sign_in_cancelled",
+          message: "Browser sign-in was cancelled.",
+        });
+      });
+    }
+    cancellation.resolve(true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    if (order === "cancel first") {
+      result.reject({ code: "browser_sign_in_cancelled" });
+    }
+    expect(screen.getByRole("button", { name: "Connect Linear" })).toBeTruthy();
+  },
+);
+
+test.each(["finish first", "cancel first"])(
+  "cancelling during browser sign-in commit preserves the connection when %s",
+  async (order) => {
+    const connected = { ...linear, status: "connected", uses_browser: true };
+    const result = deferred<typeof connected>();
+    const cancellation = deferred<boolean>();
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([linear])
+      .mockResolvedValueOnce(browserAttempt)
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(result.promise)
+      .mockReturnValueOnce(cancellation.promise);
+    render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Connect Linear" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use your browser" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue in browser" }),
+    );
+    const waiting = await screen.findByRole("dialog", {
+      name: "Waiting for Linear",
+    });
+    fireEvent.click(within(waiting).getByRole("button", { name: "Cancel" }));
+
+    if (order === "cancel first") {
+      await act(async () => {
+        cancellation.resolve(false);
+      });
+    }
+    result.resolve(connected);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Connected to Linear",
+    });
+    if (order === "finish first") cancellation.resolve(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   },
 );
