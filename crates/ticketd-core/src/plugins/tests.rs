@@ -590,6 +590,9 @@ while IFS= read -r request; do
             case "$MODE" in
                 crash) exit 1;;
                 hang) continue;;
+                partial)
+                    printf '{"jsonrpc":"2.0","id":%s,"result":{"structuredContent":{"key":"%s","partial":true},"isError":false}}\n' "$id" "$TEST_KEY";;
+
                 *)
                     printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"safe"}],"structuredContent":{"key":"%s"},"isError":false}}\n' "$id" "$TEST_KEY";;
             esac;;
@@ -807,6 +810,26 @@ fi
                 .join("\n")
                 .contains("planted-key-384")
         );
+        fixture.registry.end_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_withheld_program_reply_can_still_report_an_unconfirmed_change() {
+        let fixture = Fixture::new();
+        let program = fixture
+            .start(Purpose::Tools, "partial", "planted-key-384")
+            .await
+            .unwrap();
+        assert!(matches!(
+            program
+                .call("second", Map::new(), Duration::from_secs(2))
+                .await
+                .unwrap(),
+            Answer::Withheld {
+                succeeded: false,
+                ..
+            }
+        ));
         fixture.registry.end_all().await;
     }
 

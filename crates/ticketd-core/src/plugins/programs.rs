@@ -235,11 +235,44 @@ impl Program {
         match serde_json::to_value(&result) {
             Ok(value) if !self.0.redactions.contains_secret(&value) => Answer::Result(result),
             _ => Answer::Withheld {
-                succeeded: result.is_error != Some(true),
+                succeeded: result.is_error != Some(true) && !reports_failure(&result),
                 reason: HIDDEN,
             },
         }
     }
+}
+
+// Once the reply is withheld, callers cannot examine its structured finish
+// status. Keep explicit failure evidence without making any of the reply public.
+fn reports_failure(result: &CallToolResult) -> bool {
+    fn failed(value: &serde_json::Value) -> bool {
+        ["ok", "success", "complete"]
+            .into_iter()
+            .any(|field| value.get(field).and_then(serde_json::Value::as_bool) == Some(false))
+            || ["isError", "partial", "partialSuccess", "partial_success"]
+                .into_iter()
+                .any(|field| value.get(field).and_then(serde_json::Value::as_bool) == Some(true))
+            || ["error", "errors", "errorMessages", "warnings"]
+                .into_iter()
+                .filter_map(|field| value.get(field))
+                .any(|value| match value {
+                    serde_json::Value::Null | serde_json::Value::Bool(false) => false,
+                    serde_json::Value::String(value) => !value.is_empty(),
+                    serde_json::Value::Array(items) => !items.is_empty(),
+                    serde_json::Value::Object(fields) => !fields.is_empty(),
+                    _ => true,
+                })
+            || matches!(
+                value.get("status").and_then(serde_json::Value::as_str),
+                Some("error" | "failed" | "partial" | "partial_success" | "cancelled" | "canceled")
+            )
+    }
+    result.structured_content.as_ref().is_some_and(failed)
+        || result
+            .content
+            .iter()
+            .filter_map(|part| part.as_text())
+            .any(|part| serde_json::from_str(&part.text).is_ok_and(|value| failed(&value)))
 }
 
 struct Activity<'a>(&'a Session);
