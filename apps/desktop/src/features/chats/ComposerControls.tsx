@@ -1180,11 +1180,13 @@ function PermissionPicker({
   const Mark = fullAccess ? ShieldOff : Shield;
   const face = (
     <>
-      {(discussion || homeAgent) && !fullAccess ? (
-        <DesktopIcon name="ShieldCheck" className="chat-permission-mark" />
-      ) : (
-        <Mark aria-hidden className="chat-permission-mark" />
-      )}
+      <span data-permission-mark="" aria-hidden>
+        {(discussion || homeAgent) && !fullAccess ? (
+          <DesktopIcon name="ShieldCheck" />
+        ) : (
+          <Mark />
+        )}
+      </span>
       <span className="chat-control-label chat-permission-label">{label}</span>
     </>
   );
@@ -1353,7 +1355,7 @@ function ComposerControlsBody({
   agentName,
   markId,
 }: ComposerControlsProps & { markId?: string | undefined }) {
-  const { discussion, homeAgent } = useAgentChat();
+  const { discussion = false, homeAgent } = useAgentChat();
   const model = chat.settings?.model;
   const effort = chat.settings?.effort;
   const reported = chat.settings?.permission;

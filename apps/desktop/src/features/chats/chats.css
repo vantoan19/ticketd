@@ -1652,7 +1652,7 @@ button.web-source-pill {
   width: 16px;
   height: 16px;
 }
-.chat-composer-row .chat-controls .chat-permission-mark {
+.chat-composer-row .chat-controls [data-permission-mark] {
   width: 16px;
   height: 16px;
 }
@@ -2209,7 +2209,7 @@ button.web-source-pill {
 .chat-composer-row .chat-permission-label {
   display: var(--permission-label-display);
 }
-.chat-composer-row .chat-controls .chat-permission-mark {
+.chat-composer-row .chat-controls [data-permission-mark] {
   display: var(--permission-mark-display);
 }
 @container message-composer (max-width: 510px) {
