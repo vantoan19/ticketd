@@ -636,11 +636,12 @@ impl ReadBroker {
                         let mut first_effect = move |effect: &mut dyn FnMut()| {
                             let mut workspace = store().map_err(|_| claim_error())?;
                             first_permit.check()?;
-                            if !claimed && !workspace
-                                .claim_connector_change(&call, &approval, asked_person, || {
-                                    first_permit.check().is_ok()
-                                })
-                                .map_err(|_| claim_error())?
+                            if !claimed
+                                && !workspace
+                                    .claim_connector_change(&call, &approval, asked_person, || {
+                                        first_permit.check().is_ok()
+                                    })
+                                    .map_err(|_| claim_error())?
                             {
                                 let refusal = workspace
                                     .connector_change_result(&call.owner, call.id)

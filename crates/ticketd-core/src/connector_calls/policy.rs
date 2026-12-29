@@ -201,6 +201,7 @@ pub(crate) fn setting_for_review(
 }
 
 pub(crate) fn forget(db: &Connection, connector: &str) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(db)?;
     db.execute(
         "DELETE FROM connector_tool_settings WHERE connector = ?1",
         [connector],
@@ -280,6 +281,9 @@ pub(crate) fn mark_plugin_changes(
     connector: &str,
     changed_tools: &[String],
 ) -> Result<(), Error> {
+    if !changed_tools.is_empty() {
+        crate::dispatch::before_authority_change(db)?;
+    }
     for tool in changed_tools {
         db.execute(
             "UPDATE connector_tool_settings SET active = 0 WHERE connector = ?1 AND tool = ?2",
@@ -306,10 +310,19 @@ pub(crate) fn review_plugin(
         [connector],
         |row| row.get(0),
     )?;
+    let mut fenced = false;
+    let mut fence = || {
+        if !fenced {
+            crate::dispatch::before_authority_change(db)?;
+            fenced = true;
+        }
+        Ok::<_, Error>(())
+    };
     for removed in previous
         .iter()
         .filter(|name| !tools.iter().any(|tool| &tool.tool == *name))
     {
+        fence()?;
         db.execute(
             "UPDATE connector_tool_settings SET active = 0 WHERE connector = ?1 AND tool = ?2",
             params![connector, removed],
@@ -321,6 +334,7 @@ pub(crate) fn review_plugin(
         let (revision, selected, review, always_at) = match old {
             Some(mut row) if row.active && row.kind == tool.kind.name() && row.shape == tool.shape => {
                 if rotate_revision {
+                    fence()?;
                     row.revision = Uuid::new_v4().to_string();
                     db.execute(
                         "UPDATE connector_tool_settings SET revision = ?1 WHERE connector = ?2 AND tool = ?3",
@@ -330,6 +344,7 @@ pub(crate) fn review_plugin(
                 (row.revision, row.choice, row.review, row.always_at)
             }
             old => {
+                fence()?;
                 let review = if old.is_some() {
                     Some("changed")
                 } else if known || added_tools.contains(&tool.tool) {
@@ -392,6 +407,9 @@ impl Workspace {
         selected: ToolChoice,
     ) -> Result<(), Error> {
         self.chat_write(|db| {
+            if !keys.is_empty() {
+                crate::dispatch::before_authority_change(db)?;
+            }
             for key in keys {
                 if key.kind == ToolKind::Delete && selected == ToolChoice::Allow {
                     return Err(crate::Error::Chat("Delete tools must ask before running".into()));

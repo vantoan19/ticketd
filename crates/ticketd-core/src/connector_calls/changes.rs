@@ -802,9 +802,9 @@ impl Workspace {
                     return Ok(false);
                 }
                 let allowed = match authority.automation {
-                    Some((run, agent)) => automation::allowed(
-                        db, authority.chat, run, agent, authority.key,
-                    )?,
+                    Some((run, agent)) => {
+                        automation::allowed(db, authority.chat, run, agent, authority.key)?
+                    }
                     None => read_allowed(db, authority.key, authority.chat, authority.approval)?,
                 };
                 bound = if binding.connector().as_str() == authority.key.connector {
@@ -952,6 +952,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
     let Some((chat_id, turn_id, connector, tool, target)) = outcome else {
         return Ok(());
     };
+    crate::dispatch::before_authority_change(db)?;
     let step = CallStep {
         blocked: end.state == CallState::Blocked,
         connector,

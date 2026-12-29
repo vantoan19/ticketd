@@ -180,10 +180,11 @@ impl RemoteRead {
                 call.input.clone(),
                 Instant::now() + READ_DEADLINE,
                 move |live, send| {
-                    let result =
-                        check_shape(adapter.as_ref(), live, &shape).and_then(|()| {
-                            effect(&mut || { send(); })
-                        });
+                    let result = check_shape(adapter.as_ref(), live, &shape).and_then(|()| {
+                        effect(&mut || {
+                            send();
+                        })
+                    });
                     store_error(&failure, result)
                 },
             )

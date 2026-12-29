@@ -54,7 +54,8 @@ impl PendingCall {
     // same lock. A cancelled caller cannot report "not sent" while a writer
     // still has a permit to start sending.
     pub(super) fn cancel_before_write(&self) -> bool {
-        let removed = self.gate
+        let removed = self
+            .gate
             .calls
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -298,7 +299,10 @@ impl Wire {
 }
 
 fn write_zero() -> io::Error {
-    io::Error::new(io::ErrorKind::WriteZero, "the program pipe accepted no bytes")
+    io::Error::new(
+        io::ErrorKind::WriteZero,
+        "the program pipe accepted no bytes",
+    )
 }
 
 fn disconnected() -> io::Error {
@@ -327,7 +331,6 @@ impl ErrorWriter {
         }
         Poll::Ready(self.frame.as_deref_mut().ok_or_else(disconnected))
     }
-
 }
 
 impl AsyncWrite for ErrorWriter {
@@ -337,8 +340,9 @@ impl AsyncWrite for ErrorWriter {
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
         let writer = std::task::ready!(self.writer(cx))?;
-        let result = std::task::ready!(Pin::new(writer.as_mut().ok_or_else(disconnected)?)
-            .poll_write(cx, bytes));
+        let result = std::task::ready!(
+            Pin::new(writer.as_mut().ok_or_else(disconnected)?).poll_write(cx, bytes)
+        );
         match result {
             Ok(0) if !bytes.is_empty() => {
                 writer.take();
@@ -368,13 +372,13 @@ impl AsyncWrite for ErrorWriter {
     }
 }
 
-struct Frame {
-    stdin: StdinGuard,
+struct Frame<W> {
+    stdin: OwnedMutexGuard<Option<W>>,
     bytes: Vec<u8>,
     offset: usize,
 }
 
-impl Drop for Frame {
+impl<W> Drop for Frame<W> {
     fn drop(&mut self) {
         if self.offset != 0 && self.offset != self.bytes.len() {
             // Never append an unrelated frame after an abandoned prefix.
@@ -383,7 +387,7 @@ impl Drop for Frame {
     }
 }
 
-impl Frame {
+impl<W: AsyncWrite + Unpin> Frame<W> {
     async fn send(mut self, gate: &Wire, tool_id: Option<&str>) -> io::Result<()> {
         poll_fn(|cx| {
             while self.offset < self.bytes.len() {
@@ -600,6 +604,124 @@ pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {
 mod tests {
     use super::*;
 
+    struct Pipe {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        writes: usize,
+        first_count: usize,
+    }
+
+    impl AsyncWrite for Pipe {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let writes = self.writes;
+            self.writes += 1;
+            let amount = if writes == 0 {
+                if self.first_count == 0 {
+                    return Poll::Pending;
+                }
+                self.first_count
+            } else if writes == 1 && self.first_count != 0 {
+                return Poll::Pending;
+            } else {
+                bytes.len()
+            };
+            self.bytes
+                .lock()
+                .unwrap()
+                .extend_from_slice(&bytes[..amount]);
+            Poll::Ready(Ok(amount))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    fn wire() -> Arc<Wire> {
+        let mut command = tokio::process::Command::new("cat");
+        command.stdin(std::process::Stdio::piped());
+        let child = OwnedChild::spawn(command).unwrap();
+        let wire = Arc::new(Wire::new(
+            child,
+            tempfile::tempfile().unwrap(),
+            Box::new(|| Some(tempfile::tempfile().unwrap())),
+        ));
+        let tool = Tool::new("create", "Create a record", Arc::new(JsonObject::new()));
+        assert!(wire.publish_tools(wire.inventory_generation(), vec![tool]));
+        wire
+    }
+
+    fn admit(wire: &Arc<Wire>, check: Check) -> PendingCall {
+        wire.admit("create", Instant::now() + Duration::from_secs(10), check)
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pending_program_frame_rechecks_stop_and_continues_only_after_progress() {
+        for first_count in [0, 3] {
+            let wire = wire();
+            let stopped = Arc::new(AtomicBool::new(false));
+            let check = Arc::clone(&stopped);
+            let pending = admit(
+                &wire,
+                Box::new(move |_, send| {
+                    if check.load(Ordering::Acquire) {
+                        return Err("stopped".into());
+                    }
+                    send();
+                    Ok(())
+                }),
+            );
+            let bytes = Arc::new(Mutex::new(Vec::new()));
+            let writer = Arc::new(AsyncMutex::new(Some(Pipe {
+                bytes: Arc::clone(&bytes),
+                writes: 0,
+                first_count,
+            })));
+            let frame = Frame {
+                stdin: Arc::clone(&writer).lock_owned().await,
+                bytes: b"tool request\n".to_vec(),
+                offset: 0,
+            };
+
+            let completed = {
+                let mut sending = std::pin::pin!(frame.send(&wire, Some(&pending.id)));
+                let mut cx = Context::from_waker(Waker::noop());
+                assert!(sending.as_mut().poll(&mut cx).is_pending());
+                assert_eq!(bytes.lock().unwrap().len(), first_count);
+                stopped.store(true, Ordering::Release);
+                let result = sending.as_mut().poll(&mut cx);
+                assert!(result.is_ready());
+                matches!(result, Poll::Ready(Ok(())))
+            };
+            assert_eq!(completed, first_count != 0);
+            assert_eq!(pending.cancel_before_write(), first_count == 0);
+
+            // A later frame cannot flush any part of the stopped request.
+            Frame {
+                stdin: writer.lock_owned().await,
+                bytes: b"ping\n".to_vec(),
+                offset: 0,
+            }
+            .send(&wire, None)
+            .await
+            .unwrap();
+            let expected: &[u8] = if completed {
+                b"tool request\nping\n"
+            } else {
+                b"ping\n"
+            };
+            assert_eq!(bytes.lock().unwrap().as_slice(), expected);
+        }
+    }
+
     #[tokio::test]
     async fn approval_returning_after_the_deadline_cannot_write() {
         let mut command = tokio::process::Command::new("cat");
@@ -632,14 +754,11 @@ mod tests {
             .unwrap();
 
         let mut wrote = false;
-        let result = wire.poll_first_write(
-            &pending.id,
-            &mut Context::from_waker(Waker::noop()),
-            |_| {
+        let result =
+            wire.poll_first_write(&pending.id, &mut Context::from_waker(Waker::noop()), |_| {
                 wrote = true;
                 Poll::Ready(Ok(1))
-            },
-        );
+            });
 
         assert!(approval_started.load(Ordering::Acquire));
         assert!(matches!(result, Poll::Ready(Err(_))));

@@ -1278,6 +1278,7 @@ impl Workspace {
                 reserve_credential_environment(transaction, id, &names)?;
                 cache_description(transaction, provider, &description)?;
                 record_verified_account(transaction, &current, &verified)?;
+                crate::dispatch::before_authority_change(transaction)?;
                 transaction.execute(
                     "UPDATE source_connections SET revision = ?2 WHERE id = ?1",
                     params![id, uuid::Uuid::new_v4().to_string()],
@@ -1507,6 +1508,7 @@ fn update_saved_configuration(
     verified: &ConnectionInfo,
     namespace: Option<&str>,
 ) -> Result<(), Error> {
+    crate::dispatch::before_authority_change(transaction)?;
     current.verify_account(verified)?;
     record_verified_account(transaction, current, verified)?;
     if &current.saved.config != config || !same_discovery(&current.derived, derived) {
@@ -1765,6 +1767,9 @@ fn remove_connections(db: &rusqlite::Connection, ids: &[&str]) -> Result<(), Err
             "UPDATE source_sync SET discovery_matches = NULL WHERE ticket_id = ?1",
             [&ticket],
         )?;
+    }
+    if !ids.is_empty() {
+        crate::dispatch::before_authority_change(db)?;
     }
     // Publication attempts survive along with the imported tickets.
     for id in ids {

@@ -3850,6 +3850,9 @@ impl Apply<'_> {
             return Ok(());
         }
         let shown = statuses::of_ticket(c, id)?.1;
+        if old_kind != new_kind {
+            crate::dispatch::before_ticket_change(c, id)?;
+        }
         c.execute(
             "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4 WHERE id = ?1",
             params![id, project, new_kind, status],
@@ -3896,6 +3899,13 @@ impl Apply<'_> {
                 self.write_edge_times()?;
             }
             return Ok(());
+        }
+        if field == "trashed" {
+            match record.kind {
+                SyncKind::Ticket => crate::dispatch::before_ticket_change(c, id)?,
+                SyncKind::AutomationAgent if flag => crate::dispatch::before_authority_change(c)?,
+                _ => {}
+            }
         }
         match (record.kind, field) {
             // Stored as it is, whether or not the Agent has arrived: no foreign key.
@@ -4091,7 +4101,14 @@ impl Apply<'_> {
             (SyncKind::AutomationAgent | SyncKind::Automation, "name") => {
                 put(c, table, field, id, &value.unwrap_or(""))?;
             }
-            (SyncKind::Ticket, "body") => put(c, table, field, id, &value.unwrap_or(""))?,
+            (SyncKind::Ticket, "body") => {
+                crate::dispatch::before_ticket_change(c, id)?;
+                put(c, table, field, id, &value.unwrap_or(""))?;
+            }
+            (SyncKind::Ticket, "title") => {
+                crate::dispatch::before_ticket_change(c, id)?;
+                put(c, table, field, id, &value)?;
+            }
             (SyncKind::Plan, "body") => put(c, table, "purpose", id, &value.unwrap_or(""))?,
             (SyncKind::ProjectStatus, "project" | WORKSPACE_STATUS_OWNER) => {
                 put(c, table, "project_id", id, &status_owner(fields))?;

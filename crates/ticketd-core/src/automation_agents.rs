@@ -374,6 +374,7 @@ impl Workspace {
                     name.clone()
                 }));
             }
+            crate::dispatch::before_authority_change(connection)?;
             let changed = connection.execute(
                 "UPDATE automation_agents SET trashed = 1 WHERE id = ?1 AND trashed = 0",
                 [id],
