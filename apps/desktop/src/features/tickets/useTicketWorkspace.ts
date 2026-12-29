@@ -1848,13 +1848,20 @@ export function useTicketWorkspace(
             if (name === "status" && savedStatus.project_statuses) {
               const shownPlan = (await matchesPlan) ? kept.plan : "";
               if (jumpToken.current !== token) return null;
+              const destination = statusLayoutFilter(shownPlan);
+              // Retry a transient layout failure before deciding whether the status applies.
               const layout = await client
-                .boardStatusLayout(statusLayoutFilter(shownPlan))
+                .boardStatusLayout(destination)
+                .catch(() =>
+                  jumpToken.current === token &&
+                  revisionNow.current === startedAtRevision
+                    ? client.boardStatusLayout(destination)
+                    : null,
+                )
                 .catch(() => null);
-              // If the layout is unknown, still check whether the status hides the ticket.
               if (
                 jumpToken.current !== token ||
-                (layout && !layout.columns.some(({ id }) => id === kept.status))
+                !layout?.columns.some(({ id }) => id === kept.status)
               )
                 return null;
             }

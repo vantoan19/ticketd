@@ -263,16 +263,20 @@ test("a saved Workspace status stays paused in a private Project while its label
 });
 
 test.each([
-  { mixed: true, plan: "", probeFails: false },
-  { mixed: false, plan: "", probeFails: false },
-  { mixed: false, plan: "mixed-plan", probeFails: false },
-  { mixed: true, plan: "workspace-plan", probeFails: false },
-  { mixed: false, plan: "mixed-plan", probeFails: true },
+  { mixed: true, plan: "", probeFailures: 0, inPlan: false },
+  { mixed: false, plan: "", probeFailures: 0, inPlan: false },
+  { mixed: false, plan: "mixed-plan", probeFailures: 0, inPlan: false },
+  { mixed: true, plan: "workspace-plan", probeFailures: 0, inPlan: false },
+  { mixed: true, plan: "workspace-plan", probeFailures: 0, inPlan: true },
+  { mixed: false, plan: "mixed-plan", probeFailures: 1, inPlan: false },
+  { mixed: true, plan: "workspace-plan", probeFailures: 1, inPlan: false },
+  { mixed: false, plan: "mixed-plan", probeFailures: Infinity, inPlan: false },
 ])(
-  "a jump sets aside a named status that would hide its ticket after clearing a Plan filter (mixed: $mixed, Plan: $plan, probe fails: $probeFails)",
-  async ({ mixed, plan, probeFails }) => {
+  "a jump checks the named status in the remaining scope (mixed: $mixed, Plan: $plan, in Plan: $inPlan, probe failures: $probeFailures)",
+  async ({ mixed, plan, probeFailures, inPlan }) => {
     const places = store();
     const sharedStatus = { ...privateStatus, id: "workspace-ready" };
+    const target = { ...ticket, plan_id: inPlan ? plan : null };
     const remembered = place(null);
     remembered.filters = {
       ...remembered.filters,
@@ -280,16 +284,16 @@ test.each([
       status: sharedStatus.id,
       tags: "board",
     };
-    let failNextAllTicketsLayout = false;
+    let allTicketsLayoutFailures = 0;
     bridge.invoke.mockImplementation(
       async (command: string, args?: Record<string, unknown>) => {
         if (command === "list_projects") return mixed ? [privateProject] : [];
-        if (command === "show_ticket") return ticket;
+        if (command === "show_ticket") return target;
         if (command === "workspace_status_columns") return [sharedStatus];
         if (command === "board_status_layout") {
           const filter = args?.filter as FindFilter;
-          if (!filter.plan && failNextAllTicketsLayout) {
-            failNextAllTicketsLayout = false;
+          if (!filter.plan && allTicketsLayoutFailures > 0) {
+            allTicketsLayoutFailures--;
             throw new Error("Layout unavailable");
           }
           const mixedScope = filter.plan ? filter.plan === "mixed-plan" : mixed;
@@ -300,8 +304,12 @@ test.each([
         if (
           command === "find_tickets_with_updates" &&
           args?.projection === "metadata"
-        )
-          return { items: [], omitted: false };
+        ) {
+          const filter = args.filter as FindFilter;
+          const matchesPlan =
+            inPlan && filter.plan === plan && !filter.project_statuses?.length;
+          return { items: matchesPlan ? [target] : [], omitted: false };
+        }
         return bridgeDefault(command, args);
       },
     );
@@ -309,15 +317,22 @@ test.each([
     act(() => result.current.scope("all", "unlinked"));
     await settle();
     places.remember("tickets", ALL_TICKETS, remembered);
-    failNextAllTicketsLayout = probeFails;
+    allTicketsLayoutFailures = probeFailures;
 
     act(() => void result.current.jump(ticket.reference, false));
+    const statusPaused = mixed && !inPlan;
+    const layoutUnavailable = probeFailures === Infinity;
     await vi.waitFor(() => {
       expect(result.current.tags).toBe("");
-      expect(result.current.plan).toBe("");
-      expect(result.current.statusFilter).toBe(mixed ? sharedStatus.id : "");
-      if (mixed) {
+      expect(result.current.plan).toBe(inPlan ? plan : "");
+      expect(result.current.statusFilter).toBe(
+        statusPaused || layoutUnavailable ? sharedStatus.id : "",
+      );
+      if (statusPaused) {
         expect(result.current.statusMissing?.name).toBe(sharedStatus.name);
+      }
+      if (layoutUnavailable) {
+        expect(result.current.statusLayout.failure).not.toBeNull();
       }
     });
     expect(places.recall("tickets", ALL_TICKETS)?.filters).toEqual(
