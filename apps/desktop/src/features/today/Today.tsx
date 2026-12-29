@@ -125,6 +125,7 @@ export function Today(props: TodayProps) {
               tab === "Today" ? "today" : tab === "Past" ? "past" : "upcoming"
             }
             onNewAgent={props.onNewAgent}
+            onOpenTicket={props.onOpenTicket}
             onOpenChat={
               props.onOpenRecord
                 ? (id) =>
@@ -538,17 +539,22 @@ function TodayListContent({
     }
   }
 
-  async function add(targets: TodayTarget[], remaining = 0, give?: GiveChoice) {
+  async function add(
+    targets: TodayTarget[],
+    remaining = 0,
+    give?: GiveChoice,
+    bucket: TodayBucket = destination,
+  ) {
     const [target] = targets;
     if (!target) return false;
-    const key = JSON.stringify(targets);
+    const key = JSON.stringify([targets, bucket]);
     const attempt =
       lastAdd.current?.words === key
         ? lastAdd.current
         : { words: key, requestId: crypto.randomUUID() };
     lastAdd.current = attempt;
     const saved = await save(
-      { operation: "add", target, day: destination },
+      { operation: "add", target, day: bucket },
       targets.length > 1
         ? `${targets.length} to-dos added${remaining ? `. ${remaining} lines left in the field` : ""}`
         : target.type === "text"
@@ -943,7 +949,7 @@ function TodayListContent({
             </span>
           </span>
           <div className="min-w-0">
-            <h2 className="text-xl font-medium sm:text-2xl">
+            <h2 className="text-2xl font-medium">
               {needsCount
                 ? needsCount === 1
                   ? "1 thing needs you"
@@ -1034,10 +1040,12 @@ function TodayListContent({
       )}
       <TodayComposer
         inputRef={form}
+        day={day}
         initialOpen={bucket === undefined && open.length === 0}
         busy={busy}
         disabled={Boolean(disabledReason)}
         onAdd={add}
+        onOpenTicket={onOpenTicket}
         giveChoices={giving.pending ? undefined : recipients}
       />
       {suggestions}

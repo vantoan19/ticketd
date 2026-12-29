@@ -1,5 +1,7 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
@@ -22,6 +24,7 @@ import {
 } from "@/features/chats/harness-selection";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { client } from "@/lib/api/client";
 import {
   planningClient,
   todayClient,
@@ -31,15 +34,39 @@ import {
   type TodayRecipient,
 } from "@/lib/api/today";
 import { SettingsNavigation } from "@/lib/settings-navigation";
-import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { read, skip, useRead, useWrote } from "@/lib/workspace-reads";
 import type { GiveChoice } from "./use-today-recipients";
 import { useTodaySend } from "./use-today-send";
 import { TodayPlanningConversation } from "./TodayPlanningConversation";
+import { TodayTicketCopy } from "./TodayTicketCopy";
 
 const planningRead = read({
   key: "today-planning",
   call: (day: string) => planningClient.view(day),
   failure: "read planning suggestions",
+});
+
+const suggestionTicketsRead = read({
+  key: "today-suggestion-tickets",
+  async call(ids: string[]) {
+    const { items } = await client.findTicketMetadata(
+      {
+        query: "",
+        project: null,
+        unlinked: false,
+        plan: null,
+        status: null,
+        tags: [],
+        availability: null,
+        family: null,
+        limit: ids.length,
+        offset: 0,
+      },
+      ids,
+    );
+    return items;
+  },
+  failure: "load suggested tickets",
 });
 
 function planningFace(choice: GiveChoice | undefined) {
@@ -175,6 +202,7 @@ export function TodayPlanning({
   recipients,
   onNewAgent,
   onOpenChat,
+  onOpenTicket,
   place = "today",
   render,
 }: {
@@ -184,6 +212,7 @@ export function TodayPlanning({
   recipients: GiveChoice[];
   onNewAgent?: (() => void) | undefined;
   onOpenChat?: ((id: string) => void) | undefined;
+  onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
   const result = useRead(planningRead, day);
   const settingsNavigation = useContext(SettingsNavigation);
@@ -193,6 +222,13 @@ export function TodayPlanning({
   const [continuing, setContinuing] = useState(false);
   const [now, setNow] = useState(Date.now);
   const data = result.value;
+  const ticketIds = (data?.suggestions ?? []).flatMap(({ target }) =>
+    target.type === "record" && target.kind === "ticket" ? [target.id] : [],
+  );
+  const { value: suggestionTickets } = useRead(
+    suggestionTicketsRead,
+    ticketIds.length ? ticketIds : skip,
+  );
   const settings = data?.settings;
   const turn = data?.turn;
   const working = turn?.state === "working";
@@ -386,6 +422,16 @@ export function TodayPlanning({
     });
   }
 
+  async function skipSuggestion(id: string) {
+    try {
+      await planningClient.decide(id, false);
+      await retry();
+      line.show({ message: "Skipped" });
+    } catch (error) {
+      setIssue(describeFailure(error, "skip the suggestion").sentence);
+    }
+  }
+
   const answered =
     turn?.state === "finished" && turn.suggested && !turn.question;
   const openChat =
@@ -459,53 +505,78 @@ export function TodayPlanning({
           <ul className="divide-y">
             {suggestions.map((item) => {
               const recipient = recipientFor(item);
+              const target = item.target;
+              const reference =
+                target.type === "record" && target.kind === "ticket"
+                  ? suggestionTickets?.find(({ id }) => id === target.id)
+                      ?.reference
+                  : undefined;
+              const acceptLabel = recipient
+                ? `Give to ${recipient.name}`
+                : "Add to your to-dos";
               return (
-                <li
+                <ContextMenuTarget
                   key={item.id}
-                  className="flex flex-wrap items-center gap-3 py-2"
+                  label={item.title + " actions"}
+                  menu={() => (
+                    <>
+                      {reference && onOpenTicket && (
+                        <ContextMenuItem
+                          onSelect={() => onOpenTicket(reference)}
+                        >
+                          Open ticket
+                        </ContextMenuItem>
+                      )}
+                      <ContextMenuItem
+                        disabled={delay.pending}
+                        onSelect={() => accept([item])}
+                      >
+                        {acceptLabel}
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        disabled={delay.pending}
+                        onSelect={() => void skipSuggestion(item.id)}
+                      >
+                        Skip
+                      </ContextMenuItem>
+                      {reference && (
+                        <TodayTicketCopy
+                          reference={reference}
+                          title={item.title}
+                        />
+                      )}
+                    </>
+                  )}
                 >
-                  {planningFace(recipient)}
-                  <div className="min-w-0 flex-1 wrap-anywhere">
-                    <p className="text-sm">{item.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {item.reason}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={delay.pending}
-                    onClick={() => accept([item])}
-                  >
-                    {recipient
-                      ? `Give to ${recipient.name}`
-                      : "Add to your to-dos"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={delay.pending}
-                    aria-label={`Skip ${item.title}`}
-                    onClick={() =>
-                      void planningClient
-                        .decide(item.id, false)
-                        .then(async () => {
-                          await retry();
-                          line.show({ message: "Skipped" });
-                        })
-                        .catch((error) =>
-                          setIssue(
-                            describeFailure(error, "skip the suggestion")
-                              .sentence,
-                          ),
-                        )
-                    }
-                  >
-                    <DesktopIcon name="X" size={14} />
-                  </Button>
-                </li>
+                  <li className="flex flex-wrap items-center gap-3 py-2">
+                    {planningFace(recipient)}
+                    <div className="min-w-0 flex-1 wrap-anywhere">
+                      <p className="text-sm">{item.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {item.reason}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={delay.pending}
+                      onClick={() => accept([item])}
+                    >
+                      {acceptLabel}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={delay.pending}
+                      aria-label={`Skip ${item.title}`}
+                      onClick={() => void skipSuggestion(item.id)}
+                    >
+                      <DesktopIcon name="X" size={14} />
+                    </Button>
+                  </li>
+                </ContextMenuTarget>
               );
             })}
           </ul>

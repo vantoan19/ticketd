@@ -247,9 +247,47 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
       has_more: offset + limit < choices.length,
     }),
   );
-  render(<Today />, { wrapper: TestReads });
+  const openTicket = vi.fn();
+  render(<Today onOpenTicket={openTicket} />, { wrapper: TestReads });
   const list = await screen.findByRole("list", { name: "Available tickets" });
   expect(list.children).toHaveLength(5);
+  fireEvent.contextMenu(
+    within(list).getByRole("button", { name: "Candidate 0" }),
+  );
+  const choiceMenu = screen.getByRole("menu", { name: "Candidate 0 actions" });
+  expect(
+    within(choiceMenu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket",
+    "Add to your to-dos",
+    "Give to agent",
+    "Another day",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
+  fireEvent.click(
+    within(choiceMenu).getByRole("menuitem", { name: "Open ticket" }),
+  );
+  expect(openTicket).toHaveBeenCalledWith("T-0");
+  fireEvent.contextMenu(
+    within(list).getByRole("button", { name: "Candidate 1" }),
+  );
+  fireEvent.click(screen.getByRole("menuitem", { name: "Another day" }));
+  await act(async () =>
+    fireEvent.change(screen.getByLabelText("Pick a date"), {
+      target: { value: "2027-01-22" },
+    }),
+  );
+  expect(bridge.write).toHaveBeenCalledWith(
+    {
+      operation: "add",
+      target: choices[1]?.target,
+      day: { date: "2027-01-22" },
+    },
+    expect.any(String),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Show more" }));
   await waitFor(() =>
     expect(
@@ -862,6 +900,16 @@ test("shows the answer after live reopening even while Today still has the autom
     within(needsYou).getByRole("button", { name: "Read Print labels" }),
   ).toBeTruthy();
   expect(bridge.list).toHaveBeenCalledTimes(1);
+  fireEvent.contextMenu(
+    within(needsYou).getByRole("button", { name: "Read Print labels" }),
+  );
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu).getByRole("menuitem", { name: "Copy reference" }),
+  ).toBeTruthy();
+  expect(
+    within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),
+  ).toBeTruthy();
 });
 
 test("offers the chooser beside quick add and moves a collapsed to-do directly to tomorrow", async () => {
@@ -925,11 +973,11 @@ test("queues a message from a working row after the Undo window", async () => {
     muted: false,
     created_at: time,
     updated_at: time,
-    tickets: [],
+    tickets: [{ reference: "T-AB42", status: "In progress" }],
     status: { rank: "working", unseen: false, word: "Working" },
   } as const;
   const inbox: Attention = {
-    chats: [{ ...running, tickets: [] }],
+    chats: [{ ...running, tickets: [...running.tickets] }],
     waitingChats: [],
     entries: [],
     loading: false,
@@ -943,6 +991,7 @@ test("queues a message from a working row after the Undo window", async () => {
   const queue = vi.fn(async () => {});
   const send = vi.fn(async () => {});
   const stop = vi.fn(() => new Promise<void>(() => {}));
+  const openTicket = vi.fn();
   render(
     <ChatClientContext
       value={{
@@ -954,12 +1003,29 @@ test("queues a message from a working row after the Undo window", async () => {
       }}
     >
       <InboxAttentionContext value={inbox}>
-        <Today />
+        <Today onOpenTicket={openTicket} />
       </InboxAttentionContext>
     </ChatClientContext>,
     { wrapper: TestReads },
   );
-  fireEvent.click(await screen.findByRole("button", { name: running.title }));
+  const row = await screen.findByRole("button", { name: running.title });
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  const menu = screen.getByRole("menu", { name: running.title + " actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket",
+    "Open Chat",
+    "Message Codex",
+    "Stop Codex",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Message Codex" }),
+  );
   const message = screen.getByRole("textbox", { name: "Message Codex" });
   vi.useFakeTimers();
   try {

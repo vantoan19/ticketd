@@ -2,9 +2,23 @@ import type { StatusLine } from "@/components/ui/use-status-line";
 import { createContext, useContext } from "react";
 import type { ChatSummary } from "@/features/chats/client";
 import type { Entry } from "./inboxModel";
+import type { Attention } from "./use-inbox-attention";
 
 export type TriageSelection =
-  { kind: "entry"; entry: Entry } | { kind: "chat"; chat: ChatSummary };
+  | { kind: "entry"; entry: Entry; askForChange?: true }
+  | { kind: "chat"; chat: ChatSummary };
+
+export function selectedReviewNumber(
+  entry: Entry,
+  attention: Attention | null,
+) {
+  if (
+    attention?.statuses.get(entry.reference) === "In review" &&
+    (attention.reviewEntryIds?.get(entry.reference) === entry.id ||
+      attention.restoredReviews?.has(entry.id))
+  )
+    return attention.reviewHistoryNumbers?.get(entry.reference);
+}
 export function triageId(selection: TriageSelection) {
   return selection.kind === "entry"
     ? `entry:${selection.entry.id}`

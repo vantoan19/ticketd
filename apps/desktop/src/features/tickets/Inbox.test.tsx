@@ -4,6 +4,8 @@ import {
   type TranscriptItem,
 } from "@/features/chats/client";
 import { inboxClient, type InboxAttention } from "@/lib/api/inbox";
+import { todayClient } from "@/lib/api/today";
+import { TodayMenusContext } from "@/features/today/today-context";
 import { writeReviewRestorations } from "./inbox-review-restoration";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
@@ -33,6 +35,8 @@ import {
 } from "./use-inbox-attention";
 import { InboxTriageContext, useInboxTriage } from "./inbox-triage-context";
 import { InboxTriageProvider } from "./InboxTriageProvider";
+import { InboxTriageCard } from "./InboxTriageCard";
+import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 import type { TicketStatus } from "@/lib/statuses";
@@ -56,6 +60,7 @@ type ReviewStateFixture = {
   status: TicketStatus;
   latest_status_change: HistoryEntry | null;
   status_history_number?: number;
+  current_review_entry_id?: number;
   current_review_transition?: HistoryEntry;
 };
 
@@ -1092,22 +1097,47 @@ test("returning after a removed event selects and focuses its next surviving nei
   expect(document.activeElement).toBe(neighbor);
 });
 
-test("right-clicking a row opens its menu: Open, mark as read, Copy reference", async () => {
+test("right-clicking an update opens the ticket, read and copy actions in order", async () => {
   const select = vi.fn();
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText },
     configurable: true,
   });
-  render(<Inbox revision={0} select={select} onBrowse={vi.fn()} />);
+  vi.spyOn(todayClient, "list").mockResolvedValue({
+    day: "2020-01-01",
+    next_read_ms: 1000,
+    rows: [],
+  });
+  render(
+    <TodayMenusContext.Provider value>
+      <Inbox revision={0} select={select} onBrowse={vi.fn()} />
+    </TodayMenusContext.Provider>,
+    { wrapper: TestReads },
+  );
   const row = await screen.findByRole("button", { name: /T-KQ1.*First/ });
   fireEvent.contextMenu(row);
   const menu = await screen.findByRole("menu", { name: "T-KQ1 actions" });
-  expect(within(menu).getByRole("menuitem", { name: /^Open/ })).toBeTruthy();
-  // Only reminders snooze.
-  expect(within(menu).queryByRole("menuitem", { name: /Snooze/ })).toBeNull();
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket↵",
+    "Add to TodayD",
+    "Mark as readE",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
   fireEvent.click(
-    within(menu).getByRole("menuitem", { name: /^Copy reference/ }),
+    within(menu).getByRole("menuitem", { name: "Copy Markdown link" }),
+  );
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith("[T-KQ1](ticketd://ticket/T-KQ1)"),
+  );
+  fireEvent.contextMenu(row);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Copy reference/ }),
   );
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("T-KQ1"));
   fireEvent.contextMenu(row);
@@ -1137,12 +1167,151 @@ test("a reminder's menu snoozes with times shown as values", async () => {
     await screen.findByRole("button", { name: /T-KQ7.*Remember/ }),
   );
   const trigger = await screen.findByRole("menuitem", { name: /^Snooze/ });
+  expect(
+    screen.getByRole("menuitem", { name: "Dismiss reminder" }),
+  ).toBeTruthy();
   fireEvent.keyDown(trigger, { key: "ArrowRight" });
   fireEvent.click(await screen.findByRole("menuitem", { name: /^In 1 hour/ }));
   await waitFor(() =>
     expect(calls.some((c) => c.command === "set_reminder")).toBe(true),
   );
   expect(store[0]!.read).toBe(false);
+});
+
+test("dismissing a linked reminder ticks Today and Undo restores both in one write", async () => {
+  const reference = "T-KQ7";
+  const day = "2020-01-01";
+  const due = `${day}T00:00:00Z`;
+  store = [entry({ id: 7, reference, kind: "reminder", to_value: due })];
+  vi.spyOn(todayClient, "list").mockResolvedValue({
+    day,
+    next_read_ms: 1000,
+    rows: [
+      {
+        todo: {
+          id: "linked-todo",
+          target: { type: "record", kind: "ticket", id: reference },
+          bucket: { date: day },
+          rank: 0,
+          origin: {
+            id: "origin",
+            created_at: due,
+            actor: null,
+            device_label: null,
+            checkout_label: null,
+            channel: "desktop",
+            source_label: null,
+          },
+          note: null,
+          delegation: null,
+          updated_at: due,
+          revision: "1",
+          deleted_at: null,
+        },
+        source: {
+          reference,
+          title: "Remember",
+          trashed: false,
+          missing: false,
+          status: "Todo",
+        },
+        tick: null,
+        reminder: { due_at: due, standalone: false, due: true },
+      },
+    ],
+  });
+  const change = vi
+    .spyOn(todayClient, "changeReminder")
+    .mockResolvedValue(null);
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />);
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ7.*Ticket 7/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Dismiss reminder" }),
+  );
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  expect(change).toHaveBeenCalledWith(
+    { reference, expected: due, due_at: null },
+    { operation: "done", row: "linked-todo", day: { date: day }, undo: false },
+    expect.any(String),
+  );
+  const request = change.mock.calls[0]![2];
+  fireEvent.click(undo);
+  await waitFor(() =>
+    expect(change).toHaveBeenLastCalledWith(
+      { reference, expected: null, due_at: due },
+      { operation: "undo", request_id: request },
+      expect.any(String),
+    ),
+  );
+});
+
+test("the current review's context menu opens the reason composer for that review", async () => {
+  const review = entry({
+    id: 42,
+    title: "Review the proof",
+    to_value: "In review",
+    review_cycle: {
+      id: "proof-review",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [review];
+  reviewStates = [
+    {
+      reference: review.reference,
+      status: "In review",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: review.id,
+    },
+  ];
+  render(
+    <TestReads
+      primed={{
+        ticket: ticketFor(review.reference, {
+          title: review.title,
+          status: "In review",
+          status_history_number: 2,
+        }),
+      }}
+    >
+      <InboxAttentionProvider revision={0}>
+        <InboxTriageProvider active>
+          <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+          <InboxTriageCard />
+        </InboxTriageProvider>
+      </InboxAttentionProvider>
+    </TestReads>,
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ42.*Review the proof/ }),
+  );
+  const menu = await screen.findByRole("menu", { name: "T-KQ42 actions" });
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket↵",
+    "Move to Done",
+    "Ask for a change",
+    "Mark as readE",
+    "Dismiss",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
+  fireEvent.click(
+    within(menu).getByRole("menuitem", { name: "Ask for a change" }),
+  );
+  expect(
+    await screen.findByRole("textbox", { name: "What needs to change?" }),
+  ).toBeTruthy();
+  expect(calls.some(({ command }) => command === "send_back")).toBe(false);
 });
 
 function renderAttentionHarness(

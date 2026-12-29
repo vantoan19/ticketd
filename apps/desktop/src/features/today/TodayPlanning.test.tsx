@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -13,6 +14,7 @@ import {
   ChatClientContext,
   unavailableChatClient,
 } from "@/features/chats/client";
+import { client } from "@/lib/api/client";
 import { planningClient, type PlanningView } from "@/lib/api/today";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { TodayPlanning } from "./TodayPlanning";
@@ -45,10 +47,10 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
       {
         id: "suggestion",
         chat_id: "chat",
-        target: { type: "text", words: "Get paper" },
+        target: { type: "record", kind: "ticket", id: "paper-id" },
         title: "Get paper",
         reason: "The order takes a week",
-        recipient: null,
+        recipient: "codex",
         helper_name: "Codex",
       },
     ],
@@ -56,6 +58,22 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
     resets_at: null,
   };
   vi.spyOn(planningClient, "view").mockImplementation(async () => plan);
+  const metadata = vi.spyOn(client, "findTicketMetadata").mockResolvedValue({
+    items: [
+      {
+        id: "paper-id",
+        reference: "T-PAPER",
+        title: "Get paper",
+        status: "Todo",
+        project_id: null,
+        plan_id: null,
+        trashed: false,
+        availability: "Ready",
+      },
+    ],
+    omitted: false,
+  });
+  const openTicket = vi.fn();
   const decide = vi
     .spyOn(planningClient, "decide")
     .mockImplementation(async () => {
@@ -66,6 +84,7 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
       <StatusLineRegion>
         <TodayPlanning
           day="2026-12-29"
+          onOpenTicket={openTicket}
           recipients={[
             {
               to: { kind: "app", id: "codex" },
@@ -81,7 +100,27 @@ test("shows the reason and helper, then skips a suggestion without adding it", a
   );
   expect(await screen.findByText("Codex suggests")).toBeTruthy();
   expect(screen.getByText("The order takes a week")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Skip Get paper" }));
+  fireEvent.contextMenu(screen.getByText("Get paper"));
+  const menu = screen.getByRole("menu", { name: "Get paper actions" });
+  const openItem = await within(menu).findByRole("menuitem", {
+    name: "Open ticket",
+  });
+  expect(metadata).toHaveBeenCalledWith(expect.anything(), ["paper-id"]);
+  expect(
+    within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Open ticket",
+    "Give to Codex",
+    "Skip",
+    "Copy reference",
+    "Copy Markdown link",
+  ]);
+  fireEvent.click(openItem);
+  expect(openTicket).toHaveBeenCalledWith("T-PAPER");
+  fireEvent.contextMenu(screen.getByText("Get paper"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Skip" }));
   await waitFor(() => expect(screen.queryByText("Get paper")).toBeNull());
   expect(decide).toHaveBeenCalledWith("suggestion", false);
 });

@@ -1,4 +1,5 @@
 import { use, useState, type KeyboardEvent } from "react";
+import { ContextMenuItem } from "@/components/ui/context-menu";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -19,6 +20,7 @@ import type { TodayOperation } from "./TodayAttention";
 type Answer = ItemOf<"request">;
 
 export function TodayChatAttention({
+  menu,
   chat,
   complete,
   disabled,
@@ -27,6 +29,7 @@ export function TodayChatAttention({
   giveToAnother,
   perform,
 }: {
+  menu?: boolean;
   chat: ChatSummary;
   complete?: (() => void) | undefined;
   disabled: boolean;
@@ -55,6 +58,7 @@ export function TodayChatAttention({
     </Button>
   );
 
+  if (menu && (!snapshot || first || chat.today_answer)) return null;
   if (!snapshot)
     return error ? (
       <FailureAlert failure={error} onRetry={retry} />
@@ -141,6 +145,33 @@ export function TodayChatAttention({
       await chats.retryMessage(chat.id, currentTurn.id, message.id, ids);
     else await sendForTurn(message.text)();
   }
+  function tryAgain(message: ItemOf<"user">) {
+    perform({
+      message: `${chat.title} goes on`,
+      delayed: true,
+      failureAction: "retry the message",
+      send: () => retryMessage(message),
+    });
+  }
+  const canGive = recovery === "usage_limit" || chat.status.rank === "failed";
+  if (menu)
+    return (
+      <>
+        {!canContinue && chat.status.rank === "failed" && recentMessage && (
+          <ContextMenuItem
+            disabled={disabled}
+            onSelect={() => tryAgain(recentMessage)}
+          >
+            Try again
+          </ContextMenuItem>
+        )}
+        {canGive && (
+          <ContextMenuItem disabled={disabled} onSelect={giveToAnother}>
+            Give to another agent
+          </ContextMenuItem>
+        )}
+      </>
+    );
   if (chat.today_answer) {
     const reply = items.filter((item) => item.kind === "response").at(-1);
     return (
@@ -219,14 +250,7 @@ export function TodayChatAttention({
           <Button
             size="sm"
             disabled={disabled}
-            onClick={() =>
-              perform({
-                message: `${chat.title} goes on`,
-                delayed: true,
-                failureAction: "retry the message",
-                send: () => retryMessage(recentMessage),
-              })
-            }
+            onClick={() => tryAgain(recentMessage)}
           >
             Try again
           </Button>
@@ -264,7 +288,7 @@ export function TodayChatAttention({
               {decision === "resend" ? "Send it again" : "Don’t send"}
             </Button>
           ))}
-        {(recovery === "usage_limit" || chat.status.rank === "failed") && (
+        {canGive && (
           <Button
             size="sm"
             variant="outline"

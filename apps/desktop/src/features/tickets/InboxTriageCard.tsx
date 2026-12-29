@@ -46,8 +46,8 @@ import {
 import { reviewCheckSummary } from "./acceptance-section";
 import { BlockerList } from "./BlockerList";
 import { Snooze } from "./Inbox";
-import { useInboxTriage } from "./inbox-triage-context";
-import { useInboxAttention, type Attention } from "./use-inbox-attention";
+import { selectedReviewNumber, useInboxTriage } from "./inbox-triage-context";
+import { useInboxAttention } from "./use-inbox-attention";
 import { TicketNavigation } from "./navigation";
 import { progressBrief } from "./progress-brief";
 import { requestTicketUpdate } from "./activity-composer-request";
@@ -105,15 +105,6 @@ export function InboxTriageCard() {
   );
 }
 
-function selectedReviewNumber(entry: Entry, attention: Attention | null) {
-  if (
-    attention?.statuses.get(entry.reference) === "In review" &&
-    (attention.reviewEntryIds?.get(entry.reference) === entry.id ||
-      attention.restoredReviews?.has(entry.id))
-  )
-    return attention.reviewHistoryNumbers?.get(entry.reference);
-}
-
 function InboxReviewTriage({ entry }: { entry: Entry }) {
   const attention = useInboxAttention();
   const triage = useInboxTriage();
@@ -129,6 +120,19 @@ function InboxReviewTriage({ entry }: { entry: Entry }) {
       return attention?.restoreReview?.(entry, restored.status_history_number);
     },
   });
+  const selection = triage?.selection;
+  const handledAsk = useRef<typeof selection>(null);
+  useLayoutEffect(() => {
+    if (
+      selection?.kind !== "entry" ||
+      !selection.askForChange ||
+      selection === handledAsk.current ||
+      !reviewDecision.canSend
+    )
+      return;
+    handledAsk.current = selection;
+    if (!reviewDecision.draft) reviewDecision.openSendBack();
+  }, [reviewDecision, selection]);
   return (
     <InboxTriage
       reviewDecision={reviewDecision}

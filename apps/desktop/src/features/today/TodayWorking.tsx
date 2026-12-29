@@ -4,7 +4,6 @@ import { use, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusDot } from "@/components/ui/status-dot";
-import { useCopyText } from "@/components/ui/use-copy-text";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { automationsClient } from "@/features/automations/client";
 import { RunNavigation } from "@/features/automations/navigation";
@@ -15,6 +14,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { formatTime } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads";
 import { TodayMessage } from "./TodayMessage";
+import { TodayTicketCopy } from "./TodayTicketCopy";
 import { useTodaySend } from "./use-today-send";
 import type { TodayOperation } from "./TodayAttention";
 import type { TodayWorkRow } from "./today-working-model";
@@ -43,7 +43,6 @@ export function TodayWorking({
   const { requestChat } = useChatRequests();
   const openRun = use(RunNavigation);
   const status = useStatusLine();
-  const copyText = useCopyText();
   const wrote = useWrote();
   const list = useRef<HTMLUListElement>(null);
   const handled = useRef<typeof focusWork>(undefined);
@@ -150,6 +149,7 @@ export function TodayWorking({
           const busy = disabled || Boolean(pending);
           const canStop = (chat || row.kind === "run") && !unconfirmed;
           const canSchedule = chat && reset && !chat.continue_at;
+          const stopping = chat?.status.word === "Stopping";
           const stop = () =>
             void perform(
               row,
@@ -227,6 +227,11 @@ export function TodayWorking({
               label={title + " actions"}
               menu={() => (
                 <>
+                  {reference && onOpenTicket && (
+                    <ContextMenuItem onSelect={() => onOpenTicket(reference)}>
+                      Open ticket
+                    </ContextMenuItem>
+                  )}
                   {chat && (
                     <ContextMenuItem onSelect={openChat}>
                       Open Chat
@@ -237,13 +242,11 @@ export function TodayWorking({
                       Open run
                     </ContextMenuItem>
                   )}
-                  {reference && onOpenTicket && (
-                    <ContextMenuItem onSelect={() => onOpenTicket(reference)}>
-                      Open ticket
-                    </ContextMenuItem>
-                  )}
                   {chat && !unconfirmed && (
-                    <ContextMenuItem onSelect={() => setExpanded(key)}>
+                    <ContextMenuItem
+                      disabled={busy || sending.pending || stopping}
+                      onSelect={() => setExpanded(key)}
+                    >
                       Message {agent}
                     </ContextMenuItem>
                   )}
@@ -255,20 +258,23 @@ export function TodayWorking({
                       Continue at {formatTime(reset)}
                     </ContextMenuItem>
                   )}
-                  {reference && (
-                    <ContextMenuItem
-                      onSelect={() => copyText("reference", reference)}
-                    >
-                      Copy reference
-                    </ContextMenuItem>
-                  )}
                   {canStop && (
                     <ContextMenuItem
-                      disabled={busy || chat?.status.word === "Stopping"}
+                      disabled={busy || stopping}
                       onSelect={stop}
                     >
-                      {row.todo ? "Take it back" : "Stop"}
+                      {chat ? "Stop " + agent : "Stop"}
                     </ContextMenuItem>
+                  )}
+                  {reference && (
+                    <TodayTicketCopy
+                      reference={reference}
+                      title={
+                        row.kind === "run"
+                          ? (row.run.ticket?.title ?? title)
+                          : title
+                      }
+                    />
                   )}
                 </>
               )}
@@ -352,12 +358,10 @@ export function TodayWorking({
                         variant="ghost"
                         size="sm"
                         aria-label={"Stop " + title}
-                        disabled={busy || chat?.status.word === "Stopping"}
+                        disabled={busy || stopping}
                         onClick={stop}
                       >
-                        {pending === key || chat?.status.word === "Stopping"
-                          ? "Stopping…"
-                          : "Stop"}
+                        {pending === key || stopping ? "Stopping…" : "Stop"}
                       </Button>
                     )
                   )}
@@ -372,11 +376,7 @@ export function TodayWorking({
                     {!unconfirmed && (
                       <TodayMessage
                         label={"Message " + agent}
-                        disabled={
-                          busy ||
-                          sending.pending ||
-                          chat.status.word === "Stopping"
-                        }
+                        disabled={busy || sending.pending || stopping}
                         send={(words) => chats.queue(chat.id, words)}
                         sendNow={(words) => chats.send(chat.id, words)}
                         perform={message}

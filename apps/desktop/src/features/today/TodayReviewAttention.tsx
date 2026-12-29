@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ContextMenuItem } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { InboxReviewPreview } from "@/features/tickets/InboxReviewPreview";
@@ -23,6 +24,8 @@ const closesAtSource = (ticket: Ticket) =>
   !ticket.source.closure_unrecognized;
 
 export function TodayReviewAttention({
+  menuAsk,
+  requestChange,
   entries,
   history,
   fallback,
@@ -30,6 +33,8 @@ export function TodayReviewAttention({
   openTicket,
   perform,
 }: {
+  menuAsk?: () => void;
+  requestChange?: number | undefined;
   entries: readonly Entry[];
   history?: ReadonlyMap<string, number> | undefined;
   fallback?: string | null | undefined;
@@ -123,13 +128,22 @@ export function TodayReviewAttention({
     });
   }
 
+  if (menuAsk && entries.length > 1)
+    return (
+      <ContextMenuItem disabled={disabled} onSelect={() => complete(entries)}>
+        Move all {entries.length} to Done
+      </ContextMenuItem>
+    );
+
   const shown = showAll || entries.length <= 8 ? entries : entries.slice(0, 5);
   return (
-    <div className="space-y-2">
+    <div className={menuAsk ? "contents" : "space-y-2"}>
       {shown.map((entry) => (
         <TodayReviewTicket
           key={entry.review_cycle?.id ?? entry.id}
           entry={entry}
+          menuAsk={menuAsk}
+          requestChange={requestChange}
           reviewNumber={history?.get(entry.reference)}
           fallback={entries.length === 1 ? fallback : undefined}
           disabled={disabled}
@@ -164,6 +178,8 @@ export function TodayReviewAttention({
 }
 
 function TodayReviewTicket({
+  menuAsk,
+  requestChange,
   entry,
   reviewNumber,
   fallback,
@@ -173,6 +189,8 @@ function TodayReviewTicket({
   complete,
   perform,
 }: {
+  menuAsk: (() => void) | undefined;
+  requestChange: number | undefined;
   entry: Entry;
   reviewNumber: number | undefined;
   fallback?: string | null | undefined;
@@ -183,7 +201,12 @@ function TodayReviewTicket({
   perform: (operation: TodayOperation) => void;
 }) {
   const ticket = useRead(reviewTicket, entry.reference);
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState(Boolean(requestChange));
+  const [requested, setRequested] = useState(requestChange);
+  if (requested !== requestChange) {
+    setRequested(requestChange);
+    if (requestChange) setWriting(true);
+  }
   const [brief, setBrief] = useState("");
   const wrote = useWrote();
   const line = useStatusLine();
@@ -194,6 +217,26 @@ function TodayReviewTicket({
     !ticket.value ||
     ticket.value.trashed ||
     reviewNumber === undefined;
+
+  if (menuAsk)
+    return external ? (
+      <ContextMenuItem
+        onSelect={() =>
+          perform({ send: () => browserClient.openExternalUrl(source.url) })
+        }
+      >
+        Open on {source.provider_name}
+      </ContextMenuItem>
+    ) : (
+      <>
+        <ContextMenuItem disabled={blocked} onSelect={complete}>
+          Move to Done
+        </ContextMenuItem>
+        <ContextMenuItem disabled={blocked} onSelect={menuAsk}>
+          Ask for a change
+        </ContextMenuItem>
+      </>
+    );
 
   function ask() {
     const note = brief.trim();

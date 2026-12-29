@@ -12,6 +12,7 @@ import {
   type TodayRecordTarget,
   type TodayTarget,
 } from "@/lib/api/today";
+import { TodayTicketCopy } from "./TodayTicketCopy";
 import { TodayPictures } from "./TodayPictures";
 import { formatDate, nextDate } from "./today-date";
 import {
@@ -71,7 +72,7 @@ function DayHeading({
         </time>
       )}
       <div className="min-w-0">
-        <h2 className="mb-1 text-base font-medium">
+        <h2 className="mb-1 text-sm font-medium">
           {title}
           {count !== undefined && (
             <span className="ms-2 text-xs font-normal text-muted-foreground">
@@ -244,6 +245,7 @@ function PastDay({
               : undefined;
       return {
         id: todo.id,
+        reference,
         target,
         title: source.title,
         note: todo.note,
@@ -253,6 +255,7 @@ function PastDay({
     }),
     ...completed.map(({ reference, title, agent }) => ({
       id: reference,
+      reference,
       target: { type: "record", kind: "ticket", id: reference } as const,
       title,
       note: null,
@@ -313,18 +316,28 @@ function PastDay({
         expanded={expanded}
       />
       <ul aria-label="Done">
-        {rows.map(({ id, target, title, note, agent, open }) => {
+        {rows.map(({ id, reference, target, title, note, agent, open }) => {
           return (
             <ContextMenuTarget
               key={id}
               label={`${title} actions`}
               menu={() => (
-                <ContextMenuItem
-                  disabled={Boolean(disabledReason) || busy}
-                  onSelect={() => void add(target, note)}
-                >
-                  Add to Today
-                </ContextMenuItem>
+                <>
+                  {open && reference && (
+                    <ContextMenuItem onSelect={open}>
+                      Open ticket
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem
+                    disabled={Boolean(disabledReason) || busy}
+                    onSelect={() => void add(target, note)}
+                  >
+                    Add to Today
+                  </ContextMenuItem>
+                  {reference && (
+                    <TodayTicketCopy reference={reference} title={title} />
+                  )}
+                </>
               )}
             >
               <li className="today-row-main border-b border-border last:border-b-0">

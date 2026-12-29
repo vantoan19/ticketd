@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from "@/components/ui/context-menu";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useMenuParts } from "@/components/ui/menu-parts";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { ticketRead, useRead } from "@/lib/workspace-reads";
 import type { GiveChoice } from "./use-today-recipients";
@@ -28,6 +31,7 @@ export function TodayGiveMenu({
   disabled: boolean;
   onChoose: (choice: GiveChoice) => void;
 }) {
+  const { kind, Item, Label, Separator } = useMenuParts();
   const [open, setOpen] = useState(false);
   const ticket = useRead(ticketRead, reference ?? "", {
     active: open && Boolean(reference),
@@ -46,7 +50,54 @@ export function TodayGiveMenu({
       items: available?.filter(({ busy }) => busy) ?? [],
     },
   ];
-  return (
+  const rows = (
+    <>
+      {!readingTicket &&
+        groups
+          .filter(({ items }) => items.length > 0)
+          .map(({ name, items }, index) => (
+            <div key={name}>
+              {index > 0 && <Separator />}
+              <Label>{name}</Label>
+              {items.map((choice) => (
+                <Item
+                  key={`${choice.to.kind}:${choice.to.id}`}
+                  disabled={disabled}
+                  onSelect={() => onChoose(choice)}
+                >
+                  {choice.avatar !== undefined ? (
+                    <AgentFace
+                      agent={{ id: choice.to.id, avatar: choice.avatar }}
+                      size={18}
+                    />
+                  ) : (
+                    <DesktopIcon name="Bot" />
+                  )}
+                  {choice.name}
+                </Item>
+              ))}
+            </div>
+          ))}
+      {assigned && !preferred && (
+        <Item disabled>{assigned.name} is unavailable</Item>
+      )}
+      {(readingTicket || !choices?.length) && (
+        <Item disabled>
+          {choices && !readingTicket
+            ? "No Chat apps are available"
+            : "Reading agents…"}
+        </Item>
+      )}
+    </>
+  );
+  return kind === "context" ? (
+    <ContextMenuSub open={open} onOpenChange={setOpen}>
+      <ContextMenuSubTrigger disabled={disabled}>
+        Give to agent
+      </ContextMenuSubTrigger>
+      <ContextMenuSubContent>{rows}</ContextMenuSubContent>
+    </ContextMenuSub>
+  ) : (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button
@@ -59,45 +110,7 @@ export function TodayGiveMenu({
           Give to agent <DesktopIcon name="ChevronDown" size={14} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {!readingTicket &&
-          groups
-            .filter(({ items }) => items.length > 0)
-            .map(({ name, items }, index) => (
-              <div key={name}>
-                {index > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuLabel>{name}</DropdownMenuLabel>
-                {items.map((choice) => (
-                  <DropdownMenuItem
-                    key={`${choice.to.kind}:${choice.to.id}`}
-                    onSelect={() => onChoose(choice)}
-                  >
-                    {choice.avatar !== undefined ? (
-                      <AgentFace
-                        agent={{ id: choice.to.id, avatar: choice.avatar }}
-                        size={18}
-                      />
-                    ) : (
-                      <DesktopIcon name="Bot" />
-                    )}
-                    {choice.name}
-                  </DropdownMenuItem>
-                ))}
-              </div>
-            ))}
-        {assigned && !preferred && (
-          <DropdownMenuItem disabled inset>
-            {assigned.name} is unavailable
-          </DropdownMenuItem>
-        )}
-        {(readingTicket || !choices?.length) && (
-          <DropdownMenuItem disabled inset>
-            {choices && !readingTicket
-              ? "No Chat apps are available"
-              : "Reading agents…"}
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
+      <DropdownMenuContent align="end">{rows}</DropdownMenuContent>
     </DropdownMenu>
   );
 }

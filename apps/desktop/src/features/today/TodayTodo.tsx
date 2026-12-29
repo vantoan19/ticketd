@@ -14,13 +14,15 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { browserClient } from "@/lib/api/browser";
+import { TodayTicketCopy } from "./TodayTicketCopy";
 import { TodayTicketDetails } from "./TodayTicketDetails";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { formatDate, nextDate } from "./today-date";
+import { nextDate } from "./today-date";
+import { TodayScheduleChoices } from "./TodayScheduleChoices";
 import type { TodayBucket, TodayRow } from "@/lib/api/today";
 
 type Edit = { words?: string; note?: string };
@@ -186,6 +188,23 @@ export function TodayTodo({
     ?.replace(/[.,;!?]+$/, "");
   const [linkError, setLinkError] = useState(false);
   const remove = todo.target.type === "text" ? "Delete" : "Take off Today";
+  const actionDisabled = disabled || busy;
+  const canTick = !externalDone && todo.bucket !== "later";
+
+  function openLink() {
+    if (!link) return;
+    setLinkError(false);
+    void browserClient.openExternalUrl(link).catch(() => setLinkError(true));
+  }
+
+  function openSchedule() {
+    if (!expanded) onToggle();
+    setScheduleOpen(true);
+  }
+
+  function createTicket() {
+    requestNewTicket({ title, body: todo.note ?? "", todayRow: todo.id });
+  }
 
   function rowKeys(event: React.KeyboardEvent<HTMLLIElement>) {
     if (event.key === "Escape" && expanded) {
@@ -198,71 +217,75 @@ export function TodayTodo({
   return (
     <ContextMenuTarget
       label={`${title} actions`}
+      indicators={Boolean(give)}
       menu={() => (
         <>
-          <ContextMenuItem onSelect={onToggle}>
-            {expanded ? "Close to-do" : "Open to-do"}
-          </ContextMenuItem>
-          {onOpenRecord && (
+          {onOpenRecord ? (
             <ContextMenuItem onSelect={onOpenRecord}>
-              Open {recordLabel}
+              Open {recordLabel === "Ticket" ? "ticket" : recordLabel}
+            </ContextMenuItem>
+          ) : (
+            <ContextMenuItem onSelect={onToggle}>
+              {expanded
+                ? "Close to-do"
+                : currentWords !== undefined && canEdit && !busy
+                  ? "Edit"
+                  : "Open to-do"}
             </ContextMenuItem>
           )}
-          {!externalDone && todo.bucket !== "later" && (
-            <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
-              {finished ? "Untick" : "Tick"}
+          {link && (
+            <ContextMenuItem onSelect={openLink}>Open link</ContextMenuItem>
+          )}
+          {canTick && (
+            <ContextMenuItem disabled={actionDisabled} onSelect={onTick}>
+              {finished ? "Not done" : "Tick"}
             </ContextMenuItem>
           )}
           {onRestore && (
-            <ContextMenuItem disabled={disabled || busy} onSelect={onRestore}>
+            <ContextMenuItem disabled={actionDisabled} onSelect={onRestore}>
               Restore
             </ContextMenuItem>
           )}
-          {onDeleteReminder && (
-            <ContextMenuItem
-              disabled={disabled || busy}
-              onSelect={onDeleteReminder}
-            >
-              Delete reminder
-            </ContextMenuItem>
-          )}
+          {give}
           {!finished && (
             <>
-              {todo.target.type === "text" && (
-                <ContextMenuItem
-                  onSelect={() =>
-                    requestNewTicket({
-                      title,
-                      body: todo.note ?? "",
-                      todayRow: todo.id,
-                    })
-                  }
-                  disabled={disabled || busy}
-                >
-                  Create ticket from this
-                </ContextMenuItem>
-              )}
               <ContextMenuItem
-                disabled={disabled || busy}
+                disabled={actionDisabled}
                 onSelect={() => onSchedule({ date: primaryDay })}
               >
                 {primaryLabel}
               </ContextMenuItem>
               <ContextMenuItem
-                disabled={disabled || busy}
-                onSelect={() => onSchedule("later")}
+                disabled={actionDisabled}
+                onSelect={openSchedule}
               >
-                Later
+                Another day
               </ContextMenuItem>
-              {!reminder?.standalone && (
+              {currentWords !== undefined && (
                 <ContextMenuItem
-                  disabled={disabled || busy}
-                  onSelect={onRemove}
+                  disabled={actionDisabled}
+                  onSelect={createTicket}
                 >
-                  {remove}
+                  Create ticket from this
                 </ContextMenuItem>
               )}
             </>
+          )}
+          {source.reference && (
+            <TodayTicketCopy reference={source.reference} title={title} />
+          )}
+          {!finished && onDeleteReminder && (
+            <ContextMenuItem
+              disabled={actionDisabled}
+              onSelect={onDeleteReminder}
+            >
+              Delete reminder
+            </ContextMenuItem>
+          )}
+          {!finished && !reminder?.standalone && (
+            <ContextMenuItem disabled={actionDisabled} onSelect={onRemove}>
+              {remove}
+            </ContextMenuItem>
           )}
         </>
       )}
@@ -275,7 +298,7 @@ export function TodayTodo({
         onDrop={finished ? undefined : onDrop}
       >
         <div className="today-row-main today-task">
-          {externalDone || todo.bucket === "later" ? (
+          {!canTick ? (
             <span />
           ) : (
             <Button
@@ -405,12 +428,7 @@ export function TodayTodo({
                 variant="ghost"
                 size="sm"
                 aria-label={`Open link in ${title}`}
-                onClick={() => {
-                  setLinkError(false);
-                  void browserClient
-                    .openExternalUrl(link)
-                    .catch(() => setLinkError(true));
-                }}
+                onClick={openLink}
               >
                 Open link
               </Button>
@@ -536,56 +554,13 @@ export function TodayTodo({
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto" align="start">
-                      <div className="grid gap-1">
-                        {Array.from({ length: 7 }, (_, offset) =>
-                          nextDate(day, offset + 1),
-                        ).map((date) => (
-                          <Button
-                            key={date}
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="justify-start"
-                            onClick={() => {
-                              setScheduleOpen(false);
-                              onSchedule({ date });
-                            }}
-                          >
-                            {formatDate(date, {
-                              weekday: "long",
-                              month: "short",
-                              day: "numeric",
-                            })}
-                          </Button>
-                        ))}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="justify-start"
-                          onClick={() => {
-                            setScheduleOpen(false);
-                            onSchedule("later");
-                          }}
-                        >
-                          Later
-                        </Button>
-                        <label className="grid gap-1 text-sm">
-                          Pick a date
-                          <input
-                            type="date"
-                            min={day}
-                            className="rounded-sm border border-border px-2 py-1"
-                            onChange={(event) => {
-                              const { value, validity } = event.currentTarget;
-                              if (!value || !validity.valid || value < day)
-                                return;
-                              setScheduleOpen(false);
-                              onSchedule({ date: value });
-                            }}
-                          />
-                        </label>
-                      </div>
+                      <TodayScheduleChoices
+                        day={day}
+                        onSchedule={(bucket) => {
+                          setScheduleOpen(false);
+                          onSchedule(bucket);
+                        }}
+                      />
                     </PopoverContent>
                   </Popover>
                   {onDeleteReminder && (

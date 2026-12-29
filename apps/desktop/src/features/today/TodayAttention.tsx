@@ -25,6 +25,7 @@ import { todayClient } from "@/lib/api/today";
 import { formatTime } from "@/lib/format";
 import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { TodayTicketCopy } from "./TodayTicketCopy";
 import { TodayChatAttention } from "./TodayChatAttention";
 import { TodayReviewAttention } from "./TodayReviewAttention";
 import {
@@ -54,6 +55,7 @@ export function TodayAttention({
   todos,
   disabledReason,
   onOpenTicket,
+  onOpenRecord,
   onGiveChatToAnotherAgent,
 }: {
   model: ReturnType<typeof useTodayAttention>;
@@ -61,6 +63,7 @@ export function TodayAttention({
   todos: import("@/lib/api/today").TodayRow[];
   disabledReason?: string | null | undefined;
   onOpenTicket?: ((reference: string) => void) | undefined;
+  onOpenRecord?: (target: import("@/lib/api/today").TodayRecordTarget) => void;
   onGiveChatToAnotherAgent?: ((chat: ChatSummary) => void) | undefined;
 }) {
   const { attention, rows, defer, sync, conflicts } = model;
@@ -77,6 +80,7 @@ export function TodayAttention({
     ids: ReadonlySet<number> | undefined;
     successors: readonly string[];
     shortcutsAfter: number;
+    requestChange?: number;
   }>();
   const [resolvedHere, setResolvedHere] = useState<{
     key: string;
@@ -243,6 +247,10 @@ export function TodayAttention({
               ? chat.status.detail
               : (answered && chat?.preview) || attentionTitle(held);
           const review = held.kind === "review" ? held.entries[0] : undefined;
+          const plan =
+            held.kind === "review" && held.entries.length > 1
+              ? review?.review_cycle?.plan_id
+              : undefined;
           const fallback =
             review &&
             attention?.chats.find(
@@ -268,7 +276,9 @@ export function TodayAttention({
                   (held.entries.length > 1
                     ? `${held.entries.length} tickets waiting for your review`
                     : `${review?.editing_agent ?? "Command line"} is waiting for your review`));
-          const reminder = [...attentionTickets(held)]
+          const references = [...attentionTickets(held)];
+          const reference = references.length === 1 ? references[0] : undefined;
+          const reminder = references
             .map((reference) => attention?.reminders.get(reference))
             .find(Boolean);
           const openChat = () => {
@@ -278,6 +288,40 @@ export function TodayAttention({
                 chatId: chat.id,
                 retention: chat.retention,
               });
+          };
+          const giveToAnother = () => {
+            if (!chat) return;
+            if (onGiveChatToAnotherAgent) {
+              onGiveChatToAnotherAgent(chat);
+              return;
+            }
+            perform(held, {
+              send: async () => {
+                const reference =
+                  chat.tickets[0]?.reference ?? chat.first_ticket;
+                if (!reference) {
+                  requestChat({ kind: "new" });
+                  return;
+                }
+                const ticket = await client.showTicket(reference);
+                const folder = ticket.project_id
+                  ? await chats.projectFolder(ticket.project_id)
+                  : null;
+                requestChat({
+                  kind: "new",
+                  start: {
+                    folder,
+                    ticket: {
+                      kind: "ticket",
+                      id: ticket.id,
+                      reference,
+                      title: ticket.title,
+                      status: ticket.status,
+                    },
+                  },
+                });
+              },
+            });
           };
           function toggle() {
             mark.current = undefined;
@@ -376,11 +420,61 @@ export function TodayAttention({
                   <ContextMenuItem onSelect={toggle}>
                     {expanded ? "Close" : label === "Continue" ? "Open" : label}
                   </ContextMenuItem>
+                  {plan && onOpenRecord && (
+                    <ContextMenuItem
+                      onSelect={() =>
+                        onOpenRecord({ type: "record", kind: "plan", id: plan })
+                      }
+                    >
+                      Open Plan
+                    </ContextMenuItem>
+                  )}
+                  {reference && onOpenTicket && (
+                    <ContextMenuItem onSelect={() => onOpenTicket(reference)}>
+                      Open ticket
+                    </ContextMenuItem>
+                  )}
                   {chat && (
                     <ContextMenuItem onSelect={openChat}>
                       Open Chat
                     </ContextMenuItem>
                   )}
+                  {held.kind === "review" && (
+                    <TodayReviewAttention
+                      entries={held.entries}
+                      history={attention?.reviewHistoryNumbers}
+                      disabled={disabled}
+                      menuAsk={() =>
+                        setOpen({
+                          ...opening(held, rows, 0),
+                          requestChange: (open?.requestChange ?? 0) + 1,
+                        })
+                      }
+                      perform={(operation) => perform(held, operation)}
+                    />
+                  )}
+                  {held.kind === "run" && (
+                    <TodayRunAttention
+                      menu
+                      id={held.entry.from_value}
+                      disabled={disabled}
+                      dismiss={dismiss}
+                      perform={(operation) => perform(held, operation)}
+                    />
+                  )}
+                  {chat &&
+                    (chat.status.rank === "failed" ||
+                      chat.problem === "usage_limit") && (
+                      <TodayChatAttention
+                        menu
+                        chat={chat}
+                        disabled={disabled}
+                        shortcutsAfter={0}
+                        openChat={openChat}
+                        giveToAnother={giveToAnother}
+                        perform={(operation) => perform(held, operation)}
+                      />
+                    )}
                   {label === "Continue" && (
                     <ContextMenuItem disabled={disabled} onSelect={openPrimary}>
                       Continue
@@ -389,6 +483,7 @@ export function TodayAttention({
                   <ContextMenuItem disabled={disabled} onSelect={notToday}>
                     Not today
                   </ContextMenuItem>
+                  {reference && <TodayTicketCopy reference={reference} />}
                   {takeBack ? (
                     <ContextMenuItem
                       disabled={disabled}
@@ -532,6 +627,7 @@ export function TodayAttention({
                     {held.kind === "review" ? (
                       <TodayReviewAttention
                         entries={held.entries}
+                        requestChange={open?.requestChange}
                         history={attention?.reviewHistoryNumbers}
                         fallback={fallback}
                         disabled={disabled}
@@ -564,40 +660,7 @@ export function TodayAttention({
                         disabled={disabled}
                         shortcutsAfter={open?.shortcutsAfter ?? 0}
                         openChat={openChat}
-                        giveToAnother={() => {
-                          if (onGiveChatToAnotherAgent) {
-                            onGiveChatToAnotherAgent(held.chat);
-                            return;
-                          }
-                          perform(held, {
-                            send: async () => {
-                              const reference =
-                                held.chat.tickets[0]?.reference ??
-                                held.chat.first_ticket;
-                              if (!reference) {
-                                requestChat({ kind: "new" });
-                                return;
-                              }
-                              const ticket = await client.showTicket(reference);
-                              const folder = ticket.project_id
-                                ? await chats.projectFolder(ticket.project_id)
-                                : null;
-                              requestChat({
-                                kind: "new",
-                                start: {
-                                  folder,
-                                  ticket: {
-                                    kind: "ticket",
-                                    id: ticket.id,
-                                    reference,
-                                    title: ticket.title,
-                                    status: ticket.status,
-                                  },
-                                },
-                              });
-                            },
-                          });
-                        }}
+                        giveToAnother={giveToAnother}
                         perform={(operation) => perform(held, operation)}
                       />
                     ) : (
@@ -739,11 +802,13 @@ const runRead = read({
 });
 
 function TodayRunAttention({
+  menu,
   id,
   disabled,
   dismiss,
   perform,
 }: {
+  menu?: boolean;
   id: string;
   disabled: boolean;
   dismiss: () => void;
@@ -752,6 +817,27 @@ function TodayRunAttention({
   const openRun = use(RunNavigation);
   const openAutomation = use(AutomationNavigation);
   const run = useRead(runRead, id);
+  const again = () =>
+    perform({
+      message: "Run queued",
+      delayed: true,
+      send: () => automationsClient.runAgain(id, true),
+    });
+  if (menu)
+    return (
+      <>
+        {openRun && (
+          <ContextMenuItem onSelect={() => openRun(id)}>
+            Open run
+          </ContextMenuItem>
+        )}
+        {run.value?.automation?.problems.length === 0 && (
+          <ContextMenuItem disabled={disabled} onSelect={again}>
+            Run again
+          </ContextMenuItem>
+        )}
+      </>
+    );
   return (
     <>
       {run.failure && (
@@ -775,17 +861,7 @@ function TodayRunAttention({
               Open Automation
             </Button>
           ) : run.value.automation.problems.length === 0 ? (
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() =>
-                perform({
-                  message: "Run queued",
-                  delayed: true,
-                  send: () => automationsClient.runAgain(id, true),
-                })
-              }
-            >
+            <Button size="sm" disabled={disabled} onClick={again}>
               Run again
             </Button>
           ) : null)}

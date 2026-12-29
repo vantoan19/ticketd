@@ -10,6 +10,7 @@ import { useInboxAction } from "./use-inbox-action";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import {
   useInboxTriage,
+  selectedReviewNumber,
   triageId,
   type TriageSelection,
 } from "./inbox-triage-context";
@@ -34,7 +35,6 @@ import {
   CheckCheck,
   Circle,
   Clock,
-  Copy,
   Eye,
   FileExclamationPoint,
   Layers,
@@ -48,7 +48,6 @@ import {
 } from "@/lib/icons";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
-import { useCopyText } from "@/components/ui/use-copy-text";
 import { Pager } from "@/components/ui/pager";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -73,6 +72,9 @@ import { Time } from "@/components/ui/time";
 import { formatTime, plural } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { todayClient, type TodayAction } from "@/lib/api/today";
+import { TodayMenuItem } from "@/features/today/TodayMenuItem";
+import { TodayTicketCopy } from "@/features/today/TodayTicketCopy";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "./StatusIcon";
 import { progressBrief } from "./progress-brief";
@@ -329,7 +331,17 @@ export function Snooze({
   );
 }
 
-/** An Inbox row's right-click menu: Open, mark, Snooze (reminders), Copy reference. */
+type InboxRowActions = {
+  ticketActions?: boolean | undefined;
+  reviewActions?:
+    | {
+        complete: () => void;
+        askForChange: () => void;
+      }
+    | undefined;
+  onDismissReminder?: (() => void) | undefined;
+};
+
 function InboxRowMenu({
   reference,
   read,
@@ -339,6 +351,9 @@ function InboxRowMenu({
   onMark,
   onSnooze,
   onDismiss,
+  ticketActions,
+  reviewActions,
+  onDismissReminder,
 }: {
   reference: string | null;
   read: boolean;
@@ -348,7 +363,7 @@ function InboxRowMenu({
   onMark: () => void;
   onSnooze: ((choice: SnoozeChoice) => void) | undefined;
   onDismiss: (() => void) | undefined;
-}) {
+} & InboxRowActions) {
   const { Item, Separator, Shortcut, Meta, Sub, SubTrigger, SubContent } =
     useMenuParts();
   const reason = disabledReason ?? undefined;
@@ -358,19 +373,31 @@ function InboxRowMenu({
       {opens && (
         <Item onSelect={onOpen}>
           <ArrowUpRight aria-hidden="true" />
-          Open
+          {ticketActions ? "Open ticket" : "Open"}
           <Shortcut>↵</Shortcut>
         </Item>
       )}
-      <Item
-        disabled={!!disabledReason}
-        {...(reason && { reason })}
-        onSelect={onMark}
-      >
-        {read ? <Mail aria-hidden="true" /> : <MailOpen aria-hidden="true" />}
-        {read ? "Mark as unread" : "Mark as read"}
-        <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
-      </Item>
+      {ticketActions && reference && !onDismiss && !onSnooze && (
+        <TodayMenuItem kind="ticket" id={reference} />
+      )}
+      {reviewActions && (
+        <>
+          <Item disabled={!!disabledReason} onSelect={reviewActions.complete}>
+            Move to Done
+          </Item>
+          <Item
+            disabled={!!disabledReason}
+            onSelect={reviewActions.askForChange}
+          >
+            Ask for a change
+          </Item>
+        </>
+      )}
+      {onDismissReminder && (
+        <Item disabled={!!disabledReason} onSelect={onDismissReminder}>
+          Dismiss reminder
+        </Item>
+      )}
       {onSnooze && (
         <Sub>
           <SubTrigger disabled={!!disabledReason}>
@@ -395,6 +422,15 @@ function InboxRowMenu({
           </SubContent>
         </Sub>
       )}
+      <Item
+        disabled={!!disabledReason}
+        {...(reason && { reason })}
+        onSelect={onMark}
+      >
+        {read ? <Mail aria-hidden="true" /> : <MailOpen aria-hidden="true" />}
+        {read ? "Mark as unread" : "Mark as read"}
+        <Shortcut>{shortcutLabel("inbox-read")}</Shortcut>
+      </Item>
       {onDismiss && (
         <Item disabled={!!disabledReason} onSelect={onDismiss}>
           Dismiss
@@ -403,21 +439,10 @@ function InboxRowMenu({
       {reference && (
         <>
           <Separator />
-          <InboxCopyItem reference={reference} />
+          <TodayTicketCopy reference={reference} />
         </>
       )}
     </>
-  );
-}
-
-function InboxCopyItem({ reference }: { reference: string }) {
-  const { Item } = useMenuParts();
-  const copy = useCopyText();
-  return (
-    <Item onSelect={() => copy("reference", reference)}>
-      <Copy aria-hidden="true" />
-      Copy reference
-    </Item>
   );
 }
 
@@ -447,6 +472,9 @@ function InboxRow({
   more = 0,
   action,
   onDismiss,
+  ticketActions,
+  reviewActions,
+  onDismissReminder,
 }: {
   reference: string | null;
   title: React.ReactNode;
@@ -475,7 +503,7 @@ function InboxRow({
   more?: number;
   action?: React.ReactNode;
   onDismiss?: () => void;
-}) {
+} & InboxRowActions) {
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   return (
     <EntrySlot arriving={arriving}>
@@ -493,6 +521,9 @@ function InboxRow({
             onMark={onMark}
             onSnooze={onSnooze}
             onDismiss={onDismiss}
+            ticketActions={ticketActions}
+            reviewActions={reviewActions}
+            onDismissReminder={onDismissReminder}
           />
         )}
       >
@@ -948,6 +979,50 @@ function InboxContent({
       () => inboxClient.snooze(entry.reference, before ?? null, undoId),
     );
   }
+  function dismissReminder(entry: Entry) {
+    if (blocked || pending) return;
+    const reference = entry.reference;
+    const expected = entry.to_value;
+    const request = crypto.randomUUID();
+    const undo = crypto.randomUUID();
+    let action: TodayAction | null | undefined;
+    void perform(
+      `Dismissed reminder for ${reference}`,
+      async () => {
+        if (action === undefined) {
+          const list = await todayClient.list();
+          const linked = list.rows.find(
+            (row) =>
+              row.source.reference === reference &&
+              row.reminder?.due_at === expected &&
+              !row.reminder.standalone &&
+              !row.tick?.done,
+          );
+          action = linked
+            ? {
+                operation: "done",
+                row: linked.todo.id,
+                day: { date: list.day },
+                undo: false,
+              }
+            : null;
+        }
+        await todayClient.changeReminder(
+          { reference, expected, due_at: null },
+          action,
+          request,
+        );
+      },
+      async () => {
+        await todayClient.changeReminder(
+          { reference, expected: null, due_at: expected },
+          action ? { operation: "undo", request_id: request } : null,
+          undo,
+        );
+      },
+      "dismiss the reminder",
+    );
+  }
   async function markSync(ids: string[], read: boolean) {
     if (blocked || !ids.length) return;
     const before = sync.entries.filter((entry) => ids.includes(entry.id));
@@ -1248,6 +1323,18 @@ function InboxContent({
         openRun(entry.from_value);
       else select(entry.reference);
     }
+  }
+  function reviewMenu(entry: Entry) {
+    if (selectedReviewNumber(entry, attention) === undefined) return;
+    return {
+      complete: () => completeReviews([entry]),
+      askForChange: () =>
+        openSelection(
+          { kind: "entry", entry, askForChange: true },
+          undefined,
+          false,
+        ),
+    };
   }
   const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
     kind: "entry",
@@ -1868,38 +1955,59 @@ function InboxContent({
                             }
                           >
                             {members.map((entry) => (
-                              <li key={entry.id}>
-                                <InboxReviewPreview
-                                  entry={entry}
-                                  reviewNumber={attention.reviewHistoryNumbers?.get(
-                                    entry.reference,
-                                  )}
-                                  onOpen={() => openReview(entry)}
-                                  onDismiss={
-                                    old
-                                      ? () => dismissReviews([entry])
-                                      : undefined
-                                  }
-                                  fallback={
-                                    projection.chats.find(
-                                      (chat) =>
-                                        chat.harness_name ===
-                                          entry.editing_agent &&
-                                        chat.tickets.some(
-                                          ({ reference }) =>
-                                            reference === entry.reference,
-                                        ),
-                                    )?.preview
-                                  }
-                                  blocked={!!blocked || pending}
-                                />
-                                {reviewFailures.has(entry.id) && (
-                                  <FailureAlert
-                                    size="compact"
-                                    failure={reviewFailures.get(entry.id)!}
+                              <ContextMenuTarget
+                                key={entry.id}
+                                label={`${entry.reference} actions`}
+                                menu={() => (
+                                  <InboxRowMenu
+                                    reference={entry.reference}
+                                    read={isRead(entry)}
+                                    opens
+                                    ticketActions
+                                    reviewActions={reviewMenu(entry)}
+                                    disabledReason={blocked}
+                                    onOpen={() => openReview(entry)}
+                                    onMark={() =>
+                                      void mark([entry.id], !isRead(entry))
+                                    }
+                                    onSnooze={undefined}
+                                    onDismiss={() => dismissReviews([entry])}
                                   />
                                 )}
-                              </li>
+                              >
+                                <li>
+                                  <InboxReviewPreview
+                                    entry={entry}
+                                    reviewNumber={attention.reviewHistoryNumbers?.get(
+                                      entry.reference,
+                                    )}
+                                    onOpen={() => openReview(entry)}
+                                    onDismiss={
+                                      old
+                                        ? () => dismissReviews([entry])
+                                        : undefined
+                                    }
+                                    fallback={
+                                      projection.chats.find(
+                                        (chat) =>
+                                          chat.harness_name ===
+                                            entry.editing_agent &&
+                                          chat.tickets.some(
+                                            ({ reference }) =>
+                                              reference === entry.reference,
+                                          ),
+                                      )?.preview
+                                    }
+                                    blocked={!!blocked || pending}
+                                  />
+                                  {reviewFailures.has(entry.id) && (
+                                    <FailureAlert
+                                      size="compact"
+                                      failure={reviewFailures.get(entry.id)!}
+                                    />
+                                  )}
+                                </li>
+                              </ContextMenuTarget>
                             ))}
                           </ul>
                           <Button
@@ -1931,6 +2039,8 @@ function InboxContent({
                     key={e.id}
                     arriving={arrivals.has(String(e.id))}
                     reference={e.reference || null}
+                    ticketActions={!!e.reference && e.kind !== "automation_run"}
+                    reviewActions={e.review_cycle ? reviewMenu(e) : undefined}
                     title={e.title}
                     summary={
                       reviewStatus && reviewStatus !== "In review" ? (
@@ -2048,6 +2158,10 @@ function InboxContent({
                       )
                     }
                     {...(e.kind === "reminder" && {
+                      onDismissReminder:
+                        attention.reminders.get(e.reference) === e.to_value
+                          ? () => dismissReminder(e)
+                          : undefined,
                       onSnooze: (choice: SnoozeChoice) =>
                         void snooze(e, choice),
                       snooze: (request: number) => (

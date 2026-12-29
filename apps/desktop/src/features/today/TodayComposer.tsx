@@ -1,13 +1,24 @@
 import { useRef, useState, type Ref } from "react";
 import { Button } from "@/components/ui/button";
+import { ContextMenuItem } from "@/components/ui/context-menu";
+import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover";
+import {
   todayClient,
+  type TodayBucket,
   type TodayChoice,
   type TodayTarget,
 } from "@/lib/api/today";
 import { read, useRead } from "@/lib/workspace-reads";
 import type { GiveChoice } from "./use-today-recipients";
+import { TodayGiveMenu } from "./TodayGivePicker";
+import { TodayScheduleChoices } from "./TodayScheduleChoices";
+import { TodayTicketCopy } from "./TodayTicketCopy";
 import { TodayTicketDetails } from "./TodayTicketDetails";
 
 const choiceRead = read({
@@ -41,6 +52,7 @@ const choiceRead = read({
 
 type Props = {
   inputRef: Ref<HTMLTextAreaElement>;
+  day: string;
   initialOpen: boolean;
   busy: boolean;
   disabled: boolean;
@@ -48,16 +60,20 @@ type Props = {
     targets: TodayTarget[],
     remaining?: number,
     give?: GiveChoice,
+    bucket?: TodayBucket,
   ) => Promise<boolean>;
+  onOpenTicket?: ((reference: string) => void) | undefined;
   giveChoices?: GiveChoice[] | undefined;
 };
 
 export function TodayComposer({
   inputRef,
+  day,
   initialOpen,
   busy,
   disabled,
   onAdd,
+  onOpenTicket,
   giveChoices,
 }: Props) {
   const [choosing, setChoosing] = useState(initialOpen);
@@ -69,6 +85,7 @@ export function TodayComposer({
   const [draft, setDraft] = useState("");
   const [limit, setLimit] = useState({ query: "", pages: 1 });
   const [expanded, setExpanded] = useState<string>();
+  const [scheduling, setScheduling] = useState<string>();
   const query = draft.trim();
   const mention = mentionOnToday(draft, giveChoices);
   const searchable =
@@ -91,6 +108,7 @@ export function TodayComposer({
     setDraft(value);
     setLimit({ query: value.trim(), pages: 1 });
     setExpanded(undefined);
+    setScheduling(undefined);
   }
 
   async function submit(input = draft, choice?: GiveChoice) {
@@ -118,8 +136,13 @@ export function TodayComposer({
     }
   }
 
-  async function addChoice(choice: TodayChoice) {
-    if (await onAdd([choice.target])) {
+  async function addChoice(
+    choice: TodayChoice,
+    give?: GiveChoice,
+    bucket?: TodayBucket,
+  ) {
+    if (disabled || busy) return;
+    if (await onAdd([choice.target], 0, give, bucket)) {
       if (!choosing) setDraft("");
       container.current
         ?.querySelector("textarea")
@@ -248,7 +271,7 @@ export function TodayComposer({
         <div className="mt-4">
           {choosing && (
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-medium">
+              <h3 className="text-sm font-medium">
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
               <Button
@@ -272,56 +295,121 @@ export function TodayComposer({
                   searchable ? "Matching records" : "Available tickets"
                 }
               >
-                {results.value.items.map((choice) => (
-                  <li key={choice.target.id} className="border-b border-border">
-                    <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1">
-                      <button
-                        type="button"
-                        data-today-choice
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
-                        aria-expanded={
-                          choice.reference
-                            ? expanded === choice.target.id
-                            : undefined
-                        }
-                        onClick={() =>
-                          choice.reference
-                            ? setExpanded(
-                                expanded === choice.target.id
-                                  ? undefined
-                                  : choice.target.id,
-                              )
-                            : void addChoice(choice)
-                        }
-                      >
-                        <span
-                          className="mx-1 size-4 shrink-0 rounded-sm border border-dashed border-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        <span className="min-w-0 break-words">
-                          {choice.title}
-                        </span>
-                      </button>
-                      {choice.reason && (
-                        <span className="text-xs text-muted-foreground">
-                          {choice.reason}
-                        </span>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Add ${choice.title}`}
-                        disabled={busy}
-                        onClick={() => void addChoice(choice)}
-                      >
-                        Add
-                      </Button>
-                    </div>
-                    {choice.reference && expanded === choice.target.id && (
-                      <TodayTicketDetails reference={choice.reference} />
-                    )}
-                  </li>
-                ))}
+                {results.value.items.map((choice) => {
+                  const reference =
+                    choosing && !searchable ? choice.reference : null;
+                  return (
+                    <ContextMenuTarget
+                      key={choice.target.id}
+                      label={choice.title + " actions"}
+                      disabled={!reference}
+                      indicators
+                      menu={() =>
+                        reference && (
+                          <>
+                            {onOpenTicket && (
+                              <ContextMenuItem
+                                onSelect={() => onOpenTicket(reference)}
+                              >
+                                Open ticket
+                              </ContextMenuItem>
+                            )}
+                            <ContextMenuItem
+                              disabled={busy}
+                              onSelect={() => void addChoice(choice)}
+                            >
+                              Add to your to-dos
+                            </ContextMenuItem>
+                            <TodayGiveMenu
+                              reference={reference}
+                              title={choice.title}
+                              choices={giveChoices}
+                              disabled={busy || !giveChoices}
+                              onChoose={(give) => void addChoice(choice, give)}
+                            />
+                            <ContextMenuItem
+                              disabled={busy}
+                              onSelect={() => setScheduling(choice.target.id)}
+                            >
+                              Another day
+                            </ContextMenuItem>
+                            <TodayTicketCopy
+                              reference={reference}
+                              title={choice.title}
+                            />
+                          </>
+                        )
+                      }
+                    >
+                      <li className="border-b border-border">
+                        <Popover
+                          open={scheduling === choice.target.id}
+                          onOpenChange={(open) => {
+                            if (!open) setScheduling(undefined);
+                          }}
+                        >
+                          <PopoverAnchor asChild>
+                            <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1">
+                              <button
+                                type="button"
+                                data-today-choice
+                                className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                                aria-expanded={
+                                  choice.reference
+                                    ? expanded === choice.target.id
+                                    : undefined
+                                }
+                                onClick={() =>
+                                  choice.reference
+                                    ? setExpanded(
+                                        expanded === choice.target.id
+                                          ? undefined
+                                          : choice.target.id,
+                                      )
+                                    : void addChoice(choice)
+                                }
+                              >
+                                <span
+                                  className="mx-1 size-4 shrink-0 rounded-sm border border-dashed border-muted-foreground"
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0 break-words">
+                                  {choice.title}
+                                </span>
+                              </button>
+                              {choice.reason && (
+                                <span className="text-xs text-muted-foreground">
+                                  {choice.reason}
+                                </span>
+                              )}
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                aria-label={`Add ${choice.title}`}
+                                disabled={busy}
+                                onClick={() => void addChoice(choice)}
+                              >
+                                Add
+                              </Button>
+                            </div>
+                          </PopoverAnchor>
+                          <PopoverContent className="w-auto" align="start">
+                            <TodayScheduleChoices
+                              day={day}
+                              onSchedule={(bucket) => {
+                                setScheduling(undefined);
+                                void addChoice(choice, undefined, bucket);
+                              }}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                        {choice.reference && expanded === choice.target.id && (
+                          <TodayTicketDetails reference={choice.reference} />
+                        )}
+                      </li>
+                    </ContextMenuTarget>
+                  );
+                })}
               </ul>
               {results.value.items.length === 0 && (
                 <p className="py-3 text-sm text-muted-foreground">
