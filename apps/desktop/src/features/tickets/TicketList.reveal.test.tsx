@@ -529,6 +529,7 @@ test("Board card reveal confirms visibility inside its column body after layout 
 
   const mockWorkspace = {
     layout: "board" as const,
+    statusLayout: { ready: true, failure: null, retry: vi.fn() },
     selected: "T-KQ15",
     tags: "",
     tagVocabulary: undefined,
@@ -683,6 +684,7 @@ test("Board card reveal confirms visibility inside its column body after layout 
 test("does not render No tickets in an unsettled Board column whose total is null", () => {
   const mockWorkspace = {
     layout: "board" as const,
+    statusLayout: { ready: true, failure: null, retry: vi.fn() },
     selected: null,
     tags: "",
     tagVocabulary: undefined,
