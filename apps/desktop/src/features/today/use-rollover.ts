@@ -22,13 +22,23 @@ export function useRollover(
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();
     };
-    const timer = value?.next_read_ms
-      ? window.setTimeout(refresh, value.next_read_ms)
+    const delay = value?.next_read_ms;
+    const deadline = delay ? Date.now() + delay : Infinity;
+    const timer = delay ? window.setTimeout(refresh, delay) : undefined;
+    // A WebView timer can pause during sleep even though the wall clock advances.
+    const wakeCheck = delay
+      ? window.setInterval(() => {
+          if (Date.now() < deadline) return;
+          window.clearInterval(wakeCheck);
+          window.clearTimeout(timer);
+          refresh();
+        }, 30_000)
       : undefined;
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearTimeout(timer);
+      window.clearInterval(wakeCheck);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
