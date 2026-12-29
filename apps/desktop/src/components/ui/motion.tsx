@@ -220,16 +220,19 @@ export function CrossfadeText({
  * tree.
  */
 export function Expand({
+  id,
   open,
   className,
   children,
 }: {
+  id?: string;
   open: boolean;
   className?: string;
   children: ReactNode;
 }) {
   return (
     <div
+      id={id}
       data-slot="expand"
       data-open={open}
       inert={!open}

@@ -1,5 +1,6 @@
 import {
   ConnectorReceipt,
+  connectorReceipt,
   ConnectorStepDetails,
 } from "@/features/chats/ConnectorReceipt";
 import { ChatConnectorRecovery } from "@/features/chats/ChatConnectorRecovery";
@@ -1989,11 +1990,7 @@ const TurnView = memo(function TurnView({
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
 }) {
-  const connectorChanges = turn.rows.flatMap((row) =>
-    row.kind === "step" && row.step.ticketd?.[0]?.receipt
-      ? [row.step.ticketd[0].receipt.summary]
-      : [],
-  );
+  const outsideChanges = connectorReceipt(turn);
   const density = useTranscriptDetail();
   const inSubAgent = useContext(InSubAgent);
   const subAgentBranch = useContext(SubAgentsContext);
@@ -2422,7 +2419,7 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      {!turn.live && <ConnectorReceipt changes={connectorChanges} />}
+      {outsideChanges && <ConnectorReceipt {...outsideChanges} />}
       <ChatGitCommitCards
         chat={chat}
         turn={turn}
@@ -2983,16 +2980,16 @@ export function Transcript({
   const visible = useContext(ChatPresentationVisible);
   const arrivals = useArrivals(
     chat.id,
-    parts.flatMap((part) =>
-      part.kind === "turn"
-        ? [
-            ...part.turn.rows.map((row) => row.key),
-            ...(part.turn.final ? [part.turn.final.id] : []),
-          ]
-        : part.kind === "item"
-          ? [part.item.id]
-          : [],
-    ),
+    parts.flatMap((part) => {
+      if (part.kind !== "turn")
+        return part.kind === "item" ? [part.item.id] : [];
+      const receipt = connectorReceipt(part.turn);
+      return [
+        ...part.turn.rows.map((row) => row.key),
+        ...(part.turn.final ? [part.turn.final.id] : []),
+        ...(receipt ? [receipt.id, ...receipt.rows.map((row) => row.id)] : []),
+      ];
+    }),
     chat.catching_up || !visible,
   );
   // Only sub-agents run after the reply: the strip is the live signal, not a working line.

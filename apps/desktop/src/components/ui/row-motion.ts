@@ -54,7 +54,14 @@ type Shape = { space?: boolean; gap?: number | undefined; after?: number };
 /** Fades up from a soft blur and settles, `index` stagger steps from the first. */
 export function arrival(
   index = 0,
-  { space = false, gap, after = 0 }: Shape = {},
+  {
+    space = false,
+    gap,
+    after = 0,
+    settle = "spring",
+  }: Shape & {
+    settle?: "spring" | "enter";
+  } = {},
   tokens: RowTokens = rowTokens(),
 ) {
   const smooth = tokens.springs.smooth;
@@ -81,7 +88,7 @@ export function arrival(
       transitionEnd: { filter: "none", ...(space && { overflow: "visible" }) },
       transition: {
         default: { ...tokens.enter, delay },
-        y: { ...smooth, delay },
+        y: { ...(settle === "enter" ? tokens.enter : smooth), delay },
         height: { ...smooth, delay },
         marginTop: { ...smooth, delay },
       },

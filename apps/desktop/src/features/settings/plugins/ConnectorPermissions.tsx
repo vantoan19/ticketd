@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
+import { CrossfadeText, Expand } from "@/components/ui/motion";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   SettingsList,
@@ -113,7 +114,11 @@ export function ConnectorPermissions({
   return (
     <SettingsSection
       title="What agents can do"
-      caption={tools?.length ? summarize(tools) : undefined}
+      caption={
+        tools?.length ? (
+          <CrossfadeText>{summarize(tools)}</CrossfadeText>
+        ) : undefined
+      }
     >
       {failure && (
         <FailureAlert
@@ -156,7 +161,8 @@ export function ConnectorPermissions({
                       onClick={() => setOpenKind(expanded ? null : kind)}
                     >
                       <DesktopIcon
-                        name={expanded ? "ChevronDown" : "ChevronRight"}
+                        name="ChevronRight"
+                        className="connector-tool-chevron"
                       />
                       {kinds[kind]}
                     </Button>
@@ -201,9 +207,9 @@ export function ConnectorPermissions({
                     </DropdownMenu>
                   }
                 />
-                <div
+                <Expand
                   id={groupId}
-                  hidden={!expanded}
+                  open={expanded}
                   className="connector-tool-list"
                 >
                   {group.map((tool) => (
@@ -233,7 +239,7 @@ export function ConnectorPermissions({
                       }
                     />
                   ))}
-                </div>
+                </Expand>
               </div>
             );
           })}
