@@ -28,6 +28,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -238,9 +239,60 @@ pub(crate) fn worktree_label(value: &str) -> String {
         .unwrap_or_else(|| "Worktree".into())
 }
 
-fn columns() -> String {
-    let origin = provenance::projection(Kind::Evidence, "e.id", "e.ticket_id");
-    format!("id, kind, name, value, created_at, updated_at, editing_agent, {origin}, versions")
+pub(crate) fn proof_rank(kind: EvidenceKind) -> Option<u8> {
+    match kind {
+        EvidenceKind::PullRequest => Some(0),
+        EvidenceKind::Verification => Some(1),
+        EvidenceKind::Branch => Some(2),
+        EvidenceKind::Commit | EvidenceKind::Worktree => None,
+    }
+}
+
+/// Top 2 proof items from a newest-first (`created_at DESC, number DESC`) evidence stream,
+/// ranked by `pull_request (0) < verification (1) < branch (2)` with newest-first tie-breaking.
+#[derive(Default)]
+pub(crate) struct ProofTop2 {
+    slots: [Option<(u8, Evidence)>; 2],
+}
+
+impl ProofTop2 {
+    pub(crate) fn would_accept(&self, rank: u8) -> bool {
+        match &self.slots {
+            [None, _] | [_, None] => true,
+            [_, Some((second_rank, _))] => rank < *second_rank,
+        }
+    }
+
+    pub(crate) fn push(&mut self, rank: u8, item: Evidence) {
+        match &self.slots {
+            [None, _] => self.slots[0] = Some((rank, item)),
+            [Some((first_rank, _)), _] if rank < *first_rank => {
+                self.slots[1] = self.slots[0].take();
+                self.slots[0] = Some((rank, item));
+            }
+            [_, None] => self.slots[1] = Some((rank, item)),
+            [_, Some((second_rank, _))] if rank < *second_rank => {
+                self.slots[1] = Some((rank, item));
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<Evidence> {
+        self.slots
+            .into_iter()
+            .flatten()
+            .map(|(_, item)| item)
+            .collect()
+    }
+}
+
+fn columns() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        let origin = provenance::projection(Kind::Evidence, "e.id", "e.ticket_id");
+        format!("id, kind, name, value, created_at, updated_at, editing_agent, {origin}, versions")
+    })
 }
 
 pub(crate) fn migrate(conn: &Connection) -> Result<(), Error> {
@@ -258,13 +310,13 @@ pub(crate) enum Owner<'a> {
 }
 
 impl Owner<'_> {
-    fn table(self) -> (&'static str, &'static str, String) {
+    fn table(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Ticket(_) => ("evidence", "ticket_id", columns()),
             Self::Plan(_) => (
                 "plan_evidence",
                 "plan_id",
-                crate::plan_records::EVIDENCE_COLUMNS.into(),
+                crate::plan_records::EVIDENCE_COLUMNS,
             ),
         }
     }
@@ -281,11 +333,12 @@ impl Owner<'_> {
         input: &EvidenceInput,
     ) -> Result<Option<Evidence>, Error> {
         let (table, owner, columns) = self.table();
-        Ok(conn.query_row(
-            &format!("SELECT {columns} FROM {table} e WHERE {owner}=?1 AND kind=?2 AND name=?3 ORDER BY created_at, number LIMIT 1"),
-            params![self.id(), kind_string(input.kind), input.name],
-            row,
-        ).optional()?)
+        Ok(conn
+            .prepare_cached(&format!(
+                "SELECT {columns} FROM {table} e WHERE {owner}=?1 AND kind=?2 AND name=?3 ORDER BY created_at, number LIMIT 1"
+            ))?
+            .query_row(params![self.id(), kind_string(input.kind), input.name], row)
+            .optional()?)
     }
 
     pub(crate) fn update(
@@ -352,19 +405,16 @@ impl Owner<'_> {
 }
 
 fn get(conn: &Connection, ticket: &str, id: &str) -> Result<Evidence, Error> {
-    conn.query_row(
-        &format!(
-            "SELECT {} FROM evidence e WHERE ticket_id=?1 AND id=?2",
-            columns()
-        ),
-        params![ticket, id],
-        row,
-    )
+    conn.prepare_cached(&format!(
+        "SELECT {} FROM evidence e WHERE ticket_id=?1 AND id=?2",
+        columns()
+    ))?
+    .query_row(params![ticket, id], row)
     .optional()?
     .ok_or_else(|| Error::EvidenceNotFound(id.into()))
 }
 fn proof(connection: &Connection, ticket: &str) -> Result<Vec<Evidence>, Error> {
-    let mut stmt = connection.prepare(&format!(
+    let mut stmt = connection.prepare_cached(&format!(
         "SELECT {}
          FROM evidence e WHERE ticket_id=?1
            AND kind IN ('pull_request', 'verification', 'branch')
@@ -474,13 +524,57 @@ impl Workspace {
     ) -> Result<Vec<Evidence>, Error> {
         self.read(|_| {
             let ticket = relationships::id(&self.connection, reference)?;
-            let mut stmt = self.connection.prepare(&format!(
+            let mut stmt = self.connection.prepare_cached(&format!(
                 "SELECT {} FROM evidence e WHERE ticket_id=?1 ORDER BY number LIMIT ?2 OFFSET ?3",
                 columns()
             ))?;
             Ok(stmt
                 .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
                 .collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
+    fn evidence_page_for_ticket(
+        &self,
+        ticket: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<EvidencePage, Error> {
+        let total: u32 = self
+            .connection
+            .prepare_cached("SELECT COUNT(*) FROM evidence WHERE ticket_id=?1")?
+            .query_row([ticket], |row| row.get(0))?;
+        let mut stmt = self.connection.prepare_cached(&format!(
+            "SELECT {} FROM evidence e WHERE ticket_id=?1
+             ORDER BY created_at DESC, number DESC LIMIT ?2 OFFSET ?3",
+            columns()
+        ))?;
+        let items = stmt
+            .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        // The review card shares the evidence read. Rank over every record
+        // on the first page, since the newest PR may be behind older-page controls.
+        let proof = if offset == 0 && total > 0 {
+            if items.len() == total as usize {
+                let mut top2 = ProofTop2::default();
+                for item in &items {
+                    if let Some(rank) = proof_rank(item.kind)
+                        && top2.would_accept(rank)
+                    {
+                        top2.push(rank, item.clone());
+                    }
+                }
+                top2.into_vec()
+            } else {
+                proof(&self.connection, ticket)?
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(EvidencePage {
+            items,
+            total,
+            proof,
         })
     }
 
@@ -493,31 +587,7 @@ impl Workspace {
     ) -> Result<EvidencePage, Error> {
         self.read(|_| {
             let ticket = relationships::id(&self.connection, reference)?;
-            let total = self.connection.query_row(
-                "SELECT COUNT(*) FROM evidence WHERE ticket_id=?1",
-                [&ticket],
-                |row| row.get(0),
-            )?;
-            let mut stmt = self.connection.prepare(&format!(
-                "SELECT {} FROM evidence e WHERE ticket_id=?1
-                 ORDER BY created_at DESC, number DESC LIMIT ?2 OFFSET ?3",
-                columns()
-            ))?;
-            let items = stmt
-                .query_map(params![ticket, limit.clamp(1, 100), offset], row)?
-                .collect::<Result<Vec<_>, _>>()?;
-            // The review card shares the evidence read. Rank over every record
-            // on the first page, since the newest PR may be behind older-page controls.
-            let proof = if offset == 0 && total > 0 {
-                proof(&self.connection, &ticket)?
-            } else {
-                Vec::new()
-            };
-            Ok(EvidencePage {
-                items,
-                total,
-                proof,
-            })
+            self.evidence_page_for_ticket(&ticket, limit, offset)
         })
     }
 
@@ -536,7 +606,7 @@ impl Workspace {
                 .map(|item| item.id.as_str())
                 .collect();
             if linked_ids.is_empty() {
-                let page = self.evidence_page(reference, limit, offset)?;
+                let page = self.evidence_page_for_ticket(&ticket, limit, offset)?;
                 return Ok(EvidenceViewPage {
                     items: page.items,
                     total: page.total,
@@ -545,7 +615,7 @@ impl Workspace {
                     pull_requests,
                 });
             }
-            let mut stmt = self.connection.prepare(&format!(
+            let mut stmt = self.connection.prepare_cached(&format!(
                 "SELECT {}
                    FROM evidence e WHERE ticket_id = ?1
                   ORDER BY created_at DESC, number DESC",
@@ -554,29 +624,45 @@ impl Workspace {
             let until = offset.saturating_add(limit.clamp(1, 100));
             let mut items = Vec::new();
             let mut ordinary_total = 0;
+            let mut proof_top2 = ProofTop2::default();
             let mut rows = stmt.query([&ticket])?;
             while let Some(next) = rows.next()? {
-                if linked_ids.contains(
+                let is_linked = linked_ids.contains(
                     next.get_ref(0)?
                         .as_str()
                         .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                ) {
-                    continue;
+                );
+                let want_item = !is_linked && (offset..until).contains(&ordinary_total);
+                let accepted_rank = if offset == 0 {
+                    let kind_str = next
+                        .get_ref(1)?
+                        .as_str()
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                    parse_kind(kind_str)
+                        .and_then(proof_rank)
+                        .filter(|&rank| proof_top2.would_accept(rank))
+                } else {
+                    None
+                };
+                match (want_item, accepted_rank) {
+                    (true, Some(rank)) => {
+                        let item = row(next)?;
+                        proof_top2.push(rank, item.clone());
+                        items.push(item);
+                    }
+                    (true, None) => items.push(row(next)?),
+                    (false, Some(rank)) => proof_top2.push(rank, row(next)?),
+                    (false, None) => {}
                 }
-                if (offset..until).contains(&ordinary_total) {
-                    items.push(row(next)?);
+                if !is_linked {
+                    ordinary_total += 1;
                 }
-                ordinary_total += 1;
             }
             Ok(EvidenceViewPage {
                 items,
                 total: ordinary_total + linked_ids.len() as u32,
                 ordinary_total,
-                proof: if offset == 0 {
-                    proof(&self.connection, &ticket)?
-                } else {
-                    Vec::new()
-                },
+                proof: proof_top2.into_vec(),
                 pull_requests,
             })
         })
@@ -586,7 +672,7 @@ impl Workspace {
         &self,
         ticket_id: &str,
     ) -> Result<Vec<LinkedPullRequest>, Error> {
-        let mut stmt = self.connection.prepare(&format!(
+        let mut stmt = self.connection.prepare_cached(&format!(
             "SELECT {}
                FROM evidence e WHERE ticket_id = ?1 AND kind = 'pull_request'
               ORDER BY created_at DESC, number DESC",

@@ -39,6 +39,7 @@ use crate::{Error, Ticket, Workspace, listed_ticket_from_row, read_scope, relati
 use crate::{Status, StatusCounts};
 use rusqlite::{Connection, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -516,6 +517,128 @@ impl<'a> SearchQuery<'a> {
     }
 }
 
+/// Columns projected for [`TicketMetadata`] queries; matches [`ticket_metadata_from_row`].
+pub(crate) fn metadata_columns() -> &'static str {
+    static SQL: OnceLock<String> = OnceLock::new();
+    SQL.get_or_init(|| {
+        format!(
+            "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {}",
+            crate::readiness::indicator_sql("t"),
+            crate::statuses::ref_sql("t")
+        )
+    })
+}
+
+pub(crate) fn ticket_metadata_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<TicketMetadata> {
+    let status: String = row.get(3)?;
+    Ok(TicketMetadata {
+        id: row.get(0)?,
+        reference: row.get(1)?,
+        title: row.get(2)?,
+        status: status.parse().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                3,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        trashed: row.get(4)?,
+        project_id: row.get(5)?,
+        plan_id: row.get(6)?,
+        availability: row.get(8)?,
+        updated_at: row.get(7)?,
+        project_status: row.get(9)?,
+        source: None,
+        prerequisites: None,
+    })
+}
+
+/// Hydrates bounded prerequisites (up to 50 per ticket) and source availability projections
+/// onto `items`. Returns `true` if any ticket had more than 50 prerequisites (omitted).
+pub(crate) fn hydrate_metadata_details(
+    tx: &Connection,
+    items: &mut [TicketMetadata],
+) -> Result<bool, Error> {
+    if items.is_empty() {
+        return Ok(false);
+    }
+    let ids_json = serde_json::to_string(
+        &items
+            .iter()
+            .map(|ticket| ticket.id.as_str())
+            .collect::<Vec<_>>(),
+    )?;
+    let mut sourced_stmt = tx.prepare_cached(
+        "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
+    )?;
+    let sourced: std::collections::HashSet<String> = sourced_stmt
+        .query_map([&ids_json], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    drop(sourced_stmt);
+    let mut prereq_stmt = tx.prepare_cached(&format!(
+        "SELECT dependent_id, reference, title, status, trashed, project_status
+         FROM (
+             SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, t.number,
+                    {} AS project_status,
+                    ROW_NUMBER() OVER (PARTITION BY d.dependent_id ORDER BY d.blocker_id) AS rn
+             FROM dependencies d
+             JOIN tickets t ON t.id = d.blocker_id
+             WHERE d.dependent_id IN (SELECT value FROM json_each(?1))
+         )
+         WHERE rn <= 51
+         ORDER BY dependent_id, number",
+        crate::statuses::ref_sql("t")
+    ))?;
+    let mut by_ticket: std::collections::HashMap<String, Vec<crate::relationships::Prerequisite>> =
+        std::collections::HashMap::new();
+    for row in prereq_stmt.query_map([&ids_json], |row| {
+        let status: String = row.get(3)?;
+        let status: Status = status.parse().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                3,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        Ok((
+            row.get::<_, String>(0)?,
+            crate::relationships::Prerequisite {
+                reference: row.get(1)?,
+                title: row.get(2)?,
+                trashed: row.get(4)?,
+                project_status: row.get(5)?,
+                unresolved: crate::readiness::unresolved(status),
+                status,
+            },
+        ))
+    })? {
+        let (ticket_id, blocker) = row?;
+        by_ticket.entry(ticket_id).or_default().push(blocker);
+    }
+    drop(prereq_stmt);
+    let sourced_ids: Vec<&str> = items
+        .iter()
+        .filter(|ticket| sourced.contains(&ticket.id))
+        .map(|ticket| ticket.id.as_str())
+        .collect();
+    let mut availability = if sourced_ids.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        crate::source::availability_projections(tx, &sourced_ids)?
+    };
+    let mut omitted = false;
+    for ticket in items {
+        ticket.source = availability.remove(&ticket.id);
+        let mut blockers = by_ticket.remove(&ticket.id).unwrap_or_default();
+        omitted |= blockers.len() > 50;
+        blockers.truncate(50);
+        ticket.prerequisites = Some(blockers);
+    }
+    Ok(omitted)
+}
+
 impl Workspace {
     /// The conditions a filter adds to `tickets t WHERE t.trashed = 0`, as `" AND ..."` clauses.
     /// Listing and counting share them, so a count always describes the tickets the list pages
@@ -841,11 +964,7 @@ impl Workspace {
         prerequisites: bool,
     ) -> Result<TicketMetadataPage, Error> {
         read_scope::run(&self.connection, |tx| {
-            let columns = format!(
-                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {}",
-                crate::readiness::indicator_sql("t"),
-                crate::statuses::ref_sql("t")
-            );
+            let columns = metadata_columns();
             let limit = i64::from(filter.limit.clamp(1, 100));
             let offset = i64::from(filter.offset);
             let (sql, values): (String, Vec<Value>) = if selection.is_none()
@@ -854,7 +973,7 @@ impl Workspace {
                 && !has_non_status_filters(filter)
             {
                 (
-                    workflow_bucketed_sql(&columns),
+                    workflow_bucketed_sql(columns),
                     vec![limit.into(), offset.into()],
                 )
             } else if selection.is_none()
@@ -862,7 +981,7 @@ impl Workspace {
                 && !has_non_status_filters(filter)
             {
                 (
-                    fixed_status_sql(&columns),
+                    fixed_status_sql(columns),
                     vec![status.to_string().into(), limit.into(), offset.into()],
                 )
             } else {
@@ -904,98 +1023,14 @@ impl Workspace {
             };
             let mut statement = tx.prepare_cached(&sql)?;
             let mut items = statement
-                .query_map(params_from_iter(values), |row| {
-                    let status: String = row.get(3)?;
-                    Ok(TicketMetadata {
-                        id: row.get(0)?,
-                        reference: row.get(1)?,
-                        title: row.get(2)?,
-                        status: status.parse().map_err(|error| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(error),
-                            )
-                        })?,
-                        trashed: row.get(4)?,
-                        project_id: row.get(5)?,
-                        plan_id: row.get(6)?,
-                        availability: row.get(8)?,
-                        updated_at: row.get(7)?,
-                        project_status: row.get(9)?,
-                        source: None,
-                        prerequisites: None,
-                    })
-                })?
+                .query_map(params_from_iter(values), ticket_metadata_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             drop(statement);
-            let mut omitted = false;
-            if prerequisites && !items.is_empty() {
-                let ids_json = serde_json::to_string(
-                    &items
-                        .iter()
-                        .map(|ticket| ticket.id.as_str())
-                        .collect::<Vec<_>>(),
-                )?;
-                let mut sourced_stmt = tx.prepare_cached(
-                    "SELECT ticket_id FROM external_identities WHERE ticket_id IN (SELECT value FROM json_each(?1))",
-                )?;
-                let sourced: std::collections::HashSet<String> = sourced_stmt
-                    .query_map([&ids_json], |row| row.get(0))?
-                    .collect::<Result<_, _>>()?;
-                drop(sourced_stmt);
-                let mut prereq_stmt = tx.prepare_cached(&format!(
-                    "SELECT dependent_id, reference, title, status, trashed, project_status
-                     FROM (
-                         SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, t.number,
-                                {} AS project_status,
-                                ROW_NUMBER() OVER (PARTITION BY d.dependent_id ORDER BY d.blocker_id) AS rn
-                         FROM dependencies d
-                         JOIN tickets t ON t.id = d.blocker_id
-                         WHERE d.dependent_id IN (SELECT value FROM json_each(?1))
-                     )
-                     WHERE rn <= 51
-                     ORDER BY dependent_id, number",
-                    crate::statuses::ref_sql("t")
-                ))?;
-                let mut by_ticket: std::collections::HashMap<
-                    String,
-                    Vec<crate::relationships::Prerequisite>,
-                > = std::collections::HashMap::new();
-                for row in prereq_stmt.query_map([&ids_json], |row| {
-                    let status: String = row.get(3)?;
-                    let status: Status = status.parse().map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(error),
-                        )
-                    })?;
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        crate::relationships::Prerequisite {
-                            reference: row.get(1)?,
-                            title: row.get(2)?,
-                            trashed: row.get(4)?,
-                            project_status: row.get(5)?,
-                            unresolved: crate::readiness::unresolved(status),
-                            status,
-                        },
-                    ))
-                })? {
-                    let (ticket_id, blocker) = row?;
-                    by_ticket.entry(ticket_id).or_default().push(blocker);
-                }
-                for ticket in &mut items {
-                    if sourced.contains(&ticket.id) {
-                        ticket.source = crate::source::availability_projection(tx, &ticket.id)?;
-                    }
-                    let mut blockers = by_ticket.remove(&ticket.id).unwrap_or_default();
-                    omitted |= blockers.len() > 50;
-                    blockers.truncate(50);
-                    ticket.prerequisites = Some(blockers);
-                }
-            }
+            let omitted = if prerequisites {
+                hydrate_metadata_details(tx, &mut items)?
+            } else {
+                false
+            };
             Ok(TicketMetadataPage { items, omitted })
         })
     }

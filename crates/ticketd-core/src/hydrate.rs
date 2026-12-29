@@ -282,6 +282,15 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     let mut prerequisites = prerequisites(connection, &ids)?;
     let (mut parents, mut children) = parents_and_children(connection, &ids)?;
     let (mut duplicate_of, mut duplicates) = duplicate_links(connection, &ids)?;
+    let redirects = if duplicate_of.is_empty() {
+        HashMap::new()
+    } else {
+        let canonical_ids: Vec<&str> = duplicate_of
+            .values()
+            .map(|(canonical_id, _)| canonical_id.as_str())
+            .collect();
+        crate::duplicates::redirects_batch(connection, &canonical_ids)?
+    };
     let mut latest = grouped(
         connection,
         &format!(
@@ -316,7 +325,9 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             })
         },
     )?;
-    for ticket in tickets.iter_mut() {
+    let mut sourced_indices = Vec::new();
+    let mut publishing_indices = Vec::new();
+    for (index, ticket) in tickets.iter_mut().enumerate() {
         let id = ticket.id.as_str();
         ticket.tags = all(&mut tags, id);
         ticket.fields = all(&mut fields, id);
@@ -325,10 +336,9 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
         ticket.children = all(&mut children, id);
         ticket.duplicates = all(&mut duplicates, id);
         let direct = duplicate_of.remove(id);
-        ticket.duplicate_redirect = match &direct {
-            Some((canonical_id, _)) => crate::duplicates::redirect(connection, canonical_id)?,
-            None => None,
-        };
+        ticket.duplicate_redirect = direct
+            .as_ref()
+            .and_then(|(canonical_id, _)| redirects.get(canonical_id).cloned().flatten());
         ticket.duplicate_of = direct.map(|(_, reference)| reference);
         let meta = first(&mut latest, id).unwrap_or_default();
         ticket.updated_at = meta.updated_at;
@@ -337,14 +347,20 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
         ticket.project_status = meta.project_status;
         ticket.assigned_agent = meta.assigned_agent;
         ticket.source = None;
-        // Few tickets have a source or a publication under way: only those read theirs.
         if meta.sourced {
-            crate::source::populate_tracking(connection, ticket)?;
+            sourced_indices.push(index);
         }
         ticket.publication = None;
         if meta.publishing {
-            crate::source::populate_publication(connection, ticket)?;
+            publishing_indices.push(index);
         }
+    }
+    // Few tickets have a source or a publication under way: only those read theirs.
+    if !sourced_indices.is_empty() {
+        crate::source::populate_tracking_batch(connection, tickets, &sourced_indices)?;
+    }
+    if !publishing_indices.is_empty() {
+        crate::source::populate_publication_batch(connection, tickets, &publishing_indices)?;
     }
     crate::assigned_agent::derive_handles(
         connection,

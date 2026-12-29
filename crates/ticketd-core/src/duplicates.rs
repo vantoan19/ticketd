@@ -35,7 +35,7 @@ use crate::readiness::{self, Readiness, unresolved_blockers};
 use crate::{Error, Status, Ticket, Workspace, history, relationships, statuses};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Whether a review cancels its source as a duplicate or only moves dependencies
 /// (a separate dependency review, after the duplicate link was removed).
@@ -265,17 +265,87 @@ fn final_canonical(conn: &Connection, canonical_id: &str) -> Result<String, Erro
     }
 }
 
-/// For a duplicate of `direct`: the reference of the ticket that is now the original,
-/// when `direct` has itself become a Duplicate since (see `Ticket::duplicate_redirect`).
-pub(crate) fn redirect(conn: &Connection, direct: &str) -> Result<Option<String>, Error> {
-    match final_canonical(conn, direct) {
-        Ok(resolved) if resolved != direct => Ok(Some(conn.query_row(
-            "SELECT reference FROM tickets WHERE id = ?1",
-            [&resolved],
-            |r| r.get(0),
-        )?)),
-        _ => Ok(None),
+/// For each direct canonical ticket id in `canonical_ids`: the reference of the ticket
+/// that is now the original, when that direct canonical has itself become a Duplicate
+/// since (see `Ticket::duplicate_redirect`).
+pub(crate) fn redirects_batch(
+    connection: &Connection,
+    canonical_ids: &[&str],
+) -> Result<HashMap<String, Option<String>>, Error> {
+    if canonical_ids.is_empty() {
+        return Ok(HashMap::new());
     }
+    let mut unique: Vec<&str> = Vec::with_capacity(canonical_ids.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(canonical_ids.len());
+    for &id in canonical_ids {
+        if seen.insert(id) {
+            unique.push(id);
+        }
+    }
+    let mut resolved: HashMap<String, Option<String>> = HashMap::with_capacity(unique.len());
+    // Step 1: local duplicate_tickets redirect (takes precedence over external targets,
+    // matching `final_canonical`).
+    let mut local_stmt = connection.prepare_cached(
+        "SELECT d.source_id, d.canonical_id, t.reference
+           FROM json_each(?1) ids
+           JOIN duplicate_tickets d ON d.source_id = ids.value
+           JOIN tickets t ON t.id = d.canonical_id",
+    )?;
+    for row in local_stmt.query_map([serde_json::to_string(&unique)?], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })? {
+        let (source_id, canonical_id, reference) = row?;
+        let target = (canonical_id != source_id).then_some(reference);
+        resolved.insert(source_id, target);
+    }
+    drop(local_stmt);
+
+    // Step 2: remaining IDs not in duplicate_tickets may have become a Duplicate through
+    // their external source. Only tickets with status = 'Duplicate' and an external target
+    // row can redirect.
+    let remaining: Vec<&str> = unique
+        .into_iter()
+        .filter(|id| !resolved.contains_key(*id))
+        .collect();
+    if !remaining.is_empty() {
+        let mut ext_stmt = connection.prepare_cached(
+            "SELECT t.id, t.reference
+               FROM json_each(?1) ids
+               JOIN tickets t ON t.id = ids.value
+               JOIN external_duplicate_targets d ON d.ticket_id = t.id
+              WHERE t.status = 'Duplicate'",
+        )?;
+        let external_dups: Vec<(String, String)> = ext_stmt
+            .query_map([serde_json::to_string(&remaining)?], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        drop(ext_stmt);
+
+        if !external_dups.is_empty() {
+            let external_ids: Vec<&str> = external_dups.iter().map(|(id, _)| id.as_str()).collect();
+            let targets = crate::source::tracking::duplicate_targets(connection, &external_ids)?;
+            for (direct_id, direct_ref) in external_dups {
+                let target = match targets.get(&direct_id) {
+                    Some(crate::source::DuplicateTarget::External {
+                        ticket: Some(reference),
+                        ..
+                    }) if reference != &direct_ref => Some(reference.clone()),
+                    _ => None,
+                };
+                resolved.insert(direct_id, target);
+            }
+        }
+
+        for id in remaining {
+            resolved.entry(id.to_owned()).or_insert(None);
+        }
+    }
+    Ok(resolved)
 }
 
 impl Workspace {

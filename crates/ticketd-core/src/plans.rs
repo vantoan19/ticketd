@@ -15,8 +15,7 @@ use std::collections::BTreeMap;
 use crate::plan_work::{self, PlanFlow, PlanWork, PlanWorkGroup, PlanWorkSummary};
 use crate::readiness::{self, Readiness};
 use crate::{
-    ChatLinkKind, Error, LatestUpdate, PlanEventChange, Status, Ticket, TicketFilter, TicketPatch,
-    Workspace,
+    ChatLinkKind, Error, LatestUpdate, PlanEventChange, Status, Ticket, TicketPatch, Workspace,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -556,29 +555,32 @@ impl Workspace {
     /// Read the bounded Flow membership and work from one snapshot. A partial graph
     /// cannot establish dependency depth, so omissions return no work projection.
     pub fn plan_flow(&self, id: &str) -> Result<PlanFlow, Error> {
-        const PAGE: u32 = 50;
-        const LIMIT: u32 = 500;
-        let tickets = self.read(|workspace| {
-            get(&workspace.connection, id)?;
-            let mut tickets = Vec::new();
-            for offset in (0..=LIMIT).step_by(PAGE as usize) {
-                let filter = TicketFilter {
-                    plan: Some(id.into()),
-                    limit: PAGE.min(LIMIT - offset + 1),
-                    offset,
-                    ..TicketFilter::default()
-                };
-                let page = workspace.find_ticket_metadata(&filter, None, true)?;
-                if page.omitted || tickets.len() + page.items.len() > LIMIT as usize {
-                    return Ok(None);
-                }
-                let last = page.items.len() < PAGE as usize;
-                tickets.extend(page.items);
-                if last {
-                    break;
-                }
+        const LIMIT: usize = 500;
+        let tickets = crate::read_scope::run(&self.connection, |tx| {
+            get(tx, id)?;
+            let mut statement = tx.prepare_cached(&format!(
+                "WITH page AS MATERIALIZED (
+                    SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id,
+                           t.plan_id, t.updated_at, t.number, t.project_status_id
+                      FROM tickets t
+                     WHERE t.plan_id = ?1 AND t.trashed = 0
+                     ORDER BY t.number DESC LIMIT 501
+                 )
+                 SELECT {} FROM page t ORDER BY t.number DESC",
+                crate::search::metadata_columns()
+            ))?;
+            let mut items = statement
+                .query_map([id], crate::search::ticket_metadata_from_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
+            if items.len() > LIMIT {
+                return Ok(None);
             }
-            Ok(Some(tickets))
+            let omitted = crate::search::hydrate_metadata_details(tx, &mut items)?;
+            if omitted {
+                return Ok(None);
+            }
+            Ok(Some(items))
         })?;
         Ok(tickets.map_or_else(PlanFlow::omitted, plan_work::flow))
     }
