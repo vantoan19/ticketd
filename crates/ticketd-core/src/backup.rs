@@ -521,6 +521,7 @@ fn save_snapshot_packed_inner(
         let copy_ms = crate::elapsed_ms(copy_started);
         Ok((barrier_ms, copy_ms))
     })?;
+    crate::connector_calls::policy::forget_backup(&destination)?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
     }

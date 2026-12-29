@@ -10,9 +10,17 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChatRequestsContext } from "@/features/chats/use-chats";
 import { PluginsPage } from "./PluginsPage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock(import("@/lib/api/plugins"), async (load) => {
+  const api = await load();
+  return {
+    ...api,
+    pluginsClient: { ...api.pluginsClient, tools: async () => [] },
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -42,6 +50,22 @@ const linear = {
   reads: "Search, issues, comments, projects and teams.",
   asks: "Create or change issues and add comments.",
   sign_in: "browser_or_api_key",
+  uses_browser: false,
+  status: "disconnected",
+  account: null,
+};
+
+const notion = {
+  id: "notion",
+  name: "Notion",
+  description: "Pages, databases, and comments.",
+  host: "mcp.notion.com",
+  opens:
+    "Everything you can open in one Notion workspace, including your private pages.",
+  reads:
+    "Agents can search Notion and read its pages, databases, and comments.",
+  asks: "Agents ask before creating or changing a page or adding a comment.",
+  sign_in: "browser",
   uses_browser: false,
   status: "disconnected",
   account: null,
@@ -301,6 +325,49 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   ).toBeTruthy();
 });
 
+test("Notion shows browser consent and the verified workspace without offering an API key", async () => {
+  const connected = {
+    ...notion,
+    status: "connected",
+    uses_browser: true,
+    account: { name: "Sample Person", details: "Sample Notion Workspace" },
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([github, linear, notion])
+    .mockResolvedValueOnce(browserAttempt)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(connected);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Notion" }),
+  );
+  const initial = within(
+    screen.getByRole("dialog", { name: "Connect Notion" }),
+  );
+  expect(initial.getByText(/including your private pages/)).toBeTruthy();
+  expect(initial.getByText("Where the sign-in stays")).toBeTruthy();
+  expect(initial.queryByLabelText("Paste the key here")).toBeNull();
+  fireEvent.click(initial.getByRole("button", { name: "Use your browser" }));
+
+  expect(await screen.findByText(browserAttempt.host)).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("prepare_plugin_connector_browser", {
+    connectorId: "notion",
+  });
+  expect(screen.queryByRole("button", { name: "Use an API key" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  const success = within(
+    await screen.findByRole("dialog", { name: "Connected to Notion" }),
+  );
+  fireEvent.click(success.getByRole("button", { name: "Close" }));
+
+  expect(await screen.findByText("Sample Notion Workspace")).toBeTruthy();
+  expect(screen.getByText("Sample Person")).toBeTruthy();
+  expect(
+    screen.getByText("Find the Notion brief for this project."),
+  ).toBeTruthy();
+});
+
 test.each(["denied", "cancelled"])(
   "a browser sign-in that is %s leaves the connector disconnected",
   async (outcome) => {
@@ -435,3 +502,61 @@ test.each(["finish first", "cancel first"])(
     expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   },
 );
+
+test("recent connector activity shows the last use and opens the recorded Chat", async () => {
+  const lastUse = new Date().toISOString();
+  const requestChat = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") {
+      return [
+        github,
+        {
+          ...linear,
+          status: "connected",
+          account: { name: "Synthetic account", details: null },
+          last_used_at: lastUse,
+        },
+      ];
+    }
+    if (command === "list_recent_connector_calls") {
+      return [
+        {
+          id: "55dad3a6-1924-4a1f-a160-96b5764c3e97",
+          tool: "get_issue",
+          started_at: lastUse,
+          chat_id: "synthetic-chat",
+          chat_title: "Check the retry fix",
+          archived: true,
+          summary: {
+            connector: "linear",
+            target: "Fixture issue",
+            outcome: "made",
+            link: null,
+            why: null,
+          },
+        },
+      ];
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+
+  render(
+    <ChatRequestsContext.Provider
+      value={{ requestChat, openRequest: null, chatRequest: null }}
+    >
+      <PluginsPage onOpenSourceControl={vi.fn()} />
+    </ChatRequestsContext.Provider>,
+  );
+  expect(await screen.findByText("Last used just now")).toBeTruthy();
+  fireEvent.click(screen.getByText("Synthetic account"));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Open Chat Check the retry fix",
+    }),
+  );
+  expect(requestChat).toHaveBeenCalledWith({
+    kind: "open",
+    chatId: "synthetic-chat",
+    retention: "archived",
+  });
+});

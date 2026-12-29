@@ -917,6 +917,31 @@ fn with_gone(workspace: &Workspace, item: Item) -> Item {
     }
 }
 
+fn with_connector_receipt(workspace: &Workspace, chat_id: &str, mut item: Item) -> Item {
+    if let Item::Steps {
+        id,
+        turn_id: Some(turn),
+        steps,
+        ..
+    } = &mut item
+        && let Some(id) = connector_step_id(id)
+        && let [step] = steps.as_mut_slice()
+        && let Some([call]) = step.ticketd.as_deref_mut()
+        && call.connector.is_some()
+        && let Ok(Some(receipt)) = workspace.connector_change_receipt(chat_id, turn, id)
+    {
+        if receipt.summary.outcome == ticketd_core::connector_calls::ConnectorOutcome::Declined {
+            step.state = "declined";
+        }
+        call.receipt = Some(receipt.into());
+    }
+    item
+}
+
+fn connector_step_id(id: &str) -> Option<uuid::Uuid> {
+    id.strip_prefix("ticketd:connector:")?.parse().ok()
+}
+
 fn project_title(project: &Project) -> String {
     if project.archived {
         format!("{} (archived)", project.name)
@@ -3355,7 +3380,9 @@ impl Chats {
                 shown
             })
             .map(|item| match stored {
-                Some(workspace) => with_gone(workspace, item),
+                Some(workspace) => {
+                    with_connector_receipt(workspace, chat_id, with_gone(workspace, item))
+                }
                 None => item,
             })
             .collect();
@@ -3490,13 +3517,27 @@ impl Chats {
             .map_err(|_| failed("This Chat view has closed."))?
     }
 
-    fn render_record_links(&self, item: Item, lent: &mut Option<WorkspaceGuard>) -> Item {
-        if matches!(item, Item::Records { .. })
-            && let Ok(workspace) = self.lend(lent)
-        {
-            return with_gone(workspace, item);
+    fn render_record_links(
+        &self,
+        chat_id: &str,
+        item: Item,
+        lent: &mut Option<WorkspaceGuard>,
+    ) -> Item {
+        match &item {
+            Item::Records { .. } => {
+                if let Ok(workspace) = self.lend(lent) {
+                    return with_gone(workspace, item);
+                }
+                item
+            }
+            Item::Steps { id, .. } if connector_step_id(id).is_some() => {
+                if let Ok(workspace) = self.lend(lent) {
+                    return with_connector_receipt(workspace, chat_id, item);
+                }
+                item
+            }
+            _ => item,
         }
-        item
     }
 
     fn prepend_history(&self, view: &mut View, before: i64, page: ChatHistoryPage) -> Value {
@@ -3543,7 +3584,7 @@ impl Chats {
             .flat_map(|record| {
                 chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker)
             })
-            .map(|item| self.render_record_links(item, &mut lent))
+            .map(|item| self.render_record_links(&view.chat.id, item, &mut lent))
             .collect();
 
         view.sequence += 1;
@@ -3569,7 +3610,7 @@ impl Chats {
                 && (updated_approvals.contains(id) || chat_view::depends_on_history(record))
         }) {
             for item in chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker) {
-                let item = self.render_record_links(item, &mut lent);
+                let item = self.render_record_links(&view.chat.id, item, &mut lent);
                 let Ok(item) = serde_json::to_value(item) else {
                     continue;
                 };
@@ -3981,7 +4022,7 @@ impl Chats {
                     hidden = true;
                 }
                 for item in shown {
-                    let item = self.render_record_links(item, &mut lent);
+                    let item = self.render_record_links(&view.chat.id, item, &mut lent);
                     let Ok(item) = serde_json::to_value(&item) else {
                         continue;
                     };

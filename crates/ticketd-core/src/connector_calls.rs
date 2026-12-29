@@ -1,13 +1,18 @@
 //! Connector command and call records. Service answers stay in the desktop.
 
 pub(crate) mod changes;
+mod history;
 pub(crate) mod policy;
-pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     ConnectorChangePassage, NewChange,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
+pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
+
+pub use history::{
+    ConnectorCallSummary, ConnectorChangeReceipt, ConnectorOutcome, RecentConnectorCall,
+};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -58,6 +63,7 @@ pub(crate) const STORAGE: Storage = Storage {
         changes::MIGRATION,
         changes::LATER_NOTES_MIGRATION,
         policy::MIGRATION,
+        history::MIGRATION,
     ],
 };
 
@@ -124,6 +130,8 @@ pub enum ReadRecovery {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallStep {
+    #[serde(default)]
+    pub blocked: bool,
     pub connector: String,
     pub tool: String,
     pub target: String,

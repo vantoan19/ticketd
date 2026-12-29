@@ -7,9 +7,14 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
-use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in};
+use ticketd_connectors::{
+    BrowserConnector, BrowserSignIn, Linear, check_sign_in, reads::ReadBroker,
+};
+use ticketd_core::connector_calls::{
+    ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
+};
 use ticketd_core::connector_setup::{
-    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId,
+    BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId, ToolKind,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -24,10 +29,56 @@ fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
 ) -> Result<Vec<PluginConnector>, BridgeFailure> {
-    let linear = open_workspace()?.linear_connector()?;
+    let (linear, notion) = {
+        let workspace = open_workspace()?;
+        (
+            workspace.plugin_connector(PluginConnectorId::Linear)?,
+            workspace.plugin_connector(PluginConnectorId::Notion)?,
+        )
+    };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
     let readiness = github.check(&engine, "github.com", false)?;
-    Ok(vec![PluginConnector::github(readiness), linear])
+    let connectors = vec![PluginConnector::github(readiness), linear, notion];
+    #[cfg(debug_assertions)]
+    let connectors = {
+        let mut connectors = connectors;
+        let mut development = PluginConnector::development();
+        development.last_used_at =
+            open_workspace()?.connector_last_used_at(development.id.as_str())?;
+        connectors.push(development);
+        connectors
+    };
+    Ok(connectors)
+}
+
+#[tauri::command]
+fn list_connector_tool_settings(
+    connector_id: PluginConnectorId,
+    broker: State<'_, Arc<ReadBroker>>,
+) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
+    broker
+        .tool_settings(connector_id.as_str())
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+fn choose_connector_tool_settings(
+    connector_id: PluginConnectorId,
+    kind: ToolKind,
+    tool: Option<ConnectorToolKey>,
+    choice: ToolChoice,
+    broker: State<'_, Arc<ReadBroker>>,
+) -> Result<Vec<ConnectorToolSetting>, BridgeFailure> {
+    broker
+        .choose_tools(connector_id.as_str(), kind, tool, choice)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+fn list_recent_connector_calls(
+    connector_id: PluginConnectorId,
+) -> Result<Vec<RecentConnectorCall>, BridgeFailure> {
+    Ok(open_workspace()?.recent_connector_calls(connector_id.as_str())?)
 }
 
 #[tauri::command]
@@ -66,6 +117,7 @@ pub(crate) struct BrowserConnectorOperations(
 );
 
 struct BrowserConnectorOperation {
+    connector: BrowserConnector,
     url: String,
     state: Mutex<BrowserOperationState>,
     cancelled: Notify,
@@ -116,11 +168,13 @@ async fn prepare_plugin_connector_browser(
     let pending =
         blocking(move || open_workspace()?.begin_plugin_connector_browser_sign_in(connector_id))
             .await??;
-    let sign_in = Linear.prepare_browser().await.map_err(browser_failure)?;
+    let connector = BrowserConnector::for_pending(&pending)?;
+    let sign_in = connector.prepare().await.map_err(browser_failure)?;
     let host = sign_in.host().to_owned();
     let url = sign_in.authorization_url().to_owned();
     let attempt_id = Uuid::new_v4();
     let operation = Arc::new(BrowserConnectorOperation {
+        connector,
         url,
         state: Mutex::new(BrowserOperationState {
             phase: BrowserPhase::Prepared,
@@ -208,7 +262,7 @@ async fn finish_plugin_connector_browser(
             },
             checked = async {
                 let grant = sign_in.finish().await.map_err(browser_failure)?;
-                Linear.check_browser(pending, grant).await.map_err(BridgeFailure::from)
+                operation.connector.check(pending, grant).await.map_err(BridgeFailure::from)
             } => checked?,
         };
         blocking(move || {
