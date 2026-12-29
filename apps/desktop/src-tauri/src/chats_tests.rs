@@ -11558,6 +11558,19 @@ async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
             .unwrap()
             .is_empty()
     );
+    assert!(f.chats.list(ChatListFilter::Active).unwrap().is_empty());
+    f.emit(EventKind::TextDelta {
+        turn: turn(),
+        item: NativeItemId::new("first-words"),
+        text: "I have the interview notes.".into(),
+    })
+    .await;
+    settle().await;
+    let visible = f.chats.list(ChatListFilter::Active).unwrap();
+    assert_eq!(
+        visible[0].today_todo_id.as_deref(),
+        Some(started.row.as_str())
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -11643,4 +11656,61 @@ async fn today_chat_uses_a_scratch_folder_when_the_project_folder_is_missing() {
     let started = f.chats.give_today(input).await.unwrap();
     assert!(started.notice.unwrap().contains("scratch folder"));
     assert!(f.core().chat(&started.chat_id).unwrap().folder_managed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_folder() {
+    use ticketd_core::today::TodayTarget;
+    for git in [true, false] {
+        let f = Fixture::new().await;
+        let folder = f.dir.path().join("paper");
+        if git {
+            init_worktree_project(&folder);
+        } else {
+            std::fs::create_dir(&folder).unwrap();
+        }
+        let project = f
+            .core()
+            .create_project("Paper", &folder.to_string_lossy())
+            .unwrap();
+        let codex = today::Recipient::App { id: "codex".into() };
+        let input = |title| {
+            let ticket = f.core().create_ticket(title).unwrap();
+            f.core()
+                .change_ticket(
+                    &ticket.reference,
+                    ticketd_core::TicketPatch {
+                        project_id: Some(Some(project.id.clone())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            today_start(
+                &f,
+                TodayTarget::ticket(ticket.reference),
+                None,
+                codex.clone(),
+            )
+        };
+        let first = f.chats.give_today(input("First ticket")).await.unwrap();
+        settle().await;
+        assert_eq!(f.chats.live(&first.chat_id).activity, Activity::Working);
+        let second = f.chats.give_today(input("Second ticket")).await.unwrap();
+        settle().await;
+        let original = f.core().chat(&first.chat_id).unwrap();
+        let later = f.core().chat(&second.chat_id).unwrap();
+        if git {
+            assert_ne!(original.execution_folder, later.execution_folder);
+            assert!(
+                f.core()
+                    .chat_worktree_id(&second.chat_id)
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(second.notice, Some("Starting in its own worktree"));
+        } else {
+            assert_eq!(original.execution_folder, later.execution_folder);
+            assert!(second.notice.unwrap().contains("sharing this folder"));
+        }
+    }
 }

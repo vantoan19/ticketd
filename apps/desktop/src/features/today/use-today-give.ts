@@ -6,7 +6,7 @@ import { todayClient, type TodayGiveInput } from "@/lib/api/today";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads";
 import { useTodaySend } from "./use-today-send";
-import type { GiveChoice } from "./TodayGivePicker";
+import type { GiveChoice } from "./use-today-recipients";
 
 type Attempt = {
   choice: GiveChoice;
@@ -25,12 +25,18 @@ export function useTodayGive() {
   const chat = useChatClient();
 
   function forget(key: string) {
-    setAttempts(({ [key]: _discarded, ...remaining }) => remaining);
+    setAttempts((current) => {
+      const remaining = { ...current };
+      delete remaining[key];
+      return remaining;
+    });
   }
 
   function fail(key: string, attempt: Attempt, reason: unknown) {
-    const failure = describeFailure(reason, "start the agent");
-    const details = reason instanceof Error ? reason.message : failure.sentence;
+    const failure = describeFailure(reason, "start the agent", {
+      readable: true,
+    });
+    const details = failure.details;
     setAttempts((current) => ({
       ...current,
       [key]: {
