@@ -200,6 +200,81 @@ export type TodayReminderChange = {
   due_at: string | null;
 };
 
+const planningHelperSchema = lazySchema(() =>
+  z.object({ kind: z.enum(["agent", "app"]), id: z.string() }),
+);
+const planningSettingsSchema = lazySchema(() =>
+  z.object({
+    helper: planningHelperSchema.nullable(),
+    fallback_app: z.string().nullable(),
+    weekday: z.boolean(),
+    weekday_minute: z.number().int(),
+    hidden: z.boolean(),
+  }),
+);
+const planningViewSchema = lazySchema(() =>
+  z.object({
+    settings: planningSettingsSchema,
+    turn: z
+      .object({
+        id: z.string(),
+        chat_id: z.string(),
+        state: z.enum([
+          "working",
+          "finished",
+          "failed",
+          "limit",
+          "stopped",
+          "interrupted",
+          "dismissed",
+        ]),
+        started_at: z.number(),
+        question: z.string().nullable(),
+        suggested: z.boolean(),
+      })
+      .nullable(),
+    suggestions: z.array(
+      z.object({
+        id: z.string(),
+        chat_id: z.string(),
+        target: targetSchema,
+        title: z.string(),
+        reason: z.string(),
+        recipient: z.string().nullable(),
+        helper_name: z.string(),
+      }),
+    ),
+    step: z.string().nullable(),
+    resets_at: z.number().nullable(),
+  }),
+);
+export type PlanningSettings = z.infer<typeof planningSettingsSchema>;
+export type PlanningView = z.infer<typeof planningViewSchema>;
+export type DaySuggestion = PlanningView["suggestions"][number];
+
+export const planningClient = {
+  async view(day: string) {
+    return planningViewSchema.parse(await invoke("today_planning", { day }));
+  },
+  async settings(settings?: PlanningSettings) {
+    return planningSettingsSchema.parse(
+      await invoke("today_planning_settings", { settings }),
+    );
+  },
+  async start(temporaryHelper?: TodayRecipient) {
+    await invoke("today_planning_start", { temporaryHelper });
+  },
+  async stop(day: string) {
+    await invoke("today_planning_stop", { day });
+  },
+  async dismiss(turn: string) {
+    await invoke("today_planning_dismiss", { turn });
+  },
+  async decide(id: string, accepted: boolean) {
+    await invoke("today_suggestion_decide", { id, accepted });
+  },
+};
+
 export const todayClient = {
   async give(input: TodayGiveInput) {
     return givenSchema.parse(await invoke("today_give", { input }));

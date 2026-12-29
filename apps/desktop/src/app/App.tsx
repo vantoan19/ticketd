@@ -1119,7 +1119,7 @@ function AppContent() {
   };
   function showTodayWork(reference: string) {
     setTodayWork({ reference });
-    goTo("today");
+    openView("today");
   }
   function actionReference() {
     const focused =
@@ -2851,6 +2851,9 @@ function AppContent() {
                                               shownGraphOrigin === null &&
                                               !hideForFirstRunPending && (
                                                 <Today
+                                                  onNewAgent={() =>
+                                                    openAgents({ page: "new" })
+                                                  }
                                                   focusWork={todayWork}
                                                   projects={projects}
                                                   plans={plans}

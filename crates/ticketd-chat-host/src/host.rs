@@ -1488,6 +1488,20 @@ impl ChatHost {
                         .to_owned(),
             }));
         }
+        if setting == SettingKey::Permission {
+            let id = chat_id.to_owned();
+            let generation = self.workspace_generation();
+            let open = self.inner.persistence.workspace_opener(generation);
+            let planning = tokio::task::spawn_blocking(move || open()?.is_today_planning_chat(&id))
+                .await
+                .map_err(|_| HostError::Quitting)??;
+            self.check_route_workspace(generation)?;
+            if planning {
+                return Ok(SettingChangeState::Done(SettingOutcome::Refused {
+                    reason: "Planning Chats use fixed permissions.".to_owned(),
+                }));
+            }
+        }
         let value = value.to_owned();
         self.ask(chat_id, |reply| Command::ChangeSetting {
             setting,
@@ -1962,7 +1976,7 @@ impl ChatHost {
         let opened = self.inner.persistence.workspace_opener(generation)();
         self.check_route_workspace(generation)?;
         let workspace = opened?;
-        if !workspace.automation_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
+        if !workspace.unattended_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
             return Ok(None);
         }
         let chat = workspace.chat(chat_id)?;
@@ -2049,7 +2063,7 @@ impl ChatHost {
         if self.workspace_generation() != generation {
             return Err(HostError::Restoring);
         }
-        if !opened?.automation_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
+        if !opened?.unattended_chat_owned_by_run(chat_id, &unattended.settings.run_id)? {
             return Ok(false);
         }
         let mut registered = self.unattended();

@@ -1,0 +1,521 @@
+use std::collections::HashSet;
+
+use chrono::{Datelike, Local, NaiveDate, Timelike};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::{TodayBucket, TodayRecordKind, TodayTarget, invalid};
+use crate::chats::create_chat_in;
+use crate::format::{ChangeToken, Table, named::Migration};
+use crate::{Chat, Error, NewChat, Workspace, write_scope};
+
+pub(crate) const MIGRATION: Migration = Migration {
+    id: "today.planning",
+    requires: &["today-todos"],
+    apply: |tx| {
+        tx.execute_batch(
+            "CREATE TABLE today_planning_settings (id INTEGER PRIMARY KEY CHECK(id = 1), settings TEXT NOT NULL);
+             CREATE TABLE today_planning_chats (
+                chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                day TEXT NOT NULL, helper TEXT NOT NULL, UNIQUE(day, helper)
+             );
+             CREATE TABLE today_planning_turns (
+                id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES today_planning_chats(chat_id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL UNIQUE, state TEXT NOT NULL, started_at INTEGER NOT NULL,
+                question TEXT
+             );
+             CREATE UNIQUE INDEX today_planning_one_turn ON today_planning_turns(state) WHERE state = 'working';
+             CREATE TABLE today_suggestions (
+                id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES today_planning_turns(id) ON DELETE CASCADE,
+                target TEXT NOT NULL, reason TEXT NOT NULL, recipient TEXT, helper_name TEXT NOT NULL, state TEXT NOT NULL
+             );",
+        )?;
+        Ok(())
+    },
+    tables: &[
+        Table::omitted(
+            "today_planning_settings",
+            "helper preferences on this computer",
+            ChangeToken::Unchanged,
+        ),
+        Table::omitted(
+            "today_planning_chats",
+            "daily planning Chats on this computer",
+            ChangeToken::Unchanged,
+        ),
+        Table::omitted(
+            "today_planning_turns",
+            "planning activity on this computer",
+            ChangeToken::Unchanged,
+        ),
+        Table::omitted(
+            "today_suggestions",
+            "suggestions on this computer",
+            ChangeToken::Unchanged,
+        ),
+    ],
+};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlanningHelper {
+    Agent { id: String },
+    App { id: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlanningSettings {
+    pub helper: Option<PlanningHelper>,
+    pub fallback_app: Option<String>,
+    pub weekday: bool,
+    pub weekday_minute: u32,
+    pub hidden: bool,
+}
+
+impl Default for PlanningSettings {
+    fn default() -> Self {
+        Self {
+            helper: None,
+            fallback_app: None,
+            weekday: false,
+            weekday_minute: 480,
+            hidden: false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlanningTurn {
+    pub id: String,
+    pub chat_id: String,
+    pub state: String,
+    pub started_at: i64,
+    pub question: Option<String>,
+    pub suggested: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DaySuggestion {
+    pub id: String,
+    pub chat_id: String,
+    pub target: TodayTarget,
+    pub title: String,
+    pub reason: String,
+    pub recipient: Option<String>,
+    pub helper_name: String,
+}
+
+const CLAIM_PREFIX: &str = "today-suggest:";
+
+pub fn is_planning_claim(value: &str) -> bool {
+    value.starts_with(CLAIM_PREFIX)
+}
+
+pub(crate) fn planning_chat(connection: &Connection, chat: &str) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM today_planning_chats WHERE chat_id = ?1)",
+        [chat],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn planning_owns(
+    connection: &Connection,
+    chat: &str,
+    claim: &str,
+) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM today_planning_turns t JOIN chats c ON c.id = t.chat_id
+         WHERE t.id = ?1 AND t.chat_id = ?2 AND t.state = 'working' AND c.trashed = 0)",
+        params![claim, chat],
+        |row| row.get(0),
+    )?)
+}
+
+impl Workspace {
+    pub fn is_today_planning_chat(&self, chat: &str) -> Result<bool, Error> {
+        planning_chat(&self.connection, chat)
+    }
+
+    pub fn today_planning_chat_ids(&self) -> Result<HashSet<String>, Error> {
+        let mut stmt = self
+            .connection
+            .prepare_cached("SELECT chat_id FROM today_planning_chats")?;
+        Ok(stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn planning_has_claim(&self, chat: &str, claim: &str) -> Result<bool, Error> {
+        planning_owns(&self.connection, chat, claim)
+    }
+
+    pub fn planning_settings(&self) -> Result<PlanningSettings, Error> {
+        let saved: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT settings FROM today_planning_settings WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(saved
+            .map(|saved| serde_json::from_str(&saved))
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    pub fn set_planning_settings(&mut self, settings: &PlanningSettings) -> Result<(), Error> {
+        if !(300..=720).contains(&settings.weekday_minute)
+            || !settings.weekday_minute.is_multiple_of(30)
+        {
+            return Err(invalid(
+                "choose a time every half hour between 5:00 and noon",
+            ));
+        }
+        self.connection.execute(
+            "INSERT INTO today_planning_settings VALUES(1, ?1)
+             ON CONFLICT(id) DO UPDATE SET settings = excluded.settings",
+            [serde_json::to_string(settings)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn planning_weekday_due(
+        &self,
+        now: chrono::DateTime<impl chrono::TimeZone>,
+    ) -> Result<bool, Error> {
+        let settings = self.planning_settings()?;
+        if !settings.weekday
+            || now.weekday().number_from_monday() > 5
+            || now.hour() * 60 + now.minute() < settings.weekday_minute
+        {
+            return Ok(false);
+        }
+        let day = self.today_day(now)?.to_string();
+        let asked = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM today_planning_turns t
+             JOIN today_planning_chats c ON c.chat_id = t.chat_id WHERE c.day = ?1)",
+            [day],
+            |row| row.get::<_, bool>(0),
+        )?;
+        Ok(!asked)
+    }
+
+    pub fn planning_chat(
+        &mut self,
+        day: NaiveDate,
+        helper: &PlanningHelper,
+        new_chat: NewChat,
+    ) -> Result<Chat, Error> {
+        let helper = serde_json::to_string(helper)?;
+        let day = day.to_string();
+        write_scope::run_chat(
+            &self.connection,
+            true,
+            self.chat_write_budget,
+            |connection| {
+                let chat_id: Option<String> = connection
+                    .query_row(
+                        "SELECT chat_id FROM today_planning_chats WHERE day = ?1 AND helper = ?2",
+                        params![day, helper],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(chat_id) = chat_id {
+                    let chat = self.chat(&chat_id)?;
+                    if chat.trashed || chat.archived {
+                        return Err(invalid(
+                            "restore today's planning Chat to use this helper again",
+                        ));
+                    }
+                    return Ok(chat);
+                }
+                let chat = create_chat_in(connection, None, new_chat)?;
+                connection.execute(
+                    "UPDATE chats SET title_is_custom = 1 WHERE id = ?1",
+                    [&chat.id],
+                )?;
+                connection.execute(
+                    "INSERT INTO today_planning_chats VALUES(?1, ?2, ?3)",
+                    params![chat.id, day, helper],
+                )?;
+                Ok(chat)
+            },
+        )
+    }
+
+    pub fn begin_planning_turn(&mut self, chat: &str) -> Result<String, Error> {
+        let id = format!("{CLAIM_PREFIX}{}", Uuid::new_v4());
+        if !self.is_today_planning_chat(chat)? {
+            return Err(invalid("choose a planning Chat"));
+        }
+        self.connection.execute(
+            "INSERT INTO today_planning_turns(id, chat_id, seq, state, started_at)
+             SELECT ?1, ?2, COALESCE(MAX(seq), 0) + 1, 'working', ?3 FROM today_planning_turns",
+            params![id, chat, chrono::Utc::now().timestamp()],
+        )?;
+        Ok(id)
+    }
+
+    pub fn latest_planning_turn(&self, day: NaiveDate) -> Result<Option<PlanningTurn>, Error> {
+        Ok(self.connection.query_row(
+            "SELECT t.id, t.chat_id, t.state, t.started_at, t.question,
+                EXISTS(SELECT 1 FROM today_suggestions s WHERE s.turn_id = t.id) FROM today_planning_turns t
+             JOIN today_planning_chats c ON c.chat_id = t.chat_id WHERE c.day = ?1
+             ORDER BY t.seq DESC LIMIT 1",
+            [day.to_string()], |row| Ok(PlanningTurn {
+                id: row.get(0)?, chat_id: row.get(1)?, state: row.get(2)?,
+                started_at: row.get(3)?, question: row.get(4)?, suggested: row.get(5)?,
+            }),
+        ).optional()?)
+    }
+
+    pub fn working_planning_turn(&self, chat: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id FROM today_planning_turns WHERE chat_id = ?1 AND state = 'working'",
+                [chat],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn finish_planning_turn(&mut self, id: &str, state: &str) -> Result<(), Error> {
+        if !matches!(
+            state,
+            "finished" | "failed" | "limit" | "stopped" | "interrupted" | "dismissed"
+        ) {
+            return Err(invalid("invalid planning result"));
+        }
+        write_scope::run_chat(
+            &self.connection,
+            true,
+            self.chat_write_budget,
+            |connection| {
+                let changed = connection.execute(
+                    "UPDATE today_planning_turns SET state = ?2
+                 WHERE id = ?1 AND (
+                    (state = 'working' AND ?2 <> 'dismissed')
+                    OR (?2 = 'dismissed' AND state <> 'working')
+                 )",
+                    params![id, state],
+                )?;
+                if changed > 0 && state == "finished" {
+                    connection.execute(
+                    "UPDATE today_suggestions SET state = CASE WHEN turn_id = ?1 THEN 'visible' ELSE 'replaced' END
+                     WHERE (turn_id = ?1 AND state = 'pending') OR
+                     (state = 'visible' AND turn_id IN (
+                        SELECT t.id FROM today_planning_turns t JOIN today_planning_chats c ON c.chat_id = t.chat_id
+                        WHERE c.day = (SELECT c.day FROM today_planning_turns t
+                            JOIN today_planning_chats c ON c.chat_id = t.chat_id WHERE t.id = ?1)
+                     ))",
+                    [id],
+                )?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub fn recover_planning_turns(&mut self) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE today_planning_turns SET state = 'interrupted' WHERE state = 'working'",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn archive_planning_chats(&mut self, today: NaiveDate) -> Result<(), Error> {
+        let chats = {
+            let mut query = self.connection.prepare_cached(
+                "SELECT p.chat_id FROM today_planning_chats p JOIN chats c ON c.id = p.chat_id
+                 WHERE p.day < ?1 AND c.archived = 0 AND c.trashed = 0
+                   AND NOT EXISTS(SELECT 1 FROM today_planning_turns t WHERE t.chat_id = p.chat_id AND state = 'working')
+                   AND NOT EXISTS(SELECT 1 FROM chat_turns t WHERE t.chat_id = p.chat_id AND state = 'active')",
+            )?;
+            query
+                .query_map([today.to_string()], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for chat in chats {
+            self.set_chat_archived(&chat, true)?;
+        }
+        Ok(())
+    }
+
+    pub fn record_planning_question(
+        &mut self,
+        chat: &str,
+        claim: &str,
+        question: &str,
+    ) -> Result<(), Error> {
+        if question.trim().is_empty() || question.len() > 2_000 {
+            return Err(invalid("give a question under 2,000 characters"));
+        }
+        if self.connection.execute(
+            "UPDATE today_planning_turns SET question = ?3 WHERE id = ?1 AND chat_id = ?2 AND state = 'working'",
+            params![claim, chat, question.trim()],
+        )? == 0 {
+            return Err(invalid("this planning turn is no longer active"));
+        }
+        Ok(())
+    }
+
+    pub fn record_day_suggestion(
+        &mut self,
+        chat: &str,
+        claim: &str,
+        words: &str,
+        reason: &str,
+        recipient: Option<&str>,
+    ) -> Result<(), Error> {
+        let words = words.trim();
+        let reason = reason.trim();
+        if words.is_empty() || reason.is_empty() || words.len() > 2_000 || reason.len() > 2_000 {
+            return Err(invalid(
+                "give a suggestion and a reason under 2,000 characters each",
+            ));
+        }
+        let target = self.today_words_target(words)?;
+        let recipient = recipient
+            .map(|value| {
+                if crate::harnesses::descriptor(value).is_some() {
+                    return Ok(value.to_owned());
+                }
+                self.find_agent(value).map(|agent| agent.id)
+            })
+            .transpose()?;
+        write_scope::run_chat(
+            &self.connection,
+            true,
+            self.chat_write_budget,
+            |connection| {
+                if !planning_owns(connection, chat, claim)? {
+                    return Err(invalid("this planning turn is no longer active"));
+                }
+                let (day, helper): (String, String) = connection.query_row(
+                    "SELECT day, helper FROM today_planning_chats WHERE chat_id = ?1",
+                    [chat],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let day: NaiveDate = day.parse().map_err(|_| invalid("invalid planning day"))?;
+                let helper_name = match serde_json::from_str::<PlanningHelper>(&helper)? {
+                    PlanningHelper::Agent { id } => self.agent(&id)?.name,
+                    PlanningHelper::App { id } => crate::harnesses::descriptor(&id)
+                        .map_or(id.as_str(), |app| app.name)
+                        .to_owned(),
+                };
+                let same_target = serde_json::to_string(&target)?;
+                let duplicate: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM today_suggestions s JOIN today_planning_turns t ON t.id = s.turn_id
+                    JOIN today_planning_chats c ON c.chat_id = t.chat_id
+                    WHERE s.target = ?1 AND c.day = ?2 AND (s.turn_id = ?3 OR s.state = 'skipped'))",
+                params![same_target, day.to_string(), claim], |row| row.get(0),
+            )?;
+                if duplicate || !self.day_suggestion_eligible(day, &target)? {
+                    return Err(invalid(
+                        "this is already planned, unavailable, or was skipped today",
+                    ));
+                }
+                if connection.execute(
+                    "INSERT INTO today_suggestions SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'pending'
+                 WHERE (SELECT COUNT(*) FROM today_suggestions WHERE turn_id = ?2) < 3",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        claim,
+                        same_target,
+                        reason,
+                        recipient,
+                        helper_name
+                    ],
+                )? == 0
+                {
+                    return Err(invalid("a planning turn can suggest up to three things"));
+                }
+                Ok(())
+            },
+        )
+    }
+
+    fn day_suggestion_eligible(&self, day: NaiveDate, target: &TodayTarget) -> Result<bool, Error> {
+        if self
+            .read_today(TodayBucket::Date(day), true)?
+            .iter()
+            .any(|row| &row.todo.target == target)
+        {
+            return Ok(false);
+        }
+        let TodayTarget::Record {
+            kind: TodayRecordKind::Ticket,
+            id,
+        } = target
+        else {
+            return Ok(true);
+        };
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 AND t.trashed = 0
+             AND t.status IN ('Todo', 'In progress') AND NOT {}
+             AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                 WHERE d.dependent_id = t.id AND {})
+             AND NOT EXISTS(SELECT 1 FROM automation_runs a WHERE a.ticket_id = t.id AND a.status IN ('running','queued'))
+             AND NOT EXISTS(SELECT 1 FROM chat_links l JOIN chats c ON c.id = l.chat_id
+                 JOIN chat_turns t ON t.chat_id = c.id AND t.state = 'active'
+                 WHERE l.kind = 'ticket' AND l.target_id = ?1 AND c.trashed = 0 AND c.archived = 0))",
+            crate::source::held_sql("t.id"), crate::readiness::unresolved_sql("b.status"),
+        );
+        Ok(self.connection.query_row(&sql, [id], |row| row.get(0))?)
+    }
+
+    pub fn day_suggestions(&self, day: NaiveDate) -> Result<Vec<DaySuggestion>, Error> {
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT s.id, t.chat_id, s.target, s.reason, s.recipient, s.helper_name
+             FROM today_suggestions s JOIN today_planning_turns t ON t.id = s.turn_id
+             JOIN today_planning_chats c ON c.chat_id = t.chat_id
+             WHERE c.day = ?1 AND s.state = 'visible' ORDER BY s.rowid LIMIT 3",
+        )?;
+        let records = stmt.query_map([day.to_string()], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, String>(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?;
+        let mut suggestions = Vec::new();
+        for record in records {
+            let (id, chat_id, target, reason, recipient, helper_name) = record?;
+            let target = serde_json::from_str(&target)?;
+            if self.day_suggestion_eligible(day, &target)? {
+                let title = self.today_source(&target)?.title;
+                suggestions.push(DaySuggestion {
+                    id,
+                    chat_id,
+                    target,
+                    title,
+                    reason,
+                    recipient,
+                    helper_name,
+                });
+            }
+        }
+        Ok(suggestions)
+    }
+
+    pub fn decide_day_suggestion(&mut self, id: &str, accepted: bool) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE today_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
+            params![id, if accepted { "accepted" } else { "skipped" }],
+        )?;
+        Ok(())
+    }
+
+    pub fn today_planning_day(&self) -> Result<NaiveDate, Error> {
+        self.today_day(Local::now())
+    }
+}

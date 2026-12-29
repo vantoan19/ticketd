@@ -42,7 +42,6 @@ const choiceRead = read({
 type Props = {
   inputRef: Ref<HTMLTextAreaElement>;
   initialOpen: boolean;
-  compact?: boolean;
   busy: boolean;
   disabled: boolean;
   onAdd: (
@@ -56,7 +55,6 @@ type Props = {
 export function TodayComposer({
   inputRef,
   initialOpen,
-  compact = false,
   busy,
   disabled,
   onAdd,
@@ -147,11 +145,7 @@ export function TodayComposer({
           className="min-w-0 flex-1 resize-none rounded-sm bg-transparent py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Add a to-do"
           placeholder={
-            choosing
-              ? "Write a to-do, or find a ticket"
-              : compact
-                ? "Add a to-do"
-                : "Write a to-do, or find anything"
+            choosing ? "Write a to-do, or find a ticket" : "Add a to-do"
           }
           rows={draft.includes("\n") ? 4 : 1}
           value={draft}
@@ -192,9 +186,10 @@ export function TodayComposer({
             }
           }}
         />
-        {compact && !choosing && !query && !disabled && (
+        {!choosing && !query && !disabled && (
           <Button
-            variant="ghost"
+            type="button"
+            variant="outline"
             size="sm"
             aria-expanded={false}
             onClick={() => setChoosing(true)}
@@ -243,26 +238,13 @@ export function TodayComposer({
           Up to 50 to-dos at a time. The remaining lines stay here.
         </p>
       )}
-      {!disabled && (!compact || choosing || searchable) && (
+      {!disabled && (choosing || searchable) && (
         <div className="mt-4">
-          <div className="flex items-center justify-between">
-            {choosing ? (
+          {choosing && (
+            <div className="flex items-center justify-between">
               <h3 className="font-medium">
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
-            ) : (
-              !compact && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={false}
-                  onClick={() => setChoosing(true)}
-                >
-                  Choose tickets
-                </Button>
-              )
-            )}
-            {choosing && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -270,9 +252,9 @@ export function TodayComposer({
               >
                 Close
               </Button>
-            )}
-          </div>
-          {(choosing || searchable) && results.value && (
+            </div>
+          )}
+          {results.value && (
             <>
               <ul
                 className={

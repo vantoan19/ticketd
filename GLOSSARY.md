@@ -206,6 +206,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
 
+**Day suggestion** is a proposal from Today’s helper to add a to-do or give work to an agent. It includes the helper, a reason and any proposed recipient. It belongs to one day on this computer.
+
+**Planning Chat** holds the conversation for one Today day and one helper on this computer. It appears in Chats and is archived when the day is over and the Chat is idle.
+
 **Working now** shows active agent work on Today. One Chat has one row even when it covers several tickets. Work on another computer names the computer and uses the last activity ticketd knows about.
 
 A **delegated answer** is a completed Chat turn from work given away on Today, or from a Chat that started its own ticket work. It waits on Today while the ticket or to-do is open. On another computer the list shows where the answer arrived.

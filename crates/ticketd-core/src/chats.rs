@@ -2710,7 +2710,7 @@ fn read_input_receipt(
             crate::automation_runs::chat_owner(connection, chat_id)?.is_none()
         }
         // A historical receipt can recover ordinary input but cannot authorize a Prompt.
-        (None, InputSource::AutomationPrompt(_)) => false,
+        (None, InputSource::AutomationPrompt(_) | InputSource::PlanningPrompt(_)) => false,
         (None, InputSource::Person) => true,
         // A lost takeover reply can be retried through the now ordinary Chat.
         (Some(saved), InputSource::Person) if saved == "automation_reply" => {
@@ -2739,6 +2739,7 @@ enum InputSource<'a> {
     Person,
     AutomationReply,
     AutomationPrompt(&'a str),
+    PlanningPrompt(&'a str),
 }
 
 impl InputSource<'_> {
@@ -2747,6 +2748,7 @@ impl InputSource<'_> {
             Self::Person => "person",
             Self::AutomationReply => "automation_reply",
             Self::AutomationPrompt(_) => "automation_prompt",
+            Self::PlanningPrompt(_) => "planning_prompt",
         }
     }
 }
@@ -5322,6 +5324,34 @@ impl Workspace {
         .into_message()
     }
 
+    /// Save the prompt under its own trusted planning claim.
+    pub fn save_planning_prompt(
+        &mut self,
+        chat_id: &str,
+        claim: &str,
+        text: &str,
+    ) -> Result<ChatMessage, Error> {
+        self.save_input(
+            Some(claim),
+            chat_id,
+            text,
+            &[],
+            InputReplacement::default(),
+            InputSource::PlanningPrompt(claim),
+        )?
+        .0
+        .into_message()
+    }
+
+    /// Whether the unattended Prompt can still dispatch under this claim.
+    pub fn unattended_chat_owned_by_run(&self, chat_id: &str, run_id: &str) -> Result<bool, Error> {
+        if crate::today::is_planning_claim(run_id) {
+            self.planning_has_claim(chat_id, run_id)
+        } else {
+            self.automation_chat_owned_by_run(chat_id, run_id)
+        }
+    }
+
     /// Whether the Prompt can still be dispatched for this running owner.
     pub fn automation_chat_owned_by_run(&self, chat_id: &str, run_id: &str) -> Result<bool, Error> {
         owns_running_chat(&self.connection, chat_id, run_id)
@@ -5406,6 +5436,22 @@ impl Workspace {
                 && !owns_running_chat(connection, chat_id, run_id)?
             {
                 return Err(invalid("the run no longer owns this Chat"));
+            }
+            if matches!(source, InputSource::PlanningPrompt(_))
+                || crate::today::planning_chat(connection, chat_id)?
+            {
+                let claim = match source {
+                    InputSource::PlanningPrompt(claim) => Some(claim),
+                    InputSource::Person if read_chat(connection, chat_id)?.harness == "antigravity" => command_id,
+                    _ => None,
+                };
+                if !claim
+                    .map(|claim| crate::today::planning_owns(connection, chat_id, claim))
+                    .transpose()?
+                    .unwrap_or(false)
+                {
+                    return Err(invalid("send planning messages from Today"));
+                }
             }
             if let Some((command_id, request)) = &request
                 && let Some(receipt) = read_input_receipt(connection, command_id, request, chat_id, source)?
