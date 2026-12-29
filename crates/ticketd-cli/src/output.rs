@@ -21,6 +21,7 @@ pub fn ok() -> String {
 /// command prints the same object as the first run.
 pub fn bare(result: WriteResult) -> Result<String, Failure> {
     Ok(match result {
+        WriteResult::Today(value) => serde_json::to_string(&value)?,
         WriteResult::RemoteAttachmentRemoved(value) => serde_json::to_string(&value)?,
         WriteResult::Attachment(value) => serde_json::to_string(&value)?,
         WriteResult::Document(value) => serde_json::to_string(&value)?,

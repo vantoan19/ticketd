@@ -26,6 +26,7 @@ mod output;
 mod retry;
 mod skills;
 mod source_refresh;
+mod today;
 
 use output::{bare, ok};
 use ticketd_core::source::ExtensionRegistry;
@@ -897,6 +898,8 @@ enum Command {
     /// Read or change Workspace and Project instructions
     #[command(args_conflicts_with_subcommands = true)]
     Instructions(instructions::Arguments),
+    /// Read and change the daily to-do list
+    Today(today::Arguments),
     /// Save, revise, accept and read Artifacts: deliverables made of complete, immutable versions of Files
     Artifact {
         #[command(subcommand)]
@@ -3068,6 +3071,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
+        Command::Today(args) => today::run(&mut workspace, args)?,
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
         Command::Board { command } => board::run(&mut workspace, command)?,
         Command::Artifact { command } => artifact::run(&mut workspace, command, output)?,

@@ -211,7 +211,7 @@ pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatPatch,
 };
-pub(crate) use receipt::{record_note_write, register_receipt_timestamp};
+pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 
 /// The harness and actual folder of the Chat writing through this connection.
 /// The Chat this connection writes for, when the CLI prepared one.
