@@ -21,10 +21,12 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useWrote } from "@/lib/workspace-reads";
 import { planningClient, type PlanningSettings } from "@/lib/api/today";
 
 export function TodayPage() {
   const meta = sectionMeta("today");
+  const wrote = useWrote();
   const choices = useTodayRecipients(true);
   const [settings, setSettings] = useState<PlanningSettings>();
   const [failure, setFailure] = useState<FailureDescription>();
@@ -51,6 +53,7 @@ export function TodayPage() {
     setFailure(undefined);
     try {
       setSettings(await planningClient.settings({ ...settings, ...patch }));
+      await wrote();
     } catch (reason) {
       setFailure(describeFailure(reason, "save Today settings"));
     } finally {
