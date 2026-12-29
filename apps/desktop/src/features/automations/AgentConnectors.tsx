@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Switch } from "@/components/ui/switch";
@@ -50,48 +50,60 @@ function statusText(connector: AutomationConnector): string {
 
 export function AgentConnectors({ agentId }: { agentId: string }) {
   const [connectors, setConnectors] = useState<AutomationConnector[]>();
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const [loadFailure, setLoadFailure] = useState<FailureDescription | null>(
+    null,
+  );
+  const [saveFailure, setSaveFailure] = useState<FailureDescription | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const workspaceChange = useWorkspaceChange();
-  const readFailed = useCallback((reason: unknown) => {
-    setFailure(describeFailure(reason, "load the agent’s connectors"));
-  }, []);
+  const generation = useRef(0);
   useEffect(() => {
+    const read = ++generation.current;
     let current = true;
     void automationsClient.agentConnectors(agentId).then(
       (next) => {
-        if (current) setConnectors(next);
+        if (current && read === generation.current) {
+          setConnectors(next);
+          setLoadFailure(null);
+        }
       },
       (reason: unknown) => {
-        if (current) readFailed(reason);
+        if (current && read === generation.current) {
+          setLoadFailure(
+            describeFailure(reason, "load the agent’s connectors"),
+          );
+        }
       },
     );
     return () => {
       current = false;
     };
-  }, [agentId, readFailed, reload, workspaceChange]);
+  }, [agentId, reload, workspaceChange]);
 
   async function choose(
     connector: string,
     enabled: boolean,
-    tool?: AutomationConnectorToolKey,
+    tool?: AutomationConnectorToolKey | string,
     hereOnly = false,
   ) {
     setBusy(true);
-    setFailure(null);
+    setSaveFailure(null);
     try {
-      setConnectors(
-        await automationsClient.chooseAgentConnector(
-          agentId,
-          connector,
-          enabled,
-          tool,
-          hereOnly,
-        ),
+      const next = await automationsClient.chooseAgentConnector(
+        agentId,
+        connector,
+        enabled,
+        tool,
+        hereOnly,
       );
+      generation.current++;
+      setConnectors(next);
+      setLoadFailure(null);
     } catch (reason) {
-      setFailure(describeFailure(reason, "save the connector choice"));
+      setSaveFailure(describeFailure(reason, "save the connector choice"));
     } finally {
       setBusy(false);
     }
@@ -119,16 +131,14 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
   return (
     <section className="auto-agent-field" aria-label="Connectors">
       <span className="auto-agent-label">Connectors</span>
-      {failure && (
+      {loadFailure && (
         <FailureAlert
           size="compact"
-          failure={failure}
-          onRetry={() => {
-            setFailure(null);
-            setReload((version) => version + 1);
-          }}
+          failure={loadFailure}
+          onRetry={() => setReload((version) => version + 1)}
         />
       )}
+      {saveFailure && <FailureAlert size="compact" failure={saveFailure} />}
       <p className="auto-agent-hint">
         {!connectors
           ? "Connector choices sync with the agent. Allow them on each computer."
@@ -206,13 +216,16 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
                 key={tool.tool}
                 title={tool.description}
                 description={[
-                  tool.blocked
-                    ? "Blocked in Settings → Plugins."
-                    : tool.enabled
+                  tool.blocked && "Blocked in Settings → Plugins.",
+                  tool.enabled
+                    ? !tool.blocked &&
+                      connected(connector) &&
+                      connector.allowed_here
                       ? "Runs without asking."
-                      : tool.requested
-                        ? "Not allowed on this computer."
-                        : "Blocked.",
+                      : "Enabled for this Automation."
+                    : tool.requested
+                      ? "Not allowed on this computer."
+                      : !tool.blocked && "Blocked.",
                   !tool.can_read_back &&
                     "ticketd can’t check what is there first.",
                 ]
@@ -251,12 +264,13 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
                     <Switch
                       size="compact"
                       aria-label={tool.description}
-                      checked={tool.enabled && !tool.blocked}
+                      checked={tool.enabled}
                       disabled={
                         busy ||
-                        tool.blocked ||
-                        !connector.allowed_here ||
-                        !connected(connector)
+                        (!tool.enabled &&
+                          (tool.blocked ||
+                            !connector.allowed_here ||
+                            !connected(connector)))
                       }
                       onCheckedChange={(enabled) =>
                         void choose(connector.id, enabled, tool)
@@ -271,6 +285,17 @@ export function AgentConnectors({ agentId }: { agentId: string }) {
               key={tool}
               title={tool}
               description="Unavailable on this computer"
+              trailing={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Turn off ${tool}`}
+                  disabled={busy}
+                  onClick={() => void choose(connector.id, false, tool)}
+                >
+                  Turn off
+                </Button>
+              }
             />
           ))}
         </SettingsList>

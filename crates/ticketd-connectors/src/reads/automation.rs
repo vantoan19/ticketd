@@ -143,8 +143,12 @@ impl ReadBroker {
                     "The connector tool selection is invalid.".into(),
                 ));
             }
-            let tools = self.automation_tool_settings(&workspace, connector)?;
-            if enabled && !tools.iter().any(|tool| tool.key == key) {
+            if enabled
+                && !self
+                    .automation_tool_settings(&workspace, connector)?
+                    .iter()
+                    .any(|tool| tool.key == key)
+            {
                 return Err(Error::Chat(
                     "This connector tool changed. Open the editor again.".into(),
                 ));
@@ -160,6 +164,16 @@ impl ReadBroker {
             workspace.set_automation_connector(agent, connector, enabled)?;
         }
         drop(workspace);
+        self.automation_connectors(agent)
+    }
+
+    pub fn remove_automation_connector_tool(
+        &self,
+        agent: &str,
+        connector: &str,
+        tool: &str,
+    ) -> Result<Vec<AutomationConnector>, Error> {
+        (self.open_workspace)()?.remove_automation_connector_tool(agent, connector, tool)?;
         self.automation_connectors(agent)
     }
 

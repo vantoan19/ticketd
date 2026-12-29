@@ -1,5 +1,6 @@
 import { invoke as tauriInvoke, type InvokeArgs } from "@tauri-apps/api/core";
 import { z } from "zod";
+import { invoke as invokeStructured } from "@/lib/api/bridge-failure";
 import type { FlowList } from "@/features/automations/canvas-layout";
 import { ticketStatuses } from "@/lib/statuses";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
@@ -412,23 +413,25 @@ export type AutomationConnectorToolKey = z.infer<
 export const automationsClient = {
   async agentConnectors(id: string): Promise<AutomationConnector[]> {
     return automationConnectorsSchema.parse(
-      await invoke("automation_agent_connectors", { id }),
+      await invokeStructured("automation_agent_connectors", { id }),
     );
   },
   async chooseAgentConnector(
     id: string,
     connector: string,
     enabled: boolean,
-    tool?: AutomationConnectorToolKey,
+    tool?: AutomationConnectorToolKey | string,
     hereOnly = false,
   ): Promise<AutomationConnector[]> {
     return automationConnectorsSchema.parse(
-      await invoke("automation_agent_choose_connector", {
+      await invokeStructured("automation_agent_choose_connector", {
         id,
         connector,
         enabled,
         hereOnly,
-        ...(tool && { tool: automationConnectorToolKeySchema.parse(tool) }),
+        ...(typeof tool === "string"
+          ? { removeTool: tool }
+          : tool && { tool: automationConnectorToolKeySchema.parse(tool) }),
       }),
     );
   },

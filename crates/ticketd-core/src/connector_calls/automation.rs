@@ -211,22 +211,37 @@ impl Workspace {
         key: &ConnectorToolKey,
         enabled: bool,
     ) -> Result<(), Error> {
+        if !enabled {
+            return self.remove_automation_connector_tool(agent, &key.connector, &key.tool);
+        }
         if !valid_id(&key.tool) {
             return Err(Error::Chat("The Automation tool ID is invalid.".into()));
         }
         self.chat_write(|db| {
             let mut requested = requests(db, agent)?;
             let id = request_id(&key.connector, &key.tool);
-            if enabled {
-                if requested.insert(id) {
-                    store_requests(db, agent, &requested)?;
-                }
-                approve_tool(db, agent, key)?;
-            } else {
-                requested.remove(&id);
+            if requested.insert(id) {
                 store_requests(db, agent, &requested)?;
             }
+            approve_tool(db, agent, key)?;
             Ok(())
+        })
+    }
+
+    /// Remove a saved mutation request even if its tool is missing on this device.
+    pub fn remove_automation_connector_tool(
+        &mut self,
+        agent: &str,
+        connector: &str,
+        tool: &str,
+    ) -> Result<(), Error> {
+        if !valid_id(tool) {
+            return Err(Error::Chat("The Automation tool ID is invalid.".into()));
+        }
+        self.chat_write(|db| {
+            let mut requested = requests(db, agent)?;
+            requested.remove(&request_id(connector, tool));
+            store_requests(db, agent, &requested)
         })
     }
 

@@ -631,7 +631,9 @@ export function AgentForm({
               <p className="auto-agent-hint">{reach.tool_note}</p>
             )}
           </div>
-          {agent.id && !isSheet && <AgentConnectors agentId={agent.id} />}
+          {agent.id && !isSheet && (
+            <AgentConnectors key={agent.id} agentId={agent.id} />
+          )}
           <div className="auto-agent-field">
             <span className="auto-agent-label">
               Limits

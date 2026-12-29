@@ -79,10 +79,8 @@ pub fn automation_agent_update(
 pub fn automation_agent_connectors(
     broker: State<'_, std::sync::Arc<ticketd_connectors::reads::ReadBroker>>,
     id: String,
-) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
-    broker
-        .automation_connectors(&id)
-        .map_err(|error| error.to_string())
+) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, crate::BridgeFailure> {
+    broker.automation_connectors(&id).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -91,9 +89,20 @@ pub fn automation_agent_choose_connector(
     id: String,
     connector: String,
     tool: Option<ticketd_core::connector_calls::ConnectorToolKey>,
+    remove_tool: Option<String>,
     enabled: bool,
     here_only: Option<bool>,
-) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, String> {
+) -> Result<Vec<ticketd_connectors::reads::AutomationConnector>, crate::BridgeFailure> {
+    if let Some(remove_tool) = remove_tool {
+        if enabled || here_only.unwrap_or_default() || tool.is_some() {
+            return Err(crate::BridgeFailure::rejected(
+                "The connector tool selection is invalid.",
+            ));
+        }
+        return broker
+            .remove_automation_connector_tool(&id, &connector, &remove_tool)
+            .map_err(Into::into);
+    }
     broker
         .choose_automation_connector(
             &id,
@@ -102,7 +111,7 @@ pub fn automation_agent_choose_connector(
             enabled,
             here_only.unwrap_or_default(),
         )
-        .map_err(|error| error.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
