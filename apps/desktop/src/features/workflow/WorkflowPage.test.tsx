@@ -198,7 +198,7 @@ test("Settings opens Workflow on Workspace and selecting a Project reads its own
   ).toBe(true);
 });
 
-test("a sharing Project shows scoped counts and sends status edits to Workspace", async () => {
+test("a sharing Project asks who a status edit applies to and opens the same status", async () => {
   const user = userEvent.setup();
   bridge.answer = (command, args) =>
     command === "workspace_statuses"
@@ -229,19 +229,214 @@ test("a sharing Project shows scoped counts and sends status edits to Workspace"
   const step = await card("Scheduled");
   expect(step.getAttribute("aria-label")).toContain("1 ticket");
   expect(screen.getByText("Marketing uses Workspace statuses.")).toBeTruthy();
-  await user.dblClick(step);
   fireEvent.keyDown(step, { key: "F2" });
-  expect(screen.queryByRole("button", { name: /^Add a status/ })).toBeNull();
-  expect(screen.queryByRole("textbox")).toBeNull();
+  const choice = within(
+    await screen.findByRole("dialog", {
+      name: "Who should this change apply to?",
+    }),
+  );
   await user.click(
-    screen.getByRole("button", { name: "Open Workspace statuses" }),
+    choice.getByRole("button", { name: /^Change for the Workspace/ }),
   );
   expect(
     await screen.findByRole("list", { name: "Workspace statuses" }),
   ).toBeTruthy();
+  const editor = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Status name",
+  });
+  expect(editor.value).toBe("Scheduled");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("radio", { name: "Fields" }));
+  await user.click(screen.getByRole("radio", { name: "Statuses" }));
+  await card("Scheduled");
+  expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
+  expect(
+    bridge.calls.some(
+      ([command]) => command === "change_project_status_source",
+    ),
+  ).toBe(false);
   expect(
     bridge.calls.some(([command]) => /^(add|edit|move|delete)_/.test(command)),
   ).toBe(false);
+});
+
+test("the private choice copies both named statuses and continues the edit with the private ID", async () => {
+  const user = userEvent.setup();
+  const preview = {
+    project_id: "p1",
+    from: "workspace",
+    to: "private",
+    fingerprint: "copy",
+    affected_tickets: 0,
+    affected_trashed_tickets: 0,
+    remapped_tickets: 3,
+    automations: 1,
+    automation_names: ["Prepare work"],
+    samples: [],
+  };
+  statuses = { own: false, statuses: marketing };
+  bridge.answer = (command, args) => {
+    if (command === "preview_project_status_source") return preview;
+    if (command === "change_project_status_source") {
+      statuses = {
+        own: true,
+        statuses: marketing.map((item) => ({
+          ...item,
+          id: `private-${item.id}`,
+        })),
+      };
+      return { result: "applied", value: { preview, receipt: "copy" } };
+    }
+    if (command === "edit_project_status") {
+      statuses = {
+        ...statuses,
+        statuses: statuses.statuses.map((item) =>
+          item.id === args.status ? { ...item, name: String(args.name) } : item,
+        ),
+      };
+    }
+    return statuses;
+  };
+  open({ ...project, status_source: "workspace" });
+  fireEvent.keyDown(await card("Scheduled"), { key: "F2" });
+  await user.click(
+    screen.getByRole("button", { name: /^Change only for Marketing/ }),
+  );
+  expect(
+    await screen.findByText(/Tickets keep their current status/, {
+      selector: "p",
+    }),
+  ).toBeTruthy();
+  expect(screen.getByText("Prepare work")).toBeTruthy();
+  expect(
+    bridge.calls.some(
+      ([command]) => command === "change_project_status_source",
+    ),
+  ).toBe(false);
+  await user.click(
+    screen.getByRole("button", { name: "Create Marketing’s copy" }),
+  );
+  const editor = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Status name",
+  });
+  expect(editor.value).toBe("Scheduled");
+  expect(await card("Drafting")).toBeTruthy();
+  fireEvent.change(editor, { target: { value: "Queued" } });
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await card("Queued");
+  expect(bridge.calls).toContainEqual([
+    "edit_project_status",
+    { projectId: "p1", status: "private-scheduled", name: "Queued" },
+  ]);
+  expect(
+    bridge.calls.some(([command]) => command === "edit_workspace_status"),
+  ).toBe(false);
+});
+
+test("a Project can choose built-ins, review a stale return to Workspace and undo it", async () => {
+  const user = userEvent.setup();
+  const builtin = {
+    project_id: "p1",
+    from: "private",
+    to: "built_in",
+    fingerprint: "built-ins",
+    affected_tickets: 1,
+    affected_trashed_tickets: 0,
+    remapped_tickets: 1,
+    automations: 0,
+    automation_names: [],
+    samples: [{ reference: "T-KQ1", from: "Scheduled", to: "In progress" }],
+  };
+  const sharing = {
+    ...builtin,
+    from: "built_in",
+    to: "workspace",
+    fingerprint: "shared-1",
+    samples: [{ reference: "T-KQ1", from: "In progress", to: "Drafting" }],
+  };
+  const updated = {
+    ...sharing,
+    fingerprint: "shared-2",
+    affected_tickets: 2,
+    affected_trashed_tickets: 1,
+  };
+  const receipt = { preview: updated, receipt: "return-receipt" };
+  bridge.answer = (command, args) => {
+    if (command === "preview_project_status_source") {
+      if (args.source === "built_in") return builtin;
+      if (args.source === "private")
+        return { ...sharing, to: "private", affected_tickets: 0, samples: [] };
+      return sharing;
+    }
+    if (command === "change_project_status_source") {
+      if (args.source === "built_in") {
+        statuses = { own: false, statuses: builtIn };
+        return {
+          result: "applied",
+          value: { preview: builtin, receipt: "built-ins-receipt" },
+        };
+      }
+      if ((args.preview as typeof sharing).fingerprint === "shared-1")
+        return { result: "changed", value: updated };
+      statuses = { own: false, statuses: marketing };
+      return { result: "applied", value: receipt };
+    }
+    if (command === "undo_project_status_source") {
+      statuses = { own: false, statuses: builtIn };
+      return null;
+    }
+    return statuses;
+  };
+  open({ ...project, status_source: "private" });
+  await card("Scheduled");
+  await user.click(
+    screen.getByRole("button", { name: "Use built-in statuses…" }),
+  );
+  await screen.findByText("T-KQ1 · Scheduled → In progress");
+  await user.click(
+    screen.getByRole("button", { name: "Use built-in statuses" }),
+  );
+  await screen.findByText("Marketing uses the built-in statuses.");
+  fireEvent.keyDown(await card("Todo"), { key: "F2" });
+  expect(
+    await screen.findByRole("dialog", {
+      name: "Give Marketing its own statuses?",
+    }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    bridge.calls.some(([command]) => command === "edit_project_status"),
+  ).toBe(false);
+  await user.click(
+    screen.getByRole("button", { name: "Use Workspace statuses…" }),
+  );
+  await screen.findByText("T-KQ1 · In progress → Drafting");
+  await user.click(
+    screen.getByRole("button", { name: "Use Workspace statuses" }),
+  );
+  expect(await screen.findByText(/Impact changed/)).toBeTruthy();
+  expect(
+    screen.getByText(/2 tickets will change status in Marketing.*1 in Trash/),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.filter(
+      ([command]) => command === "change_project_status_source",
+    ),
+  ).toHaveLength(2);
+  await user.click(
+    screen.getByRole("button", { name: "Use Workspace statuses" }),
+  );
+  await screen.findByText("Marketing uses Workspace statuses.");
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByText("Marketing uses the built-in statuses.");
+  expect(bridge.calls).toContainEqual([
+    "change_project_status_source",
+    { projectId: "p1", source: "workspace", preview: updated },
+  ]);
+  expect(bridge.calls).toContainEqual([
+    "undo_project_status_source",
+    { change: receipt },
+  ]);
 });
 
 test("Workspace deletion requires a second confirmation when impact changes", async () => {

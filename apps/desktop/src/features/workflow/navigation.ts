@@ -1,8 +1,20 @@
 import { createContext } from "react";
+import type { ProjectStatus } from "@/lib/api/project-statuses";
 
 export type WorkflowTab = "statuses" | "fields";
+export type StatusReference = Pick<ProjectStatus, "id" | "name" | "kind">;
+export type StatusFlowIntent =
+  | { action: "rename" | "delete" | "insert"; step: StatusReference }
+  | {
+      action: "move";
+      step: StatusReference;
+      beside: StatusReference;
+      after: boolean;
+    };
 export type NavigateWorkflow = (
-  scope: string | { tab?: WorkflowTab; field?: string },
+  scope:
+    | string
+    | { tab?: WorkflowTab; field?: string; statusEdit?: StatusFlowIntent },
   step?: string,
 ) => void;
 

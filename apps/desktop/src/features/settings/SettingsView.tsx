@@ -45,7 +45,10 @@ import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsWorkflow } from "@/features/workflow/SettingsWorkflow";
-import type { WorkflowTab } from "@/features/workflow/navigation";
+import type {
+  StatusFlowIntent,
+  WorkflowTab,
+} from "@/features/workflow/navigation";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { browserClient, useBrowserSupported } from "@/lib/api/browser";
 import type { Project } from "@/lib/api/client";
@@ -84,6 +87,9 @@ export function SettingsView({
   workflowProjects = [],
   workflowTab,
   workflowField,
+  workflowStatusEdit,
+  workflowStatusVisit,
+  onWorkflowStatusEditConsumed,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
@@ -95,6 +101,9 @@ export function SettingsView({
   workflowProjects?: Project[];
   workflowTab?: WorkflowTab | undefined;
   workflowField?: string | undefined;
+  workflowStatusEdit?: StatusFlowIntent | undefined;
+  workflowStatusVisit?: number | undefined;
+  onWorkflowStatusEditConsumed?: (() => void) | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
@@ -221,10 +230,12 @@ export function SettingsView({
       {selected === "tags" && <TagsPage key={restores} />}
       {selected === "workflow" && (
         <SettingsWorkflow
-          key={`${recoveryGeneration}:${workflowTab ?? ""}:${workflowField ?? ""}`}
+          key={`${recoveryGeneration}:${workflowTab ?? ""}:${workflowField ?? ""}:${workflowStatusVisit ?? 0}`}
           projects={workflowProjects}
           initialTab={workflowTab}
           initialField={workflowField}
+          initialStatusEdit={workflowStatusEdit}
+          onInitialStatusEditConsumed={onWorkflowStatusEditConsumed}
         />
       )}
       {selected === "backups-export" && (

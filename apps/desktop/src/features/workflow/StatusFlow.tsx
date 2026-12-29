@@ -2,6 +2,7 @@
 import { LayoutGroup, m } from "motion/react";
 import {
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,6 +13,13 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Presence } from "@/components/ui/motion";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -22,6 +30,11 @@ import "@/features/tickets/status-glyph.css";
 import { boardColumnCardsRead } from "@/features/tickets/ticket-workspace-reads";
 import { toFailure } from "@/lib/api/bridge-failure";
 import type { FindFilter, Project } from "@/lib/api/client";
+import {
+  projectStatusSourceClient,
+  type ProjectStatusSource,
+  type ProjectStatusSourceChange,
+} from "@/lib/api/project-status-source";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   projectStatusesClient as client,
@@ -41,7 +54,12 @@ import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved } from "./drag";
 import "./workflow.css";
 import { NameInput } from "./NameInput";
-import { WorkflowNavigation } from "./navigation";
+import {
+  WorkflowNavigation,
+  type StatusFlowIntent,
+  type StatusReference,
+} from "./navigation";
+import { ProjectStatusSourceDialog } from "./ProjectStatusSourceDialog";
 import { statusesRead, useSteps, type Step } from "./steps";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { useStartActions, useStarts, type Does } from "./use-starts";
@@ -82,15 +100,19 @@ export function StatusFlow({
   project,
   projects,
   opened,
+  initialIntent,
+  onIntentConsumed,
   showOwnership = false,
   onWorkspaceStatuses,
 }: {
-  project?: Project;
+  project?: Project | undefined;
   projects?: readonly Project[];
   /** The status to show open, asked for from its Board column. */
   opened?: string | undefined;
   showOwnership?: boolean;
-  onWorkspaceStatuses?: () => void;
+  initialIntent?: StatusFlowIntent | undefined;
+  onIntentConsumed?: (() => void) | undefined;
+  onWorkspaceStatuses?: (intent?: StatusFlowIntent) => void;
 }) {
   const line = useStatusLine();
   const wrote = useWrote();
@@ -100,6 +122,15 @@ export function StatusFlow({
   const statuses = useRead(statusesRead, projectId);
   const [claims, setClaims] = useState<Record<string, string>>({});
   const saved = useSteps(statuses.value, claims);
+  const [pendingIntent, setPendingIntent] = useState(initialIntent);
+  const [projectChoice, setProjectChoice] = useState<{
+    source?: ProjectStatusSource;
+    intent?: StatusFlowIntent;
+  } | null>(null);
+  const [sourceOverride, setSourceOverride] = useState<{
+    previous: Project["status_source"];
+    source: NonNullable<Project["status_source"]>;
+  }>();
   /** A move or deletion on show before the core has answered. */
   const [override, setOverride] = useState<Step[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -155,14 +186,21 @@ export function StatusFlow({
     focusAfter.current = null;
   });
 
+  if (sourceOverride && sourceOverride.previous !== project?.status_source)
+    setSourceOverride(undefined);
+  const reportedSource = sourceOverride?.source ?? project?.status_source;
   const sharesWorkspace =
-    project?.status_source === "workspace" && !statuses.value?.own;
+    reportedSource === "workspace" && !statuses.value?.own;
+  const needsOwnStatuses = sharesWorkspace || reportedSource === "builtin";
   const sharesNamedStatuses =
     sharesWorkspace && statuses.value?.statuses.some(({ id }) => id !== null);
-  const readOnly = project?.archived === true || sharesNamedStatuses === true;
+  const readOnly = project?.archived === true;
   const openWorkspace =
     onWorkspaceStatuses ??
-    (navigate ? () => navigate({ tab: "statuses" }) : undefined);
+    (navigate
+      ? (intent?: StatusFlowIntent) =>
+          navigate({ tab: "statuses", ...(intent && { statusEdit: intent }) })
+      : undefined);
   const base = readOnly ? saved : (override ?? saved);
   const draftStep: Step | null = draft && {
     key: draft.key,
@@ -212,6 +250,71 @@ export function StatusFlow({
   /** A status as the core knows it: by ID, or by name while it is built in. */
   const refOf = (item: Step) =>
     ids.current.get(item.key) ?? item.id ?? item.name;
+  function runIntent(intent: StatusFlowIntent) {
+    const find = ({ id, name, kind }: StatusReference) =>
+      saved.find(
+        (item) =>
+          (id !== null && item.id === id) ||
+          (item.name === name && item.kind === kind),
+      );
+    const item = find(intent.step);
+    if (!item) {
+      line.show({
+        message: "The status changed. Choose a current status to continue.",
+      });
+      return;
+    }
+    if (intent.action === "rename") rename(item);
+    else if (intent.action === "delete") askDelete(item);
+    else if (intent.action === "insert") insert(saved.indexOf(item) + 1);
+    else if (intent.action === "move") {
+      const beside = find(intent.beside);
+      if (!beside || beside === item) return;
+      const from = saved.indexOf(item);
+      const index = saved.indexOf(beside);
+      const to = index + (intent.after ? 1 : 0) - (from < index ? 1 : 0);
+      if (from !== to) place(saved, from, to);
+    }
+  }
+  function rename(item: Step) {
+    if (chooseScope({ action: "rename", step: item })) return;
+    select(item.key);
+    setNaming(item.key);
+    setTyping({ key: item.key, text: nameOf(item) });
+  }
+  function chooseScope(intent: StatusFlowIntent) {
+    if (!needsOwnStatuses) return false;
+    setProjectChoice(
+      sharesWorkspace ? { intent } : { source: "private", intent },
+    );
+    return true;
+  }
+  async function reportSourceChange(receipt: ProjectStatusSourceChange) {
+    const { from, to } = receipt.preview;
+    const intent = projectChoice?.intent;
+    const setSource = (source: ProjectStatusSource) =>
+      setSourceOverride({
+        previous: project?.status_source,
+        source: source === "built_in" ? "builtin" : source,
+      });
+    await wrote();
+    setSource(to);
+    setSelected(null);
+    setProjectChoice(null);
+    setPendingIntent(intent);
+    line.show({
+      message: `${scopeName} ${to === "private" ? "now has its own statuses" : to === "workspace" ? "now uses Workspace statuses" : "now uses the built-in statuses"}.`,
+      undo: async () => {
+        await projectStatusSourceClient.undo(receipt);
+        await wrote();
+        setSource(from);
+        setPendingIntent(undefined);
+        setSelected(null);
+        setDraft(null);
+        stopNaming();
+      },
+    });
+  }
   async function editStatus(status: string, edit: StatusEdit) {
     if (projectId !== null) return client.edit(projectId, status, edit);
     const result = await workspaceStatusesClient.edit(status, edit);
@@ -419,6 +522,7 @@ export function StatusFlow({
       steps[index - 1]!.key === draft?.key
         ? steps[index - 2]!
         : steps[index - 1]!;
+    if (chooseScope({ action: "insert", step: before })) return;
     const kind: TicketStatus =
       before.kind === "Todo"
         ? index === steps.length
@@ -447,6 +551,15 @@ export function StatusFlow({
     const order = moved(list, from, to);
     const item = order[to]!;
     const next = order[to + 1];
+    if (
+      chooseScope({
+        action: "move",
+        step: item,
+        beside: next ?? order[to - 1]!,
+        after: !next,
+      })
+    )
+      return;
     setOverride(order);
     say(`Moved ${item.name} to step ${to + 1} of ${order.length}.`);
     const placement = next
@@ -461,6 +574,7 @@ export function StatusFlow({
 
   function askDelete(item: Step) {
     if (readOnly || needed(item)) return;
+    if (chooseScope({ action: "delete", step: item })) return;
     if (item.key === draft?.key) return dropDraft();
     if (projectId === null) {
       setReview({ item, status: refOf(item), action: { mode: "delete" } });
@@ -607,9 +721,7 @@ export function StatusFlow({
     if (readOnly) return;
     if (event.key === "F2") {
       event.preventDefault();
-      select(item.key);
-      setNaming(item.key);
-      setTyping({ key: item.key, text: item.name });
+      rename(item);
     }
     const by = !event.altKey
       ? 0
@@ -631,7 +743,24 @@ export function StatusFlow({
     if (event.key === "Delete") askDelete(item);
   }
 
-  if (!statuses.value)
+  const replay = useRef<(intent: StatusFlowIntent) => void>(null);
+  useLayoutEffect(() => {
+    replay.current = (intent) => {
+      onIntentConsumed?.();
+      runIntent(intent);
+    };
+  });
+  const canReplay = statuses.current && !readOnly && !needsOwnStatuses;
+  useEffect(() => {
+    if (!pendingIntent || !canReplay) return;
+    const timer = setTimeout(() => {
+      setPendingIntent(undefined);
+      replay.current?.(pendingIntent);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pendingIntent, canReplay]);
+
+  if (!statuses.value || (sourceOverride && statuses.failure))
     return (
       <div className="flow-body" data-panel="none">
         {statuses.failure && (
@@ -669,9 +798,7 @@ export function StatusFlow({
           if (!item) return;
           event.stopPropagation();
           event.preventDefault();
-          setSelected(item.key);
-          setNaming(item.key);
-          setTyping({ key: item.key, text: nameOf(item) });
+          rename(item);
         }
       }}
     >
@@ -692,8 +819,8 @@ export function StatusFlow({
             The Workspace uses the built-in statuses.
           </p>
         )}
-        {project && (showOwnership || project.status_source !== undefined) && (
-          <p className="wf-scope-note">
+        {project && (showOwnership || reportedSource !== undefined) && (
+          <div className="wf-scope-note flex flex-wrap items-center gap-2">
             <span>
               {project.name}{" "}
               {sharesNamedStatuses
@@ -705,11 +832,62 @@ export function StatusFlow({
                     : "uses the built-in statuses."}
             </span>{" "}
             {sharesWorkspace && openWorkspace && (
-              <Button variant="link" size="sm" onClick={openWorkspace}>
+              <Button variant="link" size="sm" onClick={() => openWorkspace()}>
                 Open Workspace statuses
               </Button>
             )}
-          </p>
+            {!readOnly &&
+              reportedSource !== undefined &&
+              (sharesWorkspace ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm">
+                      Status settings{" "}
+                      <DesktopIcon name="ChevronDown" data-icon="inline-end" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuItem
+                      onSelect={() => setProjectChoice({ source: "private" })}
+                    >
+                      Use {scopeName}’s own statuses…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => setProjectChoice({ source: "built_in" })}
+                    >
+                      Use built-in statuses…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setProjectChoice({ source: "workspace" })}
+                  >
+                    Use Workspace statuses…
+                  </Button>
+                  {reportedSource === "builtin" ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setProjectChoice({ source: "private" })}
+                    >
+                      Use {scopeName}’s own statuses…
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setProjectChoice({ source: "built_in" })}
+                    >
+                      Use built-in statuses…
+                    </Button>
+                  )}
+                </>
+              ))}
+          </div>
         )}
         <LayoutGroup>
           <ol
@@ -777,7 +955,7 @@ export function StatusFlow({
                           </Tooltip>
                         </span>
                       )}
-                      {!readOnly && naming === item.key ? (
+                      {!readOnly && !needsOwnStatuses && naming === item.key ? (
                         <div className="wf-card" data-naming="">
                           <KindLine item={item} count={item.tickets} />
                           <NameInput
@@ -834,6 +1012,7 @@ export function StatusFlow({
                         automations={startsOf(item)}
                         agents={agents}
                         {...(!readOnly &&
+                          !sharesWorkspace &&
                           (projectId !== null || item.id) && {
                             onAdd: (does) => start(item, does),
                           })}
@@ -943,43 +1122,72 @@ export function StatusFlow({
             }}
             onDelete={() => askDelete(step)}
           >
-            <StepSettings
-              project={project?.name ?? "The Workspace"}
-              item={step}
-              name={nameOf(step)}
-              refused={refused?.key === step.key ? refused.why : null}
-              twins={same(step.kind).length > (step.key === draft?.key ? 0 : 1)}
-              isDefault={
-                step.key === draft?.key ? step.default : isDefault(step)
-              }
-              needed={needed(step)}
-              onName={(text) => {
-                setTyping({ key: step.key, text });
-                setRefused(null);
-              }}
-              onNamed={(how) => commit(step.key, how)}
-              onRevert={
-                step.key === draft?.key
-                  ? () => dropDraft()
-                  : typing?.key === step.key
-                    ? stopNaming
-                    : undefined
-              }
-              onChange={(edit) => patch(step, edit)}
-              onDelete={() => askDelete(step)}
-              starts={
-                nameOf(step) &&
-                (projectId !== null || step.id) && (
-                  <PanelStarts
-                    name={nameOf(step)}
-                    automations={startsOf(step)}
-                    agents={agents}
-                    onAdd={(does) => start(step, does)}
-                    onSwitch={(automation, on) => void setOn(automation, on)}
-                  />
-                )
-              }
-            />
+            {needsOwnStatuses ? (
+              <>
+                <label className="flow-panel-section">
+                  <span>Name</span>
+                  <Input value={step.name} readOnly />
+                </label>
+                <div className="flow-panel-section">
+                  <p className="flow-panel-note">Kind · {step.kind}</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => rename(step)}
+                  >
+                    Change status…
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={needed(step)}
+                    onClick={() => askDelete(step)}
+                  >
+                    Delete status…
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <StepSettings
+                project={project?.name ?? "The Workspace"}
+                item={step}
+                name={nameOf(step)}
+                refused={refused?.key === step.key ? refused.why : null}
+                twins={
+                  same(step.kind).length > (step.key === draft?.key ? 0 : 1)
+                }
+                isDefault={
+                  step.key === draft?.key ? step.default : isDefault(step)
+                }
+                needed={needed(step)}
+                onName={(text) => {
+                  setTyping({ key: step.key, text });
+                  setRefused(null);
+                }}
+                onNamed={(how) => commit(step.key, how)}
+                onRevert={
+                  step.key === draft?.key
+                    ? () => dropDraft()
+                    : typing?.key === step.key
+                      ? stopNaming
+                      : undefined
+                }
+                onChange={(edit) => patch(step, edit)}
+                onDelete={() => askDelete(step)}
+                starts={
+                  nameOf(step) &&
+                  (projectId !== null || step.id) && (
+                    <PanelStarts
+                      name={nameOf(step)}
+                      automations={startsOf(step)}
+                      agents={agents}
+                      onAdd={(does) => start(step, does)}
+                      onSwitch={(automation, on) => void setOn(automation, on)}
+                    />
+                  )
+                }
+              />
+            )}
           </StepPanel>
         ))}
       {review && (
@@ -1005,6 +1213,22 @@ export function StatusFlow({
               showRemoval(review.item, removal, removal.target !== null);
             });
           }}
+        />
+      )}
+      {project && projectChoice && (
+        <ProjectStatusSourceDialog
+          project={project}
+          projects={projects ?? []}
+          {...(projectChoice.source && {
+            initialSource: projectChoice.source,
+          })}
+          onWorkspace={() => {
+            const intent = projectChoice.intent;
+            setProjectChoice(null);
+            openWorkspace?.(intent);
+          }}
+          onApplied={reportSourceChange}
+          onClose={() => setProjectChoice(null)}
         />
       )}
     </div>

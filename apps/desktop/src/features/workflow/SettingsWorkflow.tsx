@@ -6,21 +6,27 @@ import type { Project } from "@/lib/api/client";
 import { FieldsStudio } from "./FieldsStudio";
 import { StatusFlow } from "./StatusFlow";
 import { WorkflowScopePicker } from "./WorkflowScopePicker";
-import type { WorkflowTab } from "./navigation";
+import type { StatusFlowIntent, WorkflowTab } from "./navigation";
 import "./workflow.css";
 
 export function SettingsWorkflow({
   projects,
   initialTab = "statuses",
   initialField,
+  initialStatusEdit,
+  onInitialStatusEditConsumed,
 }: {
   projects: Project[];
   initialTab?: WorkflowTab | undefined;
   initialField?: string | undefined;
+  initialStatusEdit?: StatusFlowIntent | undefined;
+  onInitialStatusEditConsumed?: (() => void) | undefined;
 }) {
   const [tab, setTab] = useState<WorkflowTab>(initialTab);
   const [projectId, setProjectId] = useState<string>();
   const [workspaceField, setWorkspaceField] = useState(initialField);
+  const [workspaceStatusEdit, setWorkspaceStatusEdit] =
+    useState(initialStatusEdit);
   const active = projects.filter(({ archived }) => !archived);
   const project = active.find(({ id }) => id === projectId);
   const sharing = projects.filter(
@@ -48,6 +54,7 @@ export function SettingsWorkflow({
             project={project}
             onSelect={(id) => {
               setWorkspaceField(undefined);
+              setWorkspaceStatusEdit(undefined);
               setProjectId(id);
             }}
           />
@@ -68,9 +75,22 @@ export function SettingsWorkflow({
           <div className="auto-editor wf-settings-status-flow">
             <StatusFlow
               key={project?.id ?? "workspace"}
-              {...(project ? { project } : { projects })}
+              project={project}
+              projects={projects}
+              initialIntent={project ? undefined : workspaceStatusEdit}
+              onIntentConsumed={
+                project
+                  ? undefined
+                  : () => {
+                      setWorkspaceStatusEdit(undefined);
+                      onInitialStatusEditConsumed?.();
+                    }
+              }
               showOwnership
-              onWorkspaceStatuses={() => setProjectId(undefined)}
+              onWorkspaceStatuses={(intent) => {
+                setWorkspaceStatusEdit(intent);
+                setProjectId(undefined);
+              }}
             />
           </div>
         ) : (

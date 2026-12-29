@@ -202,6 +202,7 @@ import {
 import {
   WorkflowNavigation,
   type NavigateWorkflow,
+  type StatusFlowIntent,
   type WorkflowTab,
 } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
@@ -548,6 +549,9 @@ function AppContent() {
   const [instructionProjectId, setInstructionProjectId] = useState<string>();
   const [workflowTab, setWorkflowTab] = useState<WorkflowTab>();
   const [workflowField, setWorkflowField] = useState<string>();
+  const [workflowStatusEdit, setWorkflowStatusEdit] =
+    useState<StatusFlowIntent>();
+  const [workflowStatusVisit, setWorkflowStatusVisit] = useState(0);
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
     (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
@@ -555,6 +559,7 @@ function AppContent() {
       setSettingsPage(nextPage);
       setWorkflowTab(undefined);
       setWorkflowField(undefined);
+      setWorkflowStatusEdit(undefined);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
         nextPage === "source-control" && target && "githubHost" in target
@@ -693,6 +698,8 @@ function AppContent() {
       setSettingsSection("workflow");
       setWorkflowTab(target.tab);
       setWorkflowField(target.field);
+      setWorkflowStatusEdit(target.statusEdit);
+      if (target.statusEdit) setWorkflowStatusVisit((visit) => visit + 1);
       return;
     }
     const projectId = target;
@@ -2307,6 +2314,17 @@ function AppContent() {
                                                   workflowProjects={projects}
                                                   workflowTab={workflowTab}
                                                   workflowField={workflowField}
+                                                  workflowStatusEdit={
+                                                    workflowStatusEdit
+                                                  }
+                                                  workflowStatusVisit={
+                                                    workflowStatusVisit
+                                                  }
+                                                  onWorkflowStatusEditConsumed={() =>
+                                                    setWorkflowStatusEdit(
+                                                      undefined,
+                                                    )
+                                                  }
                                                   syncSetupProvider={
                                                     syncSetupProvider
                                                   }
