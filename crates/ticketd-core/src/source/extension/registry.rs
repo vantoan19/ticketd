@@ -609,6 +609,12 @@ impl Engine {
         Some(&self.plugin_source(provider)?.approval)
     }
 
+    /// Whether the program for this saved ticket source needs an explicit retry.
+    pub fn plugin_source_program_stopped(&self, provider: &str, connection_id: &str) -> bool {
+        self.plugin_source(provider)
+            .is_some_and(|source| source.program_stopped(connection_id))
+    }
+
     /// Return the approval that supplied this Engine's source description.
     pub fn extension_state(&self, provider: &str) -> Result<Option<ExtensionState>, SourceError> {
         self.extension_approvals()
@@ -845,8 +851,20 @@ impl ExtensionRegistry {
         conformance::run(&engine, provider, raw, refusal, options)
     }
 
-    pub fn retry(&self, connection_id: &str) {
-        self.host.retry(connection_id);
+    /// Clear the pause for a saved connection before an explicit refresh.
+    pub fn retry(
+        &self,
+        workspace: &crate::Workspace,
+        engine: &Engine,
+        connection_id: &str,
+    ) -> Result<(), crate::Error> {
+        let saved = crate::source::configured_source(&workspace.connection, connection_id)?;
+        if let Some(source) = saved.and_then(|saved| engine.plugin_source(&saved.saved.provider)) {
+            source.retry_program(connection_id);
+        } else {
+            self.host.retry(connection_id);
+        }
+        Ok(())
     }
 
     pub fn shutdown(&self) {

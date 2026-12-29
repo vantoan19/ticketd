@@ -724,16 +724,6 @@ async fn refresh_sources(
     let control = registration.as_ref().map(|run| run.control.clone());
     let progress = control.as_ref().map(RefreshControl::progress);
     let operation = source_task(webview.state(), move |registry| {
-        if retry.unwrap_or(false) {
-            let id = match (&connection, &ticket) {
-                (Some(id), _) => Some(id.clone()),
-                (None, Some(ticket)) => open_workspace()?.ticket_source_connection(ticket)?,
-                (None, None) => None,
-            };
-            if let Some(id) = id {
-                registry.retry(&id);
-            }
-        }
         let engine = registry.engine()?;
         let engine = if let Some(control) = control {
             engine.with_refresh_control(control)
@@ -742,7 +732,20 @@ async fn refresh_sources(
         };
         Ok(coordinator.refresh_connection_now(
             &engine,
-            &open_workspace,
+            &|| {
+                let workspace = open_workspace()?;
+                if retry.unwrap_or(false) {
+                    let id = match (&connection, &ticket) {
+                        (Some(id), _) => Some(id.clone()),
+                        (None, Some(ticket)) => workspace.ticket_source_connection(ticket)?,
+                        (None, None) => None,
+                    };
+                    if let Some(id) = id {
+                        registry.retry(&workspace, &engine, &id)?;
+                    }
+                }
+                Ok(workspace)
+            },
             connection.as_deref(),
             ticket.as_deref(),
         )?)
@@ -872,6 +875,8 @@ pub(super) struct SourceHealth {
     /// A refresh is running now (startup, periodic or explicit).
     refreshing: bool,
     sources: Vec<ticketd_core::source::SourceStatus>,
+    /// Saved ticket sources whose plugin programs are paused until Try again.
+    paused_program_connections: Vec<String>,
     /// How often the periodic refresh runs while the app is open, in seconds.
     interval_secs: u64,
 }
@@ -879,11 +884,25 @@ pub(super) struct SourceHealth {
 /// What the interface needs to say how fresh each source is: persisted status plus
 /// whether a refresh is running. It does no network I/O.
 #[tauri::command]
-fn source_health(refresher: tauri::State<'_, Refresher>) -> Result<SourceHealth, SourceFailure> {
+fn source_health(
+    refresher: tauri::State<'_, Refresher>,
+    registry: tauri::State<'_, SourceRegistry>,
+) -> Result<SourceHealth, SourceFailure> {
     let sources = open_workspace()?.source_statuses()?;
+    let engine = registry.engine()?;
+    let paused_program_connections = sources
+        .iter()
+        .filter_map(|status| {
+            let id = status.connection_id.as_ref()?;
+            engine
+                .plugin_source_program_stopped(&status.provider, id)
+                .then(|| id.clone())
+        })
+        .collect();
     Ok(SourceHealth {
         refreshing: refresher.0.is_refreshing(),
         sources,
+        paused_program_connections,
         interval_secs: ticketd_core::source::RefreshPolicy::default().interval_secs,
     })
 }

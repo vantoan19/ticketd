@@ -661,7 +661,16 @@ export function SourceCard({
     )
       row.scrollIntoView({ block: "center" });
   }, [hidden, activeSync, outcome, refreshes.active]);
-  const retry = isExtensionLatched(outcome?.error?.code ?? health?.error?.code);
+  const programPaused =
+    !!connectionId &&
+    (schedule.pausedProgramConnections?.includes(connectionId) ||
+      (!!entry.plugin_name &&
+        outcome?.error?.code === "extension_crash_limit"));
+  const retry =
+    programPaused ||
+    (!entry.plugin_name &&
+      isExtensionLatched(outcome?.error?.code ?? health?.error?.code));
+  const syncLabel = programPaused ? "Try again" : retry ? "Retry" : "Sync now";
   const progress =
     runningSync === undefined ? activeSync?.progress : runningSync;
   const progressLabel = progress
@@ -1205,7 +1214,7 @@ export function SourceCard({
               }}
             >
               <RefreshCw aria-hidden="true" />
-              {retry ? "Retry" : "Sync now"}
+              {syncLabel}
             </Button>
           )
         }
@@ -1226,13 +1235,15 @@ export function SourceCard({
               </span>
             }
             description={`${
-              pauseTime
-                ? `Paused until ${pauseTime}. Select ${retry ? "Retry" : "Sync now"} to retry immediately and clear the pause on success.`
-                : `Runs when ticketd opens${
-                    schedule.intervalSecs
-                      ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
-                      : " and periodically while it is open"
-                  }.`
+              programPaused && !refreshing
+                ? "Its program stopped repeatedly. ticketd waits for you to start it again."
+                : pauseTime
+                  ? `Paused until ${pauseTime}. Select ${syncLabel} to retry immediately and clear the pause on success.`
+                  : `Runs when ticketd opens${
+                      schedule.intervalSecs
+                        ? ` and every ${Math.max(1, Math.round(schedule.intervalSecs / 60))} minutes while it is open`
+                        : " and periodically while it is open"
+                    }.`
             } An issue that stops matching stays in your workspace and keeps syncing.`}
           />
           {(syncFailure || outcome?.cancelError) && (

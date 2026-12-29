@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -116,8 +116,8 @@ pub(crate) fn register_approved(
 
 #[derive(Default)]
 pub(crate) struct PluginFolderOperations {
-    request: Mutex<Option<PathBuf>>,
-    prepared: Mutex<Option<(Uuid, PreparedPlugin)>>,
+    requests: Mutex<VecDeque<PathBuf>>,
+    prepared: Mutex<BTreeMap<Uuid, PreparedPlugin>>,
     pub(crate) resume_failures: Mutex<BTreeMap<String, String>>,
 }
 
@@ -128,21 +128,31 @@ struct PluginFolderReview {
     origin: PathBuf,
 }
 
-pub(crate) fn open_request(app: &AppHandle, folder: PathBuf) -> Result<(), String> {
-    if !folder.is_absolute() {
-        return Err("Choose an absolute folder path.".into());
-    }
-    let operations = app.state::<PluginFolderOperations>();
-    {
-        let mut request = operations
-            .request
+impl PluginFolderOperations {
+    fn queue_request(&self, folder: PathBuf) -> Result<(), String> {
+        if !folder.is_absolute() {
+            return Err("Choose an absolute folder path.".into());
+        }
+        self.requests
             .lock()
-            .map_err(|_| "Could not open Add plugin.")?;
-        *request = Some(folder);
+            .map_err(|_| "Could not open Add plugin.")?
+            .push_back(folder);
+        Ok(())
     }
+
+    fn take_request(&self) -> Result<Option<PathBuf>, BridgeFailure> {
+        Ok(self.requests.lock()?.pop_front())
+    }
+}
+
+pub(crate) fn open_request(app: &AppHandle, folder: PathBuf) -> Result<(), String> {
+    let operations = app.state::<PluginFolderOperations>();
+    operations.queue_request(folder)?;
     crate::tray::show_main_window(app);
-    app.emit_to("main", "plugin-folder-request", ())
-        .map_err(|_| "Could not open Add plugin in ticketd.".into())
+    if app.emit_to("main", "plugin-folder-request", ()).is_err() {
+        tracing::warn!("could not notify the desktop of a queued plugin folder");
+    }
+    Ok(())
 }
 
 fn failure(error: FolderError) -> BridgeFailure {
@@ -153,7 +163,7 @@ fn failure(error: FolderError) -> BridgeFailure {
 fn take_plugin_folder_request(
     operations: State<'_, PluginFolderOperations>,
 ) -> Result<Option<PathBuf>, BridgeFailure> {
-    Ok(operations.request.lock()?.take())
+    operations.take_request()
 }
 
 #[tauri::command]
@@ -169,8 +179,6 @@ fn plugin_folder_prepare(
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
 ) -> Result<PluginFolderReview, BridgeFailure> {
-    let mut pending = operations.prepared.lock()?;
-    pending.take();
     let prepared = sources.plugins().prepare(&folder).map_err(failure)?;
     let id = Uuid::new_v4();
     let result = PluginFolderReview {
@@ -178,7 +186,7 @@ fn plugin_folder_prepare(
         folder: prepared.folder().clone(),
         origin: prepared.origin().to_owned(),
     };
-    *pending = Some((id, prepared));
+    operations.prepared.lock()?.insert(id, prepared);
     Ok(result)
 }
 
@@ -194,10 +202,9 @@ fn plugin_folder_prepare_update(
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
 ) -> Result<PluginUpdateReview, BridgeFailure> {
-    let mut pending = operations.prepared.lock()?;
     let (prepared, changes) = sources.plugins().prepare_update(&name).map_err(failure)?;
     let id = Uuid::new_v4();
-    *pending = Some((id, prepared));
+    operations.prepared.lock()?.insert(id, prepared);
     Ok(PluginUpdateReview { id, changes })
 }
 
@@ -218,13 +225,11 @@ async fn plugin_folder_approve(
     broker: State<'_, Arc<ReadBroker>>,
     changes: State<'_, FolderChanges>,
 ) -> Result<ApprovedPlugin, BridgeFailure> {
-    let prepared = {
-        let mut pending = operations.prepared.lock()?;
-        if pending.as_ref().map(|(id, _)| *id) != Some(id) {
-            return Err(BridgeFailure::rejected("Review the plugin folder again."));
-        }
-        pending.take().ok_or("Review the plugin folder again.")?.1
-    };
+    let prepared = operations
+        .prepared
+        .lock()?
+        .remove(&id)
+        .ok_or("Review the plugin folder again.")?;
     let registry = sources.plugins();
     let write = registry.clone();
     let (previous, approved) = blocking(move || {
@@ -347,10 +352,7 @@ fn plugin_folder_cancel(
     id: Uuid,
     operations: State<'_, PluginFolderOperations>,
 ) -> Result<(), BridgeFailure> {
-    let mut pending = operations.prepared.lock()?;
-    if pending.as_ref().map(|(id, _)| *id) == Some(id) {
-        pending.take();
-    }
+    operations.prepared.lock()?.remove(&id);
     Ok(())
 }
 
@@ -390,3 +392,22 @@ command_family![
     plugin_folder_preview_removal: blocking,
     plugin_folder_remove: blocking,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_folder_requests_are_taken_in_arrival_order() {
+        let operations = PluginFolderOperations::default();
+        let root = std::env::temp_dir();
+        let first = root.join("first");
+        let second = root.join("second");
+        operations.queue_request(first.clone()).unwrap();
+        operations.queue_request(second.clone()).unwrap();
+
+        assert_eq!(operations.take_request().unwrap(), Some(first));
+        assert_eq!(operations.take_request().unwrap(), Some(second));
+        assert_eq!(operations.take_request().unwrap(), None);
+    }
+}

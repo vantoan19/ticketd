@@ -14,6 +14,7 @@ export type SourceActivity = {
   refreshing: boolean;
   /** Persisted status of each source with a saved configuration or a past run. */
   sources: SourceStatus[];
+  pausedProgramConnections?: readonly string[] | undefined;
   connectionRefreshes?: ReturnType<typeof useSourceConnectionRefresh>;
   /**
    * The sources this build offers and what is saved for each, read once by the

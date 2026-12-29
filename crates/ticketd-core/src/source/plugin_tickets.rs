@@ -139,6 +139,22 @@ impl PluginSource {
         })
     }
 
+    pub(in crate::source) fn program_stopped(&self, connection_id: &str) -> bool {
+        self.registry.program_stopped(
+            &self.plugin,
+            &self.server.name,
+            Purpose::TicketSource(connection_id.to_owned()),
+        )
+    }
+
+    pub(in crate::source) fn retry_program(&self, connection_id: &str) {
+        self.registry.end_wait(
+            &self.plugin,
+            &self.server.name,
+            Purpose::TicketSource(connection_id.to_owned()),
+        );
+    }
+
     pub(super) fn creation_tool(&self) -> Option<Tool> {
         let tools = self
             .registry

@@ -102,7 +102,8 @@ export function PluginsPage({
   const [detailId, setDetailId] = useState<PluginConnector["id"] | null>(
     initialLinear ? "linear" : null,
   );
-  const reviewingFolder = folderDialog !== null;
+  const [reviewingInstalled, setReviewingInstalled] = useState(false);
+  const reviewingFolder = folderDialog !== null || reviewingInstalled;
   useEffect(() => {
     if (!reviewingFolder) return;
     onFolderReviewChange?.(true);
@@ -418,6 +419,7 @@ export function PluginsPage({
       {pluginDetail && (
         <InstalledPluginDetails
           plugin={pluginDetail}
+          onReviewChange={setReviewingInstalled}
           connectors={
             connectors?.filter(
               (connector) => connector.plugin_name === pluginDetail.folder.name,

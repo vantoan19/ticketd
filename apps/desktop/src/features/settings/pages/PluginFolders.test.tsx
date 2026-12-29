@@ -8,8 +8,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type EventCallback } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { afterEach, expect, test, vi } from "vitest";
 import { PluginFolderRequest } from "@/features/settings/plugins/PluginFolderRequest";
@@ -161,6 +162,7 @@ test("choosing a folder discloses its publisher, address and tools before approv
 test("a queued CLI request shows program facts and cancels without approving", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.mocked(listen).mockResolvedValue(vi.fn());
+  const requests = ["/fixtures/postbox", "/fixtures/archive"];
   const folder = {
     ...directory.folder,
     name: "postbox",
@@ -182,16 +184,23 @@ test("a queued CLI request shows program facts and cancels without approving", a
       },
     ],
   };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
       case "take_plugin_folder_request":
         expect(listen).toHaveBeenCalledWith(
           "plugin-folder-request",
           expect.any(Function),
         );
-        return "/fixtures/postbox";
+        return requests.shift() ?? null;
       case "plugin_folder_prepare":
-        return { id: "cli-preview", origin: "/fixtures/postbox", folder };
+        return "folder" in (args ?? {}) &&
+          (args as { folder: string }).folder === "/fixtures/archive"
+          ? {
+              id: "archive-preview",
+              origin: "/fixtures/archive",
+              folder: { ...folder, display_name: "Archive" },
+            }
+          : { id: "cli-preview", origin: "/fixtures/postbox", folder };
       case "plugin_folder_cancel":
         return null;
       default:
@@ -228,6 +237,10 @@ test("a queued CLI request shows program facts and cancels without approving", a
       id: "cli-preview",
     }),
   );
+  const second = within(
+    await screen.findByRole("dialog", { name: "Add Archive?" }),
+  );
+  fireEvent.click(second.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(invoke).not.toHaveBeenCalledWith(
     "plugin_folder_approve",
@@ -315,6 +328,13 @@ test("a larger directory can filter packages and search for a connector before e
 });
 
 test("a stopped plugin starts review on Cancel and displays only the changes", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  let announce: EventCallback<unknown> | undefined;
+  vi.mocked(listen).mockImplementation(async (name, callback) => {
+    if (name === "plugin-folder-request") announce = callback;
+    return vi.fn();
+  });
+  let requestedFolder: string | null = null;
   let paused = true;
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
@@ -322,6 +342,13 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
         return [{ ...connector, plugin_changes_pending: paused }];
       case "list_plugin_folders":
         return [{ ...directory, changes_pending: paused }];
+      case "take_plugin_folder_request": {
+        const folder = requestedFolder;
+        requestedFolder = null;
+        return folder;
+      }
+      case "plugin_folder_prepare":
+        return { id: "cli-review", origin, folder: directory.folder };
       case "plugin_folder_prepare_update":
         return {
           id: "review-update",
@@ -350,7 +377,19 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
     }
   });
 
-  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  function SettingsAndCliRequests() {
+    const [reviewOpen, setReviewOpen] = useState(false);
+    return (
+      <>
+        <PluginsPage
+          onOpenSourceControl={vi.fn()}
+          onFolderReviewChange={setReviewOpen}
+        />
+        <PluginFolderRequest paused={reviewOpen} onAdded={vi.fn()} />
+      </>
+    );
+  }
+  render(<SettingsAndCliRequests />);
   fireEvent.click(await screen.findByRole("button", { name: "Open Harbor" }));
   const review = screen.getByRole("button", { name: "Review changes…" });
   fireEvent.click(review);
@@ -372,10 +411,32 @@ test("a stopped plugin starts review on Cancel and displays only the changes", a
     expect.anything(),
   );
   fireEvent.click(review);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Approve changes" }),
+  const approve = await screen.findByRole("button", {
+    name: "Approve changes",
+  });
+  requestedFolder = origin;
+  const reads = vi
+    .mocked(invoke)
+    .mock.calls.filter(
+      ([command]) => command === "take_plugin_folder_request",
+    ).length;
+  announce?.({ event: "plugin-folder-request", id: 1, payload: null });
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([command]) => command === "take_plugin_folder_request",
+        ).length,
+    ).toBeGreaterThan(reads),
   );
-  await screen.findByRole("button", { name: "Look for updates" });
+  expect(invoke).not.toHaveBeenCalledWith("plugin_folder_prepare", {
+    folder: origin,
+  });
+  fireEvent.click(approve);
+  expect(
+    await screen.findByRole("dialog", { name: "Add Harbor?" }),
+  ).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("plugin_folder_approve", {
     id: "review-update",
   });

@@ -26,7 +26,7 @@ export function isExtensionLatched(code?: string): boolean {
 }
 
 export type SourceRowStatus =
-  "Connected" | "Not connected" | "Needs sign-in" | "Unavailable";
+  "Connected" | "Not connected" | "Needs sign-in" | "Unavailable" | "Stopped";
 
 export type SourceRow = {
   /** The Settings page id (`source-<id>` or `source-provider:<provider>`). */
@@ -221,6 +221,7 @@ export function sourceRows(
   health: readonly SourceStatus[],
   github: GithubIntegration | null,
   now = Date.now(),
+  pausedProgramConnections: readonly string[] = [],
 ): SourceRow[] {
   const rows: SourceRow[] = entries
     .filter(({ source }) => source.provider !== "github")
@@ -241,7 +242,12 @@ export function sourceRows(
             ? "Built in"
             : "Custom",
         development: entry.development === true,
-        status: statusOf(entry, status),
+        status:
+          !entry.unavailable &&
+          saved?.id &&
+          pausedProgramConnections.includes(saved.id)
+            ? "Stopped"
+            : statusOf(entry, status),
         signsInWith: signsInWith(entry),
         bringsIn: brings,
         refreshed:

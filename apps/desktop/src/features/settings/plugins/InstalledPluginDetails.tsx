@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -42,12 +42,14 @@ export function InstalledPluginDetails({
   onBack,
   onChanged,
   onRemoved,
+  onReviewChange,
 }: {
   plugin: InstalledPlugin;
   connectors: PluginConnector[];
   onBack: () => void;
   onChanged: (plugin?: InstalledPlugin) => void;
   onRemoved: () => void;
+  onReviewChange: (open: boolean) => void;
 }) {
   const [removal, setRemoval] = useState<PluginRemoval | null>(null);
   const [review, setReview] = useState<Review | null>(null);
@@ -55,6 +57,22 @@ export function InstalledPluginDetails({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
+  const stagedUpdate = useRef<string | null>(null);
+  const mounted = useRef(false);
+  const reviewing = review !== null || busy || removal !== null;
+  useEffect(() => {
+    if (!reviewing) return;
+    onReviewChange(true);
+    return () => onReviewChange(false);
+  }, [onReviewChange, reviewing]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const id = stagedUpdate.current;
+      if (id) void pluginFoldersClient.cancel(id).catch(() => undefined);
+    };
+  }, []);
   const opener = useRef<HTMLElement | null>(null);
   const stoppedPrograms = connectors.filter(
     (connector) => connector.program_stopped,
@@ -84,10 +102,15 @@ export function InstalledPluginDetails({
 
   function reviewUpdate(button: HTMLButtonElement) {
     void run("prepare the plugin update", async () => {
-      showReview(
-        { update: await pluginFoldersClient.prepareUpdate(plugin.folder.name) },
-        button,
+      const update = await pluginFoldersClient.prepareUpdate(
+        plugin.folder.name,
       );
+      if (!mounted.current) {
+        await pluginFoldersClient.cancel(update.id);
+        return;
+      }
+      stagedUpdate.current = update.id;
+      showReview({ update }, button);
     });
   }
 
@@ -101,6 +124,7 @@ export function InstalledPluginDetails({
               plugin.folder.name,
               review.development,
             );
+      stagedUpdate.current = null;
       setReviewOpen(false);
       onChanged(updated);
     });
@@ -111,6 +135,7 @@ export function InstalledPluginDetails({
     void run("cancel the plugin review", async () => {
       if ("update" in review)
         await pluginFoldersClient.cancel(review.update.id);
+      stagedUpdate.current = null;
       setReviewOpen(false);
     });
   }
