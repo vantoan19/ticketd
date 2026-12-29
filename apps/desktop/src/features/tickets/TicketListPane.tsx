@@ -236,6 +236,10 @@ function TicketListBody({
     }
   }, [coldStartSkeleton, waiting, viewKey, onColdStartSkeletonDone]);
   const listFailed = queryError || (refreshFailed && tickets.length === 0);
+  const showRefreshFailure =
+    refreshFailed &&
+    !queryError &&
+    (workspace.layout === "board" || tickets.length > 0);
   const listReadyForEmpty =
     !waiting && !listFailed && !refreshFailed && workspace.listKnown !== false;
   const {
@@ -775,7 +779,7 @@ function TicketListBody({
             </>
           )}
 
-          {refreshFailed && !queryError && tickets.length > 0 && (
+          {showRefreshFailure && (
             <div role="status" className="refresh-failed">
               Can’t refresh. Showing the last{" "}
               {workspace.layout === "board" ? "board" : "list"}.{" "}

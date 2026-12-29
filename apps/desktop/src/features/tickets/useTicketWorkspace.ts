@@ -314,8 +314,15 @@ export function useTicketWorkspace(
         }
       : skip,
   );
+  const needsWorkspaceCatalog =
+    broadStatusScope && workspaceStatusCatalog.value === undefined;
+  const statusLayoutRead = needsWorkspaceCatalog
+    ? workspaceStatusCatalog
+    : boardStatusLayout;
   const layoutReady =
-    !readsBoardLayout || boardStatusLayout.value !== undefined;
+    !needsWorkspaceCatalog &&
+    (!readsBoardLayout || boardStatusLayout.value !== undefined);
+  const layoutFailure = statusLayoutRead.failure;
   const statusNeedsScope =
     broadStatusScope &&
     Boolean(statusKept) &&
@@ -1238,7 +1245,7 @@ export function useTicketWorkspace(
     [listTicketCount, scopeKey, restoringPages],
   );
   const loading =
-    (!layoutReady && !boardStatusLayout.failure) ||
+    (!layoutReady && !layoutFailure) ||
     (layout === "board"
       ? board.columns.some((column) => column.loading)
       : ticketListState.status === "loading" ||
@@ -1249,13 +1256,13 @@ export function useTicketWorkspace(
       : ticketListState.status === "ready" &&
         (trash || statusCountsState.status === "ready");
   const listFailure =
-    boardStatusLayout.failure ??
+    layoutFailure ??
     (layout === "board"
       ? null
       : (ticketListState.failure ??
         (trash ? null : statusCountsState.failure)));
   const queryError =
-    Boolean(boardStatusLayout.failure) ||
+    (!layoutReady && layoutFailure !== null) ||
     (layout === "board"
       ? board.columns.every(
           (column) => Boolean(column.error) && column.total === null,
@@ -1263,11 +1270,13 @@ export function useTicketWorkspace(
       : ticketListState.status === "failed" ||
         (!trash && statusCountsState.status === "failed"));
   const refreshFailed =
-    layout === "board" ? false : !queryError && listFailure !== null;
+    !queryError &&
+    (layoutFailure !== null || (layout !== "board" && listFailure !== null));
   const pendingProjectFills = useRef<Fill[]>([]);
-  const retryStatusLayout = boardStatusLayout.retry;
+  const retryStatusLayout = statusLayoutRead.retry;
+  const retryLayout = !layoutReady || layoutFailure !== null;
   const retryList = useCallback(async () => {
-    if (!layoutReady) {
+    if (retryLayout) {
       await retryStatusLayout();
       return;
     }
@@ -1295,7 +1304,7 @@ export function useTicketWorkspace(
     ]);
   }, [
     layout,
-    layoutReady,
+    retryLayout,
     retryStatusLayout,
     retryBoardFailed,
     ticketListState,
@@ -1865,12 +1874,11 @@ export function useTicketWorkspace(
     columnSource,
     statusFilter,
     statusMissing,
-    workspaceStatusCatalog:
-      readsBoardLayout && !layoutReady
-        ? boardStatusLayout
-        : usesWorkspaceStatuses
-          ? workspaceStatusCatalog
-          : null,
+    workspaceStatusCatalog: !layoutReady
+      ? statusLayoutRead
+      : usesWorkspaceStatuses
+        ? workspaceStatusCatalog
+        : null,
     layout,
     board,
     statusAction,

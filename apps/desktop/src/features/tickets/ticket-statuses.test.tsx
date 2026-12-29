@@ -66,6 +66,8 @@ let sharingProject: boolean;
 let sharedBoard: boolean;
 let vaultArchived: boolean;
 let token = 0;
+let failStatusCatalog: boolean;
+let failLayout: boolean;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
   return {
@@ -145,6 +147,8 @@ beforeEach(() => {
   sharingProject = false;
   sharedBoard = false;
   vaultArchived = false;
+  failStatusCatalog = false;
+  failLayout = false;
   saved = [
     ticket(1, "In progress", "Drafting"),
     ticket(2, "In review"),
@@ -166,11 +170,16 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return token;
-      if (command === "workspace_status_columns") return workspaceStatuses;
-      if (command === "board_status_layout")
+      if (command === "workspace_status_columns") {
+        if (failStatusCatalog) throw new Error("Catalog unavailable");
+        return workspaceStatuses;
+      }
+      if (command === "board_status_layout") {
+        if (failLayout) throw new Error("Layout unavailable");
         return sharedBoard
           ? { scope: "workspace", columns: workspaceStatuses }
           : { scope: "kinds", columns: [] };
+      }
       if (command === "list_projects")
         return [
           sharingProject
@@ -687,4 +696,43 @@ test("the question before leaving Duplicate names the Project's status", async (
   expect(
     screen.getByRole("heading", { name: "Change the status to Scheduled?" }),
   ).toBeTruthy();
+});
+
+test("a failed layout refresh keeps the last ticket groups and Retry refreshes the layout", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  workspaceStatuses = statuses;
+  await open();
+  expect(groups()).toContain("Drafting");
+
+  failLayout = true;
+  workspaceStatuses = statuses.map((column) =>
+    column.id === "drafting" ? { ...column, name: "Editing" } : column,
+  );
+  token++;
+  await settle(2100);
+  expect(groups()).toContain("Drafting");
+  expect(screen.getByText(/Showing the last list/)).toBeTruthy();
+
+  failLayout = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle(20);
+  expect(groups()).toContain("Editing");
+  expect(screen.queryByText(/Showing the last list/)).toBeNull();
+});
+
+test("Retry loads the Workspace catalog when the initial All tickets read fails", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  workspaceStatuses = statuses;
+  failStatusCatalog = true;
+  await open();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(groups()).toEqual([]);
+
+  failStatusCatalog = false;
+  fireEvent.click(retry);
+  await settle(20);
+  expect(groups()).toContain("Drafting");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
