@@ -105,10 +105,9 @@ pub(super) fn apply(
         for table in migration.tables {
             crate::change_token::set_tracking(transaction, table)?;
         }
-        transaction.execute(
-            "INSERT INTO workspace_migrations (id) VALUES (?1)",
-            [migration.id],
-        )?;
+        transaction
+            .prepare_cached("INSERT INTO workspace_migrations (id) VALUES (?1)")?
+            .execute([migration.id])?;
     }
     Ok(())
 }

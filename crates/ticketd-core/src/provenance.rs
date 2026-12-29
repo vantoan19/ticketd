@@ -354,10 +354,15 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         &origin,
         field("from_status").zip(field("to_status")),
     )?;
-    connection.execute(
-        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3 WHERE id = ?1",
-        params![record.id, field("from_status_id"), field("to_status_id")],
-    )?;
+    connection
+        .prepare_cached(
+            "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3 WHERE id = ?1",
+        )?
+        .execute(params![
+            record.id,
+            field("from_status_id"),
+            field("to_status_id")
+        ])?;
     Ok(())
 }
 

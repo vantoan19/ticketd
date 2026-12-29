@@ -1,9 +1,45 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::ticket_change::{self, Deadline, Names};
+use crate::ticket_change::{self, BatchContext, Deadline, Names};
 use crate::write_scope;
 use crate::{ChatLinkKind, Error, Ticket, TicketChange, Workspace};
 use serde::{Deserialize, Serialize};
+
+const MAX_BATCH_BYTES: usize = 1_048_576;
+
+struct CountingWriter {
+    count: usize,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.count = self.count.saturating_add(buf.len());
+        if self.count > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other("batch byte limit exceeded"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn exceeds_batch_bytes(value: &impl Serialize) -> Result<bool, Error> {
+    let mut writer = CountingWriter {
+        count: 0,
+        limit: MAX_BATCH_BYTES,
+        exceeded: false,
+    };
+    match serde_json::to_writer(&mut writer, value) {
+        Ok(()) => Ok(false),
+        Err(_) if writer.exceeded => Ok(true),
+        Err(error) => Err(Error::InvalidBatch(error.to_string())),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
@@ -33,13 +69,7 @@ impl Workspace {
         operations: Vec<BatchOperation>,
         follow_created: bool,
     ) -> Result<Vec<Ticket>, Error> {
-        if operations.is_empty()
-            || operations.len() > 100
-            || serde_json::to_vec(&operations)
-                .map_err(|e| Error::InvalidBatch(e.to_string()))?
-                .len()
-                > 1_048_576
-        {
+        if operations.is_empty() || operations.len() > 100 || exceeds_batch_bytes(&operations)? {
             return Err(Error::InvalidBatch(
                 "supply 1 to 100 operations totaling at most 1 MiB".into(),
             ));
@@ -66,10 +96,43 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             let deadline = Deadline::from_now();
             let mut names = Names::new();
-            let change_count = operations
+            let mut batch_ctx = BatchContext::default();
+            let create_count = operations
                 .iter()
-                .filter(|op| matches!(op, BatchOperation::Change { .. }))
+                .filter(|op| matches!(op, BatchOperation::Create { .. }))
                 .count();
+            let change_count = operations.len() - create_count;
+            let mut reserved_refs =
+                crate::device::issue_references(scope, create_count)?.into_iter();
+            // Pre-compute which Create slots are untouched by any later Change so their
+            // `(number, updated_at)` metadata can be read back in one batched query.
+            let mut defer_create_meta = vec![false; operations.len()];
+            if create_count >= 2 {
+                let mut touched_later: HashSet<&str> = HashSet::new();
+                for (index, op) in operations.iter().enumerate().rev() {
+                    match op {
+                        BatchOperation::Create { name, .. } => {
+                            defer_create_meta[index] = !touched_later.contains(name.as_str());
+                        }
+                        BatchOperation::Change { ticket, change } => {
+                            if let Some(name) = ticket.strip_prefix('$') {
+                                touched_later.insert(name);
+                            }
+                            if let Some(Some(parent)) = &change.parent
+                                && let Some(name) = parent.strip_prefix('$')
+                            {
+                                touched_later.insert(name);
+                            }
+                            for blocker in change.add_blockers.iter().chain(&change.remove_blockers)
+                            {
+                                if let Some(name) = blocker.strip_prefix('$') {
+                                    touched_later.insert(name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // Pre-compute per-index safety for deferring per-op `read_ticket` hydration.
             let mut defer_safe = vec![false; operations.len()];
             if change_count >= 2 {
@@ -130,12 +193,14 @@ impl Workspace {
                 }
             }
             let mut results: Vec<Option<Ticket>> = Vec::with_capacity(operations.len());
+            let mut deferred_creates: Vec<(usize, String)> = Vec::new();
             let mut deferred: Vec<(usize, String)> = Vec::new();
             let mut created = Vec::new();
             let mut created_set = HashSet::new();
             let mut existing_changes = Vec::new();
             for (index, operation) in operations.into_iter().enumerate() {
                 let can_defer = defer_safe[index];
+                let can_defer_create = defer_create_meta[index];
                 let result = (|| {
                     deadline.check()?;
                     match operation {
@@ -150,11 +215,23 @@ impl Workspace {
                                     "invalid or duplicate local name '{name}'"
                                 )));
                             }
-                            let ticket =
-                                ticket_change::create(scope, &title, project_id.as_deref(), None)?;
+                            let reference = reserved_refs.next().ok_or_else(|| {
+                                Error::InvalidBatch("missing reserved reference".into())
+                            })?;
+                            let ticket = ticket_change::create_in_batch(
+                                scope,
+                                &title,
+                                project_id.as_deref(),
+                                reference,
+                                can_defer_create,
+                                &mut batch_ctx,
+                            )?;
                             names.insert(name, ticket.reference.clone());
                             created_set.insert(ticket.id.clone());
                             created.push(ticket.id.clone());
+                            if can_defer_create {
+                                deferred_creates.push((index, ticket.id.clone()));
+                            }
                             Ok(Some(ticket))
                         }
                         BatchOperation::Change { ticket, change } => {
@@ -164,7 +241,12 @@ impl Workspace {
                                 || change.patch.project_status.is_some();
                             if can_defer {
                                 let (id, delta) = ticket_change::apply_edits(
-                                    scope, &reference, *change, &names, &deadline,
+                                    scope,
+                                    &reference,
+                                    *change,
+                                    &names,
+                                    &deadline,
+                                    &mut batch_ctx,
                                 )?;
                                 if !created_set.contains(&id) {
                                     existing_changes.push((
@@ -178,7 +260,12 @@ impl Workspace {
                                 Ok(None)
                             } else {
                                 let (updated, delta) = ticket_change::apply(
-                                    scope, &reference, *change, &names, &deadline,
+                                    scope,
+                                    &reference,
+                                    *change,
+                                    &names,
+                                    &deadline,
+                                    &mut batch_ctx,
                                 )?;
                                 if !created_set.contains(&updated.id) {
                                     existing_changes.push((
@@ -197,6 +284,31 @@ impl Workspace {
                     index,
                     source: Box::new(name_created(source, &names)),
                 })?);
+            }
+            if !deferred_creates.is_empty() {
+                let ids_json = serde_json::to_string(
+                    &deferred_creates
+                        .iter()
+                        .map(|(_, id)| id.as_str())
+                        .collect::<Vec<_>>(),
+                )?;
+                let mut stmt = scope.prepare_cached(
+                    "SELECT id, number, updated_at FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+                )?;
+                let mut meta: HashMap<String, (i64, Option<String>)> = stmt
+                    .query_map([ids_json], |row| {
+                        Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+                    })?
+                    .collect::<Result<_, _>>()?;
+                drop(stmt);
+                for (slot, id) in deferred_creates {
+                    let (number, updated_at) =
+                        meta.remove(&id).ok_or_else(|| Error::NotFound(id))?;
+                    if let Some(ticket) = results[slot].as_mut() {
+                        ticket.local_number = Some(number);
+                        ticket.updated_at = updated_at;
+                    }
+                }
             }
             if !deferred.is_empty() {
                 let ids_json = serde_json::to_string(

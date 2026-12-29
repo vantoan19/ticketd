@@ -2458,13 +2458,6 @@ fn reminder_of(
         due_at,
     })?)
 }
-/// Rows of `list` or `search --latest-update`.
-fn update_rows(
-    rows: &[ticketd_core::TicketWithUpdate],
-) -> Result<String, Box<dyn std::error::Error>> {
-    let rows: Vec<_> = rows.iter().map(output::UpdateRow).collect();
-    Ok(serde_json::to_string(&rows)?)
-}
 /// Read a text file, naming it in the error: the operating system's message alone
 /// ("No such file or directory") does not say which of several files failed.
 fn read_text_file(path: &str) -> Result<String, Box<dyn std::error::Error>> {
@@ -2619,6 +2612,9 @@ A failure names the zero-based operation index and nothing is applied.";
 /// Parse a batch plan one operation at a time so a malformed operation is reported
 /// by its index instead of a line and column of the whole document.
 fn parse_batch(bytes: &[u8]) -> Result<Vec<BatchOperation>, Box<dyn std::error::Error>> {
+    if let Ok(operations) = serde_json::from_slice::<Vec<BatchOperation>>(bytes) {
+        return Ok(operations);
+    }
     let values: Vec<serde_json::Value> = serde_json::from_slice(bytes)
         .map_err(|error| format!("a batch is a JSON array of operations: {error}"))?;
     values
@@ -3552,7 +3548,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 return Err("batch exceeds 1 MiB".into());
             }
             let operations = parse_batch(&bytes)?;
-            serde_json::to_string(&workspace.apply_batch(operations)?)?
+            return output::write_json(output, &workspace.apply_batch(operations)?);
         }
         Command::Proposal { command } => match command {
             ProposalCommand::Add {
@@ -3935,12 +3931,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let project = project
                 .as_deref()
                 .or_else(|| inferred.as_ref().map(|p| p.id.as_str()));
-            serde_json::to_string(&workspace.create_ticket_with_fields(
-                &title,
-                project,
-                plan.as_deref(),
-                field_values(fields, Vec::new())?,
-            )?)?
+            return output::write_json(
+                output,
+                &workspace.create_ticket_with_fields(
+                    &title,
+                    project,
+                    plan.as_deref(),
+                    field_values(fields, Vec::new())?,
+                )?,
+            );
         }
         Command::Change {
             reference,
@@ -3965,29 +3964,32 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 Some(path) => Some(read_text_file(&path)?),
                 None => body,
             };
-            serde_json::to_string(&workspace.change_ticket(
-                &reference,
-                TicketPatch {
-                    title,
-                    body,
-                    project_status: status,
-                    fields: field_values(fields, clear_fields)?,
-                    editing_agent: agent,
-                    plan_id: None,
-                    project_id: if clear_project {
-                        Some(None)
-                    } else {
-                        project.map(Some)
+            return output::write_json(
+                output,
+                &workspace.change_ticket(
+                    &reference,
+                    TicketPatch {
+                        title,
+                        body,
+                        project_status: status,
+                        fields: field_values(fields, clear_fields)?,
+                        editing_agent: agent,
+                        plan_id: None,
+                        project_id: if clear_project {
+                            Some(None)
+                        } else {
+                            project.map(Some)
+                        },
+                        assigned_agent: if clear_assigned_agent {
+                            Some(None)
+                        } else {
+                            assigned_agent.map(Some)
+                        },
+                        // The CLI never guards on a base revision: its change always applies.
+                        ..TicketPatch::default()
                     },
-                    assigned_agent: if clear_assigned_agent {
-                        Some(None)
-                    } else {
-                        assigned_agent.map(Some)
-                    },
-                    // The CLI never guards on a base revision: its change always applies.
-                    ..TicketPatch::default()
-                },
-            )?)?
+                )?,
+            );
         }
         Command::Evidence { command } => match command {
             EvidenceCommand::Add {
@@ -4228,7 +4230,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 (None, None) => usage_error(ErrorKind::MissingRequiredArgument, MISSING_TARGET),
             },
         },
-        Command::TrashList => serde_json::to_string(&workspace.list_trash()?)?,
+        Command::TrashList => return output::write_json(output, &workspace.list_trash()?),
         Command::Trash { reference, agent } => {
             serde_json::to_string(&workspace.set_trashed(&reference, true, agent.as_deref())?)?
         }
@@ -4380,10 +4382,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         } => {
             let filter = filters.filter(&workspace, String::new())?;
             if latest_update {
-                update_rows(&workspace.find_tickets_with_updates(&filter)?)?
-            } else {
-                serde_json::to_string(&workspace.find_tickets(&filter)?)?
+                let rows = workspace.find_tickets_with_updates(&filter)?;
+                return output::write_json(output, &output::UpdateRows(&rows));
             }
+            return output::write_json(output, &workspace.find_tickets(&filter)?);
         }
         Command::Search {
             query,
@@ -4392,10 +4394,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         } => {
             let filter = filters.filter(&workspace, query)?;
             if latest_update {
-                update_rows(&workspace.find_tickets_with_updates(&filter)?)?
-            } else {
-                serde_json::to_string(&workspace.find_tickets(&filter)?)?
+                let rows = workspace.find_tickets_with_updates(&filter)?;
+                return output::write_json(output, &output::UpdateRows(&rows));
             }
+            return output::write_json(output, &workspace.find_tickets(&filter)?);
         }
         Command::Backlinks {
             reference,
@@ -4415,22 +4417,27 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             documents,
             conversation,
             offset,
-        } => serde_json::to_string(&workspace.ticket_context(
-            &reference,
-            ContextOptions {
-                project,
-                plan,
-                relationships,
-                activities,
-                latest_update,
-                evidence,
-                pull_requests,
-                backlinks,
-                documents,
-                conversation,
-                offset,
-            },
-        )?)?,
+        } => {
+            return output::write_json(
+                output,
+                &workspace.ticket_context(
+                    &reference,
+                    ContextOptions {
+                        project,
+                        plan,
+                        relationships,
+                        activities,
+                        latest_update,
+                        evidence,
+                        pull_requests,
+                        backlinks,
+                        documents,
+                        conversation,
+                        offset,
+                    },
+                )?,
+            );
+        }
 
         Command::Graph {
             reference,
@@ -4448,8 +4455,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             page,
         } => {
             if workspace_scope {
-                serde_json::to_string(&workspace.workspace_graph(
-                    &ticketd_core::WorkspaceGraphRequest {
+                return output::write_json(
+                    output,
+                    &workspace.workspace_graph(&ticketd_core::WorkspaceGraphRequest {
                         cursor,
                         search,
                         kind,
@@ -4458,29 +4466,36 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                         include_details,
                         adjacency_limit,
                         ..Default::default()
-                    },
-                )?)?
-            } else if context {
+                    })?,
+                );
+            }
+            if context {
                 let pages = page
                     .iter()
                     .map(|value| serde_json::from_str(value))
                     .collect::<Result<Vec<ticketd_core::ContextGraphPage>, _>>()?;
-                serde_json::to_string(&workspace.context_graph_with_pages(
-                    reference.as_deref().unwrap_or_default(),
-                    include_details,
-                    &expand,
-                    &pages,
-                )?)?
-            } else if let Some(plan) = plan {
-                serde_json::to_string(&workspace.plan_dependency_graph(&plan)?)?
-            } else {
-                serde_json::to_string(
-                    &workspace.dependency_graph(reference.as_deref().unwrap_or_default())?,
-                )?
+                return output::write_json(
+                    output,
+                    &workspace.context_graph_with_pages(
+                        reference.as_deref().unwrap_or_default(),
+                        include_details,
+                        &expand,
+                        &pages,
+                    )?,
+                );
             }
+            if let Some(plan) = plan {
+                return output::write_json(output, &workspace.plan_dependency_graph(&plan)?);
+            }
+            return output::write_json(
+                output,
+                &workspace.dependency_graph(reference.as_deref().unwrap_or_default())?,
+            );
         }
         Command::Workspace => return Err("workspace status was not printed".into()),
-        Command::Show { reference } => serde_json::to_string(&workspace.show_ticket(&reference)?)?,
+        Command::Show { reference } => {
+            return output::write_json(output, &workspace.show_ticket(&reference)?);
+        }
         Command::Source {
             command: SourceCommand::ReconcileGithub { reference, issue },
         } => serde_json::to_string(&workspace.reconcile_github_issue(

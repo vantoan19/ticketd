@@ -302,18 +302,36 @@ fn page<T>(mut items: Vec<T>, offset: u32) -> ContextPage<T> {
         },
     }
 }
+fn empty_page<T>() -> ContextPage<T> {
+    ContextPage {
+        items: Vec::new(),
+        next_offset: None,
+    }
+}
+
 fn related(
     conn: &Connection,
     sql: &str,
     id: &str,
     offset: u32,
+    has_project_statuses: bool,
 ) -> Result<ContextPage<ContextRelated>, Error> {
-    // Every caller selects from a ticket row named `t`.
-    let sql = sql.replacen(
-        "t.trashed FROM",
-        &format!("t.trashed, {} FROM", crate::statuses::ref_sql("t")),
-        1,
-    );
+    // Every caller selects from a ticket row named `t` ordered by `t.number`.
+    let sql = if has_project_statuses {
+        let inner = sql.replacen(
+            "t.trashed FROM",
+            "t.trashed, t.project_status_id, t.project_id, t.number FROM",
+            1,
+        );
+        format!(
+            "WITH page AS MATERIALIZED ({inner}) \
+             SELECT t.reference, t.title, t.status, t.trashed, {} \
+               FROM page t ORDER BY t.number",
+            crate::statuses::ref_sql("t"),
+        )
+    } else {
+        sql.replacen("t.trashed FROM", "t.trashed, NULL FROM", 1)
+    };
     let mut stmt = conn.prepare_cached(&sql)?;
     let items = stmt
         .query_map(params![id, PAGE as u32 + 1, offset], |r| {
@@ -409,7 +427,22 @@ impl Workspace {
                 None
             };
             let relationships = if options.relationships {
-                let missing: bool = tx
+                struct RelationshipProbe {
+                    missing: bool,
+                    children_total: u64,
+                    children_done: u64,
+                    has_project_statuses: bool,
+                    has_parent: bool,
+                    has_related: bool,
+                    has_discovered_while: bool,
+                    has_discoveries: bool,
+                    has_duplicate_of: bool,
+                    has_duplicates: bool,
+                    has_external_duplicate_target: bool,
+                    has_prerequisites: bool,
+                    has_blocking: bool,
+                }
+                let probe = tx
                     .prepare_cached(
                         "SELECT EXISTS(
                              SELECT 1 FROM ticket_parents p LEFT JOIN tickets t ON t.id = p.parent_id WHERE p.child_id = ?1 AND t.id IS NULL
@@ -419,57 +452,151 @@ impl Workspace {
                              SELECT 1 FROM dependencies d LEFT JOIN tickets t ON t.id = d.dependent_id WHERE d.blocker_id = ?1 AND t.id IS NULL
                              UNION ALL
                              SELECT 1 FROM dependencies d LEFT JOIN tickets t ON t.id = d.blocker_id WHERE d.dependent_id = ?1 AND t.id IS NULL
-                         )",
+                         ),
+                         cp.total,
+                         cp.done,
+                         EXISTS(SELECT 1 FROM project_statuses),
+                         EXISTS(SELECT 1 FROM ticket_parents WHERE child_id = ?1),
+                         EXISTS(
+                             SELECT 1 FROM contextual_relationships WHERE kind = 'related' AND source_id = ?1
+                             UNION ALL
+                             SELECT 1 FROM contextual_relationships WHERE kind = 'related' AND target_id = ?1 AND source_id <> ?1
+                         ),
+                         EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'discovered' AND target_id = ?1),
+                         EXISTS(SELECT 1 FROM contextual_relationships WHERE kind = 'discovered' AND source_id = ?1),
+                         EXISTS(SELECT 1 FROM duplicate_tickets WHERE source_id = ?1),
+                         EXISTS(SELECT 1 FROM duplicate_tickets WHERE canonical_id = ?1),
+                         EXISTS(SELECT 1 FROM external_duplicate_targets WHERE ticket_id = ?1),
+                         EXISTS(SELECT 1 FROM dependencies WHERE dependent_id = ?1),
+                         EXISTS(SELECT 1 FROM dependencies WHERE blocker_id = ?1)
+                         FROM (
+                             SELECT COUNT(*) AS total, COALESCE(SUM(t.status = 'Done'), 0) AS done
+                               FROM ticket_parents p JOIN tickets t ON t.id = p.child_id
+                              WHERE p.parent_id = ?1
+                         ) cp",
                     )?
-                    .query_row([&id], |r| r.get(0))?;
-                if missing {
+                    .query_row([&id], |r| {
+                        Ok(RelationshipProbe {
+                            missing: r.get(0)?,
+                            children_total: r.get(1)?,
+                            children_done: r.get(2)?,
+                            has_project_statuses: r.get(3)?,
+                            has_parent: r.get(4)?,
+                            has_related: r.get(5)?,
+                            has_discovered_while: r.get(6)?,
+                            has_discoveries: r.get(7)?,
+                            has_duplicate_of: r.get(8)?,
+                            has_duplicates: r.get(9)?,
+                            has_external_duplicate_target: r.get(10)?,
+                            has_prerequisites: r.get(11)?,
+                            has_blocking: r.get(12)?,
+                        })
+                    })?;
+                if probe.missing {
                     return Err(Error::MissingRelatedTicket);
                 }
-                let parent = related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.parent_id WHERE p.child_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0)?.items.into_iter().next();
-                let children_progress = {
-                    let (total, done) = tx
-                        .prepare_cached(
-                            "SELECT COUNT(*), COALESCE(SUM(t.status = 'Done'), 0) FROM ticket_parents p JOIN tickets t ON t.id = p.child_id WHERE p.parent_id = ?1",
-                        )?
-                        .query_row([&id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-                    ContextProgress { total, done }
+                let ps = probe.has_project_statuses;
+                let parent = if probe.has_parent {
+                    related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.parent_id WHERE p.child_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0, ps)?.items.into_iter().next()
+                } else {
+                    None
+                };
+                let children_progress = ContextProgress {
+                    total: probe.children_total,
+                    done: probe.children_done,
                 };
                 let children = if children_progress.total == 0 {
-                    ContextPage {
-                        items: Vec::new(),
-                        next_offset: None,
-                    }
+                    empty_page()
                 } else {
                     related(
                         tx,
                         "SELECT t.reference,t.title,t.status,t.trashed FROM ticket_parents p JOIN tickets t ON t.id=p.child_id WHERE p.parent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
                         &id,
                         options.offset,
+                        ps,
                     )?
                 };
                 Some(ContextRelationships {
-                parent,
-                related: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM (SELECT r.target_id AS other_id FROM contextual_relationships r WHERE r.kind='related' AND r.source_id=?1 UNION ALL SELECT r.source_id AS other_id FROM contextual_relationships r WHERE r.kind='related' AND r.target_id=?1 AND r.source_id<>?1) r JOIN tickets t ON t.id=r.other_id ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
-                discovered_while: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=r.source_id WHERE r.kind='discovered' AND r.target_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
-                discoveries: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=r.target_id WHERE r.kind='discovered' AND r.source_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
-                duplicate_of: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM duplicate_tickets d JOIN tickets t ON t.id=d.canonical_id WHERE d.source_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0)?.items.into_iter().next(),
-                external_duplicate_of: crate::source::duplicate_target(tx, &id)?,
-                duplicates: related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM duplicate_tickets d JOIN tickets t ON t.id=d.source_id WHERE d.canonical_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, options.offset)?,
-                children_progress,
-                children,
-                prerequisites: related(
-                    tx,
-                    "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.blocker_id WHERE d.dependent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
-                    &id,
-                    options.offset,
-                )?,
-                blocking: related(
-                    tx,
-                    "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.dependent_id WHERE d.blocker_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
-                    &id,
-                    options.offset,
-                )?,
-            })
+                    parent,
+                    related: if probe.has_related {
+                        related(
+                            tx,
+                            "SELECT t.reference,t.title,t.status,t.trashed FROM (SELECT r.target_id AS other_id FROM contextual_relationships r WHERE r.kind='related' AND r.source_id=?1 UNION ALL SELECT r.source_id AS other_id FROM contextual_relationships r WHERE r.kind='related' AND r.target_id=?1 AND r.source_id<>?1) r JOIN tickets t ON t.id=r.other_id ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                            &id,
+                            options.offset,
+                            ps,
+                        )?
+                    } else {
+                        empty_page()
+                    },
+                    discovered_while: if probe.has_discovered_while {
+                        related(
+                            tx,
+                            "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=r.source_id WHERE r.kind='discovered' AND r.target_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                            &id,
+                            options.offset,
+                            ps,
+                        )?
+                    } else {
+                        empty_page()
+                    },
+                    discoveries: if probe.has_discoveries {
+                        related(
+                            tx,
+                            "SELECT t.reference,t.title,t.status,t.trashed FROM contextual_relationships r JOIN tickets t ON t.id=r.target_id WHERE r.kind='discovered' AND r.source_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                            &id,
+                            options.offset,
+                            ps,
+                        )?
+                    } else {
+                        empty_page()
+                    },
+                    duplicate_of: if probe.has_duplicate_of {
+                        related(tx, "SELECT t.reference,t.title,t.status,t.trashed FROM duplicate_tickets d JOIN tickets t ON t.id=d.canonical_id WHERE d.source_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3", &id, 0, ps)?.items.into_iter().next()
+                    } else {
+                        None
+                    },
+                    external_duplicate_of: if probe.has_external_duplicate_target {
+                        crate::source::duplicate_target(tx, &id)?
+                    } else {
+                        None
+                    },
+                    duplicates: if probe.has_duplicates {
+                        related(
+                            tx,
+                            "SELECT t.reference,t.title,t.status,t.trashed FROM duplicate_tickets d JOIN tickets t ON t.id=d.source_id WHERE d.canonical_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                            &id,
+                            options.offset,
+                            ps,
+                        )?
+                    } else {
+                        empty_page()
+                    },
+                    children_progress,
+                    children,
+                    prerequisites: if probe.has_prerequisites {
+                        related(
+                            tx,
+                            "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.blocker_id WHERE d.dependent_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                            &id,
+                            options.offset,
+                            ps,
+                        )?
+                    } else {
+                        empty_page()
+                    },
+                    blocking: if probe.has_blocking {
+                        related(
+                            tx,
+                            "SELECT t.reference,t.title,t.status,t.trashed FROM dependencies d JOIN tickets t ON t.id=d.dependent_id WHERE d.blocker_id=?1 ORDER BY t.number LIMIT ?2 OFFSET ?3",
+                            &id,
+                            options.offset,
+                            ps,
+                        )?
+                    } else {
+                        empty_page()
+                    },
+                })
             } else {
                 None
             };

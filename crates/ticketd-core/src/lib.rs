@@ -1658,6 +1658,10 @@ impl Workspace {
             None
         };
         let path = resolved.as_deref().unwrap_or(path);
+        let open_lock = || match resolved.as_deref() {
+            Some(resolved) => workspace_lock::lock_file_resolved(resolved),
+            None => workspace_lock::lock_file(path),
+        };
         let migrating = Instant::now() + migration_wait;
         // Starts when exclusive use is first refused, and anew after each
         // wait for a migration: that one was not an open Workspace.
@@ -1671,7 +1675,7 @@ impl Workspace {
                 && !restore::pending(path)
                 && !session::release_requested(path);
             if !skip_shared {
-                let lock = workspace_lock::lock_file(path)?;
+                let lock = open_lock()?;
                 if let Err(error) = FileExt::try_lock_shared(&lock) {
                     if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                         return Err(error.into());
@@ -1693,7 +1697,7 @@ impl Workspace {
                 }
                 if restore::pending(path) {
                     drop(lock);
-                    let recovery_lock = workspace_lock::lock_file(path)?;
+                    let recovery_lock = open_lock()?;
                     if let Err(error) = FileExt::try_lock_exclusive(&recovery_lock) {
                         if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                             return Err(error.into());
@@ -1745,7 +1749,7 @@ impl Workspace {
                 drop(connection);
                 drop(lock);
             }
-            let lock = workspace_lock::lock_file(path)?;
+            let lock = open_lock()?;
             if let Err(error) = FileExt::try_lock_exclusive(&lock) {
                 if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
                     return Err(error.into());
@@ -2072,14 +2076,20 @@ impl Workspace {
 
     fn list_by_trash(&self, trashed: bool) -> Result<Vec<Ticket>, Error> {
         read_scope::run(&self.connection, |connection| {
+            let presence = hydrate::TablePresence::probe(connection)?;
             let mut statement = connection.prepare_cached(&format!(
                 "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, {}, t.number AS local_number FROM tickets t WHERE +t.trashed = ?1 ORDER BY t.number DESC",
-                readiness::indicator_sql("t")
+                readiness::indicator_sql_with(
+                    "t",
+                    presence.external_ownership,
+                    presence.dependencies,
+                )
             ))?;
             let mut tickets = statement
                 .query_map([trashed], listed_ticket_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
-            hydrate::hydrate(connection, &mut tickets)?;
+            drop(statement);
+            hydrate::hydrate_with_presence(connection, &mut tickets, presence)?;
             Ok(tickets)
         })
     }
@@ -2138,8 +2148,11 @@ fn probe_open_state(connection: &Connection) -> Result<OpenProbe, Error> {
     let (version, is_backup_container, is_legacy_effort) = connection
         .prepare_cached(
             "SELECT (SELECT user_version FROM pragma_user_version),
-                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('ticketd_backup_container', 'ticketd_backup_files')),
-                    EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'efforts')",
+                    COALESCE(MAX(CASE WHEN name IN ('ticketd_backup_container', 'ticketd_backup_files') THEN 1 ELSE 0 END), 0),
+                    COALESCE(MAX(CASE WHEN name = 'efforts' THEN 1 ELSE 0 END), 0)
+               FROM sqlite_master
+              WHERE type = 'table'
+                AND name IN ('ticketd_backup_container', 'ticketd_backup_files', 'efforts')",
         )?
         .query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     Ok(OpenProbe {

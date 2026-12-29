@@ -442,7 +442,43 @@ impl Workspace {
         include_worktrees: bool,
     ) -> Result<Option<Project>, Error> {
         let directory = simplify_path_for_storage(std::fs::canonicalize(directory)?);
-        self.read(|workspace| {
+        let (projects, worktree_projects) = self.read(|workspace| {
+            let mut statement = workspace.connection.prepare_cached(
+                "SELECT p.id, p.name, p.path, p.remote, c.path
+                   FROM projects p
+                   LEFT JOIN project_checkouts c ON c.project_id = p.id
+                  WHERE p.archived = 0
+                  ORDER BY p.name, p.id, c.path",
+            )?;
+            let mut projects: Vec<Project> = Vec::new();
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let checkout: Option<String> = row.get(4)?;
+                if let Some(last) = projects.last_mut().filter(|project| project.id == id) {
+                    if let Some(path) = checkout {
+                        last.paths.push(path);
+                    }
+                } else {
+                    let mut paths = Vec::new();
+                    if let Some(path) = checkout {
+                        paths.push(path);
+                    }
+                    projects.push(Project {
+                        id,
+                        name: row.get(1)?,
+                        path: row.get(2)?,
+                        paths,
+                        remote: row.get(3)?,
+                        archived: false,
+                    });
+                }
+            }
+            drop(rows);
+            drop(statement);
+            if projects.is_empty() {
+                return Ok((projects, Vec::new()));
+            }
             let worktree_projects = if include_worktrees {
                 crate::managed_worktrees::ready_worktree_projects_for_folder(
                     &workspace.connection,
@@ -451,33 +487,34 @@ impl Workspace {
             } else {
                 Vec::new()
             };
-            let mut matches = Vec::new();
-            for project in list_projects_on(&workspace.connection)?
-                .into_iter()
-                .filter(|project| !project.archived)
-            {
-                let in_checkout = project.paths.iter().any(|path| {
-                    std::fs::canonicalize(path)
-                        .map(simplify_path_for_storage)
-                        .is_ok_and(|root| path_is_within(&directory, &root))
-                });
-                let in_worktree = worktree_projects.iter().any(|pid| pid == &project.id);
-                if in_checkout || in_worktree {
-                    matches.push(project);
-                }
+            Ok((projects, worktree_projects))
+        })?;
+        if projects.is_empty() {
+            return Ok(None);
+        }
+        let mut matches = Vec::new();
+        for project in projects {
+            let in_checkout = project.paths.iter().any(|path| {
+                std::fs::canonicalize(path)
+                    .map(simplify_path_for_storage)
+                    .is_ok_and(|root| path_is_within(&directory, &root))
+            });
+            let in_worktree = worktree_projects.iter().any(|pid| pid == &project.id);
+            if in_checkout || in_worktree {
+                matches.push(project);
             }
-            match matches.len() {
-                0 => Ok(None),
-                1 => Ok(matches.pop()),
-                _ => Err(Error::AmbiguousProject(
-                    matches
-                        .iter()
-                        .map(|project| format!("{} ({})", project.name, project.id))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )),
-            }
-        })
+        }
+        match matches.len() {
+            0 => Ok(None),
+            1 => Ok(matches.pop()),
+            _ => Err(Error::AmbiguousProject(
+                matches
+                    .iter()
+                    .map(|project| format!("{} ({})", project.name, project.id))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )),
+        }
     }
 
     pub fn create_project(&mut self, name: &str, path: &str) -> Result<Project, Error> {

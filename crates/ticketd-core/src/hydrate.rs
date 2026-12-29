@@ -15,6 +15,68 @@ use crate::search::{BoardCardImage, PrerequisiteCounts, SourcePill, TicketRow};
 use crate::source::{self, Ownership, StateCategory};
 use crate::{Error, Status, Ticket};
 
+/// O(1) presence snapshot of auxiliary ticket tables, read once per page or single-ticket
+/// query so empty tables skip both correlated SQL expressions and batch hydration queries.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TablePresence {
+    pub(crate) project_statuses: bool,
+    pub(crate) ticket_field_values: bool,
+    pub(crate) ticket_parents: bool,
+    pub(crate) duplicate_tickets: bool,
+    pub(crate) dependencies: bool,
+    pub(crate) external_identities: bool,
+    pub(crate) external_ownership: bool,
+    pub(crate) publication_attempts: bool,
+    pub(crate) ticket_tags: bool,
+    pub(crate) ticket_attachments: bool,
+    pub(crate) activities: bool,
+}
+
+impl TablePresence {
+    pub(crate) fn probe(connection: &Connection) -> Result<Self, Error> {
+        Ok(connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM project_statuses),
+                        EXISTS(SELECT 1 FROM ticket_field_values),
+                        EXISTS(SELECT 1 FROM ticket_parents),
+                        EXISTS(SELECT 1 FROM duplicate_tickets),
+                        EXISTS(SELECT 1 FROM dependencies),
+                        EXISTS(SELECT 1 FROM external_identities),
+                        EXISTS(SELECT 1 FROM external_ownership),
+                        EXISTS(SELECT 1 FROM publication_attempts),
+                        EXISTS(SELECT 1 FROM ticket_tags),
+                        EXISTS(SELECT 1 FROM ticket_attachments),
+                        EXISTS(SELECT 1 FROM activities)",
+            )?
+            .query_row([], |row| {
+                Ok(Self {
+                    project_statuses: row.get(0)?,
+                    ticket_field_values: row.get(1)?,
+                    ticket_parents: row.get(2)?,
+                    duplicate_tickets: row.get(3)?,
+                    dependencies: row.get(4)?,
+                    external_identities: row.get(5)?,
+                    external_ownership: row.get(6)?,
+                    publication_attempts: row.get(7)?,
+                    ticket_tags: row.get(8)?,
+                    ticket_attachments: row.get(9)?,
+                    activities: row.get(10)?,
+                })
+            })?)
+    }
+
+    fn any_row_hydration(self) -> bool {
+        self.ticket_tags
+            || self.dependencies
+            || self.ticket_parents
+            || self.duplicate_tickets
+            || self.activities
+            || self.ticket_attachments
+            || self.publication_attempts
+            || (self.external_identities && self.external_ownership)
+    }
+}
+
 /// The ids of a page, as the JSON array the statements below read.
 pub(crate) struct Ids(String);
 
@@ -52,10 +114,7 @@ fn status_at(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Status> 
     })
 }
 
-pub(crate) fn tags(
-    connection: &Connection,
-    ids: &Ids,
-) -> Result<HashMap<String, Vec<String>>, Error> {
+fn tags(connection: &Connection, ids: &Ids) -> Result<HashMap<String, Vec<String>>, Error> {
     grouped(
         connection,
         "SELECT ticket_id, tag_name FROM ticket_tags WHERE ticket_id IN (SELECT value FROM json_each(?1)) ORDER BY ticket_id, tag_name",
@@ -65,14 +124,22 @@ pub(crate) fn tags(
 }
 
 /// Each ticket's blockers, by ticket number.
-pub(crate) fn prerequisites(
+fn prerequisites(
     connection: &Connection,
     ids: &Ids,
+    has_project_statuses: bool,
 ) -> Result<HashMap<String, Vec<Prerequisite>>, Error> {
+    let status_ref = if has_project_statuses {
+        crate::statuses::ref_sql("t")
+    } else {
+        "NULL".to_owned()
+    };
     grouped(
         connection,
-        &format!("SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, {} FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
-          WHERE d.dependent_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number", crate::statuses::ref_sql("t")),
+        &format!(
+            "SELECT d.dependent_id, t.reference, t.title, t.status, t.trashed, {status_ref} FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
+          WHERE d.dependent_id IN (SELECT value FROM json_each(?1)) ORDER BY t.number"
+        ),
         ids,
         |row| {
             let status = status_at(row, 3)?;
@@ -96,7 +163,7 @@ fn related(row: &rusqlite::Row<'_>) -> rusqlite::Result<RelatedTicket> {
     })
 }
 
-pub(crate) fn parents(
+fn parents(
     connection: &Connection,
     ids: &Ids,
 ) -> Result<HashMap<String, Vec<RelatedTicket>>, Error> {
@@ -146,7 +213,7 @@ fn parents_and_children(connection: &Connection, ids: &Ids) -> Result<ParentsAnd
 }
 
 /// The ticket each duplicate duplicates: its id and its reference.
-pub(crate) fn duplicate_of(
+fn duplicate_of(
     connection: &Connection,
     ids: &Ids,
 ) -> Result<HashMap<String, Vec<(String, String)>>, Error> {
@@ -276,12 +343,45 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
     if tickets.is_empty() {
         return Ok(());
     }
+    let presence = TablePresence::probe(connection)?;
+    hydrate_with_presence(connection, tickets, presence)
+}
+
+/// Like [`hydrate`], reusing a [`TablePresence`] already probed in the same read scope.
+pub(crate) fn hydrate_with_presence(
+    connection: &Connection,
+    tickets: &mut [Ticket],
+    presence: TablePresence,
+) -> Result<(), Error> {
+    if tickets.is_empty() {
+        return Ok(());
+    }
     let ids = Ids::of(tickets.iter().map(|ticket| ticket.id.as_str()))?;
-    let mut tags = tags(connection, &ids)?;
-    let mut fields = crate::fields::of_tickets(connection, &ids.0)?;
-    let mut prerequisites = prerequisites(connection, &ids)?;
-    let (mut parents, mut children) = parents_and_children(connection, &ids)?;
-    let (mut duplicate_of, mut duplicates) = duplicate_links(connection, &ids)?;
+    let mut tags = if presence.ticket_tags {
+        tags(connection, &ids)?
+    } else {
+        HashMap::new()
+    };
+    let mut fields = if presence.ticket_field_values {
+        crate::fields::of_tickets(connection, &ids.0)?
+    } else {
+        HashMap::new()
+    };
+    let mut prerequisites = if presence.dependencies {
+        prerequisites(connection, &ids, presence.project_statuses)?
+    } else {
+        HashMap::new()
+    };
+    let (mut parents, mut children) = if presence.ticket_parents {
+        parents_and_children(connection, &ids)?
+    } else {
+        (HashMap::new(), HashMap::new())
+    };
+    let (mut duplicate_of, mut duplicates) = if presence.duplicate_tickets {
+        duplicate_links(connection, &ids)?
+    } else {
+        (HashMap::new(), HashMap::new())
+    };
     let redirects = if duplicate_of.is_empty() {
         HashMap::new()
     } else {
@@ -291,17 +391,37 @@ pub(crate) fn hydrate(connection: &Connection, tickets: &mut [Ticket]) -> Result
             .collect();
         crate::duplicates::redirects_batch(connection, &canonical_ids)?
     };
+    let (activity_cols, activity_join) = if presence.activities {
+        (
+            "a.id, a.reported_at, a.editing_agent",
+            "LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)",
+        )
+    } else {
+        ("NULL, NULL, NULL", "")
+    };
+    let status_ref = if presence.project_statuses {
+        crate::statuses::ref_sql("t")
+    } else {
+        "NULL".to_owned()
+    };
+    let sourced_sql = if presence.external_identities {
+        "EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id)"
+    } else {
+        "0"
+    };
+    let publishing_sql = if presence.publication_attempts {
+        "EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved'))"
+    } else {
+        "0"
+    };
     let mut latest = grouped(
         connection,
         &format!(
-            "SELECT j.value, t.updated_at, a.id, a.reported_at, a.editing_agent,
+            "SELECT j.value, t.updated_at, {activity_cols},
                     (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
-                    {}, {},
-                    EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id),
-                    EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved'))
+                    {status_ref}, {}, {sourced_sql}, {publishing_sql}
                FROM json_each(?1) j JOIN tickets t ON t.id = j.value
-               LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = j.value ORDER BY number DESC LIMIT 1)",
-            crate::statuses::ref_sql("t"),
+               {activity_join}",
             crate::assigned_agent::ref_sql("t"),
         ),
         &ids,
@@ -434,115 +554,159 @@ fn cover_images(
 }
 
 /// Fills in what list and board rows show about their relationships.
-pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<(), Error> {
+pub(crate) fn rows_with_presence(
+    connection: &Connection,
+    rows: &mut [TicketRow],
+    presence: TablePresence,
+) -> Result<(), Error> {
     if rows.is_empty() {
         return Ok(());
     }
-    let ids = Ids::of(rows.iter().map(|row| row.id.as_str()))?;
-    let mut tags = tags(connection, &ids)?;
-    let mut prerequisites = prerequisites(connection, &ids)?;
-    let mut parents = parents(connection, &ids)?;
-    let mut duplicate_of = duplicate_of(connection, &ids)?;
-    let mut latest = updates(connection, &ids, crate::activities::PROGRESS_ELIGIBILITY)?;
-    let mut covers = cover_images(connection, &ids)?;
-    let publishing = having(connection, PUBLISHING_TICKETS, &ids)?;
-    let mut pills = grouped(
-        connection,
-        "SELECT i.ticket_id, i.provider, i.locator, i.display, i.provider_name,
-                i.provider_icon_svg, o.authority, s.state_category
-           FROM external_identities i
-           JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id
-          WHERE i.ticket_id IN (SELECT value FROM json_each(?1))",
-        &ids,
-        |row| {
-            let (provider, locator, display): (String, String, String) =
-                (row.get(1)?, row.get(2)?, row.get(3)?);
-            let ownership = if row.get::<_, String>(6)? == "external" {
-                Ownership::External
-            } else {
-                Ownership::Local
+    if presence.any_row_hydration() {
+        let ids = Ids::of(rows.iter().map(|row| row.id.as_str()))?;
+        let mut tags = if presence.ticket_tags {
+            tags(connection, &ids)?
+        } else {
+            HashMap::new()
+        };
+        let mut prerequisites = if presence.dependencies {
+            prerequisites(connection, &ids, presence.project_statuses)?
+        } else {
+            HashMap::new()
+        };
+        let mut parents = if presence.ticket_parents {
+            parents(connection, &ids)?
+        } else {
+            HashMap::new()
+        };
+        let mut duplicate_of = if presence.duplicate_tickets {
+            duplicate_of(connection, &ids)?
+        } else {
+            HashMap::new()
+        };
+        let mut latest = if presence.activities {
+            updates(connection, &ids, crate::activities::PROGRESS_ELIGIBILITY)?
+        } else {
+            HashMap::new()
+        };
+        let mut covers = if presence.ticket_attachments {
+            cover_images(connection, &ids)?
+        } else {
+            HashMap::new()
+        };
+        let publishing = if presence.publication_attempts {
+            having(connection, PUBLISHING_TICKETS, &ids)?
+        } else {
+            HashSet::new()
+        };
+        let mut pills = if presence.external_identities && presence.external_ownership {
+            grouped(
+                connection,
+                "SELECT i.ticket_id, i.provider, i.locator, i.display, i.provider_name,
+                        i.provider_icon_svg, o.authority, s.state_category
+                   FROM external_identities i
+                   JOIN external_ownership o ON o.ticket_id = i.ticket_id JOIN source_sync s ON s.ticket_id = i.ticket_id
+                  WHERE i.ticket_id IN (SELECT value FROM json_each(?1))",
+                &ids,
+                |row| {
+                    let (provider, locator, display): (String, String, String) =
+                        (row.get(1)?, row.get(2)?, row.get(3)?);
+                    let ownership = if row.get::<_, String>(6)? == "external" {
+                        Ownership::External
+                    } else {
+                        Ownership::Local
+                    };
+                    Ok(RowSource {
+                        provider,
+                        locator,
+                        display,
+                        cached_name: row.get(4)?,
+                        cached_icon: row.get(5)?,
+                        ownership,
+                        category: StateCategory::parse(&row.get::<_, String>(7)?),
+                    })
+                },
+            )?
+        } else {
+            HashMap::new()
+        };
+        let (unavailable, mut targets, descriptions) = if pills.is_empty() {
+            (HashSet::new(), HashMap::new(), HashMap::new())
+        } else {
+            let external_ids: Vec<_> = pills
+                .iter()
+                .filter(|(_, values)| {
+                    values
+                        .first()
+                        .is_some_and(|value| value.ownership == Ownership::External)
+                })
+                .map(|(id, _)| id.as_str())
+                .collect();
+            let unavailable = source::tracking::unavailable_ticket_ids(connection, &external_ids)?;
+            let duplicate_ids: Vec<_> = rows
+                .iter()
+                .filter(|row| {
+                    row.status == Status::Duplicate
+                        && pills.contains_key(&row.id)
+                        && !duplicate_of.contains_key(&row.id)
+                })
+                .map(|row| row.id.as_str())
+                .collect();
+            let targets = source::tracking::duplicate_targets(connection, &duplicate_ids)?;
+            let descriptions = source::cached_descriptions(
+                connection,
+                pills
+                    .values()
+                    .filter_map(|values| values.first().map(|value| value.provider.as_str())),
+            )?;
+            (unavailable, targets, descriptions)
+        };
+        for row in rows.iter_mut() {
+            let id = row.id.as_str();
+            row.tags = all(&mut tags, id);
+            let blockers = all(&mut prerequisites, id);
+            row.prerequisites = PrerequisiteCounts {
+                total: blockers.len(),
+                unresolved: blockers.iter().filter(|blocker| blocker.unresolved).count(),
             };
-            Ok(RowSource {
+            row.first_unresolved = blockers.into_iter().find(|blocker| blocker.unresolved);
+            row.parent = first(&mut parents, id);
+            row.duplicate_of = first(&mut duplicate_of, id).map(|(_, reference)| reference);
+            row.latest_update = first(&mut latest, id);
+            row.publication_pending = publishing.contains(id);
+            row.cover_image = covers.remove(id);
+            row.source = if let Some(RowSource {
                 provider,
                 locator,
                 display,
-                cached_name: row.get(4)?,
-                cached_icon: row.get(5)?,
+                cached_name,
+                cached_icon,
                 ownership,
-                category: StateCategory::parse(&row.get::<_, String>(7)?),
-            })
-        },
-    )?;
-    let external_ids: Vec<_> = pills
-        .iter()
-        .filter(|(_, values)| {
-            values
-                .first()
-                .is_some_and(|value| value.ownership == Ownership::External)
-        })
-        .map(|(id, _)| id.as_str())
-        .collect();
-    let unavailable = source::tracking::unavailable_ticket_ids(connection, &external_ids)?;
-    let duplicate_ids: Vec<_> = rows
-        .iter()
-        .filter(|row| {
-            row.status == Status::Duplicate
-                && pills.contains_key(&row.id)
-                && !duplicate_of.contains_key(&row.id)
-        })
-        .map(|row| row.id.as_str())
-        .collect();
-    let mut targets = source::tracking::duplicate_targets(connection, &duplicate_ids)?;
-    let descriptions = source::cached_descriptions(
-        connection,
-        pills
-            .values()
-            .filter_map(|values| values.first().map(|value| value.provider.as_str())),
-    )?;
-    for row in rows.iter_mut() {
-        let id = row.id.as_str();
-        row.tags = all(&mut tags, id);
-        let blockers = all(&mut prerequisites, id);
-        row.prerequisites = PrerequisiteCounts {
-            total: blockers.len(),
-            unresolved: blockers.iter().filter(|blocker| blocker.unresolved).count(),
-        };
-        row.first_unresolved = blockers.into_iter().find(|blocker| blocker.unresolved);
-        row.parent = first(&mut parents, id);
-        row.duplicate_of = first(&mut duplicate_of, id).map(|(_, reference)| reference);
-        row.latest_update = first(&mut latest, id);
-        row.publication_pending = publishing.contains(id);
-        row.cover_image = covers.remove(id);
-        row.source = if let Some(RowSource {
-            provider,
-            locator,
-            display,
-            cached_name,
-            cached_icon,
-            ownership,
-            category,
-        }) = first(&mut pills, id)
-        {
-            let description = descriptions.get(&provider).map(std::ops::Deref::deref);
-            let (provider_name, place, number, place_label) =
-                crate::source::display_parts(description, &provider, &locator, &display);
-            Some(SourcePill {
-                provider,
-                provider_name: cached_name.unwrap_or(provider_name),
-                provider_icon_svg: cached_icon
-                    .or_else(|| description.and_then(|value| value.presentation.icon_svg.clone())),
-                place,
-                place_label,
-                number,
-                display,
-                ownership,
-                unavailable: unavailable.contains(id),
-                status_choices: source::tracking::status_choices(ownership, category),
-                duplicate_target: targets.remove(id),
-            })
-        } else {
-            None
-        };
+                category,
+            }) = first(&mut pills, id)
+            {
+                let description = descriptions.get(&provider).map(std::ops::Deref::deref);
+                let (provider_name, place, number, place_label) =
+                    crate::source::display_parts(description, &provider, &locator, &display);
+                Some(SourcePill {
+                    provider,
+                    provider_name: cached_name.unwrap_or(provider_name),
+                    provider_icon_svg: cached_icon.or_else(|| {
+                        description.and_then(|value| value.presentation.icon_svg.clone())
+                    }),
+                    place,
+                    place_label,
+                    number,
+                    display,
+                    ownership,
+                    unavailable: unavailable.contains(id),
+                    status_choices: source::tracking::status_choices(ownership, category),
+                    duplicate_target: targets.remove(id),
+                })
+            } else {
+                None
+            };
+        }
     }
     crate::assigned_agent::derive_handles(
         connection,
@@ -553,19 +717,173 @@ pub(crate) fn rows(connection: &Connection, rows: &mut [TicketRow]) -> Result<()
 
 /// The one ticket `reference`, with everything shown about it.
 pub(crate) fn one(connection: &Connection, reference: &str) -> Result<Ticket, Error> {
+    let presence = TablePresence::probe(connection)?;
+    let held_sql = if presence.external_ownership {
+        crate::source::held_sql("t.id")
+    } else {
+        "0".to_owned()
+    };
+    let (activity_cols, activity_join) = if presence.activities {
+        (
+            "a.id, a.reported_at, a.editing_agent",
+            "LEFT JOIN activities a ON a.number = (SELECT number FROM activities WHERE ticket_id = t.id ORDER BY number DESC LIMIT 1)",
+        )
+    } else {
+        ("NULL, NULL, NULL", "")
+    };
+    let status_ref = if presence.project_statuses {
+        crate::statuses::ref_sql("t")
+    } else {
+        "NULL".to_owned()
+    };
+    let fields_sql = if presence.ticket_field_values {
+        crate::fields::row_sql("t")
+    } else {
+        "'[]'".to_owned()
+    };
+    let sourced_sql = if presence.external_identities {
+        "EXISTS (SELECT 1 FROM external_identities ei WHERE ei.ticket_id = t.id)"
+    } else {
+        "0"
+    };
+    let publishing_sql = if presence.publication_attempts {
+        "EXISTS (SELECT 1 FROM publication_attempts pa WHERE pa.ticket_id = t.id AND pa.status IN ('in_flight', 'unresolved'))"
+    } else {
+        "0"
+    };
     let found = connection
         .prepare_cached(&format!(
-            "SELECT id, reference, title, status, body, project_id, plan_id, trashed, {}, number AS local_number FROM tickets WHERE reference = ?1",
-            crate::source::held_sql("tickets.id")
+            "SELECT t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed,
+                    t.number AS local_number, {held_sql}, t.updated_at, {activity_cols},
+                    (SELECT MAX(h.number) FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'),
+                    {status_ref}, {}, {fields_sql}, {sourced_sql}, {publishing_sql}
+               FROM tickets t
+               {activity_join}
+              WHERE t.reference = ?1",
+            crate::assigned_agent::ref_sql("t"),
         ))?
         .query_row([reference], |row| {
-            Ok((crate::ticket_from_row(row)?, row.get::<_, bool>(8)?))
+            let mut ticket = crate::ticket_from_row(row)?;
+            let held: bool = row.get(9)?;
+            ticket.updated_at = row.get(10)?;
+            ticket.latest_update = match row.get::<_, Option<String>>(11)? {
+                Some(activity_id) => Some(ReportedUpdate {
+                    activity_id,
+                    reported_at: row.get(12)?,
+                    editing_agent: row.get(13)?,
+                }),
+                None => None,
+            };
+            ticket.status_history_number = row.get(14)?;
+            ticket.project_status = row.get(15)?;
+            ticket.assigned_agent = row.get(16)?;
+            ticket.fields = row.get::<_, crate::fields::RowFields>(17)?.0;
+            let sourced: bool = row.get(18)?;
+            let publishing: bool = row.get(19)?;
+            Ok((ticket, held, sourced, publishing))
         })
         .optional()?;
-    let (ticket, held) = found.ok_or_else(|| Error::NotFound(reference.to_owned()))?;
-    let mut tickets = [ticket];
-    hydrate(connection, &mut tickets)?;
-    let [mut ticket] = tickets;
+    let (mut ticket, held, sourced, publishing) =
+        found.ok_or_else(|| Error::NotFound(reference.to_owned()))?;
+    if presence.ticket_tags {
+        let mut stmt = connection.prepare_cached(
+            "SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1 ORDER BY tag_name",
+        )?;
+        ticket.tags = stmt
+            .query_map([&ticket.id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+    }
+    if presence.dependencies {
+        let mut stmt = connection.prepare_cached(&format!(
+            "SELECT t.reference, t.title, t.status, t.trashed, {status_ref}
+               FROM dependencies d JOIN tickets t ON t.id = d.blocker_id
+              WHERE d.dependent_id = ?1 ORDER BY t.number",
+        ))?;
+        ticket.prerequisites = stmt
+            .query_map([&ticket.id], |row| {
+                let status = status_at(row, 2)?;
+                Ok(Prerequisite {
+                    reference: row.get(0)?,
+                    title: row.get(1)?,
+                    trashed: row.get(3)?,
+                    unresolved: crate::readiness::unresolved(status),
+                    status,
+                    project_status: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+    }
+    if presence.ticket_parents {
+        let mut stmt = connection.prepare_cached(
+            "SELECT 0 AS is_child, t.reference, t.title, t.trashed, t.number
+               FROM ticket_parents p JOIN tickets t ON t.id = p.parent_id
+              WHERE p.child_id = ?1
+             UNION ALL
+             SELECT 1 AS is_child, t.reference, t.title, t.trashed, t.number
+               FROM ticket_parents p JOIN tickets t ON t.id = p.child_id
+              WHERE p.parent_id = ?1
+             ORDER BY is_child, number",
+        )?;
+        let mut rows = stmt.query([&ticket.id])?;
+        while let Some(found) = rows.next()? {
+            let is_child: i64 = found.get(0)?;
+            let item = RelatedTicket {
+                reference: found.get(1)?,
+                title: found.get(2)?,
+                trashed: found.get(3)?,
+            };
+            if is_child == 0 {
+                ticket.parent.get_or_insert(item);
+            } else {
+                ticket.children.push(item);
+            }
+        }
+    }
+    if presence.duplicate_tickets {
+        let mut stmt = connection.prepare_cached(
+            "SELECT 0 AS is_dup, d.canonical_id, t.reference, t.number
+               FROM duplicate_tickets d JOIN tickets t ON t.id = d.canonical_id
+              WHERE d.source_id = ?1
+             UNION ALL
+             SELECT 1 AS is_dup, NULL, t.reference, t.number
+               FROM duplicate_tickets d JOIN tickets t ON t.id = d.source_id
+              WHERE d.canonical_id = ?1
+             ORDER BY is_dup, number",
+        )?;
+        let mut rows = stmt.query([&ticket.id])?;
+        let mut canonical_id: Option<String> = None;
+        while let Some(found) = rows.next()? {
+            let is_dup: i64 = found.get(0)?;
+            let reference: String = found.get(2)?;
+            if is_dup == 0 {
+                if canonical_id.is_none() {
+                    canonical_id = Some(found.get(1)?);
+                    ticket.duplicate_of = Some(reference);
+                }
+            } else {
+                ticket.duplicates.push(reference);
+            }
+        }
+        drop(rows);
+        drop(stmt);
+        if let Some(canonical_id) = canonical_id {
+            let mut redirects =
+                crate::duplicates::redirects_batch(connection, &[canonical_id.as_str()])?;
+            ticket.duplicate_redirect = redirects.remove(&canonical_id).flatten();
+        }
+    }
+    if sourced || publishing {
+        let mut tickets = [ticket];
+        if sourced {
+            crate::source::populate_tracking_batch(connection, &mut tickets, &[0])?;
+        }
+        if publishing {
+            crate::source::populate_publication_batch(connection, &mut tickets, &[0])?;
+        }
+        let [hydrated] = tickets;
+        ticket = hydrated;
+    }
+    crate::assigned_agent::derive_handles(connection, ticket.assigned_agent.as_mut().into_iter())?;
     // The prerequisites are already read: readiness is judged from them.
     ticket.availability = crate::readiness::judge(
         ticket.status,

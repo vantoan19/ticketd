@@ -188,24 +188,68 @@ fn run_migrations(
     selected: Option<&BTreeSet<String>>,
     mut after_step: impl FnMut(i64, &Connection) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    run_migrations_inner(
+        ladder,
+        connection,
+        (from, target),
+        ordered,
+        selected,
+        Some(&mut after_step),
+    )
+}
+
+type AfterStep<'a> = &'a mut dyn FnMut(i64, &Connection) -> Result<(), Error>;
+
+fn run_migrations_inner(
+    ladder: &[(i64, Step)],
+    connection: &mut Connection,
+    (from, target): (i64, i64),
+    ordered: &[&named::Migration],
+    selected: Option<&BTreeSet<String>>,
+    mut after_step: Option<AfterStep<'_>>,
+) -> Result<(), Error> {
     // Schema51 rebuilds the parent attachment table without cascading into
     // reference/retention rows. Validate all foreign keys before committing.
     connection.pragma_update(None, "foreign_keys", "OFF")?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut expected = from;
-    for (version, step) in ladder
-        .iter()
-        .filter(|(version, _)| (from + 1..=target).contains(version))
-    {
-        step(&transaction, from)?;
-        if user_version(&transaction)? != expected {
-            return Err(Error::Backup(format!(
-                "format step {version} changed user_version itself; only the migration ladder writes it"
-            )));
+    if from == 0 && after_step.is_none() {
+        let mut last_version = None;
+        for (version, step) in ladder
+            .iter()
+            .filter(|(version, _)| (from + 1..=target).contains(version))
+        {
+            step(&transaction, from)?;
+            last_version = Some(*version);
         }
-        transaction.pragma_update(None, "user_version", version)?;
-        expected = *version;
-        after_step(*version, &transaction)?;
+        if user_version(&transaction)? != 0 {
+            return Err(Error::Backup(
+                "a format step changed user_version itself; only the migration ladder writes it"
+                    .into(),
+            ));
+        }
+        if target != FORMAT_VERSION
+            && let Some(version) = last_version
+        {
+            transaction.pragma_update(None, "user_version", version)?;
+        }
+    } else {
+        let mut expected = from;
+        for (version, step) in ladder
+            .iter()
+            .filter(|(version, _)| (from + 1..=target).contains(version))
+        {
+            step(&transaction, from)?;
+            if user_version(&transaction)? != expected {
+                return Err(Error::Backup(format!(
+                    "format step {version} changed user_version itself; only the migration ladder writes it"
+                )));
+            }
+            transaction.pragma_update(None, "user_version", version)?;
+            expected = *version;
+            if let Some(observer) = after_step.as_deref_mut() {
+                observer(*version, &transaction)?;
+            }
+        }
     }
     if target == FORMAT_VERSION {
         if from < FORMAT_VERSION {
@@ -250,13 +294,13 @@ impl Schema {
         connection.execute_batch("PRAGMA temp_store = MEMORY;")?;
         (self.register_migration_functions)(&connection)?;
         let ordered = &self.ordered_migrations()?.ordered;
-        run_migrations(
+        run_migrations_inner(
             self.steps,
             &mut connection,
             (0, version),
             ordered,
             selected,
-            |_, _| Ok(()),
+            None,
         )?;
         Ok(connection)
     }
@@ -318,24 +362,6 @@ fn serialize_connection(source: &Connection) -> Result<Vec<u8>, Error> {
     Ok(std::fs::read(&path)?)
 }
 
-fn cache_current_objects(source: &Connection) {
-    let built = BUILT_OBJECTS.get_or_init(Default::default);
-    if built
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains_key(&FORMAT_VERSION)
-    {
-        return;
-    }
-    if let Ok(objects) = Objects::read(source) {
-        built
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(FORMAT_VERSION)
-            .or_insert(objects);
-    }
-}
-
 impl Schema {
     /// Initializes a brand-new empty Workspace at `path` from the ladder-built empty template.
     ///
@@ -384,11 +410,9 @@ impl Schema {
         Ok(())
     }
 
-    /// Builds a single-file SQLite image of an empty Workspace at the current format,
-    /// populating the cached current-version schema objects from the same scratch database.
+    /// Builds a single-file SQLite image of an empty Workspace at the current format.
     fn template_bytes_from_migrations(&self) -> Result<Vec<u8>, Error> {
         let source = self.scratch(FORMAT_VERSION)?;
-        cache_current_objects(&source);
         serialize_connection(&source)
     }
 }
@@ -639,6 +663,13 @@ impl Schema {
                 template_path,
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )?;
+            return Objects::read(&connection);
+        }
+        if version == FORMAT_VERSION
+            && let Some(bytes) = TEMPLATE.get()
+        {
+            let mut connection = Connection::open_in_memory()?;
+            connection.deserialize_bytes(rusqlite::MAIN_DB, bytes.as_slice())?;
             return Objects::read(&connection);
         }
         let source = self.scratch(version)?;

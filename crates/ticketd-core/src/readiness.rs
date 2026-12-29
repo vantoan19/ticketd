@@ -10,7 +10,7 @@
 //!
 //! - [`judge`] judges facts already in memory
 //!   (the duplicate review evaluates hypothetical statuses);
-//! - [`ready_sql`], [`blocked_sql`] and [`indicator_sql`] build SQL for set queries
+//! - [`ready_sql`], [`blocked_sql_with`] and [`indicator_sql`] build SQL for set queries
 //!   (filters, counts, graph nodes) so they need no per-row query.
 //!
 //! The external text of the indicator, "Ready" or "Blocked", is written only here.
@@ -89,12 +89,19 @@ pub(crate) fn judge(
 
 /// SQL that is true for a ticket, named by its table `alias`, that is Todo, not in the
 /// trash and not held: the tickets that have a Ready or Blocked indicator at all.
-fn has_indicator_sql(alias: &str) -> String {
-    format!(
-        "({alias}.status = '{}' AND {alias}.trashed = 0 AND NOT {})",
-        Status::Todo,
-        crate::source::held_sql(&format!("{alias}.id"))
-    )
+fn has_indicator_sql_with(alias: &str, has_external_ownership: bool) -> String {
+    if has_external_ownership {
+        format!(
+            "({alias}.status = '{}' AND {alias}.trashed = 0 AND NOT {})",
+            Status::Todo,
+            crate::source::held_sql(&format!("{alias}.id"))
+        )
+    } else {
+        format!(
+            "({alias}.status = '{}' AND {alias}.trashed = 0)",
+            Status::Todo
+        )
+    }
 }
 
 /// SQL that is true when a prerequisite with the given status column is unresolved.
@@ -118,27 +125,64 @@ fn has_unresolved_blocker_sql(alias: &str) -> String {
 
 /// SQL that is true for a Ready ticket named by its table `alias`.
 pub(crate) fn ready_sql(alias: &str) -> String {
-    format!(
-        "({} AND NOT {})",
-        has_indicator_sql(alias),
-        has_unresolved_blocker_sql(alias)
-    )
+    ready_sql_with(alias, true, true)
 }
 
-/// SQL that is true for a Blocked ticket named by its table `alias`.
-pub(crate) fn blocked_sql(alias: &str) -> String {
-    format!(
-        "({} AND {})",
-        has_indicator_sql(alias),
-        has_unresolved_blocker_sql(alias)
-    )
+/// Like [`ready_sql`], omitting empty-table subqueries when the caller already proved
+/// `external_ownership` or `dependencies` has no rows.
+pub(crate) fn ready_sql_with(
+    alias: &str,
+    has_external_ownership: bool,
+    has_dependencies: bool,
+) -> String {
+    let has_indicator = has_indicator_sql_with(alias, has_external_ownership);
+    if has_dependencies {
+        format!(
+            "({has_indicator} AND NOT {})",
+            has_unresolved_blocker_sql(alias)
+        )
+    } else {
+        has_indicator
+    }
+}
+
+/// SQL that is true for a Blocked ticket named by its table `alias`, emitting `0` when
+/// `dependencies` is known empty.
+pub(crate) fn blocked_sql_with(
+    alias: &str,
+    has_external_ownership: bool,
+    has_dependencies: bool,
+) -> String {
+    if has_dependencies {
+        format!(
+            "({} AND {})",
+            has_indicator_sql_with(alias, has_external_ownership),
+            has_unresolved_blocker_sql(alias)
+        )
+    } else {
+        "0".to_owned()
+    }
 }
 
 /// SQL for the indicator text of the ticket named by `alias`: 'Ready', 'Blocked' or NULL.
 pub(crate) fn indicator_sql(alias: &str) -> String {
-    format!(
-        "CASE WHEN {} THEN CASE WHEN {} THEN '{BLOCKED}' ELSE '{READY}' END END",
-        has_indicator_sql(alias),
-        has_unresolved_blocker_sql(alias),
-    )
+    indicator_sql_with(alias, true, true)
+}
+
+/// Like [`indicator_sql`], omitting empty-table subqueries when the caller already proved
+/// `external_ownership` or `dependencies` has no rows.
+pub(crate) fn indicator_sql_with(
+    alias: &str,
+    has_external_ownership: bool,
+    has_dependencies: bool,
+) -> String {
+    let has_indicator = has_indicator_sql_with(alias, has_external_ownership);
+    if has_dependencies {
+        format!(
+            "CASE WHEN {has_indicator} THEN CASE WHEN {} THEN '{BLOCKED}' ELSE '{READY}' END END",
+            has_unresolved_blocker_sql(alias),
+        )
+    } else {
+        format!("CASE WHEN {has_indicator} THEN '{READY}' END")
+    }
 }
