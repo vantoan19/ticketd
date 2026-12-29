@@ -270,7 +270,7 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
   expect(screen.getByRole("list", { name: "Available tickets" })).toBeTruthy();
 });
 
-test("a written to-do can be given away and undone before it reaches the Chat host", async () => {
+async function giveMenuForPrinter() {
   bridge.list.mockResolvedValue({
     day: "2026-12-29",
     rows: [
@@ -292,11 +292,61 @@ test("a written to-do can be given away and undone before it reaches the Chat ho
     name: "Give Call the printer to an agent",
   });
   fireEvent.keyDown(give, { key: "Enter" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+  return await screen.findByRole("menuitem", { name: "Codex" });
+}
+
+test("a written to-do can be given away and undone before it reaches the Chat host", async () => {
+  fireEvent.click(await giveMenuForPrinter());
   expect(screen.getByText("Starting Codex…")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(screen.queryByText("Starting Codex…")).toBeNull();
   expect(bridge.give).not.toHaveBeenCalled();
+});
+
+test("a failed dispatch keeps the to-do and retry repeats the same request", async () => {
+  bridge.give
+    .mockRejectedValueOnce(new Error("Codex needs a connection."))
+    .mockResolvedValueOnce({ chat_id: "one-chat", row: "print", notice: null });
+  bridge.giveStatus.mockResolvedValue({ state: "started" });
+  const choose = await giveMenuForPrinter();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(choose);
+    await act(async () => vi.advanceTimersByTimeAsync(4_999));
+    expect(bridge.give).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole("alert").textContent).toContain("couldn’t start");
+    expect(
+      screen.getByRole("button", { name: "Call the printer" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => vi.advanceTimersByTimeAsync(5_500));
+    expect(bridge.give).toHaveBeenCalledTimes(2);
+    expect(bridge.give.mock.calls[0]?.[0]).toEqual(
+      bridge.give.mock.calls[1]?.[0],
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the to-do stays available when starting an agent offline", async () => {
+  const choose = await giveMenuForPrinter();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(choose);
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByRole("alert").textContent).toContain("You’re offline.");
+    expect(
+      screen.getByRole("button", { name: "Call the printer" }),
+    ).toBeTruthy();
+    expect(bridge.give).not.toHaveBeenCalled();
+  } finally {
+    online.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 function renderTodayGiving() {
