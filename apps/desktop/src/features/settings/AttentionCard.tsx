@@ -83,7 +83,7 @@ export function AttentionCard() {
             variant="top"
             title="Follow tickets I create"
             titleId="follow-created-label"
-            description="Changes to them reach your Inbox. Tickets agents create aren’t followed."
+            description="Their updates reach your Inbox. Reviews arrive for every ticket."
             trailing={
               <Switch
                 aria-labelledby="follow-created-label"

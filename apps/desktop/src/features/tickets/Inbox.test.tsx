@@ -36,6 +36,7 @@ import { InboxTriageProvider } from "./InboxTriageProvider";
 import { needsYou, type Entry } from "./inboxModel";
 import type { Entry as HistoryEntry } from "@/lib/api/history";
 import type { TicketStatus } from "@/lib/statuses";
+import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { setPreference } from "@/lib/preferences";
@@ -151,6 +152,8 @@ vi.mock("@tauri-apps/api/core", () => ({
           (e) => e.reference === args.reference && e.kind === "reminder",
         )?.to_value ?? null
       );
+    if (command === "latest_review_report") return null;
+    if (command === "ticket_attachments") return [];
     if (command === "inbox_attention") {
       return {
         entries: store,
@@ -622,6 +625,57 @@ test("an unread waiting Chat's mark button marks it read, not unread", async () 
   );
   await waitFor(() => expect(markRead).toHaveBeenCalledWith("chat-approval"));
   expect(markUnread).not.toHaveBeenCalled();
+});
+
+test("read failures and standalone runs stay in Needs you, and Continue targets the interrupted turn", async () => {
+  const openRun = vi.fn();
+  store = [
+    {
+      id: 1,
+      reference: "",
+      title: "Nightly link check",
+      kind: "automation_run",
+      from_value: "run-1",
+      to_value: "The shop didn’t answer.",
+      timestamp: hours(3),
+      read: true,
+      editing_agent: "Nightly link check",
+      run_needs_you: true,
+    },
+  ];
+  const client = createMockChatClient();
+  client.continueInterrupted = vi.fn().mockResolvedValue(undefined);
+  const stopped = chatSummarySchema.parse({
+    ...approvalSummary(),
+    activity: "failed",
+    status: {
+      rank: "failed",
+      unseen: false,
+      word: "Stopped",
+      attention_turn: "turn-7",
+      can_continue: true,
+    },
+  });
+  vi.spyOn(client, "listAttentionChats").mockImplementation(
+    attentionListing(stopped),
+  );
+  render(
+    <RunNavigation.Provider value={openRun}>
+      {chatInbox(client)}
+    </RunNavigation.Provider>,
+  );
+  const needs = await screen.findByRole("region", { name: /Needs you/ });
+  await userEvent.click(
+    within(needs).getByRole("button", { name: "Continue" }),
+  );
+  await waitFor(() =>
+    expect(client.continueInterrupted).toHaveBeenCalledWith(
+      stopped.id,
+      "turn-7",
+    ),
+  );
+  await userEvent.click(within(needs).getByRole("button", { name: "Fix" }));
+  expect(openRun).toHaveBeenCalledWith("run-1");
 });
 
 test("a held waiting Chat that resumed reads as read from the live Chat list", async () => {
@@ -1810,4 +1864,72 @@ test("a page is fifty rows, however many updates each row holds", async () => {
     screen.getByRole("button", { name: "Show 10 more Inbox entries" }),
   );
   await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(60));
+});
+
+test("Plan reviews share one attention row and older reviews stay closed until opened", async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  store = [
+    entry({
+      id: -1,
+      title: "Choose the cover",
+      to_value: "In review",
+      review_cycle: {
+        id: "one",
+        plan_id: "prints",
+        plan_name: "Print collection",
+        started_at: null,
+      },
+    }),
+    entry({
+      id: -2,
+      title: "Describe the lettering",
+      to_value: "In review",
+      review_cycle: {
+        id: "two",
+        plan_id: "prints",
+        plan_name: "Print collection",
+        started_at: null,
+      },
+    }),
+    entry({
+      id: -3,
+      title: "Compare the paper",
+      to_value: "In review",
+      timestamp: hours(169),
+      review_cycle: {
+        id: "three",
+        plan_id: null,
+        plan_name: null,
+        started_at: null,
+      },
+    }),
+  ];
+  render(<Inbox revision={0} select={select} onBrowse={vi.fn()} />, {
+    wrapper: TestReads,
+  });
+  const needs = within(
+    await screen.findByRole("region", { name: /^Needs you\s*1$/ }),
+  );
+  expect(needs.getByText("Print collection")).toBeTruthy();
+  expect(screen.queryByText("Choose the cover")).toBeNull();
+  const review = needs.getByRole("button", { name: "Review" });
+  review.focus();
+  await user.keyboard("{Enter}");
+  expect(review.getAttribute("aria-expanded")).toBe("true");
+  const members = within(
+    screen.getByRole("list", { name: "Print collection" }),
+  );
+  expect(members.getByText("Choose the cover", { exact: false })).toBeTruthy();
+  expect(members.getAllByRole("button", { name: "Open ticket" })).toHaveLength(
+    2,
+  );
+  const older = screen.getByRole("button", {
+    name: "Reviews older than seven days",
+  });
+  expect(older.getAttribute("aria-expanded")).toBe("false");
+  older.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("Compare the paper")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Dismiss all" })).toBeTruthy();
 });

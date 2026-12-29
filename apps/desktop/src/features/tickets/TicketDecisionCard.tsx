@@ -461,7 +461,7 @@ export function TicketDecisionCard({
                     )}
                   >
                     <DesktopIcon name="Undo2" size={14} />
-                    Send back
+                    Ask for a change
                     <ButtonKeyHint>
                       {shortcutLabel("ticket-review-send-back")}
                     </ButtonKeyHint>

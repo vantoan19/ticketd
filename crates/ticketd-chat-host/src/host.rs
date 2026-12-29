@@ -1380,6 +1380,20 @@ impl ChatHost {
         self.ask(chat_id, Command::ContinueAfterLimit).await
     }
 
+    /// Continue an interrupted turn once, if it is still the Chat's current work.
+    pub async fn continue_interrupted(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+    ) -> Result<(), HostError> {
+        let turn_id = turn_id.to_owned();
+        self.ask(chat_id, |reply| Command::ContinueInterrupted {
+            turn_id,
+            reply,
+        })
+        .await
+    }
+
     /// Sends one queued input now, alone: it steers the turn in progress or starts one,
     /// and a paused queue stays paused. Refused with `Working` while a turn that cannot
     /// be steered runs. Returns once it is held to send; delivery is reported as usual.
@@ -2283,6 +2297,22 @@ pub fn problem_kind(key: &str) -> ProblemKind {
 }
 
 #[cfg(test)]
+impl ChatHost {
+    /// Runs `hook` on the write worker just before the Chat next writes a message note.
+    pub(crate) async fn before_next_note_write(
+        &self,
+        chat_id: &str,
+        hook: Box<dyn FnOnce() + Send + Sync>,
+    ) {
+        let route = self.sender(chat_id).expect("the Chat has a supervisor");
+        route
+            .send(Command::BeforeNextNoteWrite(hook))
+            .await
+            .expect("the supervisor runs");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Unattended;
@@ -2322,7 +2352,7 @@ mod tests {
             .unwrap();
         let fake = FakeAdapter::codex();
         let host = ChatHost::new(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
@@ -2500,7 +2530,7 @@ mod tests {
         drop(Workspace::open(&path).unwrap());
         let lifecycle = Arc::new(std::sync::OnceLock::new());
         let host = ChatHost::with_observation_store(
-            Arc::new(move || WorkspaceSession::for_file(&path)?.workspace()),
+            crate::test_hooks::warm_opener(&path),
             Vec::new(),
             None,
             Box::new(RebindingStore(lifecycle.clone())),

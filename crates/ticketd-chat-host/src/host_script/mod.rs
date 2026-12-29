@@ -837,7 +837,11 @@ impl HostScript {
         match played {
             Ok(Played::Mark(name)) => Some(name),
             Ok(Played::End) => None,
-            Err(message) => panic!("{message}"),
+            // The Chat's state says why nothing came: a held queue, a problem, a pending save.
+            Err(message) => panic!(
+                "{message}\nThe Chat then: {:?}",
+                self.host.live().get(&self.chat.id)
+            ),
         }
     }
 
@@ -1091,6 +1095,11 @@ impl HostScript {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The published live state, without reading the Chat (which a test may have locked).
+    pub fn live_now(&self) -> Option<ChatLive> {
+        self.host.live().get(&self.chat.id).cloned()
     }
 
     /// What the host holds in memory about the Chat now: activity, pending requests.

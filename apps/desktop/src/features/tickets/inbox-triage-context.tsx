@@ -19,6 +19,8 @@ export const InboxTriageContext = createContext<{
   position: { index: number; total: number } | null;
   setPosition: (position: { index: number; total: number } | null) => void;
   adjacent: (direction: 1 | -1) => void;
+  nextPlanReview?: (entry: Entry) => void;
+  registerPlanReview?: (callback: (entry: Entry) => void) => void;
   registerWalk: (callback: (direction: 1 | -1) => void) => void;
   choose: (selection: TriageSelection | null) => void;
 } | null>(null);

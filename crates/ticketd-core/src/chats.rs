@@ -72,6 +72,23 @@ const CHATS_WITH_BRANCH_TABLE: Table = Table::exported_with_omissions(
 )
 .legacy_export_order(54);
 
+const CHATS_WITH_ATTENTION_TABLE: Table = Table::exported_with_omissions(
+    "chats",
+    CHATS_WITH_BRANCH_EXPORTED_COLUMNS,
+    chats_omissions!(
+        (
+            "continue_at",
+            "this device's scheduled continuation after a usage limit reset"
+        ),
+        (
+            "attention_dismissed_through",
+            "which turn this device's person has acted on"
+        ),
+    ),
+    Unchanged,
+)
+.legacy_export_order(54);
+
 const CHAT_TURNS_WITH_BRANCH_TABLE: Table = Table::exported(
     "chat_turns",
     CHAT_TURNS_WITH_BRANCH_EXPORTED_COLUMNS,
@@ -177,6 +194,14 @@ pub(crate) const STORAGE: Storage = Storage {
                 add_column_if_missing(transaction, "chats", "continued_from_message_id", "TEXT")
             },
             tables: &[CHATS_WITH_BRANCH_TABLE, CHAT_TURNS_WITH_BRANCH_TABLE],
+        },
+        Migration {
+            id: "chats.dismiss-turn-attention",
+            requires: &["chats.branch-from-earlier-message"],
+            apply: |transaction| {
+                add_column_if_missing(transaction, "chats", "attention_dismissed_through", "INTEGER NOT NULL DEFAULT 0")
+            },
+            tables: &[CHATS_WITH_ATTENTION_TABLE],
         },
     ],
 };
@@ -736,6 +761,9 @@ pub struct Chat {
     /// The position of the last ended turn the person has seen: a turn that ended at a
     /// later position is unseen.
     pub seen_through: i64,
+    /// The latest turn whose attention the person explicitly dismissed.
+    #[serde(default)]
+    pub attention_dismissed_through: i64,
     /// The last record of the transcript that was in view in a focused window: the
     /// New marker goes after it. `None` until the person has read any.
     pub read_through: Option<String>,
@@ -829,6 +857,20 @@ pub enum ChatRole {
 pub enum ChatSubmissionIntent {
     NewTurn,
     Steer,
+}
+
+/// How the host selected an input for submission.
+pub enum ChatDispatch<'a> {
+    Direct(ChatSubmissionIntent),
+    Queued(ChatSubmissionIntent),
+    Resend,
+    Automation(&'a str),
+}
+
+/// The host must settle the attempt as unsent if its restart note could not be kept.
+pub struct ChatDispatchReceipt {
+    pub message: ChatMessage,
+    pub note: Result<(), Error>,
 }
 
 /// What is known about whether the harness received a submission.
@@ -1823,7 +1865,7 @@ const CHAT_COLUMNS: &str = "id, title, harness, execution_folder, folder_managed
           AND p.participant IS (SELECT participant FROM chat_participants WHERE chat_id = chats.id)
         ORDER BY s.position DESC LIMIT 1),
     seen_through, muted, read_through, marked_unread, restart_notice, title_is_custom, pinned, codex_account, continue_at,
-    continued_from_chat_id, continued_from_message_id";
+    continued_from_chat_id, continued_from_message_id, attention_dismissed_through";
 
 /// A Chat from [`CHAT_COLUMNS`], without its links and active turn.
 fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
@@ -1864,6 +1906,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         continue_at: row.get(19)?,
         continued_from_chat_id: row.get(20)?,
         continued_from_message_id: row.get(21)?,
+        attention_dismissed_through: row.get(22)?,
         links: Vec::new(),
         active_turn: None,
     })
@@ -3615,6 +3658,25 @@ pub(crate) fn set_aside_taken_over_prompt(
     trim(connection, chat_id)
 }
 
+fn store_message_note(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+    note: &ChatMessageNote,
+) -> Result<(), Error> {
+    let stored = serde_json::to_string(note)?;
+    let changed = connection.execute(
+        "UPDATE chat_messages SET note = ?3 WHERE id = ?2 AND chat_id = ?1 AND role = 'user'",
+        params![chat_id, message_id, stored],
+    )?;
+    if changed == 0 {
+        return Err(invalid("the message the note belongs to is missing"));
+    }
+    log(connection, chat_id, "message", message_id)?;
+    sub_agents::set_notice(connection, chat_id, &[])?;
+    background_tasks::set_notice(connection, chat_id, &[])
+}
+
 /// Records the person's decision on the submission of `message` whose delivery is
 /// still unknown. A later decision replaces an earlier one that was not carried out.
 fn decide(
@@ -4916,6 +4978,28 @@ impl Workspace {
         )
     }
 
+    /// Acknowledge one ending. A stale row cannot dismiss a newer turn.
+    pub fn dismiss_chat_turn_attention(&mut self, id: &str, turn_id: &str) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let changed = connection.execute(
+                "UPDATE chats SET attention_dismissed_through = (
+                    SELECT position FROM chat_turns WHERE id = ?2 AND chat_id = ?1
+                 )
+                 WHERE id = ?1 AND trashed = 0 AND EXISTS (
+                     SELECT 1 FROM chat_turns turn WHERE turn.id = ?2 AND turn.chat_id = ?1
+                       AND turn.state <> 'active' AND turn.position > attention_dismissed_through
+                       AND NOT EXISTS (SELECT 1 FROM chat_turns newer WHERE newer.chat_id = ?1 AND newer.position > turn.position)
+                 )",
+                params![id, turn_id],
+            )?;
+            if changed != 0 {
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Mark as unread: the Chat reads as unread until it is next seen. Its last outcome
     /// is not made unseen, so nothing is announced again. A Chat with no ended turn
     /// has nothing to mark.
@@ -5742,8 +5826,15 @@ impl Workspace {
         attempt_id: &str,
         intent: ChatSubmissionIntent,
     ) -> Result<ChatMessage, Error> {
-        self.submit_input(chat_id, message_id, attempt_id, intent, false, None)?
-            .ok_or_else(|| invalid("saved input is missing"))
+        self.record_chat_dispatch(
+            chat_id,
+            message_id,
+            attempt_id,
+            ChatDispatch::Direct(intent),
+            None,
+        )?
+        .map(|receipt| receipt.message)
+        .ok_or_else(|| invalid("saved input is missing"))
     }
 
     /// `record_chat_submission` for input sent from the queue. Queued input has no place
@@ -5768,7 +5859,15 @@ impl Workspace {
         attempt_id: &str,
         intent: ChatSubmissionIntent,
     ) -> Result<Option<ChatMessage>, Error> {
-        self.submit_input(chat_id, message_id, attempt_id, intent, true, None)
+        Ok(self
+            .record_chat_dispatch(
+                chat_id,
+                message_id,
+                attempt_id,
+                ChatDispatch::Queued(intent),
+                None,
+            )?
+            .map(|receipt| receipt.message))
     }
 
     /// Records the run's Prompt only while that run still owns the Chat.
@@ -5779,27 +5878,30 @@ impl Workspace {
         message_id: &str,
         attempt_id: &str,
     ) -> Result<Option<ChatMessage>, Error> {
-        self.submit_input(
-            chat_id,
-            message_id,
-            attempt_id,
-            ChatSubmissionIntent::NewTurn,
-            false,
-            Some(run_id),
-        )
+        Ok(self
+            .record_chat_dispatch(
+                chat_id,
+                message_id,
+                attempt_id,
+                ChatDispatch::Automation(run_id),
+                None,
+            )?
+            .map(|receipt| receipt.message))
     }
 
-    fn submit_input(
+    /// Claim the input and consume its restart notice in one transaction. A stale
+    /// resend or withdrawn handoff leaves the notice for the next accepted input.
+    pub fn record_chat_dispatch(
         &mut self,
         chat_id: &str,
         message_id: &str,
         attempt_id: &str,
-        intent: ChatSubmissionIntent,
-        from_queue: bool,
-        run_id: Option<&str>,
-    ) -> Result<Option<ChatMessage>, Error> {
+        dispatch: ChatDispatch<'_>,
+        note: Option<&ChatMessageNote>,
+    ) -> Result<Option<ChatDispatchReceipt>, Error> {
         self.chat_write(|connection| {
-            if let Some(run_id) = run_id {
+            let from_queue = matches!(dispatch, ChatDispatch::Queued(_));
+            if let ChatDispatch::Automation(run_id) = dispatch {
                 if !owns_running_chat(connection, chat_id, run_id)? {
                     return Ok(None);
                 }
@@ -5833,19 +5935,32 @@ impl Workspace {
                 )
                 .optional()?;
             match recorded {
-                Some(recorded) if recorded == message_id => return Ok(Some(message)),
+                Some(recorded) if recorded == message_id => {
+                    return Ok(Some(ChatDispatchReceipt {
+                        message,
+                        note: Ok(()),
+                    }));
+                }
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
                 None => {}
             }
             review_handoff::require_original_session(connection, &chat, message_id)?;
-            if message.editing {
-                return Err(invalid("this input is held for editing"));
-            }
-            if !message.queued {
-                return Err(Error::ChatSubmissionUnresolved(message_id.to_owned()));
-            }
-            workflow_guide::freeze(connection, chat_id)?;
-            let sequence = log(connection, chat_id, "message", message_id)?;
+            let intent = match dispatch {
+                ChatDispatch::Direct(intent) | ChatDispatch::Queued(intent) => intent,
+                ChatDispatch::Automation(_) | ChatDispatch::Resend => ChatSubmissionIntent::NewTurn,
+            };
+            let sequence = if let ChatDispatch::Resend = dispatch {
+                decide(connection, chat_id, &message, ChatDeliveryDecision::Resent)?
+            } else {
+                if message.editing {
+                    return Err(invalid("this input is held for editing"));
+                }
+                if !message.queued {
+                    return Err(Error::ChatSubmissionUnresolved(message_id.to_owned()));
+                }
+                workflow_guide::freeze(connection, chat_id)?;
+                log(connection, chat_id, "message", message_id)?
+            };
             connection.execute(
                 "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)
                  VALUES (?1, ?2, ?3, ?4, 'possible')",
@@ -5863,11 +5978,28 @@ impl Workspace {
                     params![sequence, message_id],
                 )?;
             }
+            let note = match note {
+                Some(note)
+                    if message.note.is_none()
+                        && !matches!(dispatch, ChatDispatch::Automation(_)) =>
+                {
+                    // A refusal rolls back just the note. A busy write rolls back the
+                    // attempt too, so the host can retry without a possible delivery.
+                    match write_scope::run_savepoint(connection, || {
+                        store_message_note(connection, chat_id, message_id, note)
+                    }) {
+                        Err(error) if error.kind() == crate::FailureKind::WorkspaceLocked => {
+                            return Err(error);
+                        }
+                        result => result,
+                    }
+                }
+                _ => Ok(()),
+            };
             trim(connection, chat_id)?;
-            Ok(Some(
-                read_message(connection, message_id)?
-                    .ok_or_else(|| invalid("saved input is missing"))?,
-            ))
+            let message = read_message(connection, message_id)?
+                .ok_or_else(|| invalid("saved input is missing"))?;
+            Ok(Some(ChatDispatchReceipt { message, note }))
         })
     }
 
@@ -5883,36 +6015,9 @@ impl Workspace {
         message_id: &str,
         attempt_id: &str,
     ) -> Result<ChatMessage, Error> {
-        self.chat_write(|connection| {
-            require_ordinary_submission(connection, chat_id, message_id)?;
-            let chat = read_chat(connection, chat_id)?;
-            if chat.trashed {
-                return Err(Error::ChatTrashed(chat_id.to_owned()));
-            }
-            let message = require_input(connection, chat_id, message_id)?;
-            if message.attempts.iter().any(|a| a.id == attempt_id) {
-                return Ok(message);
-            }
-            review_handoff::require_original_session(connection, &chat, message_id)?;
-            decide(connection, chat_id, &message, ChatDeliveryDecision::Resent)?;
-            connection.execute(
-                "INSERT INTO chat_submission_attempts (id, chat_id, message_id, intent, delivery)
-                 VALUES (?1, ?2, ?3, ?4, 'possible')",
-                params![
-                    attempt_id,
-                    chat_id,
-                    message_id,
-                    name(ChatSubmissionIntent::NewTurn)?
-                ],
-            )?;
-            receipt::record_boundary(
-                connection,
-                chat_id,
-                receipt::Boundary::Submission(attempt_id),
-            )?;
-            trim(connection, chat_id)?;
-            read_message(connection, message_id)?.ok_or_else(|| invalid("saved input is missing"))
-        })
+        self.record_chat_dispatch(chat_id, message_id, attempt_id, ChatDispatch::Resend, None)?
+            .map(|receipt| receipt.message)
+            .ok_or_else(|| invalid("saved input is missing"))
     }
 
     /// Record that the person set aside input whose delivery is uncertain. The message
@@ -6551,19 +6656,7 @@ impl Workspace {
         message_id: &str,
         note: &ChatMessageNote,
     ) -> Result<(), Error> {
-        let stored = serde_json::to_string(note)?;
-        self.chat_write(|connection| {
-            let changed = connection.execute(
-                "UPDATE chat_messages SET note = ?3 WHERE id = ?2 AND chat_id = ?1 AND role = 'user'",
-                params![chat_id, message_id, stored],
-            )?;
-            if changed == 0 {
-                return Err(invalid("the message the note belongs to is missing"));
-            }
-            log(connection, chat_id, "message", message_id)?;
-            sub_agents::set_notice(connection, chat_id, &[])?;
-            background_tasks::set_notice(connection, chat_id, &[])
-        })
+        self.chat_write(|connection| store_message_note(connection, chat_id, message_id, note))
     }
 
     /// One stored message, tool, or turn belonging to this Chat.

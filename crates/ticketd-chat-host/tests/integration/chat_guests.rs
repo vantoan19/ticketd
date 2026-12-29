@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
 use std::sync::Arc;
-use std::time::Duration;
 
+use crate::settle::settle;
 use ticketd_chat_host::{
     ChatHost, EventKind, NativeSessionId, NativeTurnId, SendMode, SessionStart, Submission,
     SubmissionKind, TurnOutcome, WorkspaceOpener,
@@ -24,10 +24,6 @@ struct Fixture {
     chat: String,
     reviewer: String,
     payments: String,
-}
-
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
 impl Fixture {
@@ -96,12 +92,12 @@ impl Fixture {
             .send(&self.chat, Some(id), text, SendMode::Auto)
             .await
             .unwrap();
-        settle().await;
+        settle(&self.host).await;
     }
 
     async fn emit(&self, kind: EventKind) {
         assert!(self.fake.emit(kind).await);
-        settle().await;
+        settle(&self.host).await;
     }
 
     async fn identify(&self, native: &str) {

@@ -273,7 +273,9 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     const markRead = within(region).getByRole("button", { name: "Mark read" });
     const remind = within(region).getByRole("button", { name: "Remind" });
     const reply = within(region).getByRole("button", { name: "Reply" });
-    const sendBack = within(region).getByRole("button", { name: "Send back" });
+    const sendBack = within(region).getByRole("button", {
+      name: "Ask for a change",
+    });
     const done = within(region).getByRole("button", { name: "Move to Done" });
 
     expect(markRead.getAttribute("aria-keyshortcuts")).toBe(
@@ -304,7 +306,7 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     fireEvent.change(reason, { target: { value: "Check the retry." } });
     fireEvent.keyDown(reason, { key: "Escape" });
     expect(document.activeElement).toBe(
-      within(region).getByRole("button", { name: "Send back" }),
+      within(region).getByRole("button", { name: "Ask for a change" }),
     );
     expect(
       bridge.invoke.mock.calls.some(([command]) => command === "send_back"),
@@ -391,7 +393,7 @@ test("an earlier Inbox review keeps its own event and cannot act on the next rev
   );
   expect(await screen.findByText("In review")).toBeTruthy();
   expect(screen.queryByText("Report for the second review")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask for a change" })).toBeNull();
   fireEvent.keyDown(document.body, { key: "b" });
   fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
   expect(
@@ -449,7 +451,7 @@ test("an unbound Inbox entry cannot use the current status history guard", async
   render(card(selection, current, null, undefined, ambiguous));
   const done = await screen.findByRole("button", { name: "Move to Done" });
   expect(done).toHaveProperty("disabled", true);
-  expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask for a change" })).toBeNull();
   fireEvent.keyDown(document.body, { key: "b" });
   fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
   expect(

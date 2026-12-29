@@ -326,14 +326,21 @@ pub(crate) fn inbox_review_report(
     };
     eligible_review_report(
         conn,
-        "((?2 = 0 AND ?3 = '[]') OR a.id IN (
+        "(?4 IS NULL OR COALESCE(a.editing_agent, (SELECT o.actor FROM record_origins o
+             WHERE o.kind = 'activity' AND o.record_id = a.id AND o.ticket_id = a.ticket_id)) = ?4)
+         AND ((?2 = 0 AND ?3 = '[]') OR a.id IN (
              SELECT json_extract(e.current, '$.id') FROM workspace_events e
              WHERE e.ticket_id = ?1 AND e.type = 'activity.created'
                AND e.id > ?2 AND e.actor != 'workspace_sync'
                AND NOT EXISTS (SELECT 1 FROM json_each(?3) undone
                    WHERE e.id BETWEEN json_extract(undone.value, '$[0]') AND json_extract(undone.value, '$[1]'))
          ))",
-        params![ticket, boundary, serde_json::to_string(&undone_intervals)?],
+        params![
+            ticket,
+            boundary,
+            serde_json::to_string(&undone_intervals)?,
+            crate::inbox::report_author(conn, ticket)?
+        ],
     )
 }
 

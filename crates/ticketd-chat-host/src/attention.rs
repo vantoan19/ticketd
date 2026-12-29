@@ -33,7 +33,7 @@ pub enum Rank {
     /// a missing folder or a lost conversation.
     Blocked,
     Working,
-    /// Shown until seen; a seen failure is Idle.
+    /// An unresolved failure or interrupted turn.
     Failed,
     /// The turn and sub-agents ended cleanly while finite background tasks (shell,
     /// MCP task, workflow) still run; it never blocks Send. Done waits until they settle.
@@ -77,6 +77,15 @@ pub struct Status {
     #[serde(skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     pub quiet_tasks: usize,
+    /// The exact turn an explicit Dismiss or Continue may act on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub attention_turn: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    pub can_continue: bool,
+    #[serde(skip)]
+    silent_failure: bool,
     /// What a notification says in place of `line()`, when that is something else: a
     /// sub-agent's approval says its card's title, which names it and what it would do.
     #[serde(skip)]
@@ -354,17 +363,24 @@ pub fn status(facts: &Facts<'_>) -> Status {
     let ended = facts
         .last_turn
         .filter(|turn| turn.state != ChatTurnState::Active);
-    // Only an outcome the person has not seen ranks as Failed or Done; a Chat they
-    // marked unread keeps the words it had, with the blue dot, and never notifies.
+    // Seen controls unread marks and notifications. Failed or unfinished work
+    // needs attention independently until the person acts on it.
     let unseen = ended.is_some_and(|turn| facts.chat.unseen(turn));
     let quiet = quiet_tasks(facts.background_tasks);
-    let labelled = |rank, word: &str, label: &str, detail: Option<String>| Status {
-        rank,
+    let labelled = |rank: Rank, word: &str, label: &str, detail: Option<String>| Status {
+        rank: if rank.needs_you() && (facts.chat.archived || facts.chat.trashed) {
+            Rank::Idle
+        } else {
+            rank
+        },
         unseen: unseen || facts.chat.marked_unread,
         word: word.to_owned(),
         label: label.to_owned(),
         detail,
         quiet_tasks: quiet,
+        attention_turn: None,
+        can_continue: false,
+        silent_failure: false,
         announcement: None,
     };
     let make = |rank, word: &str, detail: Option<String>| labelled(rank, word, word, detail);
@@ -443,7 +459,10 @@ pub fn status(facts: &Facts<'_>) -> Status {
     if let Some(word) = blocked {
         return make(Rank::Blocked, &word, None);
     }
-    if facts.problem == Some((ChatProblemKind::Failed, false)) {
+    if !facts.chat.archived
+        && !facts.chat.trashed
+        && facts.problem == Some((ChatProblemKind::Failed, false))
+    {
         return make(Rank::Failed, "Failed", facts.failure.map(str::to_owned));
     }
     // The turn ended cleanly and so did its sub-agents (Working above would have taken
@@ -493,7 +512,10 @@ pub fn status(facts: &Facts<'_>) -> Status {
             .or_else(|| facts.files_changed.filter(|n| *n > 0).map(files_line))
             .or_else(|| facts.last_response.and_then(first_words))
     };
-    let outcome = ended.and_then(TurnEnding::of).map(|ending| match ending {
+    let ending = ended.and_then(TurnEnding::of);
+    let can_continue = ending.as_ref().is_some_and(TurnEnding::can_continue);
+    let silent_failure = matches!(ending, Some(TurnEnding::StoppedByTicketd(_)));
+    let outcome = ending.map(|ending| match ending {
         TurnEnding::Completed => (Rank::Done, "Done".to_owned(), done()),
         // A limit ends by itself, so it never asks for the person.
         TurnEnding::Failed {
@@ -508,7 +530,11 @@ pub fn status(facts: &Facts<'_>) -> Status {
         // ticketd stopped it, whether or not the harness reported the turn. The cause is
         // the detail, so a narrow row shortens it and never the word.
         TurnEnding::StoppedByTicketd(reason) => (
-            Rank::Idle,
+            if can_continue {
+                Rank::Failed
+            } else {
+                Rank::Idle
+            },
             "Stopped".to_owned(),
             Some(reason.cause().to_owned()),
         ),
@@ -519,7 +545,23 @@ pub fn status(facts: &Facts<'_>) -> Status {
         ),
         TurnEnding::StoppedByPerson => (Rank::Idle, "You stopped it".to_owned(), None),
     });
-    if let Some((rank, word, detail)) = outcome.clone().filter(|_| unseen) {
+    if let Some((Rank::Failed, word, detail)) = &outcome
+        && let Some(turn) = ended
+        && !facts.chat.archived
+        && !facts.chat.trashed
+        && turn.position > facts.chat.attention_dismissed_through
+    {
+        return Status {
+            attention_turn: Some(turn.id.clone()),
+            can_continue,
+            silent_failure,
+            ..make(Rank::Failed, word, detail.clone())
+        };
+    }
+    if let Some((rank, word, detail)) = outcome
+        .clone()
+        .filter(|(rank, _, _)| unseen && *rank != Rank::Failed)
+    {
         return make(rank, &word, detail);
     }
     // Seen, or nothing ended: the last line in words.
@@ -599,6 +641,10 @@ impl Notifier {
             let key = (row.status.rank, row.status.line());
             let announces = match row.status.rank {
                 Rank::Done => row.status.unseen,
+                Rank::Failed => {
+                    !row.status.silent_failure
+                        && (row.status.attention_turn.is_none() || row.status.unseen)
+                }
                 // Work that could not go on interrupts. A folder removed under a Chat
                 // that was resting is counted, and says nothing.
                 Rank::Blocked => {

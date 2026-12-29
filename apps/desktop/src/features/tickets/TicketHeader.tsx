@@ -532,7 +532,7 @@ export function TicketHeader({
                                 aria-keyshortcuts={ariaKeyShortcuts(
                                   "ticket-follow",
                                 )}
-                                aria-description="Updates and approvals reach your Inbox"
+                                aria-description="Ticket updates reach your Inbox"
                                 disabled={follow.blocked}
                                 onSelect={() => void follow.toggle()}
                               >
@@ -544,7 +544,7 @@ export function TicketHeader({
                                 <span className="flex min-w-0 flex-col">
                                   {follow.following ? "Unfollow" : "Follow"}
                                   <span className="text-xs/4 text-muted-foreground">
-                                    Updates and approvals reach your Inbox
+                                    Ticket updates reach your Inbox
                                   </span>
                                 </span>
                                 <DropdownMenuShortcut>

@@ -297,7 +297,7 @@ test("the actions menu captions the update and orders the available actions", as
     ),
   ).toBeTruthy();
   expect(
-    within(menu).getByText("Updates and approvals reach your Inbox"),
+    within(menu).getByText("Ticket updates reach your Inbox"),
   ).toBeTruthy();
   await within(menu).findByRole("menuitem", { name: "Unfollow" });
   expect(within(menu).queryByRole("menuitemcheckbox")).toBeNull();

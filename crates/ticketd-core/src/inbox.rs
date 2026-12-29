@@ -1,20 +1,40 @@
-use crate::format::{ChangeToken::Moves, Storage, Table};
+#[path = "inbox_review_cycles.rs"]
+mod review_cycles;
+pub use review_cycles::ReviewCycle;
+pub(crate) use review_cycles::{
+    dismissed_review_references, report_author, resume as resume_review,
+};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
-    Table::exported(
-        "inbox_entries",
-        "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
-        Moves,
-    )
-    .legacy_export_order(36),
-    Table::exported("ticket_follows", "person, ticket_id", Moves).legacy_export_order(34),
-    Table::exported(
-        "ticket_reminders",
-        "person, ticket_id, due_at, delivered",
-        Moves,
-    )
-    .legacy_export_order(35),
-]);
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+
+const ENTRIES_TABLE: Table = Table::exported(
+    "inbox_entries",
+    "id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent",
+    Moves,
+)
+.legacy_export_order(36);
+
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
+        ENTRIES_TABLE,
+        Table::exported("ticket_follows", "person, ticket_id", Moves).legacy_export_order(34),
+        Table::exported(
+            "ticket_reminders",
+            "person, ticket_id, due_at, delivered",
+            Moves,
+        )
+        .legacy_export_order(35),
+    ],
+    migrations: &[
+        review_cycles::MIGRATION,
+        Migration {
+            id: "inbox.standalone-run-attention",
+            requires: &[],
+            apply: migrate_run_attention,
+            tables: &[ENTRIES_TABLE],
+        },
+    ],
+};
 
 use crate::{Error, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -46,6 +66,13 @@ pub struct InboxEntry {
     /// True when the update this entry announces has since been deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_cycle: Option<ReviewCycle>,
+    /// An unfinished Automation run still needs action even after being read.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_needs_you: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -89,11 +116,13 @@ pub struct ReminderState {
 
 /// The read of each `InboxEntry`, up to its `WHERE`. A status update is written right after
 /// the history row `h` it announces, which names the Project statuses of the change.
-const ENTRIES: &str = "SELECT i.id, t.reference, t.title, i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
+const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-        (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id)
-   FROM inbox_entries i JOIN tickets t ON t.id = i.ticket_id
+        (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+        EXISTS (SELECT 1 FROM automation_runs r WHERE i.kind = 'automation_run'
+          AND r.id = i.from_value AND r.status = 'needs_attention' AND r.attention_cleared = 0)
+   FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
    LEFT JOIN ticket_history h ON h.number =
         CASE WHEN i.kind = 'status' AND EXISTS (SELECT 1 FROM project_statuses) THEN (
              SELECT c.number FROM ticket_history c
@@ -113,8 +142,10 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
         read: row.get(7)?,
         editing_agent: row.get(8)?,
         deleted: row.get(9)?,
+        review_cycle: None,
         from_project_status: row.get(10)?,
         to_project_status: row.get(11)?,
+        run_needs_you: row.get(12)?,
     })
 }
 
@@ -254,6 +285,38 @@ fn review_identities(
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
     tx.execute_batch("CREATE TABLE ticket_follows (person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), PRIMARY KEY(person, ticket_id)); CREATE TABLE inbox_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, person TEXT NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(id), kind TEXT NOT NULL, from_value TEXT NOT NULL, to_value TEXT NOT NULL, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), read INTEGER NOT NULL DEFAULT 0); CREATE INDEX inbox_person_id ON inbox_entries(person, id DESC);")?;
     Ok(())
+}
+
+fn migrate_run_attention(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch(
+        "CREATE TABLE inbox_entries_with_runs (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           person TEXT NOT NULL,
+           ticket_id TEXT REFERENCES tickets(id) CHECK (ticket_id IS NOT NULL OR kind = 'automation_run'),
+           kind TEXT NOT NULL,
+           from_value TEXT NOT NULL,
+           to_value TEXT NOT NULL,
+           timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+           read INTEGER NOT NULL DEFAULT 0,
+           editing_agent TEXT
+         );
+         INSERT INTO inbox_entries_with_runs
+           SELECT id, person, ticket_id, kind, from_value, to_value, timestamp, read, editing_agent
+           FROM inbox_entries;
+         INSERT INTO sqlite_sequence (name, seq)
+           SELECT 'inbox_entries_with_runs', seq FROM sqlite_sequence
+           WHERE name = 'inbox_entries' AND NOT EXISTS (
+               SELECT 1 FROM sqlite_sequence WHERE name = 'inbox_entries_with_runs'
+           );
+         UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+             (SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0
+         )) WHERE name = 'inbox_entries_with_runs';
+         DROP TABLE inbox_entries;
+         ALTER TABLE inbox_entries_with_runs RENAME TO inbox_entries;
+         CREATE INDEX inbox_person_id ON inbox_entries(person, id DESC);",
+    )?;
+    crate::automation_endings::clear_deliberate_stops(tx)?;
+    crate::automation_runs::announce(tx)
 }
 
 pub(crate) fn migrate_reminders(tx: &Transaction<'_>) -> Result<(), Error> {
@@ -577,7 +640,7 @@ impl Workspace {
         crate::read_scope::run(&self.connection, |connection| {
             let mut statement = connection
                 .prepare_cached(&format!("{ENTRIES} WHERE i.person = ?1 ORDER BY i.id DESC"))?;
-            let entries = statement
+            let mut entries = statement
                 .query_map([LOCAL_PERSON], entry_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
             let identities = review_identities(connection, &entries)?;
@@ -616,7 +679,7 @@ impl Workspace {
                   ORDER BY t.number DESC",
                 crate::statuses::ref_sql("x")
             ))?;
-            let reviews = statement
+            let mut reviews = statement
                 .query_map([LOCAL_PERSON], |row| {
                     let latest_status_change = match row.get::<_, Option<String>>(2)? {
                         Some(kind) => Some(crate::HistoryEntry {
@@ -673,6 +736,7 @@ impl Workspace {
                     })
                 })?
                 .collect::<Result<_, _>>()?;
+            review_cycles::overlay(connection, &mut entries, &mut reviews)?;
             Ok(InboxAttention {
                 entries,
                 reviews,
@@ -700,6 +764,9 @@ impl Workspace {
             // is deleted), and marking it is then a no-op. An ID that was never issued
             // is a mistake, and nothing changes when any ID is one.
             for id in ids {
+                if *id < 0 {
+                    continue;
+                }
                 let issued: bool = scope.query_row(
                     "SELECT EXISTS(SELECT 1 FROM inbox_entries WHERE person = ?1 AND id = ?2)
                          OR ?2 BETWEEN 1 AND COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'inbox_entries'), 0)",
@@ -711,6 +778,10 @@ impl Workspace {
                 }
             }
             for id in ids {
+                if *id < 0 {
+                    review_cycles::set_read(scope, *id, read)?;
+                    continue;
+                }
                 scope.execute(
                     "UPDATE inbox_entries SET read = ?1 WHERE person = ?2 AND id = ?3",
                     params![read, LOCAL_PERSON, id],

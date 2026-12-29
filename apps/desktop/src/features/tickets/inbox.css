@@ -106,6 +106,15 @@
   text-overflow: ellipsis;
 }
 /* Unread: weight 500 and the dot (list I-02). */
+.inbox-entry:has(> [data-inbox-primary]) .inbox-summary {
+  margin-inline-end: 0;
+}
+
+.inbox-entry > [data-inbox-primary] {
+  flex: none;
+  align-self: center;
+}
+
 .inbox-summary {
   display: block;
   padding-left: 28px;
@@ -470,4 +479,61 @@
   font-size: var(--text-ui);
   font-weight: 400;
   line-height: var(--text-ui-line);
+}
+
+.inbox-plan-review {
+  margin-inline: 8px;
+  padding: 8px;
+}
+
+.inbox-review-heading,
+.inbox-review-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inbox-review-heading > div:first-of-type,
+.inbox-review-preview > div:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inbox-review-members {
+  display: grid;
+  gap: 12px;
+  margin-block: 12px;
+  padding-inline-start: 24px;
+}
+
+.inbox-review-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.inbox-review-brief {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  white-space: pre-line;
+}
+
+.inbox-review-complete {
+  margin-inline-start: 24px;
+}
+
+@container inbox (max-width: 400px) {
+  .inbox-review-preview {
+    flex-wrap: wrap;
+  }
+
+  .inbox-review-preview > .inbox-review-actions {
+    flex-basis: 100%;
+  }
 }

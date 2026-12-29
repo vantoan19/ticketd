@@ -11,6 +11,7 @@ mod chat_guests;
 mod context;
 mod fake_adapter;
 mod live_steer;
+mod settle;
 mod supervisor;
 #[path = "../support/mod.rs"]
 mod support;

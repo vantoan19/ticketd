@@ -590,8 +590,8 @@ export const SHORTCUTS = [
     id: "ticket-review-send-back-submit",
     keys: [["Mod", "Enter"]],
     scope: "Ticket",
-    label: "Send back with the update",
-    note: "In the Send back field.",
+    label: "Ask for a change with the update",
+    note: "In the Ask for a change field.",
   },
   {
     id: "ticket-edit",
