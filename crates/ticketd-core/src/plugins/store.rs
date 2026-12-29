@@ -32,6 +32,10 @@ impl Store {
         }
     }
 
+    pub(crate) fn plugin_store(&self) -> Self {
+        Self::new(self.folder.join("agent-plugins"))
+    }
+
     pub(crate) fn registry_dir(&self) -> io::Result<PathBuf> {
         fs::create_dir_all(&self.folder)?;
         self.folder.canonicalize()
@@ -217,6 +221,13 @@ pub(crate) struct PackageCopy {
 
 impl PackageCopy {
     pub(crate) fn prepare(path: &Path) -> io::Result<Self> {
+        Self::prepare_with(path, copy_package)
+    }
+
+    pub(super) fn prepare_with(
+        path: &Path,
+        copy: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let source = path.canonicalize()?;
         let staging = tempfile::tempdir()?;
         let staging_path = staging.path().canonicalize()?;
@@ -226,7 +237,7 @@ impl PackageCopy {
             ));
         }
         let path = staging_path.join(PACKAGE_DIR);
-        copy_package(&source, &path)?;
+        copy(&source, &path)?;
         Ok(Self {
             source,
             path,
