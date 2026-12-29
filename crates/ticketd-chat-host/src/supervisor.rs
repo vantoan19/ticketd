@@ -935,7 +935,10 @@ impl Supervisor {
 
     async fn run(mut self) {
         let _sub_agent_replies = self.persistence.sub_agent_reply_lifetime(self.number);
+        let stop_changes = self.lifecycle.advice_stops().changed.clone();
         loop {
+            let stopped = stop_changes.notified();
+            self.expire_stopped_questions();
             let timer = self.next_timer();
             tokio::select! {
                 event = self.journal.next_event() => match event {
@@ -1097,6 +1100,7 @@ impl Supervisor {
                 event = next_event(&mut self.runtime), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_event(event));
                 }
+                () = stopped, if self.interactions.values().any(|request| !request.from.is_harness()) => {},
                 () = wait_for_retired_cleanup(&mut self.retired_cleanup) => {}
                 () = sleep_until_some(timer), if !self.shutting_down => {
                     self.turn_span().in_scope(|| self.on_timer());

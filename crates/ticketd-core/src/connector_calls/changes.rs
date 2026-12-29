@@ -101,7 +101,7 @@ pub struct ConnectorApproval {
 
 impl ConnectorApproval {
     pub fn interaction_id(&self) -> String {
-        format!("connector-approval:{}", self.call_id)
+        approval_id(&self.call_id.to_string())
     }
 
     pub fn stored(interaction: &crate::ChatInteraction) -> Option<Self> {
@@ -110,6 +110,10 @@ impl ConnectorApproval {
         }
         serde_json::from_str(interaction.reason.as_deref()?).ok()
     }
+}
+
+fn approval_id(call_id: &str) -> String {
+    format!("connector-approval:{call_id}")
 }
 
 #[derive(Clone)]
@@ -518,14 +522,38 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
 }
 
 fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
-    let mut query =
-        db.prepare("SELECT id, state FROM connector_calls WHERE state IN ('waiting','sending')")?;
+    let mut query = db.prepare(
+        "SELECT id, state, chat_id FROM connector_calls WHERE state IN ('waiting','sending')",
+    )?;
     let open = query
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, state) in open {
+    for (id, state, chat_id) in open {
+        let interaction_id = approval_id(&id);
+        let pending: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
+                 AND kind = 'connector_approval' AND state = 'pending')",
+            params![interaction_id, chat_id],
+            |row| row.get(0),
+        )?;
+        if pending {
+            crate::chats::observe(
+                db,
+                &chat_id,
+                ChatObservation::InteractionResolved {
+                    interaction_id,
+                    state: crate::ChatInteractionState::Expired,
+                    response: None,
+                },
+                None,
+            )?;
+        }
         let end = if restored {
             ChangeEnd::NotConfirmed {
                 why: "The backup was saved before this change finished.",

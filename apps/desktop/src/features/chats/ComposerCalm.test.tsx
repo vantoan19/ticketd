@@ -904,3 +904,73 @@ test("partial branch failure surfaces send_error with Details and draft recovery
   await screen.findByRole("heading", { name: "Archived retries" });
   expect(screen.getByRole("button", { name: "Archived Chats" })).toBeTruthy();
 });
+
+test("connector approval shows the exact input and a quick second choice cannot answer the next request", async () => {
+  const change: Extract<TranscriptItem, { kind: "request" }> = {
+    id: "change-1",
+    at,
+    kind: "request",
+    request: "approval",
+    title:
+      "An agent in this Chat wants to update a note in Development Connector",
+    options: [
+      { id: "allow", label: "Allow once" },
+      { id: "deny", label: "Decline" },
+    ],
+    free_text: false,
+    state: "pending",
+    connector_approval: {
+      place: "Launch checklist (launch)",
+      before: "Prior note",
+      exact: JSON.stringify(
+        { id: "launch", text: "New note\nWith line breaks" },
+        null,
+        2,
+      ),
+    },
+  };
+  const renderDock = (
+    requests: Extract<TranscriptItem, { kind: "request" }>[],
+  ) => (
+    <ChatClientContext value={client}>
+      <ActivityDock
+        chat={chat}
+        requests={requests}
+        onAnswer={answer}
+        questionDrafts={drafts}
+        onLeave={() => {}}
+      />
+    </ChatClientContext>
+  );
+  const chat = chatState({ id: "c1", title: "Demo Chat", activity: "waiting" });
+  const client = createMockChatClient();
+  const drafts = new QuestionDrafts();
+  const answer = vi.fn(async () => {});
+  const next = { ...change, id: "change-2", title: "Another note update" };
+  const view = render(renderDock([change, next]));
+  expect(screen.getByText("Launch checklist (launch)")).toBeTruthy();
+  expect(screen.getByText("Prior note")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Exact text" }));
+  expect(
+    document.querySelector(".chat-connector-approval pre")?.textContent,
+  ).toBe(change.connector_approval?.exact);
+  fireEvent.click(screen.getByRole("button", { name: /Allow once/ }));
+  expect(answer).toHaveBeenCalledExactlyOnceWith("change-1", {
+    option_id: "allow",
+  });
+
+  view.rerender(renderDock([next]));
+  const title = await screen.findByRole("heading", { name: next.title });
+  fireEvent.keyDown(title, { key: "2", repeat: true });
+  fireEvent.click(screen.getByRole("button", { name: /Decline/ }), {
+    detail: 2,
+  });
+  expect(answer).toHaveBeenCalledTimes(1);
+
+  // Let the same physical choice settle before invoking a keyboard shortcut again.
+  await waitFor(() => {
+    fireEvent.keyDown(title, { key: "2" });
+    expect(answer).toHaveBeenLastCalledWith("change-2", { option_id: "deny" });
+  });
+  expect(answer).toHaveBeenCalledTimes(2);
+});
