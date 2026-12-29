@@ -384,7 +384,7 @@ export function InboxAttentionProvider({
   );
   const { summaries, listError } = chatRead.state;
   const retryChat = useSteady(() => setChatAttempt((value) => value + 1));
-  const reachedQuota = summaries.active
+  const reachedQuota = (summaries?.active ?? [])
     .filter(
       (chat) =>
         chat.problem === "usage_limit" &&
