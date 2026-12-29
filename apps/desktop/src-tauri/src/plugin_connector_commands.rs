@@ -219,13 +219,7 @@ pub(super) async fn complete_program_connector(
     use ticketd_core::{connector_setup::ProgramAccount, plugins::Purpose};
 
     let trial = registry
-        .try_program(
-            &plugin.folder.name,
-            &entry.name,
-            &plugin.revision,
-            Purpose::Tools,
-            pending.given(),
-        )
+        .try_program_at_approval(&plugin, &entry.name, Purpose::Tools, pending.given())
         .await
         .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
     let inventory = trial.program().tools();
@@ -240,16 +234,12 @@ pub(super) async fn complete_program_connector(
     trial.end().await;
     let account = if entry.tickets.is_some() {
         let trial = registry
-            .try_program(
-                &plugin.folder.name,
-                &entry.name,
-                &plugin.revision,
-                Purpose::Tickets,
-                pending.given(),
-            )
+            .try_program_at_approval(&plugin, &entry.name, Purpose::Tickets, pending.given())
             .await
             .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
-        let account = ProgramAccount::check(trial.program()).await?;
+        let account = ProgramAccount::check(trial.program())
+            .await
+            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         trial.end().await;
         Some(account)
     } else {
@@ -290,13 +280,7 @@ async fn retry_program_connector(
         .end(&plugin.folder.name, &entry.name, Purpose::Tools)
         .await;
     registry
-        .program(
-            &plugin.folder.name,
-            &entry.name,
-            &plugin.revision,
-            Purpose::Tools,
-            sign_in.given(),
-        )
+        .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
         .await
         .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
     Ok(())

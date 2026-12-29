@@ -70,10 +70,16 @@ struct Admitted {
     check: Option<Check>,
 }
 
+#[derive(Default)]
+struct Catalogue {
+    generation: u64,
+    tools: Option<Vec<Tool>>,
+}
+
 pub(super) struct Wire {
     child: Mutex<Option<OwnedChild>>,
     approved: Box<dyn Fn() -> bool + Send + Sync>,
-    catalogue: RwLock<Option<Vec<Tool>>>,
+    catalogue: RwLock<Catalogue>,
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
     pub stopped: AtomicBool,
@@ -85,7 +91,7 @@ impl Wire {
         Self {
             child: Mutex::new(Some(child)),
             approved,
-            catalogue: RwLock::new(None),
+            catalogue: RwLock::default(),
             calls: Mutex::default(),
             list_changed: Notify::new(),
             stopped: AtomicBool::new(false),
@@ -114,15 +120,37 @@ impl Wire {
         self.catalogue
             .read()
             .unwrap_or_else(|error| error.into_inner())
+            .tools
             .clone()
             .unwrap_or_default()
     }
 
-    pub(super) fn set_tools(&self, tools: Option<Vec<Tool>>) {
-        *self
+    pub(super) fn inventory_generation(&self) -> u64 {
+        self.catalogue
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .generation
+    }
+
+    pub(super) fn publish_tools(&self, generation: u64, tools: Vec<Tool>) -> bool {
+        let mut catalogue = self
             .catalogue
             .write()
-            .unwrap_or_else(|error| error.into_inner()) = tools;
+            .unwrap_or_else(|error| error.into_inner());
+        if catalogue.generation != generation {
+            return false;
+        }
+        catalogue.tools = Some(tools);
+        true
+    }
+
+    fn invalidate_tools(&self) {
+        let mut catalogue = self
+            .catalogue
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        catalogue.generation = catalogue.generation.wrapping_add(1);
+        catalogue.tools = None;
     }
 
     pub(super) fn admit(
@@ -135,6 +163,7 @@ impl Wire {
             .catalogue
             .read()
             .unwrap_or_else(|error| error.into_inner())
+            .tools
             .as_ref()
             .and_then(|tools| tools.iter().find(|tool| tool.name == name))
             .cloned()
@@ -185,6 +214,7 @@ impl Wire {
                 && self.alive()
                 && (self.approved)()
                 && catalogue
+                    .tools
                     .as_ref()
                     .is_some_and(|tools| tools.contains(&entry.tool))
             {
@@ -266,7 +296,7 @@ impl Transport<RoleClient> for CheckedPipes {
             Some(ServerJsonRpcMessage::Notification(notification))
                 if matches!(notification.notification, ServerNotification::ToolListChangedNotification(_))
         ) {
-            self.gate.set_tools(None);
+            self.gate.invalidate_tools();
             self.gate.list_changed.notify_one();
         }
         message
