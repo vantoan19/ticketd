@@ -221,7 +221,8 @@ test("refreshes clean content and preserves a draft when saved content changes",
       if (command === "list_projects" || command === "list_plans") return [];
       if (command === "activity_feed") return [];
       if (command === "find_tickets") return [saved];
-      if (command === "count_tickets") return bridgeDefault(command);
+      if (command === "count_tickets" || command === "workspace_status_columns")
+        return bridgeDefault(command);
       if (command === "show_ticket") return saved;
       if (command === "ticket_history") return [];
       if (command === "change_ticket" && args?.patch?.title) {
