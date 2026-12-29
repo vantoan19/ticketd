@@ -80,19 +80,22 @@ pub(crate) fn register_approved(
     changes_recovered: bool,
 ) -> Result<(), BridgeFailure> {
     for plugin in registry.list().map_err(failure)? {
-        for entry in &plugin.folder.servers {
-            if entry.remote().is_some() {
-                if register(
-                    broker,
-                    registry,
-                    plugin.clone(),
-                    entry.clone(),
-                    changes_recovered,
-                )
-                .is_err()
-                {
-                    tracing::warn!("could not load an approved plugin connector");
-                }
+        for entry in plugin
+            .folder
+            .servers
+            .iter()
+            .filter(|entry| entry.remote().is_some())
+        {
+            if register(
+                broker,
+                registry,
+                plugin.clone(),
+                entry.clone(),
+                changes_recovered,
+            )
+            .is_err()
+            {
+                tracing::warn!("could not load an approved plugin connector");
             }
         }
     }
