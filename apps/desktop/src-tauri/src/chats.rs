@@ -2400,6 +2400,9 @@ impl Chats {
         );
         summary.tracked_main_turn = tracked_main_turn;
         summary.planning = workspace.is_today_planning_chat(&chat.id)?;
+        if summary.first_ticket.is_some() {
+            summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+        }
         let live_requests: Vec<_> = live
             .interactions
             .iter()
@@ -2508,7 +2511,9 @@ impl Chats {
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
         let live = self.live_states();
-        let chats = folder_users(workspace)?;
+        let today = workspace.today_chat_rows()?;
+        let mut chats = folder_users(workspace)?;
+        chats.retain(|chat| visible_today_chat(chat, &today, &live));
         let projects = workspace.list_projects()?;
         let summarize =
             |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);
@@ -4204,6 +4209,71 @@ impl Chats {
     pub async fn send(&self, chat_id: &str, text: &str, mode: SendMode) -> Outcome<()> {
         text_argument(text, "The message")?;
         self.host()?.send(chat_id, None, text, mode).await?;
+        Ok(())
+    }
+
+    /// Send a fresh copy of the failed turn's input using the original attachment bytes.
+    pub async fn retry_message(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        message_id: &str,
+        attachment_ids: &[String],
+    ) -> Outcome<()> {
+        let host = self.host()?;
+        let (text, attachments) = {
+            let workspace = self.workspace()?;
+            let chat = workspace.chat(chat_id)?;
+            if chat.archived
+                || chat.trashed
+                || workspace
+                    .chat_latest_turn(chat_id)?
+                    .is_none_or(|turn| turn.id != turn_id || turn.state != ChatTurnState::Failed)
+            {
+                return Err(stale(
+                    "The Chat moved on. Open the Chat to see its latest turn.",
+                ));
+            }
+            let Some(ChatItem::Message(message)) =
+                workspace.chat_history_item(chat_id, message_id)?
+            else {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            };
+            if message.role != ChatRole::User || message.owner != ChatOwner::Main || message.queued
+            {
+                return Err(stale(
+                    "Open the Chat to find the message you want to send again.",
+                ));
+            }
+            let unavailable = || {
+                ChatFailure {
+                code: "gone",
+                message: "An original attachment is unavailable. Open Chat and attach the file before sending again.".into(),
+                prepared_worktree: None,
+            }
+            };
+            if message
+                .attachments
+                .iter()
+                .map(|file| &file.id)
+                .ne(attachment_ids.iter())
+            {
+                return Err(unavailable());
+            }
+            let attachments = attachment_ids
+                .iter()
+                .map(|id| {
+                    workspace
+                        .chat_attachment_content(chat_id, id)
+                        .map_err(|_| unavailable())
+                })
+                .collect::<Outcome<Vec<_>>>()?;
+            (message.text, attachments)
+        };
+        host.send_linking(chat_id, &text, SendMode::Auto, attachments, Vec::new())
+            .await?;
         Ok(())
     }
 

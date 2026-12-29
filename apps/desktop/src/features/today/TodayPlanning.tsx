@@ -31,7 +31,7 @@ import {
 } from "@/lib/api/today";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { read, useRead, useWrote } from "@/lib/workspace-reads";
-import type { GiveChoice } from "./TodayGivePicker";
+import type { GiveChoice } from "./use-today-recipients";
 import { useTodaySend } from "./use-today-send";
 
 const planningRead = read({

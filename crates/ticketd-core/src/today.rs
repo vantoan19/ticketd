@@ -1035,7 +1035,103 @@ pub struct TodayReminder {
     pub due: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct TodayTicketWork {
+    pub reference: String,
+    pub title: String,
+    pub agent: String,
+    pub device: Option<String>,
+    pub since: String,
+    pub last_word: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TodayCompletedTicket {
+    pub reference: String,
+    pub title: String,
+}
 impl Workspace {
+    pub fn today_device(&self) -> Result<(String, Option<String>), Error> {
+        Ok((
+            crate::chats::journal::workspace_generation(&self.connection)?,
+            crate::sync::known_desktop_name(&self.connection)?,
+        ))
+    }
+
+    /// CLI activity is evidence of recent work. There is no remote process to query.
+    pub fn today_ticket_work(
+        &self,
+        now: DateTime<impl TimeZone>,
+    ) -> Result<Vec<TodayTicketWork>, Error> {
+        let cutoff = (now - chrono::TimeDelta::hours(12)).to_rfc3339();
+        let mut statement = self.connection.prepare_cached(
+            "SELECT t.reference, t.title, o.actor, o.device_label,
+                    MIN(o.created_at), MAX(o.created_at)
+             FROM record_origins o JOIN tickets t ON t.id = o.ticket_id
+             WHERE t.trashed = 0 AND t.status = 'In progress'
+               AND o.channel = 'command_line' AND o.actor IS NOT NULL
+               AND o.actor COLLATE NOCASE NOT IN ('local-person', 'person')
+               AND julianday(o.created_at) > julianday(?1)
+             GROUP BY t.id, o.actor, o.device_label",
+        )?;
+        let rows = statement.query_map([cutoff], |row| {
+            Ok(TodayTicketWork {
+                reference: row.get(0)?,
+                title: row.get(1)?,
+                agent: row.get(2)?,
+                device: row.get(3)?,
+                since: row.get(4)?,
+                last_word: row.get(5)?,
+            })
+        })?;
+        rows.collect::<Result<_, _>>().map_err(Error::from)
+    }
+
+    /// Current ticket state and the latest actual status transition decide a completion.
+    pub fn today_completed_tickets(
+        &self,
+        day: NaiveDate,
+        zone: impl TimeZone,
+    ) -> Result<Vec<TodayCompletedTicket>, Error> {
+        let midnight = day
+            .and_hms_opt(4, 0, 0)
+            .and_then(|start| zone.from_local_datetime(&start).earliest())
+            .ok_or_else(|| invalid("the day starts at an invalid local time"))?;
+        let mut statement = self.connection.prepare_cached(
+            "SELECT t.reference, t.title, h.timestamp
+             FROM tickets t JOIN ticket_history h ON h.number = (
+                 SELECT h2.number FROM ticket_history h2
+                 WHERE h2.ticket_id = t.id AND h2.kind = 'status' AND h2.from_value <> h2.to_value
+                 ORDER BY h2.number DESC LIMIT 1
+             )
+             WHERE t.trashed = 0 AND t.status = 'Done' AND h.to_value = 'Done'
+               AND julianday(h.timestamp) >= julianday(?1)
+               AND NOT EXISTS (
+                   SELECT 1 FROM external_ownership o
+                   WHERE o.ticket_id = t.id AND o.authority = 'external'
+               )
+             ORDER BY julianday(h.timestamp) DESC, t.reference",
+        )?;
+        let rows = statement.query_map([midnight.to_rfc3339()], |row| {
+            Ok((
+                TodayCompletedTicket {
+                    reference: row.get(0)?,
+                    title: row.get(1)?,
+                },
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut completed = Vec::new();
+        for row in rows {
+            let (ticket, timestamp) = row?;
+            let parsed = DateTime::parse_from_rfc3339(&timestamp)
+                .map_err(|_| invalid("the completion time is invalid"))?;
+            if today_date(parsed.with_timezone(&zone).naive_local())? == day {
+                completed.push(ticket);
+            }
+        }
+        Ok(completed)
+    }
     pub fn today_desktop_rows(
         &self,
         bucket: TodayBucket,

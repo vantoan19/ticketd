@@ -870,6 +870,20 @@ pub async fn chat_send(
 }
 
 #[tauri::command]
+pub async fn chat_retry_message(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    turn_id: String,
+    message_id: String,
+    attachment_ids: Vec<String>,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .retry_message(&chat_id, &turn_id, &message_id, &attachment_ids)
+        .await
+}
+
+#[tauri::command]
 pub fn chat_capture_attachment(
     bridge: State<'_, ChatBridge>,
     attachment: AttachmentInput,
@@ -1884,6 +1898,7 @@ command_family![
     chat_earlier,
     chat_close,
     chat_send,
+    chat_retry_message,
     chat_capture_attachment: blocking,
     chat_export_attachment: blocking,
     chat_attachment_preview: blocking,

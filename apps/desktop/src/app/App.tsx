@@ -1,6 +1,9 @@
 import { todayClient } from "@/lib/api/today";
 import { describeFailure } from "@/lib/api/describe-failure";
-import { TodayMenusContext } from "@/features/today/today-context";
+import {
+  TodayMenusContext,
+  TodayWorkNavigation,
+} from "@/features/today/today-context";
 import {
   ARTIFACTS_PLACE_KEY,
   freshArtifactsPlace,
@@ -61,6 +64,8 @@ import {
 import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
+import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { workingRows } from "@/features/today/today-working-model";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
 import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
 import {
@@ -473,6 +478,8 @@ function PagePalette({
 }
 
 function AppContent() {
+  const inboxAttention = useInboxAttention();
+  const [todayWork, setTodayWork] = useState<{ reference: string }>();
   const workspaceReplaced = useReplaced();
   const [chatWorkspace, setChatWorkspace] = useState(0);
   const pageZoom = usePageZoom();
@@ -1110,6 +1117,10 @@ function AppContent() {
       nav.goTo("tickets");
     } else openView(target);
   };
+  function showTodayWork(reference: string) {
+    setTodayWork({ reference });
+    goTo("today");
+  }
   function actionReference() {
     const focused =
       document.activeElement instanceof Element
@@ -1148,10 +1159,28 @@ function AppContent() {
       if (!reference) return false;
       if (matchesShortcut(event, "ticket-add-today") && !createDisabledReason) {
         void todayClient
-          .write({
-            operation: "add",
-            target: { type: "record", kind: "ticket", id: reference },
-          })
+          .list()
+          .then(
+            (list) => {
+              if (
+                workingRows(list, inboxAttention, [], Date.now()).some(
+                  ({ tickets }) => tickets.has(reference),
+                )
+              ) {
+                showTodayWork(reference);
+                return;
+              }
+              return todayClient.write({
+                operation: "add",
+                target: { type: "record", kind: "ticket", id: reference },
+              });
+            },
+            () =>
+              todayClient.write({
+                operation: "add",
+                target: { type: "record", kind: "ticket", id: reference },
+              }),
+          )
           .then(
             () => reportChange(),
             (reason: unknown) => {
@@ -1599,6 +1628,7 @@ function AppContent() {
           }}
         >
           <ShellNavigation
+            showTodayWork={showTodayWork}
             setup={{
               newTicket: (trigger) => {
                 createTriggerRef.current = trigger;
@@ -2824,6 +2854,7 @@ function AppContent() {
                                                   onNewAgent={() =>
                                                     openAgents({ page: "new" })
                                                   }
+                                                  focusWork={todayWork}
                                                   projects={projects}
                                                   plans={plans}
                                                   onOpenRecord={({
@@ -3238,11 +3269,13 @@ function PageNavigation({
 
 /** The shell's two ways out of a view: a context graph, and one Settings page. */
 function ShellNavigation({
+  showTodayWork,
   graph,
   settings,
   setup,
   children,
 }: {
+  showTodayWork: (reference: string) => void;
   graph: NonNullable<ContextType<typeof ContextGraphNavigation>>;
   settings: NavigateSettings;
   /** What Set up ticketd starts outside Settings. */
@@ -3261,7 +3294,9 @@ function ShellNavigation({
       <SetupActionsContext.Provider value={actions}>
         <SteadyProvider context={ContextGraphNavigation} value={graph}>
           <TodayMenusContext.Provider value={!newTicketDisabledReason}>
-            {children}
+            <SteadyProvider context={TodayWorkNavigation} value={showTodayWork}>
+              {children}
+            </SteadyProvider>
           </TodayMenusContext.Provider>
         </SteadyProvider>
       </SetupActionsContext.Provider>

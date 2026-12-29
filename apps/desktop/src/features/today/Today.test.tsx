@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
@@ -269,7 +270,7 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
   expect(screen.getByRole("list", { name: "Available tickets" })).toBeTruthy();
 });
 
-test("a written to-do can be given away and undone before it reaches the Chat host", async () => {
+async function giveMenuForPrinter() {
   bridge.list.mockResolvedValue({
     day: "2026-12-29",
     rows: [
@@ -291,11 +292,61 @@ test("a written to-do can be given away and undone before it reaches the Chat ho
     name: "Give Call the printer to an agent",
   });
   fireEvent.keyDown(give, { key: "Enter" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+  return await screen.findByRole("menuitem", { name: "Codex" });
+}
+
+test("a written to-do can be given away and undone before it reaches the Chat host", async () => {
+  fireEvent.click(await giveMenuForPrinter());
   expect(screen.getByText("Starting Codex…")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(screen.queryByText("Starting Codex…")).toBeNull();
   expect(bridge.give).not.toHaveBeenCalled();
+});
+
+test("a failed dispatch keeps the to-do and retry repeats the same request", async () => {
+  bridge.give
+    .mockRejectedValueOnce(new Error("Codex needs a connection."))
+    .mockResolvedValueOnce({ chat_id: "one-chat", row: "print", notice: null });
+  bridge.giveStatus.mockResolvedValue({ state: "started" });
+  const choose = await giveMenuForPrinter();
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(choose);
+    await act(async () => vi.advanceTimersByTimeAsync(4_999));
+    expect(bridge.give).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole("alert").textContent).toContain("couldn’t start");
+    expect(
+      screen.getByRole("button", { name: "Call the printer" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => vi.advanceTimersByTimeAsync(5_500));
+    expect(bridge.give).toHaveBeenCalledTimes(2);
+    expect(bridge.give.mock.calls[0]?.[0]).toEqual(
+      bridge.give.mock.calls[1]?.[0],
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the to-do stays available when starting an agent offline", async () => {
+  const choose = await giveMenuForPrinter();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(choose);
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByRole("alert").textContent).toContain("You’re offline.");
+    expect(
+      screen.getByRole("button", { name: "Call the printer" }),
+    ).toBeTruthy();
+    expect(bridge.give).not.toHaveBeenCalled();
+  } finally {
+    online.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 function renderTodayGiving() {
@@ -408,4 +459,97 @@ test("Past opens three completed days and shows seven additional days", async ()
   expect(
     await screen.findByRole("button", { name: "Finished 10" }),
   ).toBeTruthy();
+});
+
+test("puts delegated and linked work in Working now without duplicate to-dos or remote Chat controls", async () => {
+  const day = "2026-12-29";
+  const time = "2026-12-29T09:30:00Z";
+  const rows = [
+    {
+      todo: {
+        id: "local",
+        target: { type: "text", words: "Print samples" },
+        bucket: { date: day },
+        origin: { actor: null },
+      },
+      source: { title: "Print samples" },
+      tick: null,
+    },
+    {
+      todo: {
+        id: "remote",
+        target: { type: "text", words: "Check receipts" },
+        bucket: { date: day },
+        origin: { actor: null },
+        delegation: {
+          agent_label: "Reviewer",
+          device_id: "studio",
+          device_label: "Studio Mac",
+          since: time,
+        },
+      },
+      source: { title: "Check receipts" },
+      tick: null,
+    },
+  ];
+  bridge.list.mockResolvedValue({ day, rows, device_id: "laptop" });
+  const running = {
+    id: "chat",
+    title: "Sample run",
+    today_todo_id: "local",
+    harness_name: "Codex",
+    retention: "active",
+    activity: "working",
+    needs_you: false,
+    muted: false,
+    created_at: time,
+    updated_at: time,
+    tickets: [],
+    status: { rank: "working", unseen: false, word: "Working" },
+    current_step: "Checking the samples",
+  } as const;
+  const model: Attention = {
+    chats: [{ ...running, tickets: [] }],
+    waitingChats: [],
+    entries: [],
+    loading: false,
+    error: null,
+    needsCount: 0,
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    reload() {},
+  };
+  render(
+    <InboxAttentionContext value={model}>
+      <Today />
+    </InboxAttentionContext>,
+    { wrapper: TestReads },
+  );
+  expect(await screen.findByText("Nothing to do right now")).toBeTruthy();
+  const working = within(screen.getByRole("list", { name: "Working now" }));
+  expect(working.getByRole("button", { name: "Print samples" })).toBeTruthy();
+  expect(working.getByText("Check receipts")).toBeTruthy();
+  expect(working.getByText(/Reviewer.*Studio Mac/)).toBeTruthy();
+  expect(working.getAllByRole("button", { name: /^Stop/ })).toHaveLength(1);
+  expect(
+    within(screen.getByRole("list", { name: "To-dos" })).queryAllByRole(
+      "listitem",
+    ),
+  ).toHaveLength(0);
+});
+
+test("counts and opens an unlisted ticket completed today", async () => {
+  bridge.list.mockResolvedValue({
+    day: "2026-12-29",
+    rows: [],
+    completed_tickets: [{ reference: "T-AB42", title: "Print labels" }],
+  });
+  const open = vi.fn();
+  render(<Today onOpenTicket={open} />, { wrapper: TestReads });
+  expect(await screen.findByText("All done for today")).toBeTruthy();
+  expect(screen.getByText(/1 of 1 done/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Print labels" }));
+  expect(open).toHaveBeenCalledWith("T-AB42");
 });

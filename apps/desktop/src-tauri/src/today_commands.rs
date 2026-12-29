@@ -7,8 +7,8 @@ use tauri::State;
 use ticketd_core::{
     WriteRequest, WriteResult,
     today::{
-        TodayAction, TodayBucket, TodayChange, TodayChoices, TodayPastDay, TodayReminderChange,
-        TodayRow, TodayTarget, TodayUpcomingDay,
+        TodayAction, TodayBucket, TodayChange, TodayChoices, TodayCompletedTicket, TodayPastDay,
+        TodayReminderChange, TodayRow, TodayTarget, TodayTicketWork, TodayUpcomingDay,
     },
 };
 
@@ -17,6 +17,10 @@ struct TodayList {
     day: chrono::NaiveDate,
     next_read_ms: u64,
     rows: Vec<TodayRow>,
+    device_id: String,
+    device_label: Option<String>,
+    ticket_work: Vec<TodayTicketWork>,
+    completed_tickets: Vec<TodayCompletedTicket>,
 }
 
 #[tauri::command]
@@ -74,7 +78,20 @@ fn today_list(bucket: Option<TodayBucket>) -> Result<TodayList, BridgeFailure> {
         .filter_map(|reminder| chrono::DateTime::parse_from_rfc3339(&reminder.due_at).ok())
         .map(|due| (due.with_timezone(&Local) - now).num_milliseconds().max(1) as u64)
         .fold(next_read_ms, u64::min);
+    let (device_id, device_label) = workspace.today_device()?;
+    let (ticket_work, completed_tickets) = if bucket.is_none() {
+        (
+            workspace.today_ticket_work(now)?,
+            workspace.today_completed_tickets(day, Local)?,
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
     Ok(TodayList {
+        device_id,
+        device_label,
+        ticket_work,
+        completed_tickets,
         day,
         next_read_ms,
         rows,

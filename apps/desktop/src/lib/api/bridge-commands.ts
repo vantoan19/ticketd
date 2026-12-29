@@ -207,6 +207,7 @@ export type BridgeCommand =
   | "chat_resolve_uncertain"
   | "chat_resume"
   | "chat_resume_queue"
+  | "chat_retry_message"
   | "chat_save_as_document"
   | "chat_schedule_continue"
   | "chat_search_records"

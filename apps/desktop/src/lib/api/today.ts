@@ -79,10 +79,28 @@ const rowSchema = lazySchema(() =>
     }),
   }),
 );
+const ticketWorkSchema = lazySchema(() =>
+  z.object({
+    reference: z.string(),
+    title: z.string(),
+    agent: z.string(),
+    device: z.string().nullable(),
+    since: z.string(),
+    last_word: z.string(),
+  }),
+);
+export type TodayTicketWork = z.infer<typeof ticketWorkSchema>;
+
 const listSchema = lazySchema(() =>
   z.object({
     day: z.iso.date(),
     next_read_ms: z.number().int().positive(),
+    device_id: z.string().optional(),
+    device_label: z.string().nullable().optional(),
+    ticket_work: z.array(ticketWorkSchema).optional(),
+    completed_tickets: z
+      .array(z.object({ reference: z.string(), title: z.string() }))
+      .optional(),
     rows: z.array(rowSchema),
   }),
 );

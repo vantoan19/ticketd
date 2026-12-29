@@ -250,7 +250,6 @@ export const linkedSubAgentSchema = z.object({
 export type LinkedSubAgent = z.infer<typeof linkedSubAgentSchema>;
 
 export const chatSummarySchema = z.object({
-  planning: z.boolean().optional(),
   id: z.string(),
   title: z.string(),
   /** Absent from older hosts; the mark then reads as an unknown harness. */
@@ -263,6 +262,11 @@ export const chatSummarySchema = z.object({
   turn_running: z.boolean().optional(),
   tracked_main_turn: z.boolean().optional(),
   today_todo_id: z.string().optional(),
+  planning: z.boolean().optional(),
+  started_agent_name: z.string().nullish(),
+  first_ticket_title: z.string().nullish(),
+  turn_started_at: z.string().nullish(),
+  continue_at: z.string().nullish(),
   legacy_ticket_request: z.enum(["approval", "question"]).nullish(),
   first_ticket: z.string().nullish(),
   project: projectRefSchema.nullish(),
@@ -1820,6 +1824,13 @@ export interface ChatClient {
     excluded?: string[],
     /** Whiteboard notes that go with it, as they are now. */
     notes?: string[],
+  ): Promise<void>;
+  /** Reuse the exact saved input and its attachments for the failed turn. */
+  retryMessage?(
+    id: string,
+    turnId: string,
+    messageId: string,
+    attachmentIds: readonly string[],
   ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;

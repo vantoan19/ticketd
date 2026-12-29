@@ -939,6 +939,18 @@ pub struct Summary {
     #[cfg_attr(test, ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub planning: bool,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_ticket_title: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_agent_name: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_started_at: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continue_at: Option<String>,
     pub legacy_ticket_request: Option<ChatInteractionKind>,
     pub first_ticket: Option<String>,
     /// The Chat's Project, as the header names its folder's Project.
@@ -4120,6 +4132,16 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         tracked_main_turn: false,
         today_todo_id: None,
         planning: false,
+        first_ticket_title: around.links.iter().find_map(|link| match link {
+            LinkedRecord::Ticket { title, .. } => Some(title.clone()),
+            _ => None,
+        }),
+        started_agent_name: None,
+        turn_started_at: chat
+            .active_turn
+            .as_ref()
+            .map(|turn| turn.started_at.clone()),
+        continue_at: chat.continue_at.clone(),
         legacy_ticket_request: None,
         first_ticket: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { reference, .. } => Some(reference.clone()),
