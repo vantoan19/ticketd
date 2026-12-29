@@ -406,7 +406,7 @@ impl Workspace {
                 } => (prior_uncertain, choice, false),
                 ChangeStart::Blocked { why } => return Err(not_sent(why).into()),
                 ChangeStart::Reused => (None, ToolChoice::Allow, true),
-                ChangeStart::Unavailable => {
+                ChangeStart::Unavailable | ChangeStart::Refused => {
                     return Err(not_sent(
                         "The calling Chat has ended. Review the ticket before publishing again.",
                     )

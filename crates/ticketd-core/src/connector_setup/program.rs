@@ -117,7 +117,11 @@ impl SharedProgramOrigin {
 pub(super) fn key_error(error: KeychainError) -> Error {
     match error {
         KeychainError::Locked => ConnectorFailure::KeychainLocked(error.guidance()),
-        _ => ConnectorFailure::KeychainUnavailable(error.guidance()),
+        KeychainError::Missing | KeychainError::Failed => {
+            ConnectorFailure::KeychainUnavailable(error.guidance())
+        }
+        #[cfg(any(target_os = "linux", test))]
+        KeychainError::Unavailable => ConnectorFailure::KeychainUnavailable(error.guidance()),
     }
     .into()
 }
@@ -318,18 +322,35 @@ impl Workspace {
         plugin: &ApprovedPlugin,
         server: &ServerEntry,
     ) -> Result<ProgramConnectorSignIn, Error> {
-        let (_, saved) = self.program_connector_snapshot(plugin, server)?;
+        match self.read_program_sign_in(plugin, server) {
+            Err(Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing)) => {
+                self.read_program_sign_in(plugin, server)
+            }
+            result => result,
+        }
+    }
+
+    fn read_program_sign_in(
+        &self,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<ProgramConnectorSignIn, Error> {
+        let (_, saved) =
+            self.read(|workspace| workspace.program_connector_snapshot(plugin, server))?;
         let program = saved.program.ok_or(ConnectorFailure::Damaged)?;
         let mut secrets = BTreeMap::new();
         for field in server.sign_in_fields.iter().filter(|field| field.secret) {
             let reference = saved
                 .program_keys
                 .get(&field.key)
-                .ok_or(ConnectorFailure::Changed)?;
-            secrets.insert(
-                field.key.clone(),
-                self.keys.read(*reference).map_err(key_error)?,
-            );
+                .ok_or(ConnectorFailure::ProgramKeyMissing)?;
+            let value = self.keys.read(*reference).map_err(|error| match error {
+                KeychainError::Missing => ConnectorFailure::ProgramKeyMissing.into(),
+                KeychainError::Locked | KeychainError::Failed => key_error(error),
+                #[cfg(any(target_os = "linux", test))]
+                KeychainError::Unavailable => key_error(error),
+            })?;
+            secrets.insert(field.key.clone(), value);
         }
         Ok(ProgramConnectorSignIn {
             settings: program.settings,

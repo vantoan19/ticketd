@@ -5,7 +5,10 @@ use std::{
 
 use rmcp::model::Tool;
 use ticketd_core::{
-    connector_setup::{ConnectorCredentials, ToolShape},
+    connector_setup::{
+        ConnectorCredentialError, ConnectorCredentials, ConnectorFailure, ProgramConnectorSignIn,
+        ToolShape,
+    },
     plugins::{Answer, Fault, Program, ReadFault, StartError},
 };
 
@@ -17,33 +20,67 @@ use super::{
 use crate::{FolderRemote, reads::READ_DEADLINE};
 
 pub(super) fn start_error(error: StartError) -> ReadError {
+    let (code, why) = match error {
+        StartError::Crashed => (
+            "program_stopped",
+            "The plugin program stopped repeatedly. Choose Try again to restart it.",
+        ),
+        StartError::NotApproved => (
+            "connection_changed",
+            "This plugin program revision is no longer approved.",
+        ),
+        StartError::MissingServer => (
+            "program_unavailable",
+            "This plugin has no program with this server name.",
+        ),
+        StartError::Timeout => (
+            "program_unavailable",
+            "The plugin program did not finish starting before the deadline.",
+        ),
+        StartError::NotStarted(_) => ("program_unavailable", "The plugin program could not start."),
+    };
     ReadError {
-        code: match error {
-            StartError::Crashed => "program_stopped",
-            StartError::NotApproved => "connection_changed",
-            _ => "program_unavailable",
-        },
-        why: error.to_string().into(),
+        code,
+        why: why.into(),
         next: "Open Settings → Plugins to check this program or try again.",
     }
 }
 
-fn read_fault(error: Fault) -> ReadError {
-    let code = match error {
-        Fault::NotSent(_) => "program_not_sent",
-        Fault::NoAnswer => "program_no_answer",
+pub(super) fn sign_in_error(error: ticketd_core::Error) -> ReadError {
+    match error {
+        ticketd_core::Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing) => {
+            credential_error(ConnectorCredentialError::SignInAgain)
+        }
+        ticketd_core::Error::ConnectorSignIn(
+            ConnectorFailure::KeychainLocked(why) | ConnectorFailure::KeychainUnavailable(why),
+        ) => credential_error(ConnectorCredentialError::NotNow(why)),
+        ticketd_core::Error::ConnectorSignIn(ConnectorFailure::Changed) => connection_changed(),
+        _ => unavailable(),
+    }
+}
+
+pub(super) fn read_fault(error: Fault) -> ReadError {
+    let (code, why) = match error {
+        Fault::NotSent(_) => (
+            "program_not_sent",
+            "The plugin program did not send the request.",
+        ),
+        Fault::NoAnswer => (
+            "program_no_answer",
+            "The plugin program did not return an answer.",
+        ),
         Fault::Error { said, wait, .. } => {
             return service_read_fault(ReadFault::from_message(&said, wait));
         }
     };
     ReadError {
         code,
-        why: error.to_string().into(),
+        why: why.into(),
         next: "Check the program and the signed-in account in Settings → Plugins.",
     }
 }
 
-fn service_read_fault(fault: ReadFault) -> ReadError {
+pub(super) fn service_read_fault(fault: ReadFault) -> ReadError {
     let (code, why, next) = match fault {
         ReadFault::SignIn => (
             "sign_in_again",
@@ -78,26 +115,35 @@ fn service_read_fault(fault: ReadFault) -> ReadError {
 }
 
 impl RemoteRead {
-    async fn pinned_program(
+    pub(super) async fn program_sign_in(
         &self,
         adapter: &FolderRemote,
         binding: &ConnectorCredentials,
-        permit: &ReadPermit,
-    ) -> Result<Program, ReadError> {
+    ) -> Result<ProgramConnectorSignIn, ReadError> {
         let (plugin, server) = adapter.approved_program();
         let (plugin, server) = (plugin.clone(), server.clone());
         let store = self.workspace.clone();
         let sign_in = tokio::task::spawn_blocking(move || {
             let workspace = store().map_err(|_| unavailable())?;
             workspace
-                .read(|workspace| workspace.program_connector_sign_in(&plugin, &server))
-                .map_err(|_| connection_changed())
+                .program_connector_sign_in(&plugin, &server)
+                .map_err(sign_in_error)
         })
         .await
         .map_err(|_| unavailable())??;
         if sign_in.revision() != binding.revision() {
             return Err(connection_changed());
         }
+        Ok(sign_in)
+    }
+
+    async fn pinned_program(
+        &self,
+        adapter: &FolderRemote,
+        binding: &ConnectorCredentials,
+        permit: &ReadPermit,
+    ) -> Result<Program, ReadError> {
+        let sign_in = self.program_sign_in(adapter, binding).await?;
         permit.check()?;
         let program = adapter
             .open_program(sign_in.given())
@@ -227,19 +273,35 @@ impl RemoteRead {
                 Delivery::Unsent(take_error(&fail).unwrap_or_else(|| read_fault(error)))
             }
             Ok(Answer::Withheld {
-                succeeded: true, ..
-            }) => Delivery::Confirmed(None),
+                succeeded: true,
+                reason,
+            }) => Delivery::Withheld(reason.into()),
             Ok(Answer::Result(answer)) if answer.is_error != Some(true) => {
                 match serde_json::to_value(answer)
                     .ok()
                     .and_then(|value| self.adapter.project_change(&call, value).ok())
                 {
-                    Some(answer) => Delivery::Confirmed(Some(answer)),
+                    Some(answer) => Delivery::Confirmed(answer),
                     None => Delivery::Unconfirmed,
                 }
             }
-            _ => Delivery::Unconfirmed,
+            Err(error @ Fault::Error { .. }) => uncertain_fault(read_fault(error)),
+            Ok(Answer::Result(answer)) => {
+                uncertain_fault(service_read_fault(ReadFault::from_result(&answer)))
+            }
+            Err(Fault::NoAnswer)
+            | Ok(Answer::Withheld {
+                succeeded: false, ..
+            }) => Delivery::Unconfirmed,
         }
+    }
+}
+
+fn uncertain_fault(error: ReadError) -> Delivery {
+    if matches!(error.code, "sign_in_again" | "rate_limited") {
+        Delivery::UnconfirmedWithGuidance(error)
+    } else {
+        Delivery::Unconfirmed
     }
 }
 

@@ -299,6 +299,14 @@ pub struct ReadError {
 }
 
 impl ReadError {
+    fn recovery(&self) -> Option<ReadRecovery> {
+        match self.code {
+            "disconnected" => Some(ReadRecovery::Connect),
+            "sign_in_again" => Some(ReadRecovery::SignInAgain),
+            _ => None,
+        }
+    }
+
     fn denies_automation(&self) -> bool {
         matches!(
             self.code,
@@ -536,6 +544,12 @@ impl ReadBroker {
             .iter()
             .map(|(alias, id)| (id.clone(), alias.clone()))
             .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_completion_workspace(mut self, open: Arc<OpenWorkspace>) -> Self {
+        self.changes.completion_workspace = Some(open);
+        self
     }
 
     pub fn new(
@@ -924,19 +938,6 @@ impl ReadBroker {
                         "Too many active connector calls. Wait for a result and try again.",
                     );
                 }
-                let Some(lane) = self
-                    .directory
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .lanes
-                    .get(connector)
-                    .and_then(|lane| lane.clone().try_acquire_owned().ok())
-                else {
-                    return AppReply::error(
-                        "busy",
-                        "This connector has four active reads. Wait for a result and try again.",
-                    );
-                };
                 let (answer, result) = watch::channel(None);
                 calls.entries.insert(
                     id,
@@ -949,26 +950,35 @@ impl ReadBroker {
                         finished: None,
                     },
                 );
-                (result, Some(lane))
+                (result, Some(()))
             }
         };
-        if let Some(lane) = worker {
+        if worker.is_some() {
             let broker = self.clone();
             let worker_admission = admission.clone();
-            tokio::spawn(async move {
-                let _lane = lane;
-                broker
-                    .run_read(ReadWork {
-                        admission: worker_admission,
-                        id,
-                        turn,
-                        generation,
-                        prepared,
-                        server,
-                        shape,
-                    })
-                    .await;
-            });
+            let span = tracing::debug_span!(
+                parent: None,
+                "connector read",
+                call_id = %id,
+                chat_id = %worker_admission.caller.chat_id,
+                automation_run_id = worker_admission.caller.run_id.as_deref(),
+            );
+            tokio::spawn(tracing::Instrument::instrument(
+                async move {
+                    broker
+                        .run_read(ReadWork {
+                            admission: worker_admission,
+                            id,
+                            turn,
+                            generation,
+                            prepared,
+                            server,
+                            shape,
+                        })
+                        .await;
+                },
+                span,
+            ));
         }
         self.wait(result, id, 0, &admission).await
     }
@@ -1002,11 +1012,38 @@ impl ReadBroker {
             .await;
         let result = match authorization {
             Ok(policy) => {
-                self.send_read(&server, &shape, &prepared, policy, &permit, &mut shutdown)
-                    .await
+                let slot = self
+                    .directory
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .lanes
+                    .get(shape.connector.as_ref())
+                    .and_then(|lane| lane.clone().try_acquire_owned().ok());
+                if let Some(_slot) = slot {
+                    self.send_read(&server, &shape, &prepared, policy, &permit, &mut shutdown)
+                        .await
+                } else {
+                    Err(ReadError {
+                        code: "busy",
+                        why: "This connector has four active reads.".into(),
+                        next: "Wait for a result and use --again to request another read.",
+                    })
+                }
             }
             Err(error) => Err(error),
         };
+        if let Err(error) = &result
+            && error.code == "busy"
+        {
+            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = calls.entries.remove(&id) {
+                entry
+                    .answer
+                    .send_replace(Some(Arc::new(CallOutcome::failed(id, error.clone()))));
+            }
+            calls.aliases.retain(|_, original| *original != id);
+            return;
+        }
         let (outcome, target) = match result {
             Ok(answer) => (
                 CallOutcome::made(id, answer.text, answer.link),
@@ -1034,11 +1071,7 @@ impl ReadBroker {
                 tool: prepared.tool.into(),
                 target,
                 why: outcome.error.as_ref().map(|error| error.why.to_string()),
-                recovery: outcome.error.as_ref().and_then(|error| match error.code {
-                    "disconnected" => Some(ReadRecovery::Connect),
-                    "sign_in_again" => Some(ReadRecovery::SignInAgain),
-                    _ => None,
-                }),
+                recovery: outcome.error.as_ref().and_then(ReadError::recovery),
             },
         };
         let saved =
@@ -1251,18 +1284,26 @@ impl ReadBroker {
         admission: &ReadAdmission,
     ) -> AppReply {
         let mut shutdown = self.shutdown.subscribe();
-        let page = tokio::select! {
+        let outcome = tokio::select! {
             biased;
             _ = shutdown.wait_for(|ended| *ended) => return app_error(ReadError::stopped()),
             result = tokio::time::timeout(WAIT_FOR_RESULT, result.wait_for(Option::is_some)) => match result {
-                Ok(Ok(outcome)) => outcome.as_ref().map(|outcome| outcome.page(from)),
+                Ok(Ok(outcome)) => outcome.as_ref().cloned(),
                 _ => None,
             },
         };
         if !admission.is_current() {
             return app_error(ReadError::stopped());
         }
-        reply(page.unwrap_or_else(|| CallPage::waiting(requested)))
+        if let Some(error) = outcome.as_ref().and_then(|outcome| outcome.error.as_ref())
+            && error.code == "busy"
+        {
+            return app_error(error.clone());
+        }
+        reply(outcome.map_or_else(
+            || CallPage::waiting(requested),
+            |outcome| outcome.page(from),
+        ))
     }
 }
 

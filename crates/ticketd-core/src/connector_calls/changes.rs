@@ -6,7 +6,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use super::{
-    CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ToolChoice, automation, policy,
+    CHANGE_STEP_RECORD, CallState, CallStep, ConnectorToolKey, ReadRecovery, ToolChoice,
+    automation, policy,
 };
 use crate::{
     ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
@@ -210,6 +211,7 @@ pub enum ChangeStart {
         choice: ToolChoice,
     },
     Reused,
+    Refused,
     Blocked {
         why: &'static str,
     },
@@ -220,6 +222,9 @@ pub enum ChangeStart {
 pub enum ChangeEnd {
     Made {
         link: Option<String>,
+    },
+    MadeWithheld {
+        why: Cow<'static, str>,
     },
     MadeUnattached {
         link: Option<String>,
@@ -236,6 +241,16 @@ pub enum ChangeEnd {
     },
     NotConfirmed {
         why: Cow<'static, str>,
+    },
+    SignInRequired {
+        why: Cow<'static, str>,
+        next: &'static str,
+        recovery: ReadRecovery,
+    },
+    UnconfirmedWithGuidance {
+        why: Cow<'static, str>,
+        next: &'static str,
+        recovery: Option<ReadRecovery>,
     },
 }
 
@@ -258,6 +273,18 @@ impl Workspace {
         &mut self,
         call: &NewChange,
         shape_changed: bool,
+        still_current: impl FnOnce() -> bool,
+    ) -> Result<ChangeStart, Error> {
+        self.open_connector_change_with_refusal(call, shape_changed, None, still_current)
+    }
+
+    /// An unavailable sign-in can end an otherwise valid request at admission.
+    /// The pending row, Step and later note are written in the same transaction.
+    pub fn open_connector_change_with_refusal(
+        &mut self,
+        call: &NewChange,
+        shape_changed: bool,
+        refusal: Option<ChangeEnd>,
         still_current: impl FnOnce() -> bool,
     ) -> Result<ChangeStart, Error> {
         self.chat_write(|db| {
@@ -313,6 +340,10 @@ impl Workspace {
                         call.participant_id, call.owner.run_id, call.agent_id, call.advice_lead_chat_id,
                         call.target, call.owner.generation, call.fingerprint, call.place, call.review.kind.name()],
             )?;
+            if call.review.revision.is_empty() && let Some(refusal) = &refusal {
+                finish(db, &id, &Terminal::from(refusal.clone()))?;
+                return Ok(ChangeStart::Refused);
+            }
             let choice = policy::current_choice(db, &call.review)?;
             let prior_uncertain = latest_uncertain(db, call)?;
             let automation = call.owner.run_id.is_some();
@@ -334,6 +365,10 @@ impl Workspace {
                           else { "The person can review its tool settings." },
                 }))?;
                 return Ok(ChangeStart::Blocked { why });
+            }
+            if let Some(refusal) = refusal {
+                finish(db, &id, &Terminal::from(refusal))?;
+                return Ok(ChangeStart::Refused);
             }
             let choice = if automation { ToolChoice::Allow } else { choice };
             Ok(ChangeStart::Opened { prior_uncertain, choice })
@@ -817,10 +852,12 @@ pub(crate) fn read_allowed(
     match (selected, approval) {
         (ToolChoice::Block, _) => Ok(false),
         (ToolChoice::Allow, None) => Ok(true),
-        (_, Some(approval)) if approval.tool_review.as_ref() == Some(key) => {
+        (ToolChoice::Allow | ToolChoice::Ask, Some(approval))
+            if approval.tool_review.as_ref() == Some(key) =>
+        {
             approval_is_current(db, chat, approval, selected)
         }
-        _ => Ok(false),
+        (ToolChoice::Allow, Some(_)) | (ToolChoice::Ask, _) => Ok(false),
     }
 }
 
@@ -855,6 +892,7 @@ struct Terminal {
     link: Option<String>,
     why: Option<Cow<'static, str>>,
     next: Option<&'static str>,
+    recovery: Option<ReadRecovery>,
 }
 
 impl Terminal {
@@ -864,6 +902,7 @@ impl Terminal {
             link: None,
             why: Some(APPROVAL_WHY.into()),
             next: Some(UNKNOWN_NEXT),
+            recovery: None,
         }
     }
 }
@@ -876,30 +915,64 @@ impl From<ChangeEnd> for Terminal {
                 link,
                 why: None,
                 next: None,
+                recovery: None,
+            },
+            ChangeEnd::MadeWithheld { why } => Self {
+                state: CallState::Made,
+                link: None,
+                why: Some(why),
+                next: None,
+                recovery: None,
+            },
+            ChangeEnd::SignInRequired {
+                why,
+                next,
+                recovery,
+            } => Self {
+                state: CallState::NotMade,
+                link: None,
+                why: Some(why),
+                next: Some(next),
+                recovery: Some(recovery),
+            },
+            ChangeEnd::UnconfirmedWithGuidance {
+                why,
+                next,
+                recovery,
+            } => Self {
+                state: CallState::NotConfirmed,
+                link: None,
+                why: Some(why),
+                next: Some(next),
+                recovery,
             },
             ChangeEnd::MadeUnattached { link, why, next } => Self {
                 state: CallState::Made,
                 link,
                 why: Some(why),
                 next: Some(next),
+                recovery: None,
             },
             ChangeEnd::Blocked { why, next } => Self {
                 state: CallState::Blocked,
                 link: None,
                 why: Some(why),
                 next: Some(next),
+                recovery: None,
             },
             ChangeEnd::NotMade { why, next } => Self {
                 state: CallState::NotMade,
                 link: None,
                 why: Some(why),
                 next: Some(next),
+                recovery: None,
             },
             ChangeEnd::NotConfirmed { why } => Self {
                 state: CallState::NotConfirmed,
                 link: None,
                 why: Some(why),
                 next: Some(UNKNOWN_NEXT),
+                recovery: None,
             },
         }
     }
@@ -936,7 +1009,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         tool,
         target,
         why: end.why.as_ref().map(ToString::to_string),
-        recovery: None,
+        recovery: end.recovery,
     };
     crate::chats::observe(
         db,

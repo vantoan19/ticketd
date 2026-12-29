@@ -147,6 +147,7 @@ pub struct ChangePoll {
 }
 
 use std::{
+    borrow::Cow,
     future::Future,
     pin::Pin,
     sync::{
@@ -158,7 +159,7 @@ use std::{
 
 use reqwest::Client;
 use rmcp::{
-    RoleClient, ServiceExt,
+    RoleClient, ServiceError, ServiceExt,
     model::{CallToolRequestParams, CallToolResponse, Tool},
     service::RunningService,
     transport::{
@@ -177,6 +178,8 @@ use ticketd_core::{
 
 use super::{OpenWorkspace, ReadPermit, ReadServer, changed_tool};
 use crate::linear::RESPONSE_LIMIT;
+use ticketd_core::plugins::ReadFault;
+
 use mcp::{
     Fault, InventoryClient, connection_changed, credential_error, discovery_timeout,
     initialize_fault, inventory, load_credential, safe_value, service_fault, unavailable,
@@ -203,7 +206,9 @@ pub(super) struct CredentialPin {
 pub(super) enum Delivery {
     Unsent(ReadError),
     Unconfirmed,
-    Confirmed(Option<ReadAnswer>),
+    UnconfirmedWithGuidance(ReadError),
+    Confirmed(ReadAnswer),
+    Withheld(Cow<'static, str>),
 }
 
 pub(super) async fn open_line(
@@ -467,28 +472,20 @@ impl RemoteRead {
 
     pub(super) async fn pin_change(
         &self,
-        tool: &str,
+        tool: &ReadTool,
         call: &PreparedChange,
     ) -> Result<CredentialPin, ReadError> {
+        check_input(tool.input.clone(), call.input.clone()).await?;
         let binding = self.credentials().await?;
         let secret = load_credential(binding.clone(), None).await?;
-        if !safe_value(
-            &(
-                &call.input,
-                &call.place,
-                &call.target,
-                &call.action,
-                &call.preview,
-            ),
-            &secret,
-            None,
-        ) {
+        let preview = change_preview(call);
+        if !safe_value(&preview, &secret, None) {
             return Err(withheld());
         }
         let schema = self
             .selected(self.change_tools(), binding.tools())
             .into_iter()
-            .find(|(entry, _)| entry.tool == tool)
+            .find(|(entry, _)| entry.tool == tool.tool)
             .ok_or_else(changed_tool)?
             .1;
         let input = call.input.clone();
@@ -509,20 +506,32 @@ impl RemoteRead {
                 .write_program(adapter, tool, call, permit, pin.binding, effect)
                 .await;
         }
+        // Approval and comparison may outlive the token, but the account and
+        // reviewed binding must still be the ones pinned to this change.
+        let secret = match load_credential(pin.binding.clone(), None).await {
+            Ok(secret) if safe_value(&change_preview(&call), &secret, Some(&pin.secret)) => secret,
+            Ok(_) => return Delivery::Unsent(withheld()),
+            Err(error) => return Delivery::Unsent(error),
+        };
+        let previous = pin.secret;
+        let pin = CredentialPin {
+            binding: pin.binding,
+            secret,
+        };
         let wire_tool = self.adapter.wire_tool(tool);
         let write = Arc::new(WriteDispatch::new(wire_tool, call.input.clone(), effect));
         let (line, inventory) = match open_line(
             self.adapter.clone(),
             pin.binding.clone(),
             &pin.secret,
-            None,
+            Some(&previous),
             &permit,
             Some(write.clone()),
         )
         .await
         {
             Ok(line) => line,
-            Err(error) => return Delivery::Unsent(error.guidance()),
+            Err(error) => return Delivery::Unsent(pin.guidance(error).await),
         };
         if !self
             .live(self.change_tools(), &pin.binding, &inventory)
@@ -536,13 +545,13 @@ impl RemoteRead {
                 &line,
                 &inventory,
                 &pin,
-                None,
+                Some(&previous),
                 Some(&call.input),
                 Some(&write),
             )
             .await
         {
-            return Delivery::Unsent(error.guidance());
+            return Delivery::Unsent(pin.guidance(error).await);
         }
         let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
         let result =
@@ -552,12 +561,14 @@ impl RemoteRead {
         if !started {
             return Delivery::Unsent(rejected.unwrap_or_else(unavailable));
         }
-        let Ok(Ok(mut value)) = result else {
-            return Delivery::Unconfirmed;
+        let mut value = match result {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return pin.uncertain(error).await,
+            Err(_) => return Delivery::Unconfirmed,
         };
         let mut remaining_polls = 20;
         let mut original_status_input = None;
-        while safe_value(&value, &pin.secret, None)
+        while safe_value(&value, &pin.secret, Some(&previous))
             && let Some(poll) = self.adapter.poll_change(&value)
         {
             let original: &Input = original_status_input.get_or_insert_with(|| poll.input.clone());
@@ -575,7 +586,7 @@ impl RemoteRead {
             let Ok(schema) = self.hidden_schema(poll.tool, &pin.binding, &inventory) else {
                 return Delivery::Unconfirmed;
             };
-            if !safe_value(&poll.input, &pin.secret, None) {
+            if !safe_value(&poll.input, &pin.secret, Some(&previous)) {
                 return Delivery::Unconfirmed;
             }
             let next = async {
@@ -586,20 +597,23 @@ impl RemoteRead {
             };
             let response = tokio::time::timeout_at(deadline, next).await;
             write.end_status();
-            let Ok(Ok(response)) = response else {
-                return Delivery::Unconfirmed;
+            let response = match response {
+                Ok(Ok(value)) => value,
+                Ok(Err(error)) => return pin.uncertain(error).await,
+                Err(_) => return Delivery::Unconfirmed,
             };
             if !self.adapter.change_status_matches(original, &response) {
                 return Delivery::Unconfirmed;
             }
             value = response;
         }
-        let safe = safe_value(&value, &pin.secret, None) && self.adapter.safe_projection(&value);
+        let safe = safe_value(&value, &pin.secret, Some(&previous))
+            && self.adapter.safe_projection(&value);
         match self.adapter.project_change(&call, value) {
-            Ok(answer) if safe && safe_answer(&answer, &pin.secret, None) => {
-                Delivery::Confirmed(Some(answer))
+            Ok(answer) if safe && safe_answer(&answer, &pin.secret, Some(&previous)) => {
+                Delivery::Confirmed(answer)
             }
-            Ok(_) => Delivery::Confirmed(None),
+            Ok(_) => Delivery::Withheld(withheld().why),
             Err(_) => Delivery::Unconfirmed,
         }
     }
@@ -664,7 +678,12 @@ impl RemoteRead {
         let response = tokio::select! {
             biased;
             error = watch_binding(&pin.binding, permit) => return Err(error.into()),
-            response = line.call_tool_once(request) => response.map_err(service_fault)?,
+            response = line.call_tool_once(request) => response.map_err(|error| match error {
+                ServiceError::McpError(error) if self.adapter.folder().is_some() => {
+                    program::service_read_fault(ReadFault::from_message(&error.message, None)).into()
+                }
+                error => service_fault(error),
+            })?,
         };
         if line.service().0.load(Ordering::Acquire) {
             return Err(changed_tool().into());
@@ -679,6 +698,9 @@ impl RemoteRead {
             return Err(unexpected().into());
         };
         let failed = response.is_error == Some(true);
+        if failed && self.adapter.folder().is_some() {
+            return Err(program::service_read_fault(ReadFault::from_result(&response)).into());
+        }
         let response = serde_json::to_value(response).map_err(|_| unexpected())?;
         if !safe_value(&response, &pin.secret, previous) || !self.adapter.safe_projection(&response)
         {
@@ -723,9 +745,54 @@ impl RemoteRead {
             secret: load_credential(binding.clone(), refused).await?,
             binding,
         };
-        self.attempt_read(&retry, Some(&first.secret), permit, call)
+        match self
+            .attempt_read(&retry, Some(&first.secret), permit, call)
             .await
-            .map_err(Fault::guidance)
+        {
+            Ok(answer) => Ok(answer),
+            Err(error) => Err(retry.guidance(error).await),
+        }
+    }
+}
+
+fn change_preview(call: &PreparedChange) -> impl serde::Serialize + '_ {
+    (
+        &call.input,
+        &call.place,
+        &call.target,
+        &call.action,
+        &call.preview,
+    )
+}
+
+impl CredentialPin {
+    async fn guidance(&self, fault: Fault) -> ReadError {
+        match fault {
+            Fault::Unauthorized => {
+                match load_credential(self.binding.clone(), Some(self.secret.clone())).await {
+                    Ok(_) => ReadError {
+                        code: "connection_unavailable",
+                        why: "The service refused the sign-in used for this call.".into(),
+                        next: "Check the item in the service before making another call.",
+                    },
+                    Err(error) => error,
+                }
+            }
+            Fault::SessionEnded | Fault::Read(_) => fault.guidance(),
+        }
+    }
+
+    async fn uncertain(&self, fault: Fault) -> Delivery {
+        match fault {
+            Fault::Unauthorized => Delivery::UnconfirmedWithGuidance(self.guidance(fault).await),
+            Fault::Read(error) if error.code == "rate_limited" => {
+                Delivery::UnconfirmedWithGuidance(ReadError {
+                    next: "Check the item in the service before making another change.",
+                    ..error
+                })
+            }
+            Fault::SessionEnded | Fault::Read(_) => Delivery::Unconfirmed,
+        }
     }
 }
 
@@ -733,12 +800,10 @@ async fn call_once(
     line: &RunningService<RoleClient, InventoryClient>,
     tool: &str,
     input: Input,
-) -> Result<Value, ReadError> {
-    let (is_error, result) = complete_call(line, tool, input)
-        .await
-        .map_err(Fault::guidance)?;
+) -> Result<Value, Fault> {
+    let (is_error, result) = complete_call(line, tool, input).await?;
     if is_error {
-        return Err(unexpected());
+        return Err(unexpected().into());
     }
     Ok(result)
 }
