@@ -58,6 +58,8 @@ After seven days, a review moves under **Reviews older than seven days** and no 
 - Get up to three day suggestions from a saved Agent or Chat app. Adding suggested work or giving it to an agent takes your approval. Skip removes the suggestion for the day. The helper, suggestions and planning Chats stay on this computer.
 - Weekday suggestions require opt-in and run once after the chosen time if you have not asked that day. The app stays in the tray for them. Antigravity suggestions start only when you ask.
 - A suggestion turn can record a suggestion or a question. It cannot change a to-do or ticket, start another agent, or grant a permission. On Claude Code and Codex, it uses the same tool restrictions as unattended Automations with all optional tools off.
+- Write to the helper on Today, Past or Upcoming. It can read days and edit the list. The reply shows what actually changed. Undo restores edits whose saved values still match, and preserves newer changes. An unanswered suggestion is replaced by a fresh set.
+- The helper can ask a question with choices, or offer one next step. A person’s planning message can authorize a start for a named to-do and recipient, or send the supplied answer to a named question. Permissions always require the person. In another Chat, a proposed start appears as a suggestion on Today.
 - A backup restores the list, including earlier days and review decisions. Full-workspace JSON exports include the same Today records.
 
 ### Context management

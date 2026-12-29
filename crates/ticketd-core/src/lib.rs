@@ -499,7 +499,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans or whiteboards"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]

@@ -1089,3 +1089,111 @@ fn weekday_suggestions_are_opt_in_and_consider_the_whole_day() {
     );
     assert!(ws.planning_weekday_due(at(30, 8)).unwrap());
 }
+
+#[test]
+fn one_planning_undo_restores_unchanged_rows_and_preserves_later_edits() {
+    use ticketd_core::{NewChat, today::PlanningHelper};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("undo.sqlite3");
+    let mut human = Workspace::open(&path).unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+    let bucket = TodayBucket::Date(day);
+    let add = |who: &mut Workspace, id: &str, words: &str| {
+        change(
+            who,
+            id,
+            TodayAction::Add {
+                target: TodayTarget::Text {
+                    words: words.into(),
+                },
+                note: None,
+                day: Some(bucket),
+                tomorrow: false,
+            },
+        )
+        .todo
+        .id
+    };
+    let edit = |who: &mut Workspace, request: &str, row: &str, words: &str| {
+        change(
+            who,
+            request,
+            TodayAction::Change {
+                row: row.into(),
+                words: Some(words.into()),
+                note: None,
+                day: None,
+                tomorrow: false,
+                before: None,
+                after: None,
+            },
+        )
+    };
+    let first = add(&mut human, "first", "Call the printer");
+    let second = add(&mut human, "second", "Review the layout");
+    let chat = human
+        .planning_chat(
+            day,
+            &PlanningHelper::App { id: "codex".into() },
+            NewChat {
+                title: Some("Plan today".into()),
+                harness: "codex".into(),
+                execution_folder: dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let suggestion = human.begin_planning_turn(&chat.id).unwrap();
+    human
+        .record_day_suggestion(
+            &chat.id,
+            &suggestion,
+            "Try ink",
+            "The old tin is empty",
+            None,
+        )
+        .unwrap();
+    human.finish_planning_turn(&suggestion, "finished").unwrap();
+    let mut agent = Workspace::open(&path).unwrap();
+    let claim = human
+        .begin_planning_message(&chat.id, "Make both shorter", true)
+        .unwrap();
+    agent.act_for_planning_turn(&chat.id, &claim).unwrap();
+    edit(&mut agent, "agent-a", &first, "Call");
+    edit(&mut agent, "agent-b", &first, "Printer");
+    edit(&mut agent, "agent-c", &second, "Layout");
+    agent
+        .record_day_suggestion(
+            &chat.id,
+            &claim,
+            "Check the proof",
+            "The printer sent it",
+            None,
+        )
+        .unwrap();
+    human.finish_planning_turn(&claim, "finished").unwrap();
+    assert_eq!(
+        human.day_suggestions(day).unwrap()[0].title,
+        "Check the proof"
+    );
+    edit(
+        &mut human,
+        "human-edit",
+        &second,
+        "Review pages two and three",
+    );
+    let result = human.undo_planning_changes(&chat.id, &claim).unwrap();
+    assert_eq!((result.restored, result.skipped), (1, 1));
+    let rows = human.today_list(bucket).unwrap();
+    assert_eq!(rows[0].source.title, "Call the printer");
+    assert_eq!(rows[1].source.title, "Review pages two and three");
+    assert_eq!(
+        human
+            .undo_planning_changes(&chat.id, &claim)
+            .unwrap()
+            .restored,
+        0
+    );
+}

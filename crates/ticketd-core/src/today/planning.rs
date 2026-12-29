@@ -93,6 +93,8 @@ pub struct PlanningTurn {
     pub state: String,
     pub started_at: i64,
     pub question: Option<String>,
+    pub helper: PlanningHelper,
+    pub message: Option<String>,
     pub suggested: bool,
 }
 
@@ -105,6 +107,7 @@ pub struct DaySuggestion {
     pub reason: String,
     pub recipient: Option<String>,
     pub helper_name: String,
+    pub row: Option<String>,
 }
 
 const CLAIM_PREFIX: &str = "today-suggest:";
@@ -263,14 +266,20 @@ impl Workspace {
     pub fn latest_planning_turn(&self, day: NaiveDate) -> Result<Option<PlanningTurn>, Error> {
         Ok(self.connection.query_row(
             "SELECT t.id, t.chat_id, t.state, t.started_at, t.question,
-                EXISTS(SELECT 1 FROM today_suggestions s WHERE s.turn_id = t.id) FROM today_planning_turns t
-             JOIN today_planning_chats c ON c.chat_id = t.chat_id WHERE c.day = ?1
+                EXISTS(SELECT 1 FROM today_suggestions s WHERE s.turn_id = t.id), c.helper, m.message
+             FROM today_planning_turns t JOIN today_planning_chats c ON c.chat_id = t.chat_id
+             LEFT JOIN today_planning_messages m ON m.turn_id = t.id WHERE c.day = ?1
              ORDER BY t.seq DESC LIMIT 1",
-            [day.to_string()], |row| Ok(PlanningTurn {
-                id: row.get(0)?, chat_id: row.get(1)?, state: row.get(2)?,
-                started_at: row.get(3)?, question: row.get(4)?, suggested: row.get(5)?,
-            }),
-        ).optional()?)
+            [day.to_string()], |row| Ok((
+                row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
+                row.get(5)?, row.get::<_, String>(6)?, row.get(7)?,
+            )),
+        ).optional()?.map(|(id, chat_id, state, started_at, question, suggested, helper, message)| {
+            Ok(PlanningTurn {
+                id, chat_id, state, started_at, question, suggested,
+                helper: serde_json::from_str(&helper)?, message,
+            })
+        }).transpose()?)
     }
 
     pub fn working_planning_turn(&self, chat: &str) -> Result<Option<String>, Error> {
@@ -297,13 +306,13 @@ impl Workspace {
             self.chat_write_budget,
             |connection| {
                 let changed = connection.execute(
-                "UPDATE today_planning_turns SET state = ?2
+                    "UPDATE today_planning_turns SET state = ?2
                  WHERE id = ?1 AND (
                     (state = 'working' AND ?2 <> 'dismissed')
                     OR (?2 = 'dismissed' AND state <> 'working')
                  )",
-                params![id, state],
-            )?;
+                    params![id, state],
+                )?;
                 if changed > 0 && state == "finished" {
                     connection.execute(
                     "UPDATE today_suggestions SET state = CASE WHEN turn_id = ?1 THEN 'visible' ELSE 'replaced' END
@@ -315,6 +324,13 @@ impl Workspace {
                      ))",
                     [id],
                 )?;
+                    connection.execute(
+                        "UPDATE today_chat_suggestions SET state = 'replaced'
+                         WHERE state = 'visible' AND turn_id IS NOT NULL AND turn_id <> ?1
+                         AND day = (SELECT c.day FROM today_planning_turns t
+                            JOIN today_planning_chats c ON c.chat_id = t.chat_id WHERE t.id = ?1)",
+                        [id],
+                    )?;
                 }
                 Ok(())
             },
@@ -356,13 +372,16 @@ impl Workspace {
         if question.trim().is_empty() || question.len() > 2_000 {
             return Err(invalid("give a question under 2,000 characters"));
         }
-        if self.connection.execute(
-            "UPDATE today_planning_turns SET question = ?3 WHERE id = ?1 AND chat_id = ?2 AND state = 'working'",
-            params![claim, chat, question.trim()],
-        )? == 0 {
-            return Err(invalid("this planning turn is no longer active"));
-        }
-        Ok(())
+        self.in_immediate_write(|workspace| {
+            if !planning_owns(&workspace.connection, chat, claim)? {
+                return Err(invalid("this planning turn is no longer active"));
+            }
+            workspace.connection.execute(
+                "UPDATE today_planning_turns SET question = ?2 WHERE id = ?1",
+                params![claim, question.trim()],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn record_day_suggestion(
@@ -381,12 +400,14 @@ impl Workspace {
             ));
         }
         let target = self.today_words_target(words)?;
-        let recipient = recipient.map(|value| {
-            if crate::harnesses::descriptor(value).is_some() {
-                return Ok(value.to_owned());
-            }
-            self.find_agent(value).map(|agent| agent.id)
-        }).transpose()?;
+        let recipient = recipient
+            .map(|value| {
+                if crate::harnesses::descriptor(value).is_some() {
+                    return Ok(value.to_owned());
+                }
+                self.find_agent(value).map(|agent| agent.id)
+            })
+            .transpose()?;
         write_scope::run_chat(
             &self.connection,
             true,
@@ -439,7 +460,11 @@ impl Workspace {
         )
     }
 
-    fn day_suggestion_eligible(&self, day: NaiveDate, target: &TodayTarget) -> Result<bool, Error> {
+    pub(super) fn day_suggestion_eligible(
+        &self,
+        day: NaiveDate,
+        target: &TodayTarget,
+    ) -> Result<bool, Error> {
         if self
             .read_today(TodayBucket::Date(day), true)?
             .iter()
@@ -470,10 +495,15 @@ impl Workspace {
 
     pub fn day_suggestions(&self, day: NaiveDate) -> Result<Vec<DaySuggestion>, Error> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT s.id, t.chat_id, s.target, s.reason, s.recipient, s.helper_name
+            "SELECT s.id, t.chat_id, s.target, s.reason, s.recipient, s.helper_name, NULL
              FROM today_suggestions s JOIN today_planning_turns t ON t.id = s.turn_id
              JOIN today_planning_chats c ON c.chat_id = t.chat_id
-             WHERE c.day = ?1 AND s.state = 'visible' ORDER BY s.rowid LIMIT 3",
+             WHERE c.day = ?1 AND s.state = 'visible'
+             UNION ALL
+             SELECT s.id, s.chat_id, s.target, s.reason, s.recipient, s.helper_name, s.todo_id
+             FROM today_chat_suggestions s LEFT JOIN today_planning_turns t ON t.id = s.turn_id
+             WHERE s.day = ?1 AND s.state = 'visible' AND (s.turn_id IS NULL OR t.state = 'finished')
+             LIMIT 3",
         )?;
         let records = stmt.query_map([day.to_string()], |row| {
             Ok((
@@ -483,13 +513,24 @@ impl Workspace {
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         })?;
         let mut suggestions = Vec::new();
         for record in records {
-            let (id, chat_id, target, reason, recipient, helper_name) = record?;
+            let (id, chat_id, target, reason, recipient, helper_name, row) = record?;
             let target = serde_json::from_str(&target)?;
-            if self.day_suggestion_eligible(day, &target)? {
+            let eligible = if let Some(id) = &row {
+                let source = self.today_source(&target)?;
+                !source.missing
+                    && !source.trashed
+                    && self
+                        .find_todo(id)
+                        .is_ok_and(|todo| todo.delegation.is_none())
+            } else {
+                self.day_suggestion_eligible(day, &target)?
+            };
+            if eligible {
                 let title = self.today_source(&target)?.title;
                 suggestions.push(DaySuggestion {
                     id,
@@ -499,6 +540,7 @@ impl Workspace {
                     reason,
                     recipient,
                     helper_name,
+                    row,
                 });
             }
         }
@@ -508,6 +550,10 @@ impl Workspace {
     pub fn decide_day_suggestion(&mut self, id: &str, accepted: bool) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE today_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
+            params![id, if accepted { "accepted" } else { "skipped" }],
+        )?;
+        self.connection.execute(
+            "UPDATE today_chat_suggestions SET state = ?2 WHERE id = ?1 AND state = 'visible'",
             params![id, if accepted { "accepted" } else { "skipped" }],
         )?;
         Ok(())

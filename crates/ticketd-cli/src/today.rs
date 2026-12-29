@@ -64,6 +64,18 @@ enum Command {
         #[arg(long)]
         answer: Vec<String>,
     },
+    /// Offer one concrete edit to the list for the person to request
+    Next { label: String },
+    /// Give a to-do to a saved Agent or Chat app
+    Give {
+        row: String,
+        #[arg(long)]
+        to: String,
+    },
+    /// List the questions waiting in local Chats
+    Requests,
+    /// Answer a single question during a person-initiated planning turn
+    Answer { row: String, text: String },
     /// List the tickets shown by Choose tickets, in the same order
     Ready {
         #[arg(long, default_value_t = 0)]
@@ -157,12 +169,49 @@ pub fn run(
             let (chat, claim) = chat.zip(claim).ok_or_else(|| {
                 Error::InvalidToday("open a planning turn from Today first".into())
             })?;
-            let question = std::iter::once(question)
-                .chain(answer)
-                .collect::<Vec<_>>()
-                .join("\n");
-            workspace.record_planning_question(chat, claim, &question)?;
+            workspace.record_planning_options(chat, claim, &question, &answer)?;
             return Ok("Question recorded.".to_owned());
+        }
+        Some(Command::Next { label }) => {
+            let (chat, claim) = chat.zip(claim).ok_or_else(|| {
+                Error::InvalidToday("open a planning turn from Today first".into())
+            })?;
+            workspace.record_planning_next(chat, claim, &label)?;
+            return Ok("Next step recorded.".to_owned());
+        }
+        Some(Command::Give { row, to }) => {
+            let chat = chat.ok_or_else(|| {
+                Error::InvalidToday(
+                    "use today give from a Chat or give the to-do in the desktop".into(),
+                )
+            })?;
+            let id = action_id(args.request_id)?;
+            let queued = workspace.request_planning_give(chat, claim, id, &row, &to)?;
+            return Ok(serde_json::json!({ "state": if queued { "queued" } else { "suggested" }, "request_id": id }).to_string());
+        }
+        Some(Command::Requests) => {
+            let (chat, claim) = chat.zip(claim).ok_or_else(|| {
+                Error::InvalidToday(
+                    "read waiting Chat questions from a planning conversation".into(),
+                )
+            })?;
+            if workspace.active_planning_message(chat, claim)?.is_none() {
+                return Err(Error::InvalidToday(
+                    "read waiting Chat questions from a planning conversation".into(),
+                )
+                .into());
+            }
+            return Ok(serde_json::to_string(&workspace.planning_questions()?)?);
+        }
+        Some(Command::Answer { row, text }) => {
+            let (chat, claim) = chat.zip(claim).ok_or_else(|| {
+                Error::InvalidToday(
+                    "only a person-initiated planning turn can answer a Chat question".into(),
+                )
+            })?;
+            let id = action_id(args.request_id)?;
+            workspace.request_planning_answer(chat, claim, id, &row, &text)?;
+            return Ok(serde_json::json!({ "state": "queued", "request_id": id }).to_string());
         }
         Some(Command::Ready { offset, limit }) => {
             return Ok(serde_json::to_string(
@@ -236,4 +285,12 @@ pub fn run(
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let result = workspace.write_from_cli(Some(&request_id), WriteRequest::Today { action })?;
     crate::bare(result)
+}
+
+fn action_id(id: Option<String>) -> Result<uuid::Uuid, Error> {
+    match id {
+        Some(id) => uuid::Uuid::parse_str(&id)
+            .map_err(|_| Error::InvalidToday("use a UUID for a start or answer request ID".into())),
+        None => Ok(uuid::Uuid::new_v4()),
+    }
 }

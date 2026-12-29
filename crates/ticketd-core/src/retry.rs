@@ -1182,6 +1182,7 @@ impl Workspace {
         };
         let canonical = serde_json::to_string(&request)?;
         self.in_immediate_write(|workspace| {
+            workspace.check_planning_write(&request)?;
             if let Some(id) = request_id
                 && let Some(result) =
                     write_scope::replay_outcome(&workspace.connection, id, &canonical)?

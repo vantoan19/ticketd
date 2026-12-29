@@ -1285,7 +1285,7 @@ fn expected(kind: Type) -> String {
         }
         Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
         Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
-        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans or whiteboards".into(),
+        Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans, whiteboards or today".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
                 .iter()

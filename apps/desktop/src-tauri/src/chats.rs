@@ -45,7 +45,7 @@ pub(crate) use advice::tend_advice;
 mod participation;
 mod planning;
 mod today;
-pub(crate) use planning::{PlanningView, tend_planning};
+pub(crate) use planning::{PlanningMessage, PlanningPlace, PlanningView, tend_planning};
 pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
