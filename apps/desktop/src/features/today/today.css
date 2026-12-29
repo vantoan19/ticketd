@@ -54,3 +54,33 @@
     cursor: grab;
   }
 }
+
+.today-day {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.today-day > .today-date {
+  align-self: start;
+  margin-inline-end: 0;
+}
+
+.today-day > div:only-child {
+  grid-column: 2;
+}
+
+@media (max-width: 525px) {
+  .today-day {
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .today-day > .today-date {
+    transform: none;
+  }
+}
+
+.today-pictures {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+}

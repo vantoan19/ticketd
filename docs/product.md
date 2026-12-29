@@ -39,9 +39,10 @@ After seven days, a review moves under **Reviews older than seven days** and no 
 
 ### Today
 
-- The Today day starts at 04:00 in local time. The displayed day stays put when the clock moves back. Unfinished to-dos keep their date until someone moves them.
-- **Choose tickets** and `ticketd today ready` show available tickets across Projects in the same order. Unstaffed work in progress comes first, followed by recently unblocked work, the next ticket in an active Plan, and newest tickets. Tickets already on the list, scheduled, in Trash, blocked or being worked on are omitted. A date in a custom field does not schedule a ticket.
-- A linked record has one to-do at a time. Moving it preserves the linked record and its reminders. A personal tick records completion for the selected day. Moving the ticket to Done also completes its to-do.
+- The Today day starts at 04:00 in local time. The displayed day stays put when the clock moves back. If a field has focus at rollover, the page waits until you leave it. Unfinished to-dos keep their date and say which day they came from.
+- **Choose tickets** and `ticketd today ready` show available tickets across Projects in the same order. Unstaffed work in progress comes first, followed by recently unblocked work, the next ticket in an active Plan, and newest tickets. Tickets with a dated to-do, a pending reminder, in Trash, blocked or being worked on are omitted. Tickets on Later can be chosen after the available work. A date in a custom field does not schedule a ticket.
+- A linked record has one to-do at a time. Moving it preserves the linked record. When a to-do and its ticket reminder share a day on the desktop, they appear on one row. Ticking that row dismisses the reminder. Moving it keeps the local reminder time on the new day, and Later clears the time. Deleting a reminder preserves the to-do. A personal tick records completion for the selected day. Moving the ticket to Done also completes its to-do.
+- **Past** keeps completed days, newest first. **Upcoming** shows the next five days, further dates with work, and **Later**. You can add or choose tickets on any of these upcoming dates, move work back to Today, and open scheduled Automations that are enabled on this computer.
 - Type on Today to find tickets, Plans, Chats, Documents, Artifacts and whiteboards, or write your own to-do. A pasted list can add up to 50 lines at once, with one Undo. A line containing only a ticket reference or a ticketd link adds the linked ticket.
 
 - People can write, annotate and order daily to-dos without an agent. Deleting a written to-do removes it from the list. The desktop offers ten seconds to undo a write, and the core restores a prior value only while the affected to-do or tick is unchanged.

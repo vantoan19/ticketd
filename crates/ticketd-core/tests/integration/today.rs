@@ -762,3 +762,223 @@ fn a_ticket_ticks_its_todo_until_reopened_on_the_same_day() {
         .unwrap();
     assert!(workspace.today_list(day).unwrap()[0].tick.is_none());
 }
+#[test]
+fn past_keeps_completed_snapshots_and_upcoming_keeps_empty_and_distant_days() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let add = |words: &str, day| TodayAction::Add {
+        target: TodayTarget::Text {
+            words: words.into(),
+        },
+        note: None,
+        day: Some(day),
+        tomorrow: false,
+    };
+    let completed = change(
+        &mut workspace,
+        "finish",
+        add("Finished", date("2026-12-25")),
+    );
+    change(
+        &mut workspace,
+        "tick",
+        TodayAction::Done {
+            row: completed.todo.id,
+            day: Some(date("2026-12-26")),
+            undo: false,
+        },
+    );
+    change(&mut workspace, "carry", add("Carry", date("2026-12-26")));
+    change(&mut workspace, "far", add("Far", date("2027-02-19")));
+    change(&mut workspace, "later", add("Later", TodayBucket::Later));
+
+    let now = "2026-12-29".parse().unwrap();
+    let past = workspace.today_past(now, 0, 3).unwrap();
+    assert_eq!(past.len(), 1);
+    assert_eq!(past[0].day.to_string(), "2026-12-26");
+    assert_eq!(past[0].rows[0].source.title, "Finished");
+    assert_eq!(
+        workspace.today_list_through(now).unwrap()[0].source.title,
+        "Carry"
+    );
+    let upcoming = workspace
+        .today_upcoming(
+            now,
+            chrono::Utc
+                .with_ymd_and_hms(2026, 12, 29, 12, 0, 0)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(upcoming.len(), 7);
+    assert_eq!(upcoming[0].bucket, date("2026-12-30"));
+    assert!(upcoming[0].rows.is_empty());
+    assert_eq!(upcoming[5].bucket, date("2027-02-19"));
+    assert_eq!(upcoming[5].rows[0].source.title, "Far");
+    assert_eq!(upcoming[6].bucket, TodayBucket::Later);
+    assert_eq!(upcoming[6].rows[0].source.title, "Later");
+}
+#[test]
+fn today_joins_same_day_reminders_and_moves_or_restores_both_in_one_request() {
+    use ticketd_core::today::TodayReminderChange;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let ticket = workspace
+        .create_ticket("Follow up with the printer")
+        .unwrap();
+    let now = chrono::Utc
+        .with_ymd_and_hms(2026, 12, 29, 12, 0, 0)
+        .unwrap();
+    let old = "2026-12-29T09:00:00Z";
+    let new = "2026-12-30T09:00:00Z";
+    workspace
+        .set_reminder(&ticket.reference, Some(old))
+        .unwrap();
+    let day = date("2026-12-29");
+    let tomorrow = date("2026-12-30");
+    let todo = change(
+        &mut workspace,
+        "add",
+        TodayAction::Add {
+            target: TodayTarget::ticket(ticket.id),
+            day: Some(day),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    let rows = workspace.today_desktop_rows(day, true, now).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].todo.id, todo.todo.id);
+    assert!(
+        rows[0]
+            .reminder
+            .as_ref()
+            .is_some_and(|r| r.due && !r.standalone)
+    );
+
+    let move_todo = |bucket| TodayAction::Change {
+        row: todo.todo.id.clone(),
+        words: None,
+        note: None,
+        day: Some(bucket),
+        tomorrow: false,
+        before: None,
+        after: None,
+    };
+    let change_reminder =
+        |expected: &str, due_at: Option<&str>, action| WriteRequest::TodayChangeReminder {
+            change: TodayReminderChange {
+                reference: ticket.reference.clone(),
+                expected: Some(expected.into()),
+                due_at: due_at.map(str::to_owned),
+            },
+            action: Some(action),
+        };
+    assert!(
+        workspace
+            .write(
+                Some("stale"),
+                change_reminder(new, Some(new), move_todo(tomorrow))
+            )
+            .is_err()
+    );
+    assert_eq!(workspace.today_list(day).unwrap().len(), 1);
+    workspace
+        .write(
+            Some("move"),
+            change_reminder(old, Some(new), move_todo(tomorrow)),
+        )
+        .unwrap();
+    let rows = workspace.today_desktop_rows(tomorrow, false, now).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0]
+            .reminder
+            .as_ref()
+            .is_some_and(|r| !r.due && !r.standalone)
+    );
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().status,
+        ticket.status
+    );
+
+    workspace
+        .write(
+            Some("undo-move"),
+            change_reminder(
+                new,
+                Some(old),
+                TodayAction::Undo {
+                    request_id: "move".into(),
+                },
+            ),
+        )
+        .unwrap();
+    assert_eq!(workspace.today_list(day).unwrap().len(), 1);
+    assert_eq!(
+        workspace.reminder(&ticket.reference).unwrap().as_deref(),
+        Some(old)
+    );
+    workspace.dismiss_reminder(&ticket.reference).unwrap();
+    let rows = workspace.today_desktop_rows(day, true, now).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].reminder.is_none());
+}
+
+#[test]
+fn upcoming_includes_only_enabled_weekly_automations_on_their_today_day() {
+    use ticketd_core::{
+        AutomationDefinition, NotifyTarget, Schedule, Step, StepAction, Trigger, Weekday,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let create = |workspace: &mut Workspace, name: &str, schedule| {
+        workspace
+            .create_automation(AutomationDefinition {
+                name: name.into(),
+                trigger: Some(Trigger::Schedule { schedule }),
+                conditions: vec![],
+                steps: vec![Step {
+                    id: "notify".into(),
+                    action: StepAction::Notify {
+                        text: "Remember to file the notes".into(),
+                        opens: NotifyTarget::Run,
+                        on_failure: None,
+                    },
+                }],
+            })
+            .unwrap()
+    };
+    let weekly = || Schedule::Weekly {
+        time: "02:00".into(),
+        weekdays: vec![Weekday::Thu],
+    };
+    let on = create(&mut workspace, "Weekly", weekly());
+    create(&mut workspace, "Off", weekly());
+    let repeating = create(
+        &mut workspace,
+        "Repeating",
+        Schedule::EveryHours { hours: 4 },
+    );
+    workspace.set_automation_enabled(&on.id, true).unwrap();
+    workspace
+        .set_automation_enabled(&repeating.id, true)
+        .unwrap();
+    let upcoming = workspace
+        .today_upcoming(
+            "2026-12-29".parse().unwrap(),
+            chrono::Utc
+                .with_ymd_and_hms(2026, 12, 29, 12, 0, 0)
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(upcoming[0].bucket, date("2026-12-30"));
+    let runs = upcoming
+        .iter()
+        .flat_map(|group| &group.runs)
+        .collect::<Vec<_>>();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, on.id);
+    assert_eq!(upcoming[0].runs[0].time.to_string(), "02:00:00");
+}

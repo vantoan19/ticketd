@@ -24,6 +24,8 @@ afterEach(cleanup);
 const bridge = vi.hoisted(() => ({
   list: vi.fn(),
   write: vi.fn(),
+  upcoming: vi.fn(),
+  past: vi.fn(),
   choices: vi.fn<typeof import("@/lib/api/today").todayClient.choices>(),
 }));
 
@@ -259,4 +261,73 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
     expect.any(String),
   );
   expect(screen.getByRole("list", { name: "Available tickets" })).toBeTruthy();
+});
+test("keeps the old day while a field is focused and rolls forward on blur", async () => {
+  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+  render(<Today />, { wrapper: TestReads });
+  const field = await screen.findByRole("textbox", { name: "Add a to-do" });
+  field.focus();
+  fireEvent.change(field, { target: { value: "Finish this thought" } });
+  bridge.list.mockResolvedValue({ day: "2026-12-30", rows: [] });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(screen.getByText("Tuesday")).toBeTruthy();
+  expect((field as HTMLTextAreaElement).value).toBe("Finish this thought");
+  await act(async () => field.blur());
+  expect(await screen.findByText("Wednesday")).toBeTruthy();
+});
+
+test("Upcoming puts a selected date on a new to-do", async () => {
+  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+  bridge.upcoming.mockResolvedValue([
+    { bucket: { date: "2026-12-30" }, rows: [], runs: [] },
+  ]);
+  bridge.write.mockResolvedValue(undefined);
+  render(<Today />, { wrapper: TestReads });
+  fireEvent.click(screen.getByRole("tab", { name: "Upcoming" }));
+  expect(await screen.findByRole("heading", { name: "Tomorrow" })).toBeTruthy();
+  const field = screen.getByRole("textbox", { name: "Add a to-do" });
+  fireEvent.change(field, { target: { value: "Call the printer tomorrow" } });
+  await act(async () => fireEvent.submit(field.closest("form")!));
+  expect(bridge.write.mock.calls[0]?.[0]).toMatchObject({
+    operation: "add",
+    day: { date: "2026-12-30" },
+  });
+});
+test("Past opens three completed days and shows seven additional days", async () => {
+  const day = "2026-12-29";
+  bridge.list.mockResolvedValue({ day, rows: [] });
+  const groups = Array.from({ length: 10 }, (_, index) => {
+    const title = `Finished ${index + 1}`;
+    return {
+      day: `2026-12-${28 - index}`,
+      rows: [
+        {
+          todo: {
+            id: title,
+            target: { type: "text", words: title },
+            origin: {},
+          },
+          source: { title },
+        },
+      ],
+    };
+  });
+  bridge.past.mockImplementation((_day, offset, limit) =>
+    groups.slice(offset, offset + limit),
+  );
+  render(<Today />, { wrapper: TestReads });
+  const today = screen.getByRole("tab", { name: "Today" });
+  today.focus();
+  fireEvent.keyDown(today, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("tab", { name: "Past" }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Finished 3" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Finished 4" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show 7 more days" }));
+  expect(
+    await screen.findByRole("button", { name: "Finished 10" }),
+  ).toBeTruthy();
 });
