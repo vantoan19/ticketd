@@ -77,8 +77,62 @@ mod platform {
 }
 
 #[cfg(target_os = "windows")]
-#[path = "windows.rs"]
-mod platform;
+mod platform {
+    use super::{KeychainError, SERVICE, Uuid};
+    use crate::keys::windows::{self, Entries};
+
+    struct CredentialManager;
+
+    impl Entries for CredentialManager {
+        fn read(&self, name: &str) -> Result<Vec<u8>, KeychainError> {
+            use_entry(name, keyring::Entry::get_secret)
+        }
+
+        fn write(&self, name: &str, value: &[u8]) -> Result<(), KeychainError> {
+            use_entry(name, |entry| entry.set_secret(value))
+        }
+
+        fn delete(&self, name: &str) -> Result<(), KeychainError> {
+            use_entry(name, keyring::Entry::delete_credential)
+        }
+    }
+
+    fn use_entry<T>(
+        name: &str,
+        operation: impl FnOnce(&keyring::Entry) -> Result<T, keyring::Error>,
+    ) -> Result<T, KeychainError> {
+        let entry = keyring::Entry::new(SERVICE, name).map_err(map_error)?;
+        operation(&entry).map_err(map_error)
+    }
+
+    fn map_error(error: keyring::Error) -> KeychainError {
+        match error {
+            keyring::Error::NoEntry => KeychainError::Missing,
+            keyring::Error::NoStorageAccess(_) => KeychainError::Locked,
+            // Credential Manager can report ERROR_ACCESS_DENIED directly.
+            keyring::Error::PlatformFailure(error)
+                if error
+                    .downcast_ref::<keyring::windows::Error>()
+                    .is_some_and(|error| error.0 == 5) =>
+            {
+                KeychainError::Locked
+            }
+            _ => KeychainError::Failed,
+        }
+    }
+
+    pub(super) fn set(reference: Uuid, value: &[u8]) -> Result<(), KeychainError> {
+        windows::set(&CredentialManager, reference, value)
+    }
+
+    pub(super) fn get(reference: Uuid) -> Result<Vec<u8>, KeychainError> {
+        windows::get(&CredentialManager, reference)
+    }
+
+    pub(super) fn delete(reference: Uuid) -> Result<(), KeychainError> {
+        windows::delete(&CredentialManager, reference)
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod platform {

@@ -101,6 +101,7 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 ### Backup, restore, and export
 
 - **Restore points vs. standalone backups:** The desktop saves one local restore point on first open each day and on each "Back up now" (retaining the last 7 plus labeled pre-restore/pre-upgrade safety copies), sharing file contents on that device. `ticketd backup PATH` creates a single portable file that restores anywhere. Restoring validates integrity and required views ([ADR 0038](adr/0038-validate-required-views-in-backups.md)) and assigns a fresh device code.
+- **Saved keys on restore:** Portable backups, ordinary restore points, exports, and sync omit device-local source references, connector sign-ins, and pending keychain cleanup. The raw safety copy made before replacement preserves the old Workspace's database and attachments. Restoring either kind of copy keeps the destination Workspace's current sign-ins and settings, including connections removed since the copy was made. If the current key records cannot be read, restore stops before replacing the Workspace. Restore to a new path and sign in there to recover from that damage.
 - **Exports:** Full-workspace JSON export and per-ticket Markdown export are deterministic, local-only snapshots (see [export formats](contracts/export.md)).
 
 ### Saved Agents and discussions

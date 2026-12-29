@@ -6,7 +6,8 @@ use std::{
 };
 
 use super::{
-    ConfigSchema, ConfigValues, CredentialEnvironment, FieldKind, SourceError, credentials,
+    ConfigSchema, ConfigValues, ConnectionInfo, CredentialEnvironment, FieldKind, SourceError,
+    credentials,
 };
 
 pub use crate::keys::Key as SourceKey;
@@ -21,7 +22,23 @@ pub struct SourceConnection {
     permitted_env: Option<CredentialEnvironment>,
     keeper: Keys,
     binding: Option<credentials::CredentialBinding>,
-    keys: OnceLock<BTreeMap<String, SourceKey>>,
+    keys: OnceLock<ResolvedKeys>,
+    refresh_revision: Option<Arc<OnceLock<String>>>,
+    rechecked_provider_refusal: OnceLock<()>,
+    renewed: OnceLock<ResolvedKeys>,
+}
+
+struct ResolvedKeys {
+    values: BTreeMap<String, SourceKey>,
+    used_saved_key: bool,
+}
+
+pub(super) struct ReplacementKeys(ResolvedKeys, String);
+
+impl ReplacementKeys {
+    pub(super) fn values(&self) -> &BTreeMap<String, SourceKey> {
+        &self.0.values
+    }
 }
 
 impl SourceConnection {
@@ -44,6 +61,9 @@ impl SourceConnection {
             keeper,
             binding,
             keys: OnceLock::new(),
+            refresh_revision: None,
+            rechecked_provider_refusal: OnceLock::new(),
+            renewed: OnceLock::new(),
         };
         connection.settings = connection.draft_settings(raw);
         connection
@@ -55,7 +75,7 @@ impl SourceConnection {
         if !has_key(&self.schema) || self.keys.get().is_some() {
             return self.clone();
         }
-        Arc::new(Self::open(
+        let mut connection = Self::open(
             self.schema.clone(),
             self.id.as_deref(),
             raw,
@@ -63,7 +83,9 @@ impl SourceConnection {
             self.permitted_env.clone(),
             self.keeper.clone(),
             self.binding.clone(),
-        ))
+        );
+        connection.refresh_revision = self.refresh_revision.clone();
+        Arc::new(connection)
     }
 
     pub(super) fn draft_settings(&self, raw: &ConfigValues) -> ConfigValues {
@@ -91,9 +113,87 @@ impl SourceConnection {
     /// Resolve active fields once so every page uses the account we checked.
     /// A failed lookup can be retried.
     pub fn keys(&self) -> Result<&BTreeMap<String, SourceKey>, SourceError> {
-        if let Some(keys) = self.keys.get() {
-            return Ok(keys);
+        if let Some(keys) = self.renewed.get().or_else(|| self.keys.get()) {
+            return Ok(&keys.values);
         }
+        let resolved = match self.resolve(&self.references) {
+            Err(error) if error.check_replacement => match self.replacement()? {
+                Some((references, revision)) => {
+                    let resolved = self.resolve(&references).map_err(|error| error.error)?;
+                    if let Some(refresh_revision) = &self.refresh_revision {
+                        let _ = refresh_revision.set(revision);
+                    }
+                    resolved
+                }
+                None => return Err(error.error),
+            },
+            other => other.map_err(|error| error.error)?,
+        };
+        Ok(&self.keys.get_or_init(|| resolved).values)
+    }
+
+    fn replacement(&self) -> Result<Option<(References, String)>, SourceError> {
+        let (Some(binding), Some(id)) = (&self.binding, &self.id) else {
+            return Ok(None);
+        };
+        binding
+            .replacement(id)
+            .map(|replacement| replacement.filter(|(references, _)| *references != self.references))
+            .map_err(|_| {
+                SourceError::Unavailable(
+                    "Could not check whether the saved key has changed. Try again".into(),
+                )
+            })
+    }
+
+    pub(super) fn with_refresh_revision(mut self, revision: Option<Arc<OnceLock<String>>>) -> Self {
+        self.refresh_revision = revision;
+        self
+    }
+
+    // The caller only asks after an authenticated read reached the provider.
+    pub(super) fn after_provider_refusal(&self) -> Result<Option<ReplacementKeys>, SourceError> {
+        if !self
+            .refresh_revision
+            .as_ref()
+            .is_some_and(|revision| revision.get().is_none())
+            || !self.keys.get().is_some_and(|keys| keys.used_saved_key)
+            || self.rechecked_provider_refusal.set(()).is_err()
+        {
+            return Ok(None);
+        }
+        self.replacement()?
+            .map(|(references, revision)| {
+                let resolved = self.resolve(&references).map_err(|error| error.error)?;
+                Ok(ReplacementKeys(resolved, revision))
+            })
+            .transpose()
+    }
+
+    pub(super) fn accept_replacement(
+        &self,
+        replacement: ReplacementKeys,
+        actual: &ConnectionInfo,
+    ) -> Result<(), SourceError> {
+        let (Some(binding), Some(revision)) = (&self.binding, &self.refresh_revision) else {
+            return Err(SourceError::Protocol(
+                "missing saved credential binding".into(),
+            ));
+        };
+        if actual.site != binding.site || actual.account_key() != binding.account_key {
+            return Err(SourceError::Unauthenticated(
+                "The replacement credential belongs to a different account or site".into(),
+            ));
+        }
+        let _ = self.renewed.set(replacement.0);
+        let _ = revision.set(replacement.1);
+        Ok(())
+    }
+
+    fn resolve(
+        &self,
+        references: &References,
+    ) -> Result<ResolvedKeys, credentials::ResolutionError> {
         let mut raw = self.settings.clone();
         raw.extend(self.typed.clone());
         // An unbound request has no authority to read environment overrides.
@@ -102,37 +202,21 @@ impl SourceConnection {
             .id
             .as_deref()
             .map_or(("", Some(&none)), |id| (id, self.permitted_env.as_ref()));
-        let resolve = |references| {
-            credentials::resolve(&self.keeper, &self.schema, id, references, permitted, &raw)
-        };
-        let resolved = match resolve(&self.references) {
-            Err(error @ SourceError::Unauthenticated(_)) if !self.references.is_empty() => {
-                let Some(binding) = &self.binding else {
-                    return Err(error);
-                };
-                let references = binding.replacement(id).map_err(|_| {
-                    SourceError::Unavailable(
-                        "Could not check whether the saved key has changed. Try again".into(),
-                    )
-                })?;
-                match references {
-                    Some(references) if references != self.references => resolve(&references)?,
-                    _ => return Err(error),
-                }
-            }
-            other => other?,
-        };
+        let (resolved, used_saved_key) =
+            credentials::resolve(&self.keeper, &self.schema, id, references, permitted, &raw)?;
         let (_, secrets) = split(&self.schema, &resolved);
-        Ok(self.keys.get_or_init(|| {
-            secrets
-                .into_iter()
-                .filter_map(|(name, value)| {
-                    value
-                        .as_str()
-                        .map(|key| (name, SourceKey::new(key.to_owned())))
-                })
-                .collect()
-        }))
+        let values = secrets
+            .into_iter()
+            .filter_map(|(name, value)| {
+                value
+                    .as_str()
+                    .map(|key| (name, SourceKey::new(key.to_owned())))
+            })
+            .collect();
+        Ok(ResolvedKeys {
+            values,
+            used_saved_key,
+        })
     }
 
     /// Validate the original field names before filtering a draft. An older

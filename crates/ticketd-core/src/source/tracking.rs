@@ -1105,6 +1105,7 @@ struct Gathered {
 
 struct CheckedConfiguration {
     revision: String,
+    key_revision: std::sync::Arc<std::sync::OnceLock<String>>,
     verified: Option<ConnectionCheck>,
 }
 
@@ -1562,7 +1563,9 @@ fn gather_discovery(
     let mut skipped_partitions: Vec<String> = Vec::new();
     let mut scoped = None;
     let checked = configured.map(|source| {
-        let verified = match source.check(engine) {
+        let key_revision = std::sync::Arc::new(std::sync::OnceLock::new());
+        let engine = engine.with_refresh_key_revision(key_revision.clone());
+        let verified = match source.check(&engine) {
             Ok((prepared, checked)) => {
                 scoped = Some(prepared);
                 Some(checked)
@@ -1582,6 +1585,7 @@ fn gather_discovery(
         };
         CheckedConfiguration {
             revision: source.revision.clone(),
+            key_revision,
             verified,
         }
     });
@@ -2134,7 +2138,9 @@ impl Workspace {
                     .transpose()?
                     .flatten();
                 if current.as_ref().map(|source| &source.revision)
-                    != checked.as_ref().map(|check| &check.revision)
+                    != checked
+                        .as_ref()
+                        .map(|check| check.key_revision.get().unwrap_or(&check.revision))
                 {
                     replaced.insert(provider.clone());
                     continue;

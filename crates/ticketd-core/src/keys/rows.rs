@@ -9,6 +9,9 @@ use crate::{
     format::{ChangeToken::Unchanged, Storage, Table, named::Migration},
 };
 
+const CONNECTOR_MIGRATION: &str = "keys.connector-sign-ins";
+const SOURCE_REFERENCES_VERSION: i64 = 95;
+
 pub(crate) type References = BTreeMap<String, Uuid>;
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -18,7 +21,7 @@ pub(crate) const STORAGE: Storage = Storage {
         Unchanged,
     )],
     migrations: &[Migration {
-        id: "keys.connector-sign-ins",
+        id: CONNECTOR_MIGRATION,
         requires: &[],
         apply: |tx| {
             tx.execute_batch(
@@ -155,6 +158,66 @@ pub(crate) fn forget_backup_rows(db: &Connection) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+// A pre-migration Workspace may lack these tables. Missing tables in an
+// installed key store are damage, and their absence must not look like sign out.
+pub(crate) fn validate_current(db: &Connection, version: i64) -> Result<(), Error> {
+    let validate = || -> Result<(), Error> {
+        let sources = table_exists(db, "source_secret_references")?;
+        let connectors = table_exists(db, "connector_sign_ins")?;
+        let leftovers = table_exists(db, "keychain_leftovers")?;
+        if (version >= SOURCE_REFERENCES_VERSION && !sources) || connectors != leftovers {
+            return Err(rusqlite::Error::InvalidQuery.into());
+        }
+        if !connectors && version >= crate::format::FORMAT_VERSION {
+            // A broken ledger is independently recoverable if the key tables
+            // are all readable. Consult it only when proving they never existed.
+            let applied = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workspace_migrations WHERE id = ?1)",
+                [CONNECTOR_MIGRATION],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if applied {
+                return Err(rusqlite::Error::InvalidQuery.into());
+            }
+        }
+        if sources {
+            let mut statement =
+                db.prepare("SELECT connection_id, field, reference FROM source_secret_references")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let _: (String, String, Uuid) = (row.get(0)?, row.get(1)?, reference(row, 2)?);
+            }
+        }
+        if connectors {
+            let mut statement = db.prepare(
+                "SELECT connector, address, field, reference, plain FROM connector_sign_ins",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let _: (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+                let key: Option<String> = row.get(3)?;
+                let plain: Option<String> = row.get(4)?;
+                match (key, plain) {
+                    (Some(_), None) => {
+                        reference(row, 3)?;
+                    }
+                    (None, Some(_)) => {}
+                    _ => return Err(rusqlite::Error::InvalidQuery.into()),
+                }
+            }
+            let mut statement = db.prepare("SELECT reference FROM keychain_leftovers")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                reference(row, 0)?;
+            }
+        }
+        Ok(())
+    };
+    validate().map_err(|_| Error::Backup(
+        "Could not read the saved keys in the current Workspace. Repair it or restore to a new Workspace path and sign in again".into(),
+    ))
 }
 
 // Source settings and their references are retained together by retain_connections.

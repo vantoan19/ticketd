@@ -12,7 +12,7 @@ mod tests;
 
 use crate::keys::Redactions;
 
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use serde::de::DeserializeOwned;
 
@@ -20,7 +20,7 @@ use super::{
     Asking, CONTRACT_VERSION, Capability, ChoiceOption, ConfigValues, ConnectionCheck,
     Conversations, DiscoveryPage, ExternalIssue, ExternalRef, Facts, FetchedIssue, FieldIssue,
     FieldKind, New, PublicationCandidates, PublicationSearch, RefreshControl, SourceDescription,
-    SourceError, TicketSource, Which, engine::verify_issue_timestamps,
+    SourceError, SourceKey, TicketSource, Which, engine::verify_issue_timestamps,
 };
 use host::{Definition, Host};
 use registry::Launch;
@@ -89,12 +89,24 @@ impl ExtensionSource {
         if let Some(refresh) = by.refresh {
             refresh.check()?;
         }
+        self.request_with_keys(by, by.connection.keys()?, call, deadline)
+    }
+
+    fn request_with_keys<'a, T: DeserializeOwned>(
+        &self,
+        by: Asking<'a>,
+        keys: &BTreeMap<String, SourceKey>,
+        call: impl FnOnce(ConnectionParams<'a>) -> Call<'a>,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<T, SourceError> {
+        if let Some(refresh) = by.refresh {
+            refresh.check()?;
+        }
         let id = by.connection.id.as_deref().ok_or_else(|| {
             SourceError::Protocol("a source extension operation requires a connection ID".into())
         })?;
         // Contract 2 carries the active secrets alongside ordinary settings.
         // Recombine them only for this request, registering them for redaction.
-        let keys = by.connection.keys()?;
         let mut config = by.settings.clone();
         for (field, key) in keys {
             config.insert(field.clone(), key.expose().into());
@@ -111,6 +123,25 @@ impl ExtensionSource {
             &keys.values().map(|key| key.expose()).collect::<Vec<_>>(),
             deadline,
         )
+    }
+
+    fn read<'a, T: DeserializeOwned>(
+        &self,
+        by: Asking<'a>,
+        call: impl Fn(ConnectionParams<'a>) -> Call<'a>,
+    ) -> Result<T, SourceError> {
+        let error = match self.request(by, &call, None) {
+            Err(error @ SourceError::Unauthenticated(_)) => error,
+            result => return result,
+        };
+        let Some(replacement) = by.connection.after_provider_refusal()? else {
+            return Err(error);
+        };
+        let account: ConnectionCheck =
+            self.request_with_keys(by, replacement.values(), Call::CheckConnection, None)?;
+        by.connection
+            .accept_replacement(replacement, &account.connection)?;
+        self.request(by, call, None)
     }
 }
 
@@ -130,7 +161,18 @@ impl TicketSource for ExtensionSource {
                 return Err(SourceError::InvalidConfiguration(issues));
             }
         }
-        self.request(by, Call::CheckConnection, None)
+        let error = match self.request(by, Call::CheckConnection, None) {
+            Err(error @ SourceError::Unauthenticated(_)) => error,
+            result => return result,
+        };
+        let Some(replacement) = by.connection.after_provider_refusal()? else {
+            return Err(error);
+        };
+        let checked: ConnectionCheck =
+            self.request_with_keys(by, replacement.values(), Call::CheckConnection, None)?;
+        by.connection
+            .accept_replacement(replacement, &checked.connection)?;
+        Ok(checked)
     }
 
     fn choices(
@@ -156,15 +198,11 @@ impl TicketSource for ExtensionSource {
         page: Option<&str>,
         size: usize,
     ) -> Result<DiscoveryPage, SourceError> {
-        let page: DiscoveryPage = self.request(
-            by,
-            |connection| Call::Discover {
-                connection,
-                cursor: page.map(Cow::Borrowed),
-                page_size: size,
-            },
-            None,
-        )?;
+        let page: DiscoveryPage = self.read(by, |connection| Call::Discover {
+            connection,
+            cursor: page.map(Cow::Borrowed),
+            page_size: size,
+        })?;
         for issue in &page.issues {
             verify_issue_timestamps(issue, true)?;
         }
@@ -172,37 +210,35 @@ impl TicketSource for ExtensionSource {
     }
 
     fn get(&self, by: Asking<'_>, which: Which<'_>) -> Result<FetchedIssue, SourceError> {
-        let issue = self.request(
-            by,
-            |connection| match which {
-                Which::Known(reference) => Call::Fetch(IssueParams {
+        let issue = match which {
+            Which::Known(reference) => self.read(by, |connection| {
+                Call::Fetch(IssueParams {
                     connection,
                     reference: Cow::Borrowed(reference),
-                }),
-                Which::Named { place, text } => Call::Locate {
+                })
+            }),
+            Which::Named { place, text } => self.request(
+                by,
+                |connection| Call::Locate {
                     connection,
                     destination: place.into(),
                     text: text.into(),
                 },
-            },
-            None,
-        )?;
+                None,
+            ),
+        }?;
         verify_issue_timestamps(&issue, true)?;
         Ok(issue.into())
     }
 
     fn conversations<'a>(&'a self, by: Asking<'a>, of: &'a [&'a ExternalRef]) -> Conversations<'a> {
         Box::new(of.iter().map(move |reference| {
-            self.request(
-                by,
-                |connection| {
-                    Call::Conversation(IssueParams {
-                        connection,
-                        reference: Cow::Borrowed(reference),
-                    })
-                },
-                None,
-            )
+            self.read(by, |connection| {
+                Call::Conversation(IssueParams {
+                    connection,
+                    reference: Cow::Borrowed(reference),
+                })
+            })
         }))
     }
 

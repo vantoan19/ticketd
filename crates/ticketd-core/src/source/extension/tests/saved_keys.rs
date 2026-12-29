@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
-    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    process::{Command, exit},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
@@ -13,7 +14,7 @@ use super::{
 };
 use crate::{
     Error, SyncKind, Workspace,
-    keys::{Keychain, KeychainError, Keys},
+    keys::{Key, Keychain, KeychainError, Keys},
     source::{PublishOptions, RefreshOptions, SourceError},
 };
 
@@ -24,10 +25,6 @@ enum Fault {
     #[default]
     None,
     Locked,
-    BeforePut,
-    AfterPut,
-    BeforeDelete,
-    AfterDelete,
 }
 
 struct ReadPause {
@@ -40,6 +37,7 @@ struct MemoryKeychain {
     entries: Mutex<BTreeMap<Uuid, Vec<u8>>>,
     fault: Mutex<Fault>,
     read_pause: Mutex<Option<ReadPause>>,
+    vanished_objects_fail: bool,
 }
 
 impl MemoryKeychain {
@@ -59,10 +57,6 @@ impl MemoryKeychain {
 impl Keychain for MemoryKeychain {
     fn put(&self, reference: Uuid, value: &[u8]) -> Result<(), KeychainError> {
         let fault = self.fault();
-        assert!(
-            fault != Fault::BeforePut,
-            "interrupted before writing the entry"
-        );
         if fault == Fault::Locked {
             return Err(KeychainError::Locked);
         }
@@ -70,10 +64,6 @@ impl Keychain for MemoryKeychain {
             .lock()
             .unwrap()
             .insert(reference, value.to_vec());
-        assert!(
-            fault != Fault::AfterPut,
-            "interrupted after writing the entry"
-        );
         Ok(())
     }
 
@@ -91,23 +81,19 @@ impl Keychain for MemoryKeychain {
             .unwrap()
             .get(&reference)
             .cloned()
-            .ok_or(KeychainError::Missing)
+            .ok_or(if self.vanished_objects_fail {
+                KeychainError::Failed
+            } else {
+                KeychainError::Missing
+            })
     }
 
     fn delete(&self, reference: Uuid) -> Result<(), KeychainError> {
         let fault = self.fault();
-        assert!(
-            fault != Fault::BeforeDelete,
-            "interrupted after committing the reference switch"
-        );
         if fault == Fault::Locked {
             return Err(KeychainError::Locked);
         }
         self.entries.lock().unwrap().remove(&reference);
-        assert!(
-            fault != Fault::AfterDelete,
-            "interrupted before clearing the cleanup marker"
-        );
         Ok(())
     }
 }
@@ -121,11 +107,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_keychain(MemoryKeychain::default())
+    }
+
+    fn with_keychain(keychain: MemoryKeychain) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let registry = ExtensionRegistry::new(folder.path().join("extensions"));
         registry.set_log_dir(&folder.path().join("logs"));
         install_fixture(&registry, &fixture_folder());
-        let vault = Arc::new(MemoryKeychain::default());
+        let vault = Arc::new(keychain);
         let keys = Keys::using(vault.clone());
         Self {
             folder,
@@ -272,28 +262,130 @@ fn a_locked_keychain_requests_access_and_removal_retries_on_the_next_open() {
     assert!(fixture.vault.references().is_empty());
 }
 
+// Persist synthetic entries independently of SQLite so a subprocess death leaves
+// the same state for startup to inspect that an OS keychain would.
+struct ProcessKeychain {
+    directory: PathBuf,
+    stop_at: Option<String>,
+}
+
+impl ProcessKeychain {
+    fn stop(&self, step: &str) {
+        if self.stop_at.as_deref() == Some(step) {
+            exit(79);
+        }
+    }
+
+    fn references(&self) -> Vec<Uuid> {
+        std::fs::read_dir(&self.directory)
+            .unwrap()
+            .map(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect()
+    }
+}
+
+fn file_keychain_error(error: std::io::Error) -> KeychainError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        KeychainError::Missing
+    } else {
+        KeychainError::Failed
+    }
+}
+
+impl Keychain for ProcessKeychain {
+    fn put(&self, reference: Uuid, value: &[u8]) -> Result<(), KeychainError> {
+        self.stop("before-put");
+        std::fs::write(self.directory.join(reference.to_string()), value)
+            .map_err(file_keychain_error)?;
+        self.stop("after-put");
+        Ok(())
+    }
+
+    fn read(&self, reference: Uuid) -> Result<Vec<u8>, KeychainError> {
+        std::fs::read(self.directory.join(reference.to_string())).map_err(file_keychain_error)
+    }
+
+    fn delete(&self, reference: Uuid) -> Result<(), KeychainError> {
+        self.stop("before-delete");
+        std::fs::remove_file(self.directory.join(reference.to_string()))
+            .map_err(file_keychain_error)?;
+        self.stop("after-delete");
+        Ok(())
+    }
+}
+
+const CRASH_ROOT: &str = "TICKETD_KEYS_TEST_CRASH_ROOT";
+const CRASH_STEP: &str = "TICKETD_KEYS_TEST_CRASH_STEP";
+
+fn open_crash_fixture(root: &Path, keys: &Keys) -> (Workspace, Engine) {
+    let registry = ExtensionRegistry::new(root.join("extensions"));
+    let engine = registry.engine().unwrap().using_keys(keys.clone());
+    let workspace =
+        Workspace::open_with_keys(&root.join("workspace.sqlite3"), keys.clone()).unwrap();
+    (workspace, engine)
+}
+
+#[test]
+fn subprocess_sign_in_interruption() {
+    let Some(root) = std::env::var_os(CRASH_ROOT).map(PathBuf::from) else {
+        return;
+    };
+    let keys = Keys::using(Arc::new(ProcessKeychain {
+        directory: root.join("fake-keychain"),
+        stop_at: Some(std::env::var(CRASH_STEP).unwrap()),
+    }));
+    let (mut workspace, engine) = open_crash_fixture(&root, &keys);
+    workspace
+        .update_source_credentials(&engine, "scripted", &secrets())
+        .unwrap();
+    panic!("the subprocess did not exit at the requested boundary");
+}
+
 #[test]
 fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
-    for fault in [
-        Fault::BeforePut,
-        Fault::AfterPut,
-        Fault::BeforeDelete,
-        Fault::AfterDelete,
-    ] {
+    for step in ["before-put", "after-put", "before-delete", "after-delete"] {
         let fixture = Fixture::new();
-        let mut workspace = fixture.open();
-        let id = fixture.connect(&mut workspace);
-        let previous = fixture.vault.references();
-        fixture.vault.set_fault(fault);
-        let engine = fixture.engine();
-        let interrupted = catch_unwind(AssertUnwindSafe(|| {
-            let _result = workspace.update_source_credentials(&engine, &id, &secrets());
-        }));
-        assert!(interrupted.is_err());
+        let root = fixture.folder.path();
+        let directory = root.join("fake-keychain");
+        std::fs::create_dir(&directory).unwrap();
+        let vault = Arc::new(ProcessKeychain {
+            directory,
+            stop_at: None,
+        });
+        let keys = Keys::using(vault.clone());
+        let (mut workspace, engine) = open_crash_fixture(root, &keys);
+        let mut config = configuration("credential_account");
+        config.extend(secrets());
+        let id = workspace
+            .add_source_connection(&engine, "scripted", None, None, &config)
+            .unwrap()
+            .source
+            .id;
+        let previous = vault.references();
         drop(workspace);
 
-        fixture.vault.set_fault(Fault::None);
-        let mut workspace = fixture.open();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(module_path!(), "::subprocess_sign_in_interruption")
+                    .strip_prefix("ticketd_core::")
+                    .unwrap(),
+            ])
+            .env(CRASH_ROOT, root)
+            .env(CRASH_STEP, step)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(79), "{step}: {output:?}");
+
+        let (mut workspace, engine) = open_crash_fixture(root, &keys);
         assert_eq!(
             workspace
                 .test_source_connection(&engine, &id)
@@ -301,13 +393,9 @@ fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
                 .account,
             "octo"
         );
-        let kept = fixture.vault.references();
-        assert_eq!(kept.len(), 1);
-        if matches!(fault, Fault::BeforeDelete | Fault::AfterDelete) {
-            assert_ne!(kept, previous);
-        } else {
-            assert_eq!(kept, previous);
-        }
+        let kept = vault.references();
+        assert_eq!(kept.len(), 1, "{step}");
+        assert_eq!(kept != previous, step.ends_with("delete"), "{step}");
     }
 }
 
@@ -316,13 +404,61 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
     let fixture = Fixture::new();
     let mut workspace = fixture.open();
     let id = fixture.connect(&mut workspace);
+    let old_reference = fixture.vault.references()[0].to_string();
+    let pending = Uuid::new_v4().to_string();
+    workspace.connection.execute(
+        "INSERT INTO connector_sign_ins (connector, address, field, plain) VALUES ('scripted', 'fixture', 'account', 'octo')",
+        [],
+    ).unwrap();
+    workspace
+        .connection
+        .execute("INSERT INTO keychain_leftovers VALUES (?1)", [&pending])
+        .unwrap();
     let portable = fixture.folder.path().join("portable.sqlite3");
     workspace.backup(&portable).unwrap();
+    {
+        let copy = rusqlite::Connection::open(&portable).unwrap();
+        for table in [
+            "source_secret_references",
+            "connector_sign_ins",
+            "keychain_leftovers",
+        ] {
+            let count = copy
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
+    }
     drop(workspace);
 
     let safety = Workspace::restore(&fixture.path(), &portable)
         .unwrap()
         .unwrap();
+    {
+        let copy = rusqlite::Connection::open(&safety).unwrap();
+        let saved = copy
+            .query_row(
+                "SELECT reference FROM source_secret_references",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap();
+        assert_eq!(saved, old_reference);
+        let account = copy
+            .query_row("SELECT plain FROM connector_sign_ins", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        assert_eq!(account, "octo");
+        let saved = copy
+            .query_row("SELECT reference FROM keychain_leftovers", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        assert_eq!(saved, pending);
+    }
     let mut workspace = fixture.open();
     let engine = fixture.engine();
     workspace
@@ -342,37 +478,96 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
 
     fixture.vault.set_fault(Fault::Locked);
     workspace.remove_source_connection(&id).unwrap();
+    workspace
+        .connection
+        .execute("DELETE FROM connector_sign_ins", [])
+        .unwrap();
     drop(workspace);
     Workspace::restore(&fixture.path(), &safety).unwrap();
     fixture.vault.set_fault(Fault::None);
-    assert!(fixture.open().saved_sources().unwrap().is_empty());
+    let restored = fixture.open();
+    assert!(restored.saved_sources().unwrap().is_empty());
+    let connector_rows = restored
+        .connection
+        .query_row("SELECT count(*) FROM connector_sign_ins", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert_eq!(connector_rows, 0);
     assert!(fixture.vault.references().is_empty());
 }
 
 #[test]
-fn removing_a_ticket_source_keeps_a_key_still_used_by_a_connector() {
+fn the_key_is_deleted_only_after_its_last_owner_is_removed() {
+    for connector_stays in [true, false] {
+        let fixture = Fixture::new();
+        let mut workspace = fixture.open();
+        let id = fixture.connect(&mut workspace);
+        let reference = fixture.vault.references()[0];
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO connector_sign_ins (connector, address, field, reference)
+                 VALUES ('scripted', 'fixture', 'fixture_key', ?1)",
+                [reference.to_string()],
+            )
+            .unwrap();
+        if !connector_stays {
+            workspace.connection.execute("DELETE FROM connector_sign_ins", []).unwrap();
+        }
+        workspace.remove_source_connection(&id).unwrap();
+        drop(workspace);
+        assert!(fixture.open().saved_sources().unwrap().is_empty());
+        assert_eq!(
+            fixture.vault.references(),
+            if connector_stays { vec![reference] } else { Vec::new() }
+        );
+    }
+}
+
+#[test]
+fn a_committed_key_write_keeps_exclusive_access_until_the_source_is_read() {
     let fixture = Fixture::new();
     let mut workspace = fixture.open();
     let id = fixture.connect(&mut workspace);
-    let reference = fixture.vault.references()[0];
-    // Set up a connector that already shares the source's entry.
-    workspace
-        .connection
-        .execute(
-            "INSERT INTO connector_sign_ins (connector, address, field, reference)
-         VALUES ('scripted', 'fixture', 'fixture_key', ?1)",
-            [reference.to_string()],
-        )
-        .unwrap();
-    workspace.remove_source_connection(&id).unwrap();
-    drop(workspace);
-    assert!(fixture.open().saved_sources().unwrap().is_empty());
-    assert_eq!(fixture.vault.references(), [reference]);
+    let reader = fixture.open();
+    let lock_path = fixture.folder.path().join("workspace.sqlite3.key-writer.lock");
+    let contender = std::fs::OpenOptions::new().read(true).write(true).open(lock_path).unwrap();
+    for (name, keys) in [
+        ("Changed without keys", BTreeMap::new()),
+        ("Changed with keys", BTreeMap::from([("fixture_key".into(), Key::new(KEY.to_owned()))])),
+    ] {
+        let writer = fixture.keys.save(
+            &workspace.connection,
+            &id,
+            keys,
+            |_, error| SourceError::Unavailable(error.guidance().into()).into(),
+            |db| {
+                db.execute("UPDATE source_connections SET name = ?2 WHERE id = ?1", [&id, name])?;
+                Ok(())
+            },
+        ).unwrap();
+        let blocked = fs2::FileExt::try_lock_exclusive(&contender).unwrap_err();
+        assert_eq!(blocked.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+        assert_eq!(reader.source_connection(&id).unwrap().name, name);
+        drop(writer);
+        fs2::FileExt::try_lock_exclusive(&contender).unwrap();
+        fs2::FileExt::unlock(&contender).unwrap();
+    }
 }
 
 #[test]
 fn a_reader_rechecks_the_same_source_if_its_key_was_replaced_after_the_snapshot() {
-    let fixture = Fixture::new();
+    for vanished_objects_fail in [false, true] {
+        recheck_replaced_key(vanished_objects_fail);
+    }
+}
+
+fn recheck_replaced_key(vanished_objects_fail: bool) {
+    let fixture = Fixture::with_keychain(MemoryKeychain {
+        vanished_objects_fail,
+        ..Default::default()
+    });
     let mut reader = fixture.open();
     let id = fixture.connect(&mut reader);
     let engine = fixture.engine();
@@ -394,4 +589,120 @@ fn a_reader_rechecks_the_same_source_if_its_key_was_replaced_after_the_snapshot(
     });
     assert_eq!(account, "octo");
     assert_eq!(fixture.vault.references().len(), 1);
+}
+
+#[test]
+fn opening_cleans_other_pending_entries_when_one_entry_lock_cannot_open() {
+    let fixture = Fixture::new();
+    let workspace = fixture.open();
+    let first = Uuid::from_u128(1);
+    let second = Uuid::from_u128(2);
+    for reference in [first, second] {
+        fixture.vault.put(reference, KEY.as_bytes()).unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO keychain_leftovers VALUES (?1)",
+                [reference.to_string()],
+            )
+            .unwrap();
+    }
+    drop(workspace);
+    let lock = fixture
+        .folder
+        .path()
+        .join("workspace.sqlite3.key-locks")
+        .join(first.to_string());
+    std::fs::create_dir_all(&lock).unwrap();
+
+    drop(fixture.open());
+    assert_eq!(fixture.vault.references(), [first]);
+    std::fs::remove_dir(&lock).unwrap();
+    drop(fixture.open());
+    assert!(fixture.vault.references().is_empty());
+}
+
+#[test]
+fn restore_refuses_to_replace_a_current_workspace_with_missing_key_tables() {
+    for table in [
+        "source_secret_references",
+        "connector_sign_ins",
+        "keychain_leftovers",
+    ] {
+        let fixture = Fixture::new();
+        let mut workspace = fixture.open();
+        let _id = fixture.connect(&mut workspace);
+        let portable = fixture.folder.path().join("portable.sqlite3");
+        workspace.backup(&portable).unwrap();
+        let ticket = workspace.create_ticket("Created after the backup").unwrap();
+        workspace
+            .connection
+            .execute(&format!("DROP TABLE {table}"), [])
+            .unwrap();
+        drop(workspace);
+
+        let result = Workspace::restore(fixture.path(), &portable);
+        assert!(matches!(result, Err(Error::Backup(message)) if
+            message.contains("current Workspace") && message.contains("saved keys")));
+        let db = rusqlite::Connection::open(fixture.path()).unwrap();
+        assert!(
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tickets WHERE id = ?1)",
+                [&ticket.id],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
+fn refresh_rechecks_a_replaced_key_when_the_source_rejects_the_read_key() {
+    let fixture = Fixture::new();
+    let hold = fixture.folder.path().join("reject-key");
+    let package = fixture.folder.path().join("replacement");
+    super::package_for(&package, "expiry-script");
+    super::fixture_arguments(
+        &package,
+        serde_json::json!([
+            "driver.mjs",
+            "hold-reply",
+            "discover",
+            hold,
+            "reject-credentials"
+        ]),
+    );
+    install_fixture(&fixture.registry, &package);
+    let listener = super::fixture_listener();
+    let mut config = configuration("credential_account");
+    config.extend(secrets());
+    config.insert(
+        "port".into(),
+        listener.local_addr().unwrap().port().to_string().into(),
+    );
+    let engine = fixture.engine();
+    let mut reader = fixture.open();
+    let id = reader
+        .add_source_connection(&engine, "expiry-script", None, None, &config)
+        .unwrap()
+        .source
+        .id;
+    let mut writer = fixture.open();
+    std::fs::write(&hold, "").unwrap();
+
+    let report = thread::scope(|scope| {
+        let reading =
+            scope.spawn(|| reader.refresh_connection(&engine, &id, &RefreshOptions::default()));
+        let reply = super::fixture_socket(&listener, Duration::from_secs(10));
+        std::fs::remove_file(&hold).unwrap();
+        let registry = ExtensionRegistry::new(fixture.folder.path().join("extensions"));
+        let writer_engine = registry.engine().unwrap().using_keys(fixture.keys.clone());
+        writer
+            .update_source_credentials(&writer_engine, &id, &secrets())
+            .unwrap();
+        reply.shutdown(std::net::Shutdown::Write).unwrap();
+        reading.join().unwrap().unwrap()
+    });
+    assert!(report.failures.is_empty(), "{report:?}");
+    assert!(!report.imported.is_empty(), "{report:?}");
 }

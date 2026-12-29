@@ -19,7 +19,7 @@ pub(crate) const STORAGE: Storage = Storage {
     }],
 };
 
-use std::{collections::HashSet, env, path::PathBuf};
+use std::{cell::Cell, collections::HashSet, env, path::PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -37,34 +37,39 @@ pub(super) struct CredentialBinding {
     pub(super) path: PathBuf,
     pub(super) provider: String,
     pub(super) site: String,
+    pub(super) account_key: String,
     pub(super) configuration: String,
     pub(super) namespace: Option<String>,
 }
 
 impl CredentialBinding {
-    pub(super) fn replacement(&self, id: &str) -> Result<Option<References>, crate::Error> {
+    pub(super) fn replacement(
+        &self,
+        id: &str,
+    ) -> Result<Option<(References, String)>, crate::Error> {
         let db = Connection::open_with_flags(
             &self.path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         crate::read_scope::run(&db, |db| {
-            let unchanged = db
+            let revision = db
                 .query_row(
-                    "SELECT provider = ?2 AND site = ?3 AND configuration = ?4
-                         AND credential_namespace IS ?5 FROM source_connections WHERE id = ?1",
+                    "SELECT revision FROM source_connections WHERE id = ?1
+                        AND provider = ?2 AND site = ?3 AND configuration = ?4
+                        AND credential_namespace IS ?5 AND account_key = ?6",
                     rusqlite::params![
                         id,
                         self.provider,
                         self.site,
                         self.configuration,
-                        self.namespace
+                        self.namespace,
+                        self.account_key
                     ],
                     |row| row.get(0),
                 )
-                .optional()?
-                .unwrap_or(false);
-            unchanged
-                .then(|| Keys::source_references(db, id))
+                .optional()?;
+            revision
+                .map(|revision| Ok((Keys::source_references(db, id)?, revision)))
                 .transpose()
         })
     }
@@ -269,6 +274,20 @@ fn is_address(text: &str) -> bool {
                 .is_some_and(|(_, port)| port.parse::<u16>().is_ok()))
 }
 
+pub(super) struct ResolutionError {
+    pub(super) error: SourceError,
+    pub(super) check_replacement: bool,
+}
+
+impl From<SourceError> for ResolutionError {
+    fn from(error: SourceError) -> Self {
+        Self {
+            error,
+            check_replacement: false,
+        }
+    }
+}
+
 pub(super) fn resolve(
     keys: &Keys,
     schema: &ConfigSchema,
@@ -276,7 +295,7 @@ pub(super) fn resolve(
     references: &References,
     permitted_env: Option<&CredentialEnvironment>,
     raw: &ConfigValues,
-) -> Result<ConfigValues, SourceError> {
+) -> Result<(ConfigValues, bool), ResolutionError> {
     let id = env_id(id, permitted_env.and_then(|env| env.namespace.as_deref()));
     let resolver = Resolver {
         keys,
@@ -284,13 +303,14 @@ pub(super) fn resolve(
         id: &id,
         references,
         permitted_env: permitted_env.map(|env| &env.names),
+        used_saved_key: Cell::new(false),
     };
     let mut result = raw.clone();
     let mut checked = HashSet::new();
     for field in &schema.fields {
         resolver.resolve_field(field, &mut result, &mut checked)?;
     }
-    Ok(result)
+    Ok((result, resolver.used_saved_key.get()))
 }
 
 struct Resolver<'a> {
@@ -299,6 +319,7 @@ struct Resolver<'a> {
     id: &'a str,
     references: &'a References,
     permitted_env: Option<&'a HashSet<String>>,
+    used_saved_key: Cell<bool>,
 }
 
 impl Resolver<'_> {
@@ -307,7 +328,7 @@ impl Resolver<'_> {
         field: &SchemaField,
         values: &mut ConfigValues,
         checked: &mut HashSet<String>,
-    ) -> Result<(), SourceError> {
+    ) -> Result<(), ResolutionError> {
         if !checked.insert(field.key.clone()) {
             return Ok(());
         }
@@ -329,7 +350,7 @@ impl Resolver<'_> {
         let candidate = match supplied {
             Some(Value::String(value)) if !value.trim().is_empty() => Some(value),
             Some(other) if !other.is_string() => {
-                return Err(invalid(&field.key, "must be a credential string"));
+                return Err(invalid(&field.key, "must be a credential string").into());
             }
             _ => load(
                 self.keys,
@@ -337,24 +358,24 @@ impl Resolver<'_> {
                 &field.key,
                 self.references.get(&field.key).copied(),
                 self.permitted_env,
+                &self.used_saved_key,
             )?,
         };
         let Some(candidate) = candidate else {
             return if field.required {
-                Err(needs_sign_in(self.id, &field.key, "needs a credential"))
+                Err(ResolutionError {
+                    error: needs_sign_in(self.id, &field.key, "needs a credential"),
+                    check_replacement: true,
+                })
             } else {
                 Ok(())
             };
         };
         if candidate.trim().is_empty() {
-            return Err(needs_sign_in(
-                self.id,
-                &field.key,
-                "has an empty credential",
-            ));
+            return Err(needs_sign_in(self.id, &field.key, "has an empty credential").into());
         }
         if candidate.len() > VALUE_LIMIT {
-            return Err(invalid(&field.key, "must be at most 64 KiB"));
+            return Err(invalid(&field.key, "must be at most 64 KiB").into());
         }
         field
             .check_secret_pattern(&candidate)
@@ -370,7 +391,8 @@ fn load(
     field: &str,
     reference: Option<Uuid>,
     permitted_env: Option<&HashSet<String>>,
-) -> Result<Option<String>, SourceError> {
+    used_saved_key: &Cell<bool>,
+) -> Result<Option<String>, ResolutionError> {
     let read_override = |name: &str| {
         if permitted_env.is_none_or(|permitted| permitted.contains(name)) {
             env::var_os(name)
@@ -383,7 +405,7 @@ fn load(
         return value
             .into_string()
             .map(Some)
-            .map_err(|_| invalid(field, "environment override must be valid UTF-8"));
+            .map_err(|_| invalid(field, "environment override must be valid UTF-8").into());
     }
     if let Some(command) = read_override(&format!("{name}_COMMAND")) {
         let command: Vec<String> = command.to_str().and_then(|value| serde_json::from_str(value).ok())
@@ -397,14 +419,21 @@ fn load(
                     field,
                     "could not read a credential from the password command",
                 )
+                .into()
             });
     }
     let Some(reference) = reference else {
         return Ok(None);
     };
     keys.read(reference)
-        .map(Some)
-        .map_err(|error| keychain_error(error, id, field))
+        .map(|value| {
+            used_saved_key.set(true);
+            Some(value)
+        })
+        .map_err(|error| ResolutionError {
+            check_replacement: matches!(error, KeychainError::Missing | KeychainError::Failed),
+            error: keychain_error(error, id, field),
+        })
 }
 
 fn invalid(field: &str, message: &str) -> SourceError {

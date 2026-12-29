@@ -4,9 +4,13 @@
 mod keychain;
 mod redaction;
 mod rows;
+#[cfg(any(target_os = "windows", test))]
+mod windows;
 
 pub use redaction::{RedactedStream, Redactions};
-pub(crate) use rows::{References, STORAGE, forget_backup_rows, migrate_source_references, retain};
+pub(crate) use rows::{
+    References, STORAGE, forget_backup_rows, migrate_source_references, retain, validate_current,
+};
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -137,17 +141,19 @@ impl Keys {
 
     // The revision check and the reference switch share a transaction. Staging
     // uses a separate committed write, so recovery can see every attempted put.
-    pub(crate) fn save<R>(
+    pub(crate) fn save(
         &self,
         db: &Connection,
         id: &str,
         values: BTreeMap<String, Key>,
         on_error: impl Fn(&str, KeychainError) -> Error,
-        also: impl FnOnce(&Connection) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        let _writer = lock_writer(db)?;
+        also: impl FnOnce(&Connection) -> Result<(), Error>,
+    ) -> Result<File, Error> {
+        // The caller holds this guard through its post-commit read.
+        let writer = lock_writer(db)?;
         if values.is_empty() {
-            return crate::write_scope::run(db, |tx| also(tx));
+            crate::write_scope::run(db, |tx| also(tx))?;
+            return Ok(writer);
         }
         let pending: References = values
             .keys()
@@ -179,14 +185,14 @@ impl Keys {
             }
             crate::write_scope::run(db, |tx| {
                 let old = rows::source_references(tx, id)?;
-                let result = also(tx)?;
+                also(tx)?;
                 rows::save_source_references(tx, id, &staged)?;
                 rows::clear(tx, pending.values().copied())?;
                 rows::mark(
                     tx,
                     staged.keys().filter_map(|field| old.get(field).copied()),
                 )?;
-                Ok(result)
+                Ok(())
             })
         })();
         if outcome.is_err() {
@@ -198,7 +204,7 @@ impl Keys {
             }
         }
         self.clean_pending(db);
-        outcome
+        outcome.map(|()| writer)
     }
 
     pub(crate) fn forget<R>(
@@ -234,7 +240,10 @@ impl Keys {
 
     fn try_clean_pending(&self, db: &Connection) -> Result<(), Error> {
         for reference in rows::pending(db)? {
-            let _entry = self.lock_entry(db, reference)?;
+            let Ok(_entry) = self.lock_entry(db, reference) else {
+                tracing::warn!("could not lock a pending keychain entry");
+                continue;
+            };
             if !rows::is_referenced(db, reference)? {
                 let deleted = if reference.get_version() == Some(Version::Custom) {
                     SESSION
@@ -274,7 +283,7 @@ fn workspace_path(db: &Connection) -> Result<std::path::PathBuf, Error> {
     crate::workspace_lock::resolve(Path::new(path))
 }
 
-fn lock_writer(db: &Connection) -> Result<File, Error> {
+pub(crate) fn lock_writer(db: &Connection) -> Result<File, Error> {
     let mut path = workspace_path(db)?.into_os_string();
     path.push(".key-writer.lock");
     lock(Path::new(&path))

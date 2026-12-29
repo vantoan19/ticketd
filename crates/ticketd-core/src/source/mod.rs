@@ -1039,6 +1039,7 @@ impl Workspace {
 
     pub fn rename_source(&mut self, id: &str, name: &str) -> Result<SavedSource, Error> {
         let name = connection_name(name)?;
+        let _writer = crate::keys::lock_writer(&self.connection)?;
         crate::write_scope::run(&self.connection, |transaction| {
             if transaction.execute(
                 "UPDATE source_connections SET name = ?2 WHERE id = ?1",
@@ -1297,7 +1298,7 @@ impl Workspace {
             },
         );
         drop(approval);
-        outcome?;
+        let _writer = outcome?;
         self.source_connection(id)
     }
 
@@ -1460,7 +1461,7 @@ impl Workspace {
             Ok(())
         });
         drop(approval);
-        outcome?;
+        let _writer = outcome?;
         let source = self.source_connection(id)?;
         Ok(SaveOutcome { source, preview })
     }

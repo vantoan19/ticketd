@@ -493,6 +493,7 @@ fn configured_row(
         None => github::legacy_derived_configuration(&saved.provider, &site, &saved.config)
             .unwrap_or_default(),
     };
+    let account_key: String = row.get(9)?;
     let namespace: Option<String> = row.get(10)?;
     let credential_binding = connection
         .path()
@@ -501,6 +502,7 @@ fn configured_row(
             path: path.into(),
             provider: saved.provider.clone(),
             site: site.clone(),
+            account_key: account_key.clone(),
             configuration: config,
             namespace: namespace.clone(),
         });
@@ -515,7 +517,7 @@ fn configured_row(
             namespace,
             names: permitted_env,
         },
-        account_key: row.get(9)?,
+        account_key,
         github_integration: false,
     })
 }

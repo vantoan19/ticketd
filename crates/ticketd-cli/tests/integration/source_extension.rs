@@ -591,14 +591,13 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
         .unwrap();
     let name = "TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY";
     let command = "TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY_COMMAND";
-    let run = |args: &[&str], overrides: &[(&str, &str)]| {
+    let run_command = |args: &[&str], overrides: &[(&str, &str)]| {
         let output = Command::new(env!("CARGO_BIN_EXE_ticketd"))
             .env("TICKETD_TEST_WORKSPACE", &workspace)
             .env("TICKETD_SOURCE_EXTENSIONS_DIR", &registry)
             .env_remove(name)
             .env_remove(command)
             .envs(overrides.iter().copied())
-            .arg("source")
             .args(args)
             .output()
             .unwrap();
@@ -611,6 +610,10 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
             String::from_utf8_lossy(&output.stderr)
         );
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let run = |args: &[&str], overrides: &[(&str, &str)]| {
+        let args = ["source"].into_iter().chain(args.iter().copied()).collect::<Vec<_>>();
+        run_command(&args, overrides)
     };
     let direct = [(name, "private-old")];
     run(
@@ -674,6 +677,13 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
         &[(password, provider), (name, "private-old")],
     );
 
+    let local = run_command(&["create", "Publish after changing address"], &[]);
+    let published = run(
+        &["publish", local["reference"].as_str().unwrap()],
+        &[(password, provider), (name, "private-old"), (command, "must never be parsed")],
+    );
+    assert_eq!(published["ticket"]["source"]["origin"], "published");
+
     run(
         &[
             "scripted",
@@ -690,6 +700,13 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
         &["scripted", "refresh"],
         &[(name, "private-old"), (password, provider)],
     );
+
+    run(&["scripted", "remove"], &[]);
+    let recreated = run(
+        &["add", "scripted", "--set", "address=a.example", "--set", "mode=secret_error"],
+        &[(name, "private-old"), (password, provider), (command, "must never be parsed")],
+    );
+    assert_ne!(recreated["source"]["id"], "scripted");
 }
 
 #[cfg(unix)]

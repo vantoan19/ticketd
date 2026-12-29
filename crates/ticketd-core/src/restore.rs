@@ -380,6 +380,7 @@ impl Workspace {
         {
             return Err(error);
         }
+        crate::keys::validate_current(&current, version)?;
         if !keep_sync_folder && backup::table_exists(&restored, "sync_state")? {
             crate::sync::remember_replaced_folder(&restored, &current)?;
         }

@@ -135,6 +135,7 @@ impl Registered {
 pub struct Engine {
     sources: Vec<Registered>,
     refresh: Option<super::RefreshControl>,
+    refresh_key_revision: Option<Arc<OnceLock<String>>>,
     extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
     keys: crate::keys::Keys,
 }
@@ -182,7 +183,8 @@ impl Engine {
                 permitted_env.cloned(),
                 self.keys.clone(),
                 binding.cloned(),
-            );
+            )
+            .with_refresh_revision(self.refresh_key_revision.clone());
             // The integration selects a host outside the editable settings schema.
             if provider == super::github::PROVIDER
                 && let Some(site) = config.get(super::github::SITE_CONFIG)
@@ -221,6 +223,12 @@ impl Engine {
         Ok(scoped)
     }
 
+    pub(super) fn with_refresh_key_revision(&self, revision: Arc<OnceLock<String>>) -> Self {
+        let mut scoped = self.clone();
+        scoped.refresh_key_revision = Some(revision);
+        scoped
+    }
+
     /// Scopes progress and cancellation to this refresh and its connection calls.
     pub fn with_refresh_control(mut self, control: super::RefreshControl) -> Self {
         self.refresh = Some(control);
@@ -233,6 +241,7 @@ impl Engine {
     ) -> Self {
         Self {
             sources: self.sources.clone(),
+            refresh_key_revision: self.refresh_key_revision.clone(),
             extension_approvals: self.extension_approvals.clone(),
             keys: self.keys.clone(),
             refresh: Some(
@@ -276,6 +285,7 @@ impl Engine {
                 .map(Registered::new)
                 .collect(),
             refresh: None,
+            refresh_key_revision: None,
             extension_approvals: None,
             keys: crate::keys::Keys::default(),
         }
