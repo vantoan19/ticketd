@@ -4156,7 +4156,12 @@ impl Workspace {
             ));
         }
         let missing = self.apply_sync_record(&record)?;
-        settle_statuses(&self.connection, kind, id)?;
+        if matches!(kind, SyncKind::Project | SyncKind::ProjectStatus) {
+            // Publish the chosen record and reconcile affected tickets as incoming data.
+            self.applying_incoming(None, |workspace| {
+                settle_statuses(&workspace.connection, kind, id)
+            })?;
+        }
         if !missing.is_empty() || stored.wanted.is_some() {
             // A chosen value that names a record which has not arrived is kept
             // and applied when the record does, and uploads as chosen meanwhile.

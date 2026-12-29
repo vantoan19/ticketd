@@ -658,3 +658,94 @@ fn deleting_a_status_that_only_a_step_names_switches_the_automation_off_until_un
         assert!(world.workspace.automation(id).unwrap().enabled, "{id}");
     }
 }
+
+#[test]
+fn resolving_a_project_status_source_conflict_remaps_tickets_without_starting_automations() {
+    use ticketd_core::{
+        ProjectStatusSource, ProjectStatusSourceOutcome,
+        sync::{SyncChoice, SyncResolution},
+    };
+
+    let checkout = tempfile::tempdir().unwrap();
+    let mut devices = Devices::new(&["Desk", "Laptop"]);
+    let workspace = &mut devices.workspaces[0];
+    let project = workspace
+        .create_project("Press kit", checkout.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let shared = workspace
+        .add_workspace_status("Editing", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Editing")
+        .unwrap()
+        .id
+        .unwrap();
+    let choose = |workspace: &mut Workspace, source| {
+        let preview = workspace
+            .preview_project_status_source(&project, source)
+            .unwrap();
+        assert!(matches!(
+            workspace
+                .change_project_status_source(&project, source, &preview)
+                .unwrap(),
+            ProjectStatusSourceOutcome::Applied(_)
+        ));
+    };
+    choose(workspace, ProjectStatusSource::BuiltIn);
+    devices.sync(0);
+    devices.sync(1);
+
+    let workspace = &mut devices.workspaces[0];
+    choose(workspace, ProjectStatusSource::Private);
+    let private = add(workspace, &project, "Editing");
+    let ticket = workspace
+        .create_ticket_in_project("Film the reel", Some(&project))
+        .unwrap()
+        .reference;
+    to(workspace, &ticket, &private);
+    choose(&mut devices.workspaces[1], ProjectStatusSource::Workspace);
+    devices.sync(1);
+    devices.sync(0);
+
+    let workspace = &mut devices.workspaces[0];
+    let conflict = workspace
+        .sync_conflicts()
+        .unwrap()
+        .into_iter()
+        .find(|conflict| conflict.kind == SyncKind::Project && conflict.id == project)
+        .unwrap();
+    let source = conflict
+        .fields
+        .iter()
+        .find(|field| field.field == "status_source")
+        .unwrap();
+    let automation = on(workspace, reaches(&shared));
+    workspace
+        .resolve_sync_conflict(
+            SyncKind::Project,
+            &project,
+            &[SyncResolution {
+                field: source.field.clone(),
+                choice: SyncChoice::Remote,
+                detected_at: source.detected_at.clone(),
+            }],
+        )
+        .unwrap();
+
+    assert_eq!(
+        workspace.project_status_source(&project).unwrap(),
+        ProjectStatusSource::Workspace
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        shared
+    );
+    assert!(started(workspace, &automation).is_empty());
+}
