@@ -638,12 +638,29 @@ button.chat-steps:hover .chat-step-command {
 .effort-glyph rect[data-on] {
   fill: var(--foreground);
 }
-.chat-pick-option-line small,
-.chat-pick-option-note,
-.chat-pick-note {
+[data-chat-permission-menu]
+  :is(
+    [data-slot="dropdown-menu-label"],
+    .chat-pick-option small,
+    .chat-pick-note
+  ) {
   color: var(--muted-foreground);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.ui-menu[data-chat-permission-menu] [data-slot="dropdown-menu-radio-item"] {
+  padding-block: 6px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+[data-chat-permission-menu] [data-slot="dropdown-menu-radio-item"] > svg {
+  margin-block-start: 3px;
+}
+[data-chat-permission-menu] [data-slot="dropdown-menu-check"] {
+  inset-block-start: 9px;
+}
+[data-chat-permission-option][data-state="checked"]:not([data-highlighted]) {
+  background: var(--chat-selection);
 }
 .chat-controls > [data-harness-unavailable] {
   background: var(--accent);
@@ -2736,8 +2753,4 @@ button.chat-steps:hover .chat-step-command {
 .chat-pane [data-step-group] .chat-reasoning .markdown-document {
   font-size: var(--text-conversation);
   line-height: var(--text-conversation-line);
-}
-
-[data-chat-permission-option][data-state="checked"]:not([data-highlighted]) {
-  background: var(--hover);
 }
