@@ -689,6 +689,7 @@ fn creating_a_ticket_is_the_same_change_through_every_entry() {
         tags: Vec::new(),
         follow: false,
         blockers: Vec::new(),
+        project_status: None,
     };
     let reference = match world_three.workspace.write(Some("r1"), request).unwrap() {
         ticketd_core::WriteResult::Ticket(ticket) => ticket.reference,

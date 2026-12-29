@@ -1,4 +1,4 @@
-use crate::{Error, Workspace, readiness, relationships};
+use crate::{Error, Status, Workspace, readiness, relationships};
 use serde::{Deserialize, Serialize};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -107,6 +107,17 @@ pub struct StatusCounts {
 impl StatusCounts {
     pub fn total(&self) -> u64 {
         self.todo + self.in_progress + self.in_review + self.done + self.canceled + self.duplicate
+    }
+
+    pub(crate) fn add(&mut self, status: Status, count: u64) {
+        *match status {
+            Status::Todo => &mut self.todo,
+            Status::InProgress => &mut self.in_progress,
+            Status::InReview => &mut self.in_review,
+            Status::Done => &mut self.done,
+            Status::Canceled => &mut self.canceled,
+            Status::Duplicate => &mut self.duplicate,
+        } += count;
     }
 }
 

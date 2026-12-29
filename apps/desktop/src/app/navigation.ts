@@ -49,6 +49,7 @@ const DESTINATION_NAMES = {
   chats: "Chats",
   agents: "Agents",
   automations: "Automations",
+  workflow: "Workflow",
 } as const satisfies Record<View, string>;
 
 /** A destination's name in the sidebar. */
@@ -519,7 +520,11 @@ function reduce(state: State, action: Action): State {
               (step) => step.view !== "settings",
             )
           : undefined;
-      const originView = before?.view ?? "tickets";
+      // A replaced Workspace drops place keys, and a workflow page is nothing
+      // without its Project.
+      const keyed = (view: View) => (view === "workflow" ? "tickets" : view);
+      const originView = keyed(before?.view ?? "tickets");
+      const view = keyed(here.view);
       const base: Step = {
         view: originView,
         graphOrigin: null,
@@ -534,9 +539,9 @@ function reduce(state: State, action: Action): State {
             ]
           : [
               {
-                view: here.view,
+                view,
                 graphOrigin: null,
-                key: here.view === "tickets" ? ALL_TICKETS : null,
+                key: view === "tickets" ? ALL_TICKETS : null,
                 record: null,
               },
             ];

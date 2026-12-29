@@ -30,6 +30,14 @@ export const directStatuses = ticketStatuses.filter(
   (status) => status !== "Duplicate",
 );
 
+/** The word a ticket's status shows: its Project's own, else the kind. */
+export function statusWord(ticket: {
+  status: string;
+  project_status?: { name: string } | null | undefined;
+}): string {
+  return ticket.project_status?.name ?? ticket.status;
+}
+
 /** The field of the core's status counts that holds each status. */
 export const statusCountKey = {
   Todo: "todo",

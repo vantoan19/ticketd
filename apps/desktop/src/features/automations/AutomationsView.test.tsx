@@ -1309,3 +1309,45 @@ test("a partial readiness push after a failed check leaves unreported agents unk
   ).toContain("Ready");
   expect(codex().textContent).toContain("Could not check");
 });
+
+test("a status renamed elsewhere is named again in the list", async () => {
+  automations = [
+    {
+      ...TRIAGE,
+      trigger: {
+        kind: "status_changed",
+        to: "Done",
+        from: null,
+        to_project_status: "s1",
+      },
+    },
+  ];
+  let name = "Published";
+  const usual = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === "list_projects"
+      ? [
+          {
+            id: "p1",
+            name: "Press",
+            path: "",
+            paths: [],
+            statuses: [
+              {
+                id: "s1",
+                name,
+                kind: "Done",
+                color: "teal",
+                default: true,
+              },
+            ],
+          },
+        ]
+      : usual(command, args),
+  );
+  const changed = showChanging();
+  expect(await screen.findByText("Status → Published")).toBeTruthy();
+  name = "Shipped";
+  await changed();
+  expect(await screen.findByText("Status → Shipped")).toBeTruthy();
+});

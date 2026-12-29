@@ -1,10 +1,54 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
-use ticketd_core::{Project, ProjectArchiveOutcome, ProjectRemoteChange};
+use ticketd_core::{
+    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectRemoteChange,
+    ProjectStatusColumn,
+};
+
+/// A Project with its own statuses, which the Board shows as columns, and its fields.
+#[derive(serde::Serialize)]
+struct ListedProject {
+    #[serde(flatten)]
+    project: Project,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    statuses: Vec<ProjectStatusColumn>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<ProjectFieldColumn>,
+}
 
 #[tauri::command]
-fn list_projects() -> Result<Vec<Project>, BridgeFailure> {
+fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.list_projects())
+        .and_then(|w| {
+            w.read(|w| {
+                let mut statuses = w.project_status_columns()?;
+                let mut fields = w.project_field_columns()?;
+                Ok(w.list_projects()?
+                    .into_iter()
+                    .map(|project| ListedProject {
+                        statuses: statuses.remove(&project.id).unwrap_or_default(),
+                        fields: fields.remove(&project.id).unwrap_or_default(),
+                        project,
+                    })
+                    .collect())
+            })
+        })
+        .map_err(BridgeFailure::from)
+}
+
+/// Show a field on the Project's cards, or stop showing it.
+#[tauri::command]
+fn set_project_field_on_cards(
+    project_id: String,
+    field_id: String,
+    on_cards: bool,
+) -> Result<(), BridgeFailure> {
+    let edit = ProjectFieldEdit {
+        on_cards: Some(on_cards),
+        ..Default::default()
+    };
+    open_workspace()
+        .and_then(|mut w| w.edit_project_field(&project_id, &field_id, edit))
+        .map(drop)
         .map_err(BridgeFailure::from)
 }
 
@@ -92,5 +136,6 @@ command_family![
     create_project: blocking,
     edit_project: blocking,
     set_project_archived: blocking,
+    set_project_field_on_cards: blocking,
     project_icon: blocking,
 ];

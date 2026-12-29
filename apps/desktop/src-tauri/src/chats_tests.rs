@@ -17,6 +17,7 @@ use ticketd_test_support::workspace::temp_workspace;
 
 use crate::chat_view::BranchView;
 
+use super::participation::StartTicketInput;
 use super::*;
 use ticketd_chat_host::conditions::ChatProblemKind;
 
@@ -8006,6 +8007,7 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
     let agent = |chat: &str, sub: Option<&str>, started: &str, approval: bool| TicketAgentView {
         id: format!("{chat}:{sub:?}"),
         chat_id: chat.to_owned(),
+        started_agent_id: None,
         retention: "active",
         chat_title: chat.to_owned(),
         sub_agent: sub.map(str::to_owned),
@@ -9095,6 +9097,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
         agent.linked_tickets,
         vec![
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t1.id.clone(),
                 reference: t1.reference.clone(),
                 title: t1.title.clone(),
@@ -9102,6 +9105,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
                 trashed: false,
             },
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t2.id.clone(),
                 reference: t2.reference.clone(),
                 title: t2.title.clone(),
@@ -9109,6 +9113,7 @@ async fn sub_agent_view_exposes_ordered_linked_tickets_trashed_state_and_unlink_
                 trashed: true,
             },
             SubAgentLinkedTicket {
+                project_status: None,
                 id: t3.id.clone(),
                 reference: t3.reference.clone(),
                 title: t3.title.clone(),
@@ -11287,5 +11292,183 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         f.fake.written().len(),
         written,
         "the earlier Chat is only read"
+    );
+}
+
+fn assigned_ticket(f: &Fixture) -> (ticketd_core::Ticket, String) {
+    let mut workspace = f.core();
+    let ticket = workspace.create_ticket("Interview the artist").unwrap();
+    let agent = workspace
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Folio".into()),
+            instructions: Some("Write plainly.".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::Codex,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    (ticket, agent.id)
+}
+
+fn start_input(ticket: &ticketd_core::Ticket, agent_id: &str) -> StartTicketInput {
+    StartTicketInput {
+        reference: ticket.reference.clone(),
+        agent_id: agent_id.to_owned(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_start_on_a_ticket_is_one_chat_of_the_agents() {
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = start_input(&ticket, &agent);
+
+    // A double click, then another start while it works.
+    let (first, again) = tokio::join!(
+        f.chats.start_on_ticket(input.clone()),
+        f.chats.start_on_ticket(input.clone())
+    );
+    settle().await;
+    let first = first.unwrap();
+    assert_eq!(first.send_error, None);
+    assert_eq!(again.unwrap().chat_id, first.chat_id);
+    let later = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &agent))
+        .await
+        .unwrap();
+    assert_eq!(later.chat_id, first.chat_id);
+    assert_eq!(
+        f.core().list_chats(ChatListFilter::Active).unwrap().len(),
+        1
+    );
+    let sent = f.submitted();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(f.fake.opens().len(), 1, "the first session is the Agent's");
+    assert!(
+        sent[0].contains(&format!(
+            "Work on {}: Interview the artist",
+            ticket.reference
+        )),
+        "{sent:?}"
+    );
+    let working = f.chats.ticket_agents(&ticket.id).unwrap();
+    assert_eq!(working[0].started_agent_id.as_deref(), Some(agent.as_str()));
+
+    // Later words are the Agent's too, with its instructions.
+    f.end_turn().await;
+    f.chats
+        .send(&first.chat_id, "Shorter", SendMode::Auto)
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(
+        f.core()
+            .chat_agents(&first.chat_id)
+            .unwrap()
+            .answering
+            .unwrap()
+            .name,
+        "Folio"
+    );
+    let written = format!("{:?}", f.fake.written().last().unwrap());
+    assert!(written.contains("Shorter"), "{written}");
+    assert!(written.contains("Write plainly."), "{written}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_failed_is_tried_again_in_the_same_chat() {
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    f.fake.set_options(codex_options());
+    f.core()
+        .update_agent(
+            &agent,
+            ticketd_core::AgentChanges {
+                runs_with: Some(ticketd_core::RunsWith {
+                    harness: ticketd_core::AgentHarness::Codex,
+                    model: Some("gpt-b".into()),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+
+    let refused = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &agent))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.message.contains("said by the harness"),
+        "{refused:?}"
+    );
+    assert_eq!(f.submitted(), Vec::<String>::new());
+
+    let retried = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &agent))
+        .await
+        .unwrap();
+    settle().await;
+
+    let chats = f.core().list_chats(ChatListFilter::Active).unwrap();
+    assert_eq!(chats.len(), 1);
+    assert_eq!(retried.chat_id, chats[0].id);
+    assert_eq!(f.submitted().len(), 1);
+    let opened = f.fake.opens().pop().unwrap();
+    assert_eq!(opened.settings.model.as_deref(), Some("gpt-b"));
+
+    // A Chat in Trash is never written to again.
+    f.end_turn().await;
+    f.core().set_chat_trashed(&retried.chat_id, true).unwrap();
+    let fresh = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &agent))
+        .await
+        .unwrap();
+    assert_ne!(fresh.chat_id, retried.chat_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_cannot_run_is_not_started() {
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let gone = f
+        .core()
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("Claude only".into()),
+            runs_with: Some(ticketd_core::RunsWith {
+                harness: ticketd_core::AgentHarness::ClaudeCode,
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+
+    let refused = f
+        .chats
+        .start_on_ticket(start_input(&ticket, &gone))
+        .await
+        .unwrap_err();
+    assert!(refused.message.contains("bridge is missing"), "{refused:?}");
+    f.core().delete_automation_agent(&agent).unwrap();
+    assert!(
+        f.chats
+            .start_on_ticket(start_input(&ticket, &agent))
+            .await
+            .is_err()
+    );
+    assert!(
+        f.core()
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .is_empty()
     );
 }

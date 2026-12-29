@@ -1,4 +1,5 @@
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { statusIcons } from "@/features/tickets/status-icons";
 import { diffLines, diffWords, foldLines } from "./text-diff";
 import { Fragment, memo, useMemo } from "react";
 import { plural } from "@/lib/format";
@@ -47,7 +48,10 @@ export const FieldValue = memo(function FieldValue({
   if (field === "status")
     return (
       <span className="sync-value">
-        <StatusIcon status={value} decorative />
+        {/* A status of a Project's own arrives as its name, without its kind. */}
+        {Object.hasOwn(statusIcons, value) && (
+          <StatusIcon status={value} decorative />
+        )}
         {value}
       </span>
     );

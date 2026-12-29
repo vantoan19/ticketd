@@ -1,4 +1,5 @@
 import { Fragment, memo, useContext, useId, useState } from "react";
+import { statusWord } from "@/lib/statuses";
 import { Bot, Check, ChevronRight, X } from "@/lib/icons";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -43,7 +44,7 @@ function tooltipOf(row: ItemOf<"sub_agent">, record: SubAgent | undefined) {
 }
 
 function ticketAnchorLabel(ticket: SubAgentLinkedTicket) {
-  return `Open ${ticket.reference} ${ticket.title}, ${ticket.status}${ticket.trashed ? goneWords("trashed") : ""}`;
+  return `Open ${ticket.reference} ${ticket.title}, ${statusWord(ticket)}${ticket.trashed ? goneWords("trashed") : ""}`;
 }
 
 /**
@@ -90,7 +91,12 @@ export function SubAgentTicketAnchors({
             aria-label={ticketAnchorLabel(ticket)}
             onClick={() => open(ticket)}
           >
-            <StatusIcon status={ticket.status} size={12} decorative />
+            <StatusIcon
+              status={ticket.status}
+              own={ticket.project_status}
+              size={12}
+              decorative
+            />
             <Reference>{ticket.reference}</Reference>
           </button>
         </Fragment>
@@ -124,7 +130,12 @@ export function SubAgentTicketAnchors({
                   aria-label={ticketAnchorLabel(ticket)}
                   onClick={() => open(ticket)}
                 >
-                  <StatusIcon status={ticket.status} size={12} decorative />
+                  <StatusIcon
+                    status={ticket.status}
+                    own={ticket.project_status}
+                    size={12}
+                    decorative
+                  />
                   <Reference>{ticket.reference}</Reference>
                   <span className="chat-subagent-overflow-title">
                     {ticket.title}

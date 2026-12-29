@@ -73,7 +73,12 @@ export type AutomationSchedule = z.infer<typeof scheduleSchema>;
  */
 const triggerSchema = z.union([
   z.object({
-    kind: z.enum(["ticket_created", "ticket_updated", "activity_created"]),
+    kind: z.enum([
+      "ticket_created",
+      "ticket_updated",
+      "activity_created",
+      "agent_assigned",
+    ]),
   }),
   z.object({
     kind: z.literal("status_changed"),
@@ -81,6 +86,9 @@ const triggerSchema = z.union([
     to: statusSchema.nullable(),
     /** null is any status. */
     from: statusSchema.nullable(),
+    /** One Project's status by ID; `to` and `from` then hold its kind. */
+    to_project_status: z.string().optional(),
+    from_project_status: z.string().optional(),
   }),
   z.object({ kind: z.enum(["tag_added", "tag_removed"]), tag: z.string() }),
   z.object({ kind: z.literal("schedule"), schedule: scheduleSchema }),
@@ -107,6 +115,7 @@ const checkSchema = z.union([
   z.object({
     kind: z.literal("status"),
     status: statusSchema.nullable(),
+    project_status: z.string().optional(),
     is: z.boolean(),
   }),
   z.object({
@@ -131,7 +140,11 @@ const stepSchema = z.union([
       .discriminatedUnion("action", [
         z.object({ action: z.literal("add_tag"), tag: z.string() }),
         z.object({ action: z.literal("remove_tag"), tag: z.string() }),
-        z.object({ action: z.literal("set_status"), status: statusSchema }),
+        z.object({
+          action: z.literal("set_status"),
+          status: statusSchema,
+          project_status: z.string().optional(),
+        }),
         /** `text` may hold field references; see `automation-text.ts`. */
         z.object({ action: z.literal("post_update"), text: z.string() }),
       ])

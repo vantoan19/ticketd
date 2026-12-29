@@ -9,6 +9,7 @@ import type {
   AutomationRunDetail,
 } from "@/features/automations/client";
 import { stepPaths } from "@/features/automations/client";
+import { statusText } from "@/features/automations/automation-text";
 import { stepCard, triggerCard } from "@/features/automations/flow-cards";
 import { StepMark } from "@/features/automations/RunCanvas";
 import {
@@ -21,6 +22,7 @@ import {
   wasTakenOver,
 } from "@/features/automations/runs-model";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import type { Project } from "@/lib/api/client";
 
 const when = (timestamp: string) =>
   new Date(timestamp).toLocaleString("en-US", {
@@ -31,10 +33,10 @@ const when = (timestamp: string) =>
   });
 
 /** What the trigger did, as the first entry says it. */
-function happened(run: AutomationRunDetail) {
+function happened(run: AutomationRunDetail, projects?: Project[]) {
   const { trigger } = run.definition;
   if (trigger?.kind === "status_changed" && trigger.to)
-    return `Moved to ${trigger.to}`;
+    return `Moved to ${statusText(trigger.to, trigger.to_project_status, projects)}`;
   if (trigger?.kind === "tag_added") return `Tag ${trigger.tag} added`;
   if (trigger?.kind === "tag_removed") return `Tag ${trigger.tag} removed`;
   return triggerCard(trigger).title;
@@ -47,6 +49,7 @@ function happened(run: AutomationRunDetail) {
 export function RunTimeline({
   run,
   agents,
+  projects,
   selected,
   onSelect,
   onOpenChat,
@@ -54,6 +57,8 @@ export function RunTimeline({
 }: {
   run: AutomationRunDetail;
   agents: AutomationAgent[];
+  /** Named in the entries, once they are read. */
+  projects?: Project[] | undefined;
   selected: string | null;
   onSelect: (id: string) => void;
   onOpenChat: (chatId: string) => void;
@@ -67,7 +72,7 @@ export function RunTimeline({
   );
   const card = (id: string) => {
     const step = steps.get(id);
-    return step && stepCard(step, agents, undefined, catalog);
+    return step && stepCard(step, agents, projects, catalog);
   };
   const focus = useGroupedListFocus(
     list,
@@ -175,7 +180,7 @@ export function RunTimeline({
               >
                 <DesktopIcon name="CircleDot" size={14} />
                 <span>
-                  <strong>{happened(run)}</strong>
+                  <strong>{happened(run, projects)}</strong>
                   <small>Trigger</small>
                 </span>
               </button>

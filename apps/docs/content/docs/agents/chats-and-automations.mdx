@@ -69,8 +69,15 @@ ticketd instructions set-guide --project PROJECT_ID --guide DOCUMENT_ID
 
 Plain-text reads infer the Project from the current directory; use `--project PROJECT_ID` or `--workspace` to choose. JSON reads and edits default to the Workspace. Pass `--topic TOPIC` when editing a topic Document or `--guide` when editing a specific workflow guide. If the revision changed concurrently, re-export to a fresh directory and reconcile before saving again.
 
+## Assigned Agents
+
+Assigning starts no work by itself. **Assign and start** also opens a
+Chat for that Agent.
+
 ## Automations and Quick Capture
 
 - **Automations** react to local Workspace events (such as a ticket moving to **In review** or receiving a tag) or schedules, check conditions, and run steps including **Notify me**, **Change ticket**, **If**, and **Run agent** (using a named **Automation agent** with explicit harness, model, instructions, allowed tools, and turn/time limits).
+- A **Status changed** trigger can name a Project's own status. **Agent assigned** reacts when you or a command on this computer assigns an Agent, but not to **Assign and start**.
+- The Project's [Workflow page](/docs/concepts/tickets#workflow-page) shows what starts at each status, and adds an Automation there, switched off until you turn it on.
 - Automations are enabled per device and run locally on that computer. Incoming changes from Workspace sync never trigger Automations. You can inspect every run and take over an Automation agent's Chat from the **Automations** view.
 - **Tray icon and Quick Capture:** Keep ticketd accessible from the menu bar or system tray to capture a ticket from anywhere without leaving your current window.

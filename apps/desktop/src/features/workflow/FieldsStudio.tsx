@@ -1,0 +1,866 @@
+/** A Project's fields, arranged on one of its real tickets and on that ticket's card. */
+import { m } from "motion/react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { IconButton } from "@/components/ui/icon-button";
+import { Presence } from "@/components/ui/motion";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { StepPanel } from "@/features/automations/StepPanel";
+import "@/features/automations/automations.css";
+import { agentsRead } from "@/features/agents/reads";
+import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { AssignedFace } from "@/features/tickets/AgentPicker";
+import { CardValue } from "@/features/tickets/CardFields";
+import { FIELD_ICONS } from "@/features/tickets/field-look";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import "@/features/tickets/status-glyph.css";
+import "@/features/tickets/ticket-board.css";
+import { plansRead } from "@/features/tickets/ticket-workspace-reads";
+import { toFailure } from "@/lib/api/bridge-failure";
+import {
+  client as tickets,
+  type FieldType,
+  type FieldValue,
+  type Project,
+} from "@/lib/api/client";
+import { describeFailure } from "@/lib/api/describe-failure";
+import {
+  projectFieldsClient as client,
+  type FieldPlace,
+  type ProjectFieldDetail,
+} from "@/lib/api/project-fields";
+import { enterTransition, spring } from "@/lib/motion-tokens";
+import type { TicketStatus } from "@/lib/statuses";
+import { fillRead, read, ticketTagVocabularyRead } from "@/lib/workspace-reads";
+import { useRead } from "@/lib/workspace-reads/use-read";
+import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { aside, dragFrom, landing, moved, zoomOf } from "./drag";
+import "./workflow.css";
+import "./fields-studio.css";
+import { FieldSettings, type Saved } from "./FieldSettings";
+import { ShownValue, TypeNames, type Shown } from "./FieldLooks";
+import {
+  EXAMPLES,
+  TILES,
+  TYPE_LABELS,
+  TYPES,
+  freeName,
+  isChoice,
+} from "./field-types";
+
+const fieldsRead = read({
+  key: "project-fields",
+  call: client.list,
+  failure: "load the fields",
+});
+/** The ticket everything is shown on: the one the Project's list starts with. */
+const sampleRead = read({
+  key: "workflow-sample-ticket",
+  call: async (project: string) => {
+    const page = await tickets.findTicketRowPage({
+      query: "",
+      project,
+      unlinked: false,
+      plan: null,
+      status: null,
+      tags: [],
+      availability: null,
+      family: null,
+      order: "Workflow",
+      limit: 1,
+      offset: 0,
+    });
+    return page.rows[0] ?? null;
+  },
+  failure: "load a ticket to show the fields on",
+});
+
+const ROW = 36;
+
+/** In the list a row slides up and down. Away from it (`out`) a small chip follows the pointer. */
+type Drag = {
+  id?: string;
+  type?: FieldType;
+  from: number;
+  to: number | null;
+  card: boolean;
+  out: boolean;
+  x: number;
+  y: number;
+  dy: number;
+  settling?: boolean;
+};
+const inside = (box: DOMRect, x: number, y: number, slack = 0) =>
+  x > box.left - slack &&
+  x < box.right + slack &&
+  y > box.top - slack &&
+  y < box.bottom + slack;
+
+export function FieldsStudio({
+  project,
+  projects,
+}: {
+  project: Project;
+  projects: readonly Project[];
+}) {
+  const line = useStatusLine();
+  const wrote = useWrote();
+  const listed = useRead(fieldsRead, project.id);
+  const sample = useRead(sampleRead, project.id).value;
+  const agents = useRead(agentsRead, null).value;
+  const plans = useRead(plansRead, null).value;
+  const vocabulary = useRead(ticketTagVocabularyRead, null).value;
+  /** A move on show before the core has answered. */
+  const [override, setOverride] = useState<ProjectFieldDetail[] | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  /** Bumped when rows come or go, so only then do the others glide. */
+  const [glide, setGlide] = useState(0);
+  const [said, say] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const paper = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef<string | null>(null);
+  /** Changes run one after another. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  useLayoutEffect(() => {
+    if (!focusAfter.current) return;
+    const target = list.current?.querySelector<HTMLElement>(focusAfter.current);
+    if (!target) return;
+    target.focus();
+    focusAfter.current = null;
+  });
+
+  const readOnly = project.archived === true;
+  const fields = override ?? listed.value ?? [];
+  const field = fields.find(({ id }) => id === selected);
+  const typeGroup = vocabulary?.groups.find(
+    ({ name }) => name.toLowerCase() === "type",
+  );
+  const types =
+    vocabulary?.tags.filter(({ group_id }) => group_id === typeGroup?.id) ?? [];
+  const typeGroupTags = typeGroup ? types : [];
+  const sampleTypes = typeGroupTags
+    .map(({ name }) => name)
+    .filter((name) => sample?.tags.includes(name));
+  const plan = plans?.find(({ id }) => id === sample?.plan_id);
+  const agent =
+    sample?.assigned_agent ??
+    (agents?.[0] && { ...agents[0], available: true });
+
+  const held = (item: ProjectFieldDetail) =>
+    item.type === "agent"
+      ? !!sample?.assigned_agent
+      : !!sample?.fields?.some(({ id }) => id === item.id);
+  // As on the ticket itself: fields for its type, and any field it has a value for.
+  const here = (item: ProjectFieldDetail) =>
+    !item.types.length ||
+    item.types.some((type) => sample?.tags.includes(type)) ||
+    held(item);
+
+  /** The ticket's own value, or an example where it has none. It is never written. */
+  function valueOf(item: ProjectFieldDetail): Shown {
+    const { id, name, type } = item;
+    if (type === "agent") return { type, agent };
+    const own = sample?.fields?.find((value) => value.id === id);
+    if (own) return own;
+    if (!isChoice(type)) return { id, name, type, value: EXAMPLES[type]! };
+    const value =
+      type === "single" ? item.options[0] : item.options.slice(0, 2);
+    return value
+      ? { id, name, type, value }
+      : { type: type as "single", value: undefined };
+  }
+
+  function change(
+    work: () => Promise<ProjectFieldDetail[] | void>,
+    failed: (reason: unknown) => void = fail,
+  ) {
+    const next: Promise<boolean> = queue.current.then(async () => {
+      try {
+        const result = await work();
+        await wrote(
+          result
+            ? { fills: [fillRead(fieldsRead, project.id, result)] }
+            : undefined,
+        );
+        return true;
+      } catch (reason) {
+        failed(reason);
+        return false;
+      } finally {
+        // A later change still waits: its order stays on show until it lands.
+        if (queue.current === next) setOverride(null);
+      }
+    });
+    queue.current = next;
+    return next;
+  }
+  function fail(reason: unknown) {
+    line.show({
+      tone: "error",
+      message: toFailure(reason).message,
+      details: describeFailure(reason, "change the fields").details,
+    });
+  }
+  /** A change whose refusal is said beside what was typed. */
+  async function save(work: () => Promise<ProjectFieldDetail[]>): Saved {
+    let why: string | null = null;
+    await change(work, (reason) => (why = toFailure(reason).message));
+    return why;
+  }
+
+  const placeAt = (at: number, list: ProjectFieldDetail[]): FieldPlace =>
+    at < list.length ? { before: list[at]!.id } : {};
+
+  function add(type: FieldType, at = fields.length, onCards = false) {
+    void change(async () => {
+      const before = await client.list(project.id);
+      const name = freeName(
+        TYPE_LABELS[type],
+        before.map((item) => item.name),
+      );
+      let result = await client.add(
+        project.id,
+        { name, kind: type, onCards },
+        placeAt(at, fields),
+      );
+      const id = result.find(
+        (item) => !before.some((old) => old.id === item.id),
+      )?.id;
+      if (!id) return result;
+      if (isChoice(type)) {
+        await client.addOption(project.id, id, "Option 1", "teal");
+        result = await client.addOption(project.id, id, "Option 2", "purple");
+      }
+      setGlide((n) => n + 1);
+      setSelected(id);
+      setFresh(id);
+      return result;
+    });
+  }
+
+  function reuse(id: string) {
+    void change(async () => {
+      const result = await client.addExisting(project.id, id);
+      setGlide((n) => n + 1);
+      setSelected(id);
+      setFresh(null);
+      return result;
+    });
+  }
+
+  /** Take a field away from a Project, this one or another, with Undo. */
+  function remove(item: { id: string; name: string }, from: Project) {
+    void change(async () => {
+      const own = from.id === project.id;
+      if (own) {
+        const index = fields.findIndex(({ id }) => id === item.id);
+        const neighbor = fields[index + 1] ?? fields[index - 1];
+        if (neighbor) focusAfter.current = `[data-field-row="${neighbor.id}"]`;
+        setGlide((n) => n + 1);
+        setSelected(null);
+      }
+      await client.remove(from.id, item.id);
+      line.show({
+        message: own
+          ? `Deleted ${item.name}`
+          : `Removed ${item.name} from ${from.name}`,
+        undo: async () => {
+          await client.restore(from.id, item.id);
+          setGlide((n) => n + 1);
+          await wrote();
+        },
+      });
+    });
+  }
+
+  function removeOption(item: ProjectFieldDetail, option: string) {
+    void change(async () => {
+      const removed = await client.removeOption(project.id, item.id, option);
+      line.show({
+        message: `Deleted ${removed.name}`,
+        undo: async () => {
+          await client.restoreOption(project.id, item.id, removed.id);
+          await wrote();
+        },
+      });
+    });
+  }
+
+  /** Put the field at `from` at `to`, beside its new neighbor. */
+  function place(from: number, to: number) {
+    const order = moved(fields, from, to);
+    const item = order[to]!;
+    const next = order[to + 1];
+    setOverride(order);
+    say(`Moved ${item.name} to place ${to + 1} of ${order.length}.`);
+    void change(() =>
+      client.move(
+        project.id,
+        item.id,
+        next ? { before: next.id } : { after: order[to - 1]!.id },
+      ),
+    );
+  }
+
+  const showOnCards = (id: string, onCards: boolean) =>
+    void change(() => client.edit(project.id, id, { onCards }));
+
+  /** A row, or a type from the panel: drop it between two rows, or on the card. */
+  function grab(
+    event: PointerEvent<HTMLElement>,
+    what: { id: string } | { type: FieldType },
+    from: number,
+  ) {
+    if (readOnly) return;
+    const zoom = zoomOf(body.current!);
+    const origin = body.current!.getBoundingClientRect();
+    const sheet = paper.current!.getBoundingClientRect();
+    const target = card.current!.getBoundingClientRect();
+    const rows = [
+      ...list.current!.querySelectorAll<HTMLElement>("[data-field-place]"),
+    ].map((node) => {
+      const box = node.getBoundingClientRect();
+      return { start: box.top, size: box.height };
+    });
+    const own = "id" in what;
+    let last: Drag | null = null;
+    dragFrom(event, {
+      move: ({ x, y, dy }) => {
+        const over = inside(target, x, y, 16);
+        const out = !own || !inside(sheet, x, y, 24);
+        const to = own
+          ? out
+            ? null
+            : landing(rows, from, rows[from]!.start + rows[from]!.size / 2 + dy)
+          : !over && inside(sheet, x, y, 24)
+            ? landing(rows, -1, y)
+            : null;
+        last = {
+          ...what,
+          from,
+          to,
+          card: over,
+          out,
+          x: (x - origin.left) / zoom,
+          y: (y - origin.top) / zoom,
+          dy: out ? 0 : dy / zoom,
+        };
+        setDrag(last);
+      },
+      end: (keep) => {
+        const { card: over, to } = last!;
+        if (!own) {
+          setDrag(null);
+          if (keep && over) add(what.type, fields.length, true);
+          else if (keep && to !== null) add(what.type, to);
+          return;
+        }
+        const home = keep && to !== null ? to : from;
+        if (keep && over) showOnCards(what.id, true);
+        setDrag({
+          ...last!,
+          to: home,
+          card: false,
+          out: false,
+          dy: (home - from) * ROW,
+          settling: true,
+        });
+        setTimeout(() => {
+          setDrag(null);
+          if (home !== from) place(from, home);
+        }, 170);
+      },
+    });
+  }
+  const shift = (index: number, id: string) => {
+    if (!drag) return undefined;
+    const by =
+      drag.id === id
+        ? drag.dy
+        : drag.id
+          ? aside(index, drag.from, drag.to ?? drag.from, ROW)
+          : drag.to !== null && index >= drag.to
+            ? ROW
+            : 0;
+    return { "--wf-shift": `${by}px` } as CSSProperties;
+  };
+  const open = (id: string | null) => {
+    setSelected(id);
+    setFresh(null);
+    setConfirming(false);
+  };
+
+  if (!listed.value)
+    return (
+      <div className="flow-body" data-panel="none">
+        {listed.failure && (
+          <p className="wf-foot" role="alert">
+            {listed.failure.title}.{" "}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void listed.retry()}
+            >
+              Retry
+            </Button>
+          </p>
+        )}
+      </div>
+    );
+
+  const carried = drag?.id
+    ? fields.find(({ id }) => id === drag.id)
+    : undefined;
+  const onCards = fields.filter((item) => item.on_cards && here(item));
+  const chips = onCards.filter(({ type }) => type !== "agent");
+  const agentOnCard = onCards.some(({ type }) => type === "agent");
+  // Choice fields of other Projects that this one could use too.
+  const reusable = projects.flatMap((other) =>
+    other.id === project.id
+      ? []
+      : (other.fields ?? [])
+          .filter((item) => isChoice(item.type))
+          .map((item) => ({ item, from: other.name })),
+  );
+  const shared = reusable.filter(
+    ({ item }, index) =>
+      reusable.findIndex((one) => one.item.id === item.id) === index &&
+      !fields.some(
+        (own) =>
+          own.id === item.id ||
+          own.name.toLowerCase() === item.name.toLowerCase(),
+      ),
+  );
+  // The tag groups every Project's tickets share.
+  const groups = (vocabulary?.groups ?? [])
+    .filter((group) => group.scope.includes("tickets"))
+    .map((group) => group.name);
+  const everywhere = groups.length
+    ? ` ${new Intl.ListFormat("en").format(groups)} ${groups.length === 1 ? "is" : "are"} in every Project.`
+    : "";
+  const status = (sample?.status ?? "In progress") as TicketStatus;
+  const slot =
+    drag &&
+    chips.length < 2 &&
+    !carried?.on_cards &&
+    carried?.type !== "agent" &&
+    drag.type !== "agent";
+
+  return (
+    <div ref={body} className="flow-body wf-studio">
+      <div
+        className="wf-canvas"
+        onClick={(event) => {
+          const on = event.target as HTMLElement;
+          if (
+            event.currentTarget.contains(on) &&
+            !on.closest("button, .wf-paper")
+          )
+            open(null);
+        }}
+      >
+        <div className="wf-sheets">
+          <section className="wf-sheet" aria-labelledby="wf-on-ticket">
+            <h3 id="wf-on-ticket">
+              On the ticket<small>{sample?.reference}</small>
+            </h3>
+            <div ref={paper} className="wf-paper">
+              <dl className="wf-fixed">
+                <dt>Status</dt>
+                <dd>
+                  {sample?.project_status ? (
+                    <span
+                      className="wf-tone"
+                      data-color={sample.project_status.color}
+                    >
+                      <StatusIcon status={status} size={14} decorative />
+                    </span>
+                  ) : (
+                    <StatusIcon status={status} size={14} decorative />
+                  )}
+                  {sample?.project_status?.name ?? status}
+                </dd>
+                {sampleTypes.length > 0 && (
+                  <>
+                    <dt>Type</dt>
+                    <dd>
+                      <TypeNames names={sampleTypes} types={types} />
+                    </dd>
+                  </>
+                )}
+                <dt>Project</dt>
+                <dd>
+                  <ProjectIcon
+                    project={{ id: project.id, title: project.name }}
+                  />
+                  {project.name}
+                </dd>
+                {plan && (
+                  <>
+                    <dt>Plan</dt>
+                    <dd>
+                      <DesktopIcon name="Layers" size={14} />
+                      {plan.name}
+                    </dd>
+                  </>
+                )}
+              </dl>
+              <ol
+                ref={list}
+                className="wf-rows"
+                style={{
+                  paddingBlockEnd:
+                    drag?.type && drag.to !== null ? ROW : undefined,
+                }}
+                aria-label={`Fields of ${project.name}, in order`}
+                data-dragging={drag ? "" : undefined}
+              >
+                <Presence initial={false}>
+                  {fields.map((item, index) => (
+                    <m.li
+                      key={item.id}
+                      layout="position"
+                      layoutDependency={glide}
+                      transition={{
+                        ...enterTransition(),
+                        layout: spring("glide"),
+                      }}
+                      data-field-place=""
+                      className="wf-row"
+                      data-selected={selected === item.id || undefined}
+                      data-lifted={
+                        (drag?.id === item.id && !drag.out) || undefined
+                      }
+                      data-away={
+                        (drag?.id === item.id && drag.out) || undefined
+                      }
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                    >
+                      <div
+                        className="wf-shift"
+                        data-settling={drag?.settling || undefined}
+                        style={shift(index, item.id)}
+                      >
+                        <button
+                          type="button"
+                          className="wf-row-main"
+                          data-field-row={item.id}
+                          aria-pressed={selected === item.id}
+                          aria-disabled={readOnly || undefined}
+                          aria-label={`${item.name}, ${TYPE_LABELS[item.type]}${item.types.length ? `, only on ${item.types.join(", ")}` : ""}, ${index + 1} of ${fields.length}`}
+                          onPointerDown={(event) =>
+                            grab(event, { id: item.id }, index)
+                          }
+                          onClick={() =>
+                            !readOnly &&
+                            open(selected === item.id ? null : item.id)
+                          }
+                          onKeyDown={(event) => {
+                            if (readOnly) return;
+                            if (event.key === "Delete") {
+                              if (!item.tickets) return remove(item, project);
+                              open(item.id);
+                              setConfirming(true);
+                            }
+                            const by = !event.altKey
+                              ? 0
+                              : event.key === "ArrowUp"
+                                ? -1
+                                : event.key === "ArrowDown"
+                                  ? 1
+                                  : 0;
+                            if (!by) return;
+                            event.preventDefault();
+                            const to = index + by;
+                            if (to < 0 || to >= fields.length) return;
+                            setGlide((n) => n + 1);
+                            focusAfter.current = `[data-field-row="${item.id}"]`;
+                            place(index, to);
+                          }}
+                        >
+                          <span className="wf-grip">
+                            <DesktopIcon name="GripVertical" size={12} />
+                          </span>
+                          <span className="wf-row-name">{item.name}</span>
+                          <span className="wf-row-value">
+                            {here(item) ? (
+                              <ShownValue shown={valueOf(item)} />
+                            ) : (
+                              <span className="wf-muted truncate">
+                                Not on this ticket
+                              </span>
+                            )}
+                          </span>
+                          {item.types.length > 0 && (
+                            <span className="wf-only">
+                              <TypeNames names={item.types} types={types} />
+                            </span>
+                          )}
+                        </button>
+                        {!readOnly && (
+                          <IconButton
+                            size="icon-compact"
+                            data-wf-on-card=""
+                            aria-pressed={item.on_cards}
+                            label={
+                              item.on_cards
+                                ? `Take ${item.name} off cards`
+                                : `Show ${item.name} on cards`
+                            }
+                            onClick={() => showOnCards(item.id, !item.on_cards)}
+                          >
+                            <DesktopIcon name="SquareKanban" size={14} />
+                          </IconButton>
+                        )}
+                      </div>
+                    </m.li>
+                  ))}
+                </Presence>
+                {drag?.type && drag.to !== null && (
+                  <li
+                    className="wf-slot"
+                    aria-hidden="true"
+                    style={{ top: drag.to * ROW }}
+                  />
+                )}
+                {fields.length === 0 && drag?.to == null && (
+                  <li className="wf-none">Drag a field here, or click one.</li>
+                )}
+              </ol>
+            </div>
+          </section>
+          <section
+            className="wf-sheet wf-sheet-card"
+            aria-labelledby="wf-on-card"
+          >
+            <h3 id="wf-on-card">On its card</h3>
+            <div
+              ref={card}
+              className="wf-board"
+              data-aim={drag ? "" : undefined}
+              data-over={drag?.card || undefined}
+            >
+              <div className="board-card-container">
+                <span className="board-card-status wf-card-status">
+                  <StatusIcon status={status} decorative />
+                </span>
+                <Button variant="card" size="card" asChild>
+                  <div>
+                    <span className="board-card-top">
+                      <span className="ui-reference">{sample?.reference}</span>
+                    </span>
+                    <span className="board-card-title">
+                      {sample?.title ?? "Your next ticket"}
+                    </span>
+                    {(chips.length > 0 || drag) && (
+                      <span className="board-card-fields">
+                        {chips.slice(0, 2).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className="card-field wf-chip"
+                            aria-pressed={selected === item.id}
+                            onClick={() => !readOnly && open(item.id)}
+                          >
+                            {isChoice(item.type) && !item.options.length ? (
+                              item.name
+                            ) : (
+                              <CardValue field={valueOf(item) as FieldValue} />
+                            )}
+                          </button>
+                        ))}
+                        {slot && (
+                          <span className="wf-chip-slot">
+                            {drag.card
+                              ? (carried?.name ?? TYPE_LABELS[drag.type!])
+                              : "Drop here"}
+                          </span>
+                        )}
+                        {chips.length > 2 && (
+                          <span className="card-field-more">
+                            +{chips.length - 2}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    <span className="board-card-footer">
+                      {plan && (
+                        <span className="board-card-context">
+                          <DesktopIcon name="Layers" size={13} />
+                          <span>{plan.name}</span>
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                </Button>
+                {agentOnCard && agent && (
+                  <span className="board-card-agent">
+                    <AssignedFace agent={agent} size={20} />
+                  </span>
+                )}
+              </div>
+            </div>
+            <p>
+              {chips.length > 2
+                ? `Two fit. The other ${chips.length === 3 ? "one waits" : `${chips.length - 2} wait`} behind +${chips.length - 2}.`
+                : "Two fit on a card, plus the Agent."}
+            </p>
+          </section>
+        </div>
+        <p className="wf-foot">
+          {readOnly
+            ? `${project.name} is archived. Reactivate it to change its fields.`
+            : `Drag a field to move it.${everywhere}`}
+        </p>
+        <p className="sr-only" role="status">
+          {said}
+        </p>
+      </div>
+      {field && !readOnly ? (
+        <StepPanel
+          key={field.id}
+          title={field.name}
+          icon={<DesktopIcon name={FIELD_ICONS[field.type]} />}
+          onClose={() => {
+            open(null);
+            focusAfter.current = `[data-field-row="${field.id}"]`;
+          }}
+          onDelete={() =>
+            field.tickets ? setConfirming(true) : remove(field, project)
+          }
+        >
+          <FieldSettings
+            field={field}
+            project={project}
+            projects={projects}
+            types={typeGroupTags}
+            keptSample={
+              sample &&
+              field.types.length > 0 &&
+              held(field) &&
+              !field.types.some((type) => sample.tags.includes(type))
+                ? sample.reference
+                : null
+            }
+            isNew={fresh === field.id}
+            confirming={confirming}
+            onConfirming={setConfirming}
+            onEdit={(edit) =>
+              save(() => client.edit(project.id, field.id, edit))
+            }
+            onDelete={() => remove(field, project)}
+            onAddOption={(name, color) =>
+              save(() => client.addOption(project.id, field.id, name, color))
+            }
+            onEditOption={(option, edit) =>
+              save(() => client.editOption(project.id, field.id, option, edit))
+            }
+            onRemoveOption={(option) => removeOption(field, option)}
+            onUse={(other, used) =>
+              used
+                ? void change(async () => {
+                    await client.addExisting(other.id, field.id);
+                  })
+                : remove(field, other)
+            }
+          />
+        </StepPanel>
+      ) : (
+        !readOnly && (
+          <aside className="flow-panel wf-palette" aria-label="Add a field">
+            <div className="flow-panel-head">
+              <h3>Add a field</h3>
+            </div>
+            <div className="flow-panel-section">
+              <div className="wf-types">
+                {TYPES.map((type) => {
+                  const taken =
+                    type === "agent" &&
+                    fields.some((item) => item.type === "agent");
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      className="wf-type"
+                      disabled={taken}
+                      data-lifted={drag?.type === type || undefined}
+                      onPointerDown={(event) => grab(event, { type }, -1)}
+                      onClick={() => add(type)}
+                    >
+                      <span>
+                        <DesktopIcon name={FIELD_ICONS[type]} size={14} />
+                        {TYPE_LABELS[type]}
+                      </span>
+                      <small>
+                        {taken ? (
+                          "Already here"
+                        ) : (
+                          <ShownValue
+                            plain
+                            shown={
+                              type === "agent"
+                                ? { type, agent }
+                                : ({
+                                    id: type,
+                                    name: "",
+                                    type,
+                                    value: TILES[type as keyof typeof TILES],
+                                  } as FieldValue)
+                            }
+                          />
+                        )}
+                      </small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {shared.length > 0 && (
+              <div className="flow-panel-section">
+                <span>From another Project</span>
+                {shared.map(({ item, from }) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="wf-shared"
+                    onClick={() => reuse(item.id)}
+                  >
+                    <DesktopIcon name={FIELD_ICONS[item.type]} size={14} />
+                    <span>{item.name}</span>
+                    <small>{from}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+        )
+      )}
+      {drag?.out && (
+        <span
+          className="wf-ghost"
+          style={{ transform: `translate(${drag.x}px, ${drag.y}px)` }}
+        >
+          <DesktopIcon
+            name={FIELD_ICONS[drag.type ?? carried!.type]}
+            size={14}
+          />
+          {carried?.name ?? TYPE_LABELS[drag.type!]}
+        </span>
+      )}
+    </div>
+  );
+}

@@ -1376,7 +1376,7 @@ export function changeLine(change: RecordChange) {
     return `${verb} ${count}${tail}`;
   }
   if (change.kind === "status")
-    return `Moved ${change.reference} to ${change.to}`;
+    return `Moved ${change.reference} to ${change.to_project_status?.name ?? change.to}`;
   if (change.kind === "update")
     return `Posted an update on ${change.reference}`;
   return `Created the Document "${change.title}"`;

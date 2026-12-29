@@ -8,3 +8,8 @@
   visibility: hidden;
   /* Opaque mask paint controls geometry, without adding a visible colour. */
 }
+
+/* A chosen color stays through Done's settle, which ends on the muted ink. */
+.status-glyph.is-changing[data-color] {
+  animation: none;
+}

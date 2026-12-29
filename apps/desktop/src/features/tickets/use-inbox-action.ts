@@ -34,7 +34,8 @@ export function useInboxAction(
     });
   }
   async function perform(
-    message: string,
+    /** Words that name what was written are read from the returned Ticket. */
+    message: string | ((written: Ticket | undefined) => string),
     action: () => Promise<Ticket | void>,
     undo?: () => Promise<Ticket | void>,
     failureAction = "save the Inbox action",
@@ -55,10 +56,11 @@ export function useInboxAction(
       busy.current += 1;
       setPending(true);
       try {
-        await reload((await action()) ?? undefined);
+        const written = (await action()) ?? undefined;
+        await reload(written);
         if (undo)
           line.show({
-            message,
+            message: typeof message === "string" ? message : message(written),
             undo: async () => {
               try {
                 await reload((await undo()) ?? undefined);

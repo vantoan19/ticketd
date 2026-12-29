@@ -64,7 +64,12 @@ export function RecordLabel({
     );
   return record.kind === "ticket" ? (
     <>
-      <StatusIcon status={record.status} size={14} decorative />
+      <StatusIcon
+        status={record.status}
+        own={record.project_status}
+        size={14}
+        decorative
+      />
       <Reference>{record.reference}</Reference>
       {record.title !== chatTitle && (
         <span className="chat-chip-title">{record.title}</span>

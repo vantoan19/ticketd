@@ -6,12 +6,15 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 export function ConfirmLeaveDuplicate({
   canonical,
   status,
+  name,
   onConfirm,
   onCancel,
   returnFocus,
 }: {
   canonical: string;
   status: string | null;
+  /** What the question calls it, when `status` is an ID. */
+  name?: string | null | undefined;
   onConfirm: (status: string) => void;
   onCancel: () => void;
   returnFocus: RefObject<HTMLElement | null>;
@@ -23,7 +26,7 @@ export function ConfirmLeaveDuplicate({
         if (!open) onCancel();
       }}
       size="sm"
-      title={`Change the status to ${status ?? ""}?`}
+      title={`Change the status to ${name ?? status ?? ""}?`}
       description={
         <>
           This removes the duplicate link to{" "}

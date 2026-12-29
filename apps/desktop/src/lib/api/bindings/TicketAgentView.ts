@@ -10,7 +10,11 @@ export type TicketAgentView = {
 /**
  * The Chat's id, or `{chat id}:{sub-agent id}`.
  */
-id: string, chat_id: string, retention: "active" | "archived" | "trashed", chat_title: string,
+id: string, chat_id: string,
+/**
+ * The Agent this Chat was started for on this ticket, on its main agent's row.
+ */
+started_agent_id?: string, retention: "active" | "archived" | "trashed", chat_title: string,
 /**
  * The sub-agent's ID in its Chat; absent for the main agent.
  */

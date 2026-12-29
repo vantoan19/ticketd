@@ -42,6 +42,7 @@ import {
 } from "@/features/automations/flow-cards";
 import { FlowView } from "@/features/automations/FlowView";
 import { duration } from "@/features/chats/model";
+import type { Project } from "@/lib/api/client";
 import {
   everyStep,
   flowSteps,
@@ -189,12 +190,15 @@ const nodeTypes = { card: RunCardNode };
 export function RunCanvas({
   run,
   agents,
+  projects,
   only,
   selected,
   onSelect,
 }: {
   run: AutomationRunDetail;
   agents: AutomationAgent[];
+  /** Named on the cards, once they are read. */
+  projects?: Project[] | undefined;
   /** The line the conditions add to the trigger's card. */
   only?: string | undefined;
   /** The card whose panel is open: a step's id, or the trigger's. */
@@ -214,10 +218,9 @@ export function RunCanvas({
     const { trigger, steps } = run.definition;
     const states = stepStates(run);
     const cards = new Map([
-      [TRIGGER_ID, triggerCard(trigger, only)],
+      [TRIGGER_ID, triggerCard(trigger, only, projects)],
       ...everyStep(steps).map(
-        (step) =>
-          [step.id, stepCard(step, agents, undefined, catalog)] as const,
+        (step) => [step.id, stepCard(step, agents, projects, catalog)] as const,
       ),
     ]);
     const layout = layoutFlow(flowSteps(steps), size.card, size.gap);

@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { statusWord } from "@/lib/statuses";
 import { Bot, ChevronRight, ChevronUp, Square } from "@/lib/icons";
 import { CrossfadeText } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
@@ -125,7 +126,7 @@ export function SubAgentStrip({
         type="button"
         className="chat-plan-pill chat-subagent-pill"
         data-sub-agent={STRIP_OPENER}
-        aria-label={`${agent.title}, ${needs ?? "working"}${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${primaryTicket.status}` : ""}`}
+        aria-label={`${agent.title}, ${needs ?? "working"}${time && `, ${time}`}${primaryTicket ? `, ${primaryTicket.reference} ${statusWord(primaryTicket)}` : ""}`}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onOpen(agent)}
       >
@@ -153,7 +154,12 @@ export function SubAgentStrip({
         {primaryTicket && (
           <span className="chat-subagent-pill-ref" aria-hidden="true">
             <span className="chat-plan-pill-separator">·</span>
-            <StatusIcon status={primaryTicket.status} size={12} decorative />
+            <StatusIcon
+              status={primaryTicket.status}
+              own={primaryTicket.project_status}
+              size={12}
+              decorative
+            />
             <Reference>{primaryTicket.reference}</Reference>
           </span>
         )}

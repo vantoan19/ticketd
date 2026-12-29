@@ -12,7 +12,9 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{DocumentPatch, Error, Status, TicketPatch, Workspace, relationships};
+use crate::{
+    DocumentPatch, Error, ProjectStatusRef, Status, TicketPatch, Workspace, relationships, statuses,
+};
 
 /// How long an earlier version is kept after a newer one replaced it.
 const RETENTION_DAYS: i64 = 30;
@@ -63,6 +65,9 @@ pub struct Version {
     pub body: String,
     /// Tickets only.
     pub status: Option<Status>,
+    /// Tickets only, when the version showed a status of its Project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<ProjectStatusRef>,
     pub trashed: bool,
 }
 
@@ -116,9 +121,11 @@ fn changed_fields(changed: &str) -> Vec<String> {
 }
 
 fn read(connection: &Connection, id: i64) -> Result<Version, Error> {
-    let (kind, record_id, replaced_at, changed, title, body, status, trashed, device) = connection
+    let (kind, record_id, replaced_at, changed, title, body, status, trashed, device, project_status) = connection
         .query_row(
-            "SELECT kind, record_id, replaced_at, changed, title, body, status, trashed, device FROM record_versions WHERE id = ?1",
+            "SELECT kind, record_id, replaced_at, changed, title, body, status, trashed, device,
+                (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = v.project_status_id)
+               FROM record_versions v WHERE id = ?1",
             [id],
             |row| {
                 Ok((
@@ -131,6 +138,7 @@ fn read(connection: &Connection, id: i64) -> Result<Version, Error> {
                     row.get::<_, Option<String>>(6)?,
                     row.get(7)?,
                     row.get(8)?,
+                    row.get(9)?,
                 ))
             },
         )
@@ -150,6 +158,7 @@ fn read(connection: &Connection, id: i64) -> Result<Version, Error> {
         title,
         body,
         status: status.map(|status| status.parse()).transpose()?,
+        project_status,
         trashed,
     })
 }
@@ -196,16 +205,32 @@ impl Workspace {
         let version = read(&self.connection, id)?;
         match version.kind {
             RecordKind::Ticket => {
-                let reference: String = self.connection.query_row(
-                    "SELECT reference FROM tickets WHERE id = ?1",
+                let (reference, project): (String, Option<String>) = self.connection.query_row(
+                    "SELECT reference, project_id FROM tickets WHERE id = ?1",
                     [&version.record_id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )?;
+                // Duplicate needs its canonical ticket and is set by its own workflow.
+                let status = version.status.filter(|status| *status != Status::Duplicate);
+                // The version's own status while the Project still has it, else the
+                // one of the same name, else the default of its kind.
+                let project_status = match (status, &version.project_status) {
+                    (Some(kind), Some(own)) => statuses::carried(
+                        &self.connection,
+                        Some(&own.id),
+                        project.as_deref(),
+                        kind,
+                    )?,
+                    (Some(kind), None) => {
+                        statuses::default_of(&self.connection, project.as_deref(), kind)?
+                    }
+                    (None, _) => None,
+                };
                 let patch = TicketPatch {
                     title: version.title,
                     body: Some(version.body),
-                    // Duplicate needs its canonical ticket and is set by its own workflow.
-                    status: version.status.filter(|status| *status != Status::Duplicate),
+                    status,
+                    project_status,
                     ..Default::default()
                 };
                 self.change_ticket(&reference, patch)?;

@@ -119,6 +119,7 @@ fn files_prefer_direct_attachments_then_ticket_descriptions_then_update_details_
     assert_eq!(
         workspace.attachment_home(&file).unwrap(),
         Some(AttachmentHome::Ticket {
+            project_status: None,
             id: ticket.id,
             reference: ticket.reference.clone(),
             title: "Attached".into(),
@@ -414,6 +415,7 @@ fn attachment_homes_resolve_across_all_reference_sources_and_ignore_trashed_owne
     assert_eq!(
         workspace.attachment_home(&direct_id).unwrap(),
         Some(AttachmentHome::Ticket {
+            project_status: None,
             id: direct_ticket.id.clone(),
             reference: direct_ticket.reference.clone(),
             title: "Direct ticket".into(),
@@ -424,6 +426,7 @@ fn attachment_homes_resolve_across_all_reference_sources_and_ignore_trashed_owne
     assert_eq!(
         workspace.attachment_home(&body_id).unwrap(),
         Some(AttachmentHome::Ticket {
+            project_status: None,
             id: body_ticket.id.clone(),
             reference: body_ticket.reference.clone(),
             title: "Body ticket".into(),
@@ -434,6 +437,7 @@ fn attachment_homes_resolve_across_all_reference_sources_and_ignore_trashed_owne
     assert_eq!(
         workspace.attachment_home(&activity_id).unwrap(),
         Some(AttachmentHome::Ticket {
+            project_status: None,
             id: activity_ticket.id.clone(),
             reference: activity_ticket.reference.clone(),
             title: "Activity ticket".into(),
@@ -444,6 +448,7 @@ fn attachment_homes_resolve_across_all_reference_sources_and_ignore_trashed_owne
     assert_eq!(
         workspace.attachment_home(&support_id).unwrap(),
         Some(AttachmentHome::Ticket {
+            project_status: None,
             id: support_ticket.id.clone(),
             reference: support_ticket.reference.clone(),
             title: "Support ticket".into(),

@@ -38,6 +38,9 @@ pub struct NoteLink {
     pub title: String,
     /// A ticket's status; none for a Document.
     pub status: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub trashed: bool,
 }
 
@@ -49,14 +52,15 @@ impl Workspace {
         let mut statement = self.connection.prepare(&format!(
             "SELECT l.note_id, l.kind = 'ticket', l.record_id,
                     COALESCE(t.reference, {heading}), COALESCE(t.title, {heading}),
-                    t.status, COALESCE(t.trashed, d.trashed)
+                    t.status, COALESCE(t.trashed, d.trashed), {own}
              FROM note_links l
              JOIN notes n ON n.id = l.note_id
              LEFT JOIN tickets t ON l.kind = 'ticket' AND t.id = l.record_id
              LEFT JOIN documents d ON l.kind = 'document' AND d.id = l.record_id
              WHERE n.board_id = ?1 AND NOT n.withdrawn AND COALESCE(t.id, d.id) IS NOT NULL
              ORDER BY l.kind DESC, t.reference, d.created_at, l.record_id",
-            heading = crate::documents::HEADING
+            heading = crate::documents::HEADING,
+            own = crate::statuses::ref_sql("t")
         ))?;
         Ok(statement
             .query_map([board_id], |row| {
@@ -71,6 +75,7 @@ impl Workspace {
                     label: row.get(3)?,
                     title: row.get(4)?,
                     status: row.get(5)?,
+                    project_status: row.get(7)?,
                     trashed: row.get(6)?,
                 })
             })?

@@ -6,6 +6,7 @@ import {
 } from "react";
 import type { BrowseTicket } from "@/lib/api/client";
 import { ticketStatusChoices } from "./ticket-source";
+import { builtInBoardColumns, columnById } from "./board-columns";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 
 type Gesture = {
@@ -86,9 +87,13 @@ export function useBoardDrag(workspace: TicketWorkspace) {
         latest.current.statusAction.pending.has(ticket.reference) ||
         latest.current.statusAction.review?.ticket.reference ===
           ticket.reference ||
-        status === ticket.status ||
-        !status ||
-        !ticketStatusChoices(ticket).includes(status)
+        !status
+      )
+        return null;
+      const source = latest.current.board.source ?? builtInBoardColumns;
+      if (
+        status === source.columnOf(ticket) ||
+        !ticketStatusChoices(ticket).includes(columnById(source, status).kind)
       )
         return null;
       return status;

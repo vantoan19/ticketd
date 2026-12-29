@@ -844,7 +844,7 @@ fn a_file_that_would_make_a_broken_agent_or_automation_is_rejected_and_changes_n
             "the steps of an automation: every step needs an id",
         ),
         (
-            automation_file.replace("\"schema_version\": 1", "\"schema_version\": 2"),
+            automation_file.replace("\"schema_version\": 1", "\"schema_version\": 3"),
             "the steps of an automation: a newer ticketd wrote them",
         ),
     ];

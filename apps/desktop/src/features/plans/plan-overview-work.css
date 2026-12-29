@@ -76,6 +76,13 @@
   min-width: 0;
 }
 
+.plan-overview-row-title > .ticket-row-own {
+  margin-inline-start: 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
 .plan-overview-row-meta {
   grid-column: meta;
   grid-row: 1;

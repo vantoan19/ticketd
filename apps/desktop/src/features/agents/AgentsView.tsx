@@ -76,7 +76,7 @@ export function AgentsView({
     case "new":
       return <NewAgent projects={projects} go={go} />;
     case "suggestions":
-      return <AllSuggestions agents={agents} go={go} />;
+      return <AllSuggestions agents={agents} projects={projects} go={go} />;
     case "requests":
       return <Requests agents={agents} route={route} go={go} />;
     case "home":
@@ -110,9 +110,11 @@ export function AgentsView({
 /** Every waiting suggestion, a new Agent's included: it has no profile to wait on. */
 function AllSuggestions({
   agents,
+  projects,
   go,
 }: {
   agents: readonly Agent[];
+  projects?: readonly Project[] | undefined;
   go: OpenAgents;
 }) {
   const wrote = useWrote();
@@ -127,6 +129,7 @@ function AllSuggestions({
         proposals={proposals.value ?? []}
         names={{
           agent: (id) => agents.find((item) => item.id === id)?.name ?? id,
+          projects,
         }}
         onDecided={() => void wrote()}
       />

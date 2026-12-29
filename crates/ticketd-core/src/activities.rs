@@ -302,7 +302,7 @@ pub(crate) fn latest_review_report(
         conn,
         "a.reported_at > COALESCE((
              SELECT h.timestamp FROM visible_ticket_history h
-             WHERE h.ticket_id = ?1 AND h.kind = 'status'
+             WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.from_value <> h.to_value
                AND h.from_value IN ('In review', 'Done', 'Canceled', 'Duplicate')
              ORDER BY h.timestamp DESC, h.number DESC LIMIT 1
          ), '')",
@@ -355,12 +355,27 @@ fn review_event_window(
             row.get::<_, String>(2)?,
         ))
     };
-    let history = history
+    let mut history = history
         .query_map([ticket], status_row)?
         .collect::<Result<Vec<_>, _>>()?;
     if history.last().is_none_or(|row| row.0 != review_number) {
         return Ok(None);
     }
+    // A move within a kind neither ends a review cycle nor starts one. Only the
+    // guard above counts it.
+    let numbers: Vec<i64> = history.iter().map(|row| row.0).collect();
+    history.retain(|row| row.1 != row.2);
+    let Some(review_number) = history.last().map(|row| row.0) else {
+        return Ok(None);
+    };
+    // A decision is guarded by the newest number at the time, a move included.
+    let before = |number: i64| {
+        numbers
+            .iter()
+            .rfind(|earlier| **earlier < number)
+            .copied()
+            .unwrap_or(0)
+    };
 
     let mut cycle = history.as_slice();
     let mut undos = Vec::new();
@@ -370,7 +385,7 @@ fn review_event_window(
         && decision.2 == restored.1
         && restored.2 == "In review"
         && matches!(decision.2.as_str(), "Done" | "In progress")
-        && confirmed_review_undo(conn, ticket, original.0, decision.0, restored.0)?
+        && confirmed_review_undo(conn, ticket, before(decision.0), decision.0, restored.0)?
     {
         undos.push((decision.0, restored.0));
         cycle = &cycle[..earlier.len() + 1];
@@ -400,6 +415,7 @@ fn review_event_window(
     let mut events = conn.prepare_cached(
         "SELECT id, json_extract(previous, '$.status'), json_extract(current, '$.status')
          FROM workspace_events WHERE ticket_id = ?1 AND type = 'ticket.status_changed'
+           AND json_extract(previous, '$.status') IS NOT json_extract(current, '$.status')
          ORDER BY id",
     )?;
     let events = events
@@ -615,14 +631,20 @@ pub(crate) fn feed(
 ) -> Result<Vec<ActivityFeedEntry>, Error> {
     let activity_origin = provenance::projection(Kind::Activity, "a.id", "a.ticket_id");
     let status_origin = provenance::projection(Kind::Status, "h.origin_id", "h.ticket_id");
+    let field = crate::fields::history_sql("h");
     let mut statement = conn.prepare(&format!(
         "SELECT * FROM (
             SELECT 1 AS kind, number AS seq, id, brief, reported_at, updated_at,
-                   editing_agent, NULL, NULL, supporting_document_id, {activity_origin}
+                   editing_agent, NULL, NULL, supporting_document_id, {activity_origin}, NULL, NULL, NULL, NULL, NULL
               FROM activities a WHERE ticket_id=?1
             UNION ALL
             SELECT 0, number, kind, NULL, timestamp, NULL, editing_agent,
-                   from_value, to_value, NULL, {status_origin}
+                   from_value, to_value, NULL, {status_origin},
+                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
+                   (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+                   (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.from_value),
+                   (SELECT name FROM automation_agents a WHERE h.kind = 'assigned_agent' AND a.id = h.to_value),
+                   {field}
               FROM visible_ticket_history h WHERE ticket_id=?1
          ) ORDER BY reported_at DESC, kind DESC, seq DESC LIMIT ?2 OFFSET ?3"
     ))?;
@@ -651,6 +673,11 @@ pub(crate) fn feed(
                         timestamp: row.get(4)?,
                         origin: provenance::projected(row, 10)?,
                         editing_agent: row.get(6)?,
+                        from_project_status: row.get(11)?,
+                        to_project_status: row.get(12)?,
+                        from_agent: row.get(13)?,
+                        to_agent: row.get(14)?,
+                        field: row.get(15)?,
                     },
                 })
             }

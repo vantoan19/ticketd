@@ -110,6 +110,9 @@ pub struct PlanFlowMember {
     pub reference: String,
     pub title: String,
     pub status: Status,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<crate::ProjectStatusRef>,
     pub availability: Option<String>,
 }
 
@@ -506,6 +509,7 @@ pub(crate) fn flow(tickets: Vec<TicketMetadata>) -> PlanFlow {
                 reference: ticket.reference,
                 title: ticket.title,
                 status: ticket.status,
+                project_status: ticket.project_status,
                 availability: ticket.availability,
             })
             .collect(),
@@ -535,6 +539,7 @@ mod tests {
             reference: reference.into(),
             title: reference.into(),
             status,
+            project_status: None,
             trashed: false,
             project_id: None,
             plan_id: None,
@@ -548,6 +553,7 @@ mod tests {
                         reference: reference.into(),
                         title: reference.into(),
                         status,
+                        project_status: None,
                         trashed: false,
                         unresolved: crate::readiness::unresolved(status),
                     })
