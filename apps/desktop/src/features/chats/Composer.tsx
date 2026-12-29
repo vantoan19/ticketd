@@ -20,6 +20,8 @@ import {
 } from "@/lib/icons";
 import { formatSize } from "@/features/attachments/format-size";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
+import { AgentFace } from "@/features/agents/AgentFace";
 import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
 import { Spinner } from "@/components/ui/spinner";
 import type { LinkRef } from "@/features/chats/client";
@@ -185,7 +187,7 @@ export function Composer({
   inputRef?: Ref<HTMLTextAreaElement>;
   autoFocus?: boolean;
 }) {
-  const { homeAgentId, homeMenu, discussion, contextSlot } = useAgentChat();
+  const { homeAgent, homeMenu, discussion, contextSlot } = useAgentChat();
   const [contextOpen, setContextOpen] = useState(false);
   const [localDraft] = useState(
     () =>
@@ -231,9 +233,9 @@ export function Composer({
   const answeredBy = answeringQuestion
     ? null
     : (recipient ?? context?.answering ?? null);
-  // A Home Chat's own Agent needs no naming.
+  // The fixed Home identity stands in for the picker when it owns the draft.
   const shownRecipient =
-    answeredBy && answeredBy.id !== homeAgentId ? answeredBy : null;
+    answeredBy && answeredBy.id !== homeAgent?.id ? answeredBy : null;
   const load = context?.load;
   const loadContext = useCallback(
     async () =>
@@ -378,7 +380,7 @@ export function Composer({
         className="chat-composer"
         data-bare={framed ? undefined : ""}
         data-discussion={discussion ? "" : undefined}
-        data-home={homeAgentId ? "" : undefined}
+        data-home={homeAgent ? "" : undefined}
         onSubmit={(event) => {
           event.preventDefault();
           if (state.enabled) submit(primary);
@@ -587,35 +589,17 @@ export function Composer({
                 })}
             />
           )}
-          {homeAgentId && (homeMenu || (answeredBy && !unavailable)) ? (
-            <HomeSourceMenu
-              disabled={busy}
-              onAttach={
-                attachments === NO_ATTACHMENTS
-                  ? undefined
-                  : () => filePicker.current?.click()
-              }
-              onContext={
-                answeredBy && !unavailable
-                  ? () => setContextOpen(true)
-                  : undefined
-              }
-              items={homeMenu}
-            />
-          ) : (
-            homeAgentId &&
-            attachments !== NO_ATTACHMENTS && (
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-compact"
-                label="Attach a source"
-                disabled={busy}
-                onClick={() => filePicker.current?.click()}
+          {homeAgent && !shownRecipient && (
+            <Tooltip content={`Sending to ${homeAgent.name}`}>
+              <span
+                data-recipient=""
+                className="chat-home-recipient"
+                role="img"
+                aria-label={`Sending to ${homeAgent.name}`}
               >
-                <Paperclip aria-hidden />
-              </IconButton>
-            )
+                <AgentFace agent={homeAgent} size={20} />
+              </span>
+            </Tooltip>
           )}
           {leading}
           <div className="chat-composer-end">
@@ -637,7 +621,7 @@ export function Composer({
                   fixedInstructions
                   excluded={skipped}
                   onExclude={(ids) => draft.setSkipped(ids)}
-                  {...(homeAgentId && {
+                  {...(homeAgent && {
                     open: contextOpen,
                     onOpenChange: setContextOpen,
                   })}
@@ -675,8 +659,8 @@ export function Composer({
                   </>
                 )}
                 {/* A discussion's box attaches from its Agent menu, and an
-                  Agent's Home from the plus that leads the row. */}
-                {!homeAgentId && !(discussion && shownRecipient) && (
+                  Agent's Home from the plus beside Send. */}
+                {!homeAgent && !(discussion && shownRecipient) && (
                   <IconButton
                     type="button"
                     variant="ghost"
@@ -689,6 +673,36 @@ export function Composer({
                   </IconButton>
                 )}
               </>
+            )}
+            {homeAgent && (homeMenu || (answeredBy && !unavailable)) ? (
+              <HomeSourceMenu
+                disabled={busy}
+                onAttach={
+                  attachments === NO_ATTACHMENTS
+                    ? undefined
+                    : () => filePicker.current?.click()
+                }
+                onContext={
+                  answeredBy && !unavailable
+                    ? () => setContextOpen(true)
+                    : undefined
+                }
+                items={homeMenu}
+              />
+            ) : (
+              homeAgent &&
+              attachments !== NO_ATTACHMENTS && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-compact"
+                  label="Attach a source"
+                  disabled={busy}
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <Paperclip aria-hidden />
+                </IconButton>
+              )
             )}
             {onStop && (
               <IconButton

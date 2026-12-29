@@ -494,66 +494,64 @@
 }
 
 /* An Agent's Home Chat before its first message. */
-.chat-new[data-home] {
-  padding-block: 0 16px;
-}
-.chat-new[data-home] > div:first-child {
-  flex: 1;
-  gap: 8px;
-}
-.agent-intro {
-  flex: 1;
-  justify-content: center;
+.agent-intro,
+.agent-starts {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  margin-block: auto;
-  padding: 28px 20px;
-  text-align: center;
+  align-items: flex-start;
+  gap: 8px;
 }
-.agent-intro > .agent-face {
-  margin-bottom: 8px;
+.agent-intro-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 .chat-new[data-home] .agent-intro h2 {
-  max-width: 100%;
   margin: 0;
   overflow-wrap: anywhere;
-  text-align: center;
-  font-size: var(--text-hero);
+  font-size: var(--text-entry);
   font-weight: 400;
-  line-height: var(--text-hero-line);
+  line-height: var(--text-entry-line);
   letter-spacing: var(--text-hero-tracking);
 }
-.agent-intro > small {
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-}
 .agent-intro > p {
-  max-width: 500px;
-  margin-top: 8px;
   color: var(--muted-foreground);
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
-.agent-intro .agent-starts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 16px;
+.agent-starts > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
-.agent-intro .agent-starts > button {
-  gap: 8px;
-  padding: 4px 8px;
-  background: var(--hover);
-  color: var(--foreground);
+.agent-starts {
+  gap: 0;
+  margin-block-start: 20px;
 }
-.agent-intro .agent-starts > button:hover {
-  background: var(--accent);
+.agent-starts > p {
+  margin-block-end: 4px;
 }
-.agent-intro .agent-starts > button svg {
+.agent-starts > [data-slot="button"] {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 36px;
+  padding-inline: 0 8px;
+  gap: 10px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.agent-starts > [data-slot="button"] > svg {
   color: var(--icon-foreground);
+}
+.chat-composer-row > .chat-home-recipient {
+  display: inline-flex;
+  flex: none;
+  padding-inline-start: 8px;
+}
+.chat-composer-row > button[data-recipient] {
+  height: 28px;
+  padding-inline: 8px;
 }
 .chat-composer[data-home] button[aria-label="Attach a source"],
 .detail-header:has(.agent-home-head) .detail-actions button,
@@ -605,46 +603,6 @@
   content: "· ";
 }
 
-/* A discussion's box and an Agent's Home: the permission trigger at the
-   control's own size. */
-.chat-composer:is([data-discussion], [data-home])
-  .chat-controls
-  [data-slot="dropdown-menu-trigger"] {
-  gap: 8px;
-}
-.chat-composer:is([data-discussion], [data-home])
-  .chat-controls
-  [data-slot="dropdown-menu-trigger"]
-  svg:first-child {
-  width: 16px;
-  height: 16px;
-}
-.chat-composer:is([data-discussion], [data-home])
-  .chat-controls
-  [data-slot="dropdown-menu-trigger"]
-  svg:last-child {
-  width: 14px;
-  height: 14px;
-}
-
-/* An Agent's Home draws the harness by its mark alone; the trigger keeps its
-   name for reading aloud and still opens model and effort. */
-.chat-composer[data-home]
-  .chat-controls
-  :is(.chat-control-label:not(.chat-permission-label), .chat-control-effort) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.chat-composer[data-home]
-  .chat-controls
-  [data-slot="popover-trigger"]
-  > svg:last-child {
-  display: none;
-}
 /* The design dates no line in an Agent's Home Chat. */
 .chat-pane .chat-body[data-home] .agent-author .chat-turn-time {
   display: none;
@@ -674,29 +632,6 @@
   max-width: 82%;
 }
 
-/* While the Agent answers: one line says so and stops it, so the box drops its
-   own stop and the reading its shimmer. */
-.agent-working {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 8px;
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.agent-working > span[role="status"],
-.agent-working-handle {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.agent-working button {
-  height: 26px;
-  padding-inline: 4px;
-  color: var(--foreground);
-}
 .chat-pane .chat-body[data-discussion] .chat-working {
   display: none;
 }
@@ -746,11 +681,6 @@
 .chat-pane .chat-body[data-home] .chat-scroll {
   --chat-top-padding: 16px;
 }
-.chat-composer[data-home] .chat-controls [data-slot="popover-trigger"] {
-  gap: 0;
-  min-width: 0;
-  padding: 0 6px 0 0;
-}
 .agent-home-head button {
   flex-shrink: 1;
   min-width: 0;
@@ -766,19 +696,11 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.agent-intro > small {
-  line-height: var(--text-ui-line);
-}
 .chat-pane.chat-pane > .detail-header.detail-header:has(.agent-home-head) {
   padding-inline-start: 16px;
 }
 .chat-pane .chat-body[data-home] .chat-turn-unit[data-agent] {
   gap: 6px;
-}
-.chat-composer[data-home] .chat-controls .harness-mark,
-.chat-composer[data-home] .chat-controls .harness-mark svg {
-  width: 14px;
-  height: 14px;
 }
 
 /* A group that is open keeps its mark pointing down. */
@@ -787,10 +709,6 @@
 }
 .agent-replied > summary > small {
   margin-inline-start: 8px;
-}
-.agent-working button svg * {
-  fill: currentColor;
-  fill-opacity: 1;
 }
 .agent-cut-line {
   display: flex;
@@ -847,7 +765,6 @@
 .agent-link-anchor {
   width: 20rem;
 }
-.agent-working .agent-face[data-size="20"],
 .agent-asked-row .agent-face[data-size="20"],
 .agent-replied .agent-face[data-size="20"] {
   --agent-face-radius: var(--radius-card);
@@ -877,4 +794,20 @@
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
+}
+
+.agent-home-suggestion {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-home-suggestion > :first-child {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-dock > .chat-note:has(> .agent-home-suggestion) {
+  padding: 0 16px 6px;
 }

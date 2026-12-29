@@ -2637,3 +2637,7 @@ button.chat-steps:hover .chat-step-command {
 .chat-menu-option > :is(.status-icon, .status-glyph) {
   color: var(--icon-foreground);
 }
+
+[data-chat-permission-option][data-state="checked"]:not([data-highlighted]) {
+  background: var(--hover);
+}
