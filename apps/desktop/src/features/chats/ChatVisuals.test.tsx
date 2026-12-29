@@ -737,27 +737,33 @@ test("an opened bounded patch shows its full failure output with the named paths
   expect(button("Open src/b.ts")).toBeTruthy();
 });
 
-test("a command's detail strips terminal colour and says its exit and folder", async () => {
-  await show([
-    {
-      chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
-      items: steps({
-        kind: "run",
-        target: "npm test",
-        command: "npm test",
-        state: "failed",
-        exit_code: 1,
-        output: "\u001b[31mFAIL\u001b[0m limiter",
-      }),
-    },
-  ]);
-  fireEvent.click(button("Run npm test, Failed"));
-  expect(
-    screen.getByRole("region", { name: "Output of npm test" }).textContent,
-  ).toBe("$ npm test\n\nFAIL limiter");
-  // The Chat's own folder, when the command did not name another.
-  expect(screen.getByText("Exit 1 · in web-app")).toBeTruthy();
-});
+test.each([
+  { folder: "~/code/web-app", detail: "Exit 1" },
+  { folder: "/work/docs", detail: "Exit 1 · in /work/docs" },
+])(
+  "a command's detail strips terminal colour and reports $detail",
+  async ({ folder, detail }) => {
+    await show([
+      {
+        chat: chatState({ id: "c1", title: "Limiter", activity: "working" }),
+        items: steps({
+          kind: "run",
+          target: "npm test",
+          command: "npm test",
+          state: "failed",
+          exit_code: 1,
+          folder,
+          output: "\u001b[31mFAIL\u001b[0m limiter",
+        }),
+      },
+    ]);
+    fireEvent.click(button("Run npm test, Failed"));
+    expect(
+      screen.getByRole("region", { name: "Output of npm test" }).textContent,
+    ).toBe("$ npm test\n\nFAIL limiter");
+    expect(screen.getByText(detail)).toBeTruthy();
+  },
+);
 
 test("an opened command shows its whole output; until then the view has only its end", async () => {
   await show(

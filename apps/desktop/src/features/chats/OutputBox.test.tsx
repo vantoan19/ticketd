@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { OutputBox } from "./OutputBox";
@@ -72,4 +73,22 @@ test("output actions react to width and height independently as the pane is resi
   height = 160;
   act(() => layout());
   expect(openTab()).toBeNull();
+});
+
+test("the output region reads command first and Copy retains the line breaks", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  render(
+    <OutputBox
+      id="check"
+      command={"npm test\n--run"}
+      output={"first\nsecond"}
+    />,
+  );
+  const region = screen.getByRole("region", { name: "Output of npm test" });
+  expect(region.textContent).toBe("$ npm test\n--run\n\nfirst\nsecond");
+  fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith("npm test\n--run\n\nfirst\nsecond"),
+  );
 });

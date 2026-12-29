@@ -71,49 +71,43 @@ async function assertNoOverflow(page, label) {
   );
 }
 
-async function assertWhitePaper(page, selector, label) {
-  const check = await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) return { found: false };
-    const rootStyle = getComputedStyle(document.documentElement);
-    const probe = document.createElement("div");
-    probe.style.backgroundColor = "var(--surface)";
-    document.body.appendChild(probe);
-    const surfaceBg = getComputedStyle(probe).backgroundColor;
-    probe.style.backgroundColor = "var(--well)";
-    const wellBg = getComputedStyle(probe).backgroundColor;
-    probe.style.backgroundColor = "var(--sheet)";
-    const sheetBg = getComputedStyle(probe).backgroundColor;
+async function assertBackground(locator, token, label) {
+  const { actual, expected } = await locator.evaluate((element, role) => {
+    const probe = document.createElement("span");
+    probe.style.backgroundColor = `var(${role})`;
+    element.append(probe);
+    const expected = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    const bg = getComputedStyle(el).backgroundColor;
+    return { actual: getComputedStyle(element).backgroundColor, expected };
+  }, token);
+  assert(
+    actual === expected ||
+      (token === "--surface" && actual === "rgba(0, 0, 0, 0)"),
+    `${label}: expected var(${token}) (${expected}), got ${actual}`,
+  );
+}
+
+async function assertInsetFooter(card, selector, label) {
+  const insets = await card.evaluate((element, footerSelector) => {
+    const footer = element.querySelector(footerSelector);
+    if (!footer) return null;
+    const cardBox = element.getBoundingClientRect();
+    const footerBox = footer.getBoundingClientRect();
     return {
-      found: true,
-      bg,
-      surfaceBg,
-      wellBg,
-      sheetBg,
-      themeSurface: rootStyle.getPropertyValue("--surface").trim(),
+      left: footerBox.left - cardBox.left,
+      right: cardBox.right - footerBox.right,
+      bottom: cardBox.bottom - footerBox.bottom,
+      topBorder: getComputedStyle(footer).borderTopWidth,
     };
   }, selector);
-  assert(check.found, `${label}: missing element ${selector}`);
-  if (check.wellBg !== check.surfaceBg) {
-    assert.notEqual(
-      check.bg,
-      check.wellBg,
-      `${label}: ${selector} must not use var(--well) (${check.bg})`,
-    );
-  }
-  if (check.sheetBg !== check.surfaceBg) {
-    assert.notEqual(
-      check.bg,
-      check.sheetBg,
-      `${label}: ${selector} must not use var(--sheet) (${check.bg})`,
-    );
-  }
+  assert(insets, `${label}: footer must render`);
   assert(
-    check.bg === check.surfaceBg || check.bg === "rgba(0, 0, 0, 0)",
-    `${label}: ${selector} expected white paper (${check.surfaceBg}) or transparent, got ${check.bg}`,
+    [insets.left, insets.right, insets.bottom].every(
+      (inset) => Math.abs(inset - 16) <= 0.5,
+    ),
+    `${label}: footer requires 16px side and bottom insets, got ${JSON.stringify(insets)}`,
   );
+  assert.equal(insets.topBorder, "0px", `${label}: footer has no top rule`);
 }
 
 async function ensureDetails(page, open) {
@@ -131,9 +125,9 @@ async function runViewport(page, capture, width) {
   // 1. Main Chat with white-paper sub-agent group, unified strip, calmed composer & folded turn.
   await openChat(page, "Rate limit middleware", width);
   await page.locator(".chat-subagent-group").first().waitFor();
-  await assertWhitePaper(
-    page,
-    ".chat-subagent-group",
+  await assertBackground(
+    page.locator(".chat-subagent-group").first(),
+    "--surface",
     `${prefix} sub-agent group`,
   );
   // Clickable sub-agent name in approval card.
@@ -158,21 +152,14 @@ async function runViewport(page, capture, width) {
     await popover.waitFor({ state: "hidden" });
   }
 
-  // Folded earlier turn summary assertion.
-  const foldedTurn = page
-    .locator("button.chat-worked, .chat-turn-fold")
-    .first();
-  if ((await foldedTurn.count()) > 0) {
-    const foldText = await foldedTurn.textContent();
-    assert(
-      foldText?.includes("Claude Code"),
-      `${prefix}: folded turn names harness`,
-    );
-    assert(
-      foldText?.includes("failed"),
-      `${prefix}: folded turn shows failed count`,
-    );
-  }
+  // The collapsed turn shows its failed count and describes the Harness and time.
+  await page
+    .getByRole("button", {
+      name: / · 1 failed$/,
+      expanded: false,
+      description: /^Claude Code · Worked for /,
+    })
+    .waitFor();
 
   // 2. White-paper sub-agent page (finished, with folded steps + Result card, no L1/telemetry/chips).
   await page
@@ -181,11 +168,9 @@ async function runViewport(page, capture, width) {
   await page
     .getByRole("heading", { name: "Audit webhook routes", exact: true })
     .waitFor();
-  await assertWhitePaper(
-    page,
-    ".chat-subagent-brief",
-    `${prefix} sub-agent brief`,
-  );
+  const brief = page.locator(".chat-subagent-brief");
+  await brief.getByText("Asked by the main agent", { exact: true }).waitFor();
+  await assertBackground(brief, "--well", `${prefix} sub-agent brief`);
   assert.equal(
     await page.locator("[data-subagent-level]").count(),
     0,
@@ -198,24 +183,27 @@ async function runViewport(page, capture, width) {
   );
   const crumbs = page.getByRole("navigation", { name: "Conversation path" });
   await crumbs.getByText("Sub-agent", { exact: true }).waitFor();
-  const align = await page.evaluate(() => {
-    const brief = document
-      .querySelector(".chat-subagent-brief")
-      ?.getBoundingClientRect();
-    const fold = document
-      .querySelector(".chat-subagent-fold")
-      ?.getBoundingClientRect();
-    const card = document
-      .querySelector(".chat-subagent-card")
-      ?.getBoundingClientRect();
-    if (!brief || !fold || !card) return null;
-    return { briefLeft: brief.left, foldLeft: fold.left, cardLeft: card.left };
-  });
-  assert(align, `${prefix}: sub-agent brief/fold/card must render`);
+  const [briefBox, foldBox, resultBox] = await Promise.all([
+    brief.boundingBox(),
+    page
+      .getByRole("button", { name: /^6 steps · 2 files changed/ })
+      .boundingBox(),
+    page
+      .getByRole("region", { name: "Result, sent to the main agent" })
+      .boundingBox(),
+  ]);
   assert(
-    Math.abs(align.foldLeft - align.briefLeft) <= 1 &&
-      Math.abs(align.cardLeft - align.briefLeft) <= 1,
-    `${prefix}: sub-agent fold (${align.foldLeft}) must align with brief (${align.briefLeft}) and card (${align.cardLeft})`,
+    briefBox && foldBox && resultBox,
+    `${prefix}: sub-agent brief, fold and result must render`,
+  );
+  assert(
+    Math.abs(foldBox.x - resultBox.x) <= 1,
+    `${prefix}: sub-agent Steps fold and result must share the left edge`,
+  );
+  assert(
+    Math.abs(briefBox.x + briefBox.width - resultBox.x - resultBox.width) <=
+      1 && briefBox.width <= Math.min(resultBox.width * 0.82, 620) + 1,
+    `${prefix}: sub-agent brief must fit against the reading column’s right edge`,
   );
   await assertNoOverflow(page, `${prefix} sub-agent finished`);
   await capture(`${prefix}-03a-subagent-finished`);
@@ -227,11 +215,7 @@ async function runViewport(page, capture, width) {
     await rail.waitFor();
     await rail.getByText("About this sub-agent").waitFor();
     await rail.getByText("(in Trash)").waitFor();
-    await assertWhitePaper(
-      page,
-      ".rail-scroll[data-chat-rail]",
-      `${prefix} sub-agent details`,
-    );
+    await assertBackground(rail, "--surface", `${prefix} sub-agent details`);
     await assertNoOverflow(page, `${prefix} details sub-agent`);
     await capture(`${prefix}-04b-details-subagent`);
   } else {
@@ -291,18 +275,10 @@ async function runViewport(page, capture, width) {
     !descText.includes("Resets "),
     `${prefix}: usage limit description must not duplicate Resets …`,
   );
-  const footerPad = await limitCard.evaluate((el) => {
-    const actions = el.querySelector(
-      '[data-slot="alert-actions"][data-layout="footer"]',
-    );
-    if (!actions) return null;
-    const style = getComputedStyle(actions);
-    return { left: style.paddingLeft, right: style.paddingRight };
-  });
-  assert.deepEqual(
-    footerPad,
-    { left: "16px", right: "16px" },
-    `${prefix}: usage limit F2 footer padding must align at 16px`,
+  await assertInsetFooter(
+    limitCard,
+    '[data-slot="alert-actions"][data-layout="footer"]',
+    `${prefix} usage limit`,
   );
   await assertNoOverflow(page, `${prefix} usage limit`);
   await capture(`${prefix}-02b-usage-limit-card`);
@@ -364,35 +340,17 @@ async function runViewport(page, capture, width) {
   );
   await assertNoOverflow(page, `${prefix} edit branch banner`);
   await capture(`${prefix}-05a-edit-branch-banner`);
-  // Trigger WaitingCard footer (editingBranch.error) to verify F2 edge-to-edge hairline.
+  // Trigger a save failure to verify the notice’s inset actions.
   await page.evaluate(() => {
     window.clearerChats.failNextBranch = true;
   });
   await page.getByRole("button", { name: "Send in new Chat" }).click();
   const waitCard = page.locator('[data-wait-card="notice"]');
   await waitCard.waitFor();
-  const waitFooter = await waitCard.evaluate((el) => {
-    const footer = el.querySelector(".chat-request-footer");
-    if (!footer) return null;
-    const cardRect = el.getBoundingClientRect();
-    const footRect = footer.getBoundingClientRect();
-    const f = getComputedStyle(footer);
-    return {
-      edgeDeltaLeft: Math.abs(footRect.left - cardRect.left),
-      edgeDeltaRight: Math.abs(footRect.right - cardRect.right),
-      padLeft: f.paddingLeft,
-      padRight: f.paddingRight,
-    };
-  });
-  assert(waitFooter, `${prefix}: WaitingCard footer must render`);
-  assert(
-    waitFooter.edgeDeltaLeft <= 1 && waitFooter.edgeDeltaRight <= 1,
-    `${prefix}: WaitingCard footer must span edge-to-edge, got ${JSON.stringify(waitFooter)}`,
-  );
-  assert.equal(
-    waitFooter.padLeft,
-    "16px",
-    `${prefix}: WaitingCard footer paddingLeft must be 16px`,
+  await assertInsetFooter(
+    waitCard,
+    ".chat-request-footer",
+    `${prefix} edit branch notice`,
   );
   await capture(`${prefix}-05c-wait-card-footer`);
   await waitCard.getByRole("button", { name: "Dismiss" }).click();
@@ -405,15 +363,25 @@ async function runViewport(page, capture, width) {
   await assertNoOverflow(page, `${prefix} continues from`);
   await capture(`${prefix}-05b-continues-from`);
 
-  // On 480 px, also verify sub-agent model suffix hides cleanly and right slot stays on line 1.
+  // At 480px, model metadata stays available to assistive technology without
+  // taking row space, and the time and status stay on the first line.
   if (width === 480) {
     await openChat(page, "Rate limit middleware", width);
+    await page
+      .getByRole("button", {
+        name: /^Sub-agent Check limiter bypasses/,
+        description: /Claude Haiku 5\.5/,
+      })
+      .waitFor();
     const check480 = await page.evaluate(() => {
-      const el = document.querySelector(
-        ".chat-subagent-row .chat-subagent-model",
-      );
+      const visibleModels = [];
       const wrapped = [];
       for (const row of document.querySelectorAll(".chat-subagent-row")) {
+        const model = row.querySelector(".chat-subagent-model");
+        const modelBox = model?.getBoundingClientRect();
+        if (modelBox && (modelBox.width > 1 || modelBox.height > 1)) {
+          visibleModels.push(model.textContent);
+        }
         const sub = row
           .querySelector(".chat-subagent")
           ?.getBoundingClientRect();
@@ -429,14 +397,11 @@ async function runViewport(page, capture, width) {
           });
         }
       }
-      return {
-        modelDisplay: el ? getComputedStyle(el).display : "none",
-        wrapped,
-      };
+      return { visibleModels, wrapped };
     });
-    assert.equal(
-      check480.modelDisplay,
-      "none",
+    assert.deepEqual(
+      check480.visibleModels,
+      [],
       "480px: sub-agent model metadata hides cleanly",
     );
     assert.deepEqual(

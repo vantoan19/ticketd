@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   anchorGroup,
   useTranscriptScroll,
@@ -331,6 +331,47 @@ test("reopening a Chat restores where the reader left it", () => {
     if (own) Object.defineProperty(Element.prototype, "scrollTop", own);
   }
   expect(given[0]).toBe(400);
+});
+
+test("reopening after a layout change keeps the same Step in view", () => {
+  let rowTop = 520;
+  const rect = (top: number, height: number) =>
+    ({ top, bottom: top + height, height }) as DOMRect;
+  const layout = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === "box") return rect(0, 200);
+      if (this.dataset.anchor === "step") {
+        const scroll = this.closest<HTMLElement>('[data-testid="box"]')!;
+        return rect(rowTop - scroll.scrollTop, 20);
+      }
+      return rect(0, 0);
+    });
+  try {
+    const before = setup("reopened-step");
+    size(before.box, 200, 1200);
+    resized(before.column);
+    wheelUp(before.box, 500);
+    expect(
+      before.view
+        .getByRole("button", { name: "Expand Step" })
+        .getBoundingClientRect().top,
+    ).toBe(20);
+    before.view.unmount();
+
+    rowTop = 680;
+    const after = setup("reopened-step");
+    size(after.box, 200, 1350);
+    resized(after.column);
+    expect(
+      after.view
+        .getByRole("button", { name: "Expand Step" })
+        .getBoundingClientRect().top,
+    ).toBe(20);
+    expect(after.state()).toBe("stopped");
+  } finally {
+    layout.mockRestore();
+  }
 });
 
 function Folding({ folded }: { folded: boolean }) {
