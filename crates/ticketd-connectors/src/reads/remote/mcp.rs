@@ -173,6 +173,10 @@ fn transport_fault(error: &rmcp::transport::DynamicTransportError) -> Fault {
             Fault::SessionEnded
         }
         Some(StreamableHttpError::InsufficientScope(_)) => forbidden().into(),
+        Some(StreamableHttpError::HttpStatus(status)) if status.status == 401 => {
+            Fault::Unauthorized
+        }
+        Some(StreamableHttpError::HttpStatus(status)) if status.status == 403 => forbidden().into(),
         Some(StreamableHttpError::HttpStatus(status)) if status.status == 429 => {
             limited(status.retry_after.as_deref()).into()
         }
