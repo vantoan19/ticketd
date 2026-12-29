@@ -47,6 +47,8 @@ pub struct FolderConnectorView {
     pub sign_in_fields: Vec<SignInField>,
     pub program: Option<ProgramPreview>,
     pub program_stopped: bool,
+    pub program_error: Option<String>,
+    pub plugin_changes_pending: bool,
     pub uses_browser: bool,
     pub status: PluginConnectorStatus,
     pub account: Option<PluginConnectorAccount>,
@@ -161,6 +163,8 @@ impl Workspace {
             sign_in_fields: server.sign_in_fields.clone(),
             program: server.program.clone(),
             program_stopped: false,
+            program_error: None,
+            plugin_changes_pending: false,
             uses_browser: false,
             status,
             account: (status == PluginConnectorStatus::Connected
@@ -299,6 +303,179 @@ impl Workspace {
             .find(|server| server.name == pending.server)
             .ok_or(ConnectorFailure::Damaged)?;
         self.folder_connector_view(&pending.plugin, server)
+    }
+
+    /// Rebind the saved sign-in to an approved update. This does not read or
+    /// copy its secrets. No tool is available until its new inventory is checked.
+    pub fn resume_plugin_connector(
+        &self,
+        registry: &PluginRegistry,
+        previous: &ApprovedPlugin,
+        updated: &ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<bool, Error> {
+        if !updated.can_resume(previous, server) {
+            return Ok(false);
+        }
+        let id = ConnectorId::from_plugin(&updated.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        let _writer = keys::lock_writer(&self.connection)?;
+        registry
+            .with_current(updated, || {
+                let tx = self.connection.unchecked_transaction()?;
+                let saved = storage::read(&tx, &id)?;
+                if saved.address.as_deref() != Some(previous.revision.as_str()) {
+                    return Ok(false);
+                }
+                let Some(mut binding) = saved.binding else {
+                    return Ok(false);
+                };
+                if binding.key_refused || binding.folder.is_none() {
+                    return Ok(false);
+                }
+                binding.revision = Uuid::new_v4();
+                binding.folder = Some(Vec::new());
+                if let Some(mut program) = saved.program {
+                    if program.generation != previous.generation {
+                        return Ok(false);
+                    }
+                    program.generation = updated.generation;
+                    storage::replace_program(
+                        &tx,
+                        &id,
+                        &updated.revision,
+                        &binding,
+                        &program,
+                        &saved.program_keys,
+                    )?;
+                } else {
+                    storage::replace(
+                        &tx,
+                        &id,
+                        &updated.revision,
+                        &binding,
+                        saved.reference.map(|key| (API_KEY, key)),
+                    )?;
+                }
+                tx.commit()?;
+                Ok(true)
+            })
+            .map_err(|_| ConnectorFailure::Damaged)?
+            .ok_or(ConnectorFailure::Changed)?
+    }
+
+    /// Load the values for an already connected online server's metadata check.
+    pub fn resumed_folder_sign_in(
+        &self,
+        plugin: ApprovedPlugin,
+        server: &ServerEntry,
+    ) -> Result<PendingFolderSignIn, Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        let saved = storage::read(&self.connection, &id)?;
+        if saved.address.as_deref() != Some(plugin.revision.as_str()) {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        let values = match saved.reference {
+            Some(reference) => {
+                let value = self
+                    .keys
+                    .read(reference)
+                    .map_err(super::program::key_error)?;
+                serde_json::from_str(&value)?
+            }
+            None => BTreeMap::new(),
+        };
+        self.begin_folder_connector_sign_in(plugin, server, values)
+    }
+
+    pub fn refresh_resumed_folder_tools(
+        &self,
+        registry: &PluginRegistry,
+        checked: CheckedFolderSignIn,
+    ) -> Result<(), Error> {
+        let CheckedFolderSignIn { pending, tools } = checked;
+        self.refresh_resumed_plugin_tools(
+            registry,
+            &pending.plugin,
+            &pending.id,
+            pending.before,
+            tools,
+        )
+    }
+
+    pub fn refresh_resumed_program_tools(
+        &self,
+        registry: &PluginRegistry,
+        plugin: &ApprovedPlugin,
+        server: &ServerEntry,
+        revision: Uuid,
+        tools: Vec<FolderTool>,
+    ) -> Result<(), Error> {
+        let id = ConnectorId::from_plugin(&plugin.folder, &server.name)
+            .ok_or(ConnectorFailure::Damaged)?;
+        let saved = storage::read(&self.connection, &id)?;
+        if saved
+            .binding
+            .as_ref()
+            .is_none_or(|binding| binding.revision != revision)
+            || saved
+                .program
+                .as_ref()
+                .is_none_or(|program| program.generation != plugin.generation)
+        {
+            return Err(ConnectorFailure::Changed.into());
+        }
+        self.refresh_resumed_plugin_tools(registry, plugin, &id, saved, tools)
+    }
+
+    fn refresh_resumed_plugin_tools(
+        &self,
+        registry: &PluginRegistry,
+        plugin: &ApprovedPlugin,
+        id: &ConnectorId,
+        saved: Snapshot,
+        tools: Vec<FolderTool>,
+    ) -> Result<(), Error> {
+        let _writer = keys::lock_writer(&self.connection)?;
+        registry
+            .with_current(plugin, || {
+                let tx = self.connection.unchecked_transaction()?;
+                if storage::read(&tx, id)? != saved {
+                    return Err(ConnectorFailure::Changed.into());
+                }
+                let reviewed = tools.iter().map(|tool| {
+                ReviewedConnectorTool::new(
+                    id.as_str(), &tool.shape.name, &tool.description, tool.shape.kind,
+                    &serde_json::json!({"input": tool.shape.input, "output": tool.shape.output}),
+                )
+            }).collect::<Vec<_>>();
+                let mut binding = saved.binding.ok_or(ConnectorFailure::Damaged)?;
+                binding.folder = Some(tools);
+                if let Some(program) = saved.program {
+                    storage::replace_program(
+                        &tx,
+                        id,
+                        &plugin.revision,
+                        &binding,
+                        &program,
+                        &saved.program_keys,
+                    )?;
+                } else {
+                    storage::replace(
+                        &tx,
+                        id,
+                        &plugin.revision,
+                        &binding,
+                        saved.reference.map(|key| (API_KEY, key)),
+                    )?;
+                }
+                policy::review(&tx, id.as_str(), &reviewed, true)?;
+                tx.commit()?;
+                Ok(())
+            })
+            .map_err(|_| ConnectorFailure::Damaged)?
+            .ok_or(ConnectorFailure::Changed)?
     }
 
     pub fn disconnect_folder_connector(

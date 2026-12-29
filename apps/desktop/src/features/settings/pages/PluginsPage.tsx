@@ -3,9 +3,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import { Plug } from "@/features/settings/icons";
-import { PluginFolderContents } from "@/features/settings/plugins/PluginFolderContents";
+import { InstalledPluginDetails } from "@/features/settings/plugins/InstalledPluginDetails";
 import { pluginByline } from "@/features/settings/plugins/plugin-folder-byline";
 import {
   PluginFolderDialog,
@@ -15,7 +14,6 @@ import {
   pluginFoldersClient,
   type InstalledPlugin,
 } from "@/lib/api/plugin-folders";
-import { workspaceClient } from "@/lib/api/workspace";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -334,7 +332,13 @@ export function PluginsPage({
                     key={connector.id}
                     connector={connector}
                     onOpen={(button) => {
-                      if (connector.sign_in === "github_cli") {
+                      if (
+                        connector.plugin_changes_pending &&
+                        connector.plugin_name
+                      ) {
+                        folderOpener.current = button.current;
+                        setFolderDetail(connector.plugin_name);
+                      } else if (connector.sign_in === "github_cli") {
                         onOpenSourceControl();
                       } else {
                         directoryOpener.current = button;
@@ -414,6 +418,27 @@ export function PluginsPage({
       {pluginDetail && (
         <InstalledPluginDetails
           plugin={pluginDetail}
+          connectors={
+            connectors?.filter(
+              (connector) => connector.plugin_name === pluginDetail.folder.name,
+            ) ?? []
+          }
+          onChanged={(updated) => {
+            if (updated) {
+              setFolderDirectory((current) =>
+                current && "folders" in current
+                  ? {
+                      folders: current.folders.map((folder) =>
+                        folder.folder.name === updated.folder.name
+                          ? updated
+                          : folder,
+                      ),
+                    }
+                  : current,
+              );
+            }
+            setFolderAttempt((count) => count + 1);
+          }}
           onBack={() => {
             setFolderDetail(null);
             requestAnimationFrame(() => folderOpener.current?.focus());
@@ -497,18 +522,19 @@ function ConnectorRow({
   const button = useRef<HTMLButtonElement>(null);
   const github = connector.sign_in === "github_cli";
   const connected = hasSavedSignIn(connector);
-  const canOpen = github || connected;
+  const canOpen = github || connected || connector.plugin_changes_pending;
   const menuLabel = `More for ${connector.name}`;
   const open = () => onOpen(button);
   const menu = () => (
     <ConnectorActions
       openLabel={
-        github ? "Open in Source Control" : connected ? "Open" : "Connect…"
+        github ? "Open in Source Control" : canOpen ? "Open" : "Connect…"
       }
       openIcon={canOpen ? "ArrowUpRight" : "Plus"}
       onOpen={open}
       onDisconnect={
         connected &&
+        !connector.plugin_changes_pending &&
         (connector.plugin_name || connector.sign_in !== "none_required")
           ? () => onDisconnect(button)
           : undefined
@@ -597,6 +623,7 @@ function connectorCaptionWithPlugin(connector: PluginConnector) {
   const caption = connectorCaption(connector);
   if (!connector.plugin_display_name) return caption;
   const plugin = `From ${connector.plugin_display_name}`;
+  if (connector.plugin_changes_pending) return `Stopped · ${plugin}`;
   return caption === plugin ? caption : `${caption} · ${plugin}`;
 }
 
@@ -636,7 +663,11 @@ function InstalledPluginRow({
         </SettingsRowTile>
       }
       title={plugin.folder.display_name}
-      description={pluginByline(plugin.folder)}
+      description={
+        plugin.changes_pending
+          ? "Stopped · Review changes"
+          : pluginByline(plugin.folder)
+      }
       detail={plugin.folder.servers
         .flatMap(({ name, tickets }) =>
           tickets ? [name, tickets.place] : [name],
@@ -653,45 +684,5 @@ function InstalledPluginRow({
         </IconButton>
       }
     />
-  );
-}
-
-function InstalledPluginDetails({
-  plugin,
-  onBack,
-}: {
-  plugin: InstalledPlugin;
-  onBack: () => void;
-}) {
-  const [failure, setFailure] = useState<FailureDescription | null>(null);
-  return (
-    <SettingsDrillIn
-      parent="plugins"
-      label={plugin.folder.display_name}
-      icon={Plug}
-      lede={pluginByline(plugin.folder)}
-      onBack={onBack}
-      scrollTitleIntoView
-      headerAction={
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setFailure(null);
-            void workspaceClient
-              .reveal(plugin.origin)
-              .catch((reason: unknown) => {
-                setFailure(describeFailure(reason, "open the plugin folder"));
-              });
-          }}
-        >
-          Show folder
-        </Button>
-      }
-    >
-      {failure && <FailureAlert size="compact" failure={failure} />}
-      <PluginFolderContents folder={plugin.folder} origin={plugin.origin} />
-    </SettingsDrillIn>
   );
 }

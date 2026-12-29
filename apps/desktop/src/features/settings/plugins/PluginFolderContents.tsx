@@ -1,3 +1,4 @@
+import { StatusLabel } from "@/components/ui/status-label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   SettingsList,
@@ -16,10 +17,12 @@ export function PluginFolderContents({
   folder,
   origin,
   review = false,
+  stopped = false,
 }: {
   folder: PluginFolder;
   origin: string;
   review?: boolean;
+  stopped?: boolean;
 }) {
   const programs = folder.servers.flatMap(({ program }) => program ?? []);
   return (
@@ -47,7 +50,11 @@ export function PluginFolderContents({
       <SettingsSection title="What it brings">
         <SettingsList>
           {folder.servers.map((server) => (
-            <ServerContents key={server.name} server={server} />
+            <ServerContents
+              key={server.name}
+              server={server}
+              stopped={stopped}
+            />
           ))}
         </SettingsList>
       </SettingsSection>
@@ -92,12 +99,20 @@ export function PluginProgramWarning({
   );
 }
 
-function ServerContents({ server }: { server: PluginFolderServer }) {
+function ServerContents({
+  server,
+  stopped,
+}: {
+  server: PluginFolderServer;
+  stopped: boolean;
+}) {
   const tools = Object.entries(server.tools);
+  const status = stopped && <StatusLabel tone="neutral">Stopped</StatusLabel>;
   return (
     <>
       <SettingsRow
         title={server.name}
+        trailing={status}
         description={
           <div className="grid gap-1">
             <span>Connector</span>
@@ -122,7 +137,11 @@ function ServerContents({ server }: { server: PluginFolderServer }) {
         }
       />
       {server.tickets && (
-        <SettingsRow title={server.tickets.place} description="Ticket source" />
+        <SettingsRow
+          title={server.tickets.place}
+          description="Ticket source"
+          trailing={status}
+        />
       )}
     </>
   );
