@@ -35,31 +35,41 @@
   color: var(--muted-foreground);
 }
 .mgmt-welcome-steps {
-  margin: 32px 0 20px;
-  padding: 0;
+  margin: 20px 0 16px;
+  padding: 4px 0;
   list-style: none;
   border-radius: var(--radius-panel);
   background: var(--background);
   box-shadow: 0 0 0 1px var(--border);
 }
 .mgmt-welcome-steps li {
+  position: relative;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  min-height: 76px;
-  padding: 16px;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 12px;
 }
-.mgmt-welcome-steps li + li {
-  border-top: 1px solid var(--hairline);
+.mgmt-welcome-steps li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto -50% 23px;
+  width: 2px;
+  background: var(--border);
+}
+.mgmt-welcome-steps li[data-state="done"]:not(:last-child)::before {
+  background: var(--icon-positive);
 }
 .mgmt-step-number {
+  position: relative;
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-pill);
-  background: var(--recessed);
+  background: linear-gradient(var(--recessed), var(--recessed)), var(--surface);
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
@@ -70,7 +80,9 @@
   color: var(--primary-foreground);
 }
 .mgmt-welcome-steps [data-state="done"] .mgmt-step-number {
-  background: var(--positive-surface);
+  background:
+    linear-gradient(var(--positive-surface), var(--positive-surface)),
+    var(--surface);
   color: var(--icon-positive);
 }
 .mgmt-welcome-steps [data-state="done"] strong {
@@ -81,7 +93,7 @@
 }
 .mgmt-welcome-steps small {
   display: block;
-  margin-top: 4px;
+  margin-top: 0;
 }
 .mgmt-welcome-steps small,
 .mgmt-step-note,
@@ -124,10 +136,13 @@
     padding: 24px 0 32px;
   }
   .mgmt-welcome-steps li {
-    grid-template-columns: 22px minmax(0, 1fr);
+    grid-template-columns: 24px minmax(0, 1fr);
     align-items: start;
-    gap: 8px 12px;
+    gap: 8px 10px;
     padding: 12px;
+  }
+  .mgmt-welcome-steps li:not(:last-child)::before {
+    inset: 24px auto -24px 23px;
   }
   .mgmt-welcome-steps li button {
     grid-column: 2;

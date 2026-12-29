@@ -167,10 +167,11 @@ export function AppearancePage() {
         title="Open tickets"
         caption="Applies the next time you open a ticket from a list."
       >
-        <div className="mgmt-layout-tiles">
+        <div className="layout-pictures pic-choices">
           <ChoiceTiles
             aria-label="Open tickets"
-            variant="rows"
+            variant="preview"
+            columns={3}
             value={openTickets}
             onValueChange={(value) =>
               report(
@@ -183,17 +184,23 @@ export function AppearancePage() {
             <ChoiceTile
               value="split"
               title="Beside the list"
-              description="Move between tickets with J and K while you read."
-            >
-              <LayoutMini layout="split" />
-            </ChoiceTile>
+              description="J and K move between tickets."
+              preview={
+                <span className="pic-stage">
+                  <LayoutMini layout="split" />
+                </span>
+              }
+            />
             <ChoiceTile
               value="expanded"
               title="Full width"
               description="Press Esc to return to the list."
-            >
-              <LayoutMini layout="expanded" />
-            </ChoiceTile>
+              preview={
+                <span className="pic-stage">
+                  <LayoutMini layout="expanded" />
+                </span>
+              }
+            />
           </ChoiceTiles>
         </div>
         {failed("open")}

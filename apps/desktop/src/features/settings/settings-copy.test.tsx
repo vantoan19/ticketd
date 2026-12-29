@@ -4,6 +4,7 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
+import { defaultQuickCaptureClient } from "@/features/quick-capture/client";
 import { SyncStatusProvider } from "@/features/sync/SyncStatusProvider";
 import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
 import { SettingsView } from "@/features/settings/SettingsView";
@@ -162,10 +163,15 @@ beforeEach(() => {
   vi.mocked(syncApi.status).mockResolvedValue(syncStatus());
   vi.mocked(syncApi.settings).mockResolvedValue(syncSettings());
   vi.mocked(syncApi.devices).mockResolvedValue([]);
+  vi.spyOn(
+    defaultQuickCaptureClient,
+    "screenCapturePermission",
+  ).mockResolvedValue({ supported: true, status: "unknown" });
 });
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 /** Text as people read it: one case, one kind of quote, one run of spaces. */
@@ -224,15 +230,20 @@ test("every search entry's title and description are on the page it opens", asyn
     for (const entry of SETTINGS_ENTRIES.filter(
       (candidate) => candidate.section === section.id,
     )) {
+      const target = findSetting(container, entry.title);
+      // A setting shown under another live value (a stop on the Workspace sync rail)
+      // identifies itself via `data-setting` instead of repeating its search title/copy.
+      if (
+        target &&
+        plain(target.getAttribute("data-setting") ?? "") === plain(entry.title)
+      )
+        continue;
       if (!page.includes(plain(entry.title)))
         drifted.push(`${section.id}: title "${entry.title}"`);
       // Search opens the page and shows this element.
       // (A row that is the page itself, such as Command line, has no element
       // of its own: Search just opens the page.)
-      if (
-        plain(entry.title) !== plain(section.label) &&
-        !findSetting(container, entry.title)
-      )
+      if (plain(entry.title) !== plain(section.label) && !target)
         drifted.push(`${section.id}: title "${entry.title}" is no element`);
       if (!page.includes(plain(entry.description)))
         drifted.push(

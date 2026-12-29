@@ -1,3 +1,4 @@
+import { isMacPlatform } from "@/lib/platform";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { SourceIcon } from "../sources/SourceIcon";
 import { emptyCopy } from "@/lib/empty-copy";
@@ -32,6 +33,10 @@ import {
 } from "@/features/settings/settings-search";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { sourcePageId } from "@/features/settings/sources/source-rows";
+import {
+  isSyncConnectedView,
+  useSyncStatus,
+} from "@/features/sync/sync-status";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -77,6 +82,9 @@ export function SettingsSearchResults() {
   );
   const browserSupported = contextBrowserSupported ?? detectedBrowserSupported;
   const { entries: sources, github } = useSources();
+  const { status: syncStatus } = useSyncStatus();
+  const mac = isMacPlatform();
+  const syncConnected = isSyncConnectedView(syncStatus);
   const resultId = useId();
 
   const { pages, entries } = useMemo(() => {
@@ -87,7 +95,10 @@ export function SettingsSearchResults() {
     );
     const entries: SettingsEntry[] = [
       ...SETTINGS_ENTRIES.filter(
-        (entry) => entry.section !== "browser" || browserSupported,
+        (entry) =>
+          (entry.section !== "browser" || browserSupported) &&
+          (!entry.macOnly || mac) &&
+          (!entry.syncConnectedOnly || syncConnected),
       ),
       ...supportEntries(),
     ];
@@ -123,7 +134,7 @@ export function SettingsSearchResults() {
       );
     }
     return { pages, entries };
-  }, [sources, github, browserSupported]);
+  }, [sources, github, browserSupported, mac, syncConnected]);
 
   // Clearing the field sends the person back to their page, which takes a
   // moment to fade this one out: keep showing the last results until it has.

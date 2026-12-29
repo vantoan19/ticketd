@@ -236,7 +236,7 @@ function AgentRow({
           : line.description;
   return (
     <SettingsRow
-      className="agent-overview-row"
+      className="settings-logo-row"
       role="listitem"
       leading={
         <AgentTile

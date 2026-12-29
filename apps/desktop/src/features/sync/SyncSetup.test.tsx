@@ -136,10 +136,13 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("step 1 says what sync adds and what stays the same without it, and starts with this Workspace when it holds tickets", async () => {
-  show();
+test("step 1 shows the sync map and continuous rail, and starts with this Workspace when it holds tickets", async () => {
+  const { container } = show();
   const start = await radio(/Start with this Workspace/);
   expect(start.getAttribute("aria-checked")).toBe("true");
+  expect(
+    start.closest('[data-slot="choice-tiles"]')?.getAttribute("data-variant"),
+  ).toBe("default");
   const join = screen.getByRole("radio", {
     name: /Join from another computer/,
   });
@@ -147,22 +150,21 @@ test("step 1 says what sync adds and what stays the same without it, and starts 
   expect(join.textContent).toContain(
     "Replaces the 26 tickets on this computer",
   );
-  expect(
-    within(screen.getByRole("list", { name: "With sync" }))
-      .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual([
-    "The same Workspace on each computer",
-    "A copy in your own Google Drive or S3",
-  ]);
-  expect(
-    within(screen.getByRole("list", { name: "Without sync" }))
-      .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual([
-    "Everything works here, offline too",
-    "Restore points are still saved every day",
-  ]);
+  // The map replaces the old With/Without sync comparison lists and follows Start vs Join.
+  expect(screen.queryByRole("list", { name: "With sync" })).toBeNull();
+  expect(screen.queryByRole("list", { name: "Without sync" })).toBeNull();
+  const map = container.querySelector(".sync-map")!;
+  expect(map).not.toBeNull();
+  expect(within(map as HTMLElement).getByText("Your storage")).toBeTruthy();
+  expect(within(map as HTMLElement).getByText("Drive or S3")).toBeTruthy();
+  expect(within(map as HTMLElement).getByText("Join later")).toBeTruthy();
+  expect(map.querySelector('[data-glyph="ArrowRight"]')).not.toBeNull();
+  expect(map.querySelector('[data-glyph="ArrowLeft"]')).toBeNull();
+
+  fireEvent.click(join);
+  expect(map.querySelector('[data-glyph="ArrowLeft"]')).not.toBeNull();
+  expect(within(map as HTMLElement).getByText("Already in sync")).toBeTruthy();
+
   expect(
     screen.getByText(
       "Two Workspaces can't be merged later, so join the one you already sync.",
@@ -204,27 +206,45 @@ test("step 1 falls back to starting, which replaces nothing, when this computer 
   ).toBe("true");
 });
 
-test("Continue goes on to where it syncs, and Back returns with the choice kept", async () => {
-  show();
+test("Continue goes on to where it syncs, updates the map and rail, and Back or Change returns with the choice kept", async () => {
+  const { container } = show();
   fireEvent.click(await radio(/Join from another computer/));
   await next();
   const where = await screen.findByRole("radiogroup", {
     name: "Where it syncs",
   });
+  expect(where.getAttribute("data-variant")).toBe("default");
   expect(
     within(where)
       .getByRole("radio", { name: /Google Drive/ })
       .getAttribute("aria-checked"),
   ).toBe("true");
-  expect(
-    screen.getByText(
-      "Signs in with your Google account, the same sign-in Files uses.",
-    ),
-  ).toBeTruthy();
+  expect(screen.getByText("Sign in with your Google account.")).toBeTruthy();
+  expect(screen.getByText("Use a profile from your AWS CLI.")).toBeTruthy();
   expect(screen.getByText("Use the same one on each computer.")).toBeTruthy();
   expect(
     screen.getByText("Files in your Drive are readable, not encrypted."),
   ).toBeTruthy();
+  // Step 1 collapses to done with Change, and the map names the chosen storage.
+  const rail = screen.getByRole("list", { name: "Sync setup" });
+  const steps = within(rail).getAllByRole("listitem");
+  expect(steps[0]?.getAttribute("data-state")).toBe("done");
+  expect(steps[0]?.textContent).toContain("Join from another computer");
+  expect(steps[0]?.textContent).toContain(", done");
+  expect(steps[1]?.getAttribute("aria-current")).toBe("step");
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  expect(within(map).getByText("Google Drive")).toBeTruthy();
+  expect(within(map).getByText("Not connected yet")).toBeTruthy();
+
+  fireEvent.click(within(where).getByRole("radio", { name: /^S3/ }));
+  expect(within(map).getByText("S3")).toBeTruthy();
+
+  press("Change");
+  expect(
+    (await radio(/Join from another computer/)).getAttribute("aria-checked"),
+  ).toBe("true");
+  await next();
+  fireEvent.click(await radio(/Google Drive/));
   press("Back");
   expect(
     (await radio(/Join from another computer/)).getAttribute("aria-checked"),
@@ -290,6 +310,14 @@ test("waiting for the Google sign-in says so and holds the buttons", async () =>
   expect(
     screen.getByRole("button", { name: "Back" }).getAttribute("aria-disabled"),
   ).toBe("true");
+  const change = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Change",
+  });
+  expect(change.disabled).toBe(true);
+  fireEvent.click(change);
+  expect(
+    screen.getByRole("radiogroup", { name: "Where it syncs" }),
+  ).toBeTruthy();
 });
 
 test("a build without a Drive app configuration says so and holds back sign-in", async () => {
@@ -339,9 +367,8 @@ test("the split moment: a Workspace in Drive is joined by default even when Star
   expect(join.textContent).toContain(
     "214 tickets and 31 Documents, last synced from Mac mini yesterday.",
   );
-  expect(join.textContent).toContain(
-    "Replaces the 26 tickets on this computer",
-  );
+  // Replacement warning is shown once beside Join, not repeated inside the Workspace tile.
+  expect(join.textContent).not.toContain("Replaces the 26 tickets");
   const separate = screen.getByRole("radio", {
     name: /Start a separate Workspace/,
   });
@@ -357,11 +384,15 @@ test("the split moment: a Workspace in Drive is joined by default even when Star
   ).toBeTruthy();
   expect(
     screen.getByText(
-      "A safety copy of this computer's Workspace is saved first.",
+      "Replaces the 26 tickets on this computer. Backed up first.",
     ),
   ).toBeTruthy();
   expect(screen.getByText("Signed in")).toBeTruthy();
-  expect(screen.getByText("you@example.com · Google Drive")).toBeTruthy();
+  const rail = screen.getByRole("list", { name: "Sync setup" });
+  const steps = within(rail).getAllByRole("listitem");
+  expect(steps[1]?.getAttribute("data-state")).toBe("done");
+  expect(steps[1]?.textContent).toContain("Google Drive");
+  expect(steps[1]?.textContent).toContain("you@example.com");
   // Reading the storage changed nothing: the choice is still the person's.
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
   expect(api.downloadWorkspace).not.toHaveBeenCalled();
@@ -413,7 +444,17 @@ test("a download that replaces the Workspace asks once and reports any replaceme
   expect(
     screen.queryByText("The final Workspace directory sync failed."),
   ).toBeNull();
-  expect(screen.getByText("workspace.sqlite3.safety-1.sqlite3")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "A safety backup of the Workspace this computer had before is kept.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("workspace.sqlite3.safety-1.sqlite3")).toBeNull();
+  vi.mocked(workspaceClient.reveal).mockResolvedValue(undefined);
+  fireEvent.click(screen.getByRole("button", { name: /^Show in / }));
+  expect(workspaceClient.reveal).toHaveBeenCalledWith(
+    "/ticketd/workspace.sqlite3.safety-1.sqlite3",
+  );
   await revealFailureDetails();
   expect(
     screen.getByText("The final Workspace directory sync failed."),
@@ -550,7 +591,7 @@ test("a folder this computer synced before is offered first, and nothing is repl
   expect(screen.queryByRole("radio", { name: /separate/ })).toBeNull();
   press("Reconnect");
   expect(
-    await screen.findByRole("heading", { name: "Computers" }),
+    await screen.findByRole("list", { name: "Workspace sync" }),
   ).toBeTruthy();
   expect(api.reconnect).toHaveBeenCalled();
   expect(api.uploadWorkspace).not.toHaveBeenCalled();
@@ -580,6 +621,27 @@ test("several Workspaces are each named, and the first is joined", async () => {
     screen.getByRole("radio", { name: /Join “notes”/ }).textContent,
   ).toContain("1 ticket and 0 Documents, last sync not recorded.");
   expect(screen.getByText("Your Drive already has Workspaces")).toBeTruthy();
+  // However many Workspaces there are to join, the replacement warning appears once beside Join.
+  expect(
+    document.body.textContent?.split("Replaces the 26 tickets on this computer")
+      .length,
+  ).toBe(2);
+});
+
+test("joining into an empty local Workspace keeps the safety-copy footer note without a replacement count", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.setupOptions.mockResolvedValue({
+    ...holdsWorkspace,
+    local: { tickets: 0, documents: 0, attachments: 0 },
+  });
+  show();
+  await radio(/Join “ticketd”/);
+  expect(
+    screen.getByText(
+      "A safety copy of this computer's Workspace is saved first.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Replaces/)).toBeNull();
 });
 
 test("with nothing in Drive, Start goes straight to the first sync", async () => {
@@ -745,7 +807,7 @@ test("a Drive that cannot be read says so, can be read again, and keeps the way 
   expect(await radio(/Join “ticketd”/)).toBeTruthy();
 });
 
-test("the first download names where it comes from and has no way back", async () => {
+test("the first download names where it comes from, fills the map line inward, and has no way back", async () => {
   api.status.mockResolvedValue(
     syncStatus({
       folder: { name: "ticketd" },
@@ -753,7 +815,7 @@ test("the first download names where it comes from and has no way back", async (
       first_sync: { direction: "download", done: 120, total: 214 },
     }),
   );
-  show();
+  const { container } = show();
   expect(await screen.findByText("Downloading 120 of 214 files")).toBeTruthy();
   expect(
     screen.getByText("From “ticketd” in you@example.com’s Drive"),
@@ -767,9 +829,19 @@ test("the first download names where it comes from and has no way back", async (
     screen.getByRole("progressbar", { name: "First download" }),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  const nearLink = container.querySelector(".sync-map > .map-link");
+  expect(nearLink?.getAttribute("data-state")).toBe("in");
+  expect(
+    Number(nearLink?.getAttribute("style")?.match(/--moved:\s*([\d.]+)/)?.[1]),
+  ).toBeCloseTo(120 / 214);
+  expect(
+    within(container.querySelector(".sync-map") as HTMLElement).getByText(
+      "56%",
+    ),
+  ).toBeTruthy();
 });
 
-test("the first upload says where it goes", async () => {
+test("the first upload says where it goes and fills the map line outward", async () => {
   api.status.mockResolvedValue(
     syncStatus({
       folder: { name: "ticketd" },
@@ -777,38 +849,136 @@ test("the first upload says where it goes", async () => {
       first_sync: { direction: "upload", done: 1, total: 4 },
     }),
   );
-  show();
+  const { container } = show();
   expect(await screen.findByText("Uploading 1 of 4 files")).toBeTruthy();
   expect(
     screen.getByText("To “ticketd” in you@example.com’s Drive"),
   ).toBeTruthy();
+  const nearLink = container.querySelector(".sync-map > .map-link");
+  expect(nearLink?.getAttribute("data-state")).toBe("out");
+  expect(nearLink?.getAttribute("style")).toContain("--moved: 0.25");
+  expect(
+    within(container.querySelector(".sync-map") as HTMLElement).getByText(
+      "25%",
+    ),
+  ).toBeTruthy();
 });
 
-test("a first download that has not counted its files yet says Preparing", async () => {
+test("a first download that has not counted its files yet says Preparing and never implies completion", async () => {
   api.status.mockResolvedValue(
     syncStatus({ first_sync: { direction: "download", done: 0, total: 0 } }),
   );
-  show();
-  expect((await screen.findByText("Preparing…")).textContent).toBe(
-    "Preparing…",
+  const { container } = show();
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("Preparing…"),
   );
   expect(screen.queryByText(/0 of 0/)).toBeNull();
+  expect(screen.queryByText(/100%/)).toBeNull();
+  const nearLink = container.querySelector(".sync-map > .map-link");
+  expect(nearLink?.getAttribute("data-state")).toBe("in");
+  expect(nearLink?.getAttribute("style")).toBeNull();
+  expect(
+    within(container.querySelector(".sync-map") as HTMLElement).getByText(
+      "Preparing…",
+    ),
+  ).toBeTruthy();
 });
 
-test("the step track follows setup from step 1 to in sync", async () => {
-  const stage = () =>
+test("recovery during first sync breaks the map link with the right badge instead of showing stalled progress", async () => {
+  api.status.mockResolvedValue(
+    syncStatus({
+      state: "needs_attention",
+      recovery: "offline",
+      first_sync: { direction: "upload", done: 3, total: 10 },
+    }),
+  );
+  const { container } = show();
+  await screen.findByRole("alert");
+  const map = container.querySelector(".sync-map") as HTMLElement;
+  const nearLink = map.querySelector(".map-link");
+  expect(nearLink?.getAttribute("data-state")).toBe("broken");
+  expect(nearLink?.querySelector('[data-glyph="CloudOff"]')).not.toBeNull();
+  expect(within(map).queryByText("30%")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  cleanup();
+
+  api.status.mockResolvedValue(
+    syncStatus({
+      state: "needs_attention",
+      recovery: "storage_full",
+      first_sync: { direction: "upload", done: 3, total: 10 },
+    }),
+  );
+  const second = show();
+  await screen.findByRole("alert");
+  const secondLink = second.container.querySelector(".sync-map > .map-link");
+  expect(secondLink?.getAttribute("data-state")).toBe("broken");
+  expect(secondLink?.querySelector('[data-glyph="X"]')).not.toBeNull();
+});
+
+test("the sync map shows up to three other computers and toggles the rest with Show all", async () => {
+  api.status.mockResolvedValue(syncStatus());
+  api.devices.mockResolvedValue([
+    { id: "d0", name: "Laptop", code: "KQ", last_synced_at: null, this: true },
+    {
+      id: "d1",
+      name: "Mac mini",
+      code: "AA",
+      last_synced_at: null,
+      this: false,
+    },
+    { id: "d2", name: "Studio", code: "BB", last_synced_at: null, this: false },
+    {
+      id: "d3",
+      name: "Workstation",
+      code: "CC",
+      last_synced_at: null,
+      this: false,
+    },
+    {
+      id: "d4",
+      name: "Travel Air",
+      code: "DD",
+      last_synced_at: null,
+      this: false,
+    },
+  ]);
+  show();
+  const list = await screen.findByRole("list", {
+    name: "Your other computers",
+  });
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(list).queryByText("Travel Air")).toBeNull();
+  const toggle = screen.getByRole("button", { name: "Show all 4" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(toggle);
+  expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(list).getByText("Travel Air")).toBeTruthy();
+  const fewer = screen.getByRole("button", { name: "Show fewer" });
+  expect(fewer.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(fewer);
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+});
+
+test("the continuous rail follows setup from step 1 through first sync, then hands off to connected", async () => {
+  const currentStep = () =>
     screen
       .getByRole("list", { name: "Sync setup" })
-      .querySelector('[aria-current="step"]')?.textContent;
+      .querySelector('[aria-current="step"]');
   show();
   await screen.findByRole("radiogroup", { name: "Start or join" });
-  expect(stage()).toBe("Connect");
+  expect(currentStep()?.textContent).toContain("Start or join");
+  await next();
+  await screen.findByRole("radiogroup", { name: "Where it syncs" });
+  expect(currentStep()?.textContent).toContain("Where it syncs");
   cleanup();
 
   api.status.mockResolvedValue(choosing());
   show();
   await screen.findByRole("radiogroup", { name: "This Workspace" });
-  expect(stage()).toBe("Choose a workspace");
+  expect(currentStep()?.textContent).toContain(
+    "Your Drive already has a Workspace",
+  );
   cleanup();
 
   api.status.mockResolvedValue(
@@ -819,13 +989,17 @@ test("the step track follows setup from step 1 to in sync", async () => {
   );
   show();
   await screen.findByText("Uploading 1 of 4 files");
-  expect(stage()).toBe("First sync");
+  expect(currentStep()?.textContent).toContain("Uploading 1 of 4 files");
   cleanup();
 
   api.status.mockResolvedValue(syncStatus());
-  show();
+  const { container } = show();
   await screen.findByRole("heading", { name: "Options" });
-  expect(stage()).toBe("In sync");
+  expect(
+    container
+      .querySelector(".sync-map > .map-link")
+      ?.getAttribute("data-state"),
+  ).toBe("on");
 });
 
 test("while Connect S3 is pending the storage cannot be switched to Google Drive", async () => {
@@ -846,9 +1020,56 @@ test("while Connect S3 is pending the storage cannot be switched to Google Drive
 
   const drive = await radio(/Google Drive/);
   await waitFor(() => expect(drive.hasAttribute("disabled")).toBe(true));
+  const change = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Change",
+  });
+  expect(change.disabled).toBe(true);
+  fireEvent.click(change);
   fireEvent.click(drive);
   expect(screen.getByRole("button", { name: "Connect S3" })).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Connect Google Drive" }),
   ).toBeNull();
+});
+
+test("while Start syncing or Join is pending at step 3, Use another account or bucket stays disabled", async () => {
+  api.status.mockResolvedValue(choosing());
+  api.uploadWorkspace.mockImplementation(() => new Promise(() => {}));
+  show();
+  fireEvent.click(await radio(/Start a separate Workspace/));
+  press("Start syncing");
+  const switchAccount = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Use another account…",
+  });
+  await waitFor(() => expect(switchAccount.disabled).toBe(true));
+  fireEvent.click(switchAccount);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  cleanup();
+
+  api.status.mockResolvedValue({
+    ...choosing(),
+    provider: "s3",
+    account: "Mori Studio role",
+    s3: {
+      bucket: "mori-studio",
+      prefix: "archive/",
+      profile: "mori-studio",
+      aws_cli_path: null,
+    },
+  });
+  api.downloadWorkspace.mockImplementation(() => new Promise(() => {}));
+  show();
+  await radio(/Join “ticketd”/);
+  press("Join…");
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Replace Workspace",
+    }),
+  );
+  const switchBucket = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Use another bucket…",
+  });
+  await waitFor(() => expect(switchBucket.disabled).toBe(true));
+  fireEvent.click(switchBucket);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

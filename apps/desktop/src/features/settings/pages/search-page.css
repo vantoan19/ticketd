@@ -7,9 +7,9 @@
 .settings-search-result {
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 52px;
-  padding: 14px 16px;
+  gap: 12px;
+  min-height: 40px;
+  padding: var(--set-row) var(--set-inset);
   color: var(--foreground);
   text-decoration: none;
 }
@@ -35,7 +35,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   min-width: 0;
 }
 .settings-search mark {
