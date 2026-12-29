@@ -135,6 +135,16 @@ pub(crate) fn planning_owns(
 }
 
 impl Workspace {
+    /// Check the caller before CLI dispatch without upgrading a Workspace for a read-only command.
+    pub fn is_planning_chat_in_file(path: &std::path::Path, chat: &str) -> Result<bool, Error> {
+        let connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(
+            crate::backup::table_exists(&connection, "today_planning_chats")?
+                && planning_chat(&connection, chat)?,
+        )
+    }
+
     pub fn is_today_planning_chat(&self, chat: &str) -> Result<bool, Error> {
         planning_chat(&self.connection, chat)
     }

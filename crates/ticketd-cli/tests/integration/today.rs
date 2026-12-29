@@ -90,6 +90,16 @@ fn suggestion_turn_cannot_use_other_cli_commands_or_an_old_claim() {
         // Help may exit before dispatch. A command cannot escape the allowlist.
         assert!(!result.status.success() || args.contains(&"--help"));
     }
+    // A claim without its Chat must not fall through to ordinary command dispatch.
+    let unbound = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(["today", "add", "Unauthorized"])
+        .current_dir(dir.path())
+        .env("TICKETD_TEST_WORKSPACE", &database)
+        .env_remove(ticketd_core::CHAT_ID_VARIABLE)
+        .env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, &claim)
+        .output()
+        .unwrap();
+    assert!(!unbound.status.success());
     let suggest = ["today", "suggest", "Order cable", "--why", "One broke"];
     assert!(!run(&suggest, "today-suggest:forged").status.success());
     assert!(run(&suggest, &claim).status.success());
