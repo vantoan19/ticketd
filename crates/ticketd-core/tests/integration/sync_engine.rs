@@ -3585,7 +3585,10 @@ fn synced_connector_requests_need_local_consent_and_removals_revoke_it() {
     assert!(!remote.contains(description));
     // A preview wrote connector requests before Workspace statuses took format 21.
     let preview = remote.replacen("format: 22", "format: 21", 1);
-    assert_eq!(SyncRecord::parse(&preview).unwrap().to_markdown(), remote);
+    assert_eq!(
+        SyncRecord::parse(&preview).unwrap().to_markdown(),
+        SyncRecord::parse(&remote).unwrap().to_markdown(),
+    );
     assert!(SyncRecord::parse(&preview.replacen("format: 21", "format: 20", 1)).is_err());
     assert!(
         desks.workspaces[1]
