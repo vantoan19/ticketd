@@ -799,7 +799,8 @@ fi
     #[tokio::test]
     async fn five_crashes_quarantine_only_their_purpose_and_try_again_resets_it() {
         let fixture = Fixture::new();
-        let tickets = fixture.start(Purpose::Tickets, "", "").await.unwrap();
+        let source = Purpose::TicketSource("fixture-source".into());
+        let tickets = fixture.start(source.clone(), "", "").await.unwrap();
         for _ in 0..5 {
             let tools = fixture.start(Purpose::Tools, "crash", "").await.unwrap();
             assert!(matches!(
@@ -819,6 +820,17 @@ fi
                 .await,
             Ok(Answer::Result(_))
         ));
+        fixture.registry.end_plugin("local.program").await;
+        assert!(
+            fixture
+                .registry
+                .program_stopped("local.program", "server", Purpose::Tools)
+        );
+        assert!(
+            !fixture
+                .registry
+                .program_stopped("local.program", "server", source)
+        );
         fixture
             .registry
             .end("local.program", "server", Purpose::Tools)

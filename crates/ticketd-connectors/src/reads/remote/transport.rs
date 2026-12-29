@@ -76,11 +76,13 @@ impl GuardedClient {
         let mut approval = if self.adapter.folder().is_some() {
             let adapter = self.adapter.clone();
             let lease = tokio::task::spawn_blocking(move || {
-                adapter.folder().ok_or_else(changed_tool)?.approval_lease()
+                adapter
+                    .folder()
+                    .and_then(crate::FolderRemote::approval_lease)
             })
             .await
             .map_err(std::io::Error::other)?
-            .map_err(std::io::Error::other)?;
+            .ok_or_else(|| std::io::Error::other(changed_tool()))?;
             Some(lease)
         } else {
             None

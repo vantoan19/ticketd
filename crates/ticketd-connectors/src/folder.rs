@@ -17,7 +17,7 @@ use crate::{
     SignInError,
     reads::{
         ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
-        changed_tool, remote::RemoteConnector,
+        remote::RemoteConnector,
     },
 };
 
@@ -32,12 +32,8 @@ pub struct FolderRemote {
 }
 
 impl FolderRemote {
-    pub(crate) fn approval_lease(&self) -> Result<ticketd_core::plugins::ApprovalLease, ReadError> {
-        self.registry
-            .approval_lease(&self.plugin)
-            .ok()
-            .flatten()
-            .ok_or_else(changed_tool)
+    pub(crate) fn approval_lease(&self) -> Option<ticketd_core::plugins::ApprovalLease> {
+        self.registry.approval_lease(&self.plugin).ok().flatten()
     }
 
     pub fn new(
@@ -240,7 +236,7 @@ impl RemoteConnector for FolderRemote {
         &self,
         workspace: &ticketd_core::Workspace,
     ) -> Result<Option<ticketd_core::connector_setup::PluginConnectorStatus>, Error> {
-        if self.approval_lease().is_err() {
+        if self.approval_lease().is_none() {
             return Ok(Some(
                 ticketd_core::connector_setup::PluginConnectorStatus::Unavailable,
             ));
@@ -566,7 +562,6 @@ mod tests {
                 ("service_send", ToolKind::Send),
             ])
         );
-        let session = Arc::new(session);
         let broker_session = Arc::clone(&session);
         let broker = crate::reads::ReadBroker::new(
             Arc::new(move || broker_session.workspace()),

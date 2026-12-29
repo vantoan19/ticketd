@@ -4,7 +4,7 @@ use std::{
     future::{Future, poll_fn},
     io,
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     task::Poll,
@@ -91,7 +91,7 @@ pub(super) struct Wire {
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
     pub stopped: AtomicBool,
-    pub crashed: AtomicBool,
+    crashed_at: OnceLock<Instant>,
 }
 
 impl Wire {
@@ -107,12 +107,22 @@ impl Wire {
             calls: Mutex::default(),
             list_changed: Notify::new(),
             stopped: AtomicBool::new(false),
-            crashed: AtomicBool::new(false),
+            crashed_at: OnceLock::new(),
         }
     }
 
     pub(super) fn approval_current(&self) -> bool {
         (self.approved)().is_some()
+    }
+
+    pub(super) fn mark_crashed(&self) {
+        if !self.stopped.load(Ordering::Acquire) {
+            self.crashed_at.get_or_init(Instant::now);
+        }
+    }
+
+    pub(super) fn crashed_at(&self) -> Option<Instant> {
+        self.crashed_at.get().copied()
     }
 
     pub(super) fn alive(&self) -> bool {
@@ -311,8 +321,8 @@ impl Transport<RoleClient> for CheckedPipes {
 
     async fn receive(&mut self) -> Option<ServerJsonRpcMessage> {
         let message = self.pipes.receive().await;
-        if message.is_none() && !self.gate.stopped.load(Ordering::Acquire) {
-            self.gate.crashed.store(true, Ordering::Release);
+        if message.is_none() {
+            self.gate.mark_crashed();
         }
 
         if matches!(
