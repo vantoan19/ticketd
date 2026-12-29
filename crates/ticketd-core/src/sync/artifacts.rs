@@ -147,7 +147,7 @@ fn replace_links(
 }
 
 fn held_links(connection: &Connection, artifact_id: &str) -> Result<Vec<Link>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT owner_kind, owner_id, version_id, origin FROM artifact_references
          WHERE via = 'link' AND artifact_id = ?1",
     )?;
@@ -306,7 +306,7 @@ pub(crate) fn validate(record: &SyncRecord) -> Result<(), Error> {
 }
 
 fn strings(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>, Error> {
-    let mut statement = connection.prepare(sql)?;
+    let mut statement = connection.prepare_cached(sql)?;
     Ok(statement
         .query_map([id], |row| row.get(0))?
         .collect::<Result<_, _>>()?)
@@ -381,20 +381,14 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
     )?
     .into_iter()
     .collect();
-    let mut parts = strings(
-        connection,
-        "SELECT id FROM artifact_versions WHERE artifact_id = ?1",
-        id,
-    )?
-    .iter()
-    .map(|version| {
-        version_part(
-            &artifacts::read_version(connection, id, version)?,
-            aside.contains(version),
-        )
-    })
-    .collect::<Result<Vec<_>, _>>()?;
-    let mut statement = connection.prepare(
+    let mut parts = artifacts::read_all_versions(connection, id)?
+        .into_iter()
+        .map(|version| {
+            let kept_aside = aside.contains(&version.id);
+            version_part(&version, kept_aside)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut statement = connection.prepare_cached(
         "SELECT id, chosen_id, contenders, seen, origin FROM artifact_choices
          WHERE artifact_id = ?1",
     )?;
@@ -429,7 +423,7 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
             fields,
         });
     }
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT a.id, a.version_id, a.origin FROM artifact_acceptances a
          JOIN artifact_versions v ON v.id = a.version_id WHERE v.artifact_id = ?1",
     )?;
@@ -454,8 +448,9 @@ pub(crate) fn read_rows(connection: &Connection, id: &str) -> Result<Option<Sync
             fields,
         });
     }
-    let mut statement = connection
-        .prepare("SELECT id, version_id, origin FROM artifact_releases WHERE artifact_id = ?1")?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id, version_id, origin FROM artifact_releases WHERE artifact_id = ?1",
+    )?;
     let releases = statement
         .query_map([id], |row| {
             Ok((
@@ -712,6 +707,7 @@ fn replace_tags(
 
 /// The payloads the storage is known to hold.
 pub(crate) struct StoredPayloads {
+    published_files: BTreeSet<String>,
     ids: BTreeSet<String>,
     /// Whether all raw files were listed. A run's own listing leaves them out where it can.
     complete: bool,
@@ -733,8 +729,9 @@ pub(crate) fn stored_payloads(
     workspace: &Workspace,
     listing: &[RemoteFile],
 ) -> Result<StoredPayloads, Error> {
-    let (_, ids) = workspace.published_attachments()?;
+    let (published_files, ids) = workspace.published_attachments()?;
     let mut stored = StoredPayloads {
+        published_files,
         ids,
         complete: false,
     };
@@ -752,7 +749,7 @@ fn members(
     connection: &Connection,
     artifact_id: Option<&str>,
 ) -> Result<Vec<ArtifactMember>, Error> {
-    let mut statement = connection.prepare(concat!(
+    let mut statement = connection.prepare_cached(concat!(
         "SELECT DISTINCT m.attachment_id, m.payload_id, m.filename, m.size_bytes, m.sha256
          FROM artifact_members m JOIN artifact_versions v ON v.id = m.version_id
          WHERE (?1 IS NULL OR v.artifact_id = ?1) AND v.id NOT IN (",
@@ -784,7 +781,6 @@ pub(crate) fn upload_payloads(
     artifact_id: &str,
     stored: &mut StoredPayloads,
 ) -> Result<bool, Error> {
-    let (files, _) = workspace.published_attachments()?;
     let root = workspace.attachment_directory()?;
     let mut complete = true;
     let mut wanted = members(&workspace.connection, Some(artifact_id))?;
@@ -793,7 +789,7 @@ pub(crate) fn upload_payloads(
     wanted.extend(removed);
     for member in wanted {
         // Another desktop lists an Artifact's members by the Files the manifest names.
-        if !files.contains(&member.file_id) {
+        if !stored.published_files.contains(&member.file_id) {
             complete = false;
             continue;
         }

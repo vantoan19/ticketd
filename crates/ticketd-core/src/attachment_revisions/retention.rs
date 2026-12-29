@@ -143,35 +143,40 @@ pub(crate) fn mark_file(
     Ok(())
 }
 
-/// The caller holds the upload lock. Committed expiry records make unlinking retryable.
-pub(crate) fn reclaim_file(connection: &Connection, root: &Path, id: &str) {
-    let result = write_scope::run(connection, |tx| {
-        let file = attachments::read_attachment(tx, id)?;
-        if file.purge_state != AttachmentPurgeState::Retained {
-            return Ok(());
-        }
-        let revisions = history(tx, &file)?;
-        let live: BTreeSet<_> = revisions
-            .iter()
-            .filter(|revision| !revision.expired())
-            .map(|revision| revision.locator(id))
-            .collect();
-        for revision in revisions.iter().filter(|revision| revision.expired()) {
-            let snapshot = revision.snapshot(file.clone());
-            if snapshot.locator != file.locator && !live.contains(&snapshot.locator) {
-                for location in ["bytes", "quarantine"] {
-                    if let Err(error) =
-                        attachment_cleanup::remove_payload(root, &snapshot, location)
-                    {
-                        tracing::warn!(%error, "Could not reclaim an expired file revision");
-                    }
-                }
+fn collect_expired_snapshots(tx: &Connection, id: &str) -> Result<Vec<Attachment>, Error> {
+    let file = attachments::read_attachment(tx, id)?;
+    if file.purge_state != AttachmentPurgeState::Retained {
+        return Ok(Vec::new());
+    }
+    let revisions = history(tx, &file)?;
+    let live: BTreeSet<_> = revisions
+        .iter()
+        .filter(|revision| !revision.expired())
+        .map(|revision| revision.locator(id))
+        .collect();
+    Ok(revisions
+        .iter()
+        .filter(|revision| revision.expired())
+        .map(|revision| revision.snapshot(file.clone()))
+        .filter(|snapshot| snapshot.locator != file.locator && !live.contains(&snapshot.locator))
+        .collect())
+}
+
+fn unlink_expired_snapshots(root: &Path, snapshots: &[Attachment]) {
+    for snapshot in snapshots {
+        for location in ["bytes", "quarantine"] {
+            if let Err(error) = attachment_cleanup::remove_payload(root, snapshot, location) {
+                tracing::warn!(%error, "Could not reclaim an expired file revision");
             }
         }
-        Ok(())
-    });
-    if let Err(error) = result {
-        tracing::warn!(%error, "Could not check expired file revisions for cleanup");
+    }
+}
+
+/// The caller holds the upload lock. Committed expiry records make unlinking retryable.
+pub(crate) fn reclaim_file(connection: &Connection, root: &Path, id: &str) {
+    match collect_expired_snapshots(connection, id) {
+        Ok(snapshots) => unlink_expired_snapshots(root, &snapshots),
+        Err(error) => tracing::warn!(%error, "Could not check expired file revisions for cleanup"),
     }
 }
 
@@ -252,13 +257,16 @@ impl Workspace {
             .to_utc();
         let root = self.attachment_directory()?;
         let _lock = self.attachment_backup_lock()?;
-        for id in ids {
-            write_scope::run(&self.connection, |tx| {
-                let file = attachments::read_attachment(tx, &id)?;
-                mark_file(tx, &file, now)
-            })?;
-            reclaim_file(&self.connection, &root, &id);
-        }
+        let snapshots = write_scope::run(&self.connection, |tx| {
+            let mut expired = Vec::new();
+            for id in &ids {
+                let file = attachments::read_attachment(tx, id)?;
+                mark_file(tx, &file, now)?;
+                expired.extend(collect_expired_snapshots(tx, id)?);
+            }
+            Ok(expired)
+        })?;
+        unlink_expired_snapshots(&root, &snapshots);
         Ok(())
     }
 }

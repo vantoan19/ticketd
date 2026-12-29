@@ -552,23 +552,28 @@ fn fits(id: &str, file: &RemoteFile) -> Result<String, Error> {
     Ok(file.version.clone())
 }
 
+pub(super) trait SharedFormat {
+    fn format(&self) -> Option<u64>;
+}
+
+impl SharedFormat for Registry {
+    fn format(&self) -> Option<u64> {
+        self.other.get("format").and_then(serde_json::Value::as_u64)
+    }
+}
+
 /// Read a shared JSON file. One that is not JSON at all is replaced by the
 /// next write; one in a newer format stops the run instead.
-pub(super) fn read_shared<T: DeserializeOwned + Default>(
+pub(super) fn read_shared<T: DeserializeOwned + Default + SharedFormat>(
     bytes: &[u8],
     supported_format: u64,
 ) -> Result<T, Error> {
-    #[derive(Deserialize)]
-    struct Header {
-        format: Option<u64>,
-    }
-    // The Attachment manifest is megabytes, so sound content is read straight into its type.
-    // Anything else goes through a `Value`, which refuses damage that `Header` passes over.
-    if let Ok(header) = serde_json::from_slice::<Header>(bytes)
-        && header
-            .format
+    // The Attachment manifest is megabytes, so sound content is parsed once straight into its type.
+    // `other` keeps `"format"` intact for `write_shared`; anything else falls back to `Value`.
+    if let Ok(value) = serde_json::from_slice::<T>(bytes)
+        && value
+            .format()
             .is_none_or(|format| format <= supported_format)
-        && let Ok(value) = serde_json::from_slice(bytes)
     {
         return Ok(value);
     }
@@ -2167,7 +2172,7 @@ impl Workspace {
     /// writing at once both end up in the file. Where the storage cannot refuse
     /// a late write (Drive), an entry can still be replaced: `change` is run on
     /// every sync run, which puts a missing entry back.
-    pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default>(
+    pub(super) fn shared_file<T: Serialize + DeserializeOwned + Default + SharedFormat>(
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,

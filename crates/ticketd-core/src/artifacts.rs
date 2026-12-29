@@ -1913,6 +1913,62 @@ pub(crate) fn read_version(
     Ok(version)
 }
 
+pub(crate) fn read_all_versions(tx: &Connection, id: &str) -> Result<Vec<ArtifactVersion>, Error> {
+    let mut versions_stmt = tx.prepare_cached(
+        "SELECT id, number, predecessor_id, origin, primary_member, starting_version_id,
+                restored_from_id, note
+         FROM artifact_versions WHERE artifact_id = ?1 ORDER BY rowid",
+    )?;
+    let mut versions = versions_stmt
+        .query_map([id], |row| {
+            Ok(ArtifactVersion {
+                id: row.get(0)?,
+                number: row.get(1)?,
+                predecessor_id: row.get(2)?,
+                origin: json_column(row, 3)?,
+                primary: row.get(4)?,
+                starting_version_id: row.get(5)?,
+                restored_from_id: row.get(6)?,
+                note: row.get(7)?,
+                members: Vec::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if versions.is_empty() {
+        return Ok(versions);
+    }
+    let by_version: std::collections::HashMap<String, usize> = versions
+        .iter()
+        .enumerate()
+        .map(|(index, version)| (version.id.clone(), index))
+        .collect();
+    let mut members_stmt = tx.prepare_cached(
+        "SELECT m.version_id, m.name, m.role, m.attachment_id, m.revision_id, m.payload_id,
+                m.filename, m.size_bytes, m.sha256
+         FROM artifact_members m
+         JOIN artifact_versions v ON v.id = m.version_id
+         WHERE v.artifact_id = ?1
+         ORDER BY m.version_id, m.position",
+    )?;
+    let mut rows = members_stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        let version_id: String = row.get(0)?;
+        if let Some(&index) = by_version.get(&version_id) {
+            versions[index].members.push(ArtifactMember {
+                name: row.get(1)?,
+                role: row.get(2)?,
+                file_id: row.get(3)?,
+                revision_id: row.get(4)?,
+                payload_id: row.get(5)?,
+                filename: row.get(6)?,
+                size_bytes: row.get(7)?,
+                sha256: row.get(8)?,
+            });
+        }
+    }
+    Ok(versions)
+}
+
 /// Remove a folder that a save published and never committed. The caller holds the upload
 /// lock, which the saver holds until its commit, so no live save owns the folder.
 pub(crate) fn remove_abandoned_publication(folder: &Path) -> Result<bool, Error> {
