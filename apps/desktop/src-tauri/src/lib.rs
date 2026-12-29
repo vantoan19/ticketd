@@ -57,6 +57,7 @@ mod project_commands;
 mod project_field_commands;
 mod project_status_commands;
 mod proposal_commands;
+mod publication_ipc;
 mod pull_request_refresh;
 mod quick_capture;
 mod quick_capture_prefs;
@@ -841,6 +842,11 @@ pub fn run() -> Result<(), tauri::Error> {
                         vec![
                             terminal::ipc::part(terminal_registry.clone()),
                             connector_ipc::part(connectors.clone(), chat.chats()),
+                            publication_ipc::part(
+                                terminal_registry.open_workspace_fn(),
+                                sources.clone(),
+                                chat.chats(),
+                            ),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
                         ],
                     ) {

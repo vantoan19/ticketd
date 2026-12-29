@@ -15,6 +15,7 @@ pub use linear_tools::{
 mod notion;
 pub use notion::{NotionTool, notion_tool};
 mod shared_linear;
+pub(crate) use shared_linear::{linear_publication_enabled, linear_publication_tool_on};
 mod storage;
 
 use credentials::StoredBrowserGrant;

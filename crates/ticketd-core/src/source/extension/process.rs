@@ -134,6 +134,7 @@ pub(super) struct CallControl<'a> {
     pub deadline: Option<Instant>,
     pub source_id: Option<&'a str>,
     pub approval: Option<&'a Approval>,
+    pub fence: Option<&'a super::super::publication::PublicationFence>,
     pub sent: bool,
 }
 
@@ -284,6 +285,7 @@ impl Process {
         let stdin = self.stdin.as_mut().ok_or(Fault::Crash)?;
         let mut sent = 0;
         let approval = control.approval;
+        let fence = control.fence;
         while sent < frame.len() {
             // write is cancellation-safe: a deadline before its first
             // successful write proves that this request was never sent.
@@ -291,7 +293,7 @@ impl Process {
                 biased;
                 fault = control.canceled(false) => return Err(fault),
                 _ = sleep_until(deadline) => Err(Fault::Timeout),
-                written = write_request(stdin, &frame[sent..], approval, deadline) => written,
+                written = write_request(stdin, &frame[sent..], approval, deadline, fence.filter(|_| sent == 0)) => written,
                 _ = watch_for_exit(&mut self.child, &mut polls) => return Err(Fault::Crash),
             };
             let length = match written {
@@ -483,23 +485,31 @@ pub(super) async fn write_request(
     bytes: &[u8],
     approval: Option<&Approval>,
     deadline: Instant,
+    fence: Option<&super::super::publication::PublicationFence>,
 ) -> Result<usize, Fault> {
-    let Some(approval) = approval else {
+    if approval.is_none() && fence.is_none() {
         return stdin.write(bytes).await.map_err(|_| Fault::Crash);
-    };
+    }
     let ready = Arc::new(WriteReady(Notify::new()));
     let waker = Waker::from(ready.clone());
     loop {
-        let approval = approval.clone();
-        let lock = tokio::task::spawn_blocking(move || approval.lock_current())
-            .await
-            .map_err(|_| {
-                Fault::Approval(SourceError::Unavailable(
-                    "could not check the source extension’s approval".into(),
-                ))
-            })?
-            .map_err(Fault::Approval)?
-            .ok_or(Fault::Retired)?;
+        let lock = match approval {
+            Some(approval) => {
+                let approval = approval.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || approval.lock_current())
+                        .await
+                        .map_err(|_| {
+                            Fault::Approval(SourceError::Unavailable(
+                                "could not check the source extension’s approval".into(),
+                            ))
+                        })?
+                        .map_err(Fault::Approval)?
+                        .ok_or(Fault::Retired)?,
+                )
+            }
+            None => None,
+        };
         if Instant::now() >= deadline {
             return Err(Fault::Timeout);
         }
@@ -507,7 +517,16 @@ pub(super) async fn write_request(
         // A single poll hands off only what stdin can accept now. Give up the
         // approval lock before waiting for readiness or a response, and
         // recheck it before handing off any more bytes.
-        let written = Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes);
+        let mut written = None;
+        let mut write = || {
+            written =
+                Some(Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes));
+        };
+        match fence {
+            Some(fence) => fence(&mut write).map_err(Fault::Approval)?,
+            None => write(),
+        }
+        let written = written.ok_or(Fault::NotSent)?;
         drop(lock);
         match written {
             Poll::Ready(written) => return written.map_err(|_| Fault::Crash),

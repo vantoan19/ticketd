@@ -253,7 +253,6 @@ impl RemoteConnector for FolderRemote {
         let Some(remote) = self.entry.remote() else {
             return true;
         };
-        let text = value.to_string();
         let headers = remote
             .headers()
             .values()
@@ -269,10 +268,10 @@ impl RemoteConnector for FolderRemote {
             .filter(|value| !value.is_empty());
         !header_secrets
             .into_iter()
-            .any(|secret| text.contains(secret))
+            .any(|secret| contains(value, secret))
             && !query_secrets
                 .into_iter()
-                .any(|secret| text.contains(secret.as_ref()))
+                .any(|secret| contains(value, secret.as_ref()))
     }
 
     fn read_tools(&self) -> Vec<ReadTool> {
@@ -390,6 +389,17 @@ fn verify_program_listing(entry: &ServerEntry, inventory: &[Tool]) -> Result<(),
         }
     }
     Ok(())
+}
+
+fn contains(value: &Value, secret: &str) -> bool {
+    match value {
+        Value::String(value) => value.contains(secret),
+        Value::Array(values) => values.iter().any(|value| contains(value, secret)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key.contains(secret) || contains(value, secret)),
+        _ => false,
+    }
 }
 
 fn invalid_header() -> ReadError {

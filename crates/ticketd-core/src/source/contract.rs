@@ -517,6 +517,7 @@ pub struct New<'a> {
     /// The durable publication attempt ID.
     pub once: &'a str,
     pub until: Option<std::time::Instant>,
+    pub(super) fence: Option<&'a super::publication::PublicationFence>,
 }
 
 pub(super) fn check_publication_deadline(

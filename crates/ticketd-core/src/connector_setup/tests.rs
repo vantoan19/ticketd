@@ -749,3 +749,171 @@ async fn a_source_change_during_verification_cannot_grant_linear_access() {
     );
     assert_eq!(keychain.entries.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() {
+    use crate::{
+        ChatInteractionKind, ChatInteractionState, ChatObservation, ChatOwner, NewChat,
+        connector_calls::ToolChoice,
+        source::{
+            DerivedConfiguration, DestinationRules, PublicationCaller, PublicationCommand,
+            PublishOptions,
+        },
+    };
+
+    const TEAM: &str = "417376d7-e48f-40af-b88c-c3eedb5b8571";
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let registry = bundled_linear(root.path());
+    seed_linear_source(&workspace, "linear-1", "verified-person", PLANTED);
+    let derived = DerivedConfiguration {
+        partitions: vec![TEAM.into()],
+        publication: DestinationRules {
+            destinations: vec![TEAM.into()],
+            destination_labels: BTreeMap::from([(TEAM.into(), "Core Engineering".into())]),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    workspace.connection.execute(
+        "UPDATE source_connections SET configuration = ?1, derived_configuration = ?2 WHERE id = 'linear-1'",
+        rusqlite::params![serde_json::json!({"team": [TEAM]}).to_string(), serde_json::to_string(&derived).unwrap()],
+    ).unwrap();
+    let engine = registry.engine().unwrap();
+    assert!(
+        !workspace
+            .command_publication_requires_app(&engine, "linear-1")
+            .unwrap()
+    );
+    let pending = workspace
+        .begin_linear_source_sign_in(&registry, "linear-1", "linear-1")
+        .unwrap();
+    workspace
+        .complete_linear_source_sign_in(&registry, check_shared(pending).await)
+        .unwrap();
+    assert!(
+        workspace
+            .command_publication_requires_app(&engine, "linear-1")
+            .unwrap()
+    );
+
+    let ticket = workspace.create_ticket("Check team routing").unwrap();
+    let options = PublishOptions {
+        connection: Some("linear-1".into()),
+        destination: Some(TEAM.into()),
+        ..Default::default()
+    };
+    assert!(
+        workspace
+            .publish_ticket_from_shell(&engine, &ticket.reference, &options)
+            .unwrap_err()
+            .to_string()
+            .contains("Publish from ticketd’s window")
+    );
+    assert!(
+        workspace
+            .publication_attempts(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: root.path().display().to_string(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: Uuid::new_v4().to_string(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    let command = || PublicationCommand {
+        reference: ticket.reference.clone(),
+        connection: "linear-1".into(),
+        destination: Some(TEAM.into()),
+        expected_fingerprint: None,
+    };
+    let caller = || PublicationCaller {
+        chat_id: chat.id.clone(),
+        run_id: None,
+        agent_id: None,
+    };
+    let start = workspace
+        .prepare_command_publication(&engine, &registry, command(), caller())
+        .unwrap();
+    let approval = start.approval.unwrap();
+    assert_eq!(
+        approval.action,
+        format!("publish {} as an issue", ticket.reference)
+    );
+    assert!(approval.place.contains("Core Engineering"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&approval.exact).unwrap(),
+        serde_json::json!({
+            "teamId": TEAM, "title": "Check team routing", "description": "",
+        })
+    );
+    assert!(!approval.always_allow);
+
+    // A fabricated answer at the command seam cannot replace a saved person’s approval.
+    assert!(
+        workspace
+            .publish_admitted_command(&engine, start.publication, |_| true)
+            .is_err()
+    );
+    let start = workspace
+        .prepare_command_publication(&engine, &registry, command(), caller())
+        .unwrap();
+    let approval = start.approval.unwrap();
+    let interaction_id = approval.interaction_id();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![
+                ChatObservation::InteractionRequested {
+                    interaction_id: interaction_id.clone(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::ConnectorApproval,
+                    native_request_id: None,
+                    prompt: "Publish this issue".into(),
+                    reason: Some(serde_json::to_string(&approval).unwrap()),
+                    tool_id: None,
+                },
+                ChatObservation::InteractionResolved {
+                    interaction_id,
+                    state: ChatInteractionState::Answered,
+                    response: Some("allow".into()),
+                },
+            ],
+        )
+        .unwrap();
+
+    workspace
+        .choose_connector_tools(&[approval.tool_review.unwrap()], true, ToolChoice::Block)
+        .unwrap();
+    assert!(
+        workspace
+            .publish_admitted_command(&engine, start.publication, |_| true)
+            .is_err()
+    );
+    assert!(
+        workspace
+            .publication_attempts(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -763,15 +763,36 @@ impl Engine {
         once: &str,
         deadline: Option<std::time::Instant>,
     ) -> Result<ExternalIssue, SourceError> {
+        self.publish_fenced_before(
+            provider,
+            raw,
+            request,
+            once,
+            super::publication::PublicationSend {
+                deadline,
+                fence: None,
+            },
+        )
+    }
+
+    pub(super) fn publish_fenced_before(
+        &self,
+        provider: &str,
+        raw: &ConfigValues,
+        request: &PublishRequest,
+        once: &str,
+        send: super::publication::PublicationSend,
+    ) -> Result<ExternalIssue, SourceError> {
         self.require_publication(provider)?;
         let issue = self.ask(provider, raw, true, |source, by| {
-            super::contract::check_publication_deadline(deadline)?;
+            super::contract::check_publication_deadline(send.deadline)?;
             source.create(
                 by,
                 New {
                     request,
                     once,
-                    until: deadline,
+                    until: send.deadline,
+                    fence: send.fence.as_ref(),
                 },
             )
         })?;

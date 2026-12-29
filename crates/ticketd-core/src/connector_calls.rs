@@ -7,11 +7,15 @@ pub use automation::{
     AutomationConnectorChoice, AutomationConnectorEffect, AutomationConnectorRequest,
 };
 pub(crate) mod policy;
+pub(crate) use automation::allowed as automation_call_allowed;
 pub use changes::{
     ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
     ConnectorChangePassage, NewChange,
 };
-pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
+pub(crate) use changes::{
+    attach_later_notes, read_allowed as connector_call_allowed, read_later_notes,
+    settle_later_notes,
+};
 pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 
 pub use history::{

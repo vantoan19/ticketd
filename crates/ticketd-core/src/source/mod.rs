@@ -143,9 +143,10 @@ pub use presentation::{
     SourceDescription, SourcePresentation, SummaryPart, TargetPresentation,
 };
 pub use publication::{
-    ActionKind, AttemptState, CandidateReason, ContentDifference, Eligibility, IneligibleReason,
-    PublicationAttachmentLink, PublicationAttempt, PublicationCandidate, PublicationError,
-    PublicationLocalData, PublicationPreview, PublicationReview, PublishOptions, PublishOutcome,
+    ActionKind, AttemptState, CandidateReason, CommandPublication, ContentDifference, Eligibility,
+    IneligibleReason, PublicationAttachmentLink, PublicationAttempt, PublicationCaller,
+    PublicationCandidate, PublicationCommand, PublicationError, PublicationLocalData,
+    PublicationPreview, PublicationReview, PublicationStart, PublishOptions, PublishOutcome,
     PublishedIssue, Resolution, ResolutionAction, ResolveOptions,
 };
 pub use refresh_activity::SourceRefreshActivity;
