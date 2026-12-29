@@ -91,6 +91,61 @@ fn message(workspace: &Workspace, chat: &Chat, id: &str) -> ChatMessage {
 }
 
 #[test]
+fn guarded_chat_input_and_queue_cannot_write_after_the_lock_deadline() {
+    use std::time::{Duration, Instant};
+
+    for resume in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut workspace, chat) = workspace_with_chat(&dir);
+        if resume {
+            workspace.save_chat_input(None, &chat.id, "Queued").unwrap();
+            workspace.set_chat_queue_paused(&chat.id, true).unwrap();
+        }
+        let id = chat.id;
+        let holder = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let (ready, entered) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(100);
+            workspace.try_chat_write_before(Duration::from_secs(2), deadline, |workspace| {
+                ready.send(deadline).unwrap();
+                let check = |_: &Workspace| Ok(());
+                if resume {
+                    workspace.resume_chat_queue_checked(&id, || true, check)
+                } else {
+                    workspace
+                        .save_chat_input_checked(None, &id, "Too late", &[], None, check)
+                        .map(|_| ())
+                }
+            })
+        });
+        let deadline = entered.recv().unwrap();
+        std::thread::sleep(
+            deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(50),
+        );
+        holder.execute_batch("ROLLBACK").unwrap();
+
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let id = workspace
+            .list_chats(ChatListFilter::Active)
+            .unwrap()
+            .remove(0)
+            .id;
+        let result = writer.join().unwrap();
+        if resume {
+            assert!(workspace.chat(&id).unwrap().queue_paused);
+        } else {
+            assert!(workspace.chat_queue(&id).unwrap().is_empty());
+        }
+        assert_eq!(
+            result.unwrap_err().kind(),
+            ticketd_core::FailureKind::WorkspaceLocked
+        );
+    }
+}
+
+#[test]
 fn list_rows_keep_the_last_result_after_work_starts() {
     let dir = tempfile::tempdir().unwrap();
     let (mut workspace, chat) = workspace_with_chat(&dir);

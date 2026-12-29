@@ -167,11 +167,51 @@ impl Workspace {
     ) -> Result<TodayTodo, Error> {
         let todo = self.check_today_start_revision(row, revision)?;
         self.check_chat_suggestion_start(request, &todo, recipient, earlier_chat)?;
-        if let Some(earlier) = earlier_chat
-            && self.chat(earlier)?.trashed
-        {
-            return Err(invalid("the earlier Chat is unavailable"));
-        }
+        let outstanding = todo
+            .delegation
+            .as_ref()
+            .is_some_and(|owner| !owner.answered);
+        let handoff = if let Some(earlier) = earlier_chat {
+            let chat = self.chat(earlier)?;
+            if chat.trashed || chat.archived {
+                return Err(invalid("the earlier Chat is unavailable"));
+            }
+            if chat.active_turn.is_some() || chat.continue_at.is_some() {
+                return Err(invalid("the earlier Chat is still working"));
+            }
+            // A bound launch does not own the to-do until its input is admitted.
+            let previous = self.latest_admitted_today_worker(&todo.id, own_chat)?;
+            if previous.as_ref().is_some_and(|chat| chat != earlier) {
+                return Err(invalid("this to-do was already given to another agent"));
+            }
+            if previous.is_some() {
+                let background_working = self.connection.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = ?1 AND state = 'running'
+                        UNION ALL
+                        SELECT 1 FROM chat_background_tasks WHERE chat_id = ?1 AND state = 'running'
+                     )",
+                    [earlier],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if background_working
+                    || (outstanding
+                        && !self
+                            .chat_latest_turn(earlier)?
+                            .is_some_and(|turn| turn.state == ChatTurnState::Failed))
+                    || (!chat.queue_paused && !self.chat_queue(earlier)?.is_empty())
+                {
+                    return Err(invalid(
+                        "the earlier Chat is no longer waiting for a replacement",
+                    ));
+                }
+                Some(earlier)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let own_delegation = if let Some(chat) = own_chat {
             self.latest_today_chat_start(&todo.id)?
                 .is_some_and(|launch| {
@@ -181,16 +221,11 @@ impl Workspace {
         } else {
             false
         };
-        if !own_delegation
-            && todo
-                .delegation
-                .as_ref()
-                .is_some_and(|owner| !owner.answered)
-        {
+        if !own_delegation && handoff.is_none() && outstanding {
             return Err(invalid("an agent is already working on this to-do"));
         }
         if let TodayTarget::Record { id, .. } = &todo.target {
-            self.check_ticket_start(id, own_chat, earlier_chat, None, None)?;
+            self.check_ticket_start(id, own_chat, handoff, None, None)?;
         }
         Ok(todo)
     }
@@ -201,11 +236,11 @@ impl Workspace {
         &self,
         ticket: &str,
         own_chat: Option<&str>,
-        earlier_chat: Option<&str>,
+        handoff_chat: Option<&str>,
         collaborator: Option<&str>,
         expected_status: Option<crate::Status>,
     ) -> Result<(), Error> {
-        let idle = super::choices::idle_ticket_sql("?2", "?3", "?4");
+        let idle = super::choices::idle_ticket_sql("?2", "NULL", "?4");
         let sql = format!(
             "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 AND t.trashed = 0
              AND (t.status = ?6 OR (?6 IS NULL AND t.status IN ('Todo', 'In progress') AND NOT {}))
@@ -218,10 +253,10 @@ impl Workspace {
                               AND json_extract(x.payload, '$.deleted_at') IS NULL
                               AND json_type(x.payload, '$.delegation') = 'object'
                               AND COALESCE(json_extract(x.payload, '$.delegation.answered'), 0) = 0
-                              AND (?2 IS NULL OR NOT EXISTS (
-                                  SELECT 1 FROM today_chat_starts own WHERE own.chat_id = ?2
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM today_chat_starts own WHERE own.chat_id IN (?2, ?3)
                                     AND own.todo_id = x.id
-                              ))
+                              )
                               AND (?4 IS NULL
                                 OR json_extract(x.payload, '$.delegation.device_id') IS NOT ?5
                                 OR json_extract(x.payload, '$.delegation.agent_id') IS NULL
@@ -234,7 +269,7 @@ impl Workspace {
             params![
                 ticket,
                 own_chat,
-                earlier_chat,
+                handoff_chat,
                 collaborator,
                 workspace_generation(&self.connection)?,
                 expected_status.map(|status| status.to_string()),
@@ -262,6 +297,26 @@ impl Workspace {
                         reuses_request: row.get(4)?,
                     })
                 },
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    fn latest_admitted_today_worker(
+        &self,
+        row: &str,
+        own_chat: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        self.connection
+            .query_row(
+                "SELECT s.chat_id FROM today_chat_starts s
+                 JOIN chats c ON c.id = s.chat_id
+                 WHERE s.todo_id = ?1 AND c.trashed = 0 AND s.chat_id IS NOT ?2
+                   AND EXISTS(SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
+                              AND m.role = 'user')
+                 ORDER BY s.rowid DESC LIMIT 1",
+                params![row, own_chat],
+                |row| row.get(0),
             )
             .optional()
             .map_err(Error::from)
