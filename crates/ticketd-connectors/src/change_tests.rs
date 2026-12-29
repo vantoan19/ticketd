@@ -9,8 +9,10 @@ use serde_json::{Map, Value, json};
 use ticketd_core::app_channel::{AppCommand, AppReply};
 use ticketd_core::connector_calls::{
     CHANGE_STEP_RECORD, CallPage, CallState, ChangeEnd, ChangeOwner, ChangeStart, ConnectorAction,
-    ConnectorApproval, DEVELOPMENT_CONNECTOR, NewChange,
+    ConnectorApproval, ConnectorApprovalPreview, ConnectorChangePassage, DEVELOPMENT_CONNECTOR,
+    NewChange, ToolChoice,
 };
+use ticketd_core::connector_setup::ToolKind;
 use ticketd_core::{
     ChatInteractionKind, ChatInteractionState, ChatItem, ChatObservation, ChatOwner, ChatToolState,
     ChatTurnState, NewChat, Workspace, WorkspaceSession,
@@ -18,9 +20,10 @@ use ticketd_core::{
 use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 
+use crate::reads::development::Development;
 use crate::reads::{
     ChangeApproval, ChangeReply, DevelopmentChanges, PreparedChange, ReadAdmission, ReadAnswer,
-    ReadBroker, ReadCaller, ReadError, ReadTool,
+    ReadBroker, ReadCaller, ReadError, ReadServer, ReadTool,
 };
 
 const UNPRINTED_REPLY: &str = "fixture-service-returned-this-private-text";
@@ -68,7 +71,7 @@ impl DevelopmentChanges for Service {
     fn prepare(&self, _: &str, input: Map<String, Value>) -> Result<PreparedChange, ReadError> {
         Ok(PreparedChange {
             action: "update a note".into(),
-            before: None,
+            comparison: None,
             preview: None,
             place: input["id"].as_str().unwrap().to_ascii_lowercase(),
             target: "Fixture note".into(),
@@ -153,6 +156,19 @@ impl Fixture {
             )
             .with_development_changes(self.service.clone()),
         )
+    }
+
+    fn comparing_broker(&self) -> (Arc<ReadBroker>, Arc<Development>) {
+        let session = WorkspaceSession::for_file(&self.path).unwrap();
+        let service = Arc::new(Development::default());
+        let servers = [(
+            DEVELOPMENT_CONNECTOR,
+            service.clone() as Arc<dyn ReadServer>,
+        )]
+        .into();
+        let broker = ReadBroker::new(Arc::new(move || session.workspace()), servers)
+            .with_development_changes(service.clone());
+        (Arc::new(broker), service)
     }
 
     fn sends(&self) -> usize {
@@ -610,6 +626,144 @@ async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
 }
 
 #[tokio::test]
+async fn a_change_shows_the_live_passage_and_refuses_to_overwrite_a_new_edit() {
+    let fixture = Fixture::new();
+    let (broker, service) = fixture.comparing_broker();
+    let mut caller = fixture.caller(&fixture.chat);
+    let (shown, mut questions) = tokio::sync::mpsc::unbounded_channel();
+    caller.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let (answer, wait) = tokio::sync::oneshot::channel();
+        shown.send((approval, answer)).unwrap();
+        Box::pin(async move { wait.await.ok() })
+    });
+    let external_edit = |text| {
+        service
+            .send_once(
+                DevelopmentChanges::prepare(
+                    service.as_ref(),
+                    "update_note",
+                    Map::from_iter([("id".into(), json!("launch")), ("text".into(), json!(text))]),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+    };
+    external_edit("Current launch plan").await.unwrap();
+
+    let wait = tokio::spawn(broker.clone().answers(
+        caller.clone(),
+        request(
+            DEVELOPMENT_CONNECTOR,
+            "launch",
+            "Approved replacement",
+            false,
+        ),
+    ));
+    let (approval, answer) = tokio::time::timeout(Duration::from_secs(10), questions.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        approval.preview,
+        Some(ConnectorApprovalPreview::Comparison {
+            passages: vec![ConnectorChangePassage {
+                before: "Current launch plan".into(),
+                after: "Approved replacement".into(),
+            }],
+        })
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&approval.exact).unwrap(),
+        json!({"id": "launch", "text": "Approved replacement"})
+    );
+    external_edit("Someone else edited the plan").await.unwrap();
+    approve(&mut fixture.workspace(), &fixture.chat, &approval);
+    answer.send(true).unwrap();
+
+    let refused = page(wait.await.unwrap());
+    assert_eq!(refused.state, CallState::NotMade);
+    assert!(refused.next.unwrap().contains("Read the item again"));
+
+    let read = ConnectorAction::Call {
+        connector: DEVELOPMENT_CONNECTOR.into(),
+        tool: "read_note".into(),
+        input: Map::from_iter([("id".into(), json!("launch"))]),
+        set: Vec::new(),
+        again: false,
+    }
+    .command()
+    .unwrap();
+    let current = page(broker.answers(caller, read).await);
+    assert_eq!(
+        current.answer.as_deref(),
+        Some("Someone else edited the plan")
+    );
+}
+
+#[tokio::test]
+async fn an_allowed_change_requires_a_separately_allowed_comparison_read() {
+    let fixture = Fixture::new();
+    let (broker, _) = fixture.comparing_broker();
+    broker
+        .choose_tools(
+            DEVELOPMENT_CONNECTOR,
+            ToolKind::Change,
+            None,
+            ToolChoice::Allow,
+        )
+        .unwrap();
+    broker
+        .choose_tools(DEVELOPMENT_CONNECTOR, ToolKind::Read, None, ToolChoice::Ask)
+        .unwrap();
+
+    let caller = caller(&fixture.chat);
+    let blocked = page(
+        broker
+            .clone()
+            .answers(
+                caller.clone(),
+                request(
+                    DEVELOPMENT_CONNECTOR,
+                    "launch",
+                    "Proposed replacement",
+                    false,
+                ),
+            )
+            .await,
+    );
+    assert_eq!(blocked.state, CallState::Blocked);
+    assert!(
+        blocked
+            .why
+            .unwrap()
+            .contains("separate read tool needs permission")
+    );
+
+    broker
+        .choose_tools(
+            DEVELOPMENT_CONNECTOR,
+            ToolKind::Read,
+            None,
+            ToolChoice::Allow,
+        )
+        .unwrap();
+    let sent = page(
+        broker
+            .answers(
+                caller,
+                request(
+                    DEVELOPMENT_CONNECTOR,
+                    "launch",
+                    "Proposed replacement",
+                    true,
+                ),
+            )
+            .await,
+    );
+    assert_eq!(sent.state, CallState::Made);
+}
+
+#[tokio::test]
 async fn only_printing_an_explicit_terminal_lookup_consumes_the_pending_note() {
     let fixture = Fixture::new();
     let broker = fixture.broker();
@@ -705,7 +859,12 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         .active_turn
         .unwrap()
         .id;
-    let review = fixture.broker().tool_settings(DEVELOPMENT_CONNECTOR).unwrap()[0].key.clone();
+    let review = fixture
+        .broker()
+        .tool_settings(DEVELOPMENT_CONNECTOR)
+        .unwrap()[0]
+        .key
+        .clone();
     let open = |fingerprint, place: &str| NewChange {
         id: Uuid::new_v4(),
         owner: owner.clone(),
@@ -725,9 +884,12 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let sending = open(2, "Sending cut");
     for call in [&waiting, &sending] {
         assert!(matches!(
-            workspace.open_connector_change(call, false, || true).unwrap(),
+            workspace
+                .open_connector_change(call, false, || true)
+                .unwrap(),
             ChangeStart::Opened {
-                prior_uncertain: None, ..
+                prior_uncertain: None,
+                ..
             }
         ));
     }
