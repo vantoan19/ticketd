@@ -189,6 +189,13 @@ impl Workspace {
             .optional()?)
     }
 
+    /// The saved Agent's name when a Chat was started on their behalf.
+    pub fn started_chat_agent_name(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .chat_started_for(chat_id)?
+            .map(|recipient| recipient.agent_name))
+    }
+
     /// Who a Chat was started for: by following another Chat, or on a ticket.
     pub(super) fn chat_started_for(&self, chat_id: &str) -> Result<Option<Recipient>, Error> {
         if let Some(followed) = self.chat_followed(chat_id)? {

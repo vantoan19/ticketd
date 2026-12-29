@@ -6,7 +6,13 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { todayClient, type TodayRecordTarget } from "@/lib/api/today";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 
-import { TodayMenusContext, todayRead } from "./today-context";
+import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
+import { workingRows } from "./today-working-model";
+import {
+  TodayMenusContext,
+  TodayWorkNavigation,
+  todayRead,
+} from "./today-context";
 
 export function TodayMenuItem({
   kind,
@@ -37,6 +43,14 @@ function TodayMenuAction({
 }) {
   const { Item, Shortcut } = useMenuParts();
   const { value } = useRead(todayRead, null);
+  const attention = useInboxAttention();
+  const openWork = use(TodayWorkNavigation);
+  const work =
+    kind === "ticket" && id && value && openWork
+      ? workingRows(value, attention, [], Date.now()).find(({ tickets }) =>
+          tickets.has(id),
+        )
+      : undefined;
   const wrote = useWrote();
   const status = useStatusLine();
   const find = (key: string) =>
@@ -56,6 +70,10 @@ function TodayMenuAction({
   }));
 
   async function apply() {
+    if (work && id && openWork) {
+      openWork(id);
+      return;
+    }
     const requestId = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     const day = value?.day ? { date: value.day } : undefined;
@@ -104,7 +122,7 @@ function TodayMenuAction({
   return (
     <Item disabled={!existing && !keys.length} onSelect={() => void apply()}>
       <DesktopIcon name="Calendar" size="inherit" />
-      {existing ? "Take off Today" : "Add to Today"}
+      {existing && !work ? "Take off Today" : "Add to Today"}
       {kind === "ticket" && !references && !existing && <Shortcut>D</Shortcut>}
     </Item>
   );

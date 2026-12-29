@@ -56,6 +56,7 @@ import { useTodayGive } from "./use-today-give";
 import { TodayComposer } from "./TodayComposer";
 import { TodayPictures } from "./TodayPictures";
 import { TodayTodo } from "./TodayTodo";
+import { TodayWorking } from "./TodayWorking";
 import { TodayAttention } from "./TodayAttention";
 import { useTodayAttention } from "./use-today-attention";
 import { TodayPlaces, todayRead, type TodayPlace } from "./today-context";
@@ -63,6 +64,7 @@ import "./today.css";
 
 type TodayProps = {
   disabledReason?: string | null;
+  focusWork?: { reference: string } | undefined;
   projects?: readonly TodayPlace[];
   plans?: readonly TodayPlace[];
   onOpenTicket?: (reference: string) => void;
@@ -194,7 +196,7 @@ const tabs = ["Past", "Today", "Upcoming"] as const;
 function CurrentDay(
   props: TodayProps & { list: TodayList; onSeeTomorrow: () => void },
 ) {
-  const attention = useTodayAttention(props.list.day);
+  const attention = useTodayAttention(props.list);
   const status = useStatusLine();
   const previous = useRef(props.list.day);
   useEffect(() => {
@@ -212,6 +214,17 @@ function CurrentDay(
         attention.rows.length + Number(attention.conflicts.length > 0)
       }
       occupied={attention.occupied}
+      occupiedTodos={attention.occupiedTodos}
+      workingCount={attention.working.length}
+      working={
+        <TodayWorking
+          rows={attention.working}
+          focusWork={props.focusWork}
+          now={attention.now}
+          disabled={Boolean(props.disabledReason)}
+          onOpenTicket={props.onOpenTicket}
+        />
+      }
       attention={(giveToAnother) => (
         <TodayAttention
           model={attention}
@@ -234,6 +247,9 @@ function TodayListContent({
   bucket,
   attention,
   occupied,
+  occupiedTodos,
+  working,
+  workingCount = 0,
   needsCount = 0,
   onSeeTomorrow,
 }: TodayProps & {
@@ -241,6 +257,9 @@ function TodayListContent({
   bucket?: TodayBucket;
   attention?: (giveToAnother: (chat: ChatSummary) => void) => ReactNode;
   occupied?: ReadonlySet<string>;
+  occupiedTodos?: ReadonlySet<string>;
+  working?: ReactNode;
+  workingCount?: number;
   needsCount?: number;
   onSeeTomorrow?: () => void;
 }) {
@@ -255,9 +274,31 @@ function TodayListContent({
   const open = rows.filter(
     (row) =>
       !row.tick?.done &&
-      (row.reminder || !occupied?.has(row.source.reference ?? "")),
+      !occupiedTodos?.has(row.todo.id) &&
+      !occupied?.has(row.source.reference ?? ""),
   );
-  const done = rows.filter((row) => row.tick?.done);
+  const counts = (row: TodayRow) =>
+    !row.source.trashed &&
+    row.source.status !== "Canceled" &&
+    row.source.status !== "Duplicate";
+  const done = rows.filter((row) => row.tick?.done && counts(row));
+  const doneReferences = new Set(done.map(({ source }) => source.reference));
+  const completed =
+    bucket === undefined
+      ? (list.completed_tickets ?? []).filter(
+          ({ reference }) => !doneReferences.has(reference),
+        )
+      : [];
+  const doneCount = done.length + completed.length;
+  const openReferences = new Set([
+    ...open
+      .filter(counts)
+      .flatMap(({ source }) => (source.reference ? [source.reference] : [])),
+    ...(occupied ?? []),
+  ]);
+  for (const { reference } of completed) openReferences.delete(reference);
+  for (const reference of doneReferences)
+    if (reference) openReferences.delete(reference);
   const [hidden, setHidden] = useState(
     () =>
       new Set(open.length > 7 ? open.slice(5).map(({ todo }) => todo.id) : []),
@@ -288,7 +329,10 @@ function TodayListContent({
     ({ todo, reminder }) => reminder?.due || !hidden.has(todo.id),
   );
   const labelDate = new Date(`${day}T12:00:00Z`);
-  const total = rows.length;
+  const total =
+    doneCount +
+    openReferences.size +
+    open.filter((row) => counts(row) && !row.source.reference).length;
   const dateNumber = new Intl.DateTimeFormat(undefined, {
     day: "numeric",
     timeZone: "UTC",
@@ -838,7 +882,7 @@ function TodayListContent({
             <span
               className="today-date-ink"
               style={{
-                clipPath: `inset(${100 - (100 * done.length) / Math.max(1, total)}% 0 0)`,
+                clipPath: `inset(${100 - (100 * doneCount) / Math.max(1, total)}% 0 0)`,
               }}
             >
               {dateNumber}
@@ -852,9 +896,11 @@ function TodayListContent({
                   : `${needsCount} things need you`
                 : open.length
                   ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
-                  : done.length
-                    ? "All done for today"
-                    : "What do you want to get done today?"}
+                  : workingCount
+                    ? "Nothing to do right now"
+                    : doneCount
+                      ? "All done for today"
+                      : "What do you want to get done today?"}
             </h2>
             <p className="text-sm text-muted-foreground">
               <time dateTime={day}>
@@ -863,7 +909,7 @@ function TodayListContent({
                   timeZone: "UTC",
                 }).format(labelDate)}
               </time>
-              {done.length > 0 && ` · ${done.length} of ${total} done`}
+              {doneCount > 0 && ` · ${doneCount} of ${total} done`}
             </p>
           </div>
         </header>
@@ -945,21 +991,27 @@ function TodayListContent({
           {problem.message}
         </p>
       )}
+      {working}
       {bucket === undefined &&
+        !workingCount &&
         !open.length &&
         !needsCount &&
         done.length > 0 && <TodayPictures rows={done} />}
-      {onSeeTomorrow && !open.length && !needsCount && done.length > 0 && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="mt-4"
-          onClick={onSeeTomorrow}
-        >
-          See tomorrow
-        </Button>
-      )}
-      {done.length > 0 && (
+      {onSeeTomorrow &&
+        !workingCount &&
+        !open.length &&
+        !needsCount &&
+        doneCount > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="mt-4"
+            onClick={onSeeTomorrow}
+          >
+            See tomorrow
+          </Button>
+        )}
+      {doneCount > 0 && (
         <div className="mt-7">
           <button
             type="button"
@@ -969,16 +1021,37 @@ function TodayListContent({
           >
             <span>
               Done{" "}
-              <span className="text-sm text-muted-foreground">
-                {done.length}
-              </span>
+              <span className="text-sm text-muted-foreground">{doneCount}</span>
             </span>
             <DesktopIcon
               name={doneOpen ? "ChevronUp" : "ChevronDown"}
               size={14}
             />
           </button>
-          {doneOpen && <ul aria-label="Done">{done.map(renderRow)}</ul>}
+          {doneOpen && (
+            <ul aria-label="Done">
+              {done.map(renderRow)}
+              {completed.map(({ reference, title }) => (
+                <li
+                  key={reference}
+                  className="flex min-h-10 items-center gap-2 border-b border-border last:border-b-0"
+                >
+                  <DesktopIcon name="Check" />
+                  {onOpenTicket ? (
+                    <Button
+                      variant="ghost"
+                      className="min-w-0 justify-start wrap-anywhere"
+                      onClick={() => onOpenTicket(reference)}
+                    >
+                      {title}
+                    </Button>
+                  ) : (
+                    <span className="wrap-anywhere text-sm">{title}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       <div aria-live="polite" aria-atomic="true" className="sr-only">

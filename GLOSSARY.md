@@ -206,6 +206,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 A **to-do** is a dated or Later item on that list. It can contain the person's own words or point to an existing record.
 
+**Working now** shows active agent work on Today. One Chat has one row even when it covers several tickets. Work on another computer names the computer and uses the last activity ticketd knows about.
+
 **Past** shows days with completed work. **Upcoming** shows work scheduled for future Today days. **Later** holds to-dos without a day.
 
 A **delegation** records who a to-do was given to, when they took it, and which computer holds their Chat.

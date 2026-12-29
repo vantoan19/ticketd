@@ -2395,6 +2395,9 @@ impl Chats {
             )?,
         );
         summary.tracked_main_turn = tracked_main_turn;
+        if summary.first_ticket.is_some() {
+            summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+        }
         let live_requests: Vec<_> = live
             .interactions
             .iter()
