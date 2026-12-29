@@ -4,14 +4,13 @@
 //! leaves: what a board shows is worked out as it is read, so Undo and Restore
 //! bring connectors and groups back.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::whiteboard_trash::writable;
-use crate::whiteboards::{Note, read_note};
 use crate::{Error, Workspace, write_scope};
 
 /// What a new group is called until the person names it.
@@ -112,21 +111,20 @@ impl Workspace {
     /// Put notes of one board into a new group.
     pub fn group_notes(&mut self, ids: &[String]) -> Result<Group, Error> {
         write_scope::run(&self.connection, |tx| {
-            let notes = same_board(tx, ids)?;
-            writable(tx, &notes[0].board_id)?;
+            let board_id = shared_board(tx, ids)?;
+            writable(tx, &board_id)?;
             let group = Group {
                 id: Uuid::new_v4().to_string(),
                 name: NEW_GROUP.to_owned(),
             };
-            name_group(tx, &notes[0].board_id, &group.id, &group.name)?;
-            for note in notes {
-                tx.execute(
-                    "UPDATE notes SET group_id = ?2,
-                            changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                     WHERE id = ?1",
-                    params![note.id, group.id],
-                )?;
-            }
+            name_group(tx, &board_id, &group.id, &group.name)?;
+            let ids_json = serde_json::to_string(ids)?;
+            tx.prepare_cached(
+                "UPDATE notes SET group_id = ?2,
+                        changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 WHERE id IN (SELECT DISTINCT value FROM json_each(?1))",
+            )?
+            .execute(params![ids_json, group.id])?;
             Ok(group)
         })
     }
@@ -156,7 +154,7 @@ impl Workspace {
                 if from == to {
                     return Err(Error::NotesNotOnOneBoard);
                 }
-                same_board(tx, &[from.to_owned(), to.to_owned()])?;
+                shared_board_refs(tx, &[from, to])?;
             }
             set_connector(tx, from, to, connected)
         })
@@ -171,10 +169,9 @@ pub(crate) fn set_connector(
     connected: bool,
 ) -> Result<(), Error> {
     // The stored set also holds connectors that nothing shows now.
-    let stored: String =
-        tx.query_row("SELECT connects FROM notes WHERE id = ?1", [from], |row| {
-            row.get(0)
-        })?;
+    let stored: String = tx
+        .prepare_cached("SELECT connects FROM notes WHERE id = ?1")?
+        .query_row([from], |row| row.get(0))?;
     let mut targets: Vec<String> =
         serde_json::from_str(&stored).map_err(|error| Error::SyncFile(error.to_string()))?;
     targets.retain(|id| id != to);
@@ -184,23 +181,115 @@ pub(crate) fn set_connector(
     }
     let targets =
         serde_json::to_string(&targets).map_err(|error| Error::SyncFile(error.to_string()))?;
-    tx.execute(
+    tx.prepare_cached(
         "UPDATE notes SET connects = ?2,
                 changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?1",
-        params![from, targets],
-    )?;
+    )?
+    .execute(params![from, targets])?;
     Ok(())
 }
 
-/// The named notes, which must share a board.
-pub(crate) fn same_board(c: &Connection, ids: &[String]) -> Result<Vec<Note>, Error> {
-    let notes = ids
-        .iter()
-        .map(|id| read_note(c, id))
-        .collect::<Result<Vec<_>, _>>()?;
-    match notes.first() {
-        Some(first) if notes.iter().all(|note| note.board_id == first.board_id) => Ok(notes),
+/// Batched [`set_connector`] for a list of `(from, to)` pairs.
+pub(crate) fn set_connectors(
+    tx: &Connection,
+    connectors: &[(&str, &str)],
+    connected: bool,
+) -> Result<(), Error> {
+    if connectors.is_empty() {
+        return Ok(());
+    }
+    if let &[(from, to)] = connectors {
+        return set_connector(tx, from, to, connected);
+    }
+    let mut order: Vec<&str> = Vec::new();
+    let mut grouped: HashMap<&str, Vec<&str>> = HashMap::new();
+    for &(from, to) in connectors {
+        let entry = grouped.entry(from).or_insert_with(|| {
+            order.push(from);
+            Vec::new()
+        });
+        entry.push(to);
+    }
+    let from_json = serde_json::to_string(&order)?;
+    let mut stored_by_id: HashMap<String, String> = HashMap::with_capacity(order.len());
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT id, connects FROM notes WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([&from_json])?;
+        while let Some(row) = rows.next()? {
+            stored_by_id.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    let mut update = tx.prepare_cached(
+        "UPDATE notes SET connects = ?2,
+                changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1",
+    )?;
+    for from in order {
+        let stored = stored_by_id
+            .get(from)
+            .ok_or(Error::Database(rusqlite::Error::QueryReturnedNoRows))?;
+        let mut targets: Vec<String> =
+            serde_json::from_str(stored).map_err(|error| Error::SyncFile(error.to_string()))?;
+        let Some(tos) = grouped.get(from) else {
+            continue;
+        };
+        targets.retain(|id| !tos.contains(&id.as_str()));
+        if connected {
+            let mut added: HashSet<&str> = HashSet::with_capacity(tos.len());
+            for &to in tos {
+                if added.insert(to) {
+                    targets.push(to.to_owned());
+                }
+            }
+            targets.sort();
+        }
+        let targets =
+            serde_json::to_string(&targets).map_err(|error| Error::SyncFile(error.to_string()))?;
+        update.execute(params![from, targets])?;
+    }
+    Ok(())
+}
+
+/// The shared board of the named notes, which must all exist and share one board.
+fn shared_board(c: &Connection, ids: &[String]) -> Result<String, Error> {
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    shared_board_refs(c, &refs)
+}
+
+fn shared_board_refs(c: &Connection, ids: &[&str]) -> Result<String, Error> {
+    if ids.is_empty() {
+        return Err(Error::NotesNotOnOneBoard);
+    }
+    let ids_json = serde_json::to_string(ids)?;
+    let mut boards: HashMap<String, String> = HashMap::with_capacity(ids.len());
+    {
+        let mut stmt = c.prepare_cached(
+            "SELECT id, board_id FROM notes
+             WHERE id IN (SELECT DISTINCT value FROM json_each(?1))
+               AND NOT withdrawn AND trashed_at IS NULL",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            boards.insert(row.get(0)?, row.get(1)?);
+        }
+    }
+    let mut first: Option<&str> = None;
+    let mut all_same = true;
+    for &id in ids {
+        let Some(board_id) = boards.get(id) else {
+            return Err(Error::NoteNotFound(id.to_owned()));
+        };
+        match first {
+            None => first = Some(board_id.as_str()),
+            Some(expected) if expected != board_id.as_str() => all_same = false,
+            Some(_) => {}
+        }
+    }
+    match first {
+        Some(board_id) if all_same => Ok(board_id.to_owned()),
         _ => Err(Error::NotesNotOnOneBoard),
     }
 }

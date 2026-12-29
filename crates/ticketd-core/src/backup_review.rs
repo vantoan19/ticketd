@@ -149,63 +149,93 @@ pub struct SafetyBackup {
     pub size_bytes: u64,
 }
 
-fn scalar(connection: &Connection, sql: &str) -> Result<u64, Error> {
-    Ok(connection.query_row(sql, [], |row| row.get(0))?)
-}
-
-fn count(connection: &Connection, table: &str) -> Result<u64, Error> {
-    if !table_exists(connection, table)? {
-        return Ok(0);
-    }
-    scalar(connection, &format!("SELECT COUNT(*) FROM {table}"))
-}
-
 fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-        [table, column],
-        |row| row.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)")?
+        .query_row([table, column], |row| row.get(0))?)
 }
 
 pub(crate) fn summarize(connection: &Connection) -> Result<WorkspaceSummary, Error> {
-    let tickets = if has_column(connection, "tickets", "trashed")? {
-        scalar(connection, "SELECT COUNT(*) FROM tickets WHERE trashed = 0")?
+    let mut tables = HashSet::new();
+    {
+        let mut statement = connection.prepare_cached(
+            "SELECT name FROM sqlite_master
+             WHERE type = 'table'
+               AND name IN ('tickets', 'activities', 'notes', 'ticket_history', 'evidence', 'documents', 'projects', 'plans')",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            tables.insert(row.get::<_, String>(0)?);
+        }
+    }
+    let tickets_expr = if !tables.contains("tickets") {
+        "0"
+    } else if has_column(connection, "tickets", "trashed")? {
+        "(SELECT COUNT(*) FROM tickets WHERE trashed = 0)"
     } else {
-        count(connection, "tickets")?
+        "(SELECT COUNT(*) FROM tickets)"
     };
-    let activity_table = if table_exists(connection, "activities")? {
+    let activity_table = if tables.contains("activities") {
         "activities"
     } else {
         "notes"
     };
-    let mut latest: Option<String> = None;
-    for (table, column) in [
-        ("ticket_history", "timestamp"),
-        (activity_table, "updated_at"),
-        ("evidence", "updated_at"),
-        ("documents", "updated_at"),
-    ] {
-        if !table_exists(connection, table)? {
-            continue;
-        }
-        let value: Option<String> =
-            connection.query_row(&format!("SELECT MAX({column}) FROM {table}"), [], |row| {
-                row.get(0)
-            })?;
-        if value > latest {
-            latest = value;
-        }
-    }
-    Ok(WorkspaceSummary {
-        last_change: latest,
-        tickets,
-        activities: count(connection, activity_table)?,
-        documents: count(connection, "documents")?,
-        evidence: count(connection, "evidence")?,
-        projects: count(connection, "projects")?,
-        plans: count(connection, "plans")?,
-    })
+    let activity_sub = if tables.contains(activity_table) {
+        format!("(SELECT COUNT(*) AS c, MAX(updated_at) AS m FROM {activity_table})")
+    } else {
+        "(SELECT 0 AS c, NULL AS m)".to_owned()
+    };
+    let document_sub = if tables.contains("documents") {
+        "(SELECT COUNT(*) AS c, MAX(updated_at) AS m FROM documents)"
+    } else {
+        "(SELECT 0 AS c, NULL AS m)"
+    };
+    let evidence_sub = if tables.contains("evidence") {
+        "(SELECT COUNT(*) AS c, MAX(updated_at) AS m FROM evidence)"
+    } else {
+        "(SELECT 0 AS c, NULL AS m)"
+    };
+    let projects_expr = if tables.contains("projects") {
+        "(SELECT COUNT(*) FROM projects)"
+    } else {
+        "0"
+    };
+    let plans_expr = if tables.contains("plans") {
+        "(SELECT COUNT(*) FROM plans)"
+    } else {
+        "0"
+    };
+    let history_max_expr = if tables.contains("ticket_history") {
+        "(SELECT MAX(timestamp) FROM ticket_history)"
+    } else {
+        "NULL"
+    };
+    let sql = format!(
+        "SELECT {tickets_expr}, act.c, doc.c, ev.c, {projects_expr}, {plans_expr},
+                {history_max_expr}, act.m, ev.m, doc.m
+         FROM {activity_sub} act, {document_sub} doc, {evidence_sub} ev"
+    );
+    let mut statement = connection.prepare_cached(&sql)?;
+    Ok(statement.query_row([], |row| {
+        let last_change = [
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        Ok(WorkspaceSummary {
+            last_change,
+            tickets: row.get(0)?,
+            activities: row.get(1)?,
+            documents: row.get(2)?,
+            evidence: row.get(3)?,
+            projects: row.get(4)?,
+            plans: row.get(5)?,
+        })
+    })?)
 }
 
 /// Whether a check holds a file to the schema objects of its format version.
@@ -1211,6 +1241,24 @@ fn check_fts_indexes_with(
     Ok(None)
 }
 
+fn open_readonly_helper(path: &str) -> Option<Connection> {
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    connection
+        .busy_timeout(crate::session::WORKSPACE_BUSY_TIMEOUT)
+        .ok()?;
+    connection.execute_batch("BEGIN").ok()?;
+    Some(connection)
+}
+
+fn has_foreign_key_violations(connection: &Connection) -> Result<bool, Error> {
+    let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
+    Ok(statement.query([])?.next()?.is_some())
+}
+
 fn check_backup_file(
     connection: &Connection,
     ladder: Ladder,
@@ -1263,21 +1311,116 @@ fn check_backup_file(
             return Ok(BackupCheck::MissingTables { tables: missing });
         }
     }
-    let integrity: String =
-        connection.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
-    if integrity != "ok" {
-        return Ok(BackupCheck::Damaged {
-            reason: integrity_summary(&integrity),
-        });
-    }
-    let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
-    if statement.query([])?.next()?.is_some() {
-        return Ok(BackupCheck::Damaged {
-            reason: "foreign key check failed".into(),
-        });
-    }
-    if let Some(reason) = check_fts_indexes_with(connection, writable_staging)? {
-        return Ok(BackupCheck::Damaged { reason });
+    let parallel_path = (!writable_staging || connection.is_autocommit())
+        .then(|| {
+            connection
+                .path()
+                .filter(|path| !path.is_empty())
+                .map(str::to_owned)
+        })
+        .flatten();
+    if let Some(path) = parallel_path {
+        if !writable_staging {
+            let (integrity, fk_result, fts_result) = std::thread::scope(|scope| {
+                let fk_path = &path;
+                let fk_handle = scope.spawn(move || -> Result<Option<bool>, Error> {
+                    let Some(helper) = open_readonly_helper(fk_path) else {
+                        return Ok(None);
+                    };
+                    has_foreign_key_violations(&helper).map(Some)
+                });
+                let fts_path = &path;
+                let fts_handle = scope.spawn(move || -> Result<Option<Option<String>>, Error> {
+                    let Some(helper) = open_readonly_helper(fts_path) else {
+                        return Ok(None);
+                    };
+                    check_fts_indexes_with(&helper, false).map(Some)
+                });
+                let integrity: Result<String, Error> = connection
+                    .pragma_query_value(None, "integrity_check", |row| row.get(0))
+                    .map_err(Error::from);
+                let fk_result = fk_handle.join().unwrap_or_else(|_| {
+                    Err(Error::Backup("foreign key check worker panicked".into()))
+                });
+                let fts_result = fts_handle.join().unwrap_or_else(|_| {
+                    Err(Error::Backup("FTS5 integrity worker panicked".into()))
+                });
+                (integrity, fk_result, fts_result)
+            });
+            let integrity = integrity?;
+            if integrity != "ok" {
+                return Ok(BackupCheck::Damaged {
+                    reason: integrity_summary(&integrity),
+                });
+            }
+            let fk_failed = match fk_result? {
+                Some(failed) => failed,
+                None => has_foreign_key_violations(connection)?,
+            };
+            if fk_failed {
+                return Ok(BackupCheck::Damaged {
+                    reason: "foreign key check failed".into(),
+                });
+            }
+            let fts_damaged = match fts_result? {
+                Some(damaged) => damaged,
+                None => check_fts_indexes_with(connection, false)?,
+            };
+            if let Some(reason) = fts_damaged {
+                return Ok(BackupCheck::Damaged { reason });
+            }
+        } else {
+            let (integrity, fk_result) = std::thread::scope(|scope| {
+                let fk_path = &path;
+                let fk_handle = scope.spawn(move || -> Result<Option<bool>, Error> {
+                    let Some(helper) = open_readonly_helper(fk_path) else {
+                        return Ok(None);
+                    };
+                    has_foreign_key_violations(&helper).map(Some)
+                });
+                let integrity: Result<String, Error> = connection
+                    .pragma_query_value(None, "integrity_check", |row| row.get(0))
+                    .map_err(Error::from);
+                let fk_result = fk_handle.join().unwrap_or_else(|_| {
+                    Err(Error::Backup("foreign key check worker panicked".into()))
+                });
+                (integrity, fk_result)
+            });
+            let integrity = integrity?;
+            if integrity != "ok" {
+                return Ok(BackupCheck::Damaged {
+                    reason: integrity_summary(&integrity),
+                });
+            }
+            let fk_failed = match fk_result? {
+                Some(failed) => failed,
+                None => has_foreign_key_violations(connection)?,
+            };
+            if fk_failed {
+                return Ok(BackupCheck::Damaged {
+                    reason: "foreign key check failed".into(),
+                });
+            }
+            if let Some(reason) = check_fts_indexes_with(connection, true)? {
+                return Ok(BackupCheck::Damaged { reason });
+            }
+        }
+    } else {
+        let integrity: String =
+            connection.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
+        if integrity != "ok" {
+            return Ok(BackupCheck::Damaged {
+                reason: integrity_summary(&integrity),
+            });
+        }
+        if has_foreign_key_violations(connection)? {
+            return Ok(BackupCheck::Damaged {
+                reason: "foreign key check failed".into(),
+            });
+        }
+        if let Some(reason) = check_fts_indexes_with(connection, writable_staging)? {
+            return Ok(BackupCheck::Damaged { reason });
+        }
     }
     if let Err(error) =
         crate::backup_archive::validate_into(connection, destination, meter, preverified_shared)

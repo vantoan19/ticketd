@@ -17,7 +17,7 @@ pub(crate) use place::range as cell_range;
 
 pub use place::ArtifactPlace;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -341,30 +341,25 @@ pub(crate) fn owner_key(
     Err(Error::NotFound(id.to_owned()))
 }
 
-/// The record an owner is or belongs to; `None` once the owner is gone.
-fn record_of(tx: &Connection, kind: &str, id: &str) -> Result<Option<String>, Error> {
-    let sql = match kind {
-        "ticket" => "SELECT reference FROM tickets WHERE id=?1",
-        "plan" => "SELECT id FROM plans WHERE id=?1",
-        "document" => "SELECT id FROM documents WHERE id=?1",
-        "activity" => {
-            "SELECT t.reference FROM activities a JOIN tickets t ON t.id=a.ticket_id WHERE a.id=?1"
-        }
-        "plan_update" => "SELECT plan_id FROM plan_updates WHERE id=?1",
-        "evidence" => {
-            "SELECT t.reference FROM evidence e JOIN tickets t ON t.id=e.ticket_id WHERE e.id=?1"
-        }
-        _ => "SELECT plan_id FROM plan_evidence WHERE id=?1",
-    };
-    Ok(tx.query_row(sql, [id], |row| row.get(0)).optional()?)
-}
-
 /// References matching `filter`, oldest first, without those whose owner is gone.
 pub(crate) fn references(
     tx: &Connection,
     filter: &str,
     values: impl rusqlite::Params,
 ) -> Result<Vec<(String, ArtifactReference)>, Error> {
+    struct RawReferenceRow {
+        kind: String,
+        owner_id: String,
+        artifact_id: String,
+        version: String,
+        via: String,
+        origin: Option<String>,
+        record: String,
+        current_version_id: Option<String>,
+        pinned_number: Option<u32>,
+        current_number: Option<u32>,
+    }
+
     let prefix = uri_prefix(tx)?;
     let sql = format!(
         "SELECT r.owner_kind, r.owner_id, r.artifact_id, r.version_id, r.via, r.origin,
@@ -378,7 +373,8 @@ pub(crate) fn references(
                     ELSE pe.plan_id
                 END AS owner_record,
                 a.current_version_id,
-                v.number AS pinned_number
+                v.number AS pinned_number,
+                cv.number AS current_number
          FROM (SELECT rowid AS ref_rowid, owner_kind, owner_id, artifact_id, version_id, via, origin FROM artifact_references WHERE {filter}) r
          LEFT JOIN tickets t ON r.owner_kind = 'ticket' AND t.id = r.owner_id
          LEFT JOIN plans p ON r.owner_kind = 'plan' AND p.id = r.owner_id
@@ -390,127 +386,135 @@ pub(crate) fn references(
          LEFT JOIN tickets et ON et.id = ev.ticket_id
          LEFT JOIN plan_evidence pe ON r.owner_kind = 'plan_evidence' AND pe.id = r.owner_id
          LEFT JOIN artifacts a ON a.id = r.artifact_id
-         LEFT JOIN artifact_versions v ON v.artifact_id = r.artifact_id AND v.id = r.version_id
+         LEFT JOIN artifact_versions v ON r.version_id != '' AND v.artifact_id = r.artifact_id AND v.id = r.version_id
+         LEFT JOIN artifact_versions cv ON r.version_id = '' AND cv.artifact_id = r.artifact_id AND cv.id = a.current_version_id
          ORDER BY r.ref_rowid"
     );
     let mut statement = tx.prepare_cached(&sql)?;
-    let rows = statement
-        .query_map(values, |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<u32>>(8)?,
-            ))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(statement);
-    let mut contenders_cache: std::collections::HashMap<String, Vec<ArtifactCandidate>> =
-        std::collections::HashMap::new();
-    let mut version_num_cache: std::collections::HashMap<(String, String), Option<u32>> =
-        std::collections::HashMap::new();
-    let mut released_cache: std::collections::HashMap<String, bool> =
-        std::collections::HashMap::new();
-    let mut found = Vec::with_capacity(rows.len());
-    for (
-        kind,
-        owner_id,
-        artifact_id,
-        version,
-        via,
-        origin,
-        record,
-        current_version_id,
-        pinned_number,
-    ) in rows
+    let mut raw_rows = Vec::new();
     {
-        let Some(record) = record else {
-            continue;
+        let mut cursor = statement.query(values)?;
+        while let Some(row) = cursor.next()? {
+            let Some(record) = row.get::<_, Option<String>>(6)? else {
+                continue;
+            };
+            raw_rows.push(RawReferenceRow {
+                kind: row.get(0)?,
+                owner_id: row.get(1)?,
+                artifact_id: row.get(2)?,
+                version: row.get(3)?,
+                via: row.get(4)?,
+                origin: row.get(5)?,
+                record,
+                current_version_id: row.get(7)?,
+                pinned_number: row.get(8)?,
+                current_number: row.get(9)?,
+            });
+        }
+    }
+    drop(statement);
+    if raw_rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut contenders_by_artifact: HashMap<String, Vec<ArtifactCandidate>> = HashMap::new();
+    let unpinned_artifacts: Vec<&str> = raw_rows
+        .iter()
+        .filter(|row| row.version.is_empty())
+        .map(|row| row.artifact_id.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if !unpinned_artifacts.is_empty() {
+        let ids_json = serde_json::to_string(&unpinned_artifacts)?;
+        let mut stmt = tx.prepare_cached(
+            "SELECT c.artifact_id, v.id, v.number
+             FROM json_each(?1) j
+             JOIN artifact_contenders c ON c.artifact_id = j.value
+             JOIN artifact_versions v ON v.id = c.version_id
+             ORDER BY c.artifact_id, v.number, v.id",
+        )?;
+        let mut cursor = stmt.query([&ids_json])?;
+        while let Some(row) = cursor.next()? {
+            contenders_by_artifact
+                .entry(row.get(0)?)
+                .or_default()
+                .push(ArtifactCandidate {
+                    version_id: row.get(1)?,
+                    number: row.get(2)?,
+                });
+        }
+    }
+
+    let candidate_versions: Vec<&str> = raw_rows
+        .iter()
+        .filter_map(|row| {
+            if !row.version.is_empty() {
+                row.pinned_number.map(|_| row.version.as_str())
+            } else if contenders_by_artifact.contains_key(&row.artifact_id) {
+                None
+            } else {
+                row.current_number.and(row.current_version_id.as_deref())
+            }
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut released_versions: HashSet<String> = HashSet::new();
+    if !candidate_versions.is_empty() {
+        let ids_json = serde_json::to_string(&candidate_versions)?;
+        let flagged: Vec<String> = match tx.prepare_cached(
+            "SELECT DISTINCT r.version_id
+             FROM json_each(?1) j
+             JOIN artifact_releases r ON r.version_id = j.value",
+        ) {
+            Ok(mut stmt) => stmt
+                .query_map([&ids_json], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?,
+            Err(
+                rusqlite::Error::SqlInputError {
+                    msg: ref message, ..
+                }
+                | rusqlite::Error::SqliteFailure(_, Some(ref message)),
+            ) if message.contains("no such table") => Vec::new(),
+            Err(error) => return Err(error.into()),
         };
-        let pinned = Some(version).filter(|version| !version.is_empty());
+        for version_id in flagged {
+            if artifacts::release::ensure_retained(tx, &version_id).is_err() {
+                released_versions.insert(version_id);
+            }
+        }
+    }
+
+    let mut found = Vec::with_capacity(raw_rows.len());
+    for row in raw_rows {
+        let pinned = Some(row.version).filter(|version| !version.is_empty());
         let target = match pinned.as_deref() {
-            Some(version_id) => match pinned_number {
-                Some(number) => {
-                    let is_released = match released_cache.get(version_id) {
-                        Some(cached) => *cached,
-                        None => {
-                            let val = artifacts::release::ensure_retained(tx, version_id).is_err();
-                            released_cache.insert(version_id.to_owned(), val);
-                            val
-                        }
-                    };
-                    if is_released {
-                        ArtifactTarget::Released {
-                            version_id: version_id.to_owned(),
-                            number,
-                        }
-                    } else {
-                        ArtifactTarget::Version {
-                            version_id: version_id.to_owned(),
-                            number,
-                        }
+            Some(version_id) => match row.pinned_number {
+                Some(number) if released_versions.contains(version_id) => {
+                    ArtifactTarget::Released {
+                        version_id: version_id.to_owned(),
+                        number,
                     }
                 }
+                Some(number) => ArtifactTarget::Version {
+                    version_id: version_id.to_owned(),
+                    number,
+                },
                 None => ArtifactTarget::Missing,
             },
             None => {
-                let candidates = match contenders_cache.get(&artifact_id) {
-                    Some(cached) => cached,
-                    None => {
-                        let list = tx
-                            .prepare_cached(
-                                "SELECT v.id, v.number FROM artifact_contenders c
-                                 JOIN artifact_versions v ON v.id = c.version_id
-                                 WHERE c.artifact_id=?1 ORDER BY v.number, v.id",
-                            )?
-                            .query_map([&artifact_id], |row| {
-                                Ok(ArtifactCandidate {
-                                    version_id: row.get(0)?,
-                                    number: row.get(1)?,
-                                })
-                            })?
-                            .collect::<Result<Vec<_>, _>>()?;
-                        contenders_cache.insert(artifact_id.clone(), list);
-                        &contenders_cache[&artifact_id]
-                    }
-                };
-                if !candidates.is_empty() {
+                if let Some(candidates) = contenders_by_artifact.get(&row.artifact_id) {
                     ArtifactTarget::Unresolved {
                         candidates: candidates.clone(),
                     }
-                } else if let Some(version_id) = current_version_id {
-                    let key = (artifact_id.clone(), version_id.clone());
-                    let number = match version_num_cache.get(&key) {
-                        Some(cached) => *cached,
-                        None => {
-                            let val = version_number(tx, &artifact_id, &version_id)?;
-                            version_num_cache.insert(key, val);
-                            val
-                        }
-                    };
-                    match number {
-                        Some(number) => {
-                            let is_released = match released_cache.get(&version_id) {
-                                Some(cached) => *cached,
-                                None => {
-                                    let val = artifacts::release::ensure_retained(tx, &version_id)
-                                        .is_err();
-                                    released_cache.insert(version_id.clone(), val);
-                                    val
-                                }
-                            };
-                            if is_released {
-                                ArtifactTarget::Released { version_id, number }
-                            } else {
-                                ArtifactTarget::Version { version_id, number }
-                            }
-                        }
-                        None => ArtifactTarget::Missing,
+                } else if let (Some(version_id), Some(number)) =
+                    (row.current_version_id, row.current_number)
+                {
+                    if released_versions.contains(&version_id) {
+                        ArtifactTarget::Released { version_id, number }
+                    } else {
+                        ArtifactTarget::Version { version_id, number }
                     }
                 } else {
                     ArtifactTarget::Missing
@@ -519,19 +523,20 @@ pub(crate) fn references(
         };
         let reference = ArtifactReference {
             owner: ArtifactReferenceOwner {
-                kind,
-                id: owner_id,
-                record,
+                kind: row.kind,
+                id: row.owner_id,
+                record: row.record,
             },
-            via,
-            uri: uri(&prefix, &artifact_id, pinned.as_deref()),
+            via: row.via,
+            uri: uri(&prefix, &row.artifact_id, pinned.as_deref()),
             target,
             pinned_version_id: pinned,
-            linked_by: origin
+            linked_by: row
+                .origin
                 .map(|origin| serde_json::from_str(&origin))
                 .transpose()?,
         };
-        found.push((artifact_id, reference));
+        found.push((row.artifact_id, reference));
     }
     Ok(found)
 }
@@ -646,26 +651,47 @@ pub(crate) fn pinned_by(
     artifact_id: &str,
     version_id: &str,
 ) -> Result<Vec<String>, Error> {
-    let owners = tx
-        .prepare_cached(
-            "SELECT DISTINCT owner_kind, owner_id FROM artifact_references
-             WHERE artifact_id=?1 AND version_id=?2 ORDER BY owner_kind, owner_id",
-        )?
+    let mut statement = tx.prepare_cached(
+        "SELECT r.owner_kind, r.owner_id,
+                CASE r.owner_kind
+                    WHEN 'ticket' THEN t.reference
+                    WHEN 'plan' THEN p.id
+                    WHEN 'document' THEN d.id
+                    WHEN 'activity' THEN at.reference
+                    WHEN 'plan_update' THEN pu.plan_id
+                    WHEN 'evidence' THEN et.reference
+                    ELSE pe.plan_id
+                END AS owner_record
+         FROM (
+             SELECT DISTINCT owner_kind, owner_id
+             FROM artifact_references
+             WHERE artifact_id = ?1 AND version_id = ?2
+         ) r
+         LEFT JOIN tickets t ON r.owner_kind = 'ticket' AND t.id = r.owner_id
+         LEFT JOIN plans p ON r.owner_kind = 'plan' AND p.id = r.owner_id
+         LEFT JOIN documents d ON r.owner_kind = 'document' AND d.id = r.owner_id
+         LEFT JOIN activities act ON r.owner_kind = 'activity' AND act.id = r.owner_id
+         LEFT JOIN tickets at ON at.id = act.ticket_id
+         LEFT JOIN plan_updates pu ON r.owner_kind = 'plan_update' AND pu.id = r.owner_id
+         LEFT JOIN evidence ev ON r.owner_kind = 'evidence' AND ev.id = r.owner_id
+         LEFT JOIN tickets et ON et.id = ev.ticket_id
+         LEFT JOIN plan_evidence pe ON r.owner_kind = 'plan_evidence' AND pe.id = r.owner_id
+         ORDER BY r.owner_kind, r.owner_id",
+    )?;
+    let rows = statement
         .query_map([artifact_id, version_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    owners
-        .into_iter()
-        .map(|(kind, id)| {
+            let kind: String = row.get(0)?;
+            let id: String = row.get(1)?;
+            let record: Option<String> = row.get(2)?;
             let name = kind.replace('_', " ");
-            Ok(match record_of(tx, &kind, &id)? {
+            Ok(match record {
                 Some(record) if record == id => format!("{name} {id}"),
                 Some(record) => format!("{name} {id} ({record})"),
                 None => format!("{name} {id}, which is not here"),
             })
-        })
-        .collect()
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 /// The versions that recoverable drafts on this computer link, as (Artifact, version).
@@ -816,31 +842,50 @@ impl Workspace {
     pub fn linked_artifacts(&self, owner: &ArtifactOwner) -> Result<Vec<LinkedArtifact>, Error> {
         read_scope::run(&self.connection, |tx| {
             let (kind, owner_id) = owner_key(tx, owner, false)?;
-            let mut linked: Vec<LinkedArtifact> = Vec::new();
-            for (id, reference) in
-                references(tx, "owner_kind=?1 AND owner_id=?2", params![kind, owner_id])?
+            let refs = references(tx, "owner_kind=?1 AND owner_id=?2", params![kind, owner_id])?;
+            if refs.is_empty() {
+                return Ok(Vec::new());
+            }
+            let unique_ids: Vec<&str> = refs
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let ids_json = serde_json::to_string(&unique_ids)?;
+            let mut metadata: HashMap<String, (String, ArtifactType, Option<String>)> =
+                HashMap::with_capacity(unique_ids.len());
             {
-                if let Some(artifact) = linked.iter_mut().find(|artifact| artifact.id == id) {
-                    artifact.references.push(reference);
+                let mut stmt = tx.prepare_cached(
+                    // While saves compete there is no current version to name.
+                    "SELECT a.id, a.title, a.type, CASE WHEN NOT EXISTS(
+                         SELECT 1 FROM artifact_contenders c WHERE c.artifact_id = a.id)
+                         THEN a.current_version_id END
+                     FROM json_each(?1) j
+                     JOIN artifacts a ON a.id = j.value",
+                )?;
+                let mut rows = stmt.query([&ids_json])?;
+                while let Some(row) = rows.next()? {
+                    metadata.insert(
+                        row.get(0)?,
+                        (row.get(1)?, artifacts::artifact_type(row, 2)?, row.get(3)?),
+                    );
+                }
+            }
+            let mut linked: Vec<LinkedArtifact> = Vec::with_capacity(unique_ids.len());
+            let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(unique_ids.len());
+            for (id, reference) in refs {
+                if let Some(&index) = index_by_id.get(&id) {
+                    linked[index].references.push(reference);
                     continue;
                 }
-                let found = tx
-                    .query_row(
-                        // While saves compete there is no current version to name.
-                        "SELECT title, type, CASE WHEN NOT EXISTS(
-                             SELECT 1 FROM artifact_contenders WHERE artifact_id=?1)
-                             THEN current_version_id END
-                         FROM artifacts WHERE id=?1",
-                        [&id],
-                        |row| Ok((row.get(0)?, artifacts::artifact_type(row, 1)?, row.get(2)?)),
-                    )
-                    .optional()?;
-                let (title, artifact_type, current_version_id) = match found {
+                let (title, artifact_type, current_version_id) = match metadata.remove(&id) {
                     Some((title, artifact_type, current)) => {
                         (Some(title), Some(artifact_type), current)
                     }
                     None => (None, None, None),
                 };
+                index_by_id.insert(id.clone(), linked.len());
                 linked.push(LinkedArtifact {
                     id,
                     title,

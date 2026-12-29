@@ -10,14 +10,14 @@
 //! Every list here is read whole. A lookup that could not cover its scope never reports
 //! a unique match or an empty one.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::{
-    ArtifactCandidate, ArtifactOwner, ArtifactTarget, ArtifactType, Error, Workspace,
-    artifact_links, artifacts, read_scope,
+    ArtifactCandidate, ArtifactOwner, ArtifactType, Error, Workspace, artifact_links, artifacts,
+    read_scope,
 };
 
 /// What the Agent was told about the handoff.
@@ -148,45 +148,104 @@ struct Saved {
     artifact_type: ArtifactType,
     /// Out of ordinary search. An explicit target still reaches it.
     archived: bool,
+    current_version_id: String,
+    current_number: Option<u32>,
 }
 
-impl Saved {
-    fn matched(
-        self,
-        tx: &Connection,
-        kind: ArtifactMatchKind,
-        reason: String,
-    ) -> Result<ArtifactMatch, Error> {
-        let (current_version_id, number, versions) =
-            match artifact_links::resolve(tx, &self.id, None)? {
-                ArtifactTarget::Version { version_id, number } => {
-                    (Some(version_id), Some(number), Vec::new())
-                }
-                ArtifactTarget::Unresolved { candidates } => (None, None, candidates),
-                // Current is never released.
-                ArtifactTarget::Released { .. } | ArtifactTarget::Missing => {
-                    (None, None, Vec::new())
-                }
-            };
-        Ok(ArtifactMatch {
-            artifact_id: self.id,
-            title: self.title,
-            summary: self.summary,
-            artifact_type: self.artifact_type,
-            current_version_id,
-            number,
-            versions,
-            kind,
-            reason,
-        })
+fn resolve_matches(
+    tx: &Connection,
+    items: Vec<(Saved, ArtifactMatchKind, String)>,
+) -> Result<Vec<ArtifactMatch>, Error> {
+    if items.is_empty() {
+        return Ok(Vec::new());
     }
+    let mut unique_ids: Vec<&str> = Vec::with_capacity(items.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());
+    for (artifact, _, _) in &items {
+        if seen.insert(artifact.id.as_str()) {
+            unique_ids.push(artifact.id.as_str());
+        }
+    }
+    let ids_json = serde_json::to_string(&unique_ids)?;
+    let mut contenders_by_artifact: HashMap<String, Vec<ArtifactCandidate>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT c.artifact_id, v.id, v.number
+             FROM json_each(?1) j
+             JOIN artifact_contenders c ON c.artifact_id = j.value
+             JOIN artifact_versions v ON v.id = c.version_id
+             ORDER BY c.artifact_id, v.number, v.id",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            contenders_by_artifact
+                .entry(row.get(0)?)
+                .or_default()
+                .push(ArtifactCandidate {
+                    version_id: row.get(1)?,
+                    number: row.get(2)?,
+                });
+        }
+    }
+    Ok(items
+        .into_iter()
+        .map(|(artifact, kind, reason)| {
+            // Current is never released: only contenders leave current unresolved.
+            let (current_version_id, number, versions) =
+                if let Some(candidates) = contenders_by_artifact.get(&artifact.id) {
+                    (None, None, candidates.clone())
+                } else if let Some(number) = artifact.current_number {
+                    (Some(artifact.current_version_id), Some(number), Vec::new())
+                } else {
+                    (None, None, Vec::new())
+                };
+            ArtifactMatch {
+                artifact_id: artifact.id,
+                title: artifact.title,
+                summary: artifact.summary,
+                artifact_type: artifact.artifact_type,
+                current_version_id,
+                number,
+                versions,
+                kind,
+                reason,
+            }
+        })
+        .collect())
 }
 
 fn saved(tx: &Connection, id: &str) -> Result<Option<Saved>, Error> {
     Ok(tx
-        .prepare_cached("SELECT id, title, summary, type, archived FROM artifacts WHERE id=?1")?
+        .prepare_cached(
+            "SELECT a.id, a.title, a.summary, a.type, a.archived, a.current_version_id, v.number
+             FROM artifacts a
+             LEFT JOIN artifact_versions v
+               ON v.artifact_id = a.id AND v.id = a.current_version_id
+             WHERE a.id = ?1",
+        )?
         .query_row([id], saved_row)
         .optional()?)
+}
+
+fn saved_batch(tx: &Connection, ids: &[&str]) -> Result<HashMap<String, Saved>, Error> {
+    let mut result = HashMap::with_capacity(ids.len());
+    if ids.is_empty() {
+        return Ok(result);
+    }
+    let ids_json = serde_json::to_string(ids)?;
+    let mut stmt = tx.prepare_cached(
+        "SELECT a.id, a.title, a.summary, a.type, a.archived, a.current_version_id, v.number
+         FROM json_each(?1) j
+         JOIN artifacts a ON a.id = j.value
+         LEFT JOIN artifact_versions v
+           ON v.artifact_id = a.id AND v.id = a.current_version_id",
+    )?;
+    let mut rows = stmt.query([&ids_json])?;
+    while let Some(row) = rows.next()? {
+        let artifact = saved_row(row)?;
+        result.insert(artifact.id.clone(), artifact);
+    }
+    Ok(result)
 }
 
 fn saved_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Saved> {
@@ -196,17 +255,32 @@ fn saved_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Saved> {
         summary: row.get(2)?,
         artifact_type: artifacts::artifact_type(row, 3)?,
         archived: row.get(4)?,
+        current_version_id: row.get(5)?,
+        current_number: row.get(6)?,
     })
 }
 
 /// Follow one explicit target to its Artifact and the version it pins.
-fn follow(tx: &Connection, target: &str) -> Result<Option<(Saved, Option<String>)>, Error> {
+fn follow(
+    tx: &Connection,
+    target: &str,
+    prefix: &mut Option<String>,
+) -> Result<Option<(Saved, Option<String>)>, Error> {
     let name = match target.strip_prefix("ticketd://") {
-        Some(_) => match target.strip_prefix(&artifact_links::uri_prefix(tx)?) {
-            Some(name) => name,
-            // Another Workspace's link, or a link to something else.
-            None => return Ok(None),
-        },
+        Some(_) => {
+            let expected = match prefix {
+                Some(existing) => existing.as_str(),
+                None => {
+                    let loaded = artifact_links::uri_prefix(tx)?;
+                    prefix.insert(loaded).as_str()
+                }
+            };
+            match target.strip_prefix(expected) {
+                Some(name) => name,
+                // Another Workspace's link, or a link to something else.
+                None => return Ok(None),
+            }
+        }
         None => target,
     };
     let (id, pin) = artifact_links::split(name);
@@ -233,23 +307,26 @@ fn follow(tx: &Connection, target: &str) -> Result<Option<(Saved, Option<String>
 }
 
 fn chosen(tx: &Connection, targets: &[String]) -> Result<ArtifactDiscovery, Error> {
-    let mut found: Vec<ArtifactMatch> = Vec::new();
+    let mut found_saved: Vec<(Saved, ArtifactMatchKind, String)> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
     let mut pins: Vec<Option<String>> = Vec::new();
     let mut missing = Vec::new();
+    let mut prefix = None;
     for target in targets {
-        let Some((artifact, pin)) = follow(tx, target)? else {
+        let Some((artifact, pin)) = follow(tx, target, &mut prefix)? else {
             missing.push(target.clone());
             continue;
         };
         pins.push(pin);
-        if found.iter().all(|other| other.artifact_id != artifact.id) {
-            found.push(artifact.matched(
-                tx,
+        if seen_ids.insert(artifact.id.clone()) {
+            found_saved.push((
+                artifact,
                 ArtifactMatchKind::Target,
                 "named by the person".into(),
-            )?);
+            ));
         }
     }
+    let mut found = resolve_matches(tx, found_saved)?;
     if !missing.is_empty() {
         return Ok(ArtifactDiscovery {
             missing,
@@ -303,6 +380,67 @@ fn label(tx: &Connection, record: &Record) -> Result<String, Error> {
         "{prefix} {}",
         name.as_deref().unwrap_or(&record.id)
     ))
+}
+
+fn preload_labels(
+    tx: &Connection,
+    cache: &mut HashMap<Record, String>,
+    records: &[&Record],
+) -> Result<(), Error> {
+    let mut tickets: Vec<&str> = Vec::new();
+    let mut plans: Vec<&str> = Vec::new();
+    let mut documents: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&Record> = HashSet::new();
+    for &record in records {
+        if cache.contains_key(record) || !seen.insert(record) {
+            continue;
+        }
+        match record.kind {
+            "ticket" => tickets.push(record.id.as_str()),
+            "plan" => plans.push(record.id.as_str()),
+            _ => documents.push(record.id.as_str()),
+        }
+    }
+    for (kind, prefix, sql, ids) in [
+        (
+            "ticket",
+            "ticket",
+            "SELECT id, reference FROM tickets WHERE id IN (SELECT value FROM json_each(?1))",
+            tickets,
+        ),
+        (
+            "plan",
+            "Plan",
+            "SELECT id, name FROM plans WHERE id IN (SELECT value FROM json_each(?1))",
+            plans,
+        ),
+        (
+            "document",
+            "Document",
+            "SELECT id, title FROM documents WHERE id IN (SELECT value FROM json_each(?1))",
+            documents,
+        ),
+    ] {
+        if ids.is_empty() {
+            continue;
+        }
+        let ids_json = serde_json::to_string(&ids)?;
+        let mut stmt = tx.prepare_cached(sql)?;
+        let mut rows = stmt.query([&ids_json])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            cache.insert(Record { kind, id }, format!("{prefix} {name}"));
+        }
+        for id in ids {
+            let key = Record {
+                kind,
+                id: id.to_owned(),
+            };
+            cache.entry(key).or_insert_with(|| format!("{prefix} {id}"));
+        }
+    }
+    Ok(())
 }
 
 fn label_cached(
@@ -531,19 +669,32 @@ fn related(tx: &Connection, named: &[Record]) -> Result<BTreeMap<String, String>
                 .push(row.get(1)?);
         }
     }
+    let mut pending: Vec<(String, usize, Record)> = Vec::new();
+    let mut pending_ids: HashSet<String> = HashSet::new();
     for (record_index, neighbor) in neighbor_pairs {
         let key = (neighbor.kind, neighbor.id.clone());
         let direct_ids = direct_by_owner.get(&key).map_or(&[][..], Vec::as_slice);
         let cited_ids = cited_by_owner.get(&key).map_or(&[][..], Vec::as_slice);
         for id in direct_ids.iter().chain(cited_ids) {
-            if !found.contains_key(id) {
-                let neighbor_label = label_cached(tx, &mut labels, &neighbor)?;
-                let record_label = label_cached(tx, &mut labels, &named[record_index])?;
-                found.insert(
-                    id.clone(),
-                    format!("linked from {neighbor_label}, which is related to {record_label}"),
-                );
+            if !found.contains_key(id) && pending_ids.insert(id.clone()) {
+                pending.push((id.clone(), record_index, neighbor.clone()));
             }
+        }
+    }
+    if !pending.is_empty() {
+        let mut to_label: Vec<&Record> = Vec::with_capacity(pending.len() * 2);
+        for (_, record_index, neighbor) in &pending {
+            to_label.push(neighbor);
+            to_label.push(&named[*record_index]);
+        }
+        preload_labels(tx, &mut labels, &to_label)?;
+        for (id, record_index, neighbor) in pending {
+            let neighbor_label = label_cached(tx, &mut labels, &neighbor)?;
+            let record_label = label_cached(tx, &mut labels, &named[record_index])?;
+            found.insert(
+                id,
+                format!("linked from {neighbor_label}, which is related to {record_label}"),
+            );
         }
     }
     Ok(found)
@@ -574,19 +725,43 @@ fn matching_words(tx: &Connection, query: &[String]) -> Result<Vec<(Saved, Strin
     }
     let all = tx
         .prepare_cached(
-            "SELECT id, title, summary, type, archived,
-                    (SELECT group_concat(tag_name, ' ') FROM artifact_tags WHERE artifact_id=artifacts.id)
-             FROM artifacts WHERE NOT archived",
+            "SELECT a.id, a.title, a.summary, a.type, a.archived, a.current_version_id, v.number
+             FROM artifacts a
+             LEFT JOIN artifact_versions v
+               ON v.artifact_id = a.id AND v.id = a.current_version_id
+             WHERE NOT a.archived",
         )?
-        .query_map([], |row| Ok((saved_row(row)?, row.get::<_, Option<String>>(5)?)))?
+        .query_map([], saved_row)?
         .collect::<Result<Vec<_>, _>>()?;
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tags_by_artifact: HashMap<String, String> = HashMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT t.artifact_id, group_concat(t.tag_name, ' ')
+             FROM artifact_tags t
+             JOIN artifacts a ON a.id = t.artifact_id
+             WHERE NOT a.archived
+             GROUP BY t.artifact_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            if let Some(joined) = row.get::<_, Option<String>>(1)? {
+                tags_by_artifact.insert(row.get(0)?, joined);
+            }
+        }
+    }
     let mut found = Vec::new();
-    for (artifact, tags) in all {
+    for artifact in all {
+        let tags = tags_by_artifact
+            .get(&artifact.id)
+            .map_or("", String::as_str);
         let text = words(&format!(
             "{} {} {}",
             artifact.title,
             artifact.summary.as_deref().unwrap_or_default(),
-            tags.as_deref().unwrap_or_default()
+            tags
         ));
         let shared: Vec<&str> = query
             .iter()
@@ -615,15 +790,21 @@ fn searched(
 
     let mut linked: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for record in named {
-        for id in direct(tx, record)? {
-            linked.entry(id).or_default().push(label(tx, record)?);
+        let ids = direct(tx, record)?;
+        if !ids.is_empty() {
+            let record_label = label(tx, record)?;
+            for id in ids {
+                linked.entry(id).or_default().push(record_label.clone());
+            }
         }
     }
-    let mut matches = Vec::new();
-    let mut other_type = Vec::new();
+    let linked_ids: Vec<&str> = linked.keys().map(String::as_str).collect();
+    let mut linked_saved = saved_batch(tx, &linked_ids)?;
+    let mut matches_raw: Vec<(Saved, ArtifactMatchKind, String)> = Vec::new();
+    let mut other_type_raw: Vec<(Saved, ArtifactMatchKind, String)> = Vec::new();
     let mut missing = Vec::new();
     for (id, records) in &linked {
-        let Some(artifact) = saved(tx, id)? else {
+        let Some(artifact) = linked_saved.remove(id) else {
             missing.push(id.clone());
             continue;
         };
@@ -633,14 +814,15 @@ fn searched(
         let records = records.join(" and ");
         if compatible(&artifact) {
             let reason = format!("linked directly to {records}");
-            matches.push(artifact.matched(tx, ArtifactMatchKind::Direct, reason)?);
+            matches_raw.push((artifact, ArtifactMatchKind::Direct, reason));
         } else {
             let reason = format!("linked directly to {records}, with another type");
-            other_type.push(artifact.matched(tx, ArtifactMatchKind::Direct, reason)?);
+            other_type_raw.push((artifact, ArtifactMatchKind::Direct, reason));
         }
     }
 
-    if matches.len() > 1 {
+    if matches_raw.len() > 1 {
+        let matches = resolve_matches(tx, matches_raw)?;
         return Ok(ArtifactDiscovery {
             missing,
             ..ArtifactDiscovery::new(
@@ -651,7 +833,8 @@ fn searched(
         });
     }
     if !missing.is_empty() {
-        matches.extend(other_type);
+        matches_raw.extend(other_type_raw);
+        let matches = resolve_matches(tx, matches_raw)?;
         return Ok(ArtifactDiscovery {
             missing,
             ..ArtifactDiscovery::new(
@@ -661,34 +844,43 @@ fn searched(
             )
         });
     }
-    if let Some(found) = matches.pop() {
-        return Ok(ArtifactDiscovery::single(
-            found,
-            "the only Artifact linked directly",
-        ));
+    if !matches_raw.is_empty() {
+        let mut matches = resolve_matches(tx, matches_raw)?;
+        if let Some(found) = matches.pop() {
+            return Ok(ArtifactDiscovery::single(
+                found,
+                "the only Artifact linked directly",
+            ));
+        }
     }
 
     // Nothing linked can simply be continued: gather what a person could choose from.
-    let mut candidates = other_type;
-    let mut add = |found: ArtifactMatch| {
-        if candidates
-            .iter()
-            .all(|other| other.artifact_id != found.artifact_id)
-        {
-            candidates.push(found);
-        }
-    };
-    for (id, reason) in related(tx, named)? {
-        match saved(tx, &id)? {
+    let mut seen_candidates: HashSet<String> = other_type_raw
+        .iter()
+        .map(|(artifact, _, _)| artifact.id.clone())
+        .collect();
+    let mut candidate_raw = other_type_raw;
+    let related_map = related(tx, named)?;
+    let related_ids: Vec<&str> = related_map.keys().map(String::as_str).collect();
+    let mut related_saved = saved_batch(tx, &related_ids)?;
+    for (id, reason) in related_map {
+        match related_saved.remove(&id) {
             Some(artifact) if artifact.archived => {}
-            Some(artifact) => add(artifact.matched(tx, ArtifactMatchKind::Related, reason)?),
+            Some(artifact) => {
+                if seen_candidates.insert(artifact.id.clone()) {
+                    candidate_raw.push((artifact, ArtifactMatchKind::Related, reason));
+                }
+            }
             None => missing.push(id),
         }
     }
     let query = words(lookup.query.as_deref().unwrap_or_default());
     for (artifact, reason) in matching_words(tx, &query)? {
-        add(artifact.matched(tx, ArtifactMatchKind::Workspace, reason)?);
+        if seen_candidates.insert(artifact.id.clone()) {
+            candidate_raw.push((artifact, ArtifactMatchKind::Workspace, reason));
+        }
     }
+    let candidates = resolve_matches(tx, candidate_raw)?;
 
     let (outcome, reason) = if !candidates.is_empty() {
         (
@@ -746,15 +938,21 @@ impl Workspace {
                 |artifact: &Saved| wanted.is_none_or(|kind| kind == artifact.artifact_type);
             let mut linked: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for record in &named {
-                for id in direct(tx, record)? {
-                    linked.entry(id).or_default().push(label(tx, record)?);
+                let ids = direct(tx, record)?;
+                if !ids.is_empty() {
+                    let record_label = label(tx, record)?;
+                    for id in ids {
+                        linked.entry(id).or_default().push(record_label.clone());
+                    }
                 }
             }
-            let mut matches = Vec::new();
-            let mut other_type = Vec::new();
+            let linked_ids: Vec<&str> = linked.keys().map(String::as_str).collect();
+            let mut linked_saved = saved_batch(tx, &linked_ids)?;
+            let mut matches_raw = Vec::new();
+            let mut other_type_raw = Vec::new();
             let mut has_missing = false;
             for (id, records) in &linked {
-                let Some(artifact) = saved(tx, id)? else {
+                let Some(artifact) = linked_saved.remove(id) else {
                     has_missing = true;
                     continue;
                 };
@@ -764,23 +962,23 @@ impl Workspace {
                 let records = records.join(" and ");
                 if compatible(&artifact) {
                     let reason = format!("linked directly to {records}");
-                    matches.push(artifact.matched(tx, ArtifactMatchKind::Direct, reason)?);
+                    matches_raw.push((artifact, ArtifactMatchKind::Direct, reason));
                 } else {
                     let reason = format!("linked directly to {records}, with another type");
-                    other_type.push(artifact.matched(tx, ArtifactMatchKind::Direct, reason)?);
+                    other_type_raw.push((artifact, ArtifactMatchKind::Direct, reason));
                 }
             }
-            if matches.len() > 1 {
-                return Ok(matches);
+            if matches_raw.len() > 1 {
+                return resolve_matches(tx, matches_raw);
             }
             if has_missing {
-                matches.extend(other_type);
-                return Ok(matches);
+                matches_raw.extend(other_type_raw);
+                return resolve_matches(tx, matches_raw);
             }
-            if !matches.is_empty() {
-                return Ok(matches);
+            if !matches_raw.is_empty() {
+                return resolve_matches(tx, matches_raw);
             }
-            Ok(other_type)
+            resolve_matches(tx, other_type_raw)
         })
     }
 }

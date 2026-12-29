@@ -614,6 +614,29 @@ fn name_members(connection: &Connection, members: &mut [NewArtifactMember]) -> R
             )));
         }
     }
+    let unnamed_file_ids: Vec<&str> = members
+        .iter()
+        .filter(|member| member.name.is_none())
+        .filter_map(|member| match &member.source {
+            ArtifactSource::File { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let batched_file_names = unnamed_file_ids.len() > 1;
+    let filenames_by_id: HashMap<String, String> = if batched_file_names {
+        let ids_json = serde_json::to_string(&unnamed_file_ids)?;
+        let mut stmt = connection.prepare_cached(
+            "SELECT a.id, a.original_filename
+             FROM json_each(?1) j
+             JOIN attachments a ON a.id = j.value",
+        )?;
+        stmt.query_map([&ids_json], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    } else {
+        HashMap::new()
+    };
     for member in &mut *members {
         if member.name.is_none() {
             member.name = Some(match &member.source {
@@ -623,14 +646,22 @@ fn name_members(connection: &Connection, members: &mut [NewArtifactMember]) -> R
                     .ok_or_else(|| invalid("a member path must name a file"))?
                     .to_owned(),
                 ArtifactSource::Member(name) => name.clone(),
-                ArtifactSource::File { id, .. } => connection
-                    .query_row(
-                        "SELECT original_filename FROM attachments WHERE id = ?1",
-                        [id],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .ok_or_else(|| invalid(format!("there is no File {id}")))?,
+                ArtifactSource::File { id, .. } => {
+                    if batched_file_names {
+                        filenames_by_id
+                            .get(id)
+                            .cloned()
+                            .ok_or_else(|| invalid(format!("there is no File {id}")))?
+                    } else {
+                        connection
+                            .prepare_cached(
+                                "SELECT original_filename FROM attachments WHERE id = ?1",
+                            )?
+                            .query_row([id], |row| row.get(0))
+                            .optional()?
+                            .ok_or_else(|| invalid(format!("there is no File {id}")))?
+                    }
+                }
             });
         }
         let name = member.name.as_deref().unwrap_or_default();
@@ -1196,31 +1227,40 @@ impl Workspace {
             .map(|tag| tags::normalize(tag))
             .collect::<Result<Vec<_>, _>>()?;
         write_scope::run(&self.connection, |tx| {
-            read_artifact(tx, id, None)?;
+            let exists = tx
+                .prepare_cached("SELECT 1 FROM artifacts WHERE id=?1")?
+                .query_row([id], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if !exists {
+                return Err(attempts::refusal(tx, id)?.unwrap_or_else(|| {
+                    invalid(format!(
+                        "'{id}' was not found; use artifact list to find an Artifact ID"
+                    ))
+                }));
+            }
             if let Some(title) = &title {
-                tx.execute(
-                    "UPDATE artifacts SET title=?2 WHERE id=?1 AND title<>?2",
-                    params![id, title],
-                )?;
+                tx.prepare_cached("UPDATE artifacts SET title=?2 WHERE id=?1 AND title<>?2")?
+                    .execute(params![id, title])?;
             }
             if let Some(summary) = &summary {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE artifacts SET summary=?2 WHERE id=?1 AND summary IS NOT ?2",
-                    params![id, summary],
-                )?;
+                )?
+                .execute(params![id, summary])?;
             }
             for tag in &added {
                 tags::ensure_name(tx, tag)?;
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT OR IGNORE INTO artifact_tags(artifact_id, tag_name) VALUES (?1, ?2)",
-                    params![id, tag],
-                )?;
+                )?
+                .execute(params![id, tag])?;
             }
             for tag in &removed {
-                tx.execute(
+                tx.prepare_cached(
                     "DELETE FROM artifact_tags WHERE artifact_id=?1 AND tag_name=?2",
-                    params![id, tag],
-                )?;
+                )?
+                .execute(params![id, tag])?;
             }
             read_artifact(tx, id, None)
         })
@@ -1229,9 +1269,18 @@ impl Workspace {
     /// Every version, oldest first.
     pub fn artifact_history(&self, id: &str) -> Result<Vec<ArtifactHistoryEntry>, Error> {
         crate::read_scope::run(&self.connection, |tx| {
-            let artifact = read_artifact(tx, id, None)?;
-            let current = artifact.current_version_id;
-            let unresolved = artifact.unresolved.is_some();
+            let found: Option<String> = tx
+                .prepare_cached("SELECT current_version_id FROM artifacts WHERE id=?1")?
+                .query_row([id], |row| row.get(0))
+                .optional()?;
+            let Some(current) = found else {
+                return Err(attempts::refusal(tx, id)?.unwrap_or_else(|| {
+                    invalid(format!(
+                        "'{id}' was not found; use artifact list to find an Artifact ID"
+                    ))
+                }));
+            };
+            let unresolved = !artifact_heads::heads(tx, id)?.contenders.is_empty();
             let mut statement = tx.prepare_cached(
                 "SELECT id, number, predecessor_id, starting_version_id, restored_from_id, origin, note
                  FROM artifact_versions WHERE artifact_id=?1 ORDER BY rowid",
@@ -1269,16 +1318,19 @@ impl Workspace {
             }
             let accepted = review::acceptances(tx, id)?;
             let latest = accepted.last().map(|accepted| accepted.version_id.clone());
+            let mut accepted_by_version: HashMap<String, Vec<ArtifactAcceptance>> = HashMap::new();
+            for item in accepted {
+                accepted_by_version
+                    .entry(item.version_id.clone())
+                    .or_default()
+                    .push(item);
+            }
             let mut released = release::releases(tx, id)?;
             for entry in &mut entries {
                 entry.in_current_history = line.contains(&entry.id);
                 entry.released = released.remove(&entry.id);
                 entry.latest_accepted = latest.as_ref() == Some(&entry.id);
-                entry.acceptances = accepted
-                    .iter()
-                    .filter(|accepted| accepted.version_id == entry.id)
-                    .cloned()
-                    .collect();
+                entry.acceptances = accepted_by_version.remove(&entry.id).unwrap_or_default();
             }
             Ok(entries)
         })
@@ -2150,23 +2202,23 @@ pub(crate) fn insert_version(
             version.note
         ],
     )?;
+    let mut insert_member = tx.prepare_cached(
+        "INSERT INTO artifact_members(version_id, position, name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?;
     for (position, member) in version.members.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO artifact_members(version_id, position, name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                version.id,
-                position,
-                member.name,
-                member.role,
-                member.file_id,
-                member.revision_id,
-                member.payload_id,
-                member.filename,
-                member.size_bytes,
-                member.sha256
-            ],
-        )?;
+        insert_member.execute(params![
+            version.id,
+            position,
+            member.name,
+            member.role,
+            member.file_id,
+            member.revision_id,
+            member.payload_id,
+            member.filename,
+            member.size_bytes,
+            member.sha256
+        ])?;
     }
     Ok(())
 }
@@ -2222,13 +2274,19 @@ pub(crate) fn read_artifact(
     let unresolved = if heads.contenders.is_empty() {
         None
     } else {
+        let contenders = if heads.contenders.len() == 1 {
+            let contender = &heads.contenders[0];
+            if contender == &version.id {
+                vec![version.clone()]
+            } else {
+                vec![read_version(tx, id, contender)?]
+            }
+        } else {
+            read_versions_batch(tx, id, &heads.contenders, Some(&version))?
+        };
         Some(ArtifactConflict {
             base_version_id: heads.resting,
-            contenders: heads
-                .contenders
-                .iter()
-                .map(|contender| read_version(tx, id, contender))
-                .collect::<Result<_, _>>()?,
+            contenders,
         })
     };
     let tags = tx
@@ -2301,6 +2359,86 @@ pub(crate) fn read_version(
         })?
         .collect::<Result<_, _>>()?;
     Ok(version)
+}
+
+fn read_versions_batch(
+    tx: &Connection,
+    id: &str,
+    version_ids: &[String],
+    already_loaded: Option<&ArtifactVersion>,
+) -> Result<Vec<ArtifactVersion>, Error> {
+    let missing_ids: Vec<&str> = version_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|version_id| already_loaded.is_none_or(|loaded| loaded.id != *version_id))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut by_id: HashMap<String, ArtifactVersion> = HashMap::with_capacity(missing_ids.len());
+    if !missing_ids.is_empty() {
+        let ids_json = serde_json::to_string(&missing_ids)?;
+        let mut versions_stmt = tx.prepare_cached(
+            "SELECT v.id, v.number, v.predecessor_id, v.origin, v.primary_member,
+                    v.starting_version_id, v.restored_from_id, v.note
+             FROM json_each(?2) j
+             JOIN artifact_versions v ON v.artifact_id = ?1 AND v.id = j.value",
+        )?;
+        let mut rows = versions_stmt.query(params![id, &ids_json])?;
+        while let Some(row) = rows.next()? {
+            let version = ArtifactVersion {
+                id: row.get(0)?,
+                number: row.get(1)?,
+                predecessor_id: row.get(2)?,
+                origin: json_column(row, 3)?,
+                primary: row.get(4)?,
+                starting_version_id: row.get(5)?,
+                restored_from_id: row.get(6)?,
+                note: row.get(7)?,
+                members: Vec::new(),
+            };
+            by_id.insert(version.id.clone(), version);
+        }
+        drop(rows);
+        drop(versions_stmt);
+        if !by_id.is_empty() {
+            let mut members_stmt = tx.prepare_cached(
+                "SELECT m.version_id, m.name, m.role, m.attachment_id, m.revision_id,
+                        m.payload_id, m.filename, m.size_bytes, m.sha256
+                 FROM json_each(?1) j
+                 JOIN artifact_members m ON m.version_id = j.value
+                 ORDER BY m.version_id, m.position",
+            )?;
+            let mut rows = members_stmt.query([&ids_json])?;
+            while let Some(row) = rows.next()? {
+                let version_id: String = row.get(0)?;
+                if let Some(version) = by_id.get_mut(&version_id) {
+                    version.members.push(ArtifactMember {
+                        name: row.get(1)?,
+                        role: row.get(2)?,
+                        file_id: row.get(3)?,
+                        revision_id: row.get(4)?,
+                        payload_id: row.get(5)?,
+                        filename: row.get(6)?,
+                        size_bytes: row.get(7)?,
+                        sha256: row.get(8)?,
+                    });
+                }
+            }
+        }
+    }
+    let mut versions = Vec::with_capacity(version_ids.len());
+    for version_id in version_ids {
+        if let Some(loaded) = already_loaded.filter(|loaded| &loaded.id == version_id) {
+            versions.push(loaded.clone());
+        } else if let Some(version) = by_id.remove(version_id) {
+            versions.push(version);
+        } else {
+            return Err(attempts::refusal(tx, version_id)?.unwrap_or_else(|| {
+                invalid(format!("Artifact {id} has no version '{version_id}'"))
+            }));
+        }
+    }
+    Ok(versions)
 }
 
 pub(crate) fn read_all_versions(tx: &Connection, id: &str) -> Result<Vec<ArtifactVersion>, Error> {

@@ -317,36 +317,115 @@ pub(crate) fn read_revision_snapshot(
     recorded_revision(tx, file, revision_id)?.ok_or_else(expired_revision)
 }
 
+fn locator_parts<'a>(attachment_id: &str, locator: &'a str) -> Option<(&'a str, &'a str)> {
+    let (directory, filename) = locator.split_once("/bytes/")?;
+    let payload_id = if directory == attachment_id {
+        directory
+    } else {
+        directory
+            .strip_prefix("revision-")?
+            .strip_prefix(attachment_id)?
+            .strip_prefix('-')?
+    };
+    Some((payload_id, filename))
+}
+
+fn has_recorded_revisions(tx: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM attachment_revisions WHERE attachment_id = ?1)",
+        )?
+        .query_row([id], |row| row.get(0))?)
+}
+
+fn find_revision_by_id(
+    tx: &Connection,
+    file: &Attachment,
+    revision_id: &str,
+) -> Result<Option<Revision>, Error> {
+    if file.kind != AttachmentKind::LocalSnapshot {
+        return Ok(None);
+    }
+    let revision = tx
+        .prepare_cached(&format!("{REVISION_QUERY} AND r.id = ?2"))?
+        .query_row(params![&file.id, revision_id], revision_from_row)
+        .optional()?;
+    let revision = match revision {
+        Some(revision) => Some(revision),
+        None if file.id == revision_id && !has_recorded_revisions(tx, &file.id)? => {
+            Some(legacy_revision(tx, file)?)
+        }
+        None => None,
+    };
+    Ok(revision.map(|mut revision| {
+        mark_current(&mut revision, file);
+        revision
+    }))
+}
+
+fn find_revision_by_locator(
+    tx: &Connection,
+    file: &Attachment,
+    target_locator: &str,
+) -> Result<Option<Revision>, Error> {
+    if file.kind != AttachmentKind::LocalSnapshot {
+        return Ok(None);
+    }
+    let Some((payload_id, filename)) = locator_parts(&file.id, target_locator) else {
+        return Ok(history(tx, file)?
+            .into_iter()
+            .find(|revision| revision.locator(&file.id) == target_locator));
+    };
+    let revision = tx
+        .prepare_cached(&format!(
+            "{REVISION_QUERY} AND r.payload_id = ?2 AND r.filename = ?3
+             ORDER BY r.saved_at DESC, r.id DESC LIMIT 1"
+        ))?
+        .query_row(params![&file.id, payload_id, filename], revision_from_row)
+        .optional()?;
+    let revision = match revision {
+        Some(revision) if revision.locator(&file.id) == target_locator => Some(revision),
+        None if !has_recorded_revisions(tx, &file.id)? => {
+            let legacy = legacy_revision(tx, file)?;
+            (legacy.locator(&file.id) == target_locator).then_some(legacy)
+        }
+        _ => None,
+    };
+    Ok(revision.map(|mut revision| {
+        mark_current(&mut revision, file);
+        revision
+    }))
+}
+
+fn resolve_pin_for_availability(
+    tx: &Connection,
+    file: &Attachment,
+    revision: &mut Revision,
+) -> Result<(), Error> {
+    // Current, kept, and unexpired automatic revisions are available whether pinned or not.
+    if revision.entry.current
+        || revision.entry.label.is_some()
+        || (revision.entry.expired_at.is_none()
+            && retention::age_expiry(&revision.entry, Utc::now()).is_none())
+    {
+        return Ok(());
+    }
+    if crate::artifacts::protected_payloads(tx, &file.id)?.contains(&revision.payload_id) {
+        revision.entry.pinned = true;
+        mark_current(revision, file);
+    }
+    Ok(())
+}
+
 /// One recorded revision as an installable snapshot, or `None` once it has expired.
 fn recorded_revision(
     tx: &Connection,
     file: Attachment,
     revision_id: &str,
 ) -> Result<Option<Attachment>, Error> {
-    let id = &file.id;
-    if file.kind != AttachmentKind::LocalSnapshot {
-        return Err(Error::NotFound(revision_id.to_owned()));
-    }
-    let revision = tx
-        .prepare_cached(&format!("{REVISION_QUERY} AND r.id = ?2"))?
-        .query_row(params![id, revision_id], revision_from_row)
-        .optional()?;
-    let mut revision = match revision {
-        Some(revision) => revision,
-        None if id == revision_id
-            && !tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM attachment_revisions WHERE attachment_id = ?1)",
-                [id],
-                |row| row.get::<_, bool>(0),
-            )? =>
-        {
-            legacy_revision(tx, &file)?
-        }
-        None => return Err(Error::NotFound(revision_id.to_owned())),
-    };
-    revision.entry.pinned =
-        crate::artifacts::protected_payloads(tx, id)?.contains(&revision.payload_id);
-    mark_current(&mut revision, &file);
+    let mut revision = find_revision_by_id(tx, &file, revision_id)?
+        .ok_or_else(|| Error::NotFound(revision_id.to_owned()))?;
+    resolve_pin_for_availability(tx, &file, &mut revision)?;
     Ok(revision.available().then(|| revision.snapshot(file)))
 }
 
@@ -355,10 +434,22 @@ pub(crate) fn kept_revision(
     file: &Attachment,
     version: &str,
 ) -> Result<Revision, Error> {
-    history(tx, file)?
-        .into_iter()
-        .find(|revision| revision.entry.id == version && revision.entry.label.is_some())
-        .ok_or_else(|| Error::Attachment("Keep this revision before copying a link to it.".into()))
+    if file.kind != AttachmentKind::LocalSnapshot {
+        return Err(Error::Attachment(
+            "Keep this revision before copying a link to it.".into(),
+        ));
+    }
+    let mut revision = tx
+        .prepare_cached(&format!(
+            "{REVISION_QUERY} AND r.id = ?2 AND r.label IS NOT NULL"
+        ))?
+        .query_row(params![&file.id, version], revision_from_row)
+        .optional()?
+        .ok_or_else(|| {
+            Error::Attachment("Keep this revision before copying a link to it.".into())
+        })?;
+    mark_current(&mut revision, file);
+    Ok(revision)
 }
 
 /// The revision an Artifact member may pin: the current one, or the one named.
@@ -380,13 +471,12 @@ pub(crate) fn pinnable_revision(
             "File {id} is quarantined or purged; restore it before saving it in an Artifact"
         )));
     }
-    let revision = history(tx, &file)?
-        .into_iter()
-        .find(|revision| match revision_id {
-            Some(wanted) => revision.entry.id == wanted,
-            None => revision.entry.current,
-        })
-        .ok_or_else(|| Error::Artifact(format!("File {id} has no such revision")))?;
+    let mut revision = match revision_id {
+        Some(wanted) => find_revision_by_id(tx, &file, wanted)?,
+        None => find_revision_by_locator(tx, &file, &file.locator)?,
+    }
+    .ok_or_else(|| Error::Artifact(format!("File {id} has no such revision")))?;
+    resolve_pin_for_availability(tx, &file, &mut revision)?;
     revision.ensure_available()?;
     Ok((file, revision))
 }
@@ -433,10 +523,12 @@ pub(crate) fn selected_revision(
     revision_id: Option<&str>,
     expected_locator: Option<&str>,
 ) -> Result<Revision, Error> {
-    let revision = history(tx, file)?
-        .into_iter()
-        .find(|revision| revision_id.map_or(revision.entry.current, |id| revision.entry.id == id))
-        .ok_or_else(|| Error::Attachment("This revision is no longer available.".into()))?;
+    let mut revision = match revision_id {
+        Some(id) => find_revision_by_id(tx, file, id)?,
+        None => find_revision_by_locator(tx, file, &file.locator)?,
+    }
+    .ok_or_else(|| Error::Attachment("This revision is no longer available.".into()))?;
+    resolve_pin_for_availability(tx, file, &mut revision)?;
     revision.ensure_available()?;
     if expected_locator.is_some_and(|locator| locator != revision.locator(&file.id)) {
         return Err(Error::Attachment(
@@ -737,20 +829,17 @@ impl Workspace {
                     None,
                 ));
             }
-            let current = history(tx, &file)?
-                .into_iter()
-                .find(|revision| revision.entry.current)
-                .ok_or_else(|| {
+            let mut current =
+                find_revision_by_locator(tx, &file, &file.locator)?.ok_or_else(|| {
                     Error::Attachment("The current file is missing from its history.".into())
                 })?;
             current.store(tx, id)?;
             let now = clock();
             let saved_at = next_saved_at(now, current.entry.saved_at.as_deref())?;
             let author = RecordOrigin::capture(tx, saved_at.clone(), agent, None)?.actor;
-            let merge = current.entry.id != id
+            let mut merge = current.entry.id != id
                 && label.is_none()
                 && current.entry.label.is_none()
-                && !current.entry.pinned
                 && current.entry.author == author
                 && current
                     .entry
@@ -761,6 +850,11 @@ impl Workspace {
                         let elapsed = now.signed_duration_since(first);
                         elapsed >= Duration::zero() && elapsed < Duration::minutes(10)
                     });
+            if merge {
+                current.entry.pinned =
+                    crate::artifacts::protected_payloads(tx, id)?.contains(&current.payload_id);
+                merge = !current.entry.pinned;
+            }
             let before = match undoable {
                 ReplacementUndo::Skip => None,
                 ReplacementUndo::Capture(previous) => {
@@ -987,12 +1081,14 @@ pub(crate) fn set_current(tx: &Connection, snapshot: &Attachment) -> Result<(), 
 
 fn set_current_at(tx: &Connection, snapshot: &Attachment, now: DateTime<Utc>) -> Result<(), Error> {
     let previous = attachments::read_attachment(tx, &snapshot.id)?;
-    let revisions = history(tx, &previous)?;
-    let successor = revisions
-        .iter()
-        .find(|revision| revision.locator(&snapshot.id) == snapshot.locator);
-    if let Some(displaced) = revisions.iter().find(|revision| revision.entry.current)
-        && let Some(successor) = successor
+    let successor = find_revision_by_locator(tx, &previous, &snapshot.locator)?;
+    let displaced = if previous.locator == snapshot.locator {
+        None
+    } else {
+        find_revision_by_locator(tx, &previous, &previous.locator)?
+    };
+    if let Some(displaced) = displaced
+        && let Some(successor) = &successor
         && displaced.entry.id != successor.entry.id
         && let Some(at) = &successor.entry.first_saved_at
     {
@@ -1003,14 +1099,17 @@ fn set_current_at(tx: &Connection, snapshot: &Attachment, now: DateTime<Utc>) ->
     {
         crate::attachment_previews::authorization::revoke(tx, &snapshot.id, false)?;
     }
-    tx.execute(
+    tx.prepare_cached(
         "UPDATE attachments SET original_filename = ?2, size_bytes = ?3, locator = ?4 WHERE id = ?1",
-        params![snapshot.id, snapshot.original_filename, snapshot.size_bytes, snapshot.locator],
-    )?;
-    tx.execute(
-        "DELETE FROM attachment_pdf_pages WHERE attachment_id = ?1",
-        [&snapshot.id],
-    )?;
+    )?
+    .execute(params![
+        snapshot.id,
+        snapshot.original_filename,
+        snapshot.size_bytes,
+        snapshot.locator
+    ])?;
+    tx.prepare_cached("DELETE FROM attachment_pdf_pages WHERE attachment_id = ?1")?
+        .execute([&snapshot.id])?;
     if successor.is_some() {
         // A logical save time may be far ahead of the clock used for retention.
         retention::mark_file(tx, snapshot, now)?;

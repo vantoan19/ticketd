@@ -600,10 +600,10 @@ impl Workspace {
                 SELECT id FROM tickets
                 WHERE trashed = 0
                   AND (instr(lower(title), lower(?1)) > 0 OR instr(lower(reference), lower(?1)) > 0)
-             ), matching_plans(id) AS (
+             ), matching_plans(id) AS MATERIALIZED (
                 SELECT id FROM plans
                 WHERE instr(lower(name), lower(?1)) > 0 OR instr(lower(id), lower(?1)) > 0
-             ), candidate_tickets(id) AS (
+             ), candidate_tickets(id) AS MATERIALIZED (
                 SELECT id FROM matching_tickets
                 UNION SELECT t.id FROM matching_plans p
                 JOIN tickets t ON t.plan_id = p.id AND t.trashed = 0
@@ -660,7 +660,7 @@ impl Workspace {
              ), entry_positions AS (
                 SELECT *, min(position) OVER (PARTITION BY name_match, ticket_match, entry_id) AS entry_position
                 FROM ordered
-             ), ranked_entries AS (
+             ), ranked_entries AS MATERIALIZED (
                 SELECT *, dense_rank() OVER (PARTITION BY name_match ORDER BY entry_position) AS entry_rank
                 FROM entry_positions
              ), totals AS (
@@ -1146,7 +1146,7 @@ pub(crate) fn classified(tags: &str) -> String {
                  SELECT 1 {linked_tickets}
                  WHERE t.trashed = 0 AND t.status IN ({OPEN_TICKET_STATUSES})
              )
-         ), classified_work AS (
+         ), classified_work AS MATERIALIZED (
              SELECT f.id AS attachment_id, h.ticket_id, h.document_id, h.status, p.id AS plan_id,
                     h.priority, h.source_order, h.reference_order, h.source_id, h.source_uri,
                     CASE WHEN h.attachment_id IS NULL THEN 'unused'

@@ -1,5 +1,7 @@
 //! Whiteboards: boards and the notes on them (ADR 0065).
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -486,22 +488,18 @@ fn set_mark(
     author: Option<&str>,
     chat_id: Option<&str>,
 ) -> Result<(), Error> {
-    c.execute(
-        "UPDATE notes SET author = ?2 WHERE id = ?1",
-        params![id, author],
-    )?;
+    c.prepare_cached("UPDATE notes SET author = ?2 WHERE id = ?1")?
+        .execute(params![id, author])?;
     // The Chat named is the one that wrote this text: without one, none did.
     // Those that wrote it before stay, for the note's menu.
-    c.execute(
-        "UPDATE note_chat_origins SET current = 0 WHERE note_id = ?1",
-        [id],
-    )?;
+    c.prepare_cached("UPDATE note_chat_origins SET current = 0 WHERE note_id = ?1")?
+        .execute([id])?;
     if let Some(chat_id) = chat_id {
-        c.execute(
+        c.prepare_cached(
             "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)
              ON CONFLICT(note_id, chat_id) DO UPDATE SET current = 1",
-            params![id, chat_id],
-        )?;
+        )?
+        .execute(params![id, chat_id])?;
     }
     Ok(())
 }
@@ -572,15 +570,6 @@ fn put_beside(
     read_note(tx, &made.id)
 }
 
-/// Note when a person last wrote or arranged a note.
-pub(crate) fn touch(c: &Connection, id: &str) -> Result<(), Error> {
-    c.execute(
-        "UPDATE notes SET changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1",
-        [id],
-    )?;
-    Ok(())
-}
-
 pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     c.prepare_cached(&note_select(
         "WHERE id = ?1 AND NOT withdrawn AND trashed_at IS NULL",
@@ -588,6 +577,187 @@ pub(crate) fn read_note(c: &Connection, id: &str) -> Result<Note, Error> {
     .query_row([id], note_from_row)
     .optional()?
     .ok_or_else(|| Error::NoteNotFound(id.to_owned()))
+}
+
+fn parse_board_groups(groups: &str) -> Result<HashSet<String>, Error> {
+    if groups == "[]" {
+        return Ok(HashSet::new());
+    }
+    let items: Vec<String> =
+        serde_json::from_str(groups).map_err(|error| Error::SyncFile(error.to_string()))?;
+    Ok(items
+        .into_iter()
+        .filter_map(|item| item.split_once(' ').map(|(id, _)| id.to_owned()))
+        .collect())
+}
+
+fn read_board_groups_map(
+    c: &Connection,
+    board_ids: &[&str],
+) -> Result<HashMap<String, HashSet<String>>, Error> {
+    let mut map = HashMap::new();
+    if board_ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(board_ids)?;
+    let mut stmt = c.prepare_cached(
+        "SELECT id, groups FROM boards
+         WHERE id IN (SELECT DISTINCT value FROM json_each(?1)) AND groups != '[]'",
+    )?;
+    let mut rows = stmt.query([&ids_json])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let groups: String = row.get(1)?;
+        map.insert(id, parse_board_groups(&groups)?);
+    }
+    Ok(map)
+}
+
+fn read_active_note_boards(c: &Connection, ids: &[&str]) -> Result<HashMap<String, String>, Error> {
+    let mut map = HashMap::new();
+    if ids.is_empty() {
+        return Ok(map);
+    }
+    let ids_json = serde_json::to_string(ids)?;
+    let mut stmt = c.prepare_cached(
+        "SELECT id, board_id FROM notes
+         WHERE id IN (SELECT DISTINCT value FROM json_each(?1))
+           AND NOT withdrawn AND trashed_at IS NULL",
+    )?;
+    let mut rows = stmt.query([&ids_json])?;
+    while let Some(row) = rows.next()? {
+        map.insert(row.get(0)?, row.get(1)?);
+    }
+    Ok(map)
+}
+
+fn read_notes_by_ids(c: &Connection, ids: &[&str]) -> Result<HashMap<String, Note>, Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut seen = HashSet::with_capacity(ids.len());
+    let unique: Vec<&str> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+    let ids_json = serde_json::to_string(&unique)?;
+    let mut statement = c.prepare_cached(
+        "SELECT id, board_id, body, x, y, width, color, created_at, author, group_id, connects
+         FROM notes
+         WHERE id IN (SELECT value FROM json_each(?1))
+           AND NOT withdrawn AND trashed_at IS NULL",
+    )?;
+    let mut raw_notes: Vec<(Note, Option<String>, Vec<String>)> = statement
+        .query_map([&ids_json], |row| {
+            let raw_connects: String = row.get(10)?;
+            let parsed_connects: Vec<String> = if raw_connects == "[]" {
+                Vec::new()
+            } else {
+                serde_json::from_str(&raw_connects).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        10,
+                        rusqlite::types::Type::Text,
+                        error.into(),
+                    )
+                })?
+            };
+            Ok((
+                Note {
+                    id: row.get(0)?,
+                    board_id: row.get(1)?,
+                    body: row.get(2)?,
+                    x: row.get(3)?,
+                    y: row.get(4)?,
+                    width: row.get(5)?,
+                    color: row.get(6)?,
+                    created_at: row.get(7)?,
+                    author: row.get(8)?,
+                    chat_id: None,
+                    group: None,
+                    connects: Vec::new(),
+                    tags: Vec::new(),
+                },
+                row.get(9)?,
+                parsed_connects,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    drop(statement);
+    if raw_notes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let group_boards: Vec<&str> = raw_notes
+        .iter()
+        .filter(|(_, group_id, _)| group_id.is_some())
+        .map(|(note, _, _)| note.board_id.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let valid_groups = read_board_groups_map(c, &group_boards)?;
+    let connect_targets: Vec<&str> = raw_notes
+        .iter()
+        .flat_map(|(_, _, connects)| connects.iter().map(String::as_str))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let active_targets = read_active_note_boards(c, &connect_targets)?;
+    let found_ids_json = serde_json::to_string(
+        &raw_notes
+            .iter()
+            .map(|(note, _, _)| note.id.as_str())
+            .collect::<Vec<_>>(),
+    )?;
+    let mut tags_by_note = HashMap::<String, Vec<String>>::new();
+    {
+        let mut tag_stmt = c.prepare_cached(
+            "SELECT nt.note_id, nt.tag_name
+             FROM json_each(?1) j
+             JOIN note_tags nt ON nt.note_id = j.value
+             ORDER BY nt.rowid",
+        )?;
+        let mut rows = tag_stmt.query([&found_ids_json])?;
+        while let Some(row) = rows.next()? {
+            tags_by_note
+                .entry(row.get(0)?)
+                .or_default()
+                .push(row.get(1)?);
+        }
+    }
+    let mut chat_by_note = HashMap::<String, String>::new();
+    {
+        let mut chat_stmt = c.prepare_cached(
+            "SELECT o.note_id, o.chat_id
+             FROM json_each(?1) j
+             JOIN note_chat_origins o ON o.note_id = j.value
+             WHERE o.current",
+        )?;
+        let mut rows = chat_stmt.query([&found_ids_json])?;
+        while let Some(row) = rows.next()? {
+            chat_by_note.entry(row.get(0)?).or_insert(row.get(1)?);
+        }
+    }
+    let mut notes = HashMap::with_capacity(raw_notes.len());
+    for (mut note, group_id, mut raw_connects) in raw_notes.drain(..) {
+        if let Some(group_id) = group_id
+            && valid_groups
+                .get(&note.board_id)
+                .is_some_and(|groups| groups.contains(&group_id))
+        {
+            note.group = Some(group_id);
+        }
+        if !raw_connects.is_empty() {
+            raw_connects.retain(|target| {
+                active_targets
+                    .get(target)
+                    .is_some_and(|board| board == &note.board_id)
+            });
+            raw_connects.sort();
+            note.connects = raw_connects;
+        }
+        if let Some(tags) = tags_by_note.remove(&note.id) {
+            note.tags = tags;
+        }
+        note.chat_id = chat_by_note.remove(&note.id);
+        notes.insert(note.id.clone(), note);
+    }
+    Ok(notes)
 }
 
 fn read_notes(c: &Connection, board_id: &str) -> Result<Vec<Note>, Error> {
@@ -1069,11 +1239,41 @@ impl Workspace {
     /// Change the text, place, width or color of notes, all or none. A note put
     /// beside another follows it in what comes back.
     pub fn change_notes(&mut self, changes: Vec<NoteChange>) -> Result<Vec<Note>, Error> {
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
         write_scope::run(&self.connection, |tx| {
             let writer = chat_writer(tx)?;
-            let mut notes = Vec::new();
+            let ids: Vec<&str> = changes.iter().map(|change| change.id.as_str()).collect();
+            let mut loaded = read_notes_by_ids(tx, &ids)?;
+            let group_boards: Vec<&str> = changes
+                .iter()
+                .filter(|change| change.group.is_some())
+                .filter_map(|change| loaded.get(&change.id).map(|note| note.board_id.as_str()))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            let valid_groups = read_board_groups_map(tx, &group_boards)?;
+            let empty_groups = HashSet::new();
+            let has_duplicate_ids = loaded.len() < changes.len();
+            let mut writable_boards = HashSet::new();
+            let mut notes = Vec::with_capacity(changes.len());
             for change in &changes {
-                let changed = apply(tx, change, writer.as_ref())?;
+                let note = loaded
+                    .remove(&change.id)
+                    .ok_or_else(|| Error::NoteNotFound(change.id.clone()))?;
+                if !writable_boards.contains(&note.board_id) {
+                    writable(tx, &note.board_id)?;
+                    writable_boards.insert(note.board_id.clone());
+                }
+                let board_groups = change
+                    .group
+                    .as_ref()
+                    .map(|_| valid_groups.get(&note.board_id).unwrap_or(&empty_groups));
+                let changed = apply_loaded(tx, note, change, writer.as_ref(), board_groups)?;
+                if has_duplicate_ids {
+                    loaded.insert(changed.note.id.clone(), changed.note.clone());
+                }
                 notes.push(changed.note);
                 notes.extend(changed.beside);
             }
@@ -1083,136 +1283,282 @@ impl Workspace {
 
     /// Copy notes, each a little below and right of its original.
     pub fn duplicate_notes(&mut self, ids: &[String]) -> Result<Vec<Note>, Error> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         write_scope::run(&self.connection, |tx| {
-            ids.iter()
-                .map(|id| {
-                    let note = read_note(tx, id)?;
+            let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let loaded = read_notes_by_ids(tx, &id_refs)?;
+            let mut writable_boards = HashSet::new();
+            let mut copies = Vec::with_capacity(ids.len());
+            for id in ids {
+                let note = loaded
+                    .get(id)
+                    .ok_or_else(|| Error::NoteNotFound(id.clone()))?;
+                if !writable_boards.contains(&note.board_id) {
                     writable(tx, &note.board_id)?;
-                    let copy = insert(
-                        tx,
-                        &note.board_id,
-                        &note.body,
-                        (note.x + 20, note.y + 20, note.width),
-                        note.color.as_deref(),
-                        (&note.tags, Some(id)),
+                    writable_boards.insert(note.board_id.clone());
+                }
+                let new_id = Uuid::new_v4().to_string();
+                let x = (note.x + 20).clamp(-REACH, REACH);
+                let y = (note.y + 20).clamp(-REACH, REACH);
+                let created_at: String = tx
+                    .prepare_cached(
+                        "INSERT INTO notes (id, board_id, body, x, y, width, color, author, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                         RETURNING created_at",
+                    )?
+                    .query_row(
+                        params![
+                            new_id,
+                            note.board_id,
+                            note.body,
+                            x,
+                            y,
+                            note.width,
+                            note.color,
+                            note.author
+                        ],
+                        |row| row.get(0),
                     )?;
-                    if let Some(author) = &note.author {
-                        attribute(tx, &copy.id, author, note.chat_id.as_deref())?;
+                if note.body.contains("ticketd") || note.body.contains('&') {
+                    embedded_attachments::index(tx, &new_id, &note.body)?;
+                }
+                if !note.tags.is_empty() {
+                    let mut insert_tag = tx.prepare_cached(
+                        "INSERT OR IGNORE INTO note_tags (note_id, tag_name) VALUES (?1, ?2)",
+                    )?;
+                    for tag in &note.tags {
+                        insert_tag.execute(params![new_id, tag])?;
                     }
-                    read_note(tx, &copy.id)
-                })
-                .collect()
+                }
+                let chat_id = if note.author.is_some() {
+                    if let Some(chat_id) = &note.chat_id {
+                        tx.prepare_cached(
+                            "INSERT INTO note_chat_origins (note_id, chat_id) VALUES (?1, ?2)
+                             ON CONFLICT(note_id, chat_id) DO UPDATE SET current = 1",
+                        )?
+                        .execute(params![new_id, chat_id])?;
+                    }
+                    note.chat_id.clone()
+                } else {
+                    None
+                };
+                copies.push(Note {
+                    id: new_id,
+                    board_id: note.board_id.clone(),
+                    body: note.body.clone(),
+                    x,
+                    y,
+                    width: note.width,
+                    color: note.color.clone(),
+                    created_at,
+                    tags: note.tags.clone(),
+                    group: None,
+                    connects: Vec::new(),
+                    author: note.author.clone(),
+                    chat_id,
+                });
+            }
+            Ok(copies)
         })
     }
 
     /// Every named board with what its card shows, without the notes' full text.
     pub fn board_previews(&self) -> Result<Vec<BoardPreview>, Error> {
-        let named: Vec<Board> = self
-            .boards()?
-            .into_iter()
-            .filter(|board| board.id != SCRATCHPAD_BOARD_ID)
-            .collect();
-        if named.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ids_json = serde_json::to_string(
-            &named
-                .iter()
-                .map(|board| board.id.as_str())
-                .collect::<Vec<_>>(),
-        )?;
-        let mut totals_by_board: std::collections::HashMap<
-            String,
-            (i64, i64, i64, i64, Option<String>),
-        > = std::collections::HashMap::with_capacity(named.len());
-        let mut totals_stmt = self.connection.prepare_cached(
-            "SELECT board_id, COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
-                    COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
-               FROM notes
-              WHERE board_id IN (SELECT value FROM json_each(?1))
-                AND NOT withdrawn AND trashed_at IS NULL
-              GROUP BY board_id",
-        )?;
-        let mut total_rows = totals_stmt.query([&ids_json])?;
-        while let Some(row) = total_rows.next()? {
-            totals_by_board.insert(
-                row.get(0)?,
-                (
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                ),
-            );
-        }
-        drop(total_rows);
-        drop(totals_stmt);
-
-        let bounds_payload: Vec<(&str, i64, i64)> = named
-            .iter()
-            .filter_map(|board| {
-                let (count, left, top, _, _) = totals_by_board.get(&board.id)?;
-                (*count > 0).then_some((board.id.as_str(), left + CARD_SPAN.0, top + CARD_SPAN.1))
-            })
-            .collect();
-        let mut notes_by_board: std::collections::HashMap<String, Vec<PreviewNote>> =
-            std::collections::HashMap::with_capacity(bounds_payload.len());
-        if !bounds_payload.is_empty() {
-            let bounds_json = serde_json::to_string(&bounds_payload)?;
-            // Keep `notes` unaliased: `arranged::COLUMNS` and `note_tags::COLUMN` reference `notes.*`.
-            let mut shown_stmt = self.connection.prepare_cached(&format!(
-                "SELECT notes.board_id, notes.id, notes.x, notes.y, notes.width, notes.color,
-                        substr(notes.body, 1, 1000), {}, {}
-                   FROM json_each(?1) j
-                   JOIN notes
-                     ON notes.board_id = json_extract(j.value, '$[0]')
-                    AND NOT notes.withdrawn AND notes.trashed_at IS NULL
-                    AND notes.x < json_extract(j.value, '$[1]')
-                    AND notes.y < json_extract(j.value, '$[2]')
-                  ORDER BY notes.board_id, notes.created_at, notes.rowid",
-                arranged::COLUMNS,
-                note_tags::COLUMN
-            ))?;
-            let mut note_rows = shown_stmt.query([bounds_json])?;
-            while let Some(row) = note_rows.next()? {
-                let board_id: String = row.get(0)?;
-                let (picture, text) = excerpt(&row.get::<_, String>(6)?);
-                notes_by_board
-                    .entry(board_id)
-                    .or_default()
-                    .push(PreviewNote {
-                        id: row.get(1)?,
-                        x: row.get(2)?,
-                        y: row.get(3)?,
-                        width: row.get(4)?,
-                        color: row.get(5)?,
-                        text,
-                        picture,
-                        group: row.get(7)?,
-                        connects: connects(row, 8)?,
-                        tags: note_tags::from_column(row.get(9)?),
-                    });
+        crate::read_scope::run(&self.connection, |tx| {
+            let named: Vec<Board> = {
+                let mut statement = tx.prepare_cached(
+                    "SELECT id, name, created_at FROM boards
+                     WHERE NOT trashed AND id != ?1 AND (NOT withdrawn OR EXISTS(
+                         SELECT 1 FROM notes n WHERE n.board_id = boards.id AND NOT n.withdrawn))
+                     ORDER BY created_at, id",
+                )?;
+                statement
+                    .query_map([SCRATCHPAD_BOARD_ID], |row| {
+                        Ok(Board {
+                            id: row.get(0)?,
+                            name: row.get(1)?,
+                            created_at: row.get(2)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?
+            };
+            if named.is_empty() {
+                return Ok(Vec::new());
             }
-        }
-        Ok(named
-            .into_iter()
-            .map(|board| {
-                let (count, left, top, right, changed) = totals_by_board
-                    .remove(&board.id)
-                    .unwrap_or((0, 0, 0, 0, None));
-                let notes = notes_by_board.remove(&board.id).unwrap_or_default();
-                BoardPreview {
-                    count,
-                    changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
-                    left,
-                    top,
-                    width: right - left,
-                    notes,
-                    board,
+            let ids_json = serde_json::to_string(
+                &named
+                    .iter()
+                    .map(|board| board.id.as_str())
+                    .collect::<Vec<_>>(),
+            )?;
+            let mut totals_by_board: HashMap<String, (i64, i64, i64, i64, Option<String>)> =
+                HashMap::with_capacity(named.len());
+            {
+                let mut totals_stmt = tx.prepare_cached(
+                    "SELECT board_id, COUNT(*), COALESCE(MIN(x), 0), COALESCE(MIN(y), 0),
+                            COALESCE(MAX(x + width), 0), MAX(COALESCE(changed_at, created_at))
+                       FROM notes
+                      WHERE board_id IN (SELECT value FROM json_each(?1))
+                        AND NOT withdrawn AND trashed_at IS NULL
+                      GROUP BY board_id",
+                )?;
+                let mut total_rows = totals_stmt.query([&ids_json])?;
+                while let Some(row) = total_rows.next()? {
+                    totals_by_board.insert(
+                        row.get(0)?,
+                        (
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ),
+                    );
                 }
-            })
-            .collect())
+            }
+
+            let bounds_payload: Vec<(&str, i64, i64)> = named
+                .iter()
+                .filter_map(|board| {
+                    let (count, left, top, _, _) = totals_by_board.get(&board.id)?;
+                    (*count > 0).then_some((
+                        board.id.as_str(),
+                        left + CARD_SPAN.0,
+                        top + CARD_SPAN.1,
+                    ))
+                })
+                .collect();
+            let mut notes_by_board: HashMap<String, Vec<PreviewNote>> =
+                HashMap::with_capacity(bounds_payload.len());
+            if !bounds_payload.is_empty() {
+                let bounds_json = serde_json::to_string(&bounds_payload)?;
+                let mut raw_shown: Vec<(String, PreviewNote, Option<String>, Vec<String>)> =
+                    Vec::new();
+                {
+                    let mut shown_stmt = tx.prepare_cached(
+                        "SELECT notes.board_id, notes.id, notes.x, notes.y, notes.width,
+                                notes.color, substr(notes.body, 1, 1000),
+                                notes.group_id, notes.connects
+                           FROM json_each(?1) j
+                           JOIN notes
+                             ON notes.board_id = json_extract(j.value, '$[0]')
+                            AND NOT notes.withdrawn AND notes.trashed_at IS NULL
+                            AND notes.x < json_extract(j.value, '$[1]')
+                            AND notes.y < json_extract(j.value, '$[2]')
+                          ORDER BY notes.board_id, notes.created_at, notes.rowid",
+                    )?;
+                    let mut note_rows = shown_stmt.query([bounds_json])?;
+                    while let Some(row) = note_rows.next()? {
+                        let board_id: String = row.get(0)?;
+                        let (picture, text) = excerpt(&row.get::<_, String>(6)?);
+                        let raw_connects: String = row.get(8)?;
+                        let parsed_connects: Vec<String> = if raw_connects == "[]" {
+                            Vec::new()
+                        } else {
+                            serde_json::from_str(&raw_connects)?
+                        };
+                        raw_shown.push((
+                            board_id,
+                            PreviewNote {
+                                id: row.get(1)?,
+                                x: row.get(2)?,
+                                y: row.get(3)?,
+                                width: row.get(4)?,
+                                color: row.get(5)?,
+                                text,
+                                picture,
+                                group: None,
+                                connects: Vec::new(),
+                                tags: Vec::new(),
+                            },
+                            row.get(7)?,
+                            parsed_connects,
+                        ));
+                    }
+                }
+                if !raw_shown.is_empty() {
+                    let group_boards: Vec<&str> = raw_shown
+                        .iter()
+                        .filter(|(_, _, group_id, _)| group_id.is_some())
+                        .map(|(board_id, _, _, _)| board_id.as_str())
+                        .collect::<HashSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let valid_groups = read_board_groups_map(tx, &group_boards)?;
+                    let connect_targets: Vec<&str> = raw_shown
+                        .iter()
+                        .flat_map(|(_, _, _, connects)| connects.iter().map(String::as_str))
+                        .collect::<HashSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let active_targets = read_active_note_boards(tx, &connect_targets)?;
+                    let shown_ids_json = serde_json::to_string(
+                        &raw_shown
+                            .iter()
+                            .map(|(_, note, _, _)| note.id.as_str())
+                            .collect::<Vec<_>>(),
+                    )?;
+                    let mut tags_by_note = HashMap::<String, Vec<String>>::new();
+                    {
+                        let mut tag_stmt = tx.prepare_cached(
+                            "SELECT nt.note_id, nt.tag_name
+                             FROM json_each(?1) j
+                             JOIN note_tags nt ON nt.note_id = j.value
+                             ORDER BY nt.rowid",
+                        )?;
+                        let mut rows = tag_stmt.query([&shown_ids_json])?;
+                        while let Some(row) = rows.next()? {
+                            tags_by_note
+                                .entry(row.get(0)?)
+                                .or_default()
+                                .push(row.get(1)?);
+                        }
+                    }
+                    for (board_id, mut note, group_id, mut raw_connects) in raw_shown {
+                        if let Some(group_id) = group_id
+                            && valid_groups
+                                .get(&board_id)
+                                .is_some_and(|groups| groups.contains(&group_id))
+                        {
+                            note.group = Some(group_id);
+                        }
+                        if !raw_connects.is_empty() {
+                            raw_connects.retain(|target| {
+                                active_targets
+                                    .get(target)
+                                    .is_some_and(|board| board == &board_id)
+                            });
+                            raw_connects.sort();
+                            note.connects = raw_connects;
+                        }
+                        if let Some(tags) = tags_by_note.remove(&note.id) {
+                            note.tags = tags;
+                        }
+                        notes_by_board.entry(board_id).or_default().push(note);
+                    }
+                }
+            }
+            Ok(named
+                .into_iter()
+                .map(|board| {
+                    let (count, left, top, right, changed) = totals_by_board
+                        .remove(&board.id)
+                        .unwrap_or((0, 0, 0, 0, None));
+                    let notes = notes_by_board.remove(&board.id).unwrap_or_default();
+                    BoardPreview {
+                        count,
+                        changed_at: changed.unwrap_or_else(|| board.created_at.clone()),
+                        left,
+                        top,
+                        width: right - left,
+                        notes,
+                        board,
+                    }
+                })
+                .collect())
+        })
     }
 
     /// How many notes a board has, and when one was last written or arranged
@@ -1326,7 +1672,9 @@ fn insert(
             color
         ],
     )?;
-    embedded_attachments::index(tx, &id, body)?;
+    if body.contains("ticketd") || body.contains('&') {
+        embedded_attachments::index(tx, &id, body)?;
+    }
     for tag in tags {
         note_tags::add(tx, &id, tag, had.contains(tag))?;
     }
@@ -1349,6 +1697,16 @@ pub(crate) fn apply(
 ) -> Result<Changed, Error> {
     let note = read_note(tx, &change.id)?;
     writable(tx, &note.board_id)?;
+    apply_loaded(tx, note, change, writer, None)
+}
+
+fn apply_loaded(
+    tx: &Connection,
+    mut note: Note,
+    change: &NoteChange,
+    writer: Option<&Writer>,
+    valid_groups: Option<&HashSet<String>>,
+) -> Result<Changed, Error> {
     let mut body = change.body.as_deref().map(written).transpose()?;
     if writer.is_some() && body.is_some() && change.was.is_none() {
         return Err(Error::InvalidBatch(format!(
@@ -1391,22 +1749,17 @@ pub(crate) fn apply(
         }
     }
     let rewrite = body.filter(|body| *body != note.body);
-    let color = match change.color.as_deref() {
-        None => note.color.as_deref(),
+    let next_color = match change.color.as_deref() {
+        None => note.color.clone(),
         Some("") => None,
-        Some(name) if COLORS.contains(&name) => Some(name),
+        Some(name) if COLORS.contains(&name) => Some(name.to_owned()),
         Some(name) => return Err(Error::UnknownNoteColor(name.to_owned())),
     };
-    let width = change.width.map_or(note.width, |width| {
+    let next_width = change.width.map_or(note.width, |width| {
         width.clamp(*WIDTHS.start(), *WIDTHS.end())
     });
-    // Untouched unless asked: a note can carry a group its board cannot show.
-    if let Some(group) = change.group.as_deref() {
-        tx.execute(
-            "UPDATE notes SET group_id = NULLIF(?2, '') WHERE id = ?1",
-            params![note.id, group],
-        )?;
-    }
+    let next_x = change.x.map_or(note.x, |x| x.clamp(-REACH, REACH));
+    let next_y = change.y.map_or(note.y, |y| y.clamp(-REACH, REACH));
     // The name says who wrote the text, so only new text changes it. The person's
     // edit takes it off; the Chat it came from stays in the note's menu.
     match (writer, rewrite) {
@@ -1428,40 +1781,73 @@ pub(crate) fn apply(
                     },
                 )?;
             }
+            note.author = Some(writer.harness.clone());
+            note.chat_id = writer.chat_id.clone();
         }
         (None, Some(_)) => match &change.mark {
-            Some(mark) => set_mark(
-                tx,
-                &note.id,
-                mark.author.as_deref(),
-                mark.chat_id.as_deref(),
-            )?,
+            Some(mark) => {
+                set_mark(
+                    tx,
+                    &note.id,
+                    mark.author.as_deref(),
+                    mark.chat_id.as_deref(),
+                )?;
+                note.author = mark.author.clone();
+                note.chat_id = mark.chat_id.clone();
+            }
             None => {
-                tx.execute("UPDATE notes SET author = NULL WHERE id = ?1", [&note.id])?;
+                tx.prepare_cached("UPDATE notes SET author = NULL WHERE id = ?1")?
+                    .execute([&note.id])?;
+                note.author = None;
             }
         },
         _ => {}
     }
-    tx.execute(
-        "UPDATE notes SET body = ?2, x = ?3, y = ?4, width = ?5, color = ?6,
-                changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ?1",
-        params![
-            note.id,
-            body.unwrap_or(&note.body),
-            change.x.map_or(note.x, |x| x.clamp(-REACH, REACH)),
-            change.y.map_or(note.y, |y| y.clamp(-REACH, REACH)),
-            width,
-            color
-        ],
-    )?;
+    let next_body = body.unwrap_or(&note.body);
+    // Untouched unless asked: a note can carry a group its board cannot show.
+    if let Some(group) = change.group.as_deref() {
+        tx.prepare_cached(
+            "UPDATE notes SET body = ?2, x = ?3, y = ?4, width = ?5, color = ?6,
+                    group_id = NULLIF(?7, ''),
+                    changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE id = ?1",
+        )?
+        .execute(params![
+            note.id, next_body, next_x, next_y, next_width, next_color, group
+        ])?;
+        note.group = if group.is_empty() {
+            None
+        } else {
+            let is_valid = match valid_groups {
+                Some(groups) => groups.contains(group),
+                None => arranged::board_group_ids(tx, &note.board_id)?.contains(group),
+            };
+            is_valid.then(|| group.to_owned())
+        };
+    } else {
+        tx.prepare_cached(
+            "UPDATE notes SET body = ?2, x = ?3, y = ?4, width = ?5, color = ?6,
+                    changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE id = ?1",
+        )?
+        .execute(params![
+            note.id, next_body, next_x, next_y, next_width, next_color
+        ])?;
+    }
     if let Some(body) = body {
         embedded_attachments::index(tx, &note.id, body)?;
+        note.body = body.to_owned();
     }
-    Ok(Changed {
-        note: read_note(tx, &note.id)?,
-        beside,
-    })
+    note.x = next_x;
+    note.y = next_y;
+    note.width = next_width;
+    note.color = next_color;
+    let note = if beside.is_some() {
+        read_note(tx, &note.id)?
+    } else {
+        note
+    };
+    Ok(Changed { note, beside })
 }
 
 #[cfg(test)]

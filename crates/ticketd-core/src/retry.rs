@@ -1134,11 +1134,11 @@ impl Workspace {
                 )
                 .map(WriteResult::Attachment);
         }
-        self.recover_uploads()?;
         // File coordination must precede BEGIN; nested workflows reuse this scope.
         let _file_moves = if request.preparation() == WritePreparation::AttachmentFileLock {
             Some(self.attachment_backup_lock()?)
         } else {
+            self.recover_uploads_for_write()?;
             None
         };
         let canonical = request_id

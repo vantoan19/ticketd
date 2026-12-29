@@ -183,13 +183,13 @@ impl Workspace {
                 let ticket_param = values.len();
                 (
                     format!(
-                        "WITH related_sources AS (
+                        "WITH related_sources AS MATERIALIZED (
                 SELECT ?{ticket_param} AS id
                 UNION SELECT id FROM activities WHERE ticket_id=?{ticket_param}
                 UNION SELECT document_id FROM ticket_documents WHERE ticket_id=?{ticket_param}
                 UNION SELECT target_id FROM context_mentions WHERE source_id=?{ticket_param}
                 UNION SELECT supporting_document_id FROM activities WHERE ticket_id=?{ticket_param}
-             ), related AS (
+             ), related AS MATERIALIZED (
                 SELECT attachment_id FROM ticket_attachments WHERE ticket_id=?{ticket_param}
                 UNION SELECT attachment_id FROM embedded_attachments WHERE source_id IN (SELECT id FROM related_sources)
              ) "

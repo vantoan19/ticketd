@@ -6,7 +6,7 @@ use std::{
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use rusqlite::{Connection, params};
 
-use super::{AttachmentRevision, history, payload_directory};
+use super::{AttachmentRevision, Revision, history, mark_current, payload_directory};
 use crate::{
     Attachment, AttachmentKind, AttachmentPurgeState, Error, Workspace, attachment_cleanup,
     attachments, write_scope,
@@ -50,7 +50,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
 }
 
 fn versioned_attachments(connection: &Connection) -> Result<Vec<String>, Error> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT DISTINCT attachment_id FROM attachment_revisions WHERE id != attachment_id",
     )?;
     Ok(statement
@@ -128,20 +128,28 @@ pub(crate) fn mark_file(
             && !revision.entry.pinned
             && !revision.expired()
     });
+    let mut to_expire = Vec::new();
     let mut preview_expired = false;
     for (index, revision) in automatic.enumerate() {
         if age_expiry(&revision.entry, now).is_some() || index >= AUTOMATIC_LIMIT {
-            let updated = connection.execute(
-                "UPDATE attachment_revisions SET expired_at = ?3
-                 WHERE attachment_id = ?1 AND id = ?2 AND expired_at IS NULL",
-                params![file.id, revision.entry.id, expired_at],
-            )?;
-            preview_expired |= updated != 0
-                && crate::attachment_previews::is_live_html_name(&revision.entry.filename);
+            preview_expired |=
+                crate::attachment_previews::is_live_html_name(&revision.entry.filename);
+            to_expire.push(revision.entry.id);
         }
     }
-    if preview_expired {
-        crate::attachment_previews::authorization::drain_delivery(connection)?;
+    if !to_expire.is_empty() {
+        let ids_json = serde_json::to_string(&to_expire)?;
+        let updated = connection
+            .prepare_cached(
+                "UPDATE attachment_revisions SET expired_at = ?3
+                 WHERE attachment_id = ?1
+                   AND id IN (SELECT value FROM json_each(?2))
+                   AND expired_at IS NULL",
+            )?
+            .execute(params![file.id, ids_json, expired_at])?;
+        if updated != 0 && preview_expired {
+            crate::attachment_previews::authorization::drain_delivery(connection)?;
+        }
     }
     Ok(())
 }
@@ -298,11 +306,161 @@ impl Workspace {
         let root = self.attachment_directory()?;
         let _lock = self.attachment_backup_lock()?;
         let snapshots = write_scope::run(&self.connection, |tx| {
-            let mut expired = Vec::new();
+            let ids_json = serde_json::to_string(&ids)?;
+            let mut files_by_id: HashMap<String, Attachment> = HashMap::with_capacity(ids.len());
+            {
+                let sql = format!(
+                    "SELECT {} FROM attachments a WHERE a.id IN (SELECT value FROM json_each(?1))",
+                    attachments::ATTACHMENT_COLUMNS
+                );
+                let mut stmt = tx.prepare_cached(&sql)?;
+                let mut rows = stmt.query([&ids_json])?;
+                while let Some(row) = rows.next()? {
+                    let file = attachments::attachment_row(row)?;
+                    files_by_id.insert(file.id.clone(), file);
+                }
+            }
+            let mut files = Vec::with_capacity(ids.len());
             for id in &ids {
-                let file = attachments::read_attachment(tx, id)?;
-                mark_file(tx, &file, now)?;
-                expired.extend(collect_expired_snapshots(tx, id)?);
+                match files_by_id.remove(id) {
+                    Some(file) => files.push(file),
+                    None => files.push(attachments::read_attachment(tx, id)?),
+                }
+            }
+            let eligible: Vec<Attachment> = files
+                .into_iter()
+                .filter(|file| {
+                    file.kind == AttachmentKind::LocalSnapshot
+                        && file.purge_state == AttachmentPurgeState::Retained
+                })
+                .collect();
+            if eligible.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let eligible_ids: Vec<&str> = eligible.iter().map(|file| file.id.as_str()).collect();
+            let eligible_ids_json = serde_json::to_string(&eligible_ids)?;
+            let mut revisions_by_file: HashMap<String, Vec<Revision>> =
+                HashMap::with_capacity(eligible.len());
+            {
+                let mut stmt = tx.prepare_cached(
+                    "SELECT r.attachment_id, r.id, r.payload_id, r.filename, r.size_bytes,
+                            r.first_saved_at, r.saved_at, r.label, r.replaced_at, r.expired_at
+                     FROM attachment_revisions r
+                     WHERE r.attachment_id IN (SELECT value FROM json_each(?1))
+                     ORDER BY r.attachment_id, r.saved_at DESC, r.id DESC",
+                )?;
+                let mut rows = stmt.query([&eligible_ids_json])?;
+                while let Some(row) = rows.next()? {
+                    let attachment_id: String = row.get(0)?;
+                    revisions_by_file
+                        .entry(attachment_id)
+                        .or_default()
+                        .push(Revision {
+                            payload_id: row.get(2)?,
+                            entry: AttachmentRevision {
+                                id: row.get(1)?,
+                                filename: row.get(3)?,
+                                size_bytes: row.get(4)?,
+                                first_saved_at: row.get(5)?,
+                                saved_at: row.get(6)?,
+                                label: row.get(7)?,
+                                replaced_at: row.get(8)?,
+                                expired_at: row.get(9)?,
+                                author: None,
+                                current: false,
+                                merged_source: None,
+                                pinned: false,
+                            },
+                        });
+                }
+            }
+
+            let mut pinned_by_file: HashMap<String, BTreeSet<String>> = HashMap::new();
+            let protected_candidates: Vec<String> = match tx.prepare_cached(
+                "SELECT DISTINCT attachment_id FROM artifact_members
+                 WHERE attachment_id IN (SELECT value FROM json_each(?1))
+                 UNION
+                 SELECT DISTINCT attachment_id FROM artifact_attempt_files
+                 WHERE attachment_id IN (SELECT value FROM json_each(?1))",
+            ) {
+                Ok(mut stmt) => stmt
+                    .query_map([&eligible_ids_json], |row| row.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?,
+                Err(_) => eligible.iter().map(|file| file.id.clone()).collect(),
+            };
+            for id in protected_candidates {
+                let pinned = crate::artifacts::protected_payloads(tx, &id)?;
+                if !pinned.is_empty() {
+                    pinned_by_file.insert(id, pinned);
+                }
+            }
+
+            let expired_at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+            let mut to_expire: Vec<(&str, String)> = Vec::new();
+            let mut preview_expired = false;
+            let mut expired = Vec::new();
+            for file in &eligible {
+                let Some(mut revisions) = revisions_by_file.remove(&file.id) else {
+                    continue;
+                };
+                let pinned = pinned_by_file.get(&file.id);
+                for revision in &mut revisions {
+                    revision.entry.pinned =
+                        pinned.is_some_and(|set| set.contains(&revision.payload_id));
+                    mark_current(revision, file);
+                }
+                revisions.sort_by_key(|revision| !revision.entry.current);
+
+                let mut automatic_index = 0usize;
+                for revision in &mut revisions {
+                    if !revision.entry.current
+                        && revision.entry.label.is_none()
+                        && !revision.entry.pinned
+                        && !revision.expired()
+                    {
+                        if age_expiry(&revision.entry, now).is_some()
+                            || automatic_index >= AUTOMATIC_LIMIT
+                        {
+                            preview_expired |= crate::attachment_previews::is_live_html_name(
+                                &revision.entry.filename,
+                            );
+                            to_expire.push((file.id.as_str(), revision.entry.id.clone()));
+                            revision.entry.expired_at = Some(expired_at.clone());
+                        }
+                        automatic_index += 1;
+                    }
+                }
+
+                let live: HashSet<String> = revisions
+                    .iter()
+                    .filter(|revision| !revision.expired())
+                    .map(|revision| revision.locator(&file.id))
+                    .collect();
+                for revision in revisions.iter().filter(|revision| revision.expired()) {
+                    let snapshot = revision.snapshot(file.clone());
+                    if snapshot.locator != file.locator && !live.contains(&snapshot.locator) {
+                        expired.push(snapshot);
+                    }
+                }
+            }
+
+            if !to_expire.is_empty() {
+                let pairs_json = serde_json::to_string(&to_expire)?;
+                let updated = tx
+                    .prepare_cached(
+                        "UPDATE attachment_revisions
+                         SET expired_at = ?1
+                         WHERE expired_at IS NULL
+                           AND (attachment_id, id) IN (
+                               SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+                               FROM json_each(?2)
+                           )",
+                    )?
+                    .execute(params![expired_at, pairs_json])?;
+                if updated != 0 && preview_expired {
+                    crate::attachment_previews::authorization::drain_delivery(tx)?;
+                }
             }
             Ok(expired)
         })?;

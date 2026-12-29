@@ -86,11 +86,11 @@ fn database_page_size(connection: &Connection) -> Result<u64, Error> {
 }
 
 pub(crate) fn table_exists(connection: &Connection, table: &str) -> Result<bool, Error> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-        [table],
-        |r| r.get(0),
-    )?)
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        )?
+        .query_row([table], |r| r.get(0))?)
 }
 
 /// The schema objects a Workspace of this format version has but `connection` lacks:
@@ -231,16 +231,14 @@ impl Workspace {
     }
 
     pub(crate) fn read_last_backup(connection: &Connection) -> Result<Option<BackupRecord>, Error> {
-        match connection.query_row(
-            "SELECT path, completed_at FROM last_backup WHERE id = 1",
-            [],
-            |row| {
+        match connection
+            .prepare_cached("SELECT path, completed_at FROM last_backup WHERE id = 1")?
+            .query_row([], |row| {
                 Ok(BackupRecord {
                     path: row.get(0)?,
                     completed_at: row.get(1)?,
                 })
-            },
-        ) {
+            }) {
             Ok(record) => Ok(Some(record)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(error) => Err(error.into()),
@@ -287,10 +285,29 @@ impl Workspace {
         let pages: u64 = connection.pragma_query_value(None, "page_count", |row| row.get(0))?;
         let inventory = crate::backup_archive::retained_file_inventory(&root)?;
         let files = inventory.len() as u64;
-        let retained = inventory
-            .iter()
-            .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
-            .sum::<u64>();
+        let retained = if inventory.len() < 32 {
+            inventory
+                .iter()
+                .map(|(_, file)| std::fs::metadata(file).map_or(0, |metadata| metadata.len()))
+                .sum::<u64>()
+        } else {
+            let workers = crate::attachment_previews::io_worker_count(inventory.len());
+            let chunk_size = inventory.len().div_ceil(workers);
+            let mut sums = vec![0_u64; inventory.len().div_ceil(chunk_size)];
+            std::thread::scope(|scope| {
+                for (chunk, sum_slot) in inventory.chunks(chunk_size).zip(sums.iter_mut()) {
+                    scope.spawn(move || {
+                        *sum_slot = chunk
+                            .iter()
+                            .map(|(_, file)| {
+                                std::fs::metadata(file).map_or(0, |metadata| metadata.len())
+                            })
+                            .sum();
+                    });
+                }
+            });
+            sums.into_iter().sum::<u64>()
+        };
         let database_bytes = pages * database_page_size(connection)?;
         let inventory_ms = crate::elapsed_ms(prep_started);
         tracing::info!(

@@ -6,7 +6,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::whiteboard_arrangement::set_connector;
+use crate::whiteboard_arrangement::set_connectors;
 use crate::whiteboard_trash::writable;
 use crate::whiteboards::{Note, free_spots, insert_board, note_columns, note_from_row};
 use crate::{Error, Workspace, write_scope};
@@ -411,12 +411,12 @@ impl Workspace {
                 });
             }
             let cut = crossing(tx, &ids_json)?;
-            for place in &after {
-                put_note(tx, place)?;
-            }
-            for connector in &cut {
-                set_connector(tx, &connector.from, &connector.to, false)?;
-            }
+            put_notes(tx, &after)?;
+            let cut_pairs: Vec<(&str, &str)> = cut
+                .iter()
+                .map(|connector| (connector.from.as_str(), connector.to.as_str()))
+                .collect();
+            set_connectors(tx, &cut_pairs, false)?;
             Ok(NoteMove {
                 board_id,
                 board_name,
@@ -439,15 +439,65 @@ impl Workspace {
                     params![moved.board_id, undone],
                 )?;
             }
-            for place in if undone { &moved.before } else { &moved.after } {
-                let note = crate::whiteboards::read_note(tx, &place.id)?;
-                writable(tx, &note.board_id)?;
-                writable(tx, &place.board_id)?;
-                put_note(tx, place)?;
+            let places = if undone { &moved.before } else { &moved.after };
+            if !places.is_empty() {
+                let place_ids: Vec<&str> = places.iter().map(|place| place.id.as_str()).collect();
+                let place_ids_json = serde_json::to_string(&place_ids)?;
+                let mut note_boards: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::with_capacity(places.len());
+                {
+                    let mut stmt = tx.prepare_cached(
+                        "SELECT id, board_id FROM notes
+                         WHERE id IN (SELECT DISTINCT value FROM json_each(?1))
+                           AND NOT withdrawn AND trashed_at IS NULL",
+                    )?;
+                    let mut rows = stmt.query([&place_ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        note_boards.insert(row.get(0)?, row.get(1)?);
+                    }
+                }
+                let mut board_ids: std::collections::HashSet<&str> =
+                    std::collections::HashSet::new();
+                for board_id in note_boards.values() {
+                    board_ids.insert(board_id.as_str());
+                }
+                for place in places {
+                    board_ids.insert(place.board_id.as_str());
+                }
+                let mut trashed_boards: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                if !board_ids.is_empty() {
+                    let board_ids_vec: Vec<&str> = board_ids.into_iter().collect();
+                    let board_ids_json = serde_json::to_string(&board_ids_vec)?;
+                    let mut stmt = tx.prepare_cached(
+                        "SELECT id FROM boards
+                         WHERE id IN (SELECT value FROM json_each(?1)) AND trashed",
+                    )?;
+                    let mut rows = stmt.query([&board_ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        trashed_boards.insert(row.get(0)?);
+                    }
+                }
+                for place in places {
+                    let Some(current_board) = note_boards.get_mut(&place.id) else {
+                        return Err(Error::NoteNotFound(place.id.clone()));
+                    };
+                    if trashed_boards.contains(current_board.as_str()) {
+                        return Err(Error::BoardNotFound(current_board.clone()));
+                    }
+                    if trashed_boards.contains(place.board_id.as_str()) {
+                        return Err(Error::BoardNotFound(place.board_id.clone()));
+                    }
+                    current_board.clone_from(&place.board_id);
+                }
+                put_notes(tx, places)?;
             }
-            for connector in &moved.cut {
-                set_connector(tx, &connector.from, &connector.to, undone)?;
-            }
+            let cut_pairs: Vec<(&str, &str)> = moved
+                .cut
+                .iter()
+                .map(|connector| (connector.from.as_str(), connector.to.as_str()))
+                .collect();
+            set_connectors(tx, &cut_pairs, undone)?;
             Ok(())
         })
     }
@@ -483,19 +533,24 @@ fn crossing(tx: &Connection, ids_json: &str) -> Result<Vec<Connector>, Error> {
         .collect::<Result<_, _>>()?)
 }
 
-fn put_note(tx: &Connection, place: &NotePlace) -> Result<(), Error> {
-    tx.prepare_cached(
+fn put_notes(tx: &Connection, places: &[NotePlace]) -> Result<(), Error> {
+    if places.is_empty() {
+        return Ok(());
+    }
+    let mut statement = tx.prepare_cached(
         "UPDATE notes SET board_id = ?2, x = ?3, y = ?4, group_id = ?5,
                 changed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE id = ?1",
-    )?
-    .execute(params![
-        place.id,
-        place.board_id,
-        place.x,
-        place.y,
-        place.group
-    ])?;
+    )?;
+    for place in places {
+        statement.execute(params![
+            place.id,
+            place.board_id,
+            place.x,
+            place.y,
+            place.group
+        ])?;
+    }
     Ok(())
 }
 

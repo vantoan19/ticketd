@@ -715,16 +715,90 @@ fn searchable(entry: &ArtifactLibraryEntry) -> String {
     parts.join("\n").to_lowercase()
 }
 
-/// Fast pre-filter for `artifact_library`, pushing selective SQL predicates down before
-/// `entries()` parses `RecordOrigin` JSON or runs `link_work`. Remaining predicates
-/// (text, project_id, author, changed_since/until, unassigned, non-ASCII tags) stay in
-/// `ArtifactLibraryQuery::matches`.
-fn prefilter_ids(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<Vec<String>, Error> {
-    let mut sql = String::from("SELECT a.id FROM artifacts a WHERE ");
-    let mut values: Vec<Value> = Vec::new();
+const WINNING_ORIGIN_SQL: &str =
+    "CASE WHEN EXISTS(SELECT 1 FROM artifact_contenders c WHERE c.artifact_id = a.id)
+     THEN (
+         SELECT cand.origin FROM (
+             SELECT 0 AS is_contender, '' AS sort_id, v.origin AS origin
+             UNION ALL
+             SELECT 1, cv.id, cv.origin
+             FROM artifact_contenders c
+             JOIN artifact_versions cv ON cv.id = c.version_id
+             WHERE c.artifact_id = a.id
+         ) cand
+         ORDER BY json_extract(cand.origin, '$.created_at') DESC, cand.is_contender ASC, cand.sort_id ASC
+         LIMIT 1
+     )
+     ELSE v.origin
+     END";
+
+const ORIGIN_AGENT_SQL: &str = "CASE WHEN json_extract(origin, '$.actor') IS NOT NULL
+     AND (json_extract(origin, '$.channel') IS NOT 'desktop'
+          OR json_extract(origin, '$.actor') != 'Person')
+     THEN json_extract(origin, '$.actor')
+     END";
+
+/// Builds the `WITH ... filtered(id, changed_at) AS ...` CTE chain pushing down all
+/// SQL-expressible predicates (`view`, `project_id`, `types`, `ticket_id`, `plan_id`,
+/// ASCII `tags`, `author`, `changed_since`, ASCII `changed_until`).
+fn build_filtered_ctes(
+    query: &ArtifactLibraryQuery,
+    values: &mut Vec<Value>,
+    materialize_filtered: bool,
+) -> Result<String, Error> {
+    let mut sql = String::from("WITH ");
+    let mut project_param = None;
+    if let Some(project_id) = &query.project_id {
+        values.push(project_id.clone().into());
+        let param = values.len();
+        project_param = Some(param);
+        let _ = write!(
+            sql,
+            "project_plans(plan_id) AS MATERIALIZED (
+                 SELECT DISTINCT plan_id FROM tickets
+                 WHERE project_id = ?{param} AND plan_id IS NOT NULL AND NOT trashed
+             ), "
+        );
+    }
+    if query.view == ArtifactLibraryView::Unassigned {
+        sql.push_str(
+            "plan_has_project(plan_id) AS MATERIALIZED (
+                 SELECT DISTINCT t.plan_id FROM tickets t
+                 JOIN projects pr ON pr.id = t.project_id
+                 WHERE t.plan_id IS NOT NULL AND NOT t.trashed
+             ), ",
+        );
+    }
+    sql.push_str("prefiltered(id, current_version_id) AS (SELECT a.id, a.current_version_id FROM artifacts a WHERE ");
     match query.view {
-        ArtifactLibraryView::All | ArtifactLibraryView::Unassigned => {
+        ArtifactLibraryView::All => {
             sql.push_str("a.archived = 0");
+        }
+        ArtifactLibraryView::Unassigned => {
+            sql.push_str(
+                "a.archived = 0 AND NOT EXISTS(
+                     SELECT 1 FROM artifact_references r
+                     WHERE r.artifact_id = a.id AND (
+                         (r.owner_kind = 'ticket' AND EXISTS(
+                             SELECT 1 FROM tickets t JOIN projects pr ON pr.id = t.project_id
+                             WHERE t.id = r.owner_id AND NOT t.trashed
+                         ))
+                         OR (r.owner_kind = 'plan' AND r.owner_id IN (SELECT plan_id FROM plan_has_project))
+                         OR (r.owner_kind = 'document' AND EXISTS(
+                             SELECT 1 FROM documents x WHERE x.id = r.owner_id AND NOT x.trashed AND (
+                                 (x.project_id IS NOT NULL AND EXISTS(SELECT 1 FROM projects pr WHERE pr.id = x.project_id))
+                                 OR EXISTS(SELECT 1 FROM ticket_documents d
+                                           JOIN tickets t ON t.id = d.ticket_id
+                                           JOIN projects pr ON pr.id = t.project_id
+                                           WHERE d.document_id = x.id AND NOT t.trashed)
+                                 OR EXISTS(SELECT 1 FROM plan_documents d
+                                           WHERE d.document_id = x.id
+                                             AND d.plan_id IN (SELECT plan_id FROM plan_has_project))
+                             )
+                         ))
+                     )
+                 )",
+            );
         }
         ArtifactLibraryView::Favorites => {
             sql.push_str(
@@ -734,6 +808,32 @@ fn prefilter_ids(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<Vec<St
         ArtifactLibraryView::Archived => {
             sql.push_str("a.archived = 1");
         }
+    }
+    if let Some(param) = project_param {
+        let _ = write!(
+            sql,
+            " AND EXISTS(
+                 SELECT 1 FROM artifact_references r
+                 WHERE r.artifact_id = a.id AND (
+                     (r.owner_kind = 'ticket' AND EXISTS(
+                         SELECT 1 FROM tickets t
+                         WHERE t.id = r.owner_id AND NOT t.trashed AND t.project_id = ?{param}
+                     ))
+                     OR (r.owner_kind = 'plan' AND r.owner_id IN (SELECT plan_id FROM project_plans))
+                     OR (r.owner_kind = 'document' AND EXISTS(
+                         SELECT 1 FROM documents x WHERE x.id = r.owner_id AND NOT x.trashed AND (
+                             x.project_id = ?{param}
+                             OR EXISTS(SELECT 1 FROM ticket_documents d
+                                       JOIN tickets t ON t.id = d.ticket_id
+                                       WHERE d.document_id = x.id AND NOT t.trashed AND t.project_id = ?{param})
+                             OR EXISTS(SELECT 1 FROM plan_documents d
+                                       WHERE d.document_id = x.id
+                                         AND d.plan_id IN (SELECT plan_id FROM project_plans))
+                         )
+                     ))
+                 )
+             )"
+        );
     }
     if !query.types.is_empty() {
         let types_json = serde_json::to_string(
@@ -786,6 +886,101 @@ fn prefilter_ids(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<Vec<St
              WHERE t.artifact_id = a.id AND lower(t.tag_name) = ?{param})"
         );
     }
+    let materialized = if materialize_filtered {
+        "MATERIALIZED "
+    } else {
+        ""
+    };
+    let _ = write!(
+        sql,
+        "), with_origin(id, origin) AS (
+             SELECT a.id, {WINNING_ORIGIN_SQL} AS origin
+             FROM prefiltered a
+             JOIN artifact_versions v ON v.id = a.current_version_id
+         ), filtered(id, changed_at) AS {materialized}(
+             SELECT id, json_extract(origin, '$.created_at') AS changed_at
+             FROM with_origin
+             WHERE 1 = 1"
+    );
+    if let Some(author) = &query.author {
+        values.push(author.clone().into());
+        let param = values.len();
+        let _ = write!(sql, " AND COALESCE({ORIGIN_AGENT_SQL}, '') = ?{param}");
+    }
+    if let Some(since) = &query.changed_since {
+        values.push(since.clone().into());
+        let param = values.len();
+        let _ = write!(sql, " AND json_extract(origin, '$.created_at') >= ?{param}");
+    }
+    if let Some(until) = &query.changed_until
+        && until.is_ascii()
+    {
+        values.push(until.clone().into());
+        let param = values.len();
+        let _ = write!(
+            sql,
+            " AND substr(json_extract(origin, '$.created_at'), 1, length(?{param})) <= ?{param}"
+        );
+    }
+    sql.push(')');
+    Ok(sql)
+}
+
+fn project_filter_empty(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<bool, Error> {
+    let Some(project_id) = &query.project_id else {
+        return Ok(false);
+    };
+    if query.view == ArtifactLibraryView::Unassigned {
+        return Ok(true);
+    }
+    let exists: bool = tx
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)")?
+        .query_row([project_id], |row| row.get(0))?;
+    Ok(!exists)
+}
+
+fn paged_ids(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<(Vec<String>, u32), Error> {
+    if project_filter_empty(tx, query)? {
+        return Ok((Vec::new(), 0));
+    }
+    let mut values: Vec<Value> = Vec::new();
+    let mut sql = build_filtered_ctes(query, &mut values, true)?;
+    values.push(query.limit.into());
+    let limit_param = values.len();
+    values.push(query.offset.into());
+    let offset_param = values.len();
+    let _ = write!(
+        sql,
+        ", total AS (SELECT COUNT(*) AS n FROM filtered),
+         page AS (
+             SELECT id, changed_at FROM filtered
+             ORDER BY changed_at DESC, id ASC
+             LIMIT ?{limit_param} OFFSET ?{offset_param}
+         )
+         SELECT p.id, t.n FROM total t LEFT JOIN page p ON 1
+         ORDER BY p.changed_at DESC, p.id ASC"
+    );
+    let mut statement = tx.prepare_cached(&sql)?;
+    let mut rows = statement.query(params_from_iter(values))?;
+    let mut ids = Vec::new();
+    let mut total = 0_u32;
+    while let Some(row) = rows.next()? {
+        total = row.get(1)?;
+        if let Some(id) = row.get::<_, Option<String>>(0)? {
+            ids.push(id);
+        }
+    }
+    Ok((ids, total))
+}
+
+/// Fast pre-filter for `artifact_library` when Rust-side text or non-ASCII matching is also needed.
+fn prefilter_ids(tx: &Connection, query: &ArtifactLibraryQuery) -> Result<Vec<String>, Error> {
+    if project_filter_empty(tx, query)? {
+        return Ok(Vec::new());
+    }
+    let mut values: Vec<Value> = Vec::new();
+    let mut sql = build_filtered_ctes(query, &mut values, false)?;
+    sql.push_str(" SELECT id FROM filtered");
     let mut statement = tx.prepare_cached(&sql)?;
     let ids = statement
         .query_map(params_from_iter(values), |row| row.get::<_, String>(0))?
@@ -798,28 +993,26 @@ impl Workspace {
     /// tags, acceptances, links and favorites stay, and its links still open.
     pub fn set_artifact_archived(&mut self, id: &str, archived: bool) -> Result<Artifact, Error> {
         write_scope::run(&self.connection, |tx| {
-            artifacts::read_artifact(tx, id, None)?;
-            tx.execute(
-                "UPDATE artifacts SET archived=?2 WHERE id=?1 AND archived<>?2",
-                params![id, archived],
-            )?;
-            artifacts::read_artifact(tx, id, None)
+            let mut artifact = artifacts::read_artifact(tx, id, None)?;
+            tx.prepare_cached("UPDATE artifacts SET archived=?2 WHERE id=?1 AND archived<>?2")?
+                .execute(params![id, archived])?;
+            artifact.archived = archived;
+            Ok(artifact)
         })
     }
 
     /// Set or clear the person's own mark.
     pub fn set_artifact_favorite(&mut self, id: &str, favorite: bool) -> Result<Artifact, Error> {
         write_scope::run(&self.connection, |tx| {
-            artifacts::read_artifact(tx, id, None)?;
-            tx.execute(
-                if favorite {
-                    "INSERT OR IGNORE INTO artifact_favorites(artifact_id) VALUES (?1)"
-                } else {
-                    "DELETE FROM artifact_favorites WHERE artifact_id=?1"
-                },
-                [id],
-            )?;
-            artifacts::read_artifact(tx, id, None)
+            let mut artifact = artifacts::read_artifact(tx, id, None)?;
+            tx.prepare_cached(if favorite {
+                "INSERT OR IGNORE INTO artifact_favorites(artifact_id) VALUES (?1)"
+            } else {
+                "DELETE FROM artifact_favorites WHERE artifact_id=?1"
+            })?
+            .execute([id])?;
+            artifact.favorite = favorite;
+            Ok(artifact)
         })
     }
 
@@ -835,44 +1028,12 @@ impl Workspace {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        let sql_only = query.view != ArtifactLibraryView::Unassigned
-            && query.project_id.is_none()
-            && query.author.is_none()
-            && query.text.trim().is_empty()
-            && query.changed_since.is_none()
-            && query.changed_until.is_none()
-            && query.tags.iter().all(|tag| tag.is_ascii());
+        let sql_only = query.text.trim().is_empty()
+            && query.tags.iter().all(|tag| tag.is_ascii())
+            && query.changed_until.as_deref().is_none_or(str::is_ascii);
         read_scope::run(&self.connection, |tx| {
-            let scoped = prefilter_ids(tx, query)?;
-            if scoped.is_empty() {
-                return Ok(ArtifactLibraryPage::default());
-            }
-            let ids_json = serde_json::to_string(&scoped)?;
             let (mut entries, total) = if sql_only {
-                let total = u32::try_from(scoped.len()).unwrap_or(u32::MAX);
-                let page_ids = tx
-                    .prepare_cached(
-                        "SELECT a.id,
-                                COALESCE(
-                                    MAX(
-                                        json_extract(v.origin, '$.created_at'),
-                                        (SELECT MAX(json_extract(cv.origin, '$.created_at'))
-                                         FROM artifact_contenders c
-                                         JOIN artifact_versions cv ON cv.id = c.version_id
-                                         WHERE c.artifact_id = a.id)
-                                    ),
-                                    json_extract(v.origin, '$.created_at')
-                                ) AS changed_at
-                         FROM json_each(?1) scope
-                         JOIN artifacts a ON a.id = scope.value
-                         JOIN artifact_versions v ON v.id = a.current_version_id
-                         ORDER BY changed_at DESC, a.id ASC
-                         LIMIT ?2 OFFSET ?3",
-                    )?
-                    .query_map(params![&ids_json, query.limit, query.offset], |row| {
-                        row.get::<_, String>(0)
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
+                let (page_ids, total) = paged_ids(tx, query)?;
                 if page_ids.is_empty() {
                     return Ok(ArtifactLibraryPage {
                         entries: Vec::new(),
@@ -888,6 +1049,11 @@ impl Workspace {
                 page_entries.sort_by(|a, b| (&b.changed_at, &a.id).cmp(&(&a.changed_at, &b.id)));
                 (page_entries, total)
             } else {
+                let scoped = prefilter_ids(tx, query)?;
+                if scoped.is_empty() {
+                    return Ok(ArtifactLibraryPage::default());
+                }
+                let ids_json = serde_json::to_string(&scoped)?;
                 let mut entries: Vec<_> = entries(tx, Some(&ids_json))?
                     .into_values()
                     .filter(|entry| query.matches(entry, &words))
@@ -976,48 +1142,124 @@ impl Workspace {
     /// The values the library's filter menus offer.
     pub fn artifact_library_filters(&self) -> Result<ArtifactLibraryFilters, Error> {
         read_scope::run(&self.connection, |tx| {
-            let active_ids = tx
-                .prepare_cached("SELECT id FROM artifacts WHERE archived = 0")?
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            if active_ids.is_empty() {
+            let mut authors = Vec::new();
+            let mut by_person = false;
+            let mut any_active = false;
+            {
+                let mut statement = tx.prepare_cached(&format!(
+                    "WITH active_origins(origin) AS (
+                         SELECT {WINNING_ORIGIN_SQL}
+                         FROM artifacts a
+                         JOIN artifact_versions v ON v.id = a.current_version_id
+                         WHERE a.archived = 0
+                     )
+                     SELECT DISTINCT {ORIGIN_AGENT_SQL} AS author
+                     FROM active_origins
+                     ORDER BY author"
+                ))?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    any_active = true;
+                    match row.get::<_, Option<String>>(0)? {
+                        Some(author) => authors.push(author),
+                        None => by_person = true,
+                    }
+                }
+            }
+            if !any_active {
                 return Ok(ArtifactLibraryFilters::default());
             }
-            let ids_json = serde_json::to_string(&active_ids)?;
-            let mut authors = BTreeSet::new();
-            let mut tags = BTreeSet::new();
-            let mut tickets = BTreeMap::new();
-            let mut plans = BTreeMap::new();
-            let mut projects = BTreeMap::new();
-            let mut by_person = false;
-            for entry in entries(tx, Some(&ids_json))?.into_values() {
-                match entry.author {
-                    Some(author) => {
-                        authors.insert(author);
+            let tags = tx
+                .prepare_cached(
+                    "SELECT DISTINCT t.tag_name
+                     FROM artifact_tags t
+                     JOIN artifacts a ON a.id = t.artifact_id
+                     JOIN artifact_versions v ON v.id = a.current_version_id
+                     WHERE a.archived = 0
+                     ORDER BY t.tag_name",
+                )?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut tickets = Vec::new();
+            let mut plans = Vec::new();
+            let mut projects = Vec::new();
+            {
+                let mut statement = tx.prepare_cached(
+                    "WITH active_links(owner_kind, owner_id) AS MATERIALIZED (
+                         SELECT DISTINCT r.owner_kind, r.owner_id
+                         FROM artifacts a
+                         JOIN artifact_versions v ON v.id = a.current_version_id
+                         JOIN artifact_references r ON r.artifact_id = a.id
+                         WHERE a.archived = 0
+                           AND r.owner_kind IN ('ticket', 'plan', 'document')
+                     ),
+                     plan_projects(plan_id, project_id) AS MATERIALIZED (
+                         SELECT DISTINCT plan_id, project_id FROM tickets
+                         WHERE plan_id IS NOT NULL AND NOT trashed AND project_id IS NOT NULL
+                     ),
+                     project_ids(id) AS (
+                         SELECT t.project_id FROM active_links l
+                         JOIN tickets t ON t.id = l.owner_id AND NOT t.trashed
+                         WHERE l.owner_kind = 'ticket' AND t.project_id IS NOT NULL
+                         UNION
+                         SELECT pp.project_id FROM active_links l
+                         JOIN plan_projects pp ON pp.plan_id = l.owner_id
+                         WHERE l.owner_kind = 'plan'
+                         UNION
+                         SELECT t.project_id FROM active_links l
+                         JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+                         JOIN ticket_documents d ON d.document_id = x.id
+                         JOIN tickets t ON t.id = d.ticket_id AND NOT t.trashed
+                         WHERE l.owner_kind = 'document' AND t.project_id IS NOT NULL
+                         UNION
+                         SELECT pp.project_id FROM active_links l
+                         JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+                         JOIN plan_documents d ON d.document_id = x.id
+                         JOIN plan_projects pp ON pp.plan_id = d.plan_id
+                         WHERE l.owner_kind = 'document'
+                         UNION
+                         SELECT x.project_id FROM active_links l
+                         JOIN documents x ON x.id = l.owner_id AND NOT x.trashed
+                         WHERE l.owner_kind = 'document' AND x.project_id IS NOT NULL
+                     )
+                     SELECT kind, id, label FROM (
+                         SELECT 'ticket' AS kind, t.id AS id, t.reference AS label
+                         FROM active_links l
+                         JOIN tickets t ON t.id = l.owner_id AND NOT t.trashed
+                         WHERE l.owner_kind = 'ticket'
+                         UNION ALL
+                         SELECT 'plan', p.id, p.name
+                         FROM active_links l
+                         JOIN plans p ON p.id = l.owner_id
+                         WHERE l.owner_kind = 'plan'
+                         UNION ALL
+                         SELECT 'project', pr.id, pr.name
+                         FROM project_ids pi
+                         JOIN projects pr ON pr.id = pi.id
+                     )
+                     ORDER BY kind, label, id",
+                )?;
+                let mut rows = statement.query([])?;
+                while let Some(row) = rows.next()? {
+                    let id: String = row.get(1)?;
+                    let label: String = row.get(2)?;
+                    match row.get::<_, String>(0)?.as_str() {
+                        "ticket" => tickets.push(ArtifactTicketLink {
+                            id,
+                            reference: label,
+                        }),
+                        "plan" => plans.push(ArtifactPlanLink { id, name: label }),
+                        _ => projects.push(ArtifactProject { id, name: label }),
                     }
-                    None => by_person = true,
                 }
-                tags.extend(entry.tags);
-                tickets.extend(entry.tickets.into_iter().map(|t| (t.reference, t.id)));
-                plans.extend(entry.plans.into_iter().map(|p| ((p.name, p.id), ())));
-                projects.extend(entry.projects.into_iter().map(|p| ((p.name, p.id), ())));
             }
             Ok(ArtifactLibraryFilters {
-                authors: authors.into_iter().collect(),
+                authors,
                 by_person,
-                tags: tags.into_iter().collect(),
-                tickets: tickets
-                    .into_iter()
-                    .map(|(reference, id)| ArtifactTicketLink { id, reference })
-                    .collect(),
-                plans: plans
-                    .into_keys()
-                    .map(|(name, id)| ArtifactPlanLink { id, name })
-                    .collect(),
-                projects: projects
-                    .into_keys()
-                    .map(|(name, id)| ArtifactProject { id, name })
-                    .collect(),
+                tags,
+                tickets,
+                plans,
+                projects,
             })
         })
     }

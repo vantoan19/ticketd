@@ -1001,31 +1001,34 @@ impl Workspace {
 
     pub fn keep_document(&mut self, id: &str) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
-            let doc = workspace.show_document(id)?;
+            let mut doc = workspace.show_document(id)?;
             ensure_document_project_active(&workspace.connection, &doc)?;
             if doc.trashed {
                 return Err(Error::DocumentTrashed(id.to_owned()));
             }
             workspace
                 .connection
-                .execute("UPDATE documents SET kept = 1 WHERE id = ?1", [id])?;
-            workspace.show_document(id)
+                .prepare_cached("UPDATE documents SET kept = 1 WHERE id = ?1")?
+                .execute([id])?;
+            doc.kept = true;
+            Ok(doc)
         })
     }
 
     pub fn set_document_pin(&mut self, id: &str, pinned: bool) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            let doc = workspace.show_document(id)?;
-            ensure_document_project_active(&workspace.connection, &doc)?;
+            let project_id = read_document_project_id(&workspace.connection, id)?;
+            ensure_project_active_opt(&workspace.connection, project_id.as_deref())?;
             if pinned {
-                workspace.connection.execute(
-                    "INSERT OR IGNORE INTO document_pins(document_id) VALUES (?1)",
-                    [id],
-                )?;
+                workspace
+                    .connection
+                    .prepare_cached("INSERT OR IGNORE INTO document_pins(document_id) VALUES (?1)")?
+                    .execute([id])?;
             } else {
                 workspace
                     .connection
-                    .execute("DELETE FROM document_pins WHERE document_id = ?1", [id])?;
+                    .prepare_cached("DELETE FROM document_pins WHERE document_id = ?1")?
+                    .execute([id])?;
             }
             Ok(())
         })
@@ -1053,8 +1056,8 @@ impl Workspace {
         ordinary_only: bool,
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            let current = workspace.show_document(id)?;
-            ensure_document_project_active(&workspace.connection, &current)?;
+            let project_id = read_document_project_id(&workspace.connection, id)?;
+            ensure_project_active_opt(&workspace.connection, project_id.as_deref())?;
             crate::scoped_tags::set_tag(
                 &workspace.connection,
                 crate::TagCollection::Documents,
@@ -1068,46 +1071,77 @@ impl Workspace {
 
     pub fn document_tags(&self, id: &str) -> Result<Vec<String>, Error> {
         self.read(|_| {
-            self.show_document(id)?;
+            ensure_document_exists(&self.connection, id)?;
             crate::scoped_tags::assigned_tags(&self.connection, crate::TagCollection::Documents, id)
         })
     }
 
     pub fn change_document(&mut self, id: &str, patch: DocumentPatch) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
-            let current = workspace.show_document(id)?;
-            ensure_document_project_active(&workspace.connection, &current)?;
-            if current.trashed {
+            let (trashed, updated_at, role, project_id): (
+                bool,
+                String,
+                Option<DocumentRole>,
+                Option<String>,
+            ) = workspace
+                .connection
+                .prepare_cached(
+                    "SELECT trashed, updated_at, role, project_id FROM documents WHERE id = ?1",
+                )?
+                .query_row([id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .optional()?
+                .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))?;
+            ensure_project_active_opt(&workspace.connection, project_id.as_deref())?;
+            if trashed {
                 return Err(Error::DocumentTrashed(id.to_owned()));
             }
-            if let (Some(role), Some(title)) = (current.role, &patch.title) {
+            if let (Some(role), Some(title)) = (role, &patch.title) {
                 role.validate_title(title.as_deref())?;
             }
             if let Some(expected) = &patch.expected_updated_at
-                && *expected != current.updated_at
+                && *expected != updated_at
             {
                 return Err(Error::DocumentChanged(id.to_owned()));
             }
-            let body_to_index = patch.body.clone();
-            let summary_changes = match &patch.summary {
-                Some(summary) => workspace.connection.execute(
-                    "UPDATE documents SET summary = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0 AND summary IS NOT ?2",
-                    params![id, summary.as_deref().and_then(one_line_summary)],
-                )?,
-                None => 0,
-            };
-            let changes = summary_changes + match (patch.title, patch.body) {
-            (Some(title), Some(body)) => workspace.connection.execute("UPDATE documents SET title = ?2, body = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0", params![id, title, body])?,
-            (Some(title), None) => workspace.connection.execute("UPDATE documents SET title = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0", params![id, title])?,
-            (None, Some(body)) => workspace.connection.execute("UPDATE documents SET body = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0", params![id, body])?,
-            (None, None) => 0,
-        };
-            let document = workspace.show_document(id)?;
-            if changes == 0 && document.trashed {
-                return Err(Error::DocumentTrashed(id.to_owned()));
+            if let Some(summary) = &patch.summary {
+                workspace
+                    .connection
+                    .prepare_cached(
+                        "UPDATE documents SET summary = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0 AND summary IS NOT ?2",
+                    )?
+                    .execute(params![id, summary.as_deref().and_then(one_line_summary)])?;
             }
-            if let Some(body) = body_to_index {
-                crate::document_links::index_body(&workspace.connection, id, &body)?;
+            match (&patch.title, patch.body.as_deref()) {
+                (Some(title), Some(body)) => {
+                    workspace
+                        .connection
+                        .prepare_cached(
+                            "UPDATE documents SET title = ?2, body = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0",
+                        )?
+                        .execute(params![id, title, body])?;
+                }
+                (Some(title), None) => {
+                    workspace
+                        .connection
+                        .prepare_cached(
+                            "UPDATE documents SET title = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0",
+                        )?
+                        .execute(params![id, title])?;
+                }
+                (None, Some(body)) => {
+                    workspace
+                        .connection
+                        .prepare_cached(
+                            "UPDATE documents SET body = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1 AND trashed = 0",
+                        )?
+                        .execute(params![id, body])?;
+                }
+                (None, None) => {}
+            }
+            if let Some(body) = patch.body.as_deref() {
+                crate::document_links::index_body(&workspace.connection, id, body)?;
             }
             workspace.show_document(id)
         })
@@ -1150,25 +1184,54 @@ impl Workspace {
 
     pub fn set_document_trashed(&mut self, id: &str, trashed: bool) -> Result<Document, Error> {
         self.in_write_scope(|workspace| {
-            let current = workspace.show_document(id)?;
+            let mut current = workspace.show_document(id)?;
             ensure_document_project_active(&workspace.connection, &current)?;
-            workspace.connection.execute(
-                "UPDATE documents SET trashed = ?2 WHERE id = ?1 AND trashed <> ?2",
-                params![id, trashed],
-            )?;
-            workspace.show_document(id)
+            workspace
+                .connection
+                .prepare_cached(
+                    "UPDATE documents SET trashed = ?2 WHERE id = ?1 AND trashed <> ?2",
+                )?
+                .execute(params![id, trashed])?;
+            current.trashed = trashed;
+            Ok(current)
         })
     }
+}
+
+fn ensure_document_exists(connection: &rusqlite::Connection, id: &str) -> Result<(), Error> {
+    connection
+        .prepare_cached("SELECT 1 FROM documents WHERE id = ?1")?
+        .query_row([id], |_| Ok(()))
+        .optional()?
+        .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
+}
+
+fn read_document_project_id(
+    connection: &rusqlite::Connection,
+    id: &str,
+) -> Result<Option<String>, Error> {
+    connection
+        .prepare_cached("SELECT project_id FROM documents WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))
+}
+
+fn ensure_project_active_opt(
+    connection: &rusqlite::Connection,
+    project_id: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(project_id) = project_id {
+        crate::projects::ensure_active(connection, project_id)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_document_project_active(
     connection: &rusqlite::Connection,
     document: &Document,
 ) -> Result<(), Error> {
-    if let Some(project_id) = &document.project_id {
-        crate::projects::ensure_active(connection, project_id)?;
-    }
-    Ok(())
+    ensure_project_active_opt(connection, document.project_id.as_deref())
 }
 
 #[cfg(test)]

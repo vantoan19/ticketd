@@ -378,7 +378,8 @@ fn candidates(
     let canonical_root = read_contents
         .then(|| crate::attachment_previews::canonical_attachment_root(tx).ok())
         .flatten();
-    let mut found = Vec::with_capacity(files.len());
+    let mut prepared: Vec<(Attachment, Vec<FileRevision>, Option<SnapshotData>)> =
+        Vec::with_capacity(files.len());
     for file in files {
         let mut history = revisions_by_file.remove(&file.id).unwrap_or_default();
         let snapshot = need_snapshots.then(|| {
@@ -443,13 +444,71 @@ fn candidates(
         }
         history.sort_by_key(|revision| !revision.entry.current);
         history.retain(|revision| revision.ensure_available().is_ok());
+        prepared.push((file, history, snapshot));
+    }
+
+    let mut digests_by_file: Vec<Vec<Option<String>>> = Vec::new();
+    if read_contents && let Some(root) = canonical_root.as_deref() {
+        let mut jobs: Vec<(usize, usize, Attachment)> = Vec::new();
+        for (file_idx, (file, history, _)) in prepared.iter().enumerate() {
+            if history.len() <= 1 {
+                continue;
+            }
+            let mut counts: HashMap<(u64, &str), usize> = HashMap::with_capacity(history.len());
+            for rev in history {
+                *counts
+                    .entry((rev.entry.size_bytes, rev.entry.filename.as_str()))
+                    .or_insert(0) += 1;
+            }
+            for (rev_idx, rev) in history.iter().enumerate() {
+                if counts
+                    .get(&(rev.entry.size_bytes, rev.entry.filename.as_str()))
+                    .is_some_and(|&count| count > 1)
+                {
+                    jobs.push((file_idx, rev_idx, rev.snapshot(file.clone())));
+                }
+            }
+        }
+        if !jobs.is_empty() {
+            let mut job_digests: Vec<Option<String>> = vec![None; jobs.len()];
+            if jobs.len() < 2 {
+                for ((_, _, snapshot), out) in jobs.iter().zip(job_digests.iter_mut()) {
+                    *out = hash_snapshot(root, snapshot);
+                }
+            } else {
+                let workers = crate::attachment_previews::io_worker_count(jobs.len());
+                let chunk_size = jobs.len().div_ceil(workers);
+                std::thread::scope(|scope| {
+                    for (job_chunk, out_chunk) in jobs
+                        .chunks(chunk_size)
+                        .zip(job_digests.chunks_mut(chunk_size))
+                    {
+                        scope.spawn(move || {
+                            for ((_, _, snapshot), out) in
+                                job_chunk.iter().zip(out_chunk.iter_mut())
+                            {
+                                *out = hash_snapshot(root, snapshot);
+                            }
+                        });
+                    }
+                });
+            }
+            digests_by_file.resize_with(prepared.len(), Vec::new);
+            for ((file_idx, rev_idx, _), digest) in jobs.into_iter().zip(job_digests) {
+                let slot = &mut digests_by_file[file_idx];
+                if slot.is_empty() {
+                    slot.resize(prepared[file_idx].1.len(), None);
+                }
+                slot[rev_idx] = digest;
+            }
+        }
+    }
+
+    let mut found = Vec::with_capacity(prepared.len());
+    for (file_idx, (file, mut history, snapshot)) in prepared.into_iter().enumerate() {
         if history.len() > 1 {
-            drop_copies(
-                canonical_root.as_deref(),
-                &file,
-                &mut history,
-                read_contents,
-            );
+            let file_digests = digests_by_file.get(file_idx).map_or(&[][..], Vec::as_slice);
+            drop_copies(&mut history, read_contents, file_digests);
         }
         history.sort_by(|a, b| {
             (&a.entry.saved_at, a.entry.current).cmp(&(&b.entry.saved_at, b.entry.current))
@@ -473,6 +532,12 @@ fn candidates(
         });
     }
     Ok(found)
+}
+
+fn hash_snapshot(root: &Path, snapshot: &Attachment) -> Option<String> {
+    let (_, mut bytes) =
+        crate::attachment_previews::open_retained_snapshot_under(root, snapshot).ok()?;
+    backup_archive::digest(&mut bytes).ok()
 }
 
 fn push_file_revision(
@@ -506,56 +571,29 @@ fn push_file_revision(
 /// Keeping a version copies its bytes into a second revision. That is not another step of
 /// the File's history, so only the current or first of identical revisions stays.
 fn drop_copies(
-    canonical_root: Option<&Path>,
-    file: &Attachment,
     history: &mut Vec<FileRevision>,
     read_contents: bool,
+    file_digests: &[Option<String>],
 ) {
-    history.sort_by_key(|revision| !revision.entry.current);
     let alike = |a: &FileRevision, b: &FileRevision| {
         a.entry.size_bytes == b.entry.size_bytes && a.entry.filename == b.entry.filename
     };
-    let mut digests: Vec<Option<Option<String>>> = if read_contents {
-        vec![None; history.len()]
-    } else {
-        Vec::new()
-    };
-    let compute_digest = |revision: &FileRevision| -> Option<String> {
-        let root = canonical_root?;
-        let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(
-            root,
-            &revision.snapshot(file.clone()),
-        )
-        .ok()?;
-        backup_archive::digest(&mut bytes).ok()
-    };
-    let mut index = 1;
-    while index < history.len() {
+    let mut keep = vec![true; history.len()];
+    for index in 1..history.len() {
         let copy = if !read_contents {
             let revision = &history[index];
-            history[..index]
-                .iter()
-                .any(|earlier| alike(earlier, revision))
+            (0..index).any(|earlier| keep[earlier] && alike(&history[earlier], revision))
         } else {
             let mut matched = false;
-            for earlier_idx in 0..index {
-                if !alike(&history[earlier_idx], &history[index]) {
+            for earlier in 0..index {
+                if !keep[earlier] || !alike(&history[earlier], &history[index]) {
                     continue;
                 }
-                if digests[earlier_idx].is_none() {
-                    digests[earlier_idx] = Some(compute_digest(&history[earlier_idx]));
-                }
-                if digests[earlier_idx]
-                    .as_ref()
-                    .and_then(Option::as_deref)
-                    .is_none()
-                {
+                let Some(earlier_digest) = file_digests.get(earlier).and_then(Option::as_deref)
+                else {
                     continue;
-                }
-                if digests[index].is_none() {
-                    digests[index] = Some(compute_digest(&history[index]));
-                }
-                if digests[earlier_idx] == digests[index] {
+                };
+                if file_digests.get(index).and_then(Option::as_deref) == Some(earlier_digest) {
                     matched = true;
                     break;
                 }
@@ -563,14 +601,11 @@ fn drop_copies(
             matched
         };
         if copy {
-            history.remove(index);
-            if read_contents {
-                digests.remove(index);
-            }
-        } else {
-            index += 1;
+            keep[index] = false;
         }
     }
+    let mut iter = keep.into_iter();
+    history.retain(|_| iter.next().unwrap_or(true));
 }
 
 #[derive(Default)]

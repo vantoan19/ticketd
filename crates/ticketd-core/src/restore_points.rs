@@ -139,7 +139,7 @@ fn checked_daily_point(
     let today = now.date_naive().to_string();
     let mut points = records(folder)?
         .into_iter()
-        .map(|(_, record)| record)
+        .map(|point| point.record)
         .filter(|record| record.kind == RestorePointKind::Daily && record.local_date == today)
         .peekable();
     Ok(points.peek().is_some().then(|| {
@@ -276,11 +276,54 @@ impl Workspace {
     /// first, with what they cost on disk.
     pub fn restore_points(&self) -> Result<RestorePointList, Error> {
         let folder = self.restore_points_folder()?;
-        let mut points = Vec::new();
-        let mut total_bytes = 0;
-        let (present_files, shared_bytes) = scan_shared_files(&folder.join(SHARED_FILES_FOLDER));
-        for (stem, record) in records(&folder)? {
-            let size_bytes = fs::metadata(point_file(&folder, &stem)).map_or(0, |m| m.len());
+        let safety_copies = self.safety_backups()?;
+        let shared_dir = folder.join(SHARED_FILES_FOLDER);
+        let mut shared_result: (HashSet<String>, u64) = (HashSet::new(), 0);
+        let mut scanned: Result<Vec<ScannedPoint>, Error> = Ok(Vec::new());
+        let mut safety_summaries: Vec<Option<WorkspaceSummary>> = vec![None; safety_copies.len()];
+        std::thread::scope(|scope| {
+            let shared_ref = &shared_dir;
+            let shared_out = &mut shared_result;
+            scope.spawn(move || {
+                *shared_out = scan_shared_files(shared_ref);
+            });
+            if safety_copies.len() >= 2 {
+                let workers = crate::attachment_previews::io_worker_count(safety_copies.len());
+                let chunk_size = safety_copies.len().div_ceil(workers);
+                for (copy_chunk, out_chunk) in safety_copies
+                    .chunks(chunk_size)
+                    .zip(safety_summaries.chunks_mut(chunk_size))
+                {
+                    scope.spawn(move || {
+                        for (copy, out) in copy_chunk.iter().zip(out_chunk.iter_mut()) {
+                            *out = summarize_safety_copy(&copy.path);
+                        }
+                    });
+                }
+                scanned = records(&folder);
+            } else if let Some((copy, out)) =
+                safety_copies.first().zip(safety_summaries.first_mut())
+            {
+                let folder_ref = &folder;
+                let scanned_out = &mut scanned;
+                scope.spawn(move || {
+                    *scanned_out = records(folder_ref);
+                });
+                *out = summarize_safety_copy(&copy.path);
+            } else {
+                scanned = records(&folder);
+            }
+        });
+        let (present_files, shared_bytes) = shared_result;
+        let scanned = scanned?;
+        let mut points = Vec::with_capacity(scanned.len() + safety_copies.len());
+        let mut total_bytes = shared_bytes;
+        for ScannedPoint {
+            stem,
+            record,
+            size_bytes,
+        } in scanned
+        {
             total_bytes += size_bytes;
             let missing = record
                 .files
@@ -298,16 +341,8 @@ impl Workspace {
                 update_version: None,
             });
         }
-        total_bytes += shared_bytes;
-        for copy in self.safety_backups()? {
+        for (copy, summary) in safety_copies.into_iter().zip(safety_summaries) {
             total_bytes += copy.size_bytes;
-            let summary = Connection::open_with_flags(
-                &copy.path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .map_err(Error::from)
-            .and_then(|connection| summarize(&connection))
-            .ok();
             points.push(RestorePoint {
                 kind: match copy.kind {
                     crate::SafetyBackupKind::Safety => RestorePointKind::Safety,
@@ -447,15 +482,56 @@ fn lock(folder: &Path, wait: bool) -> Result<Option<File>, Error> {
     Ok(None)
 }
 
+fn summarize_safety_copy(path: &str) -> Option<WorkspaceSummary> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(Error::from)
+    .and_then(|connection| summarize(&connection))
+    .ok()
+}
+
+struct ScannedPoint {
+    stem: String,
+    record: Record,
+    size_bytes: u64,
+}
+
 /// The points in a folder: those with a readable record, and those whose record is there but
 /// cannot be read.
 struct Found {
-    /// (file stem, record), newest first.
-    points: Vec<(String, Record)>,
+    /// Readable points, newest first.
+    points: Vec<ScannedPoint>,
     /// Stems of points whose record is damaged. They were finished once, so they are not
     /// cleared as unfinished and what they need is not pruned; they are not listed, as
     /// nothing is known about them.
     unreadable: BTreeSet<String>,
+}
+
+enum ScanEntry {
+    Skip,
+    Point(ScannedPoint),
+    Unreadable(String),
+}
+
+fn inspect_record(folder: &Path, stem: &str, json_path: &Path) -> Result<ScanEntry, Error> {
+    let Some(size_bytes) = file_size(&point_file(folder, stem))? else {
+        return Ok(ScanEntry::Skip);
+    };
+    Ok(
+        match fs::read(json_path)
+            .map_err(Error::from)
+            .and_then(|bytes| Ok(serde_json::from_slice::<Record>(&bytes)?))
+        {
+            Ok(record) => ScanEntry::Point(ScannedPoint {
+                stem: stem.to_owned(),
+                record,
+                size_bytes,
+            }),
+            Err(_) => ScanEntry::Unreadable(stem.to_owned()),
+        },
+    )
 }
 
 fn scan(folder: &Path) -> Result<Found, Error> {
@@ -469,8 +545,7 @@ fn scan(folder: &Path) -> Result<Found, Error> {
         }
         Err(error) => return Err(io(error)),
     };
-    let mut points = Vec::new();
-    let mut unreadable = BTreeSet::new();
+    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries {
         let path = entry.map_err(io)?.path();
         let Some(stem) = path
@@ -481,26 +556,55 @@ fn scan(folder: &Path) -> Result<Found, Error> {
         else {
             continue;
         };
-        if !is_file(&point_file(folder, stem))? {
-            continue;
-        }
-        match fs::read(&path)
-            .map_err(Error::from)
-            .and_then(|bytes| Ok(serde_json::from_slice::<Record>(&bytes)?))
-        {
-            Ok(record) => points.push((stem.to_owned(), record)),
-            Err(_) => {
-                unreadable.insert(stem.to_owned());
+        candidates.push((stem.to_owned(), path));
+    }
+    let inspected: Vec<Result<ScanEntry, Error>> = if candidates.len() < 4 {
+        candidates
+            .iter()
+            .map(|(stem, path)| inspect_record(folder, stem, path))
+            .collect()
+    } else {
+        let workers = crate::attachment_previews::io_worker_count(candidates.len());
+        let chunk_size = candidates.len().div_ceil(workers);
+        let mut results: Vec<Option<Result<ScanEntry, Error>>> =
+            (0..candidates.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            for (cand_chunk, out_chunk) in candidates
+                .chunks(chunk_size)
+                .zip(results.chunks_mut(chunk_size))
+            {
+                scope.spawn(move || {
+                    for ((stem, path), out) in cand_chunk.iter().zip(out_chunk.iter_mut()) {
+                        *out = Some(inspect_record(folder, stem, path));
+                    }
+                });
+            }
+        });
+        results.into_iter().flatten().collect()
+    };
+    let mut points = Vec::new();
+    let mut unreadable = BTreeSet::new();
+    for outcome in inspected {
+        match outcome? {
+            ScanEntry::Skip => {}
+            ScanEntry::Point(point) => points.push(point),
+            ScanEntry::Unreadable(stem) => {
+                unreadable.insert(stem);
             }
         }
     }
-    points.sort_by(|a, b| b.1.saved_at.cmp(&a.1.saved_at).then(b.0.cmp(&a.0)));
+    points.sort_by(|a, b| {
+        b.record
+            .saved_at
+            .cmp(&a.record.saved_at)
+            .then(b.stem.cmp(&a.stem))
+    });
     Ok(Found { points, unreadable })
 }
 
-/// The finished points as (file stem, record), newest first. A record that cannot be read
-/// leaves its point out of the list and out of the retention, so it is never deleted.
-fn records(folder: &Path) -> Result<Vec<(String, Record)>, Error> {
+/// The finished points, newest first. A record that cannot be read leaves its point out of
+/// the list and out of the retention, so it is never deleted.
+fn records(folder: &Path) -> Result<Vec<ScannedPoint>, Error> {
     Ok(scan(folder)?.points)
 }
 
@@ -555,7 +659,7 @@ fn clear_unfinished(folder: &Path) -> Result<(), Error> {
     let finished: BTreeSet<String> = found
         .points
         .into_iter()
-        .map(|(stem, _)| stem)
+        .map(|point| point.stem)
         .chain(found.unreadable)
         .collect();
     for entry in fs::read_dir(folder).map_err(io)? {
@@ -589,22 +693,22 @@ fn prune(folder: &Path) -> Result<(), Error> {
         points: all,
         unreadable,
     } = scan(folder)?;
-    for (stem, _) in all.iter().skip(RESTORE_POINTS_KEPT) {
+    for point in all.iter().skip(RESTORE_POINTS_KEPT) {
         // The record goes first: a point without one is cleared as unfinished.
-        fs::remove_file(record_file(folder, stem)).map_err(io)?;
-        let _ = fs::remove_file(point_file(folder, stem));
+        fs::remove_file(record_file(folder, &point.stem)).map_err(io)?;
+        let _ = fs::remove_file(point_file(folder, &point.stem));
     }
     let mut needed: HashSet<String> = all
         .iter()
         .take(RESTORE_POINTS_KEPT)
-        .flat_map(|(_, record)| record.files.iter().cloned())
+        .flat_map(|point| point.record.files.iter().cloned())
         .collect();
     // A record can parse and still name the wrong files, so every retained point's own
     // verified inventory counts too.
     let retained: Vec<PathBuf> = all
         .iter()
         .take(RESTORE_POINTS_KEPT)
-        .map(|(stem, _)| point_file(folder, stem))
+        .map(|point| point_file(folder, &point.stem))
         .chain(unreadable.iter().map(|stem| point_file(folder, stem)))
         .collect();
     if retained.len() <= 1 {
@@ -705,17 +809,18 @@ fn check_and_hashes(path: &Path) -> Result<CheckedPoint, Error> {
     })
 }
 
-/// Whether `path` is a file. Only "not there" means no: a path that cannot be read at all
-/// is an error, so that nothing is cleared on the strength of it.
-fn is_file(path: &Path) -> Result<bool, Error> {
+/// The size of `path` when it is a file, or `None` when not there or not a file.
+/// Only "not there" means absent: a path that cannot be read at all is an error,
+/// so that nothing is cleared on the strength of it.
+fn file_size(path: &Path) -> Result<Option<u64>, Error> {
     match fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(metadata) => Ok(metadata.is_file().then_some(metadata.len())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(io(error)),
     }
 }
 
-/// [`is_file`], for a folder.
+/// [`file_size`], for a folder.
 fn is_directory(path: &Path) -> Result<bool, Error> {
     match fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
