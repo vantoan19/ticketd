@@ -226,6 +226,8 @@ test("an outside update stays well below 10,000 component draws with Files, Tick
       return {
         entries: [],
         reviews: [],
+        busy_tickets: ["T-KQ3"],
+        closed_chat_tickets: ["T-KQ4"],
         reminders: [{ reference: "T-KQ1", due_at: "2020-01-01T00:00:00Z" }],
       };
     if (command === "sync_conflicts")

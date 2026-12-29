@@ -240,11 +240,17 @@ function failedChat(previous: ChatRead, reason: unknown): ChatRead {
 
 /**
  * What reads the same keeps its object, so nothing that shows it is drawn again.
- * `keepUnchanged` takes every Map for a new one, so a Map is compared by its entries.
+ * Compare Maps and Sets by contents before sharing the rest of the snapshot.
  */
 function keepRead<TRead extends object>(last: TRead, next: TRead): TRead {
   const parts = Object.entries(next).map(([name, value]) => {
     const before = last[name as keyof TRead];
+    if (before instanceof Set && value instanceof Set) {
+      const unchanged =
+        before.size === value.size &&
+        [...value].every((item) => before.has(item));
+      return [name, unchanged ? before : value];
+    }
     if (!(before instanceof Map) || !(value instanceof Map))
       return [name, value];
     const entries = [...before];
