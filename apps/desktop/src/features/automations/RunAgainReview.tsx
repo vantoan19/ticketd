@@ -27,7 +27,7 @@ export function RunAgainReview({
   onClose: () => void;
   onRunAgain: () => void;
   returnFocus: RefObject<HTMLButtonElement | null>;
-  error?: string;
+  error: string | undefined;
 }) {
   const [linkFailure, setLinkFailure] = useState<FailureDescription | null>(
     null,
