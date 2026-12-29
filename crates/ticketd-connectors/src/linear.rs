@@ -24,9 +24,9 @@ use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolS
 const MCP: &str = "https://mcp.linear.app/mcp";
 const GRAPHQL: &str = "https://api.linear.app/graphql";
 const DEADLINE: Duration = Duration::from_secs(30);
-const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
-const TOOL_PAGE_LIMIT: usize = 100;
-const TOOL_COUNT_LIMIT: usize = 2048;
+pub(crate) const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
+pub(crate) const TOOL_PAGE_LIMIT: usize = 100;
+pub(crate) const TOOL_COUNT_LIMIT: usize = 2048;
 
 /// Linear's connector uses the services' published endpoints. Alternate
 /// addresses are available only to the loopback protocol tests.
@@ -132,10 +132,10 @@ async fn discover(
         }
         // Linear's explicit read list takes precedence over server hints.
         // New and unfamiliar tools are treated as changes.
-        let kind = match name {
-            "search_issues" | "list_issues" | "get_issue" | "list_projects" | "get_project"
-            | "list_comments" | "list_teams" | "get_team" => ToolKind::Read,
-            _ => ToolKind::Change,
+        let kind = if crate::reads::linear::is_reviewed_tool(name) {
+            ToolKind::Read
+        } else {
+            ToolKind::Change
         };
         tools.push(ToolShape {
             name: name.to_owned(),
