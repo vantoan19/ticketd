@@ -330,11 +330,14 @@ function TodayListContent({
     row.source.status !== "Canceled" &&
     row.source.status !== "Duplicate";
   const done = rows.filter((row) => row.tick?.done && counts(row));
-  const doneReferences = new Set(done.map(({ source }) => source.reference));
+  // A personal untick can keep a listed to-do open after its ticket closes.
+  const listedReferences = new Set(
+    [...open, ...done].map(({ source }) => source.reference),
+  );
   const completed =
     bucket === undefined
       ? (list.completed_tickets ?? []).filter(
-          ({ reference }) => !doneReferences.has(reference),
+          ({ reference }) => !listedReferences.has(reference),
         )
       : [];
   const doneCount = done.length + completed.length;
@@ -345,8 +348,8 @@ function TodayListContent({
     ...(occupied ?? []),
   ]);
   for (const { reference } of completed) openReferences.delete(reference);
-  for (const reference of doneReferences)
-    if (reference) openReferences.delete(reference);
+  for (const { source } of done)
+    if (source.reference) openReferences.delete(source.reference);
   const [hidden, setHidden] = useState(
     () =>
       new Set(open.length > 7 ? open.slice(5).map(({ todo }) => todo.id) : []),

@@ -679,6 +679,38 @@ test("puts delegated and linked work in Working now without duplicate to-dos or 
   ).toHaveLength(0);
 });
 
+test("counts an explicitly unticked ticket once even after the ticket moves to Done", async () => {
+  const day = "2026-12-29";
+  const ticket = { title: "Print labels", reference: "T-AB42" };
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [
+      {
+        todo: {
+          id: "todo",
+          target: { type: "record", kind: "ticket", id: "ticket" },
+          bucket: { date: day },
+          origin: { actor: null },
+          note: null,
+        },
+        source: { ...ticket, status: "Done" },
+        tick: null,
+      },
+    ],
+    completed_tickets: [ticket, { title: "Post samples", reference: "T-AB43" }],
+  });
+  render(<Today />, { wrapper: TestReads });
+  expect(await screen.findByText("1 to-do left")).toBeTruthy();
+  expect(screen.getByText(/1 of 2 done/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  expect(
+    screen.getByRole("checkbox", { name: "Tick Print labels" }),
+  ).toBeTruthy();
+  const done = within(screen.getByRole("list", { name: "Done" }));
+  expect(done.queryByText("Print labels")).toBeNull();
+  expect(done.getByText("Post samples")).toBeTruthy();
+});
+
 test("counts and opens an unlisted ticket completed today", async () => {
   bridge.list.mockResolvedValue({
     day: "2026-12-29",
