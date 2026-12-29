@@ -87,9 +87,7 @@ pub struct BrowserRevocation {
 impl BrowserRevocation {
     pub(in crate::connector_setup) fn new(address: String, grant: BrowserGrant) -> Option<Self> {
         let endpoint = grant.revocation_endpoint.as_deref()?;
-        if !secure_endpoint(&address, endpoint) {
-            return None;
-        }
+        secure_browser_endpoint(&address, endpoint)?;
         Some(Self { address, grant })
     }
 
@@ -120,9 +118,7 @@ fn post<'a>(
     mut fields: Vec<(&'a str, &'a str)>,
     timeout: Duration,
 ) -> Option<(u16, Vec<u8>)> {
-    if !secure_endpoint(address, endpoint) {
-        return None;
-    }
+    let endpoint = secure_browser_endpoint(address, endpoint)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -135,7 +131,7 @@ fn post<'a>(
         )
         .build()
         .into();
-    let mut request = agent.post(endpoint);
+    let mut request = agent.post(endpoint.as_str());
     match grant.auth_method {
         BrowserClientAuth::None => fields.push(("client_id", &grant.client_id)),
         BrowserClientAuth::ClientSecretBasic => {
@@ -167,7 +163,8 @@ fn post<'a>(
     })
 }
 
-fn secure_endpoint(address: &str, endpoint: &str) -> bool {
+/// Validates a discovered OAuth endpoint before a browser flow or renewal uses it.
+pub fn secure_browser_endpoint(address: &str, endpoint: &str) -> Option<Url> {
     fn loopback(url: &Url) -> bool {
         match url.host() {
             Some(Host::Domain("localhost")) => true,
@@ -176,15 +173,14 @@ fn secure_endpoint(address: &str, endpoint: &str) -> bool {
             _ => false,
         }
     }
-    let Ok(url) = Url::parse(endpoint) else {
-        return false;
-    };
+    let url = Url::parse(endpoint).ok()?;
     let local = loopback(&url);
     let allow_local = Url::parse(address).is_ok_and(|address| loopback(&address));
-    url.has_host()
+    (url.has_host()
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
         && (url.scheme() == "https" && (!local || allow_local)
-            || url.scheme() == "http" && local && allow_local)
+            || url.scheme() == "http" && local && allow_local))
+        .then_some(url)
 }

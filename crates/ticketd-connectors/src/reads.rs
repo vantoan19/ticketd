@@ -270,9 +270,14 @@ struct Entry {
 struct Calls {
     entries: HashMap<Uuid, Entry>,
     aliases: HashMap<Uuid, Uuid>,
+    change_replies: HashMap<Uuid, changes::CachedReply>,
 }
 
 impl Calls {
+    fn len(&self) -> usize {
+        self.entries.len() + self.aliases.len() + self.change_replies.len()
+    }
+
     fn prune(&mut self, reserve: usize) {
         let mut completed = Vec::new();
         let mut total = 0;
@@ -285,18 +290,25 @@ impl Calls {
                     .and_then(|result| result.answer.as_ref())
                     .map_or(0, String::len);
                 total += bytes;
-                completed.push((finished, *id, bytes));
+                completed.push((finished, *id, bytes, false));
             }
         }
+        for (id, reply) in &self.change_replies {
+            let bytes = reply.bytes();
+            total += bytes;
+            completed.push((reply.finished, *id, bytes, true));
+        }
         completed.sort_unstable();
-        for (_, id, bytes) in completed {
-            if total <= MAX_ANSWER_MEMORY
-                && self.entries.len() + self.aliases.len() + reserve <= MAX_ENTRIES
-            {
+        for (_, id, bytes, change) in completed {
+            if total <= MAX_ANSWER_MEMORY && self.len() + reserve <= MAX_ENTRIES {
                 break;
             }
-            self.entries.remove(&id);
-            self.aliases.retain(|_, original| *original != id);
+            if change {
+                self.change_replies.remove(&id);
+            } else {
+                self.entries.remove(&id);
+                self.aliases.retain(|_, original| *original != id);
+            }
             total -= bytes;
         }
     }
@@ -514,34 +526,39 @@ impl ReadBroker {
         let store = self.open_workspace.clone();
         let caller = admission.caller.clone();
         let context = tokio::task::spawn_blocking(move || {
-            let workspace = store().ok()?;
-            workspace
-                .read(|workspace| {
-                    let chat = workspace.chat(&caller.chat_id)?;
-                    let generation = workspace.chat_change_cursor()?.0;
-                    let recorded = if workspace.connector_call_exists(id)? {
-                        Some(workspace.has_connector_call(
-                            &caller.chat_id,
-                            caller.run_id.as_deref(),
-                            id,
-                        )?)
-                    } else {
-                        None
-                    };
-                    Ok(chat
-                        .active_turn
-                        .filter(|_| !chat.trashed)
-                        .map(|turn| (turn.id, recorded, generation)))
-                })
-                .ok()
-                .flatten()
+            store()?.read(|workspace| {
+                let chat = workspace.chat(&caller.chat_id)?;
+                let generation = workspace.chat_change_cursor()?.0;
+                let recorded = if workspace.connector_call_exists(id)? {
+                    Some(workspace.has_connector_call(
+                        &caller.chat_id,
+                        caller.run_id.as_deref(),
+                        id,
+                    )?)
+                } else {
+                    None
+                };
+                Ok(chat
+                    .active_turn
+                    .filter(|_| !chat.trashed)
+                    .map(|turn| (turn.id, recorded, generation)))
+            })
         })
         .await;
-        let Ok(Some((turn, recorded, generation))) = context else {
-            return AppReply::error(
-                "no_active_chat",
-                "Open the Workspace and run this command in an active Chat turn.",
-            );
+        let (turn, recorded, generation) = match context {
+            Ok(Ok(Some(context))) => context,
+            Ok(Ok(None)) => {
+                return AppReply::error(
+                    "no_active_chat",
+                    "Run this command in an active Chat turn.",
+                );
+            }
+            _ => {
+                return AppReply::error(
+                    "workspace_error",
+                    "Open the Workspace before calling this connector.",
+                );
+            }
         };
         if !admission.is_current() || *self.shutdown.borrow() {
             return app_error(ReadError::stopped());
@@ -573,7 +590,7 @@ impl ReadBroker {
                 .flatten()
             {
                 // The CLI printed this command's id before hearing from the app.
-                if calls.entries.len() + calls.aliases.len() >= MAX_ENTRIES {
+                if calls.len() >= MAX_ENTRIES {
                     return AppReply::error(
                         "busy",
                         "Too many connector call IDs. Use the ID printed by the original call.",
@@ -583,7 +600,7 @@ impl ReadBroker {
                 (result, None)
             } else {
                 calls.prune(1);
-                if calls.entries.len() + calls.aliases.len() >= MAX_ENTRIES {
+                if calls.len() >= MAX_ENTRIES {
                     return AppReply::error(
                         "busy",
                         "Too many active connector calls. Wait for a result and try again.",
@@ -924,7 +941,7 @@ fn bound_answer(mut answer: String) -> (String, bool) {
     let truncated = answer.len() > MAX_ANSWER_BYTES;
     if truncated {
         answer.truncate(answer.floor_char_boundary(MAX_ANSWER_BYTES));
-        answer.shrink_to_fit();
     }
+    answer.shrink_to_fit();
     (answer, truncated)
 }

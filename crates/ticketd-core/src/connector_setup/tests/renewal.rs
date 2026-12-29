@@ -246,16 +246,29 @@ fn oauth_refusal_ends_the_sign_in_but_service_and_network_failures_preserve_it()
 fn a_temporary_renewal_failure_only_falls_back_to_an_unrefused_token_with_time_left() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.ticketd");
-    let workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
     let server = OAuthServer::new();
     install(&workspace, &server, Some(expires_in(55)));
-    let saved = workspace.linear_credentials(server.address).unwrap();
+    let address = server.address;
+    let saved = workspace.linear_credentials(address).unwrap();
     drop(workspace);
     drop(server);
     let usable = saved.read().unwrap();
     assert_eq!(usable.access_token(), OLD_ACCESS);
     assert!(matches!(
         saved.refused(&usable),
+        Err(ConnectorCredentialError::NotNow(_))
+    ));
+    let reopened = open(&path, &keychain);
+    assert_eq!(
+        reopened.linear_connector().unwrap().status,
+        PluginConnectorStatus::Connected
+    );
+    let reopened_credentials = reopened.linear_credentials(address).unwrap();
+    drop(reopened);
+    assert!(matches!(
+        reopened_credentials.read(),
         Err(ConnectorCredentialError::NotNow(_))
     ));
 }
@@ -391,4 +404,45 @@ fn a_rotation_that_could_not_be_saved_does_not_escape_the_keeper() {
             }
         });
     }
+}
+
+#[test]
+fn renewal_requires_a_distinct_token_after_refusal_even_after_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    let server = OAuthServer::new();
+    install(&workspace, &server, None);
+    let saved = workspace.linear_credentials(server.address).unwrap();
+    drop(workspace);
+    let refused = saved.read().unwrap();
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| {
+            server.reply(
+                200,
+                &format!(r#"{{"access_token":"{OLD_ACCESS}","token_type":"bearer"}}"#),
+            )
+        });
+        assert!(matches!(
+            saved.refused(&refused),
+            Err(ConnectorCredentialError::NotNow(_))
+        ));
+        assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+    });
+
+    let reopened = open(&path, &keychain);
+    let saved = reopened.linear_credentials(server.address).unwrap();
+    drop(reopened);
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| {
+            server.reply(
+                200,
+                &format!(r#"{{"access_token":"{NEW_ACCESS}","token_type":"bearer"}}"#),
+            )
+        });
+        assert_eq!(saved.read().unwrap().access_token(), NEW_ACCESS);
+        assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+    });
+    assert_eq!(saved.read().unwrap().access_token(), NEW_ACCESS);
 }

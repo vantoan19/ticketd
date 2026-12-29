@@ -4,7 +4,7 @@ mod credentials;
 mod storage;
 
 use credentials::StoredBrowserGrant;
-pub use credentials::oauth::BrowserRevocation;
+pub use credentials::oauth::{BrowserRevocation, secure_browser_endpoint};
 pub use credentials::{ConnectorCredential, ConnectorCredentialError, LinearCredentials};
 
 use std::{collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, time::Duration};

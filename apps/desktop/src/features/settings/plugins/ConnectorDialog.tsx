@@ -31,7 +31,7 @@ type BrowserStep =
   | { stage: "ready" | "opening" | "waiting"; host: string }
   | { stage: "connected"; connector: PluginConnector };
 
-type BrowserRun = { attemptId?: string };
+type BrowserRun = { attemptId?: string; cancellation?: Promise<boolean> };
 
 const keychainCopy =
   "The key stays in this computer’s keychain. On Linux without a keychain, it lasts until ticketd closes. The key never syncs and agents never see it.";
@@ -192,6 +192,14 @@ export function ConnectorDialog({
       setBrowserStep({ stage: "connected", connector: updated });
     } catch (reason) {
       if (browserRun.current !== run) return;
+      const failure = describeFailure(reason, `sign in to ${connector.name}`);
+      if (
+        failure.code === "browser_sign_in_cancelled" &&
+        (await run.cancellation?.catch(() => false))
+      ) {
+        return;
+      }
+      if (browserRun.current !== run) return;
       setBrowserStep({ stage: "failed" });
       showBrowserFailure(reason);
     } finally {
@@ -212,14 +220,20 @@ export function ConnectorDialog({
 
   async function leaveBrowser(useKey: boolean) {
     const run = browserRun.current;
+    if (run?.cancellation) return;
     try {
       if (run?.attemptId) {
-        const cancelled = await pluginsClient.cancelBrowser(run.attemptId);
+        run.cancellation = pluginsClient.cancelBrowser(run.attemptId);
+        const cancelled = await run.cancellation;
         // A finished grant may have reached the binding transaction while
         // the dialog was closing. Let its result finish updating the page.
-        if (!cancelled && browserStage === "waiting") return;
+        if (!cancelled && browserStage === "waiting") {
+          delete run.cancellation;
+          return;
+        }
       }
     } catch (reason) {
+      if (run) delete run.cancellation;
       if (browserRun.current === run) showBrowserFailure(reason);
       return;
     }

@@ -601,3 +601,53 @@ fn shared_template_file_populates_once_and_clones_identically() {
         Objects::read(&SCHEMA.scratch(FORMAT_VERSION).unwrap()).unwrap()
     );
 }
+
+#[test]
+fn connector_changes_upgrade_keeps_read_history_and_has_no_service_body_columns() {
+    let ordered = named::ordered(table::migrations(SCHEMA.storage)).unwrap();
+    let mut applied = BTreeSet::from(["connectors.calls".to_owned()]);
+    let mut workspace = SCHEMA
+        .scratch_with_migrations(FORMAT_VERSION, Some(&applied))
+        .unwrap();
+    workspace
+        .pragma_update(None, "foreign_keys", "OFF")
+        .unwrap();
+    workspace
+        .execute_batch(
+            "INSERT INTO connector_calls (id, connector, tool, kind, chat_id, turn_id,
+             state, target, link, started_at, ended_at)
+         VALUES ('read-1', 'development', 'read_note', 'read', 'chat', 'turn',
+             'made', 'Launch checklist', 'https://fixture.example.test/note', 'start', 'end');",
+        )
+        .unwrap();
+
+    applied.insert("connectors.changes".to_owned());
+    let transaction = workspace.transaction().unwrap();
+    named::apply(&transaction, &ordered, Some(&applied)).unwrap();
+    transaction.commit().unwrap();
+
+    let projected = workspace
+        .query_row(
+            "SELECT state, target, link FROM connector_calls WHERE id = 'read-1'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        projected,
+        (
+            "made".into(),
+            "Launch checklist".into(),
+            "https://fixture.example.test/note".into()
+        )
+    );
+    let schema = Objects::read(&workspace).unwrap();
+    assert!(!schema.columns.contains("connector_calls.answer"));
+    assert!(!schema.columns.contains("connector_calls.truncated"));
+}
