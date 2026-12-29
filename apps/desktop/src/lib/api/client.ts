@@ -483,6 +483,8 @@ export const projectSchema = lazySchema(() =>
     remote: z.string().nullish(),
     archived: z.boolean().optional(),
     status_source: projectStatusSourceSchema.optional(),
+    /** Private status names kept for saved references after a source change. */
+    retained_status_names: z.record(z.string(), z.string()).optional(),
     /** Its private statuses in order. Workspace statuses are read once. */
     statuses: z.array(projectStatusSchema).optional(),
     /** Its fields in order; absent while it has none. */

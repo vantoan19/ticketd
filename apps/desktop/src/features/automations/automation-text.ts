@@ -35,6 +35,10 @@ export function statusText(
       ?.flatMap((project) => project.statuses ?? [])
       .find((status) => status.id === id);
   if (found) return found.name;
+  for (const { retained_status_names: names } of projects ?? []) {
+    const retained = names && Object.hasOwn(names, id) ? names[id] : undefined;
+    if (retained) return retained;
+  }
   return projects?.length || workspaceStatuses?.length
     ? "a deleted status"
     : "a named status";

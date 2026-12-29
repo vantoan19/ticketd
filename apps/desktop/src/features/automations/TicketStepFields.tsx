@@ -215,8 +215,6 @@ export function ChangeTicketFields({
   const id = useId();
   const workspaceStatuses = useWorkspaceStatusColumns();
   const named = namedStatuses(projects, conditions, workspaceStatuses);
-  const chosen =
-    change.action === "set_status" ? change.project_status : undefined;
   const statusOptions = [
     ...STATUSES,
     ...named.map(({ id, kind, color, label, group }) => ({
@@ -225,23 +223,6 @@ export function ChangeTicketFields({
       group,
       icon: <StatusIcon status={kind} color={color} decorative />,
     })),
-    // One no longer offered stays named until another is picked.
-    ...(change.action === "set_status" &&
-    chosen &&
-    !named.some((status) => status.id === chosen)
-      ? [
-          {
-            value: chosen,
-            label: statusText(
-              change.status,
-              chosen,
-              projects,
-              workspaceStatuses,
-            ),
-            icon: <StatusIcon status={change.status} decorative />,
-          },
-        ]
-      : []),
   ];
   const setStatus = (value: string) => {
     const status = named.find((item) => item.id === value);
@@ -294,6 +275,12 @@ export function ChangeTicketFields({
             label="Status"
             icon={<StatusIcon status={change.status} decorative />}
             value={change.project_status ?? change.status}
+            missingValueLabel={statusText(
+              change.status,
+              change.project_status,
+              projects,
+              workspaceStatuses,
+            )}
             onValueChange={setStatus}
             options={statusOptions}
           />

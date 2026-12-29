@@ -646,3 +646,71 @@ test("Workspace statuses appear once beside private statuses and save exact IDs 
     }),
   ).toBeTruthy();
 });
+
+test("a dormant private status keeps its Automation label and stays out of choices", async () => {
+  vi.mocked(invoke).mockImplementation(async (command) =>
+    command === "list_projects"
+      ? [
+          {
+            ...PROJECTS[0],
+            status_source: "workspace",
+            retained_status_names: { "status-private": "Private review" },
+          },
+        ]
+      : [],
+  );
+  const steps = await open({
+    trigger: {
+      kind: "status_changed",
+      to: "In review",
+      from: null,
+      to_project_status: "status-private",
+    },
+    steps: [
+      {
+        id: "move",
+        kind: "change_ticket",
+        change: {
+          action: "set_status",
+          status: "In review",
+          project_status: "status-private",
+        },
+      },
+    ],
+  });
+  expect(triggerCard(steps).getAttribute("aria-label")).toBe(
+    "When the status changes: To Private review",
+  );
+  fireEvent.click(triggerCard(steps));
+  const triggerPanel = await screen.findByRole("complementary", {
+    name: "When the status changes",
+  });
+  fireEvent.keyDown(
+    within(triggerPanel).getByRole("button", { name: "To: Private review" }),
+    { key: "Enter" },
+  );
+  const menu = screen.getByRole("menu");
+  expect(
+    within(menu).queryByRole("menuitemradio", { name: "Private review" }),
+  ).toBeNull();
+  fireEvent.keyDown(menu, { key: "Escape" });
+
+  fireEvent.click(
+    within(steps).getByRole("button", {
+      name: /^Change ticket: Set status to Private review/,
+    }),
+  );
+  const action = await screen.findByRole("complementary", {
+    name: "Change ticket",
+  });
+  fireEvent.keyDown(
+    within(action).getByRole("combobox", { name: "Status: Private review" }),
+    { key: "Enter" },
+  );
+  const list = screen.getByRole("listbox");
+  expect(
+    within(list).queryByRole("option", { name: "Private review" }),
+  ).toBeNull();
+  expect(within(list).getByRole("option", { name: "In review" })).toBeTruthy();
+  expect(saved).toBeUndefined();
+});
