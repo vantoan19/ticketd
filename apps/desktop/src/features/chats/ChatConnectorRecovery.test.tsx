@@ -45,12 +45,12 @@ test.each([
       .mockResolvedValueOnce([connector])
       .mockResolvedValueOnce({ ...connector, status: "connected" });
     render(<ChatConnectorRecovery recovery={recovery} />);
-    fireEvent.click(screen.getByRole("button", { name: action, exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: action }));
     const dialog = within(await screen.findByRole("dialog", { name: title }));
     fireEvent.change(dialog.getByLabelText("Paste the key here"), {
       target: { value: "test-key" },
     });
-    fireEvent.click(dialog.getByRole("button", { name: action, exact: true }));
+    fireEvent.click(dialog.getByRole("button", { name: action }));
     expect(
       await screen.findByText(/Connected to Linear. Ask your agent/),
     ).toBeTruthy();
