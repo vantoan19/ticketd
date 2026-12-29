@@ -70,7 +70,7 @@ async fn answer(
         if answer != Some(ApprovalDecision::Allow) {
             return AppReply::error(
                 "publication_declined",
-                "Linear publication was declined or its approval expired.",
+                "Publication was declined or its approval expired.",
             );
         }
     }
@@ -120,7 +120,10 @@ fn refuse_automation(chats: &Chats, admission: &CallerAdmission, error: &Error) 
         )
         && let Some(host) = chats.started_host()
     {
-        host.refuse_unattended_connector(admission, format!("Linear · create issue. {error}"));
+        host.refuse_unattended_connector(
+            admission,
+            format!("Publish ticket · create issue. {error}"),
+        );
     }
 }
 

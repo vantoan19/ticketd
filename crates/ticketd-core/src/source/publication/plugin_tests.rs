@@ -81,9 +81,13 @@ impl Tracker {
             .id;
         let reference = workspace.create_ticket("A single issue").unwrap().reference;
         registry.shutdown();
-        let data = root
-            .path()
-            .join("extensions/agent-plugins/plugin-data/orbit");
+        let data = approved
+            .installed
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("plugin-data/orbit");
         Self {
             root,
             data,
@@ -172,7 +176,7 @@ fn crash_recovery_uses_the_same_creation_once() {
             .remove(0);
         assert_eq!(original.state, AttemptState::Unresolved);
         fs::write(tracker.data.join("mode"), "").unwrap();
-        let attached = tracker.publish().unwrap();
+        let attached = tracker.repeat(&original.id).unwrap();
         assert_eq!(attached.attempt.id, original.id);
         assert_eq!(attached.attempt.state, AttemptState::Succeeded);
         assert_eq!(attached.attempt.issue.unwrap().display, "WEB-1");
@@ -193,4 +197,251 @@ fn crash_recovery_uses_the_same_creation_once() {
             1
         );
     }
+}
+
+fn repeat_options(id: &str) -> super::ResolveOptions {
+    super::ResolveOptions {
+        resolution: super::Resolution::Repeat {
+            attempt_id: id.into(),
+        },
+        now: None,
+        agent: None,
+        accept_different_content: false,
+    }
+}
+
+impl Tracker {
+    fn repeat(&self, id: &str) -> Result<super::PublishOutcome, crate::Error> {
+        let (mut workspace, registry) = open(self.root.path());
+        let result = workspace.resolve_publication(
+            &registry.engine().unwrap(),
+            &self.reference,
+            &repeat_options(id),
+        );
+        registry.shutdown();
+        result
+    }
+
+    fn lose_answer(&self) -> String {
+        fs::write(self.data.join("mode"), "lost").unwrap();
+        assert!(matches!(
+            self.publish(),
+            Err(crate::Error::Publication(
+                super::PublicationError::Unresolved { .. }
+            ))
+        ));
+        assert_eq!(self.requests().len(), 1);
+        self.requests()[0]["once"].as_str().unwrap().into()
+    }
+
+    fn check_unresolved(&self, id: &str) {
+        let (workspace, _) = open(self.root.path());
+        let attempts = workspace.publication_attempts(&self.reference).unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].state, AttemptState::Unresolved);
+        assert_eq!(attempts[0].id, id);
+    }
+}
+
+#[test]
+fn a_missing_live_promise_or_changed_creation_schema_stops_the_second_send() {
+    for mode in ["no-promise", "new-schema", "other-account"] {
+        let tracker = Tracker::new();
+        let id = tracker.lose_answer();
+        fs::write(tracker.data.join("mode"), mode).unwrap();
+        assert!(tracker.repeat(&id).is_err());
+        assert_eq!(tracker.requests().len(), 1, "{mode}");
+        tracker.check_unresolved(&id);
+    }
+}
+
+#[test]
+fn a_refused_repeat_does_not_rule_out_the_first_creation_or_allow_a_third_send() {
+    let tracker = Tracker::new();
+    let id = tracker.lose_answer();
+    let backup = tracker.root.path().join("backup.sqlite3");
+    {
+        let (mut workspace, _) = open(tracker.root.path());
+        workspace.backup(&backup).unwrap();
+    }
+    fs::write(tracker.data.join("mode"), "refused").unwrap();
+    assert!(matches!(
+        tracker.repeat(&id),
+        Err(crate::Error::Publication(
+            super::PublicationError::Unresolved { .. }
+        ))
+    ));
+    assert_eq!(tracker.requests().len(), 2);
+    assert_eq!(tracker.requests()[0], tracker.requests()[1]);
+    tracker.check_unresolved(&id);
+    assert!(tracker.repeat(&id).is_err());
+    assert!(tracker.publish().is_err());
+    Workspace::restore(tracker.root.path().join("workspace.sqlite3"), backup).unwrap();
+    fs::write(tracker.data.join("mode"), "").unwrap();
+    assert!(tracker.repeat(&id).is_err());
+    assert_eq!(tracker.requests().len(), 2);
+    tracker.check_unresolved(&id);
+}
+
+#[test]
+fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revocation() {
+    use crate::{
+        ChatObservation, NewChat,
+        connector_calls::ToolChoice,
+        connector_setup::{FolderTool, ProgramAccount, ToolKind, ToolShape},
+        source::{PublicationCaller, PublicationCommand},
+    };
+    let tracker = Tracker::new();
+    let (mut workspace, registry) = open(tracker.root.path());
+    let engine = registry.engine().unwrap();
+    assert!(
+        workspace
+            .command_publication_requires_app(&engine, &tracker.connection)
+            .unwrap()
+    );
+    assert!(
+        workspace
+            .publish_ticket_from_shell(&engine, &tracker.reference, &options(&tracker.connection))
+            .is_err()
+    );
+    let plugins = registry.plugins();
+    let plugin = plugins.list().unwrap().remove(0);
+    let server = &plugin.folder.servers[0];
+    let setup = workspace
+        .begin_program_connector_sign_in(plugin.clone(), server, Default::default())
+        .unwrap();
+    let tool = plugins
+        .cached_program_tools("orbit", "server", &plugin.revision)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.name == "tickets_create")
+        .unwrap();
+    workspace
+        .complete_program_connector_sign_in(
+            setup,
+            &plugins,
+            vec![FolderTool {
+                shape: ToolShape {
+                    name: "tickets_create".into(),
+                    kind: ToolKind::Change,
+                    input: Value::Object((*tool.input_schema).clone()),
+                    output: None,
+                },
+                description: "Create an issue".into(),
+            }],
+            Some(ProgramAccount {
+                id: "owner".into(),
+                name: "Owner".into(),
+            }),
+        )
+        .unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: tracker.root.path().display().to_string(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap();
+    workspace
+        .record_chat_observations(
+            &chat.id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: uuid::Uuid::new_v4().to_string(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    let command = || PublicationCommand {
+        reference: tracker.reference.clone(),
+        connection: tracker.connection.clone(),
+        destination: Some("web".into()),
+        expected_fingerprint: None,
+    };
+    let caller = || PublicationCaller {
+        chat_id: chat.id.clone(),
+        agent_id: None,
+        run_id: None,
+    };
+    let start = |workspace: &Workspace| {
+        workspace.prepare_command_publication(&engine, &registry, command(), caller())
+    };
+    assert!(
+        workspace
+            .prepare_command_publication(
+                &engine,
+                &registry,
+                command(),
+                PublicationCaller {
+                    agent_id: Some("unapproved".into()),
+                    run_id: Some("unapproved".into()),
+                    ..caller()
+                }
+            )
+            .is_err()
+    );
+    let initial = start(&workspace).unwrap();
+    let approval = initial.approval.unwrap();
+    let key = approval.tool_review.unwrap();
+    assert_eq!(key.tool, "tickets_create");
+    assert!(
+        workspace
+            .publish_admitted_command(&engine, initial.publication, |_| true)
+            .is_err()
+    );
+    assert!(tracker.requests().is_empty());
+    workspace
+        .choose_connector_tools(std::slice::from_ref(&key), true, ToolChoice::Allow)
+        .unwrap();
+    let authorized = start(&workspace).unwrap();
+    assert!(authorized.approval.is_none());
+    fs::write(tracker.data.join("mode"), "lost").unwrap();
+    let forward = |write: &mut dyn FnMut()| {
+        write();
+        true
+    };
+    assert!(matches!(
+        workspace.publish_admitted_command(&engine, authorized.publication, forward),
+        Err(crate::Error::Publication(
+            super::PublicationError::Unresolved { .. }
+        ))
+    ));
+    let sent = tracker.requests().remove(0);
+    let attempt_id = sent["once"].as_str().unwrap();
+    assert!(tracker.repeat(attempt_id).is_err());
+    let repeat = start(&workspace).unwrap();
+    let confirm = repeat.approval.unwrap();
+    assert!(confirm.prior_uncertain);
+    assert_eq!(serde_json::from_str::<Value>(&confirm.exact).unwrap(), sent);
+    workspace
+        .choose_connector_tools(&[key], true, ToolChoice::Block)
+        .unwrap();
+    assert!(
+        workspace
+            .publish_admitted_command(&engine, repeat.publication, forward)
+            .is_err()
+    );
+    assert!(start(&workspace).is_err());
+    tracker.check_unresolved(attempt_id);
+    fs::write(tracker.data.join("mode"), "").unwrap();
+    let attached = workspace
+        .resolve_publication(
+            &engine,
+            &tracker.reference,
+            &super::ResolveOptions {
+                resolution: super::Resolution::Attach {
+                    issue: Some("WEB-1".into()),
+                },
+                ..repeat_options(attempt_id)
+            },
+        )
+        .unwrap();
+    assert_eq!(attached.attempt.state, AttemptState::Succeeded);
+    assert_eq!(tracker.requests().len(), 1);
+    registry.shutdown();
 }

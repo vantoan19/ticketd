@@ -523,7 +523,7 @@ pub(super) async fn write_request(
                 Some(Pin::new(&mut *stdin).poll_write(&mut Context::from_waker(&waker), bytes));
         };
         match fence {
-            Some(fence) => fence(&mut write).map_err(Fault::Approval)?,
+            Some(fence) => fence(None, &mut write).map_err(Fault::Approval)?,
             None => write(),
         }
         let written = written.ok_or(Fault::NotSent)?;

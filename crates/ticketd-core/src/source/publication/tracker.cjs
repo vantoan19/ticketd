@@ -22,22 +22,31 @@ const tools = Object.entries(fields).map(([name, required]) => ({
   },
   annotations: { idempotentHint: mode() !== "no-promise" },
 }));
+if (mode() === "new-schema") {
+  tools.find((t) => t.name === "tickets_create").inputSchema.properties.extra =
+    { type: "string" };
+}
 function call(name, input) {
   switch (name) {
     case "tickets_me":
-      return { id: "owner", name: "Owner" };
+      return {
+        id: mode() === "other-account" ? "another" : "owner",
+        name: "Owner",
+      };
     case "tickets_places":
       return { items: [{ id: "web", name: "Web" }] };
     case "tickets_list":
       return { items: [] };
+    case "tickets_get":
+      return JSON.parse(fs.readFileSync(data("last-issue"), "utf8"));
     case "tickets_create": {
       fs.appendFileSync(data("requests"), JSON.stringify(input) + "\n");
       const id = data("issue");
       if (!fs.existsSync(id)) fs.writeFileSync(id, input.once);
-      if (mode() === "lost") process.exit(1);
+
       if (mode() === "refused") return null;
       const n = fs.readFileSync(id, "utf8") === input.once ? 1 : 2;
-      return {
+      const issue = {
         id: String(n),
         place: input.place,
         name: "WEB-" + n,
@@ -45,9 +54,12 @@ function call(name, input) {
         body: input.body,
         url: "https://orbit.invalid/" + n,
         state: "open",
-        created: "2025-01-01T00:00:00Z",
-        updated: "2025-01-01T00:00:00Z",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
       };
+      fs.writeFileSync(data("last-issue"), JSON.stringify(issue));
+      if (mode() === "lost") process.exit(1);
+      return issue;
     }
     default:
       return null;

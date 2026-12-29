@@ -35,7 +35,16 @@ const LIST_PLACES: &str = "tickets_places";
 const LIST: &str = "tickets_list";
 const GET: &str = "tickets_get";
 const COMMENTS: &str = "tickets_comments";
-const CREATE: &str = "tickets_create";
+pub(super) const CREATE: &str = "tickets_create";
+
+pub(super) fn creation_input(request: &super::PublishRequest, once: &str) -> Map<String, Value> {
+    Map::from_iter([
+        ("place".into(), json!(request.destination)),
+        ("title".into(), json!(request.title)),
+        ("body".into(), json!(request.body)),
+        ("once".into(), json!(once)),
+    ])
+}
 
 enum Read {
     Source,
@@ -125,6 +134,15 @@ impl PluginSource {
             name: plugin.folder.display_name.clone(),
             place: tickets.place.clone(),
         })
+    }
+
+    pub(super) fn creation_tool(&self) -> Option<Tool> {
+        let tools = self
+            .registry
+            .cached_program_tools(&self.plugin, &self.server.name, &self.revision)
+            .ok()?;
+        check_tools(&tools).ok()?;
+        tools.into_iter().find(|tool| tool.name == CREATE)
     }
 
     pub(super) fn plain(&self, settings: &ConfigValues) -> BTreeMap<String, String> {
@@ -465,6 +483,9 @@ impl TicketSource for PluginSource {
             .cached_program_tools(&self.plugin, &self.server.name, &self.revision)
             .unwrap_or_default();
         let mut capabilities = vec![Capability::Discover, Capability::Fetch];
+        if tools.iter().any(|tool| tool.name == CREATE) && check_tools(&tools).is_ok() {
+            capabilities.push(Capability::Publish);
+        }
         if tools.iter().any(|tool| tool.name == COMMENTS) {
             capabilities.push(Capability::Comments);
         }
@@ -650,6 +671,92 @@ impl TicketSource for PluginSource {
             issue.duplicate_of_url = Some(target.url);
         }
         Ok(issue.into())
+    }
+
+    fn create(&self, by: Asking<'_>, new: super::New<'_>) -> Result<ExternalIssue, SourceError> {
+        let fence = new.fence.cloned().ok_or_else(|| {
+            SourceError::NotSent("Publish from a reviewed ticket in ticketd.".into())
+        })?;
+        let input = creation_input(new.request, new.once);
+        let sign_in = self.sign_in(by)?;
+        let source = self.clone();
+        let until = new.until;
+        let task = async move {
+            let program = source.program(&sign_in, until).await.map_err(|_| {
+                SourceError::NotSent(
+                    "The ticket source could not start or verify its tools.".into(),
+                )
+            })?;
+            let limit = Instant::now() + CALL_LIMIT;
+            let deadline = until.map_or(limit, |d| d.min(limit));
+            // The program may have restarted since the source preflight.
+            // Check the account on the very session that will receive creation.
+            let account = tokio::time::timeout_at(deadline.into(), check_account(&program))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or_else(|| {
+                    SourceError::NotSent(
+                        "The program could not verify the publishing account.".into(),
+                    )
+                })?;
+            let result = program
+                .call_guarded(CREATE, input, deadline, move |tool, send| {
+                    fence(Some((tool, &account.id)), send).map_err(|error| error.to_string())
+                })
+                .await;
+            if matches!(result, Err(Fault::NotSent(_))) {
+                return Err(SourceError::NotSent(
+                    "The program, issue tool or publication permission changed before sending."
+                        .into(),
+                ));
+            }
+            // Status text, error marks and refusals prove nothing about delivery.
+            decode::<Issue>(CREATE, result, Read::Ticket).map_err(|_| {
+                SourceError::Protocol(
+                    "The program did not confirm whether it created the issue.".into(),
+                )
+            })
+        };
+        let issue = plugins::programs::wait(task)
+            .map_err(|_| SourceError::Unavailable("The publication was interrupted.".into()))??;
+        if issue.place != new.request.destination {
+            return Err(malformed(
+                CREATE,
+                "the issue belongs to another destination",
+            ));
+        }
+        self.issue(by.settings, issue, CREATE)
+    }
+
+    fn recent(
+        &self,
+        by: Asking<'_>,
+        lost: &super::PublicationSearch,
+    ) -> Result<super::PublicationCandidates, SourceError> {
+        let mut matches = Vec::new();
+        let mut page = None;
+        for _ in 0..LOOKUP_PAGES {
+            let answer = self.issue_page(by, &lost.request.destination, page)?;
+            for issue in answer.items {
+                let issue = self.issue(by.settings, issue, LIST)?;
+                if issue.title == lost.request.title
+                    || (!lost.request.body.is_empty() && issue.body == lost.request.body)
+                {
+                    matches.push(issue);
+                }
+            }
+            page = answer.next;
+            if page.is_none() {
+                break;
+            }
+        }
+        // A place listing cannot exclude an issue that was moved or edited.
+        Ok(super::PublicationCandidates {
+            matches,
+            recent: vec![],
+            complete: false,
+        })
     }
 
     fn conversations<'a>(

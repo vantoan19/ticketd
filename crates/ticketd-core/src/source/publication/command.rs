@@ -15,10 +15,15 @@ use crate::{
 };
 
 use super::*;
+use crate::{
+    connector_calls::{ConnectorToolSetting, ReviewedConnectorTool, policy},
+    connector_setup::{ConnectorId, SharedProgramOrigin, ToolKind, ToolShape},
+    source::plugin_tickets::{CREATE, creation_input},
+};
 
 const LINEAR: &str = "linear";
 pub const PART: &str = "source-publication";
-const USE_WINDOW: &str = "Publish from ticketd’s window, or run this command from an active ticketd Chat with permission to create Linear issues.";
+const USE_WINDOW: &str = "Publish from ticketd’s window, or run this command from an active ticketd Chat with permission to create issues.";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,7 +86,9 @@ pub struct CommandPublication {
 struct Authority {
     caller: PublicationCaller,
     generation: String,
-    tool: LinearPublicationTool,
+    tool: Authorization,
+    attempt_id: String,
+    repeat: bool,
     request: PublishRequest,
     approval: Option<ConnectorApproval>,
 }
@@ -90,6 +97,7 @@ type WhileCurrent = dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync;
 
 pub(super) enum Access {
     Window,
+    Repeat(String),
     Shell,
     Command {
         publication: CommandPublication,
@@ -109,7 +117,126 @@ fn is_bundled_linear(engine: &Engine, provider: &str) -> Result<bool, Error> {
 }
 
 fn requires_app(db: &Connection, engine: &Engine, provider: &str) -> Result<bool, Error> {
-    Ok(is_bundled_linear(engine, provider)? && linear_publication_enabled(db)?)
+    Ok(engine.plugin_source(provider).is_some()
+        || (is_bundled_linear(engine, provider)? && linear_publication_enabled(db)?))
+}
+
+enum Authorization {
+    Linear(Box<LinearPublicationTool>),
+    Program(Box<ProgramAuthorization>),
+}
+
+struct ProgramAuthorization {
+    origin: SharedProgramOrigin,
+    setting: ConnectorToolSetting,
+    shape: ToolShape,
+    source_revision: String,
+    provider: String,
+    approval: Uuid,
+}
+
+impl Authorization {
+    fn setting(&self) -> &ConnectorToolSetting {
+        match self {
+            Self::Linear(tool) => &tool.setting,
+            Self::Program(tool) => &tool.setting,
+        }
+    }
+
+    fn check(&self, db: &Connection, source_id: &str) -> Result<(), Error> {
+        let changed =
+            || not_sent("The sign-in, source or reviewed tool changed. Run the publication again.");
+        match self {
+            Self::Linear(tool) => {
+                let current = linear_publication_tool_on(db, source_id)?;
+                if current.source_revision != tool.source_revision
+                    || current.connector_revision != tool.connector_revision
+                    || current.key_reference != tool.key_reference
+                    || current.workspace_id != tool.workspace_id
+                    || current.account_id != tool.account_id
+                    || current.setting.review.is_some()
+                    || current.setting.key != tool.setting.key
+                {
+                    return Err(changed().into());
+                }
+            }
+            Self::Program(tool) => {
+                tool.origin.recheck(db)?;
+                let source = super::super::configured_source(db, source_id)?.ok_or_else(changed)?;
+                if tool.source_revision != source.revision
+                    || source.saved.provider != tool.provider
+                    || tool.origin.references() != &source.credentials
+                    || tool
+                        .origin
+                        .account()
+                        .is_none_or(|account| account.id != source.account_key)
+                {
+                    return Err(changed().into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Workspace {
+    fn publication_authorization(
+        &self,
+        engine: &Engine,
+        registry: &super::super::ExtensionRegistry,
+        command: &PublicationCommand,
+        provider: &str,
+    ) -> Result<Authorization, Error> {
+        let Some(program) = engine.plugin_source(provider) else {
+            return self
+                .linear_publication_tool(registry, &command.connection)
+                .map(Box::new)
+                .map(Authorization::Linear);
+        };
+        let plugin = super::super::plugin_sign_in::approved(registry, engine, provider)?;
+        let changed = || {
+            not_sent(
+                "Connect this plugin with the same ticket source sign-in and review its issue creation tool in Settings → Plugins.",
+            )
+        };
+        let source = super::super::configured_source(&self.connection, &command.connection)?
+            .ok_or_else(changed)?;
+        let origin = self
+            .shared_program_origin(&plugin, &program.server)
+            .map_err(|_| changed())?;
+        if origin.settings() != Some(&program.plain(&source.saved.config))
+            || origin.references() != &source.credentials
+            || origin
+                .account()
+                .is_none_or(|account| account.id != source.account_key)
+        {
+            return Err(changed().into());
+        }
+        let id =
+            ConnectorId::from_plugin(&plugin.folder, &program.server.name).ok_or_else(changed)?;
+        let tool = self
+            .folder_connector_tools(&id, &program.revision)?
+            .into_iter()
+            .find(|tool| tool.shape.name == CREATE && tool.shape.kind == ToolKind::Change)
+            .ok_or_else(changed)?;
+        let reviewed = ReviewedConnectorTool::new(
+            id.as_str(),
+            CREATE,
+            &tool.description,
+            tool.shape.kind,
+            &serde_json::json!({"input": tool.shape.input, "output": tool.shape.output}),
+        );
+        let setting =
+            policy::setting_for_review(&self.connection, &reviewed)?.ok_or_else(changed)?;
+        Ok(Authorization::Program(Box::new(ProgramAuthorization {
+            origin,
+            setting,
+            shape: tool.shape,
+            provider: provider.into(),
+            source_revision: source.revision,
+            approval: program.generation,
+        })))
+    }
 }
 
 impl Workspace {
@@ -147,20 +274,28 @@ impl Workspace {
             return Err(not_sent(USE_WINDOW).into());
         }
         let generation = self.chat_change_cursor()?.0;
-        let tool = self.linear_publication_tool(registry, &command.connection)?;
-        if tool.setting.review.is_some() || tool.setting.choice == ToolChoice::Block {
-            return Err(not_sent(
-                "Creating issues is blocked for Linear. Review the tool in Settings → Plugins.",
-            )
-            .into());
-        }
         let preview = self.preview_publication(
             engine,
             &command.reference,
             &command.connection,
             command.destination.as_deref(),
         )?;
-        if let Eligibility::Ineligible { reason, message } = preview.eligibility {
+        let tool = self.publication_authorization(engine, registry, &command, &preview.provider)?;
+        let setting = tool.setting();
+        if setting.review.is_some() || setting.choice == ToolChoice::Block {
+            return Err(not_sent(
+                "Creating issues is blocked. Review the tool in Settings → Plugins.",
+            )
+            .into());
+        }
+        let repeat = preview.attempt.is_some() && matches!(&tool, Authorization::Program(_));
+        let attempt_id = preview
+            .attempt
+            .as_ref()
+            .map_or_else(|| Uuid::new_v4().to_string(), |a| a.id.clone());
+        if let Eligibility::Ineligible { reason, message } = preview.eligibility
+            && (!repeat || reason != IneligibleReason::AttemptOpen)
+        {
             return Err(PublicationError::Ineligible {
                 reference: preview.reference,
                 reason,
@@ -180,27 +315,62 @@ impl Workspace {
         }
         let destination = preview
             .destination
-            .ok_or_else(|| not_sent("Choose a Linear team before publishing."))?;
-        let team = Uuid::parse_str(&destination)
-            .ok()
-            .filter(|id| !id.is_nil())
-            .ok_or_else(|| not_sent("Choose a saved Linear team before publishing."))?;
+            .ok_or_else(|| not_sent("Choose a destination before publishing."))?;
         let request = PublishRequest {
             title: preview.title,
             body: preview.body,
             destination,
+        };
+        let (place, exact) = match &tool {
+            Authorization::Linear(linear) => {
+                let team = Uuid::parse_str(&request.destination)
+                    .ok()
+                    .filter(|id| !id.is_nil())
+                    .ok_or_else(|| not_sent("Choose a saved Linear team before publishing."))?;
+                let target = match preview.destination_labels.get(&request.destination) {
+                    Some(label) => format!("{label} ({team}) · Workspace {}", linear.workspace_id),
+                    None => format!("{team} · Workspace {}", linear.workspace_id),
+                };
+                (
+                    target,
+                    serde_json::json!({"teamId":team, "title": request.title, "description":request.body}),
+                )
+            }
+            Authorization::Program(_) => {
+                let source =
+                    super::super::configured_source(&self.connection, &command.connection)?
+                        .ok_or_else(|| not_sent(USE_WINDOW))?;
+                if let Some(original) = &preview.attempt
+                    && !plugin::may_repeat(
+                        &self.connection,
+                        engine,
+                        &source,
+                        original,
+                        &request,
+                        &command_origin(&caller, setting)?,
+                    )?
+                {
+                    return Err(not_sent("The first publication is still uncertain. Check the tracker and attach the issue if it exists.").into());
+                }
+                let destination = preview
+                    .destination_labels
+                    .get(&request.destination)
+                    .unwrap_or(&request.destination);
+                (
+                    format!(
+                        "{} · {} ({})",
+                        source.saved.account, destination, request.destination
+                    ),
+                    serde_json::Value::Object(creation_input(&request, &attempt_id)),
+                )
+            }
         };
         let approval = if let Some(run) = &caller.run_id {
             if !caller
                 .agent_id
                 .as_deref()
                 .map(|agent| {
-                    self.automation_connector_allowed(
-                        &caller.chat_id,
-                        run,
-                        agent,
-                        &tool.setting.key,
-                    )
+                    self.automation_connector_allowed(&caller.chat_id, run, agent, &setting.key)
                 })
                 .transpose()?
                 .unwrap_or(false)
@@ -208,35 +378,28 @@ impl Workspace {
                 return Err(not_sent("Creating issues is not allowed for this Automation agent. Review its connector choices.").into());
             }
             None
-        } else if tool.setting.choice == ToolChoice::Ask {
+        } else if setting.choice == ToolChoice::Ask || repeat {
             let asker = caller
                 .agent_id
                 .as_deref()
                 .and_then(|id| self.agent(id).ok())
                 .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
-            let team_label = preview.destination_labels.get(&request.destination);
+
             Some(ConnectorApproval {
                 call_id: Uuid::new_v4(),
                 asker,
-                service: "Linear".into(),
+                service: preview.provider_name,
                 action: format!("publish {} as an issue", preview.reference),
-                place: match team_label {
-                    Some(label) => format!("{label} ({team}) · Workspace {}", tool.workspace_id),
-                    None => format!("{team} · Workspace {}", tool.workspace_id),
-                },
+                place,
                 before: None,
                 preview: Some(ConnectorApprovalPreview::Page {
                     title: request.title.clone(),
                     markdown: request.body.clone(),
                 }),
-                exact: serde_json::to_string_pretty(&serde_json::json!({
-                    "teamId": team,
-                    "title": request.title,
-                    "description": request.body,
-                }))?,
-                prior_uncertain: false,
+                exact: serde_json::to_string_pretty(&exact)?,
+                prior_uncertain: repeat,
                 prior_uncertain_call: None,
-                tool_review: Some(tool.setting.key.clone()),
+                tool_review: Some(setting.key.clone()),
                 always_allow: false,
             })
         } else {
@@ -250,6 +413,8 @@ impl Workspace {
                     caller,
                     generation,
                     tool,
+                    attempt_id,
+                    repeat,
                     request,
                     approval,
                 }),
@@ -287,20 +452,10 @@ impl CommandPublication {
 
 impl Authority {
     fn check(&self, db: &Connection, source_id: &str) -> Result<(), Error> {
-        let current = linear_publication_tool_on(db, source_id)?;
-        if current.source_revision != self.tool.source_revision
-            || current.connector_revision != self.tool.connector_revision
-            || current.key_reference != self.tool.key_reference
-            || current.workspace_id != self.tool.workspace_id
-            || current.account_id != self.tool.account_id
-            || current.setting.review.is_some()
-            || current.setting.key != self.tool.setting.key
-            || self.generation != crate::chats::journal::workspace_generation(db)?
-        {
-            return Err(not_sent(
-                "The Linear sign-in, source or reviewed tool changed. Run the publication again.",
-            )
-            .into());
+        self.tool.check(db, source_id)?;
+        let current = self.tool.setting();
+        if self.generation != crate::chats::journal::workspace_generation(db)? {
+            return Err(not_sent("The Workspace changed. Run the publication again.").into());
         }
         let permitted = match &self.caller.run_id {
             Some(run) => self
@@ -308,19 +463,13 @@ impl Authority {
                 .agent_id
                 .as_deref()
                 .map(|agent| {
-                    automation_call_allowed(
-                        db,
-                        &self.caller.chat_id,
-                        run,
-                        agent,
-                        &current.setting.key,
-                    )
+                    automation_call_allowed(db, &self.caller.chat_id, run, agent, &current.key)
                 })
                 .transpose()?
                 .unwrap_or(false),
             None => connector_call_allowed(
                 db,
-                &current.setting.key,
+                &current.key,
                 &self.caller.chat_id,
                 self.approval.as_ref(),
             )?,
@@ -328,12 +477,55 @@ impl Authority {
         if permitted {
             Ok(())
         } else {
-            Err(not_sent("The Chat approval or Automation permission to create Linear issues is no longer current.").into())
+            Err(not_sent(
+                "The Chat approval or Automation permission to create issues is no longer current.",
+            )
+            .into())
         }
     }
 }
 
+fn command_origin(
+    caller: &PublicationCaller,
+    setting: &ConnectorToolSetting,
+) -> Result<String, Error> {
+    Ok(serde_json::to_string(&(
+        &caller.chat_id,
+        &caller.run_id,
+        &caller.agent_id,
+        &setting.key,
+    ))?)
+}
+
 impl Access {
+    pub(super) fn attempt_id(&self) -> String {
+        match self {
+            Self::Repeat(id) => id.clone(),
+            Self::Command { publication, .. } => publication.authority.attempt_id.clone(),
+            Self::Window | Self::Shell => Uuid::new_v4().to_string(),
+        }
+    }
+
+    pub(super) fn repeat_id(&self) -> Option<&str> {
+        match self {
+            Self::Repeat(id) => Some(id),
+            Self::Command { publication, .. } if publication.authority.repeat => {
+                Some(&publication.authority.attempt_id)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn origin(&self) -> Result<String, Error> {
+        match self {
+            Self::Command { publication, .. } => command_origin(
+                &publication.authority.caller,
+                publication.authority.tool.setting(),
+            ),
+            _ => Ok("window".into()),
+        }
+    }
+
     pub(super) fn check(
         &self,
         db: &Connection,
@@ -342,7 +534,7 @@ impl Access {
         request: &PublishRequest,
     ) -> Result<(), Error> {
         match self {
-            Self::Window => Ok(()),
+            Self::Window | Self::Repeat(_) => Ok(()),
             Self::Shell if requires_app(db, engine, &source.saved.provider)? => {
                 Err(not_sent(USE_WINDOW).into())
             }
@@ -350,10 +542,17 @@ impl Access {
             Self::Command { publication, .. } => {
                 if publication.command.connection != source.saved.id
                     || publication.authority.request != *request
-                    || !is_bundled_linear(engine, &source.saved.provider)?
+                    || match &publication.authority.tool {
+                        Authorization::Linear(_) => {
+                            !is_bundled_linear(engine, &source.saved.provider)?
+                        }
+                        Authorization::Program(tool) => engine
+                            .plugin_source(&source.saved.provider)
+                            .is_none_or(|plugin| plugin.generation != tool.approval),
+                    }
                 {
                     return Err(not_sent(
-                        "The ticket or Linear team changed. Run the publication again.",
+                        "The ticket or destination changed. Run the publication again.",
                     )
                     .into());
                 }
@@ -382,9 +581,12 @@ impl Access {
         db: &Connection,
         engine: &Engine,
         started: &Started,
+        expected: Option<rmcp::model::Tool>,
     ) -> Result<Option<PublicationFence>, Error> {
         let source = &started.source;
-        if matches!(self, Self::Window) || !is_bundled_linear(engine, &source.saved.provider)? {
+        if expected.is_none()
+            && (matches!(self, Self::Window) || !is_bundled_linear(engine, &source.saved.provider)?)
+        {
             return Ok(None);
         }
         let path = db
@@ -393,6 +595,9 @@ impl Access {
             .ok_or_else(|| not_sent("Could not recheck publication permissions."))?
             .to_owned();
         let id = source.saved.id.clone();
+        let revision = source.revision.clone();
+        let account = source.account_key.clone();
+        let request = started.request.clone();
         let attempt_id = started.attempt_id.clone();
         let reference = started.reference.clone();
         let command = match self {
@@ -402,36 +607,66 @@ impl Access {
             } => Some((publication.authority.clone(), while_current.clone())),
             _ => None,
         };
-        Ok(Some(Arc::new(move |write| {
+        Ok(Some(Arc::new(move |live, write| {
+            if live != expected.as_ref().map(|tool| (tool, account.as_str())) {
+                return Err(not_sent(
+                    "The issue creation tool changed before publication.",
+                ));
+            }
             let mut locked = || -> Result<(), Error> {
                 let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
                 db.busy_timeout(std::time::Duration::from_millis(100))?;
                 let tx = crate::write_scope::begin_immediate(&db)?;
+                if live.is_some() || command.is_some() {
+                    let current = subject(&tx, &reference)?;
+                    let exact: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM publication_attempts a
+                            JOIN publication_connections p ON a.id = p.attempt_id
+                            JOIN source_connections c ON c.id = p.connection_id
+                            WHERE a.id = ?1 AND a.ticket_id = ?2 AND a.status = 'in_flight'
+                            AND a.destination = ?3 AND a.title = ?4 AND a.body = ?5
+                            AND c.id = ?6 AND c.revision = ?7)",
+                        params![
+                            attempt_id,
+                            current.id,
+                            request.destination,
+                            request.title,
+                            request.body,
+                            id,
+                            revision
+                        ],
+                        |row| row.get(0),
+                    )?;
+                    if !exact
+                        || current.trashed
+                        || !current.status.is_local_progress()
+                        || current.title != request.title
+                        || current.body != request.body
+                    {
+                        return Err(
+                            not_sent("The ticket or sign-in changed before publication.").into(),
+                        );
+                    }
+                }
                 match &command {
                     Some((authorized, while_current)) => {
                         authorized.check(&tx, &id)?;
-                        let current = subject(&tx, &reference)?;
-                        let exact: bool = tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM publication_attempts
-                              WHERE id = ?1 AND ticket_id = ?2 AND status = 'in_flight'
-                              AND destination = ?3 AND title = ?4 AND body = ?5)",
-                            params![
-                                attempt_id,
-                                current.id,
-                                authorized.request.destination,
-                                authorized.request.title,
-                                authorized.request.body
-                            ],
-                            |row| row.get(0),
-                        )?;
-                        if !exact
-                            || current.title != authorized.request.title
-                            || current.body != authorized.request.body
+                        if let Authorization::Program(tool) = &authorized.tool
+                            && live.is_none_or(|(live, _)| {
+                                live.name != CREATE
+                                    || tool.shape.input.as_object()
+                                        != Some(live.input_schema.as_ref())
+                                    || tool.shape.output.as_ref()
+                                        != live
+                                            .output_schema
+                                            .as_deref()
+                                            .map(|output| serde_json::Value::Object(output.clone()))
+                                            .as_ref()
+                            })
                         {
-                            return Err(not_sent(
-                                "The ticket changed before publication. Run the publication again.",
-                            )
-                            .into());
+                            return Err(
+                                not_sent("The reviewed issue creation tool changed.").into()
+                            );
                         }
                         if !while_current(write) {
                             return Err(
@@ -440,7 +675,7 @@ impl Access {
                         }
                     }
                     None => {
-                        if linear_publication_enabled(&tx)? {
+                        if live.is_none() && linear_publication_enabled(&tx)? {
                             return Err(not_sent(USE_WINDOW).into());
                         }
                         write();

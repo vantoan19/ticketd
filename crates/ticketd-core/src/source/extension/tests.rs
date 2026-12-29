@@ -2826,7 +2826,7 @@ async fn a_revoked_publication_fence_hands_no_bytes_to_the_source_program() {
 
     let (mut program, mut source) = tokio::io::duplex(128);
     let fence: PublicationFence =
-        Arc::new(|_| Err(SourceError::NotSent("the simulated Chat stopped".into())));
+        Arc::new(|_, _| Err(SourceError::NotSent("the simulated Chat stopped".into())));
     assert!(matches!(
         process::write_request(
             &mut program,

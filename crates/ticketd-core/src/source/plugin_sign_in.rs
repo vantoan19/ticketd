@@ -347,7 +347,7 @@ impl Workspace {
     }
 }
 
-fn approved(
+pub(super) fn approved(
     registry: &ExtensionRegistry,
     engine: &Engine,
     provider: &str,
