@@ -23,7 +23,7 @@ pub struct SourceConnection {
     keeper: Keys,
     binding: Option<credentials::CredentialBinding>,
     keys: OnceLock<ResolvedKeys>,
-    refresh_revision: Option<Arc<OnceLock<String>>>,
+    key_replacement_revision: Option<Arc<OnceLock<String>>>,
     rechecked_provider_refusal: OnceLock<()>,
     renewed: OnceLock<ResolvedKeys>,
 }
@@ -61,7 +61,7 @@ impl SourceConnection {
             keeper,
             binding,
             keys: OnceLock::new(),
-            refresh_revision: None,
+            key_replacement_revision: None,
             rechecked_provider_refusal: OnceLock::new(),
             renewed: OnceLock::new(),
         };
@@ -84,7 +84,7 @@ impl SourceConnection {
             self.keeper.clone(),
             self.binding.clone(),
         );
-        connection.refresh_revision = self.refresh_revision.clone();
+        connection.key_replacement_revision = self.key_replacement_revision.clone();
         Arc::new(connection)
     }
 
@@ -120,8 +120,8 @@ impl SourceConnection {
             Err(error) if error.check_replacement => match self.replacement()? {
                 Some((references, revision)) => {
                     let resolved = self.resolve(&references).map_err(|error| error.error)?;
-                    if let Some(refresh_revision) = &self.refresh_revision {
-                        let _ = refresh_revision.set(revision);
+                    if let Some(key_replacement_revision) = &self.key_replacement_revision {
+                        let _ = key_replacement_revision.set(revision);
                     }
                     resolved
                 }
@@ -139,22 +139,26 @@ impl SourceConnection {
         binding
             .replacement(id)
             .map(|replacement| replacement.filter(|(references, _)| *references != self.references))
-            .map_err(|_| {
-                SourceError::Unavailable(
-                    "Could not check whether the saved key has changed. Try again".into(),
-                )
+            .map_err(|error| {
+                SourceError::Unavailable(format!(
+                    "Could not check whether the saved key has changed ({}). Try again",
+                    error.kind().code()
+                ))
             })
     }
 
-    pub(super) fn with_refresh_revision(mut self, revision: Option<Arc<OnceLock<String>>>) -> Self {
-        self.refresh_revision = revision;
+    pub(super) fn with_key_replacement_revision(
+        mut self,
+        revision: Option<Arc<OnceLock<String>>>,
+    ) -> Self {
+        self.key_replacement_revision = revision;
         self
     }
 
     // The caller only asks after an authenticated read reached the provider.
     pub(super) fn after_provider_refusal(&self) -> Result<Option<ReplacementKeys>, SourceError> {
         if !self
-            .refresh_revision
+            .key_replacement_revision
             .as_ref()
             .is_some_and(|revision| revision.get().is_none())
             || !self.keys.get().is_some_and(|keys| keys.used_saved_key)
@@ -175,7 +179,8 @@ impl SourceConnection {
         replacement: ReplacementKeys,
         actual: &ConnectionInfo,
     ) -> Result<(), SourceError> {
-        let (Some(binding), Some(revision)) = (&self.binding, &self.refresh_revision) else {
+        let (Some(binding), Some(revision)) = (&self.binding, &self.key_replacement_revision)
+        else {
             return Err(SourceError::Protocol(
                 "missing saved credential binding".into(),
             ));

@@ -911,7 +911,9 @@ impl Workspace {
         saved: &ConfiguredSource,
     ) -> Result<ConnectionInfo, Error> {
         let started = clock(&self.connection, None)?;
-        match saved.check(engine) {
+        let key_revision = std::sync::Arc::new(std::sync::OnceLock::new());
+        let scoped = engine.with_key_recheck(key_revision.clone());
+        match saved.check(&scoped) {
             Ok((_, checked)) => {
                 if saved.needs_account_upgrade(&checked.connection) {
                     crate::write_scope::run(&self.connection, |tx| {
@@ -938,7 +940,7 @@ impl Workspace {
                              ON CONFLICT(connection_id) DO UPDATE SET last_attempt_at = ?2, error_code = ?3, error_message = ?4,
                                 failing_since = COALESCE(failing_since, ?2), partial_message = NULL
                              WHERE source_connection_status.last_attempt_at IS NULL OR source_connection_status.last_attempt_at <= ?2",
-                            params![saved.saved.id, started, error.code(), error.to_string(), saved.revision],
+                            params![saved.saved.id, started, error.code(), error.to_string(), key_revision.get().unwrap_or(&saved.revision)],
                         )?;
                         Ok(())
                     })?;

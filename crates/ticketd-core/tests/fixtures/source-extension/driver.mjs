@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
@@ -178,6 +178,10 @@ async function dispatch({ id, method, params }, signal) {
     return problem("protocol", "missing connection ID", "system");
   }
   const { mode, port, fixture_key: credential } = params.config;
+  const replacingKey = process.argv[2] === "replace-key";
+  const knownCredential =
+    credential === "private-first" ||
+    (replacingKey && credential === "private-second");
   if (
     process.env.TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY ||
     process.env.TICKETD_SOURCE_SCRIPTED_FIXTURE_KEY_COMMAND ||
@@ -319,6 +323,34 @@ async function dispatch({ id, method, params }, signal) {
       return problem("unauthenticated", "fixture credentials rejected", "auth");
     }
   }
+  if (replacingKey && method === process.argv[3]) {
+    const flag = process.argv[4];
+    if (method === "publish") {
+      appendFileSync(`${flag}.requests`, "request\n");
+    }
+    if (credential === "private-first" && existsSync(flag)) {
+      if (readFileSync(flag, "utf8") === "expired") {
+        return problem(
+          "unauthenticated",
+          "fixture credentials rejected",
+          "auth",
+        );
+      }
+      if (method !== "discover" || params.cursor === "2") {
+        const socket = await fixtureConnection(port);
+        try {
+          await waitForRelease(socket);
+        } finally {
+          socket.end();
+        }
+        return problem(
+          "unauthenticated",
+          "fixture credentials rejected",
+          "auth",
+        );
+      }
+    }
+  }
   switch (method) {
     case "check_connection":
       if (mode === "lifetime") {
@@ -332,7 +364,7 @@ async function dispatch({ id, method, params }, signal) {
           connection: {
             account: ["session", "idle_noise", "lifetime"].includes(mode)
               ? `${params.connection_id}:${process.pid}`
-              : mode === "credential_account" && credential !== "private-first"
+              : mode === "credential_account" && !knownCredential
                 ? "another-account"
                 : replacement
                   ? process.argv[4]
@@ -482,7 +514,7 @@ async function dispatch({ id, method, params }, signal) {
         return { result: issue("33", params.request.title) };
       }
       if (mode === "credential_account") {
-        return credential === "private-first"
+        return knownCredential
           ? { result: issue("33", params.request.title) }
           : problem(
               "forbidden",

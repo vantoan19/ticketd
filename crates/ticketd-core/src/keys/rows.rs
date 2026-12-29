@@ -167,8 +167,13 @@ pub(crate) fn validate_current(db: &Connection, version: i64) -> Result<(), Erro
         let sources = table_exists(db, "source_secret_references")?;
         let connectors = table_exists(db, "connector_sign_ins")?;
         let leftovers = table_exists(db, "keychain_leftovers")?;
-        if (version >= SOURCE_REFERENCES_VERSION && !sources) || connectors != leftovers {
-            return Err(rusqlite::Error::InvalidQuery.into());
+        if version >= SOURCE_REFERENCES_VERSION && !sources {
+            return Err(Error::Backup("source key references are missing".into()));
+        }
+        if connectors != leftovers {
+            return Err(Error::Backup(
+                "the connector key store is incomplete".into(),
+            ));
         }
         if !connectors && version >= crate::format::FORMAT_VERSION {
             // A broken ledger is independently recoverable if the key tables
@@ -179,7 +184,9 @@ pub(crate) fn validate_current(db: &Connection, version: i64) -> Result<(), Erro
                 |row| row.get::<_, bool>(0),
             )?;
             if applied {
-                return Err(rusqlite::Error::InvalidQuery.into());
+                return Err(Error::Backup(
+                    "the installed connector key store is missing".into(),
+                ));
             }
         }
         if sources {
@@ -204,7 +211,11 @@ pub(crate) fn validate_current(db: &Connection, version: i64) -> Result<(), Erro
                         reference(row, 3)?;
                     }
                     (None, Some(_)) => {}
-                    _ => return Err(rusqlite::Error::InvalidQuery.into()),
+                    _ => {
+                        return Err(Error::Backup(
+                            "a connector sign-in record is invalid".into(),
+                        ));
+                    }
                 }
             }
             let mut statement = db.prepare("SELECT reference FROM keychain_leftovers")?;
@@ -215,9 +226,16 @@ pub(crate) fn validate_current(db: &Connection, version: i64) -> Result<(), Erro
         }
         Ok(())
     };
-    validate().map_err(|_| Error::Backup(
-        "Could not read the saved keys in the current Workspace. Repair it or restore to a new Workspace path and sign in again".into(),
-    ))
+    validate().map_err(|error| {
+        // The database error can include record data. Use its stable category.
+        let reason = match error {
+            Error::Backup(reason) => reason,
+            other => other.kind().code().to_owned(),
+        };
+        Error::Backup(format!(
+            "Could not read the saved keys in the current Workspace ({reason}). Repair it or restore to a new Workspace path and sign in again"
+        ))
+    })
 }
 
 // Source settings and their references are retained together by retain_connections.

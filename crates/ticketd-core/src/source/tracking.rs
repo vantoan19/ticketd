@@ -1564,7 +1564,7 @@ fn gather_discovery(
     let mut scoped = None;
     let checked = configured.map(|source| {
         let key_revision = std::sync::Arc::new(std::sync::OnceLock::new());
-        let engine = engine.with_refresh_key_revision(key_revision.clone());
+        let engine = engine.with_key_recheck(key_revision.clone());
         let verified = match source.check(&engine) {
             Ok((prepared, checked)) => {
                 scoped = Some(prepared);

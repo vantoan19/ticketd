@@ -745,13 +745,7 @@ fn delayed_auth_refusal(
     super::package_for(&package, "expiry-script");
     super::fixture_arguments(
         &package,
-        serde_json::json!([
-            "driver.mjs",
-            "hold-reply",
-            method,
-            hold,
-            "reject-credentials"
-        ]),
+        serde_json::json!(["driver.mjs", "replace-key", method, hold]),
     );
     install_fixture(&fixture.registry, &package);
     let listener = super::fixture_listener();
@@ -777,12 +771,16 @@ fn replace_while_tracker_refuses(
     id: &str,
 ) {
     let reply = super::fixture_socket(listener, Duration::from_secs(10));
-    std::fs::remove_file(hold).unwrap();
+    std::fs::write(hold, "expired").unwrap();
     let registry = ExtensionRegistry::new(fixture.folder.path().join("extensions"));
     let writer_engine = registry.engine().unwrap().using_keys(fixture.keys.clone());
     fixture
         .open()
-        .update_source_credentials(&writer_engine, id, &secrets())
+        .update_source_credentials(
+            &writer_engine,
+            id,
+            &ConfigValues::from([("fixture_key".into(), "private-second".into())]),
+        )
         .unwrap();
     reply.shutdown(std::net::Shutdown::Write).unwrap();
 }
@@ -793,7 +791,7 @@ fn refresh_rechecks_a_replaced_key_when_the_source_rejects_the_read_key() {
         let fixture = Fixture::new();
         let mut reader = fixture.open();
         let (id, engine, listener, hold) = delayed_auth_refusal(&fixture, &mut reader, method);
-        std::fs::write(&hold, "").unwrap();
+        std::fs::write(&hold, "hold").unwrap();
 
         let report = thread::scope(|scope| {
             let reading =
@@ -812,7 +810,7 @@ fn a_key_replaced_during_publication_does_not_replay_the_write() {
     let mut workspace = fixture.open();
     let (id, engine, listener, hold) = delayed_auth_refusal(&fixture, &mut workspace, "publish");
     let ticket = workspace.create_ticket("Once only").unwrap();
-    std::fs::write(&hold, "").unwrap();
+    std::fs::write(&hold, "hold").unwrap();
 
     let result = thread::scope(|scope| {
         let publishing = scope.spawn(|| {
@@ -845,4 +843,24 @@ fn a_key_replaced_during_publication_does_not_replay_the_write() {
             .source
             .is_none()
     );
+    assert_eq!(
+        std::fs::read_to_string(hold.with_extension("requests")).unwrap(),
+        "request\n"
+    );
+}
+
+#[test]
+fn testing_a_saved_connection_rechecks_a_replaced_key_after_auth_refusal() {
+    let fixture = Fixture::new();
+    let mut reader = fixture.open();
+    let (id, engine, listener, hold) =
+        delayed_auth_refusal(&fixture, &mut reader, "check_connection");
+    std::fs::write(&hold, "hold").unwrap();
+
+    let checked = thread::scope(|scope| {
+        let reading = scope.spawn(|| reader.test_source_connection(&engine, &id));
+        replace_while_tracker_refuses(&fixture, &listener, &hold, &id);
+        reading.join().unwrap().unwrap()
+    });
+    assert_eq!(checked.account, "octo");
 }

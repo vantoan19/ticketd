@@ -135,7 +135,7 @@ impl Registered {
 pub struct Engine {
     sources: Vec<Registered>,
     refresh: Option<super::RefreshControl>,
-    refresh_key_revision: Option<Arc<OnceLock<String>>>,
+    key_replacement_revision: Option<Arc<OnceLock<String>>>,
     extension_approvals: Option<std::sync::Arc<RegistryApprovals>>,
     keys: crate::keys::Keys,
 }
@@ -184,7 +184,7 @@ impl Engine {
                 self.keys.clone(),
                 binding.cloned(),
             )
-            .with_refresh_revision(self.refresh_key_revision.clone());
+            .with_key_replacement_revision(self.key_replacement_revision.clone());
             // The integration selects a host outside the editable settings schema.
             if provider == super::github::PROVIDER
                 && let Some(site) = config.get(super::github::SITE_CONFIG)
@@ -223,9 +223,9 @@ impl Engine {
         Ok(scoped)
     }
 
-    pub(super) fn with_refresh_key_revision(&self, revision: Arc<OnceLock<String>>) -> Self {
+    pub(super) fn with_key_recheck(&self, revision: Arc<OnceLock<String>>) -> Self {
         let mut scoped = self.clone();
-        scoped.refresh_key_revision = Some(revision);
+        scoped.key_replacement_revision = Some(revision);
         scoped
     }
 
@@ -241,7 +241,7 @@ impl Engine {
     ) -> Self {
         Self {
             sources: self.sources.clone(),
-            refresh_key_revision: self.refresh_key_revision.clone(),
+            key_replacement_revision: self.key_replacement_revision.clone(),
             extension_approvals: self.extension_approvals.clone(),
             keys: self.keys.clone(),
             refresh: Some(
@@ -285,7 +285,7 @@ impl Engine {
                 .map(Registered::new)
                 .collect(),
             refresh: None,
-            refresh_key_revision: None,
+            key_replacement_revision: None,
             extension_approvals: None,
             keys: crate::keys::Keys::default(),
         }
