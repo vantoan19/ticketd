@@ -1,0 +1,385 @@
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    fs,
+    ops::ControlFlow,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Map, json};
+
+use super::*;
+use crate::{
+    connector_setup::ProgramAccount,
+    plugins::{self, ApprovedPlugin, Given, Purpose},
+};
+
+const PROVIDER: &str = "fixture-tracker";
+const ADDRESS: &str = "https://example.invalid/installation-a";
+const KEY: &str = "fixture-saved-key-is-not-a-real-credential";
+
+struct Fixture {
+    root: tempfile::TempDir,
+    registry: ExtensionRegistry,
+    approved: ApprovedPlugin,
+    keys: crate::keys::Keys,
+}
+
+impl Fixture {
+    fn new(anonymous: bool) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ExtensionRegistry::new(root.path().join("extensions"));
+        let source =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin-tickets");
+        let folder = root.path().join("fixture");
+        fs::create_dir(&folder).unwrap();
+        for name in ["plugin.json", "mcp.json", "server.mjs"] {
+            fs::copy(source.join(name), folder.join(name)).unwrap();
+        }
+        if anonymous {
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(folder.join("mcp.json")).unwrap()).unwrap();
+            manifest["mcpServers"]["tracker"]["extensions"]["dev.ticketd"]
+                .as_object_mut()
+                .unwrap()
+                .remove("signIn");
+            fs::write(
+                folder.join("mcp.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+        }
+        let plugins = registry.plugins();
+        let approved = plugins.add(plugins.prepare(&folder).unwrap()).unwrap();
+        Self {
+            root,
+            registry,
+            approved,
+            keys: crate::keys::Keys::memory(),
+        }
+    }
+
+    fn workspace(&self) -> Workspace {
+        Workspace::open_with_keys(&self.root.path().join("test.sqlite3"), self.keys.clone())
+            .unwrap()
+    }
+
+    fn flag(&self, name: &str) -> PathBuf {
+        self.approved
+            .installed
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("plugin-data")
+            .join(PROVIDER)
+            .join(name)
+    }
+
+    fn engine(&self) -> Engine {
+        self.registry
+            .engine()
+            .unwrap()
+            .using_keys(self.keys.clone())
+    }
+}
+
+fn config(address: &str, places: &[&str]) -> ConfigValues {
+    Map::from_iter([
+        ("TRACKER_URL".into(), json!(address)),
+        ("TRACKER_KEY".into(), json!(KEY)),
+        ("places".into(), json!(places)),
+    ])
+}
+
+#[test]
+fn refresh_reopens_registry_and_keeps_matching_ids_on_two_installations_separate() {
+    let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    let engine = fixture.engine();
+    assert_eq!(engine.plugin_source_name(PROVIDER), Some("Fixture Tracker"));
+    assert_eq!(engine.descriptor(PROVIDER).unwrap().schema.fields.len(), 3);
+    let first = workspace
+        .add_source_connection(
+            &engine,
+            PROVIDER,
+            None,
+            None,
+            &config(ADDRESS, &["docs", "private"]),
+        )
+        .unwrap();
+    let second_address = "https://example.invalid/installation-b";
+    let second = workspace
+        .add_source_connection(
+            &engine,
+            PROVIDER,
+            None,
+            None,
+            &config(second_address, &["docs"]),
+        )
+        .unwrap();
+    assert_eq!(first.preview.issues[0].display, "DOC-42");
+    assert_eq!(
+        first.preview.issues[0].url,
+        format!("{ADDRESS}/issues/DOC-42")
+    );
+    fixture.registry.shutdown();
+    drop(workspace);
+
+    // This is the same fresh registry + Workspace path used by source refresh
+    // in a CLI process that has no desktop runtime.
+    let offline = ExtensionRegistry::new(fixture.root.path().join("extensions"));
+    let engine = offline.engine().unwrap().using_keys(fixture.keys.clone());
+    let mut workspace = fixture.workspace();
+    let first_pass = workspace
+        .refresh_connection(&engine, &first.source.id, &RefreshOptions::default())
+        .unwrap();
+    assert_eq!(first_pass.imported.len(), 1);
+    assert!(
+        first_pass
+            .failures
+            .iter()
+            .any(|failure| failure.scope == FailureScope::Partition)
+    );
+    let second_pass = workspace
+        .refresh_connection(&engine, &second.source.id, &RefreshOptions::default())
+        .unwrap();
+    assert_eq!(second_pass.imported.len(), 1);
+    let tickets = workspace.list_tickets().unwrap();
+    assert_eq!(tickets.len(), 2);
+    let issue_sources: Vec<_> = tickets
+        .iter()
+        .map(|ticket| ticket.source.as_ref().unwrap())
+        .collect();
+    assert_ne!(issue_sources[0].id, issue_sources[1].id);
+    assert_eq!(issue_sources[0].locator, "42/opaque");
+
+    let ticket = &first_pass.imported[0];
+    let conversation = workspace.source_conversation(ticket).unwrap();
+    assert!(
+        matches!(conversation.as_slice(), [ConversationEntry::Comment { author, url, edited_at: None, .. }]
+        if author == "Unknown author" && url == &format!("{ADDRESS}/issues/DOC-42#comment-5"))
+    );
+    fs::write(fixture.flag("edited"), "true").unwrap();
+    workspace
+        .refresh_connection(&engine, &first.source.id, &RefreshOptions::default())
+        .unwrap();
+    let conversation = workspace.source_conversation(ticket).unwrap();
+    assert!(
+        matches!(conversation.as_slice(), [ConversationEntry::Comment { body, edited_at: Some(time), .. }]
+        if body == "Edited comment" && time.starts_with("2026-02-09T09:00:00"))
+    );
+}
+
+#[test]
+fn discovers_and_reopens_an_anonymous_issue_and_reports_an_oversized_scan() {
+    let fixture = Fixture::new(true);
+    let engine = fixture.engine();
+    let raw = Map::from_iter([("places".into(), json!(["docs"]))]);
+    let mut issues = Vec::new();
+    let summary = engine
+        .discover(PROVIDER, &raw, |issue| {
+            issues.push(issue);
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+    assert!(summary.complete);
+    assert_eq!(issues.len(), 1);
+    let issue = &issues[0];
+    assert_eq!(
+        issue.repository.as_deref(),
+        Some("github.com/example/project")
+    );
+    assert_eq!(
+        engine.fetch(PROVIDER, &raw, &issue.reference).unwrap(),
+        *issue
+    );
+    for text in [&issue.display, &issue.url] {
+        let named = engine
+            .ask(PROVIDER, &raw, true, |source, by| {
+                source.get(
+                    by,
+                    Which::Named {
+                        place: "docs",
+                        text,
+                    },
+                )
+            })
+            .unwrap()
+            .issue;
+        assert_eq!(named.reference, issue.reference);
+    }
+
+    let oversized = Map::from_iter([("places".into(), json!(["large"]))]);
+    let error = engine
+        .discover(PROVIDER, &oversized, |_| ControlFlow::Continue(()))
+        .unwrap_err();
+    assert!(error.to_string().contains("Choose fewer places"));
+}
+
+#[test]
+fn agent_tool_failure_and_ticket_cancellation_use_separate_program_sessions() {
+    let fixture = Fixture::new(true);
+    let engine = fixture.engine();
+    let plugin = &fixture.approved;
+    let tools = fixture
+        .registry
+        .plugins()
+        .program_wait(
+            &plugin.folder.name,
+            "tracker",
+            &plugin.revision,
+            Purpose::Tools,
+            Given::default(),
+        )
+        .unwrap();
+    assert!(
+        tools
+            .call_wait("agent_hang", Map::new(), Duration::from_millis(200))
+            .is_err()
+    );
+    let _ = tools.call_wait("agent_crash", Map::new(), Duration::from_secs(2));
+
+    let raw = Map::from_iter([("places".into(), json!(["docs"]))]);
+    assert_eq!(
+        engine
+            .discover(PROVIDER, &raw, |_| ControlFlow::Continue(()))
+            .unwrap()
+            .seen,
+        1
+    );
+    let control = RefreshControl::default();
+    let hanging = engine.clone().with_refresh_control(control.clone());
+    fs::write(fixture.flag("hang"), "true").unwrap();
+    let entered = fixture.flag("entered");
+    std::thread::scope(|scope| {
+        let task = scope.spawn(|| hanging.discover(PROVIDER, &raw, |_| ControlFlow::Continue(())));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered.is_file() && Instant::now() < deadline {
+            std::thread::park_timeout(Duration::from_millis(10));
+        }
+        control.cancel();
+        assert!(entered.is_file(), "the call did not reach the fixture");
+        assert!(matches!(
+            task.join().unwrap(),
+            Err(SourceError::RefreshCanceled)
+        ));
+    });
+    let tools = fixture
+        .registry
+        .plugins()
+        .program_wait(
+            &plugin.folder.name,
+            "tracker",
+            &plugin.revision,
+            Purpose::Tools,
+            Given::default(),
+        )
+        .unwrap();
+    assert!(
+        tools
+            .call_wait("agent_ping", Map::new(), Duration::from_secs(2))
+            .is_ok()
+    );
+}
+
+#[test]
+fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() {
+    let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    let engine = fixture.engine();
+    let plugin = fixture.approved.clone();
+    let server = plugin.folder.servers[0].clone();
+    let source = workspace
+        .add_source_connection(&engine, PROVIDER, None, None, &config(ADDRESS, &["docs"]))
+        .unwrap()
+        .source;
+    let source_choice = workspace
+        .program_connector_source_choices(&plugin, &server)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let pending = workspace
+        .begin_program_connector_source_sign_in(
+            plugin.clone(),
+            &server,
+            &source_choice.id,
+            &source_choice.revision,
+        )
+        .unwrap();
+    assert_eq!(pending.given().settings["TRACKER_URL"], ADDRESS);
+    assert_eq!(pending.given().secrets["TRACKER_KEY"], KEY);
+    let reference = crate::keys::Keys::source_references(&workspace.connection, &source.id)
+        .unwrap()["TRACKER_KEY"];
+
+    let call_registry = fixture.registry.plugins();
+    let approval = plugin.clone();
+    let trial = plugins::programs::wait(async move {
+        let trial = call_registry
+            .try_program(
+                &approval.folder.name,
+                "tracker",
+                &approval.revision,
+                Purpose::Tickets,
+                Given {
+                    settings: &BTreeMap::from([("TRACKER_URL".into(), ADDRESS.into())]),
+                    secrets: &BTreeMap::from([("TRACKER_KEY".into(), KEY.into())]),
+                },
+            )
+            .await
+            .unwrap();
+        let account = ProgramAccount::check(trial.program()).await.unwrap();
+        trial.end().await;
+        account
+    })
+    .unwrap();
+    workspace
+        .complete_program_connector_sign_in(
+            pending,
+            &fixture.registry.plugins(),
+            vec![],
+            Some(trial),
+        )
+        .unwrap();
+    workspace.remove_source_connection(&source.id).unwrap();
+    assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
+    let revision = engine.plugin_source_revision(PROVIDER).unwrap();
+    let connector_choice = workspace
+        .plugin_source_connector_choice(&fixture.registry, PROVIDER, revision)
+        .unwrap()
+        .unwrap();
+    assert_eq!(connector_choice.account, "Casey");
+    let mut raw = config(ADDRESS, &["docs"]);
+    raw.remove("TRACKER_KEY");
+    let chosen = uuid::Uuid::parse_str(&connector_choice.revision).unwrap();
+    let added = workspace
+        .add_plugin_source_with_sign_in(
+            &fixture.registry,
+            PROVIDER,
+            revision,
+            chosen,
+            None,
+            None,
+            &raw,
+        )
+        .unwrap();
+    assert_eq!(
+        crate::keys::Keys::source_references(&workspace.connection, &added.source.id).unwrap()["TRACKER_KEY"],
+        reference
+    );
+
+    workspace
+        .disconnect_folder_connector(&plugin, &server)
+        .unwrap();
+    assert!(
+        workspace
+            .preview_plugin_source_with_sign_in(&fixture.registry, PROVIDER, revision, chosen, &raw)
+            .is_err()
+    );
+    assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
+    workspace
+        .remove_source_connection(&added.source.id)
+        .unwrap();
+    assert!(fixture.keys.read(reference).is_err());
+}

@@ -70,6 +70,8 @@ mod contract;
 pub(crate) mod conversation;
 mod plugin_sign_in;
 pub(crate) mod plugin_tickets;
+#[cfg(test)]
+mod plugin_tickets_tests;
 pub use plugin_sign_in::PluginSignInChoice;
 pub(crate) use plugin_sign_in::SharedSourceOrigin;
 pub(crate) mod credentials;

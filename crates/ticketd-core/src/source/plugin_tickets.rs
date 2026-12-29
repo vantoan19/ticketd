@@ -211,10 +211,10 @@ impl PluginSource {
         let deadline = Instant::now() + CALL_LIMIT;
         let program = self
             .registry
-            .program_until(
+            .program_generation_until(
                 &self.plugin,
                 &self.server.name,
-                &self.revision,
+                (&self.revision, self.generation),
                 Purpose::TicketSource(sign_in.connection.clone()),
                 Given {
                     settings: &sign_in.settings,
@@ -228,7 +228,7 @@ impl PluginSource {
         Ok(program)
     }
 
-    fn answer<T: DeserializeOwned>(
+    fn answer<T: DeserializeOwned + Send + 'static>(
         &self,
         by: Asking<'_>,
         tool: &'static str,
