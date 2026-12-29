@@ -115,11 +115,12 @@ export function OutputBox({
           {command && (
             <pre className="chat-output-command">
               <span aria-hidden="true" className="chat-output-prompt">
-                $
+                {"$ "}
               </span>
               {command}
             </pre>
           )}
+          {command && text && "\n\n"}
           {(text || streaming || empty) && (
             <pre className="chat-output-text">
               {text ||

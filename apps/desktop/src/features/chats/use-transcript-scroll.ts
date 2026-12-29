@@ -14,8 +14,14 @@ import { useSteady } from "@/lib/steady";
 const BOTTOM = 8;
 const DISCLOSURE_PREVIEW = 240;
 
-/** Where a Chat was left this session: following, or at a scroll offset. */
-const positions = new Map<string, number | "end">();
+type SavedAnchor = { offset: number; key: string };
+type Anchor = (SavedAnchor & { element?: Element }) | null;
+
+/** A row survives layout changes across reopen. An offset covers unkeyed rows. */
+const positions = new Map<
+  string,
+  { top: number; anchor?: SavedAnchor } | "end"
+>();
 
 /**
  * What rows ask of the reading position: whether the reader follows the end, and
@@ -31,8 +37,6 @@ export const ReadingContext = createContext<Reading>({
   keep: () => {},
 });
 export const useReading = () => useContext(ReadingContext);
-
-type Anchor = { element: Element; offset: number; key: string } | null;
 
 /** A grouped row can gain earlier members when the history window expands. */
 export function anchorGroup(kind: string, ids: readonly string[]) {
@@ -58,7 +62,8 @@ function note(box: HTMLElement, anchor: { current: Anchor }) {
   anchor.current = null;
   for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]")) {
     // Anchors come in document order: past the chosen one's subtree, stop.
-    if (anchor.current && !anchor.current.element.contains(element)) break;
+    if (anchor.current?.element && !anchor.current.element.contains(element))
+      break;
     const rect = element.getBoundingClientRect();
     if (rect.bottom > top)
       anchor.current = {
@@ -77,7 +82,7 @@ function note(box: HTMLElement, anchor: { current: Anchor }) {
 
 /** The anchor's element, or the row that replaced it under the same key. */
 function anchored(box: HTMLElement, anchor: NonNullable<Anchor>) {
-  if (anchor.element.isConnected) return anchor.element;
+  if (anchor.element?.isConnected) return anchor.element;
   if (!anchor.key) return null;
   for (const element of box.querySelectorAll<HTMLElement>("[data-anchor]"))
     if (
@@ -103,8 +108,20 @@ function restoreAnchor(box: HTMLElement, anchor: NonNullable<Anchor>) {
 }
 
 /** Keeps where the Chat is now, for when it reopens this session. */
-const remember = (chatId: string, following: boolean, box: HTMLElement) =>
-  positions.set(chatId, following ? "end" : box.scrollTop);
+function remember(
+  chatId: string,
+  following: boolean,
+  box: HTMLElement,
+  anchor?: Anchor,
+) {
+  const saved = anchor?.key
+    ? { key: anchor.key, offset: anchor.offset }
+    : undefined;
+  positions.set(
+    chatId,
+    following ? "end" : { top: box.scrollTop, ...(saved && { anchor: saved }) },
+  );
+}
 
 /** How long after the reader's wheel, touch or key a scroll counts as theirs. */
 const INPUT_MS = 500;
@@ -193,6 +210,7 @@ export function useTranscriptScroll(
     disclosure.current = null;
     const saved = positions.get(chatId);
     const line = marker.current;
+    anchor.current = null;
     if (line) {
       const lineTop =
         line.getBoundingClientRect().top -
@@ -201,14 +219,21 @@ export function useTranscriptScroll(
       if (box.scrollHeight - lineTop > box.clientHeight)
         box.scrollTop = lineTop - box.clientHeight / 4;
       else box.scrollTop = box.scrollHeight;
-    } else if (typeof saved === "number") box.scrollTop = saved;
-    else box.scrollTop = box.scrollHeight;
+    } else if (saved && saved !== "end") {
+      box.scrollTop = saved.top;
+      if (saved.anchor) {
+        anchor.current = saved.anchor;
+        awaitingHistoryLayout.current = !restoreAnchor(box, saved.anchor);
+      }
+    } else box.scrollTop = box.scrollHeight;
     follows.current =
-      (line !== null || typeof saved !== "number") && atBottom(box);
+      (line !== null || !saved || saved === "end") && atBottom(box);
     lastTop.current = box.scrollTop;
     lastHeight.current = box.clientHeight;
-    remember(chatId, follows.current, box);
-    read(box);
+    if (!awaitingHistoryLayout.current) {
+      read(box);
+      remember(chatId, follows.current, box, anchor.current);
+    }
     // The opening position decides whether the control shows from the first paint.
     setFollowing(follows.current);
   }, [chatId]);
@@ -221,7 +246,8 @@ export function useTranscriptScroll(
       return;
     awaitingHistoryLayout.current = !restoreAnchor(box, anchor.current);
     lastTop.current = box.scrollTop;
-    if (!awaitingHistoryLayout.current) remember(chatId, follows.current, box);
+    if (!awaitingHistoryLayout.current)
+      remember(chatId, follows.current, box, anchor.current);
   }, [chatId, historyStart]);
 
   // The reader's own scrolling: the wheel up leaves at once, even inside the
@@ -240,7 +266,7 @@ export function useTranscriptScroll(
       if (event.deltaY < 0 && box.scrollTop > 0 && follows.current) {
         follows.current = false;
         setFollowing(false);
-        positions.set(chatId, box.scrollTop);
+        remember(chatId, false, box, anchor.current);
       }
     };
     const press = () => {
@@ -322,8 +348,8 @@ export function useTranscriptScroll(
         lastTop.current = box.scrollTop;
       }
       if (!awaitingHistoryLayout.current) {
-        remember(chatId, follows.current, box);
         read(box);
+        remember(chatId, follows.current, box, anchor.current);
       }
     });
     observer.observe(column);
@@ -348,8 +374,8 @@ export function useTranscriptScroll(
       box.scrollTop = box.scrollHeight;
       lastTop.current = box.scrollTop;
     }
-    remember(chatId, follows.current, box);
     read(box);
+    remember(chatId, follows.current, box, anchor.current);
   };
 
   const follow = () => {
@@ -376,8 +402,8 @@ export function useTranscriptScroll(
     lastTop.current = box.scrollTop;
     const atLiveEdge = atBottom(box);
     setFollows(atLiveEdge);
-    remember(chatId, atLiveEdge, box);
     read(box);
+    remember(chatId, atLiveEdge, box, anchor.current);
   });
 
   /**
@@ -404,7 +430,7 @@ export function useTranscriptScroll(
       offset,
       key: element.getAttribute("data-anchor") ?? "",
     };
-    remember(chatId, false, box);
+    remember(chatId, false, box, anchor.current);
   });
   // Every row reads this: one value for good, so a change to the Chat redraws only its own rows.
   const reading = useMemo<Reading>(
