@@ -180,6 +180,12 @@ pub enum TodayAction {
         day: Option<TodayBucket>,
         undo: bool,
     },
+    Reorder {
+        row: String,
+        day: NaiveDate,
+        before: Option<String>,
+        after: Option<String>,
+    },
     Remove {
         row: String,
     },
@@ -482,6 +488,39 @@ impl Workspace {
                     previous_tick,
                     source,
                 ));
+            }
+            TodayAction::Reorder {
+                row,
+                day,
+                before,
+                after,
+            } => {
+                let mut previous = self.find_todo(&row)?;
+                if before.is_some() == after.is_some() {
+                    return Err(invalid("choose either before or after"));
+                }
+                let rows = open_today_todos(connection, day)?;
+                let mut todo = previous.clone();
+                let source = self.today_source(&todo.target)?;
+                let old_index = rows
+                    .iter()
+                    .position(|item| item.id == todo.id)
+                    .ok_or_else(|| invalid("the to-do is no longer open on this day"))?;
+                let mut rows = rows;
+                rows.remove(old_index);
+                let index = insertion_index(&rows, before.as_deref(), after.as_deref())?;
+                if index != old_index {
+                    let (rank, renumbered) = rank_at(connection, &mut rows, index)?;
+                    todo.rank = rank;
+                    // Undo uses the same neighbours in their new numbering.
+                    if renumbered {
+                        let prior = old_index.checked_sub(1).and_then(|i| rows.get(i));
+                        let next = rows.get(old_index);
+                        previous.rank = rank_between(prior, next)
+                            .ok_or_else(|| invalid("the list cannot be reordered"))?;
+                    }
+                }
+                Self::today_change(todo, Some(previous), None, None, source)
             }
             TodayAction::Remove { row } => {
                 let previous = self.find_todo(&row)?;
@@ -877,23 +916,44 @@ fn position(
     before: Option<&str>,
     after: Option<&str>,
 ) -> Result<i64, Error> {
-    let mut rows = read_todos(connection, bucket, false)?;
-    rows.retain(|todo| todo.id != id);
-    let index = match before.or(after) {
-        Some(anchor) => {
-            rows.iter()
-                .position(|todo| todo.id == anchor)
-                .ok_or_else(|| invalid("choose another to-do on the same day"))?
-                + usize::from(after.is_some())
-        }
-        None => rows.len(),
+    let mut rows = match (bucket, before.or(after)) {
+        (TodayBucket::Date(day), None) => open_today_todos(connection, day)?,
+        _ => read_todos(connection, bucket, false)?,
     };
-    let lower = index
-        .checked_sub(1)
-        .and_then(|prior| rows.get(prior))
-        .map(|todo| todo.rank);
-    let upper = rows.get(index).map(|todo| todo.rank);
-    let rank = match (lower, upper) {
+    rows.retain(|todo| todo.id != id);
+    let index = insertion_index(&rows, before, after)?;
+    rank_at(connection, &mut rows, index).map(|(rank, _)| rank)
+}
+
+fn open_today_todos(connection: &Connection, day: NaiveDate) -> Result<Vec<TodayTodo>, Error> {
+    let mut rows = read_todos(connection, TodayBucket::Date(day), true)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT todo_id FROM today_ticks WHERE day = ?1 AND json_extract(payload, '$.done') = 1",
+    )?;
+    let done = statement
+        .query_map([day.to_string()], |row| row.get::<_, String>(0))?
+        .collect::<Result<std::collections::HashSet<_>, _>>()?;
+    rows.retain(|todo| !done.contains(&todo.id));
+    Ok(rows)
+}
+
+fn insertion_index(
+    rows: &[TodayTodo],
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Result<usize, Error> {
+    match before.or(after) {
+        Some(anchor) => rows
+            .iter()
+            .position(|todo| todo.id == anchor)
+            .map(|index| index + usize::from(after.is_some()))
+            .ok_or_else(|| invalid("choose another to-do in this list")),
+        None => Ok(rows.len()),
+    }
+}
+
+fn rank_between(prior: Option<&TodayTodo>, next: Option<&TodayTodo>) -> Option<i64> {
+    match (prior.map(|todo| todo.rank), next.map(|todo| todo.rank)) {
         (Some(lower), Some(upper)) if lower < upper.saturating_sub(1) => {
             Some(lower.midpoint(upper))
         }
@@ -901,16 +961,24 @@ fn position(
         (None, Some(upper)) => upper.checked_sub(RANK_STEP),
         (None, None) => Some(0),
         _ => None,
-    };
-    if let Some(rank) = rank {
-        return Ok(rank);
+    }
+}
+
+fn rank_at(
+    connection: &Connection,
+    rows: &mut [TodayTodo],
+    index: usize,
+) -> Result<(i64, bool), Error> {
+    let prior = index.checked_sub(1).and_then(|offset| rows.get(offset));
+    if let Some(rank) = rank_between(prior, rows.get(index)) {
+        return Ok((rank, false));
     }
 
-    // With no integer gap, renumber this bucket while leaving the visible order intact.
+    // With no integer gap, renumber while leaving the visible order intact.
     for (offset, other) in rows.iter_mut().enumerate() {
         let slot = offset + usize::from(offset >= index);
         other.rank = slot as i64 * RANK_STEP;
         touch_todo(connection, other)?;
     }
-    Ok(index as i64 * RANK_STEP)
+    Ok((index as i64 * RANK_STEP, true))
 }

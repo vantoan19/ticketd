@@ -350,6 +350,8 @@ export type BridgeCommand =
   | "group_older_files"
   | "import_attachment"
   | "inbox"
+  | "today_list"
+  | "today_write"
   | "inbox_attention"
   | "inspect_attachment"
   | "inspect_backup"

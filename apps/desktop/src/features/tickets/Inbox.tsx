@@ -1843,7 +1843,7 @@ function InboxContent({
                             ))}
                           </ul>
                           <Button
-                            className="inbox-review-complete"
+                            className="ms-6"
                             size="compact"
                             disabled={!!blocked || pending}
                             onClick={() => completeReviews(members)}

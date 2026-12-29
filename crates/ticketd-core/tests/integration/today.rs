@@ -540,3 +540,62 @@ fn today_survives_a_workspace_backup_restore_and_is_in_json_exports() {
     }
     assert!(exported.get("today_clock").is_none());
 }
+
+#[test]
+fn today_appends_after_carried_work_and_reorders_it_without_changing_its_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let mut add = |words: &str, day| {
+        change(
+            &mut workspace,
+            words,
+            TodayAction::Add {
+                target: TodayTarget::Text {
+                    words: words.into(),
+                },
+                note: None,
+                day: Some(date(day)),
+                tomorrow: false,
+            },
+        )
+        .todo
+        .id
+    };
+    let prior = add("Carried", "2026-12-27");
+    let current = add("Today", "2026-12-28");
+    let day = "2026-12-28".parse().unwrap();
+    let assert_order = |workspace: &Workspace, expected: [&str; 2]| {
+        let rows = workspace.today_list_through(day).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.source.title.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let carried = rows.iter().find(|row| row.todo.id == prior).unwrap();
+        assert_eq!(carried.todo.bucket, date("2026-12-27"));
+    };
+    assert_order(&workspace, ["Carried", "Today"]);
+    change(
+        &mut workspace,
+        "move",
+        TodayAction::Reorder {
+            row: prior.clone(),
+            day,
+            before: None,
+            after: Some(current),
+        },
+    );
+    drop(workspace);
+    let mut workspace = Workspace::open(&path).unwrap();
+    assert_order(&workspace, ["Today", "Carried"]);
+    change(
+        &mut workspace,
+        "undo",
+        TodayAction::Undo {
+            request_id: "move".into(),
+        },
+    );
+    assert_order(&workspace, ["Carried", "Today"]);
+}

@@ -258,6 +258,29 @@ function FloatingLine({
   const paused = hovered || focused || running !== null;
   const actionRef = useRef<HTMLButtonElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!shown.keyboardUndo || !shown.undo || !present) return;
+    function handleUndo(event: KeyboardEvent) {
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "z" ||
+        (target instanceof Element &&
+          target.closest("input, textarea, select, [contenteditable]"))
+      )
+        return;
+      const action = actionRef.current;
+      if (!action || action.disabled) return;
+      event.preventDefault();
+      action.click();
+    }
+    window.addEventListener("keydown", handleUndo);
+    return () => window.removeEventListener("keydown", handleUndo);
+  }, [present, shown.keyboardUndo, shown.undo]);
   // Where focus goes when the person closes the line from inside it.
   useLayoutEffect(() => {
     const active = document.activeElement;

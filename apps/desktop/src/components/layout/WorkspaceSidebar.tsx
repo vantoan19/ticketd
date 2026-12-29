@@ -380,6 +380,7 @@ export type View =
   | "plans"
   | "archived-plans"
   | "settings"
+  | "today"
   | "inbox"
   | "documents"
   | "artifacts"
@@ -682,6 +683,17 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         >
           <nav aria-label="Workspace views" className="sidebar-nav">
             <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={view === "today"}
+                  tooltip="Today"
+                  aria-label="Today"
+                  onClick={() => setView("today")}
+                >
+                  <DesktopIcon name="Calendar" />
+                  <span className="sidebar-label">Today</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarNavMenu
                   label="Inbox"

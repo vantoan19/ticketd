@@ -1,0 +1,114 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Today } from "./Today";
+import { TestReads } from "@/lib/workspace-reads/testing";
+beforeEach(() => vi.resetAllMocks());
+afterEach(cleanup);
+
+const bridge = vi.hoisted(() => ({
+  list: vi.fn(),
+  write: vi.fn(),
+}));
+
+vi.mock("@/lib/api/today", () => ({ todayClient: bridge }));
+
+test("keeps failed add input focused and reveals a new to-do in a folded list", async () => {
+  const row = (id: string, words: string) => ({
+    todo: {
+      id,
+      target: { type: "text", words },
+      bucket: { date: "2026-12-29" },
+      origin: { actor: null },
+      note: null,
+    },
+    source: { title: words },
+    tick: null,
+  });
+  const day = "2026-12-29";
+  const rows = Array.from({ length: 8 }, (_, i) =>
+    row(String(i), `Existing ${i}`),
+  );
+  bridge.list.mockResolvedValue({ day, rows });
+  bridge.write.mockRejectedValueOnce(new Error("Disk full"));
+  render(<Today />, { wrapper: TestReads });
+  const field = await screen.findByRole("textbox", { name: "Add a to-do" });
+  expect(screen.queryByRole("button", { name: "Existing 7" })).toBeNull();
+  field.focus();
+  fireEvent.change(field, { target: { value: "Call the printer" } });
+  await act(async () => fireEvent.submit(field.closest("form")!));
+  expect(screen.getByRole("alert").textContent).toContain("save the to-do");
+  expect((field as HTMLInputElement).value).toBe("Call the printer");
+  expect(document.activeElement).toBe(field);
+
+  bridge.write.mockResolvedValueOnce(undefined);
+  bridge.list.mockResolvedValue({
+    day,
+    rows: [...rows, row("8", "Call the printer")],
+  });
+  await act(async () => fireEvent.submit(field.closest("form")!));
+  expect(screen.getByRole("button", { name: "Call the printer" })).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("Call the printer");
+  expect(document.activeElement).toBe(field);
+  expect(bridge.write.mock.calls[0]?.[1]).toBe(bridge.write.mock.calls[1]?.[1]);
+});
+
+test("undo sends the original write ID and restores the deleted row", async () => {
+  bridge.list.mockResolvedValue({
+    day: "2026-12-29",
+    rows: [
+      {
+        todo: {
+          id: "a",
+          target: { type: "text", words: "Call the printer" },
+          bucket: { date: "2026-12-29" },
+          origin: { actor: null },
+          note: "Ask for Ava",
+        },
+        source: { title: "Call the printer" },
+        tick: null,
+      },
+    ],
+  });
+  const original = await bridge.list();
+  bridge.write.mockImplementation(async (action) => {
+    bridge.list.mockResolvedValue(
+      action.operation === "remove" ? { ...original, rows: [] } : original,
+    );
+  });
+  render(<Today />, { wrapper: TestReads });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Call the printer" }),
+  );
+  await act(async () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete Call the printer" }),
+    ),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Call the printer" }),
+    ).toBeNull(),
+  );
+  const removed = bridge.write.mock.calls.at(-1)?.[1];
+  await act(async () =>
+    fireEvent.keyDown(screen.getByRole("button", { name: "Undo" }), {
+      key: "z",
+      ctrlKey: true,
+    }),
+  );
+  expect(bridge.write.mock.calls.at(-1)?.[0]).toEqual({
+    operation: "undo",
+    request_id: removed,
+  });
+  expect(
+    await screen.findByRole("button", { name: "Call the printer" }),
+  ).toBeTruthy();
+});

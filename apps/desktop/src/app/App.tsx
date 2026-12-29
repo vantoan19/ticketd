@@ -245,6 +245,9 @@ const renderChatTab: NonNullable<
       {...(owner.kind === "board" && { boardId: owner.id })}
     />
   ) : null;
+const Today = lazyView(() =>
+  import("@/features/today/Today").then((module) => module.Today),
+);
 const Inbox = lazyView(() =>
   import("@/features/tickets/Inbox").then((module) => module.Inbox),
 );
@@ -293,6 +296,7 @@ const ChatsView = lazyView(() =>
 const PREFETCHED = [
   CommandPalette,
   Inbox,
+  Today,
   Documents,
   ArtifactsPage,
   AttachmentLibrary,
@@ -338,6 +342,8 @@ function viewsForDestination(
       return [AutomationsView];
     case "workflow":
       return [WorkflowPage];
+    case "today":
+      return [Today];
     case "inbox":
       return [Inbox];
     case "tickets":
@@ -2780,6 +2786,21 @@ function AppContent() {
                                                 </ChatFeatureWhileShown>
                                               </div>
                                             )}
+                                            {shownView === "today" &&
+                                              shownGraphOrigin === null &&
+                                              !hideForFirstRunPending && (
+                                                <Today
+                                                  disabledReason={
+                                                    createDisabledReason
+                                                  }
+                                                  onOpenTicket={(reference) =>
+                                                    nav.openRecord("tickets", {
+                                                      key: ticketsKey,
+                                                      record: reference,
+                                                    })
+                                                  }
+                                                />
+                                              )}
                                             {shownView === "agents" && (
                                               <div
                                                 className="context-view-wrapper"
