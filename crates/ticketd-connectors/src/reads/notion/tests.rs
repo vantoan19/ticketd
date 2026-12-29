@@ -254,6 +254,14 @@ fn an_async_update_exposes_only_a_status_request_and_projects_the_final_result()
             "object":"async_task","id":"task_123","status":"succeeded","result":result
         }))
     };
+    assert!(connector.change_status_matches(&poll.input, &succeeded(json!({"page_id":BRIEF}))));
+    assert!(!connector.change_status_matches(
+        &poll.input,
+        &mcp(json!({
+            "object":"async_task","id":"task_other","status":"succeeded","result":{"page_id":BRIEF}
+        })),
+    ));
+    assert!(!connector.change_status_matches(&poll.input, &mcp(json!({"page_id":BRIEF}))));
     let answer = connector
         .project_change(&change, succeeded(json!({"page_id":BRIEF})))
         .unwrap();

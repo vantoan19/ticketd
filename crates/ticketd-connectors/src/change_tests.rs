@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,8 +24,8 @@ use uuid::Uuid;
 
 use crate::reads::development::Development;
 use crate::reads::{
-    ChangeApproval, ChangeReply, DevelopmentChanges, PreparedChange, ReadAdmission, ReadAnswer,
-    ReadBroker, ReadCaller, ReadError, ReadServer, ReadTool,
+    ChangeApproval, ChangeReply, DevelopmentChanges, Input, PreparedChange, PreparedRead,
+    ReadAdmission, ReadAnswer, ReadBroker, ReadCaller, ReadError, ReadPermit, ReadServer, ReadTool,
 };
 
 const UNPRINTED_REPLY: &str = "fixture-service-returned-this-private-text";
@@ -708,6 +710,105 @@ async fn a_change_shows_the_live_passage_and_refuses_to_overwrite_a_new_edit() {
         current.answer.as_deref(),
         Some("Someone else edited the plan")
     );
+}
+
+struct HoldingReads {
+    service: Arc<Development>,
+    comparisons: Semaphore,
+    release_comparison: Semaphore,
+    searches: Semaphore,
+    release_searches: Semaphore,
+}
+
+impl ReadServer for HoldingReads {
+    fn tools(&self) -> Vec<ReadTool> {
+        ReadServer::tools(self.service.as_ref())
+    }
+
+    fn prepare(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
+        ReadServer::prepare(self.service.as_ref(), tool, input)
+    }
+
+    fn read<'a>(
+        &'a self,
+        call: &'a PreparedRead,
+        permit: &'a ReadPermit,
+    ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
+        Box::pin(async move {
+            let (started, resume) = if call.tool == "read_note" {
+                (&self.comparisons, &self.release_comparison)
+            } else {
+                (&self.searches, &self.release_searches)
+            };
+            started.add_permits(1);
+            resume.acquire().await.unwrap().forget();
+            self.service.read(call, permit).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_preview_and_final_comparison_each_occupy_one_of_the_four_read_slots() {
+    let fixture = Fixture::new();
+    let session = WorkspaceSession::for_file(&fixture.path).unwrap();
+    let service = Arc::new(Development::default());
+    let reads = Arc::new(HoldingReads {
+        service: service.clone(),
+        comparisons: Semaphore::new(0),
+        release_comparison: Semaphore::new(0),
+        searches: Semaphore::new(0),
+        release_searches: Semaphore::new(0),
+    });
+    let servers = [(DEVELOPMENT_CONNECTOR, reads.clone() as Arc<dyn ReadServer>)].into();
+    let broker = Arc::new(
+        ReadBroker::new(Arc::new(move || session.workspace()), servers)
+            .with_development_changes(service),
+    );
+    let admission = fixture.caller(&fixture.chat);
+    let search = |index| {
+        ConnectorAction::Call {
+            connector: DEVELOPMENT_CONNECTOR.into(),
+            tool: "search_notes".into(),
+            input: Map::from_iter([("query".into(), json!(format!("search {index}")))]),
+            set: Vec::new(),
+            again: false,
+        }
+        .command()
+        .unwrap()
+    };
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let searches = (0..3)
+            .map(|index| tokio::spawn(broker.clone().answers(admission.clone(), search(index))))
+            .collect::<Vec<_>>();
+        reads.searches.acquire_many(3).await.unwrap().forget();
+
+        let change = tokio::spawn(broker.clone().answers(
+            admission.clone(),
+            request(
+                DEVELOPMENT_CONNECTOR,
+                "launch",
+                "New launch checklist",
+                false,
+            ),
+        ));
+        for index in 3..5 {
+            reads.comparisons.acquire().await.unwrap().forget();
+            let reply = broker
+                .clone()
+                .answers(admission.clone(), search(index))
+                .await;
+            assert!(matches!(reply, AppReply::Error { code, .. } if code == "busy"));
+            reads.release_comparison.add_permits(1);
+        }
+        assert_eq!(page(change.await.unwrap()).state, CallState::Made);
+        reads.release_searches.add_permits(3);
+        for search in searches {
+            assert_eq!(page(search.await.unwrap()).state, CallState::Made);
+        }
+    })
+    .await
+    .expect("the comparison and searches should share the connector's read slots");
 }
 
 #[tokio::test]

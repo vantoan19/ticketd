@@ -114,6 +114,11 @@ pub trait RemoteConnector: Send + Sync {
         None
     }
 
+    /// Verify that a status reply still describes the originally admitted task.
+    fn change_status_matches(&self, _original: &Input, _response: &Value) -> bool {
+        false
+    }
+
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError>;
     fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError>;
     fn compare(
@@ -527,10 +532,13 @@ impl RemoteRead {
             return Delivery::Unconfirmed;
         };
         let mut remaining_polls = 20;
+        let mut original_status_input = None;
         while safe_value(&value, &pin.secret, None)
             && let Some(poll) = self.adapter.poll_change(&value)
         {
+            let original: &Input = original_status_input.get_or_insert_with(|| poll.input.clone());
             if remaining_polls == 0
+                || &poll.input != original
                 || poll.tool == wire_tool
                 || self
                     .searchable_tools()
@@ -557,6 +565,9 @@ impl RemoteRead {
             let Ok(Ok(response)) = response else {
                 return Delivery::Unconfirmed;
             };
+            if !self.adapter.change_status_matches(original, &response) {
+                return Delivery::Unconfirmed;
+            }
             value = response;
         }
         let safe = safe_value(&value, &pin.secret, None) && self.adapter.safe_projection(&value);

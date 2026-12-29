@@ -768,14 +768,7 @@ impl ReadBroker {
         };
         let mut quitting = self.shutdown.subscribe();
         let current = self
-            .send_read(
-                &server,
-                &tool,
-                &read,
-                policy.clone(),
-                &permit,
-                &mut quitting,
-            )
+            .read_comparison(&tool, &read, policy.clone(), &permit, &mut quitting)
             .await?;
         Ok(Some(ChangeComparison {
             tool,
@@ -796,10 +789,8 @@ impl ReadBroker {
         let Some(comparison) = comparison else {
             return Ok(());
         };
-        let server = comparison.policy.server.clone();
         let current = self
-            .send_read(
-                &server,
+            .read_comparison(
                 &comparison.tool,
                 &comparison.read,
                 comparison.policy,
@@ -811,6 +802,45 @@ impl ReadBroker {
             return Err(target_changed());
         }
         Ok(())
+    }
+
+    async fn read_comparison(
+        &self,
+        tool: &ReadTool,
+        read: &PreparedRead,
+        policy: ReadPolicy,
+        permit: &ReadPermit,
+        quitting: &mut watch::Receiver<bool>,
+    ) -> Result<ReadAnswer, ReadError> {
+        let lane = self
+            .directory
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lanes
+            .get(&tool.connector)
+            .cloned()
+            .ok_or_else(comparison_missing)?;
+        let mut shutdown = quitting.clone();
+        let server = policy.server.clone();
+        let comparison = async {
+            let _slot = lane
+                .acquire_owned()
+                .await
+                .map_err(|_| ReadError::stopped())?;
+            self.send_read(&server, tool, read, policy, permit, quitting)
+                .await
+        };
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|ended| *ended) => Err(ReadError::stopped()),
+            result = tokio::time::timeout(Duration::from_secs(30), comparison) => {
+                result.unwrap_or_else(|_| Err(ReadError {
+                    code: "timeout",
+                    why: "The comparison read did not finish within 30 seconds.".into(),
+                    next: "Read the item again and propose a fresh change.",
+                }))
+            }
+        }
     }
 
     pub(super) async fn wait_change(
