@@ -1253,7 +1253,11 @@ impl HarnessRuntime for CodexRuntime {
             .await;
     }
 
-    async fn send_sub_agent(&self, request: SendSubAgentRequest) -> DispatchOutcome {
+    async fn send_sub_agent_with_admission(
+        &self,
+        request: SendSubAgentRequest,
+        admission: Option<PromptAdmission>,
+    ) -> DispatchOutcome {
         let _profile = match self.dispatch_profile().await {
             Ok(profile) => profile,
             Err(reason) => return DispatchOutcome::NotSent(reason),
@@ -1289,7 +1293,7 @@ impl HarnessRuntime for CodexRuntime {
                 },
                 |reply| child_input_acknowledged(&kind, reply),
                 rejection_reason,
-                None,
+                admission,
             )
             .await
     }

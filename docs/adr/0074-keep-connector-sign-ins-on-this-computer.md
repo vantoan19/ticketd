@@ -46,9 +46,10 @@ sources.
 ## Consequences
 
 - Connector keys, references and sign-in metadata are excluded from sync,
-  backups and exports. Restoring a portable or safety backup preserves the
-  destination computer's sign-ins, including the absence of a disconnected
-  account.
+  portable backups and exports. Local safety snapshots may retain references
+  and sign-in metadata. The key stays in the credential store. Restoring a
+  portable or safety backup preserves the destination computer's sign-ins,
+  including the absence of a disconnected account.
 - Connector transport sits above core. Core owns key access and persistence.
   Ticket sources retain their existing Contract 2 process interface.
 - Each service can limit what a key opens. The Plugins page explains the scope

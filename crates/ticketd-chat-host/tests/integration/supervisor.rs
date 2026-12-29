@@ -3019,6 +3019,10 @@ async fn app_commands_identify_a_live_chat_and_expire_at_stop_and_process_exit()
             .unwrap();
         let replacement = fixture.fake.opens().last().unwrap().secret.unwrap();
         assert_ne!(proof, replacement);
+        assert!(matches!(
+            fixture.host.admit_caller(Some(replacement), &claims),
+            Err(CallerError::Inactive)
+        ));
         fixture.send("New turn after Stop").await;
         assert!(
             fixture
@@ -3027,6 +3031,24 @@ async fn app_commands_identify_a_live_chat_and_expire_at_stop_and_process_exit()
                 .is_ok()
         );
         assert_eq!(admission.check(), Err(CallerError::Inactive));
+
+        let current = fixture
+            .host
+            .admit_caller(Some(replacement), &claims)
+            .unwrap();
+        fixture.fake.lose_process().await;
+        settle(&fixture.host).await;
+        assert_eq!(current.check(), Err(CallerError::Inactive));
+        assert!(matches!(
+            fixture.host.admit_caller(
+                Some(replacement),
+                &CallerClaims {
+                    chat_id: Some("another-chat".into()),
+                    ..Default::default()
+                },
+            ),
+            Err(CallerError::Inactive)
+        ));
     }
 }
 

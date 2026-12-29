@@ -103,8 +103,9 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   account and workspace. Disconnect removes the local sign-in. A locked
   keychain can delay deletion of the unlinked key until startup.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
-  exports and backups. Restoring a backup preserves the sign-ins already on
-  this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).
+  exports and portable backups. Local safety snapshots may retain references
+  and sign-in details. The key stays in the credential store. Restoring a
+  backup preserves the sign-ins already on this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).
 - **Reads from a Chat:** Agents discover reviewed tools with
   `ticketd connector tools` and call them through the running desktop. The
   command follows the Harness's existing permission rules and a read needs

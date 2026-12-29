@@ -1,18 +1,22 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use reqwest::{Client, StatusCode, header};
 use rmcp::{
     ClientHandler, ServiceExt,
-    model::{ClientConfig, ProtocolVersion},
+    model::{ClientConfig, PaginatedRequestParams, ProtocolVersion, Tool},
     service::ClientInitializeError,
-    transport::streamable_http_client::{
-        StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
+    transport::{
+        common::client_side_sse::NeverRetry,
+        streamable_http_client::{
+            StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
+        },
     },
 };
 use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_setup::{
     BrowserGrant, BrowserSignInError, CheckedConnectorSignIn, PendingBrowserSignIn,
+    validate_pasted_api_key,
 };
 
 use crate::{Account, BrowserSignIn, Server, SignIn, SignInError, ToolKind, ToolShape};
@@ -21,6 +25,8 @@ const MCP: &str = "https://mcp.linear.app/mcp";
 const GRAPHQL: &str = "https://api.linear.app/graphql";
 const DEADLINE: Duration = Duration::from_secs(30);
 const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
+const TOOL_PAGE_LIMIT: usize = 100;
+const TOOL_COUNT_LIMIT: usize = 2048;
 
 /// Linear's connector uses the services' published endpoints. Alternate
 /// addresses are available only to the loopback protocol tests.
@@ -75,9 +81,7 @@ impl ClientHandler for SignInClient {
 }
 
 async fn check(mcp: &str, graphql: &str, key: &str) -> Result<SignIn, SignInError> {
-    if key.is_empty() || key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(SignInError::InvalidKey);
-    }
+    validate_pasted_api_key(key)?;
     let client = setup_client()?;
     tokio::time::timeout(DEADLINE, async {
         let tools = discover(&client, mcp, key).await?;
@@ -103,12 +107,13 @@ async fn discover(
     endpoint: &str,
     key: &str,
 ) -> Result<Vec<ToolShape>, SignInError> {
-    let config = StreamableHttpClientTransportConfig::with_uri(endpoint.to_owned())
+    let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint.to_owned())
         .auth_header(key)
         .max_json_response_size(RESPONSE_LIMIT)
         .max_sse_event_size(RESPONSE_LIMIT)
         .max_error_response_size(0)
         .reinit_on_expired_session(false);
+    config.retry_config = Arc::new(NeverRetry::default());
     let line = SignInClient
         .serve(StreamableHttpClientTransport::with_client(
             client.clone(),
@@ -116,15 +121,11 @@ async fn discover(
         ))
         .await
         .map_err(initialize_error)?;
-    let result = line.list_all_tools_with_max_pages(16).await;
+    let result = list_tools(&line).await;
     // Close the setup line before the verified sign-in can be installed.
     let _ = line.cancel().await;
-    let listed = result.map_err(|error| match error {
-        rmcp::ServiceError::TransportSend(error) => transport_error(&error),
-        _ => SignInError::UnexpectedReply,
-    })?;
     let mut tools = Vec::new();
-    for tool in listed.items {
+    for tool in result? {
         let name = tool.name.as_ref();
         if name.len() > 128 || name.is_empty() || name.contains(key) {
             return Err(SignInError::UnexpectedReply);
@@ -132,8 +133,8 @@ async fn discover(
         // Linear's explicit read list takes precedence over server hints.
         // New and unfamiliar tools are treated as changes.
         let kind = match name {
-            "list_issues" | "get_issue" | "list_projects" | "get_project" | "list_comments"
-            | "list_teams" | "get_team" | "list_users" | "get_user" => ToolKind::Read,
+            "search_issues" | "list_issues" | "get_issue" | "list_projects" | "get_project"
+            | "list_comments" | "list_teams" | "get_team" => ToolKind::Read,
             _ => ToolKind::Change,
         };
         tools.push(ToolShape {
@@ -153,6 +154,30 @@ async fn discover(
         return Err(SignInError::UnexpectedReply);
     }
     Ok(tools)
+}
+
+async fn list_tools(
+    line: &rmcp::service::Peer<rmcp::RoleClient>,
+) -> Result<Vec<Tool>, SignInError> {
+    let mut tools = Vec::new();
+    let mut cursor = None;
+    for _ in 0..TOOL_PAGE_LIMIT {
+        let params =
+            cursor.map(|cursor| PaginatedRequestParams::default().with_cursor(Some(cursor)));
+        let page = line.list_tools(params).await.map_err(|error| match error {
+            rmcp::ServiceError::TransportSend(error) => transport_error(&error),
+            _ => SignInError::UnexpectedReply,
+        })?;
+        if page.tools.len() > TOOL_COUNT_LIMIT - tools.len() {
+            return Err(SignInError::UnexpectedReply);
+        }
+        tools.extend(page.tools);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(tools);
+        }
+    }
+    Err(SignInError::UnexpectedReply)
 }
 
 fn initialize_error(error: ClientInitializeError) -> SignInError {

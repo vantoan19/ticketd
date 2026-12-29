@@ -80,11 +80,76 @@ async fn a_redirect_does_not_forward_the_key() {
     assert_eq!(requests, [INITIALIZE]);
 }
 
+#[tokio::test]
+async fn an_interrupted_tool_response_does_not_reconnect_its_sse_stream() {
+    let (result, requests) = fixture(&[
+        Response::Initialize,
+        Response::Initialized,
+        Response::InterruptedStream,
+    ])
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+    assert_eq!(result, Err(SignInError::UnexpectedReply));
+}
+
+#[tokio::test]
+async fn tool_discovery_continues_past_sixteen_pages() {
+    let mut responses = vec![Response::Initialize, Response::Initialized];
+    responses.extend((0..17).map(|index| Response::ToolPage {
+        first: index,
+        count: 1,
+        has_more: index < 16,
+    }));
+    responses.push(Response::Viewer);
+    let (result, requests) = fixture(&responses).await;
+    assert_eq!(requests.iter().filter(|method| *method == LIST).count(), 17);
+    assert_eq!(result.unwrap().tools.len(), 17);
+}
+
+#[tokio::test]
+async fn a_tool_inventory_over_the_limit_fails_before_account_verification() {
+    let (result, requests) = fixture(&[
+        Response::Initialize,
+        Response::Initialized,
+        Response::ToolPage {
+            first: 0,
+            count: 2049,
+            has_more: true,
+        },
+    ])
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+    assert_eq!(result, Err(SignInError::UnexpectedReply));
+}
+
+#[tokio::test]
+async fn a_cursor_after_the_hundredth_page_stops_discovery() {
+    let mut responses = vec![Response::Initialize, Response::Initialized];
+    responses.extend((0..100).map(|index| Response::ToolPage {
+        first: index,
+        count: 1,
+        has_more: true,
+    }));
+    let (result, requests) = fixture(&responses).await;
+    assert_eq!(requests.len(), 102);
+    assert_eq!(
+        requests.iter().filter(|method| *method == LIST).count(),
+        100
+    );
+    assert_eq!(result, Err(SignInError::UnexpectedReply));
+}
+
 #[derive(Clone, Copy)]
 enum Response {
     Initialize,
     Initialized,
     Tools,
+    ToolPage {
+        first: usize,
+        count: usize,
+        has_more: bool,
+    },
+    InterruptedStream,
     Viewer,
     ViewerRefused,
     Status(&'static str, &'static str),
@@ -95,10 +160,16 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let responses = responses.to_vec();
+    let (finished, completion) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         let mut methods = vec![];
+        let mut completion = completion;
         for response in responses {
-            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut socket, _) = tokio::select! {
+                biased;
+                request = listener.accept() => request.unwrap(),
+                _ = &mut completion => return methods,
+            };
             let (headers, request) = read_http(&mut socket).await;
             let is_mcp = headers.starts_with("POST /mcp ");
             let expected = if is_mcp {
@@ -150,6 +221,31 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
                         ]
                     })),
                 ),
+                Response::ToolPage { first, count, has_more } => {
+                    if first == 0 {
+                        assert!(request["params"]["cursor"].is_null());
+                    } else {
+                        assert_eq!(request["params"]["cursor"], first.to_string());
+                    }
+                    let tools = (first..first + count)
+                        .map(|index| json!({"name": format!("tool_{index}"), "inputSchema": {"type": "object"}}))
+                        .collect::<Vec<_>>();
+                    let mut result = json!({ "tools": tools });
+                    if has_more {
+                        result["nextCursor"] = json!((first + count).to_string());
+                    }
+                    ("200 OK", "application/json", String::new(), rpc(result))
+                }
+                Response::InterruptedStream => (
+                    "200 OK",
+                    "text/event-stream",
+                    String::new(),
+                    concat!(
+                        "id: interrupted\n",
+                        "retry: 1\n",
+                        "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":\"working\"}}\n\n",
+                    ).to_owned(),
+                ),
                 Response::Viewer => (
                     "200 OK",
                     "application/json",
@@ -184,11 +280,16 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
             );
             socket.write_all(reply.as_bytes()).await.unwrap();
         }
-        // Catch an unexpected retry or redirect using wire observations.
-        if let Ok(Ok((_socket, _))) =
-            tokio::time::timeout(Duration::from_millis(150), listener.accept()).await
-        {
-            methods.push("unexpected extra HTTP request".into());
+        // Wait for the client's real completion and record any extra request first.
+        tokio::select! {
+            biased;
+            request = listener.accept() => {
+                let (mut socket, _) = request.unwrap();
+                let (headers, _) = read_http(&mut socket).await;
+                methods.push(headers.lines().next().unwrap().to_owned());
+                socket.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+            },
+            _ = &mut completion => {},
         }
         methods
     });
@@ -202,7 +303,12 @@ async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<St
     )
     .await
     .unwrap();
-    (result, server.await.unwrap())
+    let _ = finished.send(());
+    let requests = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    (result, requests)
 }
 
 async fn read_http(socket: &mut TcpStream) -> (String, Value) {

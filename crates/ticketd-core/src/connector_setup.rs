@@ -99,7 +99,7 @@ impl PluginConnector {
             description: "Issues, projects, and comments.",
             host: Some("mcp.linear.app".into()),
             opens: "One Linear workspace, limited to the data and teams your sign-in can access.",
-            reads: "When Linear tools are available in a Chat, agents can find and read issues, projects, and comments.",
+            reads: "When Linear tools are available in a Chat, agents can search Linear and read issues, comments, projects, and teams.",
             asks: "Agents ask before creating or changing issues or posting comments.",
             sign_in: PluginConnectorSignIn::BrowserOrApiKey,
             uses_browser,
@@ -126,6 +126,14 @@ pub struct Account {
 pub struct SignIn {
     pub account: Account,
     pub tools: Vec<ToolShape>,
+}
+
+/// Validate a pasted API key before storing it or sending it to a service.
+pub fn validate_pasted_api_key(key: &str) -> Result<(), SignInError> {
+    if key.is_empty() || key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(SignInError::InvalidKey);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -435,13 +443,12 @@ impl Workspace {
         connector: PluginConnectorId,
         key: String,
     ) -> Result<PendingConnectorSignIn, Error> {
-        if connector == PluginConnectorId::Github {
-            return Err(ConnectorFailure::UseGithubCli.into());
+        match connector {
+            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorId::Linear => {}
         }
         let key = key.trim();
-        if key.is_empty() || key.len() > 4096 || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-            return Err(ConnectorFailure::Service(SignInError::InvalidKey).into());
-        }
+        validate_pasted_api_key(key).map_err(ConnectorFailure::Service)?;
         Ok(PendingConnectorSignIn {
             context: self.connector_sign_in_context()?,
             key: Key::new(key.to_owned()),
@@ -452,8 +459,9 @@ impl Workspace {
         &self,
         connector: PluginConnectorId,
     ) -> Result<PendingBrowserSignIn, Error> {
-        if connector == PluginConnectorId::Github {
-            return Err(ConnectorFailure::UseGithubCli.into());
+        match connector {
+            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorId::Linear => {}
         }
         Ok(PendingBrowserSignIn(self.connector_sign_in_context()?))
     }
@@ -520,8 +528,9 @@ impl Workspace {
         &self,
         connector: PluginConnectorId,
     ) -> Result<PluginConnector, Error> {
-        if connector == PluginConnectorId::Github {
-            return Err(ConnectorFailure::UseGithubCli.into());
+        match connector {
+            PluginConnectorId::Github => return Err(ConnectorFailure::UseGithubCli.into()),
+            PluginConnectorId::Linear => {}
         }
         let before = storage::linear(&self.connection)?;
         self.keys.forget_with(&self.connection, |tx| {
