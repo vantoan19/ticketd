@@ -15,7 +15,7 @@ use super::{
 use crate::{
     Error, SyncKind, Workspace,
     keys::{Key, Keychain, KeychainError, Keys},
-    source::{PublishOptions, RefreshOptions, SourceError},
+    source::{PublicationError, PublishOptions, RefreshOptions, SourceError},
 };
 
 const KEY: &str = "private-first";
@@ -262,8 +262,8 @@ fn a_locked_keychain_requests_access_and_removal_retries_on_the_next_open() {
     assert!(fixture.vault.references().is_empty());
 }
 
-// Persist synthetic entries independently of SQLite so a subprocess death leaves
-// the same state for startup to inspect that an OS keychain would.
+// Persist entry IDs independently of SQLite so startup can see which synthetic
+// entries survived a subprocess death. The fixed test key only exists in memory.
 struct ProcessKeychain {
     directory: PathBuf,
     stop_at: Option<String>,
@@ -303,14 +303,17 @@ fn file_keychain_error(error: std::io::Error) -> KeychainError {
 impl Keychain for ProcessKeychain {
     fn put(&self, reference: Uuid, value: &[u8]) -> Result<(), KeychainError> {
         self.stop("before-put");
-        std::fs::write(self.directory.join(reference.to_string()), value)
+        assert_eq!(value, KEY.as_bytes());
+        std::fs::File::create_new(self.directory.join(reference.to_string()))
             .map_err(file_keychain_error)?;
         self.stop("after-put");
         Ok(())
     }
 
     fn read(&self, reference: Uuid) -> Result<Vec<u8>, KeychainError> {
-        std::fs::read(self.directory.join(reference.to_string())).map_err(file_keychain_error)
+        std::fs::File::open(self.directory.join(reference.to_string()))
+            .map_err(file_keychain_error)?;
+        Ok(KEY.as_bytes().to_vec())
     }
 
     fn delete(&self, reference: Uuid) -> Result<(), KeychainError> {
@@ -325,12 +328,12 @@ impl Keychain for ProcessKeychain {
 const CRASH_ROOT: &str = "TICKETD_KEYS_TEST_CRASH_ROOT";
 const CRASH_STEP: &str = "TICKETD_KEYS_TEST_CRASH_STEP";
 
-fn open_crash_fixture(root: &Path, keys: &Keys) -> (Workspace, Engine) {
+fn open_crash_fixture(root: &Path, keys: &Keys) -> (Workspace, Engine, ExtensionRegistry) {
     let registry = ExtensionRegistry::new(root.join("extensions"));
     let engine = registry.engine().unwrap().using_keys(keys.clone());
     let workspace =
         Workspace::open_with_keys(&root.join("workspace.sqlite3"), keys.clone()).unwrap();
-    (workspace, engine)
+    (workspace, engine, registry)
 }
 
 #[test]
@@ -338,20 +341,33 @@ fn subprocess_sign_in_interruption() {
     let Some(root) = std::env::var_os(CRASH_ROOT).map(PathBuf::from) else {
         return;
     };
+    let step = std::env::var(CRASH_STEP).unwrap();
+    let forget = step.strip_prefix("forget-");
     let keys = Keys::using(Arc::new(ProcessKeychain {
         directory: root.join("fake-keychain"),
-        stop_at: Some(std::env::var(CRASH_STEP).unwrap()),
+        stop_at: Some(forget.unwrap_or(&step).into()),
     }));
-    let (mut workspace, engine) = open_crash_fixture(&root, &keys);
-    workspace
-        .update_source_credentials(&engine, "scripted", &secrets())
-        .unwrap();
+    let (mut workspace, engine, _registry) = open_crash_fixture(&root, &keys);
+    if forget.is_some() {
+        workspace.remove_source_connection("scripted").unwrap();
+    } else {
+        workspace
+            .update_source_credentials(&engine, "scripted", &secrets())
+            .unwrap();
+    }
     panic!("the subprocess did not exit at the requested boundary");
 }
 
 #[test]
 fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
-    for step in ["before-put", "after-put", "before-delete", "after-delete"] {
+    for step in [
+        "before-put",
+        "after-put",
+        "before-delete",
+        "after-delete",
+        "forget-before-delete",
+        "forget-after-delete",
+    ] {
         let fixture = Fixture::new();
         let root = fixture.folder.path();
         let directory = root.join("fake-keychain");
@@ -361,7 +377,7 @@ fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
             stop_at: None,
         });
         let keys = Keys::using(vault.clone());
-        let (mut workspace, engine) = open_crash_fixture(root, &keys);
+        let (mut workspace, engine, registry) = open_crash_fixture(root, &keys);
         let mut config = configuration("credential_account");
         config.extend(secrets());
         let id = workspace
@@ -371,6 +387,8 @@ fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
             .id;
         let previous = vault.references();
         drop(workspace);
+        drop(engine);
+        drop(registry);
 
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -385,7 +403,12 @@ fn interrupted_sign_in_keeps_the_working_key_and_reclaims_unused_entries() {
             .unwrap();
         assert_eq!(output.status.code(), Some(79), "{step}: {output:?}");
 
-        let (mut workspace, engine) = open_crash_fixture(root, &keys);
+        let (mut workspace, engine, _registry) = open_crash_fixture(root, &keys);
+        if step.starts_with("forget-") {
+            assert!(workspace.saved_sources().unwrap().is_empty(), "{step}");
+            assert!(vault.references().is_empty(), "{step}");
+            continue;
+        }
         assert_eq!(
             workspace
                 .test_source_connection(&engine, &id)
@@ -513,14 +536,21 @@ fn the_key_is_deleted_only_after_its_last_owner_is_removed() {
             )
             .unwrap();
         if !connector_stays {
-            workspace.connection.execute("DELETE FROM connector_sign_ins", []).unwrap();
+            workspace
+                .connection
+                .execute("DELETE FROM connector_sign_ins", [])
+                .unwrap();
         }
         workspace.remove_source_connection(&id).unwrap();
         drop(workspace);
         assert!(fixture.open().saved_sources().unwrap().is_empty());
         assert_eq!(
             fixture.vault.references(),
-            if connector_stays { vec![reference] } else { Vec::new() }
+            if connector_stays {
+                vec![reference]
+            } else {
+                Vec::new()
+            }
         );
     }
 }
@@ -531,24 +561,43 @@ fn a_committed_key_write_keeps_exclusive_access_until_the_source_is_read() {
     let mut workspace = fixture.open();
     let id = fixture.connect(&mut workspace);
     let reader = fixture.open();
-    let lock_path = fixture.folder.path().join("workspace.sqlite3.key-writer.lock");
-    let contender = std::fs::OpenOptions::new().read(true).write(true).open(lock_path).unwrap();
+    let lock_path = fixture
+        .folder
+        .path()
+        .join("workspace.sqlite3.key-writer.lock");
+    let contender = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .unwrap();
     for (name, keys) in [
         ("Changed without keys", BTreeMap::new()),
-        ("Changed with keys", BTreeMap::from([("fixture_key".into(), Key::new(KEY.to_owned()))])),
+        (
+            "Changed with keys",
+            BTreeMap::from([("fixture_key".into(), Key::new(KEY.to_owned()))]),
+        ),
     ] {
-        let writer = fixture.keys.save(
-            &workspace.connection,
-            &id,
-            keys,
-            |_, error| SourceError::Unavailable(error.guidance().into()).into(),
-            |db| {
-                db.execute("UPDATE source_connections SET name = ?2 WHERE id = ?1", [&id, name])?;
-                Ok(())
-            },
-        ).unwrap();
+        let writer = fixture
+            .keys
+            .save(
+                &workspace.connection,
+                &id,
+                keys,
+                |_, error| SourceError::Unavailable(error.guidance().into()).into(),
+                |db| {
+                    db.execute(
+                        "UPDATE source_connections SET name = ?2 WHERE id = ?1",
+                        [&id, name],
+                    )?;
+                    Ok(())
+                },
+            )
+            .unwrap();
         let blocked = fs2::FileExt::try_lock_exclusive(&contender).unwrap_err();
-        assert_eq!(blocked.raw_os_error(), fs2::lock_contended_error().raw_os_error());
+        assert_eq!(
+            blocked.raw_os_error(),
+            fs2::lock_contended_error().raw_os_error()
+        );
         assert_eq!(reader.source_connection(&id).unwrap().name, name);
         drop(writer);
         fs2::FileExt::try_lock_exclusive(&contender).unwrap();
@@ -589,6 +638,36 @@ fn recheck_replaced_key(vanished_objects_fail: bool) {
     });
     assert_eq!(account, "octo");
     assert_eq!(fixture.vault.references().len(), 1);
+}
+
+#[test]
+fn a_reader_with_an_empty_snapshot_can_use_a_newly_saved_key() {
+    let fixture = Fixture::new();
+    let package = fixture.folder.path().join("required");
+    super::package_for(&package, "required-key");
+    install_fixture(&fixture.registry, &package);
+    let mut writer = fixture.open();
+    let engine = fixture.engine();
+    let id = writer
+        .add_source_connection(&engine, "required-key", None, None, &configuration("valid"))
+        .unwrap()
+        .source
+        .id;
+
+    // An upgraded extension requires a credential that was previously optional.
+    super::fixture_arguments(&package, serde_json::json!(["driver.mjs", "required-key"]));
+    install_fixture(&fixture.registry, &package);
+    let engine = fixture.engine();
+    let reader = fixture.open();
+    let snapshot = crate::source::configured_source(&reader.connection, &id)
+        .unwrap()
+        .unwrap();
+    assert!(snapshot.credentials.is_empty());
+    writer
+        .update_source_credentials(&engine, &id, &secrets())
+        .unwrap();
+    let (_, checked) = snapshot.check(&engine).unwrap();
+    assert_eq!(checked.connection.account, "octo");
 }
 
 #[test]
@@ -656,9 +735,11 @@ fn restore_refuses_to_replace_a_current_workspace_with_missing_key_tables() {
     }
 }
 
-#[test]
-fn refresh_rechecks_a_replaced_key_when_the_source_rejects_the_read_key() {
-    let fixture = Fixture::new();
+fn delayed_auth_refusal(
+    fixture: &Fixture,
+    workspace: &mut Workspace,
+    method: &str,
+) -> (String, Engine, std::net::TcpListener, PathBuf) {
     let hold = fixture.folder.path().join("reject-key");
     let package = fixture.folder.path().join("replacement");
     super::package_for(&package, "expiry-script");
@@ -667,7 +748,7 @@ fn refresh_rechecks_a_replaced_key_when_the_source_rejects_the_read_key() {
         serde_json::json!([
             "driver.mjs",
             "hold-reply",
-            "discover",
+            method,
             hold,
             "reject-credentials"
         ]),
@@ -681,28 +762,87 @@ fn refresh_rechecks_a_replaced_key_when_the_source_rejects_the_read_key() {
         listener.local_addr().unwrap().port().to_string().into(),
     );
     let engine = fixture.engine();
-    let mut reader = fixture.open();
-    let id = reader
+    let id = workspace
         .add_source_connection(&engine, "expiry-script", None, None, &config)
         .unwrap()
         .source
         .id;
-    let mut writer = fixture.open();
+    (id, engine, listener, hold)
+}
+
+fn replace_while_tracker_refuses(
+    fixture: &Fixture,
+    listener: &std::net::TcpListener,
+    hold: &Path,
+    id: &str,
+) {
+    let reply = super::fixture_socket(listener, Duration::from_secs(10));
+    std::fs::remove_file(hold).unwrap();
+    let registry = ExtensionRegistry::new(fixture.folder.path().join("extensions"));
+    let writer_engine = registry.engine().unwrap().using_keys(fixture.keys.clone());
+    fixture
+        .open()
+        .update_source_credentials(&writer_engine, id, &secrets())
+        .unwrap();
+    reply.shutdown(std::net::Shutdown::Write).unwrap();
+}
+
+#[test]
+fn refresh_rechecks_a_replaced_key_when_the_source_rejects_the_read_key() {
+    for method in ["check_connection", "discover"] {
+        let fixture = Fixture::new();
+        let mut reader = fixture.open();
+        let (id, engine, listener, hold) = delayed_auth_refusal(&fixture, &mut reader, method);
+        std::fs::write(&hold, "").unwrap();
+
+        let report = thread::scope(|scope| {
+            let reading =
+                scope.spawn(|| reader.refresh_connection(&engine, &id, &RefreshOptions::default()));
+            replace_while_tracker_refuses(&fixture, &listener, &hold, &id);
+            reading.join().unwrap().unwrap()
+        });
+        assert!(report.failures.is_empty(), "{method}: {report:?}");
+        assert!(!report.imported.is_empty(), "{method}: {report:?}");
+    }
+}
+
+#[test]
+fn a_key_replaced_during_publication_does_not_replay_the_write() {
+    let fixture = Fixture::new();
+    let mut workspace = fixture.open();
+    let (id, engine, listener, hold) = delayed_auth_refusal(&fixture, &mut workspace, "publish");
+    let ticket = workspace.create_ticket("Once only").unwrap();
     std::fs::write(&hold, "").unwrap();
 
-    let report = thread::scope(|scope| {
-        let reading =
-            scope.spawn(|| reader.refresh_connection(&engine, &id, &RefreshOptions::default()));
-        let reply = super::fixture_socket(&listener, Duration::from_secs(10));
-        std::fs::remove_file(&hold).unwrap();
-        let registry = ExtensionRegistry::new(fixture.folder.path().join("extensions"));
-        let writer_engine = registry.engine().unwrap().using_keys(fixture.keys.clone());
-        writer
-            .update_source_credentials(&writer_engine, &id, &secrets())
-            .unwrap();
-        reply.shutdown(std::net::Shutdown::Write).unwrap();
-        reading.join().unwrap().unwrap()
+    let result = thread::scope(|scope| {
+        let publishing = scope.spawn(|| {
+            workspace.publish_ticket(
+                &engine,
+                &ticket.reference,
+                &PublishOptions {
+                    connection: Some(id.clone()),
+                    destination: Some("o/r".into()),
+                    ..Default::default()
+                },
+            )
+        });
+        replace_while_tracker_refuses(&fixture, &listener, &hold, &id);
+        publishing.join().unwrap()
     });
-    assert!(report.failures.is_empty(), "{report:?}");
-    assert!(!report.imported.is_empty(), "{report:?}");
+    assert!(
+        matches!(
+            result,
+            Err(Error::Publication(
+                PublicationError::Failed { .. } | PublicationError::Unresolved { .. }
+            )),
+        ),
+        "{result:?}"
+    );
+    assert!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .source
+            .is_none()
+    );
 }

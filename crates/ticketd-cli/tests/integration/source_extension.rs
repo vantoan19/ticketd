@@ -612,7 +612,10 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     let run = |args: &[&str], overrides: &[(&str, &str)]| {
-        let args = ["source"].into_iter().chain(args.iter().copied()).collect::<Vec<_>>();
+        let args = ["source"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>();
         run_command(&args, overrides)
     };
     let direct = [(name, "private-old")];
@@ -680,7 +683,11 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
     let local = run_command(&["create", "Publish after changing address"], &[]);
     let published = run(
         &["publish", local["reference"].as_str().unwrap()],
-        &[(password, provider), (name, "private-old"), (command, "must never be parsed")],
+        &[
+            (password, provider),
+            (name, "private-old"),
+            (command, "must never be parsed"),
+        ],
     );
     assert_eq!(published["ticket"]["source"]["origin"], "published");
 
@@ -703,8 +710,19 @@ fn an_old_shell_cannot_supply_credentials_after_an_address_change() {
 
     run(&["scripted", "remove"], &[]);
     let recreated = run(
-        &["add", "scripted", "--set", "address=a.example", "--set", "mode=secret_error"],
-        &[(name, "private-old"), (password, provider), (command, "must never be parsed")],
+        &[
+            "add",
+            "scripted",
+            "--set",
+            "address=a.example",
+            "--set",
+            "mode=secret_error",
+        ],
+        &[
+            (name, "private-old"),
+            (password, provider),
+            (command, "must never be parsed"),
+        ],
     );
     assert_ne!(recreated["source"]["id"], "scripted");
 }
