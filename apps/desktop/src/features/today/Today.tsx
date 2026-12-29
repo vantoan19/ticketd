@@ -262,7 +262,9 @@ function TodayListContent({
   const wrote = useWrote();
   const status = useStatusLine();
   const chat = useChatClient();
-  const visible = open.filter(({ todo }) => !hidden.has(todo.id));
+  const visible = open.filter(
+    ({ todo, reminder }) => reminder?.due || !hidden.has(todo.id),
+  );
   const labelDate = new Date(`${day}T12:00:00Z`);
   const total = rows.length;
   const dateNumber = new Intl.DateTimeFormat(undefined, {

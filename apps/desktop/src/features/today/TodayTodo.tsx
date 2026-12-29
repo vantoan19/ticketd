@@ -414,58 +414,57 @@ export function TodayTodo({
                         Another day
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent
-                      className="grid w-auto gap-1 p-2"
-                      align="start"
-                    >
-                      {Array.from({ length: 7 }, (_, offset) =>
-                        nextDate(day, offset + 1),
-                      ).map((date) => (
+                    <PopoverContent className="w-auto" align="start">
+                      <div className="grid gap-1">
+                        {Array.from({ length: 7 }, (_, offset) =>
+                          nextDate(day, offset + 1),
+                        ).map((date) => (
+                          <Button
+                            key={date}
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="justify-start"
+                            onClick={() => {
+                              setScheduleOpen(false);
+                              onSchedule({ date });
+                            }}
+                          >
+                            {formatDate(date, {
+                              weekday: "long",
+                              month: "short",
+                              day: "numeric",
+                            })}
+                          </Button>
+                        ))}
                         <Button
-                          key={date}
                           type="button"
                           size="sm"
                           variant="ghost"
                           className="justify-start"
                           onClick={() => {
                             setScheduleOpen(false);
-                            onSchedule({ date });
+                            onSchedule("later");
                           }}
                         >
-                          {formatDate(date, {
-                            weekday: "long",
-                            month: "short",
-                            day: "numeric",
-                          })}
+                          Later
                         </Button>
-                      ))}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="justify-start"
-                        onClick={() => {
-                          setScheduleOpen(false);
-                          onSchedule("later");
-                        }}
-                      >
-                        Later
-                      </Button>
-                      <label className="grid gap-1 text-sm">
-                        Pick a date
-                        <input
-                          type="date"
-                          min={day}
-                          className="rounded-sm border border-border px-2 py-1"
-                          onChange={(event) => {
-                            const { value, validity } = event.currentTarget;
-                            if (!value || !validity.valid || value < day)
-                              return;
-                            setScheduleOpen(false);
-                            onSchedule({ date: value });
-                          }}
-                        />
-                      </label>
+                        <label className="grid gap-1 text-sm">
+                          Pick a date
+                          <input
+                            type="date"
+                            min={day}
+                            className="rounded-sm border border-border px-2 py-1"
+                            onChange={(event) => {
+                              const { value, validity } = event.currentTarget;
+                              if (!value || !validity.valid || value < day)
+                                return;
+                              setScheduleOpen(false);
+                              onSchedule({ date: value });
+                            }}
+                          />
+                        </label>
+                      </div>
                     </PopoverContent>
                   </Popover>
                   {onDeleteReminder && (
