@@ -74,6 +74,17 @@ export const failureCodes = [
   // sign-in that was closed, cancelled or timed out.
   "drive_unconfigured",
   "sign_in_cancelled",
+  // Connector key validation, connection, and storage.
+  "invalid_key",
+  "sign_in_refused",
+  "sign_in_rate_limited",
+  "sign_in_timeout",
+  "sign_in_unavailable",
+  "sign_in_unexpected_reply",
+  "keychain_unavailable",
+  "keychain_locked",
+  "connector_changed",
+  "connector_damaged",
   "failed",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];

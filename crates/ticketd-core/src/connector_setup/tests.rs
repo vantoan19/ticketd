@@ -1,0 +1,322 @@
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use super::*;
+use crate::keys::{Keychain, Keys};
+
+const PLANTED: &str = "lin_api_p3_planted_credential";
+const REPLACEMENT: &str = "lin_api_p3_replacement_credential";
+const ADDRESS: &str = "https://mcp.linear.app/mcp";
+
+#[derive(Default)]
+struct MemoryKeychain {
+    entries: Mutex<HashMap<Uuid, Vec<u8>>>,
+    locked: Mutex<bool>,
+}
+
+impl Keychain for MemoryKeychain {
+    fn put(&self, id: Uuid, value: &[u8]) -> Result<(), KeychainError> {
+        if *self.locked.lock().unwrap() {
+            return Err(KeychainError::Locked);
+        }
+        self.entries.lock().unwrap().insert(id, value.to_vec());
+        Ok(())
+    }
+    fn read(&self, id: Uuid) -> Result<Vec<u8>, KeychainError> {
+        if *self.locked.lock().unwrap() {
+            return Err(KeychainError::Locked);
+        }
+        self.entries
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .ok_or(KeychainError::Missing)
+    }
+    fn delete(&self, id: Uuid) -> Result<(), KeychainError> {
+        if *self.locked.lock().unwrap() {
+            return Err(KeychainError::Locked);
+        }
+        self.entries.lock().unwrap().remove(&id);
+        Ok(())
+    }
+}
+
+fn open(path: &Path, keychain: &Arc<MemoryKeychain>) -> Workspace {
+    Workspace::open_with_keys(path, Keys::using(keychain.clone())).unwrap()
+}
+
+fn begin(workspace: &Workspace, key: &str) -> PendingConnectorSignIn {
+    workspace
+        .begin_plugin_connector_sign_in(PluginConnectorId::Linear, key.to_owned())
+        .unwrap()
+}
+
+fn sign_in(name: &str) -> SignIn {
+    SignIn {
+        account: Account {
+            id: "verified-person".into(),
+            name: name.into(),
+            workspace_id: "verified-workspace".into(),
+            workspace: "Sunset Studio".into(),
+        },
+        tools: vec![ToolShape {
+            name: "list_issues".into(),
+            kind: ToolKind::Read,
+            input: serde_json::json!({"type": "object"}),
+            output: None,
+        }],
+    }
+}
+
+async fn checked(pending: PendingConnectorSignIn, name: &str) -> CheckedConnectorSignIn {
+    pending
+        .check(ADDRESS, &sign_in(name), |result, _| {
+            Box::pin(async { Ok(result.clone()) })
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn refused_replacement_leaves_the_current_sign_in_and_key_intact() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+    let saved = workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+
+    let failure = begin(&workspace, REPLACEMENT)
+        .check(ADDRESS, &(), |_, _| {
+            Box::pin(async { Err(SignInError::Refused) })
+        })
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(failure.bridge_code(), "sign_in_refused");
+    assert_eq!(workspace.linear_connector().unwrap(), saved);
+    let entries = keychain.entries.lock().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries.values().any(|bytes| bytes == PLANTED.as_bytes()));
+}
+
+#[tokio::test]
+async fn the_latest_connector_choice_wins_and_displaced_keys_are_cleaned_up() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+
+    let stale = checked(begin(&workspace, PLANTED), "Riley Hart").await;
+    let winning = checked(begin(&workspace, REPLACEMENT), "Mika Vale").await;
+    let second = open(&path, &keychain);
+    second.complete_plugin_connector_sign_in(winning).unwrap();
+    let refused = workspace
+        .complete_plugin_connector_sign_in(stale)
+        .unwrap_err();
+    assert_eq!(refused.bridge_code(), "connector_changed");
+    assert_eq!(
+        workspace.linear_connector().unwrap().account.unwrap().name,
+        "Mika Vale"
+    );
+    {
+        let entries = keychain.entries.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries
+                .values()
+                .any(|bytes| bytes == REPLACEMENT.as_bytes())
+        );
+    }
+
+    let stale = checked(begin(&workspace, PLANTED), "Riley Hart").await;
+    let disconnected = second
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    assert_eq!(disconnected.status, PluginConnectorStatus::Disconnected);
+    assert_eq!(disconnected.account, None);
+    assert_eq!(
+        workspace
+            .complete_plugin_connector_sign_in(stale)
+            .unwrap_err()
+            .bridge_code(),
+        "connector_changed"
+    );
+    assert!(keychain.entries.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn locked_keychain_does_not_end_the_sign_in_and_retries_deletion_on_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+
+    *keychain.locked.lock().unwrap() = true;
+    let unavailable = workspace.linear_connector().unwrap();
+    assert_eq!(unavailable.status, PluginConnectorStatus::Unavailable);
+    assert_eq!(unavailable.account.unwrap().name, "Riley Hart");
+    let refused = workspace
+        .complete_plugin_connector_sign_in(
+            checked(begin(&workspace, REPLACEMENT), "Mika Vale").await,
+        )
+        .unwrap_err();
+    assert_eq!(refused.bridge_code(), "keychain_locked");
+
+    workspace
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+    assert_eq!(keychain.entries.lock().unwrap().len(), 1);
+    drop(workspace);
+    *keychain.locked.lock().unwrap() = false;
+    let workspace = open(&path, &keychain);
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+    assert!(keychain.entries.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_session_only_key_is_reported_and_removed_on_disconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let saved = workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+    assert_eq!(saved.status, PluginConnectorStatus::SessionOnly);
+    assert!(!serde_json::to_string(&saved).unwrap().contains(PLANTED));
+    let removed = workspace
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    assert_eq!(removed.status, PluginConnectorStatus::Disconnected);
+}
+
+#[tokio::test]
+async fn a_tool_schema_echoing_the_key_refuses_the_entire_setup() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(root.path().join("workspace.sqlite3")).unwrap();
+    let mut reply = sign_in("Riley Hart");
+    reply.tools[0].input["properties"] = serde_json::json!({"field": {"description": PLANTED}});
+    let refused = begin(&workspace, PLANTED)
+        .check(ADDRESS, &reply, |reply, _| {
+            Box::pin(async { Ok(reply.clone()) })
+        })
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(refused.bridge_code(), "sign_in_unexpected_reply");
+    assert!(!format!("{refused:?} {refused}").contains(PLANTED));
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+}
+
+#[tokio::test]
+async fn a_portable_backup_and_its_restore_keep_sign_ins_local() {
+    let root = tempfile::tempdir().unwrap();
+    let source_path = root.path().join("source.sqlite3");
+    let target_path = root.path().join("target.sqlite3");
+    let backup_path = root.path().join("portable.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut source = open(&source_path, &keychain);
+    let target = open(&target_path, &keychain);
+    let source_account = source
+        .complete_plugin_connector_sign_in(checked(begin(&source, PLANTED), "Riley Hart").await)
+        .unwrap();
+    let target_account = target
+        .complete_plugin_connector_sign_in(checked(begin(&target, REPLACEMENT), "Mika Vale").await)
+        .unwrap();
+
+    source.backup(&backup_path).unwrap();
+    let backup = std::fs::read(&backup_path).unwrap();
+    for omitted in [PLANTED, "Riley Hart", "verified-person"] {
+        assert!(
+            !backup
+                .windows(omitted.len())
+                .any(|part| part == omitted.as_bytes())
+        );
+    }
+    drop(target);
+    let safety = Workspace::restore(&target_path, &backup_path)
+        .unwrap()
+        .unwrap();
+    let target = open(&target_path, &keychain);
+    assert_eq!(target.linear_connector().unwrap(), target_account);
+    target
+        .disconnect_plugin_connector(PluginConnectorId::Linear)
+        .unwrap();
+    drop(target);
+
+    Workspace::restore(&target_path, &safety).unwrap();
+    let target = open(&target_path, &keychain);
+    assert_eq!(
+        target.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+    assert_eq!(source.linear_connector().unwrap(), source_account);
+}
+
+#[tokio::test]
+async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("workspace.sqlite3");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let mut workspace = open(&path, &keychain);
+    let ticket = workspace.create_ticket("Plan the workshop").unwrap();
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Riley Hart").await)
+        .unwrap();
+
+    let printout = workspace.ticket_export_markdown(&ticket.reference).unwrap();
+    assert!(printout.contains("Plan the workshop"));
+    assert!(!printout.contains(PLANTED));
+    let mut sync_files = Vec::new();
+    for kind in crate::SyncKind::ALL {
+        for id in workspace.sync_record_ids(kind).unwrap() {
+            let record = workspace.export_sync_record(kind, &id).unwrap();
+            sync_files.push(workspace.sync_file_text(&record).unwrap());
+        }
+    }
+    assert!(
+        sync_files
+            .iter()
+            .any(|file| file.contains("Plan the workshop"))
+    );
+    assert!(
+        sync_files
+            .iter()
+            .all(|file| !file.contains(PLANTED) && !file.contains("Riley Hart"))
+    );
+    drop(workspace);
+    for entry in std::fs::read_dir(root.path()).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            assert!(
+                !bytes
+                    .windows(PLANTED.len())
+                    .any(|part| part == PLANTED.as_bytes())
+            );
+        }
+    }
+}

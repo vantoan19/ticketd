@@ -149,10 +149,28 @@ impl Keys {
         on_error: impl Fn(&str, KeychainError) -> Error,
         also: impl FnOnce(&Connection) -> Result<(), Error>,
     ) -> Result<File, Error> {
+        self.save_with(db, values, on_error, |tx, staged| {
+            let old = rows::source_references(tx, id)?;
+            also(tx)?;
+            rows::save_source_references(tx, id, staged)?;
+            Ok(staged
+                .keys()
+                .filter_map(|field| old.get(field).copied())
+                .collect())
+        })
+    }
+
+    pub(crate) fn save_with(
+        &self,
+        db: &Connection,
+        values: BTreeMap<String, Key>,
+        on_error: impl Fn(&str, KeychainError) -> Error,
+        switch: impl FnOnce(&Connection, &References) -> Result<Vec<Uuid>, Error>,
+    ) -> Result<File, Error> {
         // The caller holds this guard through its post-commit read.
         let writer = lock_writer(db)?;
         if values.is_empty() {
-            crate::write_scope::run(db, |tx| also(tx))?;
+            crate::write_scope::run(db, |tx| rows::mark(tx, switch(tx, &References::new())?))?;
             return Ok(writer);
         }
         let pending: References = values
@@ -184,14 +202,9 @@ impl Keys {
                 }
             }
             crate::write_scope::run(db, |tx| {
-                let old = rows::source_references(tx, id)?;
-                also(tx)?;
-                rows::save_source_references(tx, id, &staged)?;
+                let displaced = switch(tx, &staged)?;
                 rows::clear(tx, pending.values().copied())?;
-                rows::mark(
-                    tx,
-                    staged.keys().filter_map(|field| old.get(field).copied()),
-                )?;
+                rows::mark(tx, displaced)?;
                 Ok(())
             })
         })();
@@ -213,11 +226,21 @@ impl Keys {
         id: &str,
         also: impl FnOnce(&Connection) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        self.forget_with(db, |tx| {
+            let old = rows::source_references(tx, id)?;
+            Ok((also(tx)?, old.into_values().collect()))
+        })
+    }
+
+    pub(crate) fn forget_with<R>(
+        &self,
+        db: &Connection,
+        unlink: impl FnOnce(&Connection) -> Result<(R, Vec<Uuid>), Error>,
+    ) -> Result<R, Error> {
         let _writer = lock_writer(db)?;
         let result = crate::write_scope::run(db, |tx| {
-            let old = rows::source_references(tx, id)?;
-            let result = also(tx)?;
-            rows::mark(tx, old.into_values())?;
+            let (result, references) = unlink(tx)?;
+            rows::mark(tx, references)?;
             Ok(result)
         })?;
         self.clean_pending(db);

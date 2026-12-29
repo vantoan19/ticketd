@@ -1,0 +1,24 @@
+//! Connector service endpoints. A sign-in check cannot call a changing tool.
+
+mod linear;
+
+pub use linear::Linear;
+use std::future::Future;
+pub use ticketd_core::connector_setup::{Account, SignIn, SignInError, ToolKind, ToolShape};
+
+pub trait Server: Send + Sync {
+    fn address(&self) -> &'static str;
+    fn sign_in(&self, key: &str) -> impl Future<Output = Result<SignIn, SignInError>> + Send;
+}
+
+/// Check a pending Workspace sign-in with a service, without borrowing the Workspace.
+pub async fn check_sign_in(
+    pending: ticketd_core::connector_setup::PendingConnectorSignIn,
+    server: &impl Server,
+) -> Result<ticketd_core::connector_setup::CheckedConnectorSignIn, ticketd_core::Error> {
+    pending
+        .check(server.address(), server, |server, key| {
+            Box::pin(server.sign_in(key))
+        })
+        .await
+}

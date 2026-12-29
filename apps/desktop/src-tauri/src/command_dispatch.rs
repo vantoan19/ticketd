@@ -26,11 +26,11 @@ use crate::{
     chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
     diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
     graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
-    participation_commands, plan_commands, plan_record_commands, project_commands,
-    project_field_commands, project_status_commands, proposal_commands, pull_request_refresh,
-    quick_capture, quick_capture_prefs, restore_points, review_commands, s3_commands,
-    screen_capture, source_commands, sync_commands, tag_group_organizing_commands, terminal,
-    ticket_commands, ticket_record_commands, updates, upgrade_progress, webview_report,
+    participation_commands, plan_commands, plan_record_commands, plugin_connector_commands,
+    project_commands, project_field_commands, project_status_commands, proposal_commands,
+    pull_request_refresh, quick_capture, quick_capture_prefs, restore_points, review_commands,
+    s3_commands, screen_capture, source_commands, sync_commands, tag_group_organizing_commands,
+    terminal, ticket_commands, ticket_record_commands, updates, upgrade_progress, webview_report,
     whiteboard_commands, workspace_commands, worktree_storage_commands,
 };
 
@@ -65,6 +65,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     notification_permission::COMMAND_FAMILY,
     plan_commands::COMMAND_FAMILY,
     plan_record_commands::COMMAND_FAMILY,
+    plugin_connector_commands::COMMAND_FAMILY,
     project_commands::COMMAND_FAMILY,
     project_field_commands::COMMAND_FAMILY,
     project_status_commands::COMMAND_FAMILY,
@@ -165,6 +166,9 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "source_extension_prepare"
             | "source_extension_add"
             | "source_extension_cancel"
+            | "list_plugin_connectors"
+            | "connect_plugin_connector"
+            | "disconnect_plugin_connector"
     ) {
         return label == "main";
     }

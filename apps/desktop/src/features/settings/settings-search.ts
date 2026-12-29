@@ -286,6 +286,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "ticket-sources",
   },
   {
+    title: "Plugins",
+    description: sectionMeta("plugins").lede,
+    keywords: "connectors services linear api key keychain sign in disconnect",
+    section: "plugins",
+  },
+  {
     title: "Source Control",
     description:
       "Use your GitHub CLI login to see review and checks on linked pull requests.",

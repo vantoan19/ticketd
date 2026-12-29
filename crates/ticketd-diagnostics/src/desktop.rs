@@ -9,8 +9,9 @@ use std::time::Duration;
 use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 use tracing::Dispatch;
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::fmt::format::FmtSpan;
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, Registry, fmt, reload};
 
 use crate::crash::{SessionMarker, UncleanExit};
@@ -120,6 +121,13 @@ impl DesktopLogs {
         let pinned = override_spec.is_some();
         let (filter_layer, filter) =
             reload::Layer::new(filter(override_spec.as_deref(), DEFAULT_FILTER));
+        // The MCP SDK can trace raw service replies and notifications. Apply
+        // this filter even when a user overrides the diagnostic verbosity.
+        let excludes_mcp = || {
+            filter_fn(|metadata| {
+                !matches!(metadata.target(), "rmcp") && !metadata.target().starts_with("rmcp::")
+            })
+        };
         let file = sink.map(|sink| {
             fmt::layer()
                 .json()
@@ -131,6 +139,7 @@ impl DesktopLogs {
                 .with_timer(Timestamp)
                 .with_ansi(false)
                 .with_writer(SinkWriter(sink))
+                .with_filter(excludes_mcp())
         });
         let readable = (config.stderr || file.is_none()).then(|| {
             fmt::layer()
@@ -138,6 +147,7 @@ impl DesktopLogs {
                 .with_timer(Timestamp)
                 .with_ansi(false)
                 .with_writer(io::stderr)
+                .with_filter(excludes_mcp())
         });
         let subscriber = Registry::default()
             .with(filter_layer)

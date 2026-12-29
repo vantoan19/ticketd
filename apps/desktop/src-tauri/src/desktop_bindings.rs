@@ -219,6 +219,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::GithubPullRequestAttention,
         core::GithubPullRequestWatch,
         core::GithubPullRequestRead,
+        core::connector_setup::PluginConnector,
         core::source::GithubIntegration,
         core::source::GithubHost,
         core::source::GithubRepository,

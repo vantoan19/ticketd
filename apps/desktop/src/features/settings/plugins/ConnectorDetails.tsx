@@ -1,0 +1,115 @@
+import { Button } from "@/components/ui/button";
+import { StatusLabel } from "@/components/ui/status-label";
+import { Plug } from "@/features/settings/icons";
+import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
+import {
+  SettingsList,
+  SettingsListFooter,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import type { PluginConnector } from "@/lib/api/plugins";
+import { ConnectorMark } from "./PluginsPicture";
+
+export function ConnectorDetails({
+  connector,
+  onBack,
+  onReconnect,
+  onDisconnect,
+}: {
+  connector: PluginConnector;
+  onBack: () => void;
+  onReconnect: (button: HTMLButtonElement) => void;
+  onDisconnect: (button: HTMLButtonElement) => void;
+}) {
+  const { status } = connector;
+  const reconnect = status === "sign_in_again";
+  const statusLabel = {
+    disconnected: "Disconnected",
+    connected: "Connected",
+    session_only: "Connected for this session",
+    sign_in_again: "Sign-in ended",
+    unavailable: "Keychain unavailable",
+  }[status];
+  const storageNote = {
+    disconnected: "",
+    connected:
+      "The sign-in stays in this computer’s keychain. It never syncs and agents never see it.",
+    session_only:
+      "This computer’s keychain is unavailable. The sign-in lasts until ticketd closes.",
+    sign_in_again: "Sign in again to use this connector.",
+    unavailable:
+      "ticketd can’t reach this computer’s keychain. You can still disconnect.",
+  }[status];
+  return (
+    <SettingsDrillIn
+      parent="plugins"
+      label={connector.name}
+      icon={Plug}
+      iconContent={<ConnectorMark id={connector.id} />}
+      lede={connector.description}
+      titleAccessory={
+        <StatusLabel
+          tone={status === "connected" ? "positive" : "attention"}
+          size="caption"
+        >
+          {statusLabel}
+        </StatusLabel>
+      }
+      headerAction={
+        reconnect && (
+          <Button
+            type="button"
+            size="sm"
+            onClick={(event) => onReconnect(event.currentTarget)}
+          >
+            Sign in again
+          </Button>
+        )
+      }
+      onBack={onBack}
+      scrollTitleIntoView
+    >
+      <SettingsSection title="What agents can do">
+        <SettingsList>
+          <SettingsRow title="Read" description={connector.reads} />
+          <SettingsRow
+            title="Ask before changing anything"
+            description={connector.asks}
+          />
+        </SettingsList>
+      </SettingsSection>
+      <SettingsSection title="Details">
+        <SettingsList>
+          {connector.account && (
+            <SettingsRow title="Account" description={connector.account.name} />
+          )}
+          {connector.account?.details && (
+            <SettingsRow
+              title="Workspace"
+              description={connector.account.details}
+            />
+          )}
+          <SettingsRow title="Sign-in method" description="API key" />
+          {connector.host && (
+            <SettingsRow title="Connects to" description={connector.host} />
+          )}
+          <SettingsListFooter
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={(event) => onDisconnect(event.currentTarget)}
+              >
+                Disconnect…
+              </Button>
+            }
+          >
+            {storageNote}
+          </SettingsListFooter>
+        </SettingsList>
+      </SettingsSection>
+    </SettingsDrillIn>
+  );
+}

@@ -116,6 +116,26 @@ function plainCause(
       return "This build of ticketd has no Google Drive app configuration. Install a build with Google Drive enabled. Your local files are unaffected.";
     case "sign_in_cancelled":
       return "Sign-in wasn't finished in your browser, so nothing changed.";
+    case "invalid_key":
+      return "Paste the complete API key from the service.";
+    case "sign_in_refused":
+      return "Check the key’s access, or create a new one. Nothing was saved.";
+    case "sign_in_rate_limited":
+      return "The service asked ticketd to slow down. Wait a moment and try again.";
+    case "sign_in_timeout":
+      return "The service took too long to check the key. Try again.";
+    case "sign_in_unavailable":
+      return "ticketd couldn’t reach the service to check the key. Check the connection and try again.";
+    case "sign_in_unexpected_reply":
+      return "The service sent an unexpected reply while checking the key. Try again.";
+    case "keychain_unavailable":
+      return "This computer’s keychain is unavailable. Check your keychain and try again.";
+    case "keychain_locked":
+      return "Unlock this computer’s keychain and try again.";
+    case "connector_changed":
+      return "This connector changed while you were using it. Open Plugins again to check its sign-in.";
+    case "connector_damaged":
+      return "ticketd couldn’t read the saved connection. Its sign-in is unavailable.";
     case "not_configured":
       return "Configure the source before using it.";
     case "extension_crash_limit":
@@ -173,7 +193,13 @@ function plainCause(
 
 function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
   switch (code) {
+    case "invalid_key":
+    case "sign_in_refused":
+      return "choose_another";
+    case "connector_changed":
+      return "reload";
     case "unrecognized":
+    case "connector_damaged":
     case "extension_shutdown_unconfirmed":
     case "extension_registration_changed":
     case "not_configured":

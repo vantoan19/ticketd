@@ -142,6 +142,8 @@ function check(writeCommands) {
       ...desktopCodes,
       ...functionCodes(`${core}/failure.rs`, "code"),
       ...functionCodes(`${core}/failure.rs`, "bridge_code"),
+      ...functionCodes(`${core}/connector_setup.rs`, "sign_in_code"),
+      ...functionCodes(`${core}/connector_setup.rs`, "code"),
       ...functionCodes(`${core}/source/contract.rs`, "as_str"),
       ...functionCodes(`${core}/source/contract.rs`, "desktop_code"),
       ...functionCodes(`${core}/source/publication.rs`, "code"),

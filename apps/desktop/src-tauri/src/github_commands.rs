@@ -24,7 +24,7 @@ pub(crate) struct GithubReadinessChecks(
 );
 
 impl GithubReadinessChecks {
-    fn check(
+    pub(super) fn check(
         &self,
         engine: &Engine,
         host: &str,

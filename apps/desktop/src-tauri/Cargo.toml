@@ -53,6 +53,7 @@ hex = "0.4"
 httparse = "1"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
+ticketd-connectors.workspace = true
 ticketd-core.workspace = true
 ticketd-process.workspace = true
 ticketd-diagnostics.workspace = true

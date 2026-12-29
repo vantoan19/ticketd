@@ -46,7 +46,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string) =>
     command === "workspace_instructions"
       ? { active_guide_id: null, guides: [], trashed_guide: null, topics: [] }
-      : 104857600,
+      : command === "list_plugin_connectors"
+        ? []
+        : 104857600,
   ),
 }));
 vi.mock("@/lib/api/workspace", () => ({
@@ -221,7 +223,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
         "Automations",
       ],
     ],
-    ["Connections", ["Ticket sources", "Source Control"]],
+    ["Connections", ["Ticket sources", "Plugins", "Source Control"]],
     ["Help", ["Keyboard shortcuts", "Diagnostics", "About"]],
   ]);
   // The search field sits above the groups and is a field, not a row.
@@ -267,6 +269,7 @@ test("every page opens with its title and one job line, and no page says changes
     ],
     ["Instructions", "Tell agents how you work in this Workspace."],
     ["Ticket sources", "Bring issues from your other trackers in as tickets."],
+    ["Plugins", "Let your agents use the services you work in."],
     [
       "Source Control",
       "Use your GitHub CLI login to see review and checks on linked pull requests.",
