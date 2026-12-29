@@ -268,10 +268,6 @@ export function useTicketWorkspace(
     projects.some(
       ({ id, status_source }) => id === filter && status_source === "workspace",
     );
-  const workspaceStatusCatalog = useRead(
-    workspaceStatusColumnsRead,
-    usesWorkspaceStatuses || filter === "all" ? undefined : skip,
-  );
   const [navigation, setNavigation] = useState<{
     kind: "all" | "ready" | "progress" | "trash";
     project: string;
@@ -284,17 +280,15 @@ export function useTicketWorkspace(
   const resetPaging = useCallback(() => setPages(1), []);
   const [plan, setPlanFilter] = useState("");
   const [statusKept, setStatusFilter] = useState("");
-  // A status that is gone filters nothing: no chip, every row.
-  const liveStatus = (chosen: string) =>
-    !projectsState.value ||
-    ticketStatuses.some((kind) => kind === chosen) ||
-    workspaceStatusCatalog.value?.some((status) => status.id === chosen) ||
-    projects.some((project) =>
-      project.statuses?.some((own) => own.id === chosen),
-    )
-      ? chosen
-      : "";
   const broadStatusScope = navigation.kind !== "trash" && filter === "all";
+  const statusNeedsScope =
+    Boolean(statusKept) && !ticketStatuses.some((kind) => kind === statusKept);
+  const readsWorkspaceCatalog =
+    broadStatusScope || usesWorkspaceStatuses || statusNeedsScope;
+  const workspaceStatusCatalog = useRead(
+    workspaceStatusColumnsRead,
+    readsWorkspaceCatalog ? undefined : skip,
+  );
   const readsBoardLayout =
     broadStatusScope && Boolean(workspaceStatusCatalog.value?.length);
   const boardStatusLayout = useRead(
@@ -315,37 +309,59 @@ export function useTicketWorkspace(
       : skip,
   );
   const needsWorkspaceCatalog =
-    broadStatusScope && workspaceStatusCatalog.value === undefined;
-  const statusLayoutRead = needsWorkspaceCatalog
-    ? workspaceStatusCatalog
-    : boardStatusLayout;
-  const layoutReady =
-    !needsWorkspaceCatalog &&
-    (!readsBoardLayout || boardStatusLayout.value !== undefined);
-  const layoutFailure = statusLayoutRead.failure;
-  const statusNeedsScope =
-    broadStatusScope &&
-    Boolean(statusKept) &&
-    !ticketStatuses.some((kind) => kind === statusKept);
-  const matchingStatus = boardStatusLayout.value?.columns.some(
-    ({ id }) => id === statusKept,
+    readsWorkspaceCatalog && workspaceStatusCatalog.value === undefined;
+  const needsBoardLayout =
+    readsBoardLayout && boardStatusLayout.value === undefined;
+  const layoutReady = !needsWorkspaceCatalog && !needsBoardLayout;
+  const retryWorkspaceCatalog =
+    needsWorkspaceCatalog || workspaceStatusCatalog.failure !== null;
+  const retryBoardLayout =
+    needsBoardLayout || boardStatusLayout.failure !== null;
+  const layoutFailure =
+    workspaceStatusCatalog.failure ?? boardStatusLayout.failure;
+  const retryWorkspaceStatusCatalog = workspaceStatusCatalog.retry;
+  const retryBoardStatusLayout = boardStatusLayout.retry;
+  const retryStatusLayout = useCallback(async () => {
+    await Promise.all([
+      ...(retryWorkspaceCatalog ? [retryWorkspaceStatusCatalog()] : []),
+      ...(retryBoardLayout ? [retryBoardStatusLayout()] : []),
+    ]);
+  }, [
+    retryWorkspaceCatalog,
+    retryWorkspaceStatusCatalog,
+    retryBoardLayout,
+    retryBoardStatusLayout,
+  ]);
+  const ownStatuses = statusColumnsFor(
+    unlinked ? null : filter,
+    projects,
+    workspaceStatusCatalog.value,
   );
-  const status = statusNeedsScope
-    ? matchingStatus
-      ? statusKept
-      : ""
-    : liveStatus(statusKept);
-  const statusFilter = broadStatusScope ? statusKept : status;
+  const scopedStatuses = broadStatusScope
+    ? boardStatusLayout.value?.columns
+    : ownStatuses;
+  const matchingStatus = scopedStatuses?.some(({ id }) => id === statusKept);
+  const statusScopeReady = layoutReady && projectsKnown;
+  const status = !statusNeedsScope || matchingStatus ? statusKept : "";
+  // A dormant private status can be active again when its Project changes source.
+  const savedStatusName =
+    statusNeedsScope && !matchingStatus
+      ? (workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)
+          ?.name ??
+        projects.find(
+          ({ retained_status_names }) =>
+            retained_status_names?.[statusKept] !== undefined,
+        )?.retained_status_names?.[statusKept] ??
+        projects
+          .flatMap(({ statuses }) => statuses ?? [])
+          .find(({ id }) => id === statusKept)?.name)
+      : undefined;
+  const statusFilter =
+    status || (!statusScopeReady || savedStatusName ? statusKept : "");
   const statusMissing =
-    statusNeedsScope && layoutReady && !matchingStatus
+    statusNeedsScope && statusScopeReady && savedStatusName
       ? {
-          name:
-            workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)
-              ?.name ??
-            projects
-              .flatMap(({ statuses }) => statuses ?? [])
-              .find(({ id }) => id === statusKept)?.name ??
-            "Saved status",
+          name: savedStatusName,
           reason: "Unavailable in this view",
         }
       : undefined;
@@ -933,13 +949,6 @@ export function useTicketWorkspace(
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  const ownStatuses = statusColumnsFor(
-    unlinked ? null : filter,
-    projects,
-    workspaceStatusCatalog.value,
-  );
-  const workspaceStatusCatalogKnown =
-    !usesWorkspaceStatuses || workspaceStatusCatalog.value !== undefined;
   const scopeColumnSource = useMemo(
     () =>
       boardStatusLayout.value
@@ -952,10 +961,7 @@ export function useTicketWorkspace(
   const board = useTicketBoard(
     filterArgs,
     // Do not ask for built-in columns while the catalog for this scope is unknown.
-    boardActive &&
-      !(filterArgs.project && projectsWaiting) &&
-      workspaceStatusCatalogKnown &&
-      layoutReady,
+    boardActive && !(filterArgs.project && projectsWaiting) && layoutReady,
     boardLimits,
     scopeColumnSource,
     readsBoardLayout,
@@ -969,7 +975,6 @@ export function useTicketWorkspace(
   });
   const boardSettled =
     layout === "board" &&
-    workspaceStatusCatalogKnown &&
     layoutReady &&
     !board.columns.some((column) => column.loading);
   useEffect(() => {
@@ -1277,7 +1282,6 @@ export function useTicketWorkspace(
     !queryError &&
     (layoutFailure !== null || (layout !== "board" && listFailure !== null));
   const pendingProjectFills = useRef<Fill[]>([]);
-  const retryStatusLayout = statusLayoutRead.retry;
   const retryLayout = !layoutReady || layoutFailure !== null;
   const retryList = useCallback(async () => {
     if (retryLayout && !listActive) {
@@ -1778,12 +1782,11 @@ export function useTicketWorkspace(
    */
   async function setAsideHiding(
     reference: string,
-    remembered: Filters,
+    kept: Filters,
     keptPages: number,
     visit: number,
     token: number,
   ) {
-    const kept = { ...remembered, status: liveStatus(remembered.status) };
     const base: FindFilter = {
       query: "",
       project: null,
@@ -1880,11 +1883,11 @@ export function useTicketWorkspace(
     columnSource,
     statusFilter,
     statusMissing,
-    workspaceStatusCatalog: !layoutReady
-      ? statusLayoutRead
-      : usesWorkspaceStatuses
-        ? workspaceStatusCatalog
-        : null,
+    statusLayout: {
+      ready: layoutReady,
+      failure: layoutFailure,
+      retry: retryStatusLayout,
+    },
     layout,
     board,
     statusAction,

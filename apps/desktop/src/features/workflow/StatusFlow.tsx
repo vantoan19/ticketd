@@ -95,6 +95,7 @@ type Drag = {
   own: number;
   settling?: boolean;
 };
+type PendingIntent = { intent: StatusFlowIntent; copied: boolean };
 
 export function StatusFlow({
   project,
@@ -122,7 +123,9 @@ export function StatusFlow({
   const statuses = useRead(statusesRead, projectId);
   const [claims, setClaims] = useState<Record<string, string>>({});
   const saved = useSteps(statuses.value, claims);
-  const [pendingIntent, setPendingIntent] = useState(initialIntent);
+  const [pendingIntent, setPendingIntent] = useState<PendingIntent | undefined>(
+    initialIntent && { intent: initialIntent, copied: false },
+  );
   const [projectChoice, setProjectChoice] = useState<{
     source?: ProjectStatusSource;
     intent?: StatusFlowIntent;
@@ -259,18 +262,24 @@ export function StatusFlow({
   /** A status as the core knows it: by ID, or by name while it is built in. */
   const refOf = (item: Step) =>
     ids.current.get(item.key) ?? item.id ?? item.name;
-  function runIntent(intent: StatusFlowIntent) {
-    const find = ({ id, name, kind }: StatusReference) =>
-      saved.find(
-        (item) =>
-          (id !== null && item.id === id) ||
-          (item.name === name && item.kind === kind),
+  function askForCurrentStatus() {
+    line.show({
+      message: "The status changed. Choose a current status to continue.",
+    });
+  }
+  function runIntent({ intent, copied }: PendingIntent) {
+    const find = ({ id, name, kind }: StatusReference) => {
+      const exact =
+        id === null ? undefined : saved.find((item) => item.id === id);
+      if (exact || (id !== null && !copied)) return exact;
+      const matches = saved.filter(
+        (item) => item.name === name && item.kind === kind,
       );
+      return matches.length === 1 ? matches[0] : undefined;
+    };
     const item = find(intent.step);
     if (!item) {
-      line.show({
-        message: "The status changed. Choose a current status to continue.",
-      });
+      askForCurrentStatus();
       return;
     }
     if (intent.action === "open") select(item.key);
@@ -279,7 +288,10 @@ export function StatusFlow({
     else if (intent.action === "insert") insert(saved.indexOf(item) + 1);
     else if (intent.action === "move") {
       const beside = find(intent.beside);
-      if (!beside || beside === item) return;
+      if (!beside || beside === item) {
+        askForCurrentStatus();
+        return;
+      }
       const from = saved.indexOf(item);
       const index = saved.indexOf(beside);
       const to = index + (intent.after ? 1 : 0) - (from < index ? 1 : 0);
@@ -311,7 +323,7 @@ export function StatusFlow({
     setSource(to);
     setSelected(null);
     setProjectChoice(null);
-    setPendingIntent(intent);
+    setPendingIntent(intent && { intent, copied: to === "private" });
     line.show({
       message: `${scopeName} ${to === "private" ? "now has its own statuses" : to === "workspace" ? "now uses Workspace statuses" : "now uses the built-in statuses"}.`,
       undo: async () => {
@@ -599,13 +611,15 @@ export function StatusFlow({
         return;
       }
       const suggested = preview.suggested;
-      const to = saved.find(
-        (one) => one.id === suggested?.id || one.name === suggested?.name,
-      );
+      const to = saved.find((one) => one.id === suggested.id);
+      if (!to) {
+        askForCurrentStatus();
+        return;
+      }
       setSelected(item.key);
       setLeaving({
         key: item.key,
-        to: (to ?? saved.find((one) => one.key !== item.key))!.key,
+        to: to.key,
         count: preview.tickets,
         automations: preview.automations,
       });
@@ -753,7 +767,7 @@ export function StatusFlow({
     if (event.key === "Delete") askDelete(item);
   }
 
-  const replay = useRef<(intent: StatusFlowIntent) => void>(null);
+  const replay = useRef<(intent: PendingIntent) => void>(null);
   useLayoutEffect(() => {
     replay.current = (intent) => {
       onIntentConsumed?.();

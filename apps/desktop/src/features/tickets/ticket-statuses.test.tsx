@@ -64,6 +64,8 @@ const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 let saved: Ticket[];
 let workspaceStatuses: typeof statuses;
 let sharingProject: boolean;
+let builtInProject: boolean;
+let retainedStatusNames: Record<string, string>;
 let sharedBoard: boolean;
 let vaultArchived: boolean;
 let token = 0;
@@ -147,6 +149,8 @@ beforeEach(() => {
   project.statuses = statuses;
   workspaceStatuses = [];
   sharingProject = false;
+  builtInProject = false;
+  retainedStatusNames = {};
   sharedBoard = false;
   vaultArchived = false;
   failStatusCatalog = false;
@@ -187,8 +191,15 @@ beforeEach(() => {
       if (command === "list_projects")
         return [
           sharingProject
-            ? { ...project, statuses: [], status_source: "workspace" }
-            : project,
+            ? {
+                ...project,
+                statuses: [],
+                status_source: "workspace",
+                retained_status_names: retainedStatusNames,
+              }
+            : builtInProject
+              ? { ...project, statuses: [], status_source: "built_in" }
+              : project,
           vaultArchived
             ? { ...vault, archived: true, status_source: "private" }
             : sharedBoard
@@ -198,7 +209,6 @@ beforeEach(() => {
       if (command === "list_plans") return [];
       const filter = args?.filter;
       if (command === "find_ticket_rows" && filter) {
-        if (failStatusCatalog) throw new Error("List unavailable");
         const rows = matching(filter).map((item) => ({
           ...compactFixture(item),
           project_status: item.project_status,
@@ -331,6 +341,65 @@ test("All tickets shares named groups and exposes its exact status filter", asyn
   );
   expect(document.querySelectorAll("[data-ticket-reference]")).toHaveLength(1);
 });
+
+test.each(["private", "built-in", "Workspace"])(
+  "a Project's saved status pauses after switching to %s and resumes when reopened",
+  async (destination) => {
+    const privateStatus = destination === "Workspace";
+    const workspaceChoices = statuses.map((item) => ({
+      ...item,
+      id: `workspace-${item.id}`,
+    }));
+    workspaceStatuses = workspaceChoices;
+    sharingProject = !privateStatus;
+    const original = saved;
+    const shared = original.map((item) =>
+      item.project_status
+        ? {
+            ...item,
+            project_status: {
+              ...item.project_status,
+              id: `workspace-${item.project_status.id}`,
+            },
+          }
+        : item,
+    );
+    saved = privateStatus ? original : shared;
+    await open(/^Press kit/);
+    await chooseFilter("Status", "Scheduled");
+    await settle(20);
+    const rows = () => document.querySelectorAll("[data-ticket-reference]");
+    expect(rows()).toHaveLength(1);
+
+    sharingProject = privateStatus;
+    builtInProject = destination === "built-in";
+    retainedStatusNames = privateStatus ? { scheduled: "Scheduled" } : {};
+    saved = privateStatus ? shared : original;
+    token++;
+    await settle(2100);
+    const chips = screen.getByLabelText("Active filters");
+    expect(chips.textContent).toContain("Scheduled");
+    expect(chips.textContent).toContain("Unavailable in this view");
+    expect(rows()).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Vault/ }));
+    await settle(20);
+    fireEvent.click(screen.getByRole("button", { name: /^Press kit/ }));
+    await settle(20);
+    expect(screen.getByLabelText("Active filters").textContent).toContain(
+      "Unavailable in this view",
+    );
+    sharingProject = !privateStatus;
+    builtInProject = false;
+    saved = privateStatus ? original : shared;
+    token++;
+    await settle(2100);
+    expect(screen.getByLabelText("Active filters").textContent).not.toContain(
+      "Unavailable in this view",
+    );
+    expect(rows()).toHaveLength(1);
+  },
+);
 
 test("the sharing All tickets Board moves and creates tickets by exact status", async () => {
   sharingProject = true;
@@ -772,6 +841,65 @@ test("a failed layout refresh keeps the last ticket groups and Retry refreshes t
   await settle(20);
   expect(groups()).toContain("Editing");
   expect(screen.queryByText(/Showing the last list/)).toBeNull();
+});
+
+test.each([false, true])(
+  "a failed Workspace catalog refresh with named columns %s keeps the last list and can be retried",
+  async (namedColumns) => {
+    sharingProject = true;
+    sharedBoard = true;
+    workspaceStatuses = namedColumns ? statuses : [];
+    await open();
+    const lastGroups = groups();
+    failStatusCatalog = true;
+    token++;
+    await settle(2100);
+    expect(groups()).toEqual(lastGroups);
+    expect(screen.getByText(/Showing the last list/)).toBeTruthy();
+
+    failStatusCatalog = false;
+    workspaceStatuses = statuses;
+    const callsBeforeRetry = bridge.invoke.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await settle(20);
+    expect(bridge.invoke.mock.calls.slice(callsBeforeRetry)).toContainEqual([
+      "workspace_status_columns",
+    ]);
+    expect(groups()).toContain("Drafting");
+    expect(screen.queryByText(/Showing the last list/)).toBeNull();
+  },
+);
+
+test("the Board retries both failed state reads while keeping its saved columns", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  workspaceStatuses = statuses;
+  localStorage.setItem(
+    "ticketd.preferences",
+    JSON.stringify({ ticketLayout: "board" }),
+  );
+  await open();
+  expect(screen.getByRole("region", { name: "Scheduled column" })).toBeTruthy();
+
+  failLayout = true;
+  failStatusCatalog = true;
+  token++;
+  await settle(2100);
+  expect(screen.getByRole("region", { name: "Scheduled column" })).toBeTruthy();
+
+  failLayout = false;
+  failStatusCatalog = false;
+  const callsBeforeRetry = bridge.invoke.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle(20);
+  expect(
+    bridge.invoke.mock.calls
+      .slice(callsBeforeRetry)
+      .map(([command]) => command),
+  ).toEqual(
+    expect.arrayContaining(["workspace_status_columns", "board_status_layout"]),
+  );
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
 test("All tickets fetches rows and counts while the status catalog loads", async () => {

@@ -60,6 +60,7 @@ function store(): PlaceStore {
   };
 }
 const TRASH = "trash:all:";
+const UNLINKED = "all:unlinked:";
 
 function workspace(places: PlaceStore) {
   return renderHook(
@@ -101,6 +102,47 @@ test("a recalled ticket stays open when its check fails for any reason but not_f
   act(() => result.current.restore(ALL_TICKETS, "T-KQ1"));
   await settle();
   expect(result.current.selected).toBe("T-KQ1");
+});
+
+test("No project preserves a saved private status without using it to filter tickets", async () => {
+  const privateStatus = {
+    id: "private-ready",
+    name: "Ready to write",
+    kind: "Todo",
+    color: "neutral",
+    default: true,
+  };
+  bridge.invoke.mockImplementation(
+    async (command: string, args?: Record<string, unknown>) =>
+      command === "list_projects"
+        ? [
+            {
+              id: "p1",
+              name: "Press",
+              path: "/press",
+              paths: ["/press"],
+              status_source: "private",
+              statuses: [privateStatus],
+            },
+          ]
+        : bridgeDefault(command, args),
+  );
+  const places = store();
+  const remembered = place(null);
+  remembered.filters.status = privateStatus.id;
+  places.remember("tickets", UNLINKED, remembered);
+  const { result } = workspace(places);
+  act(() => result.current.scope("all", "unlinked"));
+  await vi.waitFor(() =>
+    expect(result.current.statusMissing).toEqual({
+      name: "Ready to write",
+      reason: "Unavailable in this view",
+    }),
+  );
+  expect(result.current.status).toBe("");
+  expect(places.recall("tickets", UNLINKED)?.filters.status).toBe(
+    privateStatus.id,
+  );
 });
 
 test("a recalled ticket that is not found closes", async () => {

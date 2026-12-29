@@ -649,14 +649,14 @@ export function TicketBoard({
   };
   const reviewed =
     statusAction.review && columnById(source, statusAction.review.status);
-  const statusCatalog = workspace.workspaceStatusCatalog;
-  if (statusCatalog && statusCatalog.value === undefined)
+  const statusLayout = workspace.statusLayout;
+  if (!statusLayout.ready)
     return (
       <div className="ticket-scroll">
-        {statusCatalog.failure ? (
+        {statusLayout.failure ? (
           <FailureState
-            failure={statusCatalog.failure}
-            onRetry={statusCatalog.retry}
+            failure={statusLayout.failure}
+            onRetry={statusLayout.retry}
           />
         ) : (
           <div className="board-read-error" role="status">
@@ -722,12 +722,12 @@ export function TicketBoard({
           </Button>
         </div>
       )}
-      {statusCatalog?.failure && (
+      {statusLayout.failure && (
         <div className="board-read-error" role="status">
           <FailureState
             size="inline"
-            failure={statusCatalog.failure}
-            onRetry={statusCatalog.retry}
+            failure={statusLayout.failure}
+            onRetry={statusLayout.retry}
           />
         </div>
       )}

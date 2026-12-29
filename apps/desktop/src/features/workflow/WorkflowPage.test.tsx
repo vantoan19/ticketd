@@ -23,6 +23,7 @@ import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { WorkflowNavigation } from "./navigation";
 import { SettingsWorkflow } from "./SettingsWorkflow";
+import { StatusFlow } from "./StatusFlow";
 import { WorkflowPage } from "./WorkflowPage";
 import { WorkflowScopePicker } from "./WorkflowScopePicker";
 import { useState } from "react";
@@ -260,86 +261,161 @@ test("a sharing Project asks who a status edit applies to and opens the same sta
   ).toBe(false);
 });
 
-test("the private choice copies both named statuses and continues the edit with the private ID", async () => {
-  const user = userEvent.setup();
-  const preview = {
-    project_id: "p1",
-    from: "workspace",
-    to: "private",
-    fingerprint: "copy",
-    affected_tickets: 0,
-    affected_trashed_tickets: 0,
-    remapped_tickets: 3,
-    automations: 1,
-    automation_names: ["Prepare work"],
-    samples: [],
-  };
-  statuses = { own: false, statuses: marketing };
-  bridge.answer = (command, args) => {
-    if (command === "preview_project_status_source") return preview;
-    if (command === "change_project_status_source") {
-      statuses = {
-        own: true,
-        statuses: marketing.map((item) => ({
-          ...item,
-          id: `private-${item.id}`,
-        })),
-      };
-      return { result: "applied", value: { preview, receipt: "copy" } };
+test.each([false, true])(
+  "the private choice copies named statuses and handles a duplicate name %s",
+  async (duplicateName) => {
+    const user = userEvent.setup();
+    const preview = {
+      project_id: "p1",
+      from: "workspace",
+      to: "private",
+      fingerprint: "copy",
+      affected_tickets: 0,
+      affected_trashed_tickets: 0,
+      remapped_tickets: 3,
+      automations: 1,
+      automation_names: ["Prepare work"],
+      samples: [],
+    };
+    statuses = { own: false, statuses: marketing };
+    bridge.answer = (command, args) => {
+      if (command === "preview_project_status_source") return preview;
+      if (command === "change_project_status_source") {
+        statuses = {
+          own: true,
+          statuses: [
+            ...(duplicateName
+              ? [
+                  status("Scheduled", "In progress", {
+                    id: "another-scheduled",
+                  }),
+                ]
+              : []),
+            ...marketing.map((item) => ({
+              ...item,
+              id: `private-${item.id}`,
+            })),
+          ],
+        };
+        return { result: "applied", value: { preview, receipt: "copy" } };
+      }
+      if (command === "edit_project_status") {
+        statuses = {
+          ...statuses,
+          statuses: statuses.statuses.map((item) =>
+            item.id === args.status
+              ? { ...item, name: String(args.name) }
+              : item,
+          ),
+        };
+      }
+      return statuses;
+    };
+    open({ ...project, status_source: "workspace" });
+    fireEvent.keyDown(await card("Scheduled"), { key: "F2" });
+    await user.click(
+      screen.getByRole("button", { name: /^Change only for Marketing/ }),
+    );
+    expect(
+      await screen.findByText(/Tickets keep their current status/, {
+        selector: "p",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "These Automations will no longer start for tickets in Marketing.",
+      ),
+    ).toBeTruthy();
+    const losingCoverage = screen.getByRole("list", {
+      name: "Automations losing coverage",
+    });
+    expect(within(losingCoverage).getByText("Prepare work")).toBeTruthy();
+    expect(
+      bridge.calls.some(
+        ([command]) => command === "change_project_status_source",
+      ),
+    ).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: "Create Marketing’s copy" }),
+    );
+    if (duplicateName) {
+      await screen.findByText(
+        "The status changed. Choose a current status to continue.",
+      );
+      expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
+      return;
     }
-    if (command === "edit_project_status") {
-      statuses = {
-        ...statuses,
-        statuses: statuses.statuses.map((item) =>
-          item.id === args.status ? { ...item, name: String(args.name) } : item,
-        ),
-      };
+    const editor = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Status name",
+    });
+    expect(editor.value).toBe("Scheduled");
+    expect(await card("Drafting")).toBeTruthy();
+    fireEvent.change(editor, { target: { value: "Queued" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await card("Queued");
+    expect(bridge.calls).toContainEqual([
+      "edit_project_status",
+      { projectId: "p1", status: "private-scheduled", name: "Queued" },
+    ]);
+    expect(
+      bridge.calls.some(([command]) => command === "edit_workspace_status"),
+    ).toBe(false);
+  },
+);
+
+test.each(["stable IDs", "ambiguous step", "ambiguous neighbor"])(
+  "a deferred move handles %s when names collide",
+  async (scenario) => {
+    const moving = status("Scheduled", "In progress", { id: "moving" });
+    const beside = status("Published", "Done", { id: "beside" });
+    statuses = {
+      own: true,
+      statuses: [
+        status("Scheduled", "In progress"),
+        moving,
+        status("Published", "Done"),
+        status("Editing", "In review"),
+        beside,
+      ],
+    };
+    render(
+      <TestReads>
+        <StatusLineRegion>
+          <StatusFlow
+            project={project}
+            initialIntent={{
+              action: "move",
+              step:
+                scenario === "ambiguous step"
+                  ? { ...moving, id: "old-step" }
+                  : moving,
+              beside:
+                scenario === "ambiguous neighbor"
+                  ? { ...beside, id: "old-neighbor" }
+                  : beside,
+              after: false,
+            }}
+          />
+        </StatusLineRegion>
+      </TestReads>,
+    );
+    if (scenario === "stable IDs") {
+      await waitFor(() =>
+        expect(writes()).toEqual([
+          [
+            "move_project_status",
+            { projectId: "p1", status: "moving", before: "beside" },
+          ],
+        ]),
+      );
+    } else {
+      await screen.findByText(
+        "The status changed. Choose a current status to continue.",
+      );
+      expect(writes()).toEqual([]);
     }
-    return statuses;
-  };
-  open({ ...project, status_source: "workspace" });
-  fireEvent.keyDown(await card("Scheduled"), { key: "F2" });
-  await user.click(
-    screen.getByRole("button", { name: /^Change only for Marketing/ }),
-  );
-  expect(
-    await screen.findByText(/Tickets keep their current status/, {
-      selector: "p",
-    }),
-  ).toBeTruthy();
-  expect(
-    screen.getByText(
-      "These Automations will no longer start for tickets in Marketing.",
-    ),
-  ).toBeTruthy();
-  const losingCoverage = screen.getByRole("list", {
-    name: "Automations losing coverage",
-  });
-  expect(within(losingCoverage).getByText("Prepare work")).toBeTruthy();
-  expect(
-    bridge.calls.some(
-      ([command]) => command === "change_project_status_source",
-    ),
-  ).toBe(false);
-  await user.click(
-    screen.getByRole("button", { name: "Create Marketing’s copy" }),
-  );
-  const editor = await screen.findByRole<HTMLInputElement>("textbox", {
-    name: "Status name",
-  });
-  expect(editor.value).toBe("Scheduled");
-  expect(await card("Drafting")).toBeTruthy();
-  fireEvent.change(editor, { target: { value: "Queued" } });
-  fireEvent.keyDown(editor, { key: "Enter" });
-  await card("Queued");
-  expect(bridge.calls).toContainEqual([
-    "edit_project_status",
-    { projectId: "p1", status: "private-scheduled", name: "Queued" },
-  ]);
-  expect(
-    bridge.calls.some(([command]) => command === "edit_workspace_status"),
-  ).toBe(false);
-});
+  },
+);
 
 test("the first edit summarizes the reach of many sharing Projects", async () => {
   const sharing: Project[] = Array.from({ length: 12 }, (_, i) => ({
