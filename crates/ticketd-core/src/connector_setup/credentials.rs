@@ -263,6 +263,9 @@ impl ConnectorCredentials {
         }
         self.check_current()?;
         let reference = self.reference.ok_or(BINDING_UNAVAILABLE)?;
+        let _entry = keys::lock_entry(&self.workspace, reference, Duration::from_secs(20))
+            .map_err(|_| RETRY_LATER)?;
+        self.check_current()?;
         let stored = StoredBrowserGrant::parse(&self.keys.read(reference)?)?;
         if stored.ended || stored.access_refused || !access_valid_for(&stored.grant, unix_now(), 0)
         {

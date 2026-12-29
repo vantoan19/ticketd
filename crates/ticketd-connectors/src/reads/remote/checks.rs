@@ -93,20 +93,8 @@ impl RemoteRead {
         binding: &Arc<ConnectorCredentials>,
         check: &ConnectionCheck<'_>,
     ) -> Result<Vec<CheckFinding>, ReadError> {
-        let (plugin, entry) = folder.approved_program();
-        let (approved, server) = (plugin.clone(), entry.clone());
-        let store = self.workspace.clone();
-        let sign_in: ProgramConnectorSignIn = tokio::task::spawn_blocking(move || {
-            store()
-                .map_err(|_| unavailable())?
-                .read(|workspace| workspace.program_connector_sign_in(&approved, &server))
-                .map_err(|_| connection_changed())
-        })
-        .await
-        .map_err(|_| unavailable())??;
-        if sign_in.revision() != binding.revision() {
-            return Err(connection_changed());
-        }
+        let (_, entry) = folder.approved_program();
+        let sign_in = self.program_sign_in(folder, binding).await?;
         let permit = check.permit();
         permit.check()?;
         let trial = folder
@@ -158,7 +146,10 @@ impl RemoteRead {
                 match answer {
                     Ok(Answer::Result(reply)) if reply.is_error != Some(true) => Ok(()),
                     Ok(Answer::Withheld { .. }) => Err(withheld()),
-                    _ => Err(unexpected()),
+                    Ok(Answer::Result(reply)) => Err(program::service_read_fault(
+                        ticketd_core::plugins::ReadFault::from_result(&reply),
+                    )),
+                    Err(error) => Err(program::read_fault(error)),
                 }
             }
             .await;

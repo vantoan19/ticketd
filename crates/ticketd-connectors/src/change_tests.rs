@@ -140,23 +140,22 @@ impl Fixture {
     }
 
     fn broker(&self) -> Arc<ReadBroker> {
-        self.broker_with_workspace(|| Ok(()))
+        self.broker_with_completion_workspace(|| Ok(()))
     }
 
-    fn broker_with_workspace(
+    fn broker_with_completion_workspace(
         &self,
         before_open: impl Fn() -> Result<(), ticketd_core::Error> + Send + Sync + 'static,
     ) -> Arc<ReadBroker> {
         let session = WorkspaceSession::for_file(&self.path).unwrap();
+        let completion_session = session.clone();
         Arc::new(
-            ReadBroker::new(
-                Arc::new(move || {
+            ReadBroker::new(Arc::new(move || session.workspace()), Default::default())
+                .with_development_changes(self.service.clone())
+                .with_completion_workspace(Arc::new(move || {
                     before_open()?;
-                    session.workspace()
-                }),
-                Default::default(),
-            )
-            .with_development_changes(self.service.clone()),
+                    completion_session.workspace()
+                })),
         )
     }
 
@@ -1264,7 +1263,7 @@ async fn an_unprinted_change_reply_is_available_only_until_the_broker_restarts()
 async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
     let fixture = Fixture::new();
     let opened = Arc::new(Semaphore::new(0));
-    let broker = fixture.broker_with_workspace({
+    let broker = fixture.broker_with_completion_workspace({
         let opened = opened.clone();
         move || {
             opened.add_permits(1);
@@ -1318,12 +1317,6 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
         ));
     });
     wait_locked.await.unwrap();
-    // Opening, claiming, and looking up the pending result each acquire a guard.
-    let admitted = tokio::time::timeout(Duration::from_secs(5), opened.acquire_many(3))
-        .await
-        .unwrap()
-        .unwrap();
-    admitted.forget();
     fixture.service.release.add_permits(1);
     fixture.service.answered.notified().await;
     // Keep the lock through the first completion attempt. A second guard proves a retry.
@@ -1366,21 +1359,12 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
 #[tokio::test]
 async fn a_permanent_completion_failure_is_reported_without_retrying_transport() {
     let fixture = Fixture::new();
-    let opened = Arc::new(Semaphore::new(0));
     let failures = Arc::new(AtomicUsize::new(0));
-    let broker = fixture.broker_with_workspace({
-        let opened = opened.clone();
+    let broker = fixture.broker_with_completion_workspace({
         let failures = failures.clone();
-        let attempts = AtomicUsize::new(0);
         move || {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-            opened.add_permits(1);
-            if attempt == 3 {
-                failures.fetch_add(1, Ordering::SeqCst);
-                Err(ticketd_core::Error::Chat("private fixture failure".into()))
-            } else {
-                Ok(())
-            }
+            failures.fetch_add(1, Ordering::SeqCst);
+            Err(ticketd_core::Error::Chat("private fixture failure".into()))
         }
     });
     let call = fixture.caller(&fixture.chat);
@@ -1388,11 +1372,6 @@ async fn a_permanent_completion_failure_is_reported_without_retrying_transport()
     let id = request.id;
     let waiting = tokio::spawn(broker.clone().answers(call.clone(), request));
     fixture.arrived().await;
-    let admitted = tokio::time::timeout(Duration::from_secs(5), opened.acquire_many(3))
-        .await
-        .unwrap()
-        .unwrap();
-    admitted.forget();
     fixture.service.release.add_permits(1);
     let outcome = tokio::time::timeout(Duration::from_secs(5), waiting)
         .await

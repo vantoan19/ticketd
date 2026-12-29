@@ -462,6 +462,8 @@ pub enum ConnectorFailure {
     Damaged,
     #[error("{0}")]
     KeychainLocked(&'static str),
+    #[error("Sign in again in Settings → Plugins.")]
+    ProgramKeyMissing,
     #[error("{0}")]
     KeychainUnavailable(&'static str),
 }
@@ -478,6 +480,7 @@ impl ConnectorFailure {
             Self::LinearPublicationUnavailable => "linear_publication_unavailable",
             Self::Damaged => "connector_damaged",
             Self::KeychainLocked(_) => "keychain_locked",
+            Self::ProgramKeyMissing => "sign_in_again",
             Self::KeychainUnavailable(_) => "keychain_unavailable",
         }
     }

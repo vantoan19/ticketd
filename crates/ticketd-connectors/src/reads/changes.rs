@@ -72,6 +72,8 @@ pub(super) struct Changes {
     lanes: Arc<RwLock<HashMap<String, Lane>>>,
     completed: watch::Sender<()>,
     active: Arc<Active>,
+    #[cfg(test)]
+    pub(crate) completion_workspace: Option<Arc<OpenWorkspace>>,
 }
 
 #[derive(Default)]
@@ -98,6 +100,8 @@ impl Default for Changes {
             lanes: Arc::default(),
             completed: watch::channel(()).0,
             active: Arc::default(),
+            #[cfg(test)]
+            completion_workspace: None,
         }
     }
 }
@@ -417,21 +421,27 @@ impl ReadBroker {
             let shutdown = broker.shutdown.clone();
             let fingerprint = fingerprint(&shape.connector, &shape.tool, &prepared.input);
             let pin = match &lane.server {
-                ChangeServer::Development(_) => None,
-                ChangeServer::Remote(adapter) => Some(
-                    adapter
-                        .pin_change(&shape.tool, &prepared)
-                        .await
-                        .map_err(|error| {
-                            if error.denies_automation() {
-                                worker_admission.refuse(&shape.connector, &shape.tool, &error.why);
-                            }
-                            app_error(error)
-                        })?,
-                ),
+                ChangeServer::Development(_) => Ok(None),
+                ChangeServer::Remote(adapter) => {
+                    adapter.pin_change(&shape, &prepared).await.map(Some)
+                }
             };
-            let place = prepared.place.clone();
-            let target = prepared.target.clone();
+            if let Err(error) = &pin
+                && error.recovery().is_none()
+                && error.code != "connection_unavailable"
+            {
+                if error.denies_automation() {
+                    worker_admission.refuse(&shape.connector, &shape.tool, &error.why);
+                }
+                return Err(app_error(error.clone()));
+            }
+            // Without a usable credential we cannot check whether the provided
+            // target or place quotes it. Keep only a fixed label in the ledger.
+            let (place, target) = if pin.is_ok() {
+                (prepared.place.clone(), prepared.target.clone())
+            } else {
+                ("Connector".into(), "Requested item".into())
+            };
             let selection = broker.clone();
             let prepared_shape = match &lane.server {
                 ChangeServer::Development(adapter) => {
@@ -441,6 +451,12 @@ impl ReadBroker {
             };
             let connector = shape.connector.to_string();
             let tool = shape.tool.clone();
+            let kind = match &lane.server {
+                ChangeServer::Development(adapter) => adapter.kind(&tool),
+                ChangeServer::Remote(server) => server.adapter.kind(&tool),
+            };
+            let early_refusal = pin.as_ref().err().cloned().map(unsent);
+
             let (start, call, asker, tool_label) = tokio::task::spawn_blocking(move || {
                 let mut workspace = store()?;
                 let chat = workspace.chat(&caller.chat_id)?;
@@ -452,12 +468,27 @@ impl ReadBroker {
                     .as_deref()
                     .and_then(|id| workspace.agent(id).ok())
                     .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
-                let Some((setting, reviewed)) =
-                    selection.review_selection(&mut workspace, &connector, &tool)?
-                else {
-                    return Ok(None);
-                };
-                let tool_label = super::policy::approval_tool_label(&setting);
+                let (review, tool_label, shape_changed) =
+                    match selection.review_selection(&mut workspace, &connector, &tool)? {
+                        Some((setting, reviewed)) => {
+                            let label = super::policy::approval_tool_label(&setting);
+                            let changed = prepared_shape
+                                .is_some_and(|prepared| prepared != reviewed)
+                                || setting.review.is_some();
+                            (setting.key, label, changed)
+                        }
+                        None if early_refusal.is_some() => (
+                            ConnectorToolKey {
+                                connector: connector.clone(),
+                                tool: tool.to_string(),
+                                kind,
+                                revision: String::new(),
+                            },
+                            None,
+                            false,
+                        ),
+                        None => return Ok(None),
+                    };
                 let call = NewChange {
                     id,
                     owner: owner(&caller, workspace.chat_change_cursor()?.0),
@@ -467,16 +498,16 @@ impl ReadBroker {
                     advice_lead_chat_id: caller.advice_lead_chat_id,
                     connector,
                     tool: tool.into_owned(),
-                    review: setting.key,
+                    review,
                     fingerprint,
                     place,
                     target,
                     again,
                 };
-                let start = workspace.open_connector_change(
+                let start = workspace.open_connector_change_with_refusal(
                     &call,
-                    prepared_shape.is_some_and(|prepared| prepared != reviewed)
-                        || setting.review.is_some(),
+                    shape_changed,
+                    early_refusal,
                     || {
                         ReadPermit {
                             admission: permit_admission,
@@ -502,6 +533,12 @@ impl ReadBroker {
             let reused = match start {
                 ChangeStart::Unavailable => return Err(unavailable()),
                 ChangeStart::Reused => true,
+                ChangeStart::Refused => {
+                    if let Err(error) = &pin {
+                        worker_admission.refuse(&shape.connector, &shape.tool, &error.why);
+                    }
+                    false
+                }
                 ChangeStart::Blocked { why } => {
                     worker_admission.refuse(&shape.connector, &shape.tool, why);
                     false
@@ -510,6 +547,7 @@ impl ReadBroker {
                     prior_uncertain,
                     choice,
                 } => {
+                    let pin = pin.map_err(app_error)?;
                     let asked_person = choice == ToolChoice::Ask || prior_uncertain.is_some();
                     let approval = ConnectorApproval {
                         call_id: call.id,
@@ -528,19 +566,29 @@ impl ReadBroker {
                         always_allow: call.review.kind != ToolKind::Delete
                             && prior_uncertain.is_none(),
                     };
-                    tokio::spawn(async move {
-                        let _active = active;
-                        broker
-                            .run_change(
-                                worker_admission,
-                                lane,
-                                shape,
-                                call,
-                                prepared,
-                                (approval, asked_person, pin),
-                            )
-                            .await;
-                    });
+                    let span = tracing::debug_span!(
+                        parent: None,
+                        "connector change",
+                        call_id = %call.id,
+                        chat_id = %call.owner.chat_id,
+                        automation_run_id = call.owner.run_id.as_deref(),
+                    );
+                    tokio::spawn(tracing::Instrument::instrument(
+                        async move {
+                            let _active = active;
+                            broker
+                                .run_change(
+                                    worker_admission,
+                                    lane,
+                                    shape,
+                                    call,
+                                    prepared,
+                                    (approval, asked_person, pin),
+                                )
+                                .await;
+                        },
+                        span,
+                    ));
                     false
                 }
             };
@@ -686,7 +734,13 @@ impl ReadBroker {
                                     .await;
                                 match delivery {
                                     Delivery::Unsent(error) => unsent(error),
-                                    confirmed => self.finish_delivery(id, &owner, confirmed),
+                                    Delivery::UnconfirmedWithGuidance(error) => {
+                                        if error.denies_automation() {
+                                            refusal = Some(error.why.to_string());
+                                        }
+                                        unconfirmed_with_guidance(error)
+                                    }
+                                    outcome => self.finish_delivery(id, &owner, outcome),
                                 }
                             }
                             (ChangeServer::Development(adapter), None) => {
@@ -721,7 +775,8 @@ impl ReadBroker {
                                     Err(_) => unconfirmed(),
                                 }
                             }
-                            _ => unsent(claim_error()),
+                            (ChangeServer::Remote(_), None)
+                            | (ChangeServer::Development(_), Some(_)) => unsent(claim_error()),
                         }
                     }
                 }
@@ -731,6 +786,8 @@ impl ReadBroker {
         };
         // The transport is finished. Only retry the terminal transaction. Each
         // attempt takes a fresh guard and rechecks the original generation inside it.
+        #[cfg(test)]
+        let store = self.changes.completion_workspace.clone().unwrap_or(store);
         let save = tokio::task::spawn_blocking({
             let owner = owner.clone();
             let shutdown = self.shutdown.clone();
@@ -747,10 +804,10 @@ impl ReadBroker {
         .await;
         match &save {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(
+            Ok(Err(error)) => tracing::error!(
                 call_id = %id, error_kind = error.kind().code(), "could not save connector change outcome"
             ),
-            Err(_) => tracing::warn!(call_id = %id, "could not save connector change outcome"),
+            Err(_) => tracing::error!(call_id = %id, "could not save connector change outcome"),
         }
         if !matches!(save, Ok(Ok(()))) {
             self.cache_change_reply(id, owner, Err(()));
@@ -965,8 +1022,10 @@ impl ReadBroker {
         match delivery {
             Delivery::Unsent(error) => unsent(error),
             Delivery::Unconfirmed => unconfirmed(),
-            Delivery::Confirmed(None) => ChangeEnd::Made { link: None },
-            Delivery::Confirmed(Some(answer)) => {
+            Delivery::UnconfirmedWithGuidance(error) => unconfirmed_with_guidance(error),
+            Delivery::Withheld(why) => ChangeEnd::MadeWithheld { why },
+
+            Delivery::Confirmed(answer) => {
                 let (answer_text, truncated) = bound_answer(answer.text);
                 self.cache_change_reply(
                     id,
@@ -1025,6 +1084,12 @@ fn unsent(error: ReadError) -> ChangeEnd {
             why: error.why,
             next: error.next,
         }
+    } else if let Some(recovery) = error.recovery() {
+        ChangeEnd::SignInRequired {
+            why: error.why,
+            next: error.next,
+            recovery,
+        }
     } else {
         ChangeEnd::NotMade {
             why: error.why,
@@ -1036,6 +1101,15 @@ fn unsent(error: ReadError) -> ChangeEnd {
 fn unconfirmed() -> ChangeEnd {
     ChangeEnd::NotConfirmed {
         why: "The service did not confirm this change.".into(),
+    }
+}
+
+fn unconfirmed_with_guidance(error: ReadError) -> ChangeEnd {
+    let recovery = error.recovery();
+    ChangeEnd::UnconfirmedWithGuidance {
+        why: format!("The service did not confirm this change. {}", error.why).into(),
+        next: error.next,
+        recovery,
     }
 }
 

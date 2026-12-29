@@ -971,6 +971,7 @@ async fn checked_remote_changes_keep_confirmed_results_and_withhold_echoed_crede
         if mode == WRITE_ECHO {
             assert!(result["answer"].is_null());
             assert!(result["link"].is_null());
+            assert!(result["why"].as_str().unwrap().contains("withheld"));
             assert!(!result.to_string().contains(REFRESH));
         } else if state == "made" {
             assert_eq!(result["answer"], "The comment was posted");

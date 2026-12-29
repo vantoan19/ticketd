@@ -125,26 +125,24 @@ impl Workspace {
             if let Some(program) = &saved.program {
                 status = if binding.key_refused || program.generation != plugin.generation {
                     PluginConnectorStatus::SignInAgain
-                } else if saved
-                    .program_keys
-                    .values()
-                    .any(|reference| reference.get_version() == Some(uuid::Version::Custom))
-                {
-                    if crate::keys::Keys::session_fields(&saved.program_keys).len()
-                        == saved
-                            .program_keys
-                            .values()
-                            .filter(|reference| {
-                                reference.get_version() == Some(uuid::Version::Custom)
-                            })
-                            .count()
-                    {
-                        PluginConnectorStatus::SessionOnly
-                    } else {
-                        PluginConnectorStatus::SignInAgain
-                    }
                 } else {
-                    PluginConnectorStatus::Connected
+                    match self.program_connector_sign_in(plugin, server) {
+                        Ok(_)
+                            if saved.program_keys.values().any(|reference| {
+                                reference.get_version() == Some(uuid::Version::Custom)
+                            }) =>
+                        {
+                            PluginConnectorStatus::SessionOnly
+                        }
+                        Ok(_) => PluginConnectorStatus::Connected,
+                        Err(Error::ConnectorSignIn(ConnectorFailure::ProgramKeyMissing)) => {
+                            PluginConnectorStatus::SignInAgain
+                        }
+                        Err(Error::ConnectorSignIn(ConnectorFailure::KeychainLocked(_))) => {
+                            PluginConnectorStatus::KeychainLocked
+                        }
+                        Err(_) => PluginConnectorStatus::Unavailable,
+                    }
                 };
             }
         }
