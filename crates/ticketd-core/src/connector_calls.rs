@@ -1,4 +1,4 @@
-//! Device-local Connector command and call records. Service answers stay in the desktop.
+//! Connector command and call records. Service answers stay in the desktop.
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -29,9 +29,9 @@ pub(crate) const STORAGE: Storage = Storage {
                      kind TEXT NOT NULL CHECK (kind IN ('read','send','change','delete')),
                      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
                      turn_id TEXT NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
-                     participant_id TEXT, run_id TEXT, agent_id TEXT,
+                     participant_id TEXT, run_id TEXT, agent_id TEXT, advice_lead_chat_id TEXT,
                      state TEXT NOT NULL CHECK (state IN ('made','not_made','blocked')),
-                     target TEXT NOT NULL, why TEXT,
+                     target TEXT NOT NULL, link TEXT, why TEXT,
                      started_at TEXT NOT NULL, ended_at TEXT NOT NULL
                  );
                  CREATE INDEX connector_calls_chat ON connector_calls(chat_id, started_at);",
@@ -40,7 +40,7 @@ pub(crate) const STORAGE: Storage = Storage {
         },
         tables: &[Table::omitted(
             "connector_calls",
-            "device-local connector call history",
+            "connector call history is kept in Workspace backups and omitted from exports",
             Unchanged,
         )],
     }],
@@ -110,9 +110,12 @@ pub struct FinishedRead {
     pub id: Uuid,
     pub chat_id: String,
     pub turn_id: String,
+    pub generation: String,
     pub participant_id: Option<String>,
     pub run_id: Option<String>,
     pub agent_id: Option<String>,
+    pub advice_lead_chat_id: Option<String>,
+    pub link: Option<String>,
     pub state: CallState,
     pub started_at: String,
     pub step: CallStep,
@@ -181,12 +184,17 @@ impl Workspace {
     /// Atomically save the completion and its transcript projection.
     pub fn finish_connector_read(&mut self, call: FinishedRead) -> Result<(), Error> {
         self.chat_write(|db| {
+            if crate::chats::journal::workspace_generation(db)? != call.generation {
+                return Err(Error::Chat(
+                    "The Workspace changed after this connector read started.".into(),
+                ));
+            }
             let id = call.id.to_string();
             db.execute(
                 "INSERT INTO connector_calls
                  (id, connector, tool, kind, chat_id, turn_id, participant_id, run_id, agent_id,
-                  state, target, why, started_at, ended_at)
-                 VALUES (?1, ?2, ?3, 'read', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                  advice_lead_chat_id, state, target, link, why, started_at, ended_at)
+                 VALUES (?1, ?2, ?3, 'read', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                          strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![
                     id,
@@ -197,8 +205,10 @@ impl Workspace {
                     call.participant_id,
                     call.run_id,
                     call.agent_id,
+                    call.advice_lead_chat_id,
                     call.state.name(),
                     call.step.target,
+                    call.link,
                     call.step.why,
                     call.started_at,
                 ],
@@ -223,12 +233,4 @@ impl Workspace {
             )
         })
     }
-}
-
-// Older Workspace revisions have no call table.
-pub(crate) fn omit(connection: &rusqlite::Connection) -> Result<(), Error> {
-    if crate::backup::table_exists(connection, "connector_calls")? {
-        connection.execute("DELETE FROM connector_calls", [])?;
-    }
-    Ok(())
 }

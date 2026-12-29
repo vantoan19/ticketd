@@ -522,7 +522,6 @@ fn save_snapshot_packed_inner(
         Ok((barrier_ms, copy_ms))
     })?;
     if check_schema {
-        crate::connector_calls::omit(&destination)?;
         crate::source::forget_connections(&destination)?;
     }
     // Links are made beside the staged file, and move to the final name before the file does.

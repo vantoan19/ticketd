@@ -398,7 +398,6 @@ impl Workspace {
             let version = restored.pragma_query_value(None, "user_version", |row| row.get(0))?;
             crate::workspace_storage::SCHEMA.migrate(&mut restored, version)?;
         }
-        crate::connector_calls::omit(&restored)?;
         crate::source::forget_connections(&restored)?;
         crate::source::retain_connections(&mut restored, &current)?;
         crate::keys::retain(&mut restored, &current)?;

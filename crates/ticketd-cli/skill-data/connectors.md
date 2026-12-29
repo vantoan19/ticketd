@@ -24,8 +24,7 @@ The command prints its call ID to standard error before waiting. If your
 harness backgrounds or ends the command, or the command prints `waiting`,
 use that ID with `ticketd connector result ID`. Picking up a result never
 runs the tool again. A result belongs to its original Chat and remains
-available for five minutes after completion while the app is open, subject
-to memory limits. An identical call in the same turn can reuse its result.
+available while the app is open, subject to memory limits. An identical call in the same turn can reuse its result.
 Use `--again` only when you intend to request a fresh read.
 
 If a result includes `more`, pass that number as `--from` with the same ID to

@@ -30,11 +30,12 @@ pub(crate) fn part(broker: Arc<ReadBroker>) -> AppPart {
                 participant_id: identity.participant_id.clone(),
                 run_id: identity.run_id.clone(),
                 agent_id: identity.agent_id.clone(),
+                advice_lead_chat_id: admission.advice_lead_chat_id().map(str::to_owned),
             };
             broker.clone().answers(
                 ReadAdmission {
                     caller,
-                    current: Arc::new(move || admission.check().is_ok()),
+                    while_current: Arc::new(move |effect| admission.with_admission(effect).is_ok()),
                 },
                 command,
             )

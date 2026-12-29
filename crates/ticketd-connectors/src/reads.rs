@@ -20,11 +20,10 @@ use ticketd_core::connector_calls::{
 use tokio::sync::{Semaphore, watch};
 use uuid::Uuid;
 
-pub const READ_PAGE_CHARS: usize = 25_000;
+const READ_PAGE_CHARS: usize = 25_000;
 const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ANSWER_MEMORY: usize = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
-const RESULT_TTL: Duration = Duration::from_secs(300);
 const READ_DEADLINE: Duration = Duration::from_secs(300);
 const WAIT_FOR_RESULT: Duration = Duration::from_secs(95);
 
@@ -37,13 +36,53 @@ pub struct ReadCaller {
     pub participant_id: Option<String>,
     pub run_id: Option<String>,
     pub agent_id: Option<String>,
+    pub advice_lead_chat_id: Option<String>,
 }
 
-/// Identity comes from the authenticated AppPart. This callback retains its original Stop marks.
+type WhileCurrent = dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync;
+
+/// Identity comes from the authenticated AppPart. The hook runs an immediate effect
+/// under the original Stop marks and returns false when the admission has ended.
 #[derive(Clone)]
 pub struct ReadAdmission {
     pub caller: ReadCaller,
-    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub while_current: Arc<WhileCurrent>,
+}
+
+impl ReadAdmission {
+    fn is_current(&self) -> bool {
+        (self.while_current)(&mut || {})
+    }
+}
+
+/// The adapter must use this permit at its first transport write and before any retry.
+pub struct ReadPermit<'a> {
+    admission: &'a ReadAdmission,
+    shutdown: &'a watch::Sender<bool>,
+}
+
+impl ReadPermit<'_> {
+    pub fn check(&self) -> Result<(), ReadError> {
+        self.while_current(|| ())
+    }
+
+    /// The effect must be synchronous and nonblocking.
+    pub fn while_current<T>(&self, effect: impl FnOnce() -> T) -> Result<T, ReadError> {
+        let mut result = None;
+        let mut effect = Some(effect);
+        let active = (self.admission.while_current)(&mut || {
+            if !*self.shutdown.borrow()
+                && let Some(effect) = effect.take()
+            {
+                result = Some(effect());
+            }
+        });
+        if active {
+            result.ok_or_else(ReadError::stopped)
+        } else {
+            Err(ReadError::stopped())
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -64,7 +103,7 @@ pub trait ReadServer: Send + Sync {
     fn read<'a>(
         &'a self,
         call: &'a PreparedRead,
-        permit: &'a (dyn Fn() -> bool + Send + Sync),
+        permit: &'a ReadPermit<'_>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>>;
 }
 
@@ -105,7 +144,7 @@ impl ReadError {
     }
 }
 
-pub(crate) struct CallOutcome {
+struct CallOutcome {
     id: Uuid,
     state: CallState,
     answer: Option<String>,
@@ -115,7 +154,7 @@ pub(crate) struct CallOutcome {
 }
 
 impl CallOutcome {
-    pub(crate) fn made(id: Uuid, mut answer: String, link: Option<String>) -> Self {
+    fn made(id: Uuid, mut answer: String, link: Option<String>) -> Self {
         let truncated = answer.len() > MAX_ANSWER_BYTES;
         if truncated {
             answer.truncate(answer.floor_char_boundary(MAX_ANSWER_BYTES));
@@ -146,7 +185,7 @@ impl CallOutcome {
         }
     }
 
-    pub(crate) fn page(&self, from: usize) -> CallPage {
+    fn page(&self, from: usize) -> CallPage {
         let (answer, more) = self.answer.as_deref().map_or((None, None), |answer| {
             let end = from.saturating_add(READ_PAGE_CHARS);
             let start_byte = answer
@@ -187,13 +226,15 @@ impl CallOutcome {
 struct Owner {
     chat: String,
     run: Option<String>,
+    generation: String,
 }
 
-impl From<&ReadCaller> for Owner {
-    fn from(caller: &ReadCaller) -> Self {
+impl Owner {
+    fn new(caller: &ReadCaller, generation: String) -> Self {
         Self {
             chat: caller.chat_id.clone(),
             run: caller.run_id.clone(),
+            generation,
         }
     }
 }
@@ -214,14 +255,7 @@ struct Calls {
 }
 
 impl Calls {
-    fn prune(&mut self) {
-        self.entries.retain(|_, entry| {
-            entry
-                .finished
-                .is_none_or(|time| time.elapsed() < RESULT_TTL)
-        });
-        self.aliases
-            .retain(|_, original| self.entries.contains_key(original));
+    fn prune(&mut self, reserve: usize) {
         let mut completed = Vec::new();
         let mut total = 0;
         for (id, entry) in &self.entries {
@@ -238,14 +272,15 @@ impl Calls {
         }
         completed.sort_unstable();
         for (_, id, bytes) in completed {
-            if total <= MAX_ANSWER_MEMORY {
+            if total <= MAX_ANSWER_MEMORY
+                && self.entries.len() + self.aliases.len() + reserve <= MAX_ENTRIES
+            {
                 break;
             }
             self.entries.remove(&id);
+            self.aliases.retain(|_, original| *original != id);
             total -= bytes;
         }
-        self.aliases
-            .retain(|_, original| self.entries.contains_key(original));
     }
 
     fn canonical(&self, id: Uuid) -> Uuid {
@@ -288,7 +323,7 @@ impl ReadBroker {
         admission: ReadAdmission,
         command: AppCommand,
     ) -> AppReply {
-        if !(admission.current)() || *self.shutdown.borrow() {
+        if !admission.is_current() || *self.shutdown.borrow() {
             return app_error(ReadError::stopped());
         }
         match ConnectorAction::from_command(&command) {
@@ -443,38 +478,48 @@ impl ReadBroker {
         let caller = admission.caller.clone();
         let context = tokio::task::spawn_blocking(move || {
             let workspace = store().ok()?;
-            let chat = workspace.chat(&caller.chat_id).ok()?;
-            let turn = chat.active_turn?.id;
-            let recorded = workspace.connector_call_exists(id).ok()?;
-            (!chat.trashed).then_some((turn, recorded))
+            workspace
+                .read(|workspace| {
+                    let chat = workspace.chat(&caller.chat_id)?;
+                    let generation = workspace.chat_change_cursor()?.0;
+                    let recorded = if workspace.connector_call_exists(id)? {
+                        Some(workspace.has_connector_call(
+                            &caller.chat_id,
+                            caller.run_id.as_deref(),
+                            id,
+                        )?)
+                    } else {
+                        None
+                    };
+                    Ok(chat
+                        .active_turn
+                        .filter(|_| !chat.trashed)
+                        .map(|turn| (turn.id, recorded, generation)))
+                })
+                .ok()
+                .flatten()
         })
         .await;
-        let Ok(Some((turn, recorded))) = context else {
+        let Ok(Some((turn, recorded, generation))) = context else {
             return AppReply::error(
                 "no_active_chat",
                 "Open the Workspace and run this command in an active Chat turn.",
             );
         };
-        if !(admission.current)() || *self.shutdown.borrow() {
+        if !admission.is_current() || *self.shutdown.borrow() {
             return app_error(ReadError::stopped());
         }
         let fingerprint = fingerprint(connector, &prepared);
-        let owner = Owner::from(&admission.caller);
+        let owner = Owner::new(&admission.caller, generation.clone());
         let (result, worker) = {
             let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-            calls.prune();
             if let Some(entry) = calls.entries.get(&calls.canonical(id)) {
                 if entry.owner != owner || entry.fingerprint != fingerprint {
                     return unavailable();
                 }
                 (entry.answer.subscribe(), None)
-            } else if recorded {
-                return expired();
-            } else if calls.entries.len() + calls.aliases.len() >= MAX_ENTRIES {
-                return AppReply::error(
-                    "busy",
-                    "Too many connector calls. Wait a few minutes and try again.",
-                );
+            } else if let Some(owned) = recorded {
+                return if owned { expired() } else { unavailable() };
             } else if let Some((original, result)) = (!again)
                 .then(|| {
                     calls
@@ -491,9 +536,22 @@ impl ReadBroker {
                 .flatten()
             {
                 // The CLI printed this command's id before hearing from the app.
+                if calls.entries.len() + calls.aliases.len() >= MAX_ENTRIES {
+                    return AppReply::error(
+                        "busy",
+                        "Too many connector call IDs. Use the ID printed by the original call.",
+                    );
+                }
                 calls.aliases.insert(id, original);
                 (result, None)
             } else {
+                calls.prune(1);
+                if calls.entries.len() + calls.aliases.len() >= MAX_ENTRIES {
+                    return AppReply::error(
+                        "busy",
+                        "Too many active connector calls. Wait for a result and try again.",
+                    );
+                }
                 let Some(lane) = self
                     .lanes
                     .get(connector)
@@ -524,44 +582,50 @@ impl ReadBroker {
             let server = server.clone();
             let worker_admission = admission.clone();
             tokio::spawn(async move {
-                let lane = lane;
+                let _lane = lane;
                 broker
-                    .run_read(worker_admission, id, turn, prepared, server, shape)
+                    .run_read(ReadWork {
+                        admission: worker_admission,
+                        id,
+                        turn,
+                        generation,
+                        prepared,
+                        server,
+                        shape,
+                    })
                     .await;
-                drop(lane);
-                let broker = Arc::downgrade(&broker);
-                tokio::time::sleep(RESULT_TTL).await;
-                if let Some(broker) = broker.upgrade() {
-                    broker
-                        .calls
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .prune();
-                }
             });
         }
         self.wait(result, id, 0, &admission).await
     }
 
-    async fn run_read(
-        &self,
-        admission: ReadAdmission,
-        id: Uuid,
-        turn: String,
-        prepared: PreparedRead,
-        server: Arc<dyn ReadServer>,
-        shape: ReadTool,
-    ) {
+    async fn run_read(&self, work: ReadWork) {
+        let ReadWork {
+            admission,
+            id,
+            turn,
+            generation,
+            prepared,
+            server,
+            shape,
+        } = work;
         let started_at = chrono::Utc::now().to_rfc3339();
         let mut shutdown = self.shutdown.subscribe();
-        let permit = || (admission.current)() && !*self.shutdown.borrow();
-        let result = if !server.tools().contains(&shape) {
+        let permit = ReadPermit {
+            admission: &admission,
+            shutdown: &self.shutdown,
+        };
+        let result = if !server.tools().iter().any(|current| {
+            current.connector == shape.connector
+                && current.tool == shape.tool
+                && current.input == shape.input
+        }) {
             Err(ReadError {
                 code: "blocked",
                 why: "The connector's reviewed tool changed before dispatch.",
                 next: "Review the connector's tool settings before calling it again.",
             })
-        } else if permit() {
+        } else if permit.check().is_ok() {
             let read = server.read(&prepared, &permit);
             tokio::select! {
                 biased;
@@ -585,9 +649,12 @@ impl ReadBroker {
             id,
             chat_id: caller.chat_id,
             turn_id: turn,
+            generation,
             participant_id: caller.participant_id,
             run_id: caller.run_id,
             agent_id: caller.agent_id,
+            advice_lead_chat_id: caller.advice_lead_chat_id,
+            link: outcome.link.clone(),
             state: outcome.state,
             started_at,
             step: CallStep {
@@ -616,14 +683,32 @@ impl ReadBroker {
             entry.finished = Some(Instant::now());
             entry.answer.send_replace(Some(Arc::new(outcome)));
         }
-        calls.prune();
+        calls.prune(0);
     }
 
     async fn result(&self, admission: &ReadAdmission, id: Uuid, from: usize) -> AppReply {
-        let owner = Owner::from(&admission.caller);
+        let store = self.open_workspace.clone();
+        let caller = admission.caller.clone();
+        let context = tokio::task::spawn_blocking(move || {
+            store()?.read(|workspace| {
+                let generation = workspace.chat_change_cursor()?.0;
+                let recorded =
+                    workspace.has_connector_call(&caller.chat_id, caller.run_id.as_deref(), id)?;
+                Ok((Owner::new(&caller, generation), recorded))
+            })
+        })
+        .await;
+        let Ok(Ok((owner, recorded))) = context else {
+            return AppReply::error(
+                "workspace_error",
+                "Open the Workspace to retrieve the result.",
+            );
+        };
+        if !admission.is_current() || *self.shutdown.borrow() {
+            return app_error(ReadError::stopped());
+        }
         let result = {
-            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-            calls.prune();
+            let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
             calls
                 .entries
                 .get(&calls.canonical(id))
@@ -633,21 +718,7 @@ impl ReadBroker {
         if let Some(result) = result {
             return self.wait(result, id, from, admission).await;
         }
-        let store = self.open_workspace.clone();
-        let recorded = tokio::task::spawn_blocking(move || {
-            store().and_then(|workspace| {
-                workspace.has_connector_call(&owner.chat, owner.run.as_deref(), id)
-            })
-        })
-        .await;
-        if !(admission.current)() || *self.shutdown.borrow() {
-            return app_error(ReadError::stopped());
-        }
-        if matches!(recorded, Ok(Ok(true))) {
-            expired()
-        } else {
-            unavailable()
-        }
+        if recorded { expired() } else { unavailable() }
     }
 
     async fn wait(
@@ -666,11 +737,21 @@ impl ReadBroker {
                 _ => None,
             },
         };
-        if !(admission.current)() {
+        if !admission.is_current() {
             return app_error(ReadError::stopped());
         }
         reply(page.unwrap_or_else(|| CallPage::waiting(requested)))
     }
+}
+
+struct ReadWork {
+    admission: ReadAdmission,
+    id: Uuid,
+    turn: String,
+    generation: String,
+    prepared: PreparedRead,
+    server: Arc<dyn ReadServer>,
+    shape: ReadTool,
 }
 
 struct ReadRequest {

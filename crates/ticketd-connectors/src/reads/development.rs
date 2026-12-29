@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::json;
 use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
 
-use super::{Input, PreparedRead, ReadAnswer, ReadError, ReadServer, ReadTool};
+use super::{Input, PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool};
 
 #[derive(Debug, Default)]
 pub struct Development;
@@ -114,12 +114,10 @@ impl ReadServer for Development {
     fn read<'a>(
         &'a self,
         call: &'a PreparedRead,
-        permit: &'a (dyn Fn() -> bool + Send + Sync),
+        permit: &'a ReadPermit<'_>,
     ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
         Box::pin(async move {
-            if !permit() {
-                return Err(ReadError::stopped());
-            }
+            permit.check()?;
             let text = if call.tool == "search_notes" {
                 let search: SearchNotes = serde_json::from_value(json!(call.input))
                     .map_err(|_| ReadError::invalid("Give a search query."))?;
@@ -132,9 +130,7 @@ impl ReadServer for Development {
                 let read: ReadNote = serde_json::from_value(json!(call.input))
                     .map_err(|_| ReadError::invalid("Give a note ID."))?;
                 tokio::time::sleep(Duration::from_millis(read.delay_ms)).await;
-                if !permit() {
-                    return Err(ReadError::stopped());
-                }
+                permit.check()?;
                 NOTE.repeat(read.repeat)
             };
             Ok(ReadAnswer { text, link: None })
