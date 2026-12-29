@@ -44,16 +44,24 @@ import { cn } from "cn";
 import { setPreference, usePreferences } from "@/lib/preferences";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { PlanNavigation } from "@/features/documents/navigation";
-import { PlanDetailsSidebar } from "@/features/plans/PlanDetailsSidebar";
+import { lazyView } from "@/app/lazy-view";
 import { PlanEmptyState } from "@/features/plans/PlanEmptyState";
-import { PlanFlow } from "@/features/plans/PlanFlow";
 import { PlanHeader, type PlanMode } from "@/features/plans/PlanHeader";
 import { usePlanHeaderState } from "@/features/plans/usePlanHeaderState";
 import { PlanSideContext } from "@/features/discussions/plan-side";
-import {
-  PlanOverview,
-  type PlanOverviewPane,
-} from "@/features/plans/PlanOverview";
+import type { PlanOverviewPane } from "@/features/plans/PlanOverview";
+
+const PlanDetailsSidebar = lazyView(() =>
+  import("@/features/plans/PlanDetailsSidebar").then(
+    (module) => module.PlanDetailsSidebar,
+  ),
+);
+const PlanFlow = lazyView(() =>
+  import("@/features/plans/PlanFlow").then((module) => module.PlanFlow),
+);
+const PlanOverview = lazyView(() =>
+  import("@/features/plans/PlanOverview").then((module) => module.PlanOverview),
+);
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import {

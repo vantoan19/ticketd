@@ -1,4 +1,5 @@
 import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
+import "@/features/chats/chats.css";
 import { ArtifactTabLinks } from "@/features/artifacts/chat/ArtifactTabLinks";
 import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
 import {

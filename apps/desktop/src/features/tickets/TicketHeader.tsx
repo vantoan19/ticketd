@@ -28,7 +28,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PublishDialog } from "./PublishToSource";
+import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
 import { useMarkdownExport } from "@/features/attachments/use-markdown-export";
 import { ticketExportMarkdown } from "@/lib/api/portable-export";
 import { TicketCommandContext } from "@/lib/ticket-command-actions";

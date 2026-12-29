@@ -2788,6 +2788,13 @@ function RecoveredDocumentEditor({
                   : Boolean(modalCapture) && focusBodyOnLoad
               }
               chrome={capture ? "compact" : "floating"}
+              {...(!capture && {
+                floatingFallback: (
+                  <MarkdownDocument
+                    source={head ? body.slice(head.length) : body}
+                  />
+                ),
+              })}
               chromeHost={sessionHost}
               tabTools={compact}
               showAttachmentButton={!modalCapture}

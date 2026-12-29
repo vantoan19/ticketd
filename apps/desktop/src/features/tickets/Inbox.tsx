@@ -76,8 +76,14 @@ import "./inbox.css";
 import { EntrySlot, UnreadDot } from "./inbox-motion";
 import { useHeldArrivals, useNewEntries } from "./inbox-arrivals";
 import { Reference } from "@/components/ui/reference";
+import { lazyView } from "@/app/lazy-view";
 import { ChatStatus } from "@/features/chats/ChatStatus";
-import { ConflictReview } from "@/features/sync-review/ConflictReview";
+
+const ConflictReview = lazyView(() =>
+  import("@/features/sync-review/ConflictReview").then(
+    (module) => module.ConflictReview,
+  ),
+);
 import {
   fromConflict,
   useSyncEntries,

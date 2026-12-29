@@ -1,4 +1,3 @@
-import DOMPurify from "dompurify";
 import type { MermaidConfig } from "mermaid";
 
 /** One stuck render must not leave every later diagram on its skeleton. */
@@ -118,7 +117,10 @@ export function renderDiagram(
       throw new Error(
         "Diagrams with external resources are unsupported. Remove image resources to render locally.",
       );
-    const mermaid = await loadMermaid();
+    const [mermaid, { default: DOMPurify }] = await Promise.all([
+      loadMermaid(),
+      import("dompurify"),
+    ]);
     if (!active()) return "";
     const id = `ticketd-mermaid-${++nextId}`;
     const scratch = document.createElement("div");

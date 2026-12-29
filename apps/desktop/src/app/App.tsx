@@ -59,7 +59,7 @@ import { SettingsStateProvider } from "@/features/settings/settings-state";
 import { client, type ContextGraph as GraphData } from "@/lib/api/client";
 import { countsClient, type SidebarCounts } from "@/lib/api/counts";
 import { InboxAttentionProvider } from "@/features/tickets/inbox-attention";
-import { CreateTicketDialog } from "@/features/tickets/CreateTicketDialog";
+import { LazyTicketPage } from "@/features/tickets/TicketDetails";
 import {
   setNewTicketHandler,
   type NewTicketSeed,
@@ -112,7 +112,6 @@ import {
   StatusLineBoundary,
   StatusLineRegion,
 } from "@/components/ui/status-line";
-import { NewPlanDialog } from "@/features/plans/NewPlanDialog";
 import {
   useCallback,
   useEffect,
@@ -287,10 +286,22 @@ const AutomationsView = lazyView(() =>
     (module) => module.AutomationsView,
   ),
 );
+const CreateTicketDialog = lazyView(() =>
+  import("@/features/tickets/CreateTicketDialog").then(
+    (module) => module.CreateTicketDialog,
+  ),
+);
+const NewPlanDialog = lazyView(() =>
+  import("@/features/plans/NewPlanDialog").then(
+    (module) => module.NewPlanDialog,
+  ),
+);
 const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
 );
 const PREFETCHED = [
+  LazyTicketPage,
+  CreateTicketDialog,
   CommandPalette,
   Inbox,
   Documents,
@@ -1440,6 +1451,8 @@ function AppContent() {
   // Delay mounting until the destination's lazy view chunk is ready so the
   // pane never shows an empty suspense fallback.
   const paletteMounted = useVisited(paletteOpen);
+  const createTicketMounted = useVisited(creating || Boolean(createSeed));
+  const createPlanMounted = useVisited(creatingPlan);
   const projectsShown =
     shownView === "projects" || shownView === "archived-projects";
   const projectsMounted = useVisited(projectsShown);
@@ -1717,12 +1730,16 @@ function AppContent() {
                                     }
                                   />
                                   <PageZoomStatus zoom={pageZoom} />
-                                  <NewPlanDialog
-                                    open={creatingPlan}
-                                    onOpenChange={setCreatingPlan}
-                                    refresh={refresh}
-                                    onCreated={(id) => scope("all", "all", id)}
-                                  />
+                                  {createPlanMounted && (
+                                    <NewPlanDialog
+                                      open={creatingPlan}
+                                      onOpenChange={setCreatingPlan}
+                                      refresh={refresh}
+                                      onCreated={(id) =>
+                                        scope("all", "all", id)
+                                      }
+                                    />
+                                  )}
                                   {paletteMounted && (
                                     <PagePalette
                                       pageZoom={pageZoom}
@@ -2143,26 +2160,28 @@ function AppContent() {
                                               }
                                             />
                                           )}
-                                          <CreateTicketDialog
-                                            key={`new-ticket:${recoveryGeneration}`}
-                                            open={creating}
-                                            onOpenChange={(next) => {
-                                              // The passage is consumed by the draft once.
-                                              if (!next) setCreateSeed(null);
-                                              setCreating(next);
-                                            }}
-                                            triggerRef={createTriggerRef}
-                                            navigation={navigation}
-                                            {...(createStatus && {
-                                              initialStatus: createStatus,
-                                            })}
-                                            {...(createSeed && {
-                                              seed: createSeed,
-                                            })}
-                                            projects={projects}
-                                            plans={plans}
-                                            create={createTicket}
-                                          />
+                                          {createTicketMounted && (
+                                            <CreateTicketDialog
+                                              key={`new-ticket:${recoveryGeneration}`}
+                                              open={creating}
+                                              onOpenChange={(next) => {
+                                                // The passage is consumed by the draft once.
+                                                if (!next) setCreateSeed(null);
+                                                setCreating(next);
+                                              }}
+                                              triggerRef={createTriggerRef}
+                                              navigation={navigation}
+                                              {...(createStatus && {
+                                                initialStatus: createStatus,
+                                              })}
+                                              {...(createSeed && {
+                                                seed: createSeed,
+                                              })}
+                                              projects={projects}
+                                              plans={plans}
+                                              create={createTicket}
+                                            />
+                                          )}
                                           {projectSource?.mode === "review" && (
                                             <ConnectProjectSource
                                               projectId={

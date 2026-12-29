@@ -23,20 +23,26 @@ import { Kbd } from "@/components/ui/kbd";
 import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import {
   MainObjectDocumentNavigationProvider,
-  MainObjectOwnerKeyContext,
-  MainObjectTabsPanel,
-  clampTabsPanelWidth,
-  mainObjectKey,
-  openBrowserTab,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
-  useContainerWidth,
+  type MainObjectDocumentOpener,
+} from "@/features/tabs/document-tab-opener";
+import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
+import {
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
-  type MainObjectDocumentOpener,
+} from "@/features/tabs/main-object-tabs-context";
+import { openBrowserTab } from "@/features/tabs/owner-tabs-runtime";
+import {
+  MainObjectOwnerKeyContext,
   type RecordClickOptions,
-} from "@/features/tabs";
+} from "@/features/tabs/record-tab-navigation";
+import {
+  clampTabsPanelWidth,
+  mainObjectKey,
+} from "@/features/tabs/tabs-storage";
+import { useContainerWidth } from "@/features/tabs/use-container-width";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { RECORD_INSPECTOR_MIN_WIDTH } from "@/features/tabs/tabs-storage";
 import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
@@ -60,7 +66,11 @@ import type {
   TicketListPosition,
 } from "@/features/tickets/useTicketWorkspace";
 import type { Plan } from "@/lib/api/plans";
-import { TicketPage } from "@/features/tickets/TicketPage";
+import { lazyView } from "@/app/lazy-view";
+
+export const LazyTicketPage = lazyView(() =>
+  import("@/features/tickets/TicketPage").then((module) => module.TicketPage),
+);
 import type { ReadReviewQueue } from "./use-ticket-review-decision";
 import { usePageSwap } from "./use-page-swap";
 import { useNarrowPane } from "./useNarrowPane";
@@ -705,7 +715,7 @@ const OpenedPage = memo(function OpenedPage({
 }) {
   return (
     <OpenTicket reference={reference} seed={seed} hidden={hidden}>
-      <TicketPage
+      <LazyTicketPage
         active={active}
         reading={reading}
         openFromPeek={openFromPeek}

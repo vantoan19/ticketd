@@ -21,7 +21,7 @@ import { SelectionContextMenu } from "@/features/chats/SelectionContextMenu";
 import type { ChatRequest } from "@/features/chats/ticket-chat";
 import { OwnerEndingProvider } from "@/features/tabs/owner-ending";
 import { usePreferences } from "@/lib/preferences";
-import "@/features/chats/chats.css";
+import "@/features/chats/chat-shell.css";
 import "@/features/chats/ticket-chats.css";
 
 function quitText({ chats, runs }: Stopping) {

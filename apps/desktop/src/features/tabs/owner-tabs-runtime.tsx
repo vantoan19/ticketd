@@ -17,7 +17,8 @@ import {
   type TerminalStatus,
 } from "@/lib/api/terminal";
 import { shortcutLabel } from "@/lib/shortcuts";
-import { BrowserTabView, type BrowserTabMetadataChange } from "./browser";
+import type { BrowserTabMetadataChange } from "./browser";
+import { LazyBrowserTabView as BrowserTabView } from "./browser/LazyBrowserTabView";
 import { useOptionalMainObjectTabs } from "./main-object-tabs-context";
 import type {
   BrowserOwnerTab,

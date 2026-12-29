@@ -1,4 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import "@/features/chats/chats.css";
 import {
   Suspense,
   useContext,

@@ -12,7 +12,7 @@ import { BulkActions } from "./bulk-ticket-actions";
 import { BulkTagDialog } from "./BulkTagDialog";
 import { Duplicates } from "./Duplicates";
 import { useTicketChanged } from "./open-ticket";
-import { PublishDialog } from "./PublishToSource";
+import { LazyPublishDialog as PublishDialog } from "./LazyPublishDialog";
 import { TicketActions } from "./ticket-actions";
 import type { BoardColumnSpec } from "./board-columns";
 import { ticketsLabel, type PlanChoice } from "./ticket-actions-support";

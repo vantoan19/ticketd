@@ -1,4 +1,5 @@
 import { ChatSavedArtifacts } from "@/features/artifacts/chat/ChatSavedArtifacts";
+import "@/features/chats/chats.css";
 import {
   memo,
   useCallback,
