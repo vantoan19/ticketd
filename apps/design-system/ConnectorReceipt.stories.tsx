@@ -22,34 +22,47 @@ export default meta;
 
 export const ChangesOutsideTicketd: StoryObj<typeof meta> = {
   args: {
-    changes: [
+    id: "story-connector-receipt",
+    rows: [
       {
-        connector: "linear",
-        target: "Checkout retry fix",
-        outcome: "made",
-        link: "https://linear.example.test/workspace/issue/TEST-12",
-        why: null,
+        id: "checkout-retry",
+        change: {
+          connector: "linear",
+          target: "Checkout retry fix",
+          outcome: "made",
+          link: "https://linear.example.test/workspace/issue/TEST-12",
+          why: null,
+        },
       },
       {
-        connector: "linear",
-        target: "Comment on TEST-7",
-        outcome: "declined",
-        link: null,
-        why: null,
+        id: "comment",
+        change: {
+          connector: "linear",
+          target: "Comment on TEST-7",
+          outcome: "declined",
+          link: null,
+          why: null,
+        },
       },
       {
-        connector: "linear",
-        target: "Edit TEST-8",
-        outcome: "blocked",
-        link: null,
-        why: null,
+        id: "edit",
+        change: {
+          connector: "linear",
+          target: "Edit TEST-8",
+          outcome: "blocked",
+          link: null,
+          why: null,
+        },
       },
       {
-        connector: "linear",
-        target: "Refund issue",
-        outcome: "not_confirmed",
-        link: null,
-        why: "Linear stopped answering. Check the issue before trying again.",
+        id: "refund",
+        change: {
+          connector: "linear",
+          target: "Refund issue",
+          outcome: "not_confirmed",
+          link: null,
+          why: "Linear stopped answering. Check the issue before trying again.",
+        },
       },
     ],
   },
