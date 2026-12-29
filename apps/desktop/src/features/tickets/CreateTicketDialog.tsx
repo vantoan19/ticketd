@@ -1,6 +1,6 @@
 import { setNoteLink } from "@/features/whiteboards/note-links";
 import type { NewTicketSeed } from "./new-ticket-request";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   describeFailure,
@@ -24,7 +24,7 @@ import { Switch } from "@/components/ui/switch";
 import { client, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { namedStatus, statusChoices, statusColumnsFor } from "./board-columns";
-import { useWorkspaceStatusColumns } from "./workspace-statuses";
+import { WorkspaceStatusColumns } from "./workspace-statuses";
 import { loadPreferences } from "@/lib/preferences";
 import { z } from "zod";
 import {
@@ -131,7 +131,7 @@ function RecoveredCreateTicketDialog({
   create,
 }: CreateTicketDialogProps) {
   const recovery = useDraftRecovery();
-  const workspaceStatuses = useWorkspaceStatusColumns();
+  const workspaceStatuses = useContext(WorkspaceStatusColumns);
   const tagRead = useTicketTagVocabulary(open);
   const [expanded, setExpanded] = useState(false);
   const [savedDraft, setDraft] = useState<Draft | null>(() => {
@@ -192,7 +192,7 @@ function RecoveredCreateTicketDialog({
     const own = statusColumnsFor(
       navigation.project === "unlinked" ? null : navigation.project,
       projects,
-      workspaceStatuses,
+      workspaceStatuses ?? [],
     )?.find((status) => status.id === value);
     return own
       ? { status: own.kind, projectStatus: own.id }
@@ -303,7 +303,7 @@ function RecoveredCreateTicketDialog({
   const statuses = statusColumnsFor(
     draft.project || null,
     projects,
-    workspaceStatuses,
+    workspaceStatuses ?? [],
   );
   const choices = statusChoices(statuses, draft.status).filter(
     (choice) => choice.id !== "Duplicate",
@@ -357,9 +357,11 @@ function RecoveredCreateTicketDialog({
           createMore,
           // A kept draft may name a status its Project never had or lost. Decided with
           // the request ID, so a retry sends exactly what the first try sent.
-          projectStatus: currentDraft.requestId
-            ? currentDraft.projectStatus
-            : ownStatus?.id,
+          projectStatus:
+            currentDraft.requestId ||
+            (!currentDraft.project && !workspaceStatuses)
+              ? currentDraft.projectStatus
+              : ownStatus?.id,
         };
         setDraft(submission);
         recovery.retry();
@@ -674,7 +676,14 @@ function RecoveredCreateTicketDialog({
               selected={chosenId ?? draft.status}
               disabled={fieldsLocked}
               shortcut="ticket-status"
-              onSelect={(status) => update(startingIn(status))}
+              onSelect={(id) => {
+                const choice = choices.find((item) => item.id === id);
+                if (choice)
+                  update({
+                    status: choice.kind,
+                    projectStatus: namedStatus(choice)?.id,
+                  });
+              }}
               options={choices.map((choice) => ({
                 value: choice.id,
                 label: choice.name,

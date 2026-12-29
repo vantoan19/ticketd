@@ -320,32 +320,49 @@ test("tickets of several Projects are offered the kinds", async () => {
   expect(args).not.toHaveProperty("projectStatus");
 });
 
-test.each(scopes)("a new ticket in %s uses its named status", async (scope) => {
-  await open(statusScope(scope));
-  await openNewTicket();
-  const dialog = within(screen.getByRole("dialog", { name: "New ticket" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Status: Idea" }));
-  await settle(20);
-  expect(
-    screen.getAllByRole("option").map((option) => option.textContent),
-  ).toEqual(["Idea", "Drafting", "Scheduled", "Published", "Canceled"]);
-  fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
-  await settle(20);
-  fireEvent.change(dialog.getByRole("textbox", { name: "Title" }), {
-    target: { value: "Film the reel" },
-  });
-  fireEvent.click(dialog.getByRole("button", { name: "Create ticket" }));
-  await settle(20);
-  expect(bridge.invoke).toHaveBeenCalledWith(
-    "create_ticket",
-    expect.objectContaining({
-      title: "Film the reel",
-      status: "In progress",
-      projectStatus: "scheduled",
-      projectId: scope === "No project" ? null : project.id,
-    }),
-  );
-});
+test.each([
+  ["Press kit", false],
+  ["No project", false],
+  ["Press kit", true],
+  ["No project", true],
+] as const)(
+  "a new ticket in %s uses its named status (from All tickets: %s)",
+  async (scope, fromAll) => {
+    const place = statusScope(scope);
+    await open(fromAll ? undefined : place);
+    await openNewTicket();
+    const dialog = within(screen.getByRole("dialog", { name: "New ticket" }));
+    if (fromAll && scope === "Press kit") {
+      fireEvent.click(
+        dialog.getByRole("button", { name: "Project: No project" }),
+      );
+      await settle(20);
+      fireEvent.click(screen.getByRole("option", { name: "Press kit" }));
+      await settle(20);
+    }
+    fireEvent.click(dialog.getByRole("button", { name: "Status: Idea" }));
+    await settle(20);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Idea", "Drafting", "Scheduled", "Published", "Canceled"]);
+    fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
+    await settle(20);
+    fireEvent.change(dialog.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Film the reel" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Create ticket" }));
+    await settle(20);
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      "create_ticket",
+      expect.objectContaining({
+        title: "Film the reel",
+        status: "In progress",
+        projectStatus: "scheduled",
+        projectId: scope === "No project" ? null : project.id,
+      }),
+    );
+  },
+);
 
 test("moving to another Project says which status the ticket has now", async () => {
   await open();

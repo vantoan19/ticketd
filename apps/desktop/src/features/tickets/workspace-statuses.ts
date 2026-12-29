@@ -8,9 +8,12 @@ export const workspaceStatusColumnsRead = read({
   failure: "load Workspace statuses",
 });
 
-export const builtInStatuses: ProjectStatusColumn[] = [];
-export const WorkspaceStatusColumns = createContext(builtInStatuses);
+const builtInStatuses: ProjectStatusColumn[] = [];
+// Undefined means the catalog has not loaded. An empty catalog confirms built-ins.
+export const WorkspaceStatusColumns = createContext<
+  ProjectStatusColumn[] | undefined
+>(undefined);
 
 export function useWorkspaceStatusColumns() {
-  return useContext(WorkspaceStatusColumns);
+  return useContext(WorkspaceStatusColumns) ?? builtInStatuses;
 }

@@ -16,6 +16,7 @@ import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { CreateTicketDialog } from "./CreateTicketDialog";
+import { WorkspaceStatusColumns } from "./workspace-statuses";
 import { ticketFor } from "./open-ticket/parts/ticket-fixture";
 
 // The description editor and its source editor load lazily. Load them once up front so no test waits on
@@ -768,6 +769,38 @@ test.each([false, true])(
     expect(create.mock.calls[1]?.[7]).not.toBe(originalId);
   },
 );
+
+test("a recovered ticket keeps its named status while Workspace columns are unavailable", async () => {
+  const recovery = recoveryBridge({ failFirstRelease: false });
+  recovery.records.set("new-ticket", {
+    owner: "new-ticket",
+    kind: "draft",
+    revision: 1,
+    markdown: [],
+    payload: {
+      title: "Film the reel",
+      body: "",
+      status: "In progress",
+      projectStatus: "scheduled",
+      project: "",
+      plan: "",
+      tags: [],
+      restored: true,
+    },
+  });
+  const create = vi.fn().mockResolvedValue("T-AX1");
+  render(
+    <WorkspaceStatusColumns value={undefined}>
+      <DraftRecoveryProvider>
+        <Harness create={create} />
+      </DraftRecoveryProvider>
+    </WorkspaceStatusColumns>,
+  );
+  await screen.findByDisplayValue("Film the reel");
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]?.[10]).toBe("scheduled");
+});
 
 test("closing an empty recovered submission preserves its request identity", async () => {
   const recovery = recoveryBridge({ failFirstRelease: false });

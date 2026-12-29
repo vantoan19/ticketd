@@ -127,7 +127,6 @@ import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { WorkspaceReads, useRead, useReplaced } from "@/lib/workspace-reads";
 import {
-  builtInStatuses,
   WorkspaceStatusColumns,
   workspaceStatusColumnsRead,
 } from "@/features/tickets/workspace-statuses";
@@ -423,7 +422,7 @@ function UpdateShell() {
         window.dispatchEvent(new Event(windowQuittingEvent));
       }}
     >
-      <WorkspaceStatusColumns value={columns.value ?? builtInStatuses}>
+      <WorkspaceStatusColumns value={columns.value}>
         <AppContent />
       </WorkspaceStatusColumns>
     </UpdatesProvider>
