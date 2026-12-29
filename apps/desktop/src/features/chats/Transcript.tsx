@@ -1054,7 +1054,7 @@ function StepDetail({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="xs"
+                  size="compact-caption"
                   onClick={(event) =>
                     preview(
                       {
