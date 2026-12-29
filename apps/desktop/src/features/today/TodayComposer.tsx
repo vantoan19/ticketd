@@ -61,6 +61,11 @@ export function TodayComposer({
   giveChoices,
 }: Props) {
   const [choosing, setChoosing] = useState(initialOpen);
+  const [wasEmpty, setWasEmpty] = useState(initialOpen);
+  if (initialOpen !== wasEmpty) {
+    setWasEmpty(initialOpen);
+    if (initialOpen) setChoosing(true);
+  }
   const [draft, setDraft] = useState("");
   const [limit, setLimit] = useState({ query: "", pages: 1 });
   const [expanded, setExpanded] = useState<string>();

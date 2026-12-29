@@ -793,6 +793,14 @@ test("offers the chooser beside quick add and moves a collapsed to-do directly t
     row: "f",
     day: { date: "2026-12-30" },
   });
+  expect(
+    await screen.findByRole("heading", { name: "Choose tickets" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.change(field, { target: { value: "Keep my draft" } });
+  fireEvent.change(field, { target: { value: "" } });
+  expect(screen.queryByRole("heading", { name: "Choose tickets" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Choose tickets" })).toBeTruthy();
 });
 
 test("queues a message from a working row after the Undo window", async () => {
