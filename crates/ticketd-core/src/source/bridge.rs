@@ -78,6 +78,9 @@ impl TicketSource for Bridge {
         Box::new(of.chunks(BATCH_SIZE).flat_map(move |batch| {
             let empty: HashSet<_> = self.0.empty_conversations(batch).into_iter().collect();
             batch.iter().map(move |issue| {
+                if let Some(refresh) = by.refresh {
+                    refresh.check()?;
+                }
                 if empty.contains(&issue.identity) {
                     Ok(Conversation::default())
                 } else {

@@ -4039,6 +4039,43 @@ fn recorded_response(status: u16, body: &Value) -> HttpResponse {
 }
 
 #[test]
+fn cancellation_during_the_conversation_probe_stops_the_rest_fallback() {
+    let control = crate::source::RefreshControl::default();
+    let cancel = control.clone();
+    let api = test_api(move |request| match api_endpoint(request) {
+        "graphql" => {
+            cancel.cancel();
+            ok(json!({"data": {}}))
+        }
+        endpoint => panic!("unexpected GitHub endpoint: {endpoint}"),
+    });
+    let mut engine = Engine::new().with_refresh_control(control);
+    engine
+        .register(Box::new(GithubSource::using_api(
+            DEFAULT_API_URL.into(),
+            api,
+        )))
+        .unwrap();
+    let reference = ExternalRef {
+        identity: ExternalIdentity {
+            provider: PROVIDER.into(),
+            id: "107".into(),
+        },
+        locator: "o/r#7".into(),
+        partition: "o/r".into(),
+    };
+    let result = engine.conversation(
+        PROVIDER,
+        &config(json!({"repositories": ["o/r"]})),
+        &reference,
+    );
+    assert!(
+        matches!(result, Err(SourceError::RefreshCanceled)),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn refresh_batches_empty_conversations_and_reads_existing_events_with_their_rest_ids() {
     let api = test_api(|request: &HttpRequest| {
         let body = match api_endpoint(request) {
