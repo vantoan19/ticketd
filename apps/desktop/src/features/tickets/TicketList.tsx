@@ -1,6 +1,6 @@
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
-import { useNow, useNowSelector } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import {
   memo,
   use,
@@ -278,7 +278,7 @@ type TicketListRowProps = {
   agents: readonly TicketAgent[];
   workWarning: string | null;
   chat: ChatSummary | undefined;
-  reminder: string | null | undefined;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
   tags: RowTagsEntry | undefined;
   menu: TicketListMenu;
@@ -393,7 +393,7 @@ const TicketListRow = memo(function TicketListRow({
   agents,
   workWarning,
   chat,
-  reminder,
+  reminderDue,
   prAttention,
   tags,
   menu,
@@ -434,7 +434,7 @@ const TicketListRow = memo(function TicketListRow({
     hasAgentSignal,
     chat,
     prAttention,
-    reminder,
+    reminderDue,
   };
   const action = useMemo(() => rowAction?.(ticket), [rowAction, ticket]);
   // A row released from its hold travels to its new group. Memoized so an
@@ -712,6 +712,12 @@ export function TicketList({
   simple?: boolean;
 }) {
   const reminders = useTicketReminders();
+  const hasReminders = (reminders?.size ?? 0) > 0;
+  const reminderNow = useNowSelector((now) => (hasReminders ? now : 0));
+  const bulkSelectionSet = useMemo(
+    () => new Set(bulkSelection),
+    [bulkSelection],
+  );
   const badge = useInboxBadge();
   const unreadUpdates = useMemo(
     () =>
@@ -1164,7 +1170,7 @@ export function TicketList({
                 focus={rowFocus}
                 handlers={rowHandlers}
                 isSelected={ticket.reference === selected}
-                checked={bulkSelection.includes(ticket.reference)}
+                checked={bulkSelectionSet.has(ticket.reference)}
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
@@ -1180,7 +1186,10 @@ export function TicketList({
                 agents={agents}
                 workWarning={workWarning}
                 chat={chat}
-                reminder={reminders?.get(ticket.reference)}
+                reminderDue={(() => {
+                  const dueAt = reminders?.get(ticket.reference);
+                  return Boolean(dueAt && Date.parse(dueAt) <= reminderNow);
+                })()}
                 prAttention={prAttention}
                 tags={tags}
                 menu={menu}
@@ -1276,7 +1285,7 @@ type RowFaceProps = {
   needsReview: boolean;
   hasAgentSignal: boolean;
   chat: ChatSummary | undefined;
-  reminder: string | null | undefined;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
 };
 
@@ -1373,7 +1382,7 @@ function RowDetails({
   hasAgentSignal,
   workPicker,
   chat,
-  reminder,
+  reminderDue,
   prAttention,
 }: {
   ticket: BrowseTicket;
@@ -1389,10 +1398,9 @@ function RowDetails({
   hasAgentSignal: boolean;
   workPicker?: ReactNode;
   chat: ChatSummary | undefined;
-  reminder: string | null | undefined;
+  reminderDue: boolean;
   prAttention: PullRequestAttention | undefined;
 }) {
-  const now = useNow();
   const state = readiness(ticket);
   const context = hideContext ? null : rowContextItem(ticket, scope, false);
   const duplicate = rowContextItem(ticket, scope);
@@ -1403,7 +1411,7 @@ function RowDetails({
   const update = progressSummary(ticket);
   const editingHarness = useEditingHarness();
   const harness = editingHarness(update?.editing_agent);
-  const due = reminder && Date.parse(reminder) <= now;
+  const due = reminderDue;
   const live = linkedTicketSignal(chat);
   const showState = !hasAgentSignal || needsReview || unavailable;
   const blocker = state.kind === "blocked" ? blockedLabel(state) : null;
@@ -1487,9 +1495,7 @@ function RowDetails({
                   : contextLabel))
             )}
           </span>
-          <span className="ticket-row-time" aria-hidden>
-            {visibleAge(ticket, now, true, trashView)}
-          </span>
+          <NavigatorTime ticket={ticket} trashView={trashView} />
         </span>
       ) : (
         <>
@@ -1607,6 +1613,23 @@ function visibleAge(
   return `${prefix}${compactAgo(ticket.updated_at, now)}`;
 }
 
+function NavigatorTime({
+  ticket,
+  trashView,
+}: {
+  ticket: BrowseTicket;
+  trashView: boolean;
+}) {
+  const text = useNowSelector((now) =>
+    visibleAge(ticket, now, true, trashView),
+  );
+  return (
+    <span className="ticket-row-time" aria-hidden>
+      {text}
+    </span>
+  );
+}
+
 function RowTime({
   ticket,
   navigator,
@@ -1616,21 +1639,26 @@ function RowTime({
   navigator: boolean;
   trashView: boolean;
 }) {
-  const now = useNow();
+  const updatedAt = ticket.updated_at;
+  const labels = useNowSelector((now) =>
+    updatedAt
+      ? `${ago(updatedAt, now)}\0${visibleAge(ticket, now, navigator, trashView)}`
+      : "",
+  );
+  const separator = labels.indexOf("\0");
+  const agoLabel = separator >= 0 ? labels.slice(0, separator) : "";
+  const ageLabel = separator >= 0 ? labels.slice(separator + 1) : "";
   return (
     <span className="ticket-row-time">
-      {ticket.updated_at ? (
+      {updatedAt ? (
         <Tooltip
-          content={`${ticket.trashed ? "Trashed " : ""}${formatDateTime(ticket.updated_at)}`}
+          content={`${ticket.trashed ? "Trashed " : ""}${formatDateTime(updatedAt)}`}
         >
-          <time dateTime={ticket.updated_at}>
+          <time dateTime={updatedAt}>
             <span className="sr-only">
-              {ticket.trashed ? "Trashed" : "Updated"}{" "}
-              {ago(ticket.updated_at, now)}
+              {ticket.trashed ? "Trashed" : "Updated"} {agoLabel}
             </span>
-            <span aria-hidden>
-              {visibleAge(ticket, now, navigator, trashView)}
-            </span>
+            <span aria-hidden>{ageLabel}</span>
           </time>
         </Tooltip>
       ) : (

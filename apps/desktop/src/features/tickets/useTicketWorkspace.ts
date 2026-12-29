@@ -871,18 +871,32 @@ export function useTicketWorkspace(
     trash || layout === "board" ? skip : filterArgs,
     { keepPreviousData: true },
   );
-  const showAvailabilityCounts =
-    !trash && scopeKind === "all" && (!scopePlan || planView === "tickets");
-  const readyCount = useRead(
+  const showAvailabilityCounts = !trash && scopeKind === "all" && !scopePlan;
+  const todoAvailabilityPossible =
+    showAvailabilityCounts &&
+    (filterArgs.status === null || filterArgs.status === "Todo");
+  const readyCountRead = useRead(
     statusCountsRead,
-    showAvailabilityCounts ? { ...filterArgs, availability: "Ready" } : skip,
+    todoAvailabilityPossible ? { ...filterArgs, availability: "Ready" } : skip,
     { active },
   ).value?.total;
-  const blockedCount = useRead(
+  const blockedCountRead = useRead(
     statusCountsRead,
-    showAvailabilityCounts ? { ...filterArgs, availability: "Blocked" } : skip,
+    todoAvailabilityPossible
+      ? { ...filterArgs, availability: "Blocked" }
+      : skip,
     { active },
   ).value?.total;
+  const readyCount = showAvailabilityCounts
+    ? todoAvailabilityPossible
+      ? readyCountRead
+      : 0
+    : undefined;
+  const blockedCount = showAvailabilityCounts
+    ? todoAvailabilityPossible
+      ? blockedCountRead
+      : 0
+    : undefined;
   const sourceCountsState = useRead(
     sourceCountsRead,
     trash ? skip : filterArgs,
