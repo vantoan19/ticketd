@@ -399,9 +399,7 @@ impl ReadBroker {
             (Err(error), _) => Ok(Ok(Err(error))),
             (Ok(comparison), Some(_)) => {
                 let mut admission = admission;
-                if asked_person
-                    && let Some(capability) = &admission.change_approval
-                {
+                if asked_person && let Some(capability) = &admission.change_approval {
                     admission.while_current = capability.while_current.clone();
                 }
                 let store = store.clone();
@@ -410,7 +408,9 @@ impl ReadBroker {
                     shutdown,
                     policy: None,
                 };
-                let comparison_key = comparison.as_ref().map(|comparison| comparison.policy.key.clone());
+                let comparison_key = comparison
+                    .as_ref()
+                    .map(|comparison| comparison.policy.key.clone());
                 if let Err(error) = self
                     .verify_comparison(
                         comparison,
@@ -426,7 +426,8 @@ impl ReadBroker {
                     tokio::task::spawn_blocking(move || {
                         let reviewed = lane.server.tools().iter().any(|current| {
                             current.connector == shape.connector
-                                && current.tool == shape.tool && current.input == shape.input
+                                && current.tool == shape.tool
+                                && current.input == shape.input
                         }) && lane.server.kind(shape.tool) == call.review.kind;
                         if !reviewed {
                             return Ok(Err(changed_tool()));
@@ -443,19 +444,28 @@ impl ReadBroker {
                         if refreshed != prepared {
                             return Ok(Err(target_changed()));
                         }
-                        if !workspace.claim_connector_change(&call, &approval, asked_person, || {
-                            permit.check().is_ok()
-                        })? {
+                        if !workspace.claim_connector_change(
+                            &call,
+                            &approval,
+                            asked_person,
+                            || permit.check().is_ok(),
+                        )? {
                             return Ok(Err(ReadError::stopped()));
                         }
                         // Keep the Workspace guard through the first effect so restore cannot
                         // replace its generation between claim and dispatch.
-                        let sent = workspace.dispatch_connector_change(
-                            &call, asked_person.then_some(&approval), comparison_key.as_ref(), || {
-                                permit.while_current(|| lane.server.send_once(prepared))
-                                    .and_then(|result| result)
-                            },
-                        )?.unwrap_or_else(|| Err(blocked_tool()));
+                        let sent = workspace
+                            .dispatch_connector_change(
+                                &call,
+                                asked_person.then_some(&approval),
+                                comparison_key.as_ref(),
+                                || {
+                                    permit
+                                        .while_current(|| lane.server.send_once(prepared))
+                                        .and_then(|result| result)
+                                },
+                            )?
+                            .unwrap_or_else(|| Err(blocked_tool()));
                         drop(workspace);
                         Ok::<_, ticketd_core::Error>(sent)
                     })
