@@ -86,6 +86,7 @@ export const failureCodes = [
   "browser_sign_in_unavailable",
   "browser_open_failed",
   "browser_sign_in_denied",
+  "atlassian_admin_approval",
   "browser_sign_in_cancelled",
   "browser_sign_in_timeout",
   "browser_unexpected_reply",

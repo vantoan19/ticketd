@@ -1,40 +1,32 @@
 //! Live reads on the address-bound, reviewed Linear connection.
-mod transport;
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
 
-use reqwest::Client;
 use rmcp::{
-    ClientHandler, RoleClient, ServiceError, ServiceExt,
-    model::{CallToolRequestParams, CallToolResponse, ClientConfig, ProtocolVersion, Tool},
-    service::{ClientInitializeError, NotificationContext, RunningService},
-    transport::{
-        common::client_side_sse::NeverRetry,
-        streamable_http_client::{
-            StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
-        },
-    },
+    RoleClient,
+    model::{CallToolRequestParams, CallToolResponse, Tool},
+    service::RunningService,
 };
 use serde_json::{Value, json};
 use ticketd_core::connector_setup::{
     ConnectorCredential, ConnectorCredentialError, LinearCredentials,
 };
 
+use super::remote::{
+    mcp::{
+        Fault, InventoryClient, changed, connection_changed, credential_error, load_credential,
+        safe_value, service_fault, unavailable, unexpected, watch_binding, withheld,
+    },
+    open_line,
+};
 use super::{
     Input, OpenWorkspace, PreparedRead, ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool,
 };
-use crate::{
-    Linear, Server, ToolKind,
-    linear::{RESPONSE_LIMIT, TOOL_COUNT_LIMIT, TOOL_PAGE_LIMIT},
-};
-use transport::GuardedClient;
+use crate::{Linear, Server, ToolKind};
 
 pub const CONNECTOR: &str = "linear";
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct KnownRead {
     name: &'static str,
@@ -92,7 +84,7 @@ pub(crate) fn is_reviewed_tool(name: &str) -> bool {
 impl KnownRead {
     fn offered(&self, input: Value) -> ReadTool {
         ReadTool {
-            connector: CONNECTOR,
+            connector: CONNECTOR.into(),
             tool: self.name,
             description: self.description,
             input,
@@ -136,46 +128,16 @@ impl LinearRead {
         permit: &ReadPermit,
         call: Option<&PreparedRead>,
     ) -> Result<Outcome, Fault> {
-        let inventory_changed = Arc::new(AtomicBool::new(false));
-        let mut config = StreamableHttpClientTransportConfig::with_uri(self.address.clone())
-            .auth_header(secret.access_token())
-            .max_json_response_size(RESPONSE_LIMIT)
-            .max_sse_event_size(RESPONSE_LIMIT)
-            .max_error_response_size(0)
-            .reinit_on_expired_session(false);
-        config.retry_config = Arc::new(NeverRetry::default());
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|_| unavailable())?;
-        let (line, visible) = tokio::time::timeout(DISCOVERY_TIMEOUT, async {
-            let transport = StreamableHttpClientTransport::with_client(
-                GuardedClient {
-                    client,
-                    permit: permit.clone(),
-                    credentials: credentials.clone(),
-                    inventory_changed: inventory_changed.clone(),
-                },
-                config,
-            );
-            let line = InventoryClient(inventory_changed.clone())
-                .serve(transport)
-                .await
-                .map_err(initialize_fault)?;
-            let tools = inventory(&line).await?;
-            if inventory_changed.load(Ordering::Acquire) {
-                return Err(changed().into());
-            }
-            if !tools.iter().all(|tool| safe_value(tool, secret, previous)) {
-                return Err(withheld().into());
-            }
-            Ok::<_, Fault>((line, reviewed(&credentials, tools)))
-        })
-        .await
-        .map_err(|_| discovery_timeout())??;
+        let (line, tools) = open_line(
+            &self.address,
+            credentials.clone(),
+            secret,
+            previous,
+            permit,
+            None,
+        )
+        .await?;
+        let visible = reviewed(&credentials, tools);
         let outcome = if let Some(call) = call {
             tokio::select! {
                 biased;
@@ -345,89 +307,6 @@ impl ReadServer for LinearRead {
     }
 }
 
-async fn watch_binding(credentials: &Arc<LinearCredentials>, permit: &ReadPermit) -> ReadError {
-    // Renewal preserves the binding revision, so it does not end a line already
-    // in use. Disconnect and replacement end it even while waiting for a reply.
-    loop {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        let credentials = credentials.clone();
-        match tokio::task::spawn_blocking(move || credentials.check_current()).await {
-            Ok(Err(
-                ConnectorCredentialError::SignInAgain | ConnectorCredentialError::Disconnected,
-            )) => {
-                return connection_changed();
-            }
-            Ok(_) => {}
-            Err(_) => return unavailable(),
-        }
-        if let Err(error) = permit.check() {
-            return error;
-        }
-    }
-}
-
-fn connection_changed() -> ReadError {
-    ReadError {
-        code: "connection_changed",
-        why: "The Linear connection changed during this read.".into(),
-        next: "Check the Plugins page and use --again to request another read.",
-    }
-}
-
-async fn load_credential(
-    credentials: Arc<LinearCredentials>,
-    refused: Option<Arc<ConnectorCredential>>,
-) -> Result<Arc<ConnectorCredential>, ReadError> {
-    tokio::task::spawn_blocking(move || match refused {
-        Some(previous) => credentials.refused(&previous),
-        None => credentials.read(),
-    })
-    .await
-    .map_err(|_| unavailable())?
-    .map(Arc::new)
-    .map_err(credential_error)
-}
-
-struct InventoryClient(Arc<AtomicBool>);
-
-impl ClientHandler for InventoryClient {
-    fn get_info(&self) -> ClientConfig {
-        ClientConfig::default().with_protocol_version(ProtocolVersion::V_2025_11_25)
-    }
-
-    async fn on_tool_list_changed(&self, _: NotificationContext<RoleClient>) {
-        self.0.store(true, Ordering::Release);
-    }
-}
-
-async fn inventory(line: &RunningService<RoleClient, InventoryClient>) -> Result<Vec<Tool>, Fault> {
-    let mut cursor = None;
-    let mut tools = Vec::new();
-    let mut bytes = 0;
-    for _ in 0..TOOL_PAGE_LIMIT {
-        let params = cursor
-            .take()
-            .map(|cursor| rmcp::model::PaginatedRequestParams::default().with_cursor(Some(cursor)));
-        let page = line.list_tools(params).await.map_err(service_fault)?;
-        if page.tools.len() > TOOL_COUNT_LIMIT - tools.len() {
-            return Err(unexpected().into());
-        }
-        let size = serde_json::to_vec(&page.tools)
-            .map_err(|_| unexpected())?
-            .len();
-        if size > RESPONSE_LIMIT - bytes {
-            return Err(unexpected().into());
-        }
-        bytes += size;
-        tools.extend(page.tools);
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(tools);
-        }
-    }
-    Err(unexpected().into())
-}
-
 fn reviewed(credentials: &LinearCredentials, mut live: Vec<Tool>) -> Vec<ReadTool> {
     live.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     if live.windows(2).any(|pair| pair[0].name == pair[1].name) {
@@ -496,6 +375,9 @@ async fn dispatch(
     let CallToolResponse::Complete(response) = response else {
         return Err(unexpected().into());
     };
+    if line.service().0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(changed().into());
+    }
     if !safe_value(&response, secret, previous) {
         return Err(withheld().into());
     }
@@ -554,218 +436,9 @@ fn issue_reference(call: &PreparedRead) -> Option<String> {
     })
 }
 
-fn safe_value(
-    value: &impl serde::Serialize,
-    current: &ConnectorCredential,
-    previous: Option<&ConnectorCredential>,
-) -> bool {
-    let Ok(value) = serde_json::to_value(value) else {
-        return false;
-    };
-    fn contains(value: &Value, secret: &str) -> bool {
-        match value {
-            Value::String(text) => text.contains(secret),
-            Value::Object(fields) => fields
-                .iter()
-                .any(|(key, value)| key.contains(secret) || contains(value, secret)),
-            Value::Array(items) => items.iter().any(|value| contains(value, secret)),
-            _ => false,
-        }
-    }
-    !current
-        .secrets()
-        .chain(previous.into_iter().flat_map(ConnectorCredential::secrets))
-        .filter(|secret| !secret.is_empty())
-        .any(|secret| contains(&value, secret))
-}
-
 enum Outcome {
     Tools(Vec<ReadTool>),
     Answer(ReadAnswer),
-}
-
-enum Fault {
-    Unauthorized,
-    SessionEnded,
-    Read(ReadError),
-}
-
-impl From<ReadError> for Fault {
-    fn from(error: ReadError) -> Self {
-        Self::Read(error)
-    }
-}
-
-impl Fault {
-    fn guidance(self) -> ReadError {
-        match self {
-            Self::Read(error) => error,
-            Self::Unauthorized => ReadError {
-                code: "service_refused",
-                why: "Linear still refused the saved sign-in.".into(),
-                next: "Check the account in Settings → Plugins before trying again.",
-            },
-            Self::SessionEnded => ReadError {
-                code: "session_ended",
-                why: "Linear ended the connection before returning the result.".into(),
-                next: "Use --again to request another read.",
-            },
-        }
-    }
-}
-
-fn initialize_fault(error: ClientInitializeError) -> Fault {
-    match error {
-        ClientInitializeError::TransportError { error, .. } => transport_fault(&error),
-        _ => unexpected().into(),
-    }
-}
-
-fn service_fault(error: ServiceError) -> Fault {
-    match error {
-        ServiceError::TransportSend(error) => transport_fault(&error),
-        _ => unexpected().into(),
-    }
-}
-
-fn transport_fault(error: &rmcp::transport::DynamicTransportError) -> Fault {
-    match error
-        .error
-        .downcast_ref::<StreamableHttpError<reqwest::Error>>()
-    {
-        Some(StreamableHttpError::AuthRequired(_)) => Fault::Unauthorized,
-        Some(StreamableHttpError::SessionExpired | StreamableHttpError::UnexpectedEndOfStream) => {
-            Fault::SessionEnded
-        }
-        Some(StreamableHttpError::InsufficientScope(_)) => forbidden().into(),
-        Some(StreamableHttpError::HttpStatus(status)) if status.status == 429 => {
-            limited(status.retry_after.as_deref()).into()
-        }
-        Some(StreamableHttpError::HttpStatus(status)) if status.status >= 500 => {
-            unavailable().into()
-        }
-        // reqwest's MCP adapter currently retains unchallenged 401/403 on POST
-        // as a status prefix it creates itself. The error body limit above is zero.
-        Some(StreamableHttpError::UnexpectedServerResponse(status))
-            if status.starts_with("HTTP 401 ") =>
-        {
-            Fault::Unauthorized
-        }
-        Some(StreamableHttpError::UnexpectedServerResponse(status))
-            if status.starts_with("HTTP 403 ") =>
-        {
-            forbidden().into()
-        }
-        Some(StreamableHttpError::Client(error))
-            if error.status() == Some(reqwest::StatusCode::UNAUTHORIZED) =>
-        {
-            Fault::Unauthorized
-        }
-        Some(StreamableHttpError::Client(error))
-            if error.status() == Some(reqwest::StatusCode::FORBIDDEN) =>
-        {
-            forbidden().into()
-        }
-        Some(StreamableHttpError::Client(_)) => unavailable().into(),
-        Some(StreamableHttpError::Io(error)) => error
-            .get_ref()
-            .and_then(|cause| cause.downcast_ref::<ReadError>())
-            .cloned()
-            .unwrap_or_else(unavailable)
-            .into(),
-        _ => unexpected().into(),
-    }
-}
-
-fn limited(retry_after: Option<&str>) -> ReadError {
-    let retry = retry_after.and_then(|header| {
-        header.trim().parse::<u64>().ok().or_else(|| {
-            httpdate::parse_http_date(header).ok().map(|when| {
-                when.duration_since(SystemTime::now())
-                    .unwrap_or_default()
-                    .as_secs()
-            })
-        })
-    });
-    let why = match retry {
-        Some(seconds) => {
-            format!("Linear’s rate limit was reached. Try again in {seconds} seconds.").into()
-        }
-        None => "Linear’s rate limit was reached. Linear didn’t say when it will reset.".into(),
-    };
-    ReadError {
-        code: "rate_limited",
-        why,
-        next: "Use --again when you retry the read.",
-    }
-}
-
-fn credential_error(error: ConnectorCredentialError) -> ReadError {
-    match error {
-        ConnectorCredentialError::Disconnected => ReadError {
-            code: "disconnected",
-            why: "Linear isn’t connected.".into(),
-            next: "The person can connect Linear in the Chat or in Settings → Plugins.",
-        },
-        ConnectorCredentialError::SignInAgain => ReadError {
-            code: "sign_in_again",
-            why: "The Linear sign-in ended.".into(),
-            next: "The person can sign in again in the Chat or in Settings → Plugins.",
-        },
-        ConnectorCredentialError::NotNow(why) => ReadError {
-            code: "connection_unavailable",
-            why: why.into(),
-            next: "Continue with the rest of the task while the sign-in is unavailable.",
-        },
-    }
-}
-
-fn changed() -> ReadError {
-    ReadError {
-        code: "blocked",
-        why: "This Linear tool is missing or differs from the reviewed version.".into(),
-        next: "Ask the person to check the Linear connection in Settings → Plugins.",
-    }
-}
-
-fn withheld() -> ReadError {
-    ReadError {
-        code: "answer_withheld",
-        why: "The Linear read was withheld because it contained sign-in information.".into(),
-        next: "Continue without using this connector result.",
-    }
-}
-
-fn forbidden() -> ReadError {
-    ReadError {
-        code: "forbidden",
-        why: "The signed-in account doesn’t have access to this Linear read.".into(),
-        next: "Check the account’s permissions before trying again.",
-    }
-}
-
-fn unavailable() -> ReadError {
-    ReadError {
-        code: "service_unavailable",
-        why: "Couldn’t reach Linear for this read.".into(),
-        next: "Check the connection and use --again to request another read.",
-    }
-}
-
-fn unexpected() -> ReadError {
-    ReadError {
-        code: "unexpected_reply",
-        why: "Linear returned a response ticketd couldn’t use.".into(),
-        next: "Check the service before trying again.",
-    }
-}
-
-fn discovery_timeout() -> ReadError {
-    ReadError {
-        code: "timeout",
-        why: "Linear did not list its tools within 30 seconds.".into(),
-        next: "Check the service and use --again to request another read.",
-    }
 }
 
 #[cfg(test)]

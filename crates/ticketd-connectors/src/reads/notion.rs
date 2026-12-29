@@ -1,0 +1,842 @@
+//! Reviewed Notion requests and result projections. This adapter does no I/O.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use ticketd_core::{
+    connector_calls::{ConnectorApprovalPreview, ConnectorChangePassage},
+    connector_setup::{ConnectorId, PluginConnectorId, ToolKind, notion_tool},
+};
+use url::Url;
+use uuid::Uuid;
+
+use super::{
+    ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
+    remote::{ChangePoll, RemoteConnector},
+};
+use crate::Notion;
+
+const SEARCH: &str = "notion-search";
+const FETCH: &str = "notion-fetch";
+const DATABASE: &str = "notion-query-data-sources";
+const COMMENTS: &str = "notion-get-comments";
+const CREATE: &str = "notion-create-pages";
+const UPDATE: &str = "notion-update-page";
+const COMMENT: &str = "notion-create-comment";
+const CREATE_ACTION: &str = "Create a page";
+const UPDATE_ACTION: &str = "Change page passages";
+const COMMENT_ACTION: &str = "Add a comment";
+const MAX_PASSAGES: usize = 32;
+
+impl RemoteConnector for Notion {
+    fn id(&self) -> ConnectorId {
+        PluginConnectorId::Notion.into()
+    }
+
+    fn address(&self) -> &str {
+        Self::ADDRESS
+    }
+
+    fn service(&self) -> &'static str {
+        "Notion"
+    }
+
+    fn read_tools(&self) -> Vec<ReadTool> {
+        [
+            (SEARCH, schema(json!({"query":{"type":"string"}}), &["query"])),
+            (FETCH, schema(json!({"id": page_input()}), &["id"])),
+            (DATABASE, schema(json!({
+                "data_source":{"type":"string","description":"A Notion collection:// link for rows."},
+                "view":{"type":"string","description":"A Notion view:// link for a saved view."}
+            }), &[])),
+            (COMMENTS, schema(json!({"page_id": page_input()}), &["page_id"])),
+        ]
+        .into_iter()
+        .filter_map(tool)
+        .collect()
+    }
+
+    fn change_tools(&self) -> Vec<ReadTool> {
+        [
+            (CREATE, schema(json!({
+                "title":{"type":"string"},
+                "markdown":{"type":"string"},
+                "parent_page":page_input(),
+                "data_source":{"type":"string","description":"A Notion collection:// link to create a row."},
+                "title_property":{"type":"string","description":"Name of the data source's title property."}
+            }), &["title", "markdown"])),
+            (UPDATE, schema(json!({
+                "page_id":page_input(),
+                "passages":{"type":"array","minItems":1,"maxItems":MAX_PASSAGES,"items":schema(json!({
+                    "old":{"type":"string","description":"Exact lines copied from the current page."},
+                    "new":{"type":"string","description":"The replacement passage."}
+                }), &["old", "new"])}
+            }), &["page_id", "passages"])),
+            (COMMENT, schema(json!({
+                "page_id":page_input(), "markdown":{"type":"string","description":"The new page comment."}
+            }), &["page_id", "markdown"])),
+        ]
+        .into_iter()
+        .filter_map(tool)
+        .collect()
+    }
+
+    fn kind(&self, tool: &str) -> ToolKind {
+        notion_tool(tool).map_or(ToolKind::Change, |tool| tool.kind)
+    }
+
+    fn supports(&self, tool: &str, input_schema: &Value) -> bool {
+        // A permissive schema accepting unknown keys does not establish that Notion
+        // implements them. Require explicit support, especially for privacy and deletion.
+        let fields: &[&str] = match tool {
+            SEARCH => &["query", "query_type"],
+            FETCH => &["id"],
+            DATABASE => &["mode", "data_source_url", "view_url"],
+            COMMENTS => &["page_id"],
+            CREATE => &["pages", "parent", "creation_mode"],
+            UPDATE => &[
+                "page_id",
+                "command",
+                "content_updates",
+                "allow_deleting_content",
+            ],
+            COMMENT => &["page_id", "markdown"],
+            Self::ASYNC_TASK_TOOL => &["task_id"],
+            _ => return false,
+        };
+        fields.iter().all(|field| {
+            input_schema
+                .get("properties")
+                .and_then(|properties| properties.get(field))
+                .is_some_and(Value::is_object)
+        }) && (tool != UPDATE
+            || input_schema
+                .pointer("/properties/allow_deleting_content/type")
+                .and_then(Value::as_str)
+                == Some("boolean"))
+    }
+
+    fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
+        match tool {
+            SEARCH => {
+                only(&input, &["query"])?;
+                Ok(PreparedRead {
+                    tool: SEARCH,
+                    target: "Notion pages".into(),
+                    input: object(json!({
+                        "query": required(&input, "query")?,
+                        "query_type": "internal"
+                    })),
+                })
+            }
+            FETCH | COMMENTS => {
+                let (tool, field) = if tool == FETCH {
+                    (FETCH, "id")
+                } else {
+                    (COMMENTS, "page_id")
+                };
+                only(&input, &[field])?;
+                let id = required_page(&input, field)?;
+                Ok(PreparedRead {
+                    tool,
+                    target: page_link(id),
+                    input: object(json!({(field): id})),
+                })
+            }
+            DATABASE => database(input),
+            _ => Err(unknown_tool()),
+        }
+    }
+
+    fn prepare_change(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        match tool {
+            CREATE => create(input),
+            UPDATE => update(input),
+            COMMENT => comment(input),
+            _ => Err(unknown_tool()),
+        }
+    }
+
+    fn compare(
+        &self,
+        change: &PreparedChange,
+        current: ReadAnswer,
+    ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        let current_page: Value =
+            serde_json::from_str(&current.text).map_err(|_| comparison_missing())?;
+        let target = change
+            .input
+            .get("page_id")
+            .and_then(Value::as_str)
+            .and_then(parse_id)
+            .map(page_link)
+            .ok_or_else(comparison_missing)?;
+        if current.link.as_deref() != Some(target.as_str())
+            || current_page.get("truncated") != Some(&json!(false))
+        {
+            return Err(comparison_missing());
+        }
+        let markdown = current_page
+            .get("markdown")
+            .and_then(Value::as_str)
+            .ok_or_else(comparison_missing)?;
+        let edits = change
+            .input
+            .get("content_updates")
+            .and_then(Value::as_array)
+            .filter(|edits| !edits.is_empty())
+            .ok_or_else(comparison_missing)?;
+        let mut affected = Vec::with_capacity(edits.len());
+        let passages = edits
+            .iter()
+            .map(|edit| {
+                let before = edit
+                    .get("old_str")
+                    .and_then(Value::as_str)
+                    .ok_or_else(comparison_missing)?;
+                let after = edit
+                    .get("new_str")
+                    .and_then(Value::as_str)
+                    .ok_or_else(comparison_missing)?;
+                let start = one_whole_passage(markdown, before).ok_or_else(comparison_missing)?;
+                affected.push(start..start + before.len());
+                Ok(ConnectorChangePassage {
+                    before: before.into(),
+                    after: after.into(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        affected.sort_unstable_by_key(|range| range.start);
+        let mut remaining = markdown;
+        let mut offset = 0;
+        let mut preserved = false;
+        for range in affected {
+            if range.start < offset {
+                return Err(comparison_missing());
+            }
+            preserved |= !remaining[..range.start - offset].trim().is_empty();
+            remaining = &markdown[range.end..];
+            offset = range.end;
+        }
+        if !preserved && remaining.trim().is_empty() {
+            return Err(comparison_missing());
+        }
+        Ok(passages)
+    }
+
+    fn poll_change(&self, result: &Value) -> Option<ChangePoll> {
+        let body = payload(result)?;
+        let task = async_task(&body)?;
+        if !matches!(
+            task.get("status")?.as_str()?,
+            "queued" | "running" | "retrying"
+        ) {
+            return None;
+        }
+        let id = async_id(task)?;
+        let seconds = task
+            .get("poll_after_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(2);
+        // A service can require a longer delay than fits within this operation.
+        if seconds > 60 {
+            return None;
+        }
+        Some(ChangePoll {
+            tool: Self::ASYNC_TASK_TOOL,
+            input: object(json!({"task_id": id})),
+            delay: Duration::from_secs(seconds.max(1)),
+        })
+    }
+
+    fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
+        if let Some(error) = self.read_error(&result) {
+            return Err(error);
+        }
+        let body = payload(&result).ok_or_else(unexpected_read)?;
+        match call.tool {
+            SEARCH => project_search(&body),
+            FETCH => project_page(call, &body),
+            DATABASE => project_rows(&body),
+            COMMENTS => project_comments(call, &body),
+            _ => Err(unknown_tool()),
+        }
+    }
+
+    fn project_change(
+        &self,
+        call: &PreparedChange,
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        let result = payload(&result).ok_or_else(uncertain)?;
+        let body = if let Some(task) = async_task(&result) {
+            if async_id(task).is_none()
+                || task.get("status").and_then(Value::as_str) != Some("succeeded")
+            {
+                return Err(uncertain());
+            }
+            task.get("result").ok_or_else(uncertain)?
+        } else {
+            &result
+        };
+        if body.get("error").is_some()
+            || body
+                .get("warnings")
+                .is_some_and(|warnings| warnings.as_array().is_none_or(|items| !items.is_empty()))
+        {
+            return Err(uncertain());
+        }
+        match call.action.as_str() {
+            CREATE_ACTION => {
+                let [page] = result_array(body, "pages").ok_or_else(uncertain)? else {
+                    return Err(uncertain());
+                };
+                let id = returned_id(page, "id").ok_or_else(uncertain)?;
+                let link = page_link(id);
+                if returned_page(page, "url") != Some(id) {
+                    return Err(uncertain());
+                }
+                Ok(answer(json!({"page_id":id,"url":link}), Some(link), None))
+            }
+            UPDATE_ACTION => {
+                let id = returned_id(body, "page_id").ok_or_else(uncertain)?;
+                if call
+                    .input
+                    .get("page_id")
+                    .and_then(Value::as_str)
+                    .and_then(parse_id)
+                    != Some(id)
+                {
+                    return Err(uncertain());
+                }
+                let link = page_link(id);
+                Ok(answer(json!({"page_id":id,"url":link}), Some(link), None))
+            }
+            COMMENT_ACTION => {
+                let id = comment_id(body).ok_or_else(uncertain)?;
+                let link = call.target.clone();
+                Ok(answer(
+                    json!({"comment_id":id,"url":link}),
+                    Some(link),
+                    None,
+                ))
+            }
+            _ => Err(uncertain()),
+        }
+    }
+
+    fn read_error(&self, result: &Value) -> Option<ReadError> {
+        let body = payload(result)?;
+        let error = body.get("error").unwrap_or(&body);
+        if error.get("code")?.as_str()? != "usage_limit_reached" {
+            return None;
+        }
+        let why = error.get("retry_after_seconds").and_then(Value::as_u64).map_or_else(
+            || "Notion's shared hourly database query allowance has been used. Notion did not provide a reset time.".into(),
+            |seconds| format!("Notion's shared hourly database query allowance has been used. Try again in {seconds} seconds.").into(),
+        );
+        Some(ReadError {
+            code: "notion_database_limit",
+            why,
+            next: "Wait until Notion's allowance resets, or query a saved view.",
+        })
+    }
+}
+
+fn page_input() -> Value {
+    json!({"type":"string","description":"A Notion page link or page ID."})
+}
+
+fn schema(properties: Value, required: &[&str]) -> Value {
+    json!({"type":"object", "properties":properties, "required":required, "additionalProperties":false})
+}
+
+fn tool((name, input): (&str, Value)) -> Option<ReadTool> {
+    let info = notion_tool(name)?;
+    Some(ReadTool {
+        connector: PluginConnectorId::Notion.as_str().into(),
+        tool: info.name,
+        description: info.description,
+        input,
+    })
+}
+
+fn object(value: Value) -> Input {
+    match value {
+        Value::Object(fields) => fields,
+        _ => Input::new(),
+    }
+}
+
+fn only(input: &Input, fields: &[&str]) -> Result<(), ReadError> {
+    if input.keys().any(|key| !fields.contains(&key.as_str())) {
+        return Err(ReadError::invalid(
+            "The request contains an unsupported Notion input.",
+        ));
+    }
+    Ok(())
+}
+
+fn required<'a>(input: &'a Input, name: &str) -> Result<&'a str, ReadError> {
+    optional(input, name)?.ok_or_else(|| ReadError::invalid("A required Notion input is missing."))
+}
+
+fn optional<'a>(input: &'a Input, name: &str) -> Result<Option<&'a str>, ReadError> {
+    input
+        .get(name)
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+                .ok_or_else(|| ReadError::invalid("Notion inputs must be non-empty text."))
+        })
+        .transpose()
+}
+
+fn parse_id(raw: &str) -> Option<Uuid> {
+    if !matches!(raw.len(), 32 | 36) {
+        return None;
+    }
+    Uuid::parse_str(raw).ok()
+}
+
+fn page_uuid(source: &str) -> Option<Uuid> {
+    if let Some(id) = parse_id(source) {
+        return Some(id);
+    }
+    let url = Url::parse(source).ok()?;
+    let host = url.host_str()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || (host != "notion.so" && host != "www.notion.so" && !host.ends_with(".notion.site"))
+    {
+        return None;
+    }
+    let segment = url.path_segments()?.rfind(|segment| !segment.is_empty())?;
+    parse_id(segment).or_else(|| {
+        for width in [36, 32] {
+            if let Some((title, id)) = segment
+                .len()
+                .checked_sub(width)
+                .and_then(|offset| segment.split_at_checked(offset))
+                && title.ends_with('-')
+                && let Some(id) = parse_id(id)
+            {
+                return Some(id);
+            }
+        }
+        None
+    })
+}
+
+fn required_page(input: &Input, field: &str) -> Result<Uuid, ReadError> {
+    page_uuid(required(input, field)?.trim()).ok_or_else(invalid_page)
+}
+
+fn invalid_page() -> ReadError {
+    ReadError {
+        code: "invalid_notion_page",
+        why: "This tool accepts Notion page links and page IDs. Links to other services and special Notion IDs are unavailable.".into(),
+        next: "Copy the page link from Notion, or use a page from Notion search.",
+    }
+}
+
+fn page_link(id: Uuid) -> String {
+    format!("https://www.notion.so/{}", id.simple())
+}
+
+fn scoped_id(input: &str, scheme: &str) -> Option<Uuid> {
+    let (prefix, id) = input.split_once("://")?;
+    (scheme == prefix).then(|| parse_id(id)).flatten()
+}
+
+fn database(input: Input) -> Result<PreparedRead, ReadError> {
+    only(&input, &["data_source", "view"])?;
+    let invalid = || {
+        ReadError::invalid(
+            "Use one Notion collection:// link for rows or one view:// link for a saved view.",
+        )
+    };
+    let (field, mode, scheme, raw) =
+        match (optional(&input, "data_source")?, optional(&input, "view")?) {
+            (Some(value), None) => ("data_source_url", "rows", "collection", value),
+            (None, Some(value)) => ("view_url", "view", "view", value),
+            _ => return Err(invalid()),
+        };
+    let id = scoped_id(raw.trim(), scheme).ok_or_else(invalid)?;
+    Ok(PreparedRead {
+        tool: DATABASE,
+        target: format!("Notion database ({mode})"),
+        input: object(json!({"mode":mode, (field):format!("{scheme}://{id}")})),
+    })
+}
+
+fn create(input: Input) -> Result<PreparedChange, ReadError> {
+    only(
+        &input,
+        &[
+            "title",
+            "markdown",
+            "parent_page",
+            "data_source",
+            "title_property",
+        ],
+    )?;
+    let title = required(&input, "title")?;
+    let markdown = required(&input, "markdown")?;
+    let data_source = optional(&input, "data_source")?;
+    let title_property = optional(&input, "title_property")?;
+    let mut properties = Input::new();
+    let (place, mut wire) = match (optional(&input, "parent_page")?, data_source) {
+        (None, None) => (
+            "Private in Notion".into(),
+            object(json!({"creation_mode":"draft"})),
+        ),
+        (Some(page), None) => {
+            let id = page_uuid(page.trim()).ok_or_else(invalid_page)?;
+            (
+                format!("Under Notion page {}", page_link(id)),
+                object(json!({"parent":{"page_id":id}})),
+            )
+        }
+        (None, Some(source)) => {
+            let id = scoped_id(source.trim(), "collection").ok_or_else(|| {
+                ReadError::invalid("Use the Notion collection:// link for the parent data source.")
+            })?;
+            (
+                format!("In Notion data source {id}"),
+                object(json!({"parent":{"data_source_id":id}})),
+            )
+        }
+        (Some(_), Some(_)) => {
+            return Err(ReadError::invalid(
+                "Choose one Notion destination for the new page.",
+            ));
+        }
+    };
+    if title_property.is_some() != data_source.is_some() {
+        return Err(ReadError::invalid(
+            "Include the title property name when creating in a Notion data source.",
+        ));
+    }
+    let name = title_property.unwrap_or("title");
+    if matches!(name, "id" | "url") {
+        return Err(ReadError::invalid("Use the data source's title property."));
+    }
+    properties.insert(name.into(), json!(title));
+    wire.insert(
+        "pages".into(),
+        json!([{"properties":properties,"content":markdown}]),
+    );
+    Ok(PreparedChange {
+        action: CREATE_ACTION.into(),
+        comparison: None,
+        preview: Some(ConnectorApprovalPreview::Page {
+            title: title.into(),
+            markdown: markdown.into(),
+        }),
+        place: place.clone(),
+        target: place,
+        input: wire,
+    })
+}
+
+fn update(input: Input) -> Result<PreparedChange, ReadError> {
+    only(&input, &["page_id", "passages"])?;
+    let id = required_page(&input, "page_id")?;
+    let invalid = || {
+        ReadError::invalid(
+            "Provide distinct, non-empty Notion passages and their replacements. Copy the existing lines exactly and preserve surrounding page content.",
+        )
+    };
+    let passages = input
+        .get("passages")
+        .and_then(Value::as_array)
+        .filter(|passages| (1..=MAX_PASSAGES).contains(&passages.len()))
+        .ok_or_else(invalid)?;
+    let passages = passages
+        .iter()
+        .map(|passage| {
+            let passage = passage.as_object().ok_or_else(invalid)?;
+            only(passage, &["old", "new"])?;
+            let old = required(passage, "old")?;
+            let new = required(passage, "new")?;
+            if old == new || !editable_passage(old) || !editable_passage(new) {
+                return Err(invalid());
+            }
+            Ok((old, new))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (index, (old, new)) in passages.iter().enumerate() {
+        if passages
+            .iter()
+            .enumerate()
+            .any(|(other_index, (other, _))| {
+                index != other_index && (old.contains(*other) || new.contains(*other))
+            })
+        {
+            return Err(invalid());
+        }
+    }
+
+    let target = page_link(id);
+    let updates: Vec<_> = passages
+        .into_iter()
+        .map(|(old, new)| json!({"old_str":old,"new_str":new}))
+        .collect();
+    Ok(PreparedChange {
+        action: UPDATE_ACTION.into(),
+        comparison: Some(ComparisonSource {
+            tool: FETCH,
+            input: object(json!({"id":id})),
+        }),
+        preview: None,
+        place: target.clone(),
+        target,
+        input: object(json!({
+            "page_id":id,
+            "command":"update_content",
+            "allow_deleting_content":false,
+            "content_updates":updates
+        })),
+    })
+}
+
+fn editable_passage(text: &str) -> bool {
+    text == text.trim()
+        && !text.contains(['<', '>', '\\', '`'])
+        && !text
+            .chars()
+            .any(|character| character.is_control() && character != '\n')
+}
+
+fn one_whole_passage(markdown: &str, passage: &str) -> Option<usize> {
+    let start = markdown.find(passage)?;
+    let end = start + passage.len();
+    let after_first_character = start + passage.chars().next()?.len_utf8();
+    (markdown[..start].ends_with('\n') || start == 0).then_some(())?;
+    (markdown[end..].starts_with('\n') || end == markdown.len()).then_some(())?;
+    (!markdown[after_first_character..].contains(passage)).then_some(start)
+}
+
+fn comment(input: Input) -> Result<PreparedChange, ReadError> {
+    only(&input, &["page_id", "markdown"])?;
+    let id = required_page(&input, "page_id")?;
+    let markdown = required(&input, "markdown")?;
+    let target = page_link(id);
+    Ok(PreparedChange {
+        action: COMMENT_ACTION.into(),
+        comparison: None,
+        preview: Some(ConnectorApprovalPreview::Comment {
+            markdown: markdown.into(),
+        }),
+        place: target.clone(),
+        target,
+        input: object(json!({"page_id":id,"markdown":markdown})),
+    })
+}
+
+fn payload(result: &Value) -> Option<Value> {
+    if let Some(body) = result
+        .get("structuredContent")
+        .filter(|body| body.is_object())
+    {
+        return Some(body.clone());
+    }
+    let [block] = result_array(result, "content")? else {
+        return None;
+    };
+    if block.get("type")?.as_str()? != "text" {
+        return None;
+    }
+    serde_json::from_str(block.get("text")?.as_str()?).ok()
+}
+
+fn async_task(body: &Value) -> Option<&Value> {
+    body.get("async_task").or_else(|| {
+        let is_task = body.get("object").and_then(Value::as_str) == Some("async_task")
+            || (body.get("status").is_some() && async_id(body).is_some());
+        is_task.then_some(body)
+    })
+}
+
+fn async_id(task: &Value) -> Option<&str> {
+    let id = task.get("id").or_else(|| task.get("task_id"))?.as_str()?;
+    let suffix = id.strip_prefix("task_")?;
+    (!suffix.is_empty()
+        && suffix.len() <= 128
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+    .then_some(id)
+}
+
+fn result_array<'a>(body: &'a Value, name: &str) -> Option<&'a [Value]> {
+    body.get(name)?.as_array().map(Vec::as_slice)
+}
+
+fn returned_id(body: &Value, name: &str) -> Option<Uuid> {
+    parse_id(body.get(name)?.as_str()?)
+}
+
+fn returned_page(body: &Value, name: &str) -> Option<Uuid> {
+    let link = body.get(name)?.as_str()?;
+    link.starts_with("https://")
+        .then(|| page_uuid(link))
+        .flatten()
+}
+
+fn comment_id(body: &Value) -> Option<Uuid> {
+    if let Some(comment) = body.get("comment") {
+        return returned_id(comment, "id");
+    }
+    if body.get("object").and_then(Value::as_str) == Some("comment") {
+        return returned_id(body, "id");
+    }
+    returned_id(body, "comment_id")
+}
+
+fn answer(body: Value, link: Option<String>, target: Option<String>) -> ReadAnswer {
+    ReadAnswer {
+        text: body.to_string(),
+        link,
+        target,
+    }
+}
+
+fn project_search(body: &Value) -> Result<ReadAnswer, ReadError> {
+    if body.get("type").and_then(Value::as_str) != Some("workspace_search") {
+        return Err(unexpected_read());
+    }
+    let results: Vec<_> = result_array(body, "results")
+        .ok_or_else(unexpected_read)?
+        .iter()
+        .filter_map(|item| {
+            if item.get("type")?.as_str()? != "page" {
+                return None;
+            }
+            let id = returned_page(item, "url")?;
+            let title = item.get("title")?.as_str()?;
+            Some(json!({"id":id, "title":title, "url":page_link(id)}))
+        })
+        .collect();
+    Ok(answer(json!({"results":results}), None, None))
+}
+
+fn project_page(call: &PreparedRead, body: &Value) -> Result<ReadAnswer, ReadError> {
+    if body.pointer("/metadata/type").and_then(Value::as_str) != Some("page") {
+        return Err(invalid_page());
+    }
+    let id = returned_page(body, "url").ok_or_else(unexpected_read)?;
+    let link = page_link(id);
+    if link != call.target {
+        return Err(unexpected_read());
+    }
+    let markdown = body
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(unexpected_read)?;
+    let title = body
+        .get("title")
+        .and_then(Value::as_str)
+        .ok_or_else(unexpected_read)?;
+    let markdown = page_markdown(markdown);
+    let truncated = body
+        .get("truncated")
+        .is_some_and(|value| value.as_bool() != Some(false));
+    Ok(answer(
+        json!({"title": title, "url": link, "markdown":markdown, "truncated":truncated}),
+        Some(link),
+        Some(title.into()),
+    ))
+}
+
+fn page_markdown(text: &str) -> &str {
+    // Notion's normal page answer wraps enhanced Markdown in a content element.
+    // Keep a bare Markdown answer intact since line endings affect comparisons.
+    text.split_once("\n<content>\n")
+        .and_then(|(_, content)| content.rsplit_once("\n</content>"))
+        .map_or(text, |(markdown, _)| markdown)
+}
+
+fn project_rows(body: &Value) -> Result<ReadAnswer, ReadError> {
+    let results = result_array(body, "results").ok_or_else(unexpected_read)?;
+    let more = body
+        .get("has_more")
+        .and_then(Value::as_bool)
+        .ok_or_else(unexpected_read)?;
+    Ok(answer(
+        json!({"results":results, "has_more":more}),
+        None,
+        None,
+    ))
+}
+
+fn project_comments(call: &PreparedRead, body: &Value) -> Result<ReadAnswer, ReadError> {
+    let comments = result_array(body, "results")
+        .or_else(|| result_array(body, "comments"))
+        .ok_or_else(unexpected_read)?;
+    let comments: Vec<String> = comments
+        .iter()
+        .map(|comment| {
+            if let Some(markdown) = comment.get("markdown").and_then(Value::as_str) {
+                return Ok(markdown.to_owned());
+            }
+            let rich_text = result_array(comment, "rich_text").ok_or_else(unexpected_read)?;
+            rich_text
+                .iter()
+                .map(|item| {
+                    item.get("plain_text")
+                        .or_else(|| item.pointer("/text/content"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(unexpected_read)
+                })
+                .collect()
+        })
+        .collect::<Result<_, _>>()?;
+    let link = call.target.clone();
+    Ok(answer(
+        json!({"comments":comments, "url":link}),
+        Some(link),
+        None,
+    ))
+}
+
+fn unknown_tool() -> ReadError {
+    ReadError {
+        code: "unknown_notion_tool",
+        why: "This Notion tool is unavailable in ticketd.".into(),
+        next: "Use ticketd connector tools notion to see the tools on this connection.",
+    }
+}
+
+fn comparison_missing() -> ReadError {
+    ReadError {
+        code:"comparison_missing",
+        why:"The complete Notion page no longer contains one matching passage that can be changed on its own.".into(),
+        next:"Read the Notion page again and propose a fresh passage change.",
+    }
+}
+
+fn unexpected_read() -> ReadError {
+    ReadError {
+        code: "unexpected_notion_reply",
+        why: "Notion returned a response ticketd could not verify.".into(),
+        next: "Check the item in Notion before relying on this answer.",
+    }
+}
+
+fn uncertain() -> ReadError {
+    ReadError {
+        code: "notion_change_uncertain",
+        why: "Notion did not confirm the complete change. It may have applied some or all of it."
+            .into(),
+        next: "Inspect the item in Notion before proposing another change.",
+    }
+}
+
+#[cfg(test)]
+mod tests;

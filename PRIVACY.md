@@ -130,8 +130,12 @@ access and refresh tokens. See [Google Drive and S3 setup](https://ticketd.dev/d
 
 When you connect Linear in Settings › Plugins, ticketd sends the pasted key to
 Linear's MCP and GraphQL endpoints to check tool access and verify the account and
-workspace. It saves one key per connector in the operating system credential
-store. On Linux without Secret Service, ticketd keeps the key in memory until it
+workspace. For browser sign-in, ticketd exchanges the authorization code with
+the service and checks the grant at its MCP endpoint. For Notion, it reads
+the connected account and workspace. For Jira and Confluence, it also verifies
+the Atlassian sites selected during sign-in. It saves the projected account and
+access information locally and discards the email address. ticketd saves one key or
+grant per connector in the operating system credential store. On Linux without Secret Service, ticketd keeps the key in memory until it
 closes and shows that the sign-in is for this session. Agents do not receive the
 key. Keys, references, and sign-in details stay out of logs, sync, exports and
 portable backups. Local safety snapshots may retain key references and sign-in

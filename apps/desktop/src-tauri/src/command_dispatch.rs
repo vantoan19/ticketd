@@ -169,6 +169,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "list_plugin_connectors"
             | "list_connector_tool_settings"
             | "choose_connector_tool_settings"
+            | "list_recent_connector_calls"
             | "connect_plugin_connector"
             | "disconnect_plugin_connector"
             | "prepare_plugin_connector_browser"
