@@ -449,10 +449,14 @@ function TicketListBody({
   };
   const anchorReference = selected ?? selectedOverride;
   const allTickets = !trash && navigation.project === "all" && !navigation.plan;
+  const globalQueue = allTickets && !filtered;
   const availabilityShortcuts = !trash &&
     (allTickets || navigation.kind === "all") &&
     !navigation.plan &&
-    (!bare || (allTickets && Boolean(workspace.queueCounts?.total))) && (
+    (!bare ||
+      (allTickets &&
+        (navigation.kind !== "all" ||
+          Boolean(workspace.queueCounts?.total)))) && (
       <div
         role="group"
         aria-label="Availability"
@@ -463,7 +467,7 @@ function TicketListBody({
             {
               name: "Ready",
               icon: "CirclePlay",
-              count: allTickets
+              count: globalQueue
                 ? (workspace.queueCounts?.ready ?? workspace.readyCount)
                 : workspace.readyCount,
             },
@@ -472,7 +476,9 @@ function TicketListBody({
                   {
                     name: "In progress",
                     icon: "CircleDot",
-                    count: workspace.queueCounts?.in_progress,
+                    count: globalQueue
+                      ? workspace.queueCounts?.in_progress
+                      : counts?.in_progress,
                   },
                 ] as const)
               : []),
@@ -484,9 +490,7 @@ function TicketListBody({
           ] as const
         ).map(({ name, icon, count }) => {
           const pressed =
-            name === "In progress"
-              ? navigation.kind === "progress"
-              : availability === name;
+            name === "In progress" ? status === name : availability === name;
           return (
             <Button
               key={name}
@@ -499,17 +503,18 @@ function TicketListBody({
               }
               aria-pressed={pressed}
               onClick={() => {
-                if (allTickets && name !== "Blocked") {
+                if (globalQueue && name !== "Blocked") {
                   workspace.scope(
                     pressed ? "all" : name === "Ready" ? "ready" : "progress",
                   );
                   if (pressed) workspace.setAvailability("");
                   return;
                 }
-                if (allTickets && navigation.kind !== "all")
+                if (globalQueue && navigation.kind !== "all")
                   workspace.scope("all");
-                if (name !== "In progress")
-                  workspace.setAvailability(pressed ? "" : name);
+                if (name === "In progress")
+                  workspace.setStatus(pressed ? "" : name);
+                else workspace.setAvailability(pressed ? "" : name);
                 resetPaging();
               }}
             >

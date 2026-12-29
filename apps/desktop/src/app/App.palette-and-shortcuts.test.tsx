@@ -407,7 +407,7 @@ test("command palette finds a linked sub-agent entry when filtering by 'sub-agen
 });
 
 test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
-  "palette opens over %s and Enter goes to Ready",
+  "palette opens over %s and Enter opens All tickets with Ready selected",
   async (view) => {
     bridge.invoke.mockImplementation((command: string) =>
       command === "find_tickets" ? [bulkTicket(1)] : bridgeDefault(command),
@@ -437,10 +437,15 @@ test.each(["Inbox", "Documents", "Plans", "Settings", "Files"])(
     await vi.waitFor(() =>
       expect(
         screen
-          .getByRole("button", { name: /^Ready/ })
-          .getAttribute("aria-current"),
-      ).toBe("page"),
+          .getByRole("button", { name: /^Filter by Ready/ })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
     );
+    expect(
+      within(screen.getByRole("navigation", { name: "Workspace views" }))
+        .getByRole("button", { name: /^All tickets/ })
+        .getAttribute("aria-current"),
+    ).toBe("page");
     await vi.waitFor(() =>
       expect(document.activeElement?.id).toBe("main-content"),
     );

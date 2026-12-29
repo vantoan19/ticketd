@@ -434,9 +434,12 @@ test.each(["ready", "trashed"] as const)(
     render(<App />);
     await act(async () => {});
     expect(await screen.findByText("No tickets yet")).toBeTruthy();
-    if (kind === "ready")
-      fireEvent.click(screen.getByRole("button", { name: /^Ready/ }));
-    else fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+    if (kind === "ready") {
+      fireEvent.keyDown(document.body, { key: "g" });
+      fireEvent.keyDown(document.body, { key: "r" });
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+    }
     expect(
       await screen.findByText(kind === "ready" ? "No Ready tickets" : "First"),
     ).toBeTruthy();
