@@ -518,6 +518,7 @@ test("preview lists matches, then Save turns discovery on without importing at o
     { repositories: ["o/r"] },
     undefined,
     undefined,
+    undefined,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -706,6 +707,7 @@ test("conditional settings, advanced fields and setup links use the source schem
     { repositories: ["o/r"] },
     undefined,
     undefined,
+    undefined,
   );
 });
 
@@ -749,6 +751,7 @@ test("dynamic suggestions come from the source and can be picked", async () => {
     "repositories",
     "",
     {},
+    undefined,
     undefined,
     undefined,
   );
@@ -809,7 +812,7 @@ test("the section list has no entry for a connection, available or saved", async
     within(group)
       .getAllByRole("button")
       .map((button) => button.textContent),
-  ).toEqual(["Ticket sources", "Source Control"]);
+  ).toEqual(["Ticket sources", "Plugins", "Source Control"]);
   expect(screen.queryByRole("button", { name: "GitHub" })).toBeNull();
 });
 
@@ -1738,6 +1741,54 @@ test("a failed preview is said in the save bar, beside its actions, with no summ
   expect(panelStatus()).toBe("Unsaved changes");
 });
 
+test("a paused plugin ticket source offers Try again for its saved connection", async () => {
+  vi.mocked(sourcesClient.refresh).mockResolvedValue({
+    imported: [],
+    updated: [],
+    unchanged: 0,
+    failures: [],
+    refreshed_at: new Date().toISOString(),
+  });
+  render(
+    <SourceActivityContext.Provider
+      value={{
+        refreshing: false,
+        sources: [],
+        pausedProgramConnections: ["beacon-2"],
+        entries: null,
+        intervalSecs: 300,
+        openSettings: () => {},
+        refreshAll: async () => {},
+      }}
+    >
+      <SourceCard
+        entry={{
+          ...beaconSource,
+          plugin_name: "Beacon",
+          saved: {
+            id: "beacon-2",
+            provider: beaconSource.source.provider,
+            config: {},
+            account: "fixture",
+            saved_at: "2026-02-01T00:00:00Z",
+          },
+        }}
+      />
+    </SourceActivityContext.Provider>,
+  );
+  const sync = within(screen.getByRole("region", { name: "Sync" }));
+  expect(sync.getByText(/Its program stopped repeatedly\./)).toBeTruthy();
+  fireEvent.click(sync.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(sourcesClient.refresh).toHaveBeenCalledWith(
+      undefined,
+      "beacon-2",
+      true,
+      expect.any(Object),
+    ),
+  );
+});
+
 test("repeated timeouts switch the Sync button to Retry and unlatch on click", async () => {
   vi.mocked(sourcesClient.refresh).mockResolvedValue({
     imported: [],
@@ -2274,6 +2325,7 @@ test.each(["linked", "installed"] as const)(
       { board: "Inbox" },
       kind === "installed" ? "desk-2-2" : undefined,
       "desk-approval",
+      undefined,
     );
     fireEvent.click(
       screen.getByRole("button", {
@@ -2287,6 +2339,7 @@ test.each(["linked", "installed"] as const)(
         "Desk Next",
         { board: "Inbox" },
         "desk-approval",
+        undefined,
       ),
     );
     expect(sourcesClient.save).not.toHaveBeenCalled();
@@ -2375,6 +2428,7 @@ test.each(["linked", "installed"] as const)(
         "desk-3",
         "Desk Third",
         { board: "Third" },
+        undefined,
         undefined,
       ),
     );

@@ -458,6 +458,7 @@ const sourceHealthSchema = lazySchema(() =>
     /** A refresh is running now: startup, periodic, or explicit. */
     refreshing: z.boolean(),
     sources: z.array(sourceStatusSchema),
+    paused_program_connections: z.array(z.string()).optional(),
     /** How often the periodic refresh runs while the app is open, in seconds. */
     interval_secs: z.number().nullish(),
   }),

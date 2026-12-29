@@ -285,6 +285,75 @@ fn agent_tool_failure_and_ticket_cancellation_use_separate_program_sessions() {
 }
 
 #[test]
+fn retry_of_saved_plugin_source_restarts_its_paused_program() {
+    let fixture = Fixture::new(false);
+    let engine = fixture.engine();
+    let mut workspace = fixture.workspace();
+    let saved = workspace
+        .add_source_connection(&engine, PROVIDER, None, None, &config(ADDRESS, &["docs"]))
+        .unwrap()
+        .source;
+    let other = workspace
+        .add_source_connection(
+            &engine,
+            PROVIDER,
+            None,
+            None,
+            &config("https://example.invalid/installation-b", &["docs"]),
+        )
+        .unwrap()
+        .source;
+    let plugins = fixture.registry.plugins();
+    let plugin = &fixture.approved;
+    let tools = plugins
+        .program_wait(
+            &plugin.folder.name,
+            "tracker",
+            &plugin.revision,
+            Purpose::Tools,
+            Given::default(),
+        )
+        .unwrap();
+    fs::write(fixture.flag("crash"), "true").unwrap();
+    let options = RefreshOptions::default();
+    for _ in 0..5 {
+        let report = workspace
+            .refresh_connection(&engine, &saved.id, &options)
+            .unwrap();
+        assert!(!report.failures.is_empty());
+    }
+    assert!(engine.plugin_source_program_stopped(PROVIDER, &saved.id));
+    assert!(!engine.plugin_source_program_stopped(PROVIDER, &other.id));
+    assert!(!plugins.program_stopped(&plugin.folder.name, "tracker", Purpose::Tools));
+
+    fs::remove_file(fixture.flag("crash")).unwrap();
+    let still_paused = workspace
+        .refresh_connection(&engine, &saved.id, &options)
+        .unwrap();
+    assert!(
+        still_paused
+            .failures
+            .iter()
+            .any(|failure| failure.code == "extension_crash_limit")
+    );
+    fixture
+        .registry
+        .retry(&workspace, &engine, &saved.id)
+        .unwrap();
+    let resumed = workspace
+        .refresh_connection(&engine, &saved.id, &options)
+        .unwrap();
+    assert!(resumed.failures.is_empty());
+    assert_eq!(resumed.imported.len(), 1);
+    assert!(!engine.plugin_source_program_stopped(PROVIDER, &saved.id));
+    assert!(
+        tools
+            .call_wait("agent_ping", Map::new(), Duration::from_secs(2))
+            .is_ok()
+    );
+}
+
+#[test]
 fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() {
     let fixture = Fixture::new(false);
     let mut workspace = fixture.workspace();

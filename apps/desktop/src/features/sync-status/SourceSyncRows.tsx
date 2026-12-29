@@ -111,25 +111,31 @@ export function useSourceSyncRows(): SyncStatusRow[] {
     const openSettings = () => activity.openSettings(id);
     const canRefresh =
       !signedOut && !unavailable && !!activity.connectionRefreshes;
+    const programPaused =
+      activity.pausedProgramConnections?.includes(id) ||
+      (!!entry.plugin_name && result?.error?.code === "extension_crash_limit");
     const refresh = () =>
       void activity.connectionRefreshes?.start(
         id,
-        isExtensionLatched(error?.code),
+        programPaused ||
+          (!entry.plugin_name && isExtensionLatched(error?.code)),
       );
     const state = unavailable
       ? "Unavailable"
-      : signedOut
-        ? "Signed out"
-        : offline
-          ? "Offline"
-          : health?.health === "delayed"
-            ? "Delayed"
-            : health?.health === "partial"
-              ? "Partly refreshed"
-              : !verifiedSinceFailure &&
-                  (result?.error || health?.health === "unavailable")
-                ? "Unavailable"
-                : null;
+      : programPaused
+        ? "Stopped"
+        : signedOut
+          ? "Signed out"
+          : offline
+            ? "Offline"
+            : health?.health === "delayed"
+              ? "Delayed"
+              : health?.health === "partial"
+                ? "Partly refreshed"
+                : !verifiedSinceFailure &&
+                    (result?.error || health?.health === "unavailable")
+                  ? "Unavailable"
+                  : null;
     const issueCount = health?.unavailable_tickets ?? 0;
     const refreshingLabel = refreshing?.stopping
       ? "Canceling…"
@@ -270,7 +276,7 @@ export function useSourceSyncRows(): SyncStatusRow[] {
             canRefresh &&
             !busy &&
             (!refreshFailure || refreshFailure.action === "retry")
-          ? { label: "Retry", onClick: refresh }
+          ? { label: programPaused ? "Try again" : "Retry", onClick: refresh }
           : undefined;
     return [
       {

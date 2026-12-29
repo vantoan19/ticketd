@@ -1264,6 +1264,7 @@ function AppContent() {
         Object.keys(connectionRefreshes.running).length > 0 ||
         connectionRefreshes.active.size > 0,
       sources: sourceHealth.sources,
+      pausedProgramConnections: sourceHealth.paused_program_connections,
       connectionRefreshes,
       entries: sourceEntries,
       github: githubIntegration,

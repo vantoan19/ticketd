@@ -40,6 +40,7 @@ const TONES: Record<SourceRowStatus, StatusDotTone> = {
   "Not connected": "neutral",
   "Needs sign-in": "attention",
   Unavailable: "attention",
+  Stopped: "attention",
 };
 
 /**
@@ -74,6 +75,7 @@ export function SourcesPage({
   } = useSources();
   const {
     sources: health,
+    pausedProgramConnections,
     checkCatalogForPage,
     checkedCatalogPage,
   } = useSourceActivity();
@@ -147,7 +149,13 @@ export function SourcesPage({
     );
   }
 
-  const rows = sourceRows(entries, health, github, now);
+  const rows = sourceRows(
+    entries,
+    health,
+    github,
+    now,
+    pausedProgramConnections,
+  );
   const actionsBlocked = loading || checking || blocked;
   const firstRead = rows.length === 0 && (loading || checking);
   const failure = catalogFailure ?? githubFailure;
