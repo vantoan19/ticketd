@@ -671,7 +671,6 @@ export type BridgeCommand =
   | "workspace_instructions"
   | "workspace_location"
   | "workspace_needs_upgrade"
-  | "board_status_layout"
   | "workspace_status_columns"
   | "workspace_statuses"
   | "workspace_upgrade_state"
