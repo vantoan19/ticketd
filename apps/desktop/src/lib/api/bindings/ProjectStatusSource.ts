@@ -3,4 +3,4 @@
 /**
  * Which status set a Project uses.
  */
-export type ProjectStatusSource = "workspace" | "private";
+export type ProjectStatusSource = "workspace" | "private" | "built_in";
