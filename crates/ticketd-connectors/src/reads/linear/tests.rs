@@ -41,6 +41,7 @@ const LIMIT: usize = 3;
 const RENEW: usize = 4;
 const HANG: usize = 5;
 const EXPIRED: usize = 6;
+const PAGINATED: usize = 7;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -286,6 +287,7 @@ async fn invited_agents_and_advisers_can_only_use_current_reviewed_reads() {
     assert_eq!(fixture.service.requested.load(Ordering::SeqCst), 0);
 
     fixture.connect_key().await;
+    fixture.service.mode.store(PAGINATED, Ordering::SeqCst);
     assert_eq!(
         fixture.tools().await,
         json!([{
@@ -475,6 +477,21 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
         ),
         "notifications/initialized" | "notifications/cancelled" => {
             ("202 Accepted", "", String::new())
+        }
+        "tools/list" if mode == PAGINATED => {
+            let page: usize = request["params"]["cursor"]
+                .as_str()
+                .map(|cursor| cursor.parse().unwrap())
+                .unwrap_or(1);
+            let result = if page <= 17 {
+                json!({
+                    "tools": [],
+                    "nextCursor": (page + 1).to_string(),
+                })
+            } else {
+                json!({"tools": [{"name": "get_issue", "inputSchema": shape().input}]})
+            };
+            ("200 OK", "", rpc(result))
         }
         "tools/list" => (
             "200 OK",
