@@ -521,6 +521,7 @@ impl Workspace {
              UNION ALL
              SELECT s.id, s.chat_id, s.target, s.reason, s.recipient, s.helper_name, s.todo_id, s.todo_revision
              FROM today_chat_suggestions s LEFT JOIN today_planning_turns t ON t.id = s.turn_id
+             JOIN chats c ON c.id = s.chat_id AND c.trashed = 0 AND c.archived = 0
              WHERE s.day = ?1 AND s.state = 'visible' AND (s.turn_id IS NULL OR t.state = 'finished')",
         )?;
         let records = stmt.query_map([day.to_string()], |row| {
@@ -598,34 +599,99 @@ impl Workspace {
         Ok(self.connection.query_row(&sql, [id], |row| row.get(0))?)
     }
 
-    pub fn check_chat_suggestion_start(
+    pub fn today_start_needs_approval(&self, id: Uuid) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (
+                SELECT id FROM today_chat_suggestions WHERE id = ?1
+                UNION ALL SELECT id FROM today_suggestions WHERE id = ?1
+                UNION ALL SELECT id FROM today_planning_actions WHERE id = ?1
+            )",
+            [id.to_string()],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(super) fn check_chat_suggestion_start(
         &self,
         id: Uuid,
-        row: Option<&str>,
-        recipient: &str,
+        todo: &super::TodayTodo,
+        recipient: &PlanningHelper,
+        earlier_chat: Option<&str>,
     ) -> Result<(), Error> {
-        let saved = self.connection.query_row(
-            "SELECT todo_id, target, todo_revision, recipient, state FROM today_chat_suggestions WHERE id = ?1",
-            [id.to_string()],
-            |row| Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-            )),
-        ).optional()?;
-        if let Some((todo_id, target, revision, proposed, state)) = saved
-            && (state != "visible"
-                || row != Some(todo_id.as_str())
-                || proposed != recipient
-                || !self.is_current_chat_suggestion(
-                    &todo_id,
-                    &serde_json::from_str(&target)?,
-                    revision.as_deref(),
-                )?)
+        let id = id.to_string();
+        let recipient_id = match recipient {
+            PlanningHelper::Agent { id } | PlanningHelper::App { id } => id,
+        };
+        let saved = self
+            .connection
+            .query_row(
+                "SELECT s.todo_id, s.target, s.todo_revision, s.recipient, s.state, s.day,
+                    c.trashed = 0 AND c.archived = 0 AND (s.turn_id IS NULL OR t.state = 'finished')
+             FROM today_chat_suggestions s JOIN chats c ON c.id = s.chat_id
+             LEFT JOIN today_planning_turns t ON t.id = s.turn_id WHERE s.id = ?1
+             UNION ALL
+             SELECT NULL, s.target, NULL, s.recipient, s.state, p.day,
+                    c.trashed = 0 AND c.archived = 0 AND t.state = 'finished'
+             FROM today_suggestions s JOIN today_planning_turns t ON t.id = s.turn_id
+             JOIN today_planning_chats p ON p.chat_id = t.chat_id
+             JOIN chats c ON c.id = t.chat_id WHERE s.id = ?1",
+                [&id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, bool>(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((todo_id, target, revision, proposed, state, day, visible)) = saved {
+            if !visible
+                || earlier_chat.is_some()
+                || (todo_id.is_none() && todo.note.is_some())
+                || state != "visible"
+                || (todo_id.is_some() && day != self.today_planning_day()?.to_string())
+                || proposed.as_ref() != Some(recipient_id)
+                || todo.target != serde_json::from_str::<super::TodayTarget>(&target)?
+                || todo_id
+                    .as_ref()
+                    .is_some_and(|row| row != &todo.id || revision.as_ref() != Some(&todo.revision))
+            {
+                return Err(invalid("this suggestion is no longer available"));
+            }
+        }
+        let action = self
+            .connection
+            .query_row(
+                "SELECT a.action, a.state, a.turn_id, t.chat_id FROM today_planning_actions a
+             JOIN today_planning_turns t ON t.id = a.turn_id WHERE a.id = ?1",
+                [&id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((action, state, claim, chat)) = action
+            && (earlier_chat.is_some()
+                || state != "dispatching"
+                || !self.planning_has_claim(&chat, &claim)?
+                || serde_json::from_str::<super::PlanningAction>(&action)?
+                    != (super::PlanningAction::Give {
+                        row: todo.id.clone(),
+                        revision: todo.revision.clone(),
+                        to: recipient.clone(),
+                    }))
         {
-            return Err(invalid("this suggestion is no longer available"));
+            return Err(invalid("this planning start is no longer authorized"));
         }
         Ok(())
     }

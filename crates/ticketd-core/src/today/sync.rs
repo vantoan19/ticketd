@@ -198,7 +198,15 @@ pub(crate) fn apply(c: &Connection, record: &SyncRecord) -> Result<(), Error> {
                 super::reconcile_today_ticket(c, id)?;
             }
         }
-        SyncKind::TodayTick => super::save_tick(c, &payload(record)?)?,
+        SyncKind::TodayTick => {
+            let tick: TodayTick = payload(record)?;
+            if !tick.automatic
+                || !super::load_tick(c, &tick.todo_id, tick.day)?
+                    .is_some_and(|current| !current.automatic)
+            {
+                super::save_tick(c, &tick)?;
+            }
+        }
         SyncKind::ReviewDecision => {
             c.execute(
                 "INSERT INTO inbox_review_decisions(id, dismissed, changed_at, deferred_until)
@@ -226,6 +234,13 @@ pub(crate) fn merge<'a>(
     local: &'a SyncRecord,
     remote: &'a SyncRecord,
 ) -> Result<&'a SyncRecord, Error> {
+    if local.kind == SyncKind::TodayTick {
+        let ours: TodayTick = payload(local)?;
+        let theirs: TodayTick = payload(remote)?;
+        if ours.automatic != theirs.automatic {
+            return Ok(if ours.automatic { remote } else { local });
+        }
+    }
     if local == remote || base == Some(local) {
         return Ok(remote);
     }

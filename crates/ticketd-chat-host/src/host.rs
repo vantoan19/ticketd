@@ -13,7 +13,7 @@ use std::time::Duration;
 use ticketd_core::{
     ChatAttachmentContent, ChatInputChange, ChatInputReceipt, ChatLink, ChatMessage,
     ChatMessageNote, ChatQueueEdit, ChatSnapshot, Error, FailureKind, ManagedWorktreeUse,
-    WorkspaceGuard,
+    Workspace, WorkspaceGuard,
 };
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -139,6 +139,7 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
     matches!(
         error,
         Error::Chat(_)
+            | Error::InvalidToday(_)
             | Error::ChatNotFound(_)
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
@@ -689,6 +690,9 @@ pub struct BranchSessionRequest {
     pub recorded_settings: Option<String>,
 }
 
+/// Workspace state that must still hold when a ticket start reaches the input queue.
+pub type StartAdmission = Box<dyn FnOnce(&Workspace) -> Result<(), Error> + Send + Sync>;
+
 struct SendWithChange<'a> {
     chat_id: &'a str,
     command_id: Option<&'a str>,
@@ -697,6 +701,7 @@ struct SendWithChange<'a> {
     attachments: Vec<ChatAttachmentContent>,
     change: Option<ChatInputChange>,
     note: Option<ChatMessageNote>,
+    admission: Option<StartAdmission>,
 }
 
 impl ChatHost {
@@ -1029,6 +1034,7 @@ impl ChatHost {
             attachments,
             change: edit.map(ChatInputChange::Edit),
             note: None,
+            admission: None,
         })
         .await
     }
@@ -1052,6 +1058,7 @@ impl ChatHost {
             attachments,
             change: (!links.is_empty()).then_some(ChatInputChange::Link(links)),
             note: None,
+            admission: None,
         })
         .await?
         .into_message()
@@ -1075,6 +1082,7 @@ impl ChatHost {
             attachments,
             change: Some(ChatInputChange::Link(links)),
             note: None,
+            admission: None,
         })
         .await?
         .into_message()
@@ -1100,6 +1108,31 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission: None,
+        })
+        .await?
+        .into_message()
+        .map_err(HostError::from)
+    }
+
+    /// Sends a first input if its ticket or Today start still holds at admission.
+    pub async fn send_start(
+        &self,
+        chat_id: &str,
+        command_id: &str,
+        text: &str,
+        attachments: Vec<ChatAttachmentContent>,
+        admission: StartAdmission,
+    ) -> Result<ChatMessage, HostError> {
+        self.send_with_change(SendWithChange {
+            chat_id,
+            command_id: Some(command_id),
+            text,
+            mode: SendMode::Auto,
+            attachments,
+            change: None,
+            note: None,
+            admission: Some(admission),
         })
         .await?
         .into_message()
@@ -1212,6 +1245,7 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission,
         } = send;
         self.serving()?;
         // Warm routes preserve mailbox and takeover admission order.
@@ -1277,6 +1311,7 @@ impl ChatHost {
             attachments,
             change,
             note,
+            admission,
             reply,
         })
         .await
@@ -1371,7 +1406,19 @@ impl ChatHost {
 
     /// Lets queued input dispatch again after Stop or a problem.
     pub async fn resume_queue(&self, chat_id: &str) -> Result<(), HostError> {
-        self.ask(chat_id, Command::ResumeQueue).await
+        self.ask(chat_id, |reply| Command::ResumeQueue(None, reply))
+            .await
+    }
+
+    pub async fn resume_start_queue(
+        &self,
+        chat_id: &str,
+        admission: StartAdmission,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| {
+            Command::ResumeQueue(Some(admission), reply)
+        })
+        .await
     }
 
     /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if

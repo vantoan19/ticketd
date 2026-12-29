@@ -117,6 +117,7 @@ pub(crate) enum Command {
         attachments: Vec<ChatAttachmentContent>,
         change: Option<ChatInputChange>,
         note: Option<ChatMessageNote>,
+        admission: Option<crate::StartAdmission>,
         reply: Reply<ChatInputReceipt>,
     },
     ScheduleSaved {
@@ -146,7 +147,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     RecoverStorage(Reply<()>),
-    ResumeQueue(Reply<()>),
+    ResumeQueue(Option<crate::StartAdmission>, Reply<()>),
     ScheduleReviewHandoff(Reply<()>),
     /// The person asked for one queued input to go out now, ahead of the queue.
     SendQueuedNow {
@@ -1217,7 +1218,7 @@ impl Supervisor {
                 *mode = SendMode::Queue;
                 Some(command)
             }
-            Command::ResumeQueue(reply)
+            Command::ResumeQueue(_, reply)
             | Command::SendQueuedNow { reply, .. }
             | Command::Resend { reply, .. }
             | Command::Resume { reply, .. }
@@ -1315,6 +1316,7 @@ impl Supervisor {
                 attachments,
                 change,
                 note,
+                admission,
                 reply,
             } => {
                 let input = Arc::new(UserInput {
@@ -1324,7 +1326,7 @@ impl Supervisor {
                     change,
                     note,
                 });
-                let result = self.send(mode, input).await;
+                let result = self.send_with_admission(mode, input, admission).await;
                 let _ = reply.send(result);
             }
             Command::ScheduleSaved { message_id, reply } => {
@@ -1398,8 +1400,8 @@ impl Supervisor {
                 }
                 let _ = reply.send(self.recover_pending_storage().await);
             }
-            Command::ResumeQueue(reply) => {
-                let _ = reply.send(self.resume_queue().await);
+            Command::ResumeQueue(admission, reply) => {
+                let _ = reply.send(self.resume_queue(admission).await);
             }
             Command::ContinueAfterLimit(reply) => {
                 let _ = reply.send(self.continue_after_limit().await);
@@ -1721,10 +1723,20 @@ impl Supervisor {
         snapshot.items.splice(..0, missing);
     }
 
+    #[cfg(test)]
     async fn send(
         &mut self,
         mode: SendMode,
         input: Arc<UserInput>,
+    ) -> Result<ChatInputReceipt, HostError> {
+        self.send_with_admission(mode, input, None).await
+    }
+
+    async fn send_with_admission(
+        &mut self,
+        mode: SendMode,
+        input: Arc<UserInput>,
+        admission: Option<crate::StartAdmission>,
     ) -> Result<ChatInputReceipt, HostError> {
         let stop_revision = self.stop_revision;
         // An already saved edit must return the original receipt even when
@@ -1793,13 +1805,24 @@ impl Supervisor {
         let auto = mode == SendMode::Auto;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
-                let (receipt, linked) = core.save_chat_input_with_change(
-                    input.command_id.as_deref(),
-                    &chat,
-                    &input.text,
-                    &input.attachments,
-                    input.change.as_ref(),
-                )?;
+                let (receipt, linked) = if let Some(check) = admission {
+                    core.save_chat_input_checked(
+                        input.command_id.as_deref(),
+                        &chat,
+                        &input.text,
+                        &input.attachments,
+                        input.change.as_ref(),
+                        check,
+                    )?
+                } else {
+                    core.save_chat_input_with_change(
+                        input.command_id.as_deref(),
+                        &chat,
+                        &input.text,
+                        &input.attachments,
+                        input.change.as_ref(),
+                    )?
+                };
                 if let Some(note) = &input.note {
                     core.record_chat_message_note(&chat, &receipt.id, note)?;
                 }
@@ -1993,7 +2016,10 @@ impl Supervisor {
         }) == Some(false)
     }
 
-    async fn resume_queue(&mut self) -> Result<(), HostError> {
+    async fn resume_queue(
+        &mut self,
+        admission: Option<crate::StartAdmission>,
+    ) -> Result<(), HostError> {
         let stop_revision = self.stop_revision;
         self.recover_pending_storage().await?;
         self.confirm_permission_restart_cleanup().await?;
@@ -2030,7 +2056,11 @@ impl Supervisor {
         let check = superseded.clone();
         let result = self
             .write_workspace_command(move |core| {
-                core.resume_chat_queue_if(&chat, || !check.load(Ordering::SeqCst))
+                let current = || !check.load(Ordering::SeqCst);
+                match admission {
+                    Some(admit) => core.resume_chat_queue_checked(&chat, current, admit),
+                    None => core.resume_chat_queue_if(&chat, current),
+                }
             })
             .await;
         self.queue_resume_superseded = None;
@@ -5987,6 +6017,7 @@ mod tests {
                 attachments: Vec::new(),
                 change: None,
                 note: None,
+                admission: None,
                 reply,
             })
             .await
@@ -6005,7 +6036,10 @@ mod tests {
                 .save_chat_input(None, &chat.id, "Previously queued")
                 .unwrap();
             let (reply, old_resume) = oneshot::channel();
-            commands.send(Command::ResumeQueue(reply)).await.unwrap();
+            commands
+                .send(Command::ResumeQueue(None, reply))
+                .await
+                .unwrap();
             let (reply, old_send_now) = oneshot::channel();
             commands
                 .send(Command::SendQueuedNow {
@@ -6023,6 +6057,7 @@ mod tests {
                     attachments: Vec::new(),
                     change: None,
                     note: None,
+                    admission: None,
                     reply,
                 })
                 .await
@@ -6140,7 +6175,10 @@ mod tests {
             timeout(Duration::from_secs(5), async {
                 loop {
                     let (reply, fresh_resume) = oneshot::channel();
-                    commands.send(Command::ResumeQueue(reply)).await.unwrap();
+                    commands
+                        .send(Command::ResumeQueue(None, reply))
+                        .await
+                        .unwrap();
                     match fresh_resume.await.unwrap() {
                         Ok(()) => break,
                         Err(HostError::Working) => {
@@ -6558,7 +6596,7 @@ mod tests {
             open_workspace()
         });
 
-        let (resumed, ()) = tokio::join!(supervisor.resume_queue(), async {
+        let (resumed, ()) = tokio::join!(supervisor.resume_queue(None), async {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             while matches!(waiting.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
                 assert!(
@@ -7805,7 +7843,7 @@ mod tests {
         supervisor.on_dispatched(DispatchOutcome::Written);
 
         supervisor.wait_for_save().await.unwrap();
-        supervisor.resume_queue().await.unwrap();
+        supervisor.resume_queue(None).await.unwrap();
         supervisor.pump().await;
         assert_eq!(supervisor.links.pending_text(), Some("new links"));
     }
@@ -7976,7 +8014,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            supervisor.resume_queue().await,
+            supervisor.resume_queue(None).await,
             Err(HostError::Harness(Problem {
                 kind: crate::ProblemKind::LoginRequired,
                 ..
@@ -8985,7 +9023,7 @@ mod tests {
         assert_eq!(live.activity, Activity::Idle);
         assert!(!live.waking);
 
-        supervisor.resume_queue().await.unwrap();
+        supervisor.resume_queue(None).await.unwrap();
         supervisor.pump().await;
         assert!(supervisor.dispatching.is_some());
         assert_eq!(supervisor.live().activity, Activity::Working);

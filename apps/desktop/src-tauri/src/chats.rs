@@ -2737,7 +2737,7 @@ impl Chats {
         self: &Arc<Self>,
         input: NewChatInput,
         follows: Option<participation::Follows>,
-        today: Option<today::TodayDispatch<'_>>,
+        today: Option<today::TodayDispatch>,
     ) -> Outcome<Created> {
         let generation = lock(&self.restore_state).generation;
         let host = self.host()?;
@@ -3046,7 +3046,13 @@ impl Chats {
                 workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
             }
         }
-        let on_ticket = matches!(follows, Some(participation::Follows::Ticket { .. }));
+        let ticket_start = match &follows {
+            Some(participation::Follows::Ticket {
+                ticket_id,
+                agent_id,
+            }) => Some((ticket_id.clone(), agent_id.clone())),
+            _ => None,
+        };
         if !input.notes.is_empty() {
             self.workspace()?
                 .prepare_chat_input_notes(&first, &chat.id, &input.notes)?;
@@ -3056,10 +3062,10 @@ impl Chats {
         }
         if let Some(today) = &today {
             let mut workspace = self.workspace()?;
-            workspace.bind_today_chat_start(today.request, &chat.id)?;
-            workspace.check_today_start_revision(today.row, today.revision)?;
+            workspace.bind_today_chat_start(today.input.request_id, &chat.id)?;
+            today.check(&workspace, &chat.id)?;
             if follows.is_none()
-                && let Some(agent) = today.agent
+                && let Some(agent) = today.input.agent_id()
             {
                 workspace.prepare_chat_input(&first, &chat.id, Some(agent), &[])?;
             }
@@ -3104,7 +3110,7 @@ impl Chats {
                     failed(format!("The agent couldn’t start. {error}"))
                         .with_worktree(id, &chat.execution_folder)
                 })?;
-        } else if on_ticket || today.is_some() {
+        } else if ticket_start.is_some() || today.is_some() {
             // A start says why the Agent couldn't start, so its app opens first.
             host.prepare_first_send(&chat.id, picks)
                 .await
@@ -3114,19 +3120,32 @@ impl Chats {
                 .await
                 .map_err(ChatFailure::from)?;
         }
-        if let Some(today) = &today {
-            self.workspace()?
-                .check_today_start_revision(today.row, today.revision)?;
-        }
-        let sent = host
-            .send_with_attachments(
-                &chat.id,
-                Some(&first),
-                &message,
-                SendMode::Auto,
-                attachments,
-            )
-            .await;
+        self.check_new_chat_generation(generation)?;
+        let admission = match (today, ticket_start) {
+            (Some(today), _) => Some(today.admission(chat.id.clone())),
+            (_, Some((ticket, agent))) => Some(participation::ticket_start_admission(
+                ticket,
+                agent,
+                chat.id.clone(),
+            )),
+            _ => None,
+        };
+        let sent = match admission {
+            Some(check) => {
+                host.send_start(&chat.id, &first, &message, attachments, check)
+                    .await
+            }
+            None => {
+                host.send_with_attachments(
+                    &chat.id,
+                    Some(&first),
+                    &message,
+                    SendMode::Auto,
+                    attachments,
+                )
+                .await
+            }
+        };
         if let Some(id) = worktree_id {
             sent.map_err(|error| {
                 ChatFailure::from(error).with_worktree(id, &chat.execution_folder)

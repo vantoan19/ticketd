@@ -161,30 +161,45 @@ fn page(mut items: Vec<TodayChoice>, limit: u32) -> TodayChoices {
 pub(super) fn available_ticket_sql() -> String {
     format!(
         "AND NOT {}
-                   AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-                                  WHERE d.dependent_id = t.id AND {})
-                   AND NOT EXISTS(SELECT 1 FROM automation_runs a
-                                  WHERE a.ticket_id = t.id AND a.status IN ('queued', 'running'))
-                   AND NOT EXISTS(SELECT 1 FROM chat_links l
-                                  JOIN chats c ON c.id = l.chat_id AND c.trashed = 0 AND c.archived = 0
-                                  JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
-                                  WHERE l.kind = 'ticket' AND l.target_id = t.id)
-                   AND NOT EXISTS(SELECT 1 FROM ticket_work_attempts w
-                                  LEFT JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
-                                  LEFT JOIN chat_sub_agent_runs run ON run.id = w.sub_agent_run_id AND run.state = 'running'
-                                  WHERE w.ticket_id = t.id AND w.state = 'working'
-                                    AND (run.id IS NOT NULL OR (w.sub_agent_run_id IS NULL AND turn.id IS NOT NULL)))
-                   AND NOT EXISTS(SELECT 1 FROM record_origins o
-                                  WHERE o.ticket_id = t.id AND t.status = 'In progress'
-                                    AND o.channel = 'command_line' AND o.actor IS NOT NULL
-                                    AND o.actor COLLATE NOCASE NOT IN ('local-person', 'person')
-                                    AND julianday(o.created_at) > julianday('now', '-12 hours'))
-                   AND NOT EXISTS(SELECT 1 FROM today_todos x
-                                  WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
-                                    AND json_extract(x.payload, '$.target.id') = t.id AND json_extract(x.payload, '$.deleted_at') IS NULL
-                                    AND json_type(x.payload, '$.delegation') = 'object'
-                                    AND COALESCE(json_extract(x.payload, '$.delegation.answered'), 0) = 0)",
+         AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                        WHERE d.dependent_id = t.id AND {})
+         AND {}
+         AND NOT EXISTS(SELECT 1 FROM today_todos x
+                        WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
+                          AND json_extract(x.payload, '$.target.id') = t.id
+                          AND json_extract(x.payload, '$.deleted_at') IS NULL
+                          AND json_type(x.payload, '$.delegation') = 'object'
+                          AND COALESCE(json_extract(x.payload, '$.delegation.answered'), 0) = 0)",
         crate::source::held_sql("t.id"),
         readiness::unresolved_sql("b.status"),
+        idle_ticket_sql("NULL", "NULL", "NULL"),
+    )
+}
+
+// The expressions are SQL literals or parameters supplied by the caller.
+pub(super) fn idle_ticket_sql(own: &str, earlier: &str, collaborator: &str) -> String {
+    format!(
+        "NOT EXISTS(SELECT 1 FROM automation_runs a
+                    WHERE a.ticket_id = t.id AND a.status IN ('queued', 'running'))
+         AND NOT EXISTS(SELECT 1 FROM chat_links l
+                        JOIN chats c ON c.id = l.chat_id AND c.trashed = 0 AND c.archived = 0
+                        JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
+                        LEFT JOIN chat_ticket_starts s ON s.chat_id = c.id
+                        WHERE l.kind = 'ticket' AND l.target_id = t.id
+                          AND c.id IS NOT {own} AND c.id IS NOT {earlier}
+                          AND ({collaborator} IS NULL OR s.agent_id IS NULL OR s.agent_id = {collaborator}))
+         AND NOT EXISTS(SELECT 1 FROM ticket_work_attempts w
+                        LEFT JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
+                        LEFT JOIN chat_sub_agent_runs run ON run.id = w.sub_agent_run_id AND run.state = 'running'
+                        LEFT JOIN chat_ticket_starts s ON s.chat_id = w.chat_id
+                        WHERE w.ticket_id = t.id AND w.state = 'working'
+                          AND w.chat_id IS NOT {own} AND w.chat_id IS NOT {earlier}
+                          AND ({collaborator} IS NULL OR s.agent_id IS NULL OR s.agent_id = {collaborator})
+                          AND (run.id IS NOT NULL OR (w.sub_agent_run_id IS NULL AND turn.id IS NOT NULL)))
+         AND NOT EXISTS(SELECT 1 FROM record_origins o
+                        WHERE o.ticket_id = t.id AND t.status = 'In progress'
+                          AND o.channel = 'command_line' AND o.actor IS NOT NULL
+                          AND o.actor COLLATE NOCASE NOT IN ('local-person', 'person')
+                          AND julianday(o.created_at) > julianday('now', '-12 hours'))"
     )
 }

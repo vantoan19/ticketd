@@ -86,6 +86,14 @@ pub struct InboxAttention {
     pub reviews: Vec<ReviewState>,
     /// The reminder each ticket with a reminder entry has now.
     pub reminders: Vec<ReminderState>,
+    /// Tickets where a command, Automation or another computer still owns work.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub busy_tickets: Vec<String>,
+    /// Live status for linked answers, independent of when the Chat last changed.
+    #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed_chat_tickets: Vec<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -742,10 +750,20 @@ impl Workspace {
                 })?
                 .collect::<Result<_, _>>()?;
             review_cycles::overlay(connection, &mut entries, &mut reviews)?;
+            let busy_tickets = self.today_non_chat_work()?;
+            let mut statement = connection.prepare_cached(
+                "SELECT DISTINCT t.reference FROM chat_links l JOIN tickets t ON t.id = l.target_id
+                 WHERE l.kind = 'ticket' AND (t.trashed = 1 OR t.status NOT IN ('Todo', 'In progress'))"
+            )?;
+            let closed_chat_tickets = statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
             Ok(InboxAttention {
                 entries,
                 reviews,
                 reminders,
+                busy_tickets,
+                closed_chat_tickets,
             })
         })
     }

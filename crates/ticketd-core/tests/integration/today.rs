@@ -300,11 +300,10 @@ fn a_completion_syncs_when_the_finishing_desk_never_saw_the_todo() {
     };
     devices.sync(0);
     devices.sync(1);
-    let day = TodayBucket::Date(
-        devices.workspaces[0]
-            .today_day(chrono::Local::now())
-            .unwrap(),
-    );
+    let rollback_day = devices.workspaces[1]
+        .today_day(chrono::Local::now() + chrono::TimeDelta::days(2))
+        .unwrap();
+    let day = TodayBucket::Date(rollback_day);
     let added = change(
         &mut devices.workspaces[0],
         "add privately",
@@ -329,7 +328,16 @@ fn a_completion_syncs_when_the_finishing_desk_never_saw_the_todo() {
         .tick
         .unwrap();
     assert!(first.done && first.automatic);
+    assert_eq!(first.day, rollback_day);
     assert_eq!(first.todo_id, added.todo.id);
+    let receiving_zone = chrono::FixedOffset::west_opt(11 * 3_600).unwrap();
+    assert_eq!(
+        devices.workspaces[0]
+            .today_completed_tickets(rollback_day, receiving_zone)
+            .unwrap()[0]
+            .reference,
+        ticket.reference,
+    );
     assert_eq!(
         devices.workspaces[1]
             .today_list(day)
@@ -771,6 +779,10 @@ fn recent_cli_work_and_synced_delegations_stay_out_of_ready() {
         Some(free.reference.as_str())
     );
     assert!(workspace.today_todo_for_start(&added.todo.id).is_err());
+    let busy = workspace.inbox_attention().unwrap().busy_tickets;
+    assert_eq!(busy.len(), 2);
+    assert!(busy.contains(&cli.reference));
+    assert!(busy.contains(&delegated.reference));
 
     let blocked = change(
         &mut workspace,
@@ -850,8 +862,12 @@ fn today_paste_links_exact_references_and_undo_leaves_an_existing_row() {
 fn a_ticket_ticks_its_todo_until_reopened_on_the_same_day() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
-    let day =
-        ticketd_core::today::TodayBucket::Date(workspace.today_day(chrono::Local::now()).unwrap());
+    // Advance the displayed day and then record the changes at the earlier wall clock.
+    let day = TodayBucket::Date(
+        workspace
+            .today_day(chrono::Local::now() + chrono::TimeDelta::days(2))
+            .unwrap(),
+    );
     let ticket = workspace.create_ticket("Prepare proof").unwrap();
     change(
         &mut workspace,
@@ -972,9 +988,27 @@ fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
             tomorrow: false,
         },
     );
+    let second = change(
+        &mut workspace,
+        "check",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "Check the print run".into(),
+            },
+            note: None,
+            day: Some(TodayBucket::Date(day)),
+            tomorrow: false,
+        },
+    );
     workspace
         .set_reminder(&ticket.reference, Some(&at(12).to_rfc3339()))
         .unwrap();
+    let before_due = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(11))
+        .unwrap();
+    assert_eq!(before_due[0].todo.id, row.todo.id);
+    assert_eq!(before_due[1].todo.id, second.todo.id);
+    assert!(before_due[2].reminder.as_ref().unwrap().standalone);
     let rows = workspace
         .today_desktop_rows(TodayBucket::Date(day), true, at(13))
         .unwrap();
@@ -1041,7 +1075,7 @@ fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
             .today_desktop_rows(TodayBucket::Date(day), true, at(15))
             .unwrap()
             .len(),
-        2
+        3
     );
 }
 
@@ -1078,6 +1112,12 @@ fn past_keeps_the_completed_day_for_an_unlisted_ticket_reopened_later() {
             (&completed_at, &ticket.id),
         )
         .unwrap();
+    fixture
+        .execute(
+            "UPDATE record_origins SET today_day = ?1 WHERE ticket_id = ?2 AND to_status = 'Done'",
+            (yesterday.to_string(), &ticket.id),
+        )
+        .unwrap();
     drop(fixture);
     workspace
         .change_ticket(
@@ -1088,7 +1128,33 @@ fn past_keeps_the_completed_day_for_an_unlisted_ticket_reopened_later() {
             },
         )
         .unwrap();
-    let past = workspace.today_past(today, 0, 3).unwrap();
+    let older = yesterday.pred_opt().unwrap();
+    let added = change(
+        &mut workspace,
+        "old",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "Write the caption".into(),
+            },
+            note: None,
+            day: Some(TodayBucket::Date(older)),
+            tomorrow: false,
+        },
+    );
+    change(
+        &mut workspace,
+        "tick old",
+        TodayAction::Done {
+            row: added.todo.id,
+            day: Some(TodayBucket::Date(older)),
+            undo: false,
+        },
+    );
+    let past = workspace.today_past(today, 0, 1).unwrap();
+    assert_eq!(past.len(), 1);
+    let second = workspace.today_past(today, 1, 1).unwrap();
+    assert_eq!(second[0].day, older);
+    assert_eq!(second[0].rows[0].source.title, "Write the caption");
     assert_eq!(past[0].day, yesterday);
     assert!(past[0].rows.is_empty());
     assert_eq!(past[0].completed_tickets[0].reference, ticket.reference);
@@ -1667,5 +1733,69 @@ fn planning_authority_requires_unique_names_and_respects_explicit_ids() {
         .unwrap();
     assert!(
         matches!(action, PlanningAction::Answer { question, text, .. } if question == "second-question" && text == "Oak")
+    );
+}
+
+#[test]
+fn skipping_a_chat_suggestion_suppresses_edits_for_the_rest_of_the_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("suggestions.sqlite3")).unwrap();
+    let chat = ws
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let day = ws.today_planning_day().unwrap();
+    let todo = change(
+        &mut ws,
+        "add",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "Call the printer".into(),
+            },
+            note: None,
+            day: None,
+            tomorrow: false,
+        },
+    )
+    .todo;
+    let first = uuid::Uuid::new_v4();
+    ws.request_planning_give(&chat.id, None, first, &todo.id, "codex")
+        .unwrap();
+    ws.decide_day_suggestion(&first.to_string(), false).unwrap();
+    let edited = change(
+        &mut ws,
+        "edit",
+        TodayAction::Change {
+            row: todo.id.clone(),
+            words: None,
+            note: Some("Explain the edits".into()),
+            day: None,
+            tomorrow: false,
+            before: None,
+            after: None,
+        },
+    )
+    .todo;
+    ws.request_planning_give(&chat.id, None, uuid::Uuid::new_v4(), &todo.id, "codex")
+        .unwrap();
+    assert!(ws.day_suggestions(day).unwrap().is_empty());
+    assert!(
+        ws.check_today_start(
+            first,
+            &todo.id,
+            &ticketd_core::today::PlanningHelper::App { id: "codex".into() },
+            Some(&edited.revision),
+            None,
+            None,
+        )
+        .is_err()
     );
 }

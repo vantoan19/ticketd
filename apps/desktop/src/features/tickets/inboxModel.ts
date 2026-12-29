@@ -127,6 +127,8 @@ export function snoozeInstant(choice: SnoozeChoice, now: Date): string {
 }
 
 export type AttentionContext = {
+  busyTickets?: ReadonlySet<string>;
+  closedChatTickets?: ReadonlySet<string>;
   statuses: ReadonlyMap<string, string>;
   /** The Project status each reviewed ticket shows now. */
   projectStatuses?: ReadonlyMap<
@@ -179,6 +181,30 @@ type InboxProjection = AttentionContext & {
   chats: ChatSummary[];
 };
 
+function busyInboxTickets(
+  chats: readonly ChatSummary[],
+  references: ReadonlySet<string> | undefined,
+  now: number,
+) {
+  const busy = new Set(
+    chats
+      .filter(
+        (chat) =>
+          chat.retention === "active" &&
+          !chat.planning &&
+          !chat.sub_agent &&
+          !askingChat(chat) &&
+          (chat.status.rank === "working" ||
+            chat.status.rank === "monitoring" ||
+            (chat.problem === "usage_limit" &&
+              (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now))),
+      )
+      .flatMap((chat) => [...chatTicketReferences(chat)]),
+  );
+  for (const reference of references ?? []) busy.add(reference);
+  return busy;
+}
+
 export function projectInboxAttention(attention: InboxProjection, now: number) {
   const waiting = attention.waitingChats.filter(
     (chat) =>
@@ -197,21 +223,7 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
       .filter(askingChat)
       .flatMap((chat) => [...chatTicketReferences(chat)]),
   );
-  const busy = new Set(
-    attention.chats
-      .filter(
-        (chat) =>
-          chat.retention === "active" &&
-          !chat.planning &&
-          !chat.sub_agent &&
-          !askingChat(chat) &&
-          (chat.status.rank === "working" ||
-            chat.status.rank === "monitoring" ||
-            (chat.problem === "usage_limit" &&
-              (chat.continue_at || (chat.limit_resets_at ?? 0) * 1000 > now))),
-      )
-      .flatMap((chat) => [...chatTicketReferences(chat)]),
-  );
+  const busy = busyInboxTickets(attention.chats, attention.busyTickets, now);
   const instant = new Date(now);
   const reviews = new Map(
     attention.entries.flatMap((entry) => {
@@ -258,27 +270,66 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
   for (const chat of attention.chats) {
     if (!delegatedAnswer(chat, now) || waitingIds.has(chat.id)) continue;
     const references = [...chatTicketReferences(chat)];
-    if (references.some((reference) => occupied.has(reference))) continue;
+    if (
+      references.some(
+        (reference) =>
+          occupied.has(reference) ||
+          attention.closedChatTickets?.has(reference),
+      )
+    )
+      continue;
     waitingChats.push(chat);
     waitingIds.add(chat.id);
   }
   return {
     entries,
     waitingChats,
-    needsCount:
-      waitingChats.length +
-      countAttentionEntries(entries, attention, new Date(now)),
+    needsCount: countInboxNeeds(
+      entries,
+      waitingChats,
+      attention,
+      instant,
+      busy,
+    ),
   };
 }
 
-export function countAttentionEntries(
+export function countInboxNeeds(
+  entries: readonly Entry[],
+  chats: readonly ChatSummary[],
+  context: AttentionContext & { chats?: readonly ChatSummary[] },
+  now: Date,
+  busy = busyInboxTickets(
+    context.chats ?? [],
+    context.busyTickets,
+    now.getTime(),
+  ),
+) {
+  const occupied = new Set(busy);
+  for (const chat of chats) {
+    for (const reference of chatTicketReferences(chat)) occupied.add(reference);
+  }
+  for (const entry of entries) {
+    if (entry.kind !== "reminder" && needsYou(entry, context, now))
+      occupied.add(entry.reference);
+  }
+  return chats.length + countAttentionEntries(entries, context, now, occupied);
+}
+
+function countAttentionEntries(
   entries: readonly Entry[],
   context: AttentionContext,
   now: Date,
+  occupied: ReadonlySet<string>,
 ) {
   const keys = new Set<string>();
   for (const entry of entries) {
     if (!needsYou(entry, context, now)) continue;
+    if (entry.kind === "reminder") {
+      if (!occupied.has(entry.reference))
+        keys.add(`reminder:${entry.reference}`);
+      continue;
+    }
     const plan = entry.review_cycle?.plan_id;
     keys.add(plan ? `plan:${plan}` : `entry:${entry.id}`);
   }

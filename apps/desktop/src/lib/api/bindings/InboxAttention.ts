@@ -19,4 +19,12 @@ reviews: Array<ReviewState>,
 /**
  * The reminder each ticket with a reminder entry has now.
  */
-reminders: Array<ReminderState>, };
+reminders: Array<ReminderState>,
+/**
+ * Tickets where a command, Automation or another computer still owns work.
+ */
+busy_tickets?: Array<string>,
+/**
+ * Live status for linked answers, independent of when the Chat last changed.
+ */
+closed_chat_tickets?: Array<string>, };

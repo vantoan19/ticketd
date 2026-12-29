@@ -653,8 +653,9 @@ impl Workspace {
                 "INSERT INTO today_chat_suggestions
                  SELECT ?1, ?2, ?3, ?4, 'Suggested agent start', ?5, ?6, 'visible', ?7, ?8, ?9
                  WHERE NOT EXISTS (
-                     SELECT 1 FROM today_chat_suggestions WHERE day = ?3 AND target = ?4
-                         AND recipient = ?5 AND todo_revision = ?9
+                     SELECT 1 FROM today_chat_suggestions WHERE day = ?3 AND recipient = ?5
+                       AND ((target = ?4 AND todo_revision = ?9)
+                            OR (state = 'skipped' AND (target = ?4 OR todo_id = ?8)))
                  ) ON CONFLICT(id) DO NOTHING",
                 params![
                     id.to_string(),

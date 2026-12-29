@@ -80,7 +80,7 @@ import {
   entryNoun,
   attentionGroup,
   needsYou,
-  countAttentionEntries,
+  countInboxNeeds,
   projectInboxAttention,
   delegatedAnswer,
   olderReview,
@@ -1001,9 +1001,12 @@ function InboxContent({
         newChats.length +
         sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length
       : 0;
-  const newNeedsYou =
-    newChats.length +
-    countAttentionEntries(newEntries, attention, new Date(liveNow));
+  const newNeedsYou = countInboxNeeds(
+    newEntries,
+    newChats,
+    attention,
+    new Date(liveNow),
+  );
   // Holding waits for both reads: an unread list would hold nothing at all.
   arrivalHold.settle(
     {
@@ -1118,6 +1121,18 @@ function InboxContent({
   const olderPlanReviews = reviewsByPlan(older);
   const planGroups = (group: string) =>
     group === OLDER_REVIEWS ? olderPlanReviews : planReviews;
+  const orderedGroups = groups.map(
+    ([group, items]) =>
+      [
+        group,
+        group === "Needs you"
+          ? mergeWaitingChats(items, projection.waitingChats, now)
+          : group === CONFLICT_GROUP && !allConflicts
+            ? items.slice(0, GROUPED_CONFLICTS)
+            : items,
+        items,
+      ] as const,
+  );
   const arrivals = useNewEntries(
     [
       ...projection.waitingChats.map((chat) => `chat:${chat.id}`),
@@ -1169,14 +1184,12 @@ function InboxContent({
     );
   }
   const queue: TriageSelection[] = [
-    ...projection.waitingChats.map((chat) => ({
-      kind: "chat" as const,
-      chat,
-    })),
-    ...groups.flatMap(([group, items]) =>
+    ...orderedGroups.flatMap(([group, items]) =>
       group === OLDER_REVIEWS && !olderOpen
         ? []
-        : items.flatMap((entry) => {
+        : items.flatMap<TriageSelection>((entry) => {
+            if ("chat" in entry)
+              return [{ kind: "chat" as const, chat: entry.chat }];
             if ("summary" in entry) return [];
             const id = entry.review_cycle?.plan_id;
             const members = id
@@ -1667,7 +1680,7 @@ function InboxContent({
               }
             />
           ))}
-        {groups.map(([group, items]) => (
+        {orderedGroups.map(([group, ordered, items]) => (
           <section
             key={group}
             className={group === CONFLICT_GROUP ? "inbox-conflicts" : undefined}
@@ -1692,22 +1705,27 @@ function InboxContent({
                 group
               )}
               <Count>
-                {items.reduce(
-                  (total, item) =>
-                    total +
-                    ("summary" in item
-                      ? 1
-                      : item.review_cycle?.plan_id
-                        ? Number(
-                            planGroups(group).get(
-                              item.review_cycle.plan_id,
-                            )?.[0]?.id === item.id,
-                          )
-                        : rowEntries(item).length),
-                  0,
-                ) +
-                  (hiddenCounts.get(group) ?? 0) +
-                  (group === "Needs you" ? projection.waitingChats.length : 0)}
+                {group === "Needs you"
+                  ? countInboxNeeds(
+                      urgent,
+                      projection.waitingChats,
+                      projection,
+                      new Date(now),
+                    ) + items.filter((item) => "summary" in item).length
+                  : items.reduce(
+                      (total, item) =>
+                        total +
+                        ("summary" in item
+                          ? 1
+                          : item.review_cycle?.plan_id
+                            ? Number(
+                                planGroups(group).get(
+                                  item.review_cycle.plan_id,
+                                )?.[0]?.id === item.id,
+                              )
+                            : rowEntries(item).length),
+                      0,
+                    ) + (hiddenCounts.get(group) ?? 0)}
               </Count>
               {group === OLDER_REVIEWS && olderOpen && (
                 <Button
@@ -1734,12 +1752,7 @@ function InboxContent({
               id={group === OLDER_REVIEWS ? "older-review-rows" : undefined}
               hidden={group === OLDER_REVIEWS && !olderOpen}
             >
-              {(group === "Needs you"
-                ? mergeWaitingChats(items, projection.waitingChats, now)
-                : group === CONFLICT_GROUP && !allConflicts
-                  ? items.slice(0, GROUPED_CONFLICTS)
-                  : items
-              ).map((e) => {
+              {ordered.map((e) => {
                 if ("chat" in e) return renderWaitingChat(e.chat);
                 if ("summary" in e)
                   return (

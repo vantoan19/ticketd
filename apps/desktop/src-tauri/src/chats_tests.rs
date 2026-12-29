@@ -11604,6 +11604,10 @@ async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
             },
         )
         .unwrap();
+    workspace
+        .set_reminder(&ticket.reference, Some("2020-01-01T00:00:00Z"))
+        .unwrap();
+    workspace.deliver_due_reminders().unwrap();
     assert_eq!(today::inbox_badges(&workspace, &[]).unwrap(), (1, 1));
 
     let (_, rows, _) = f.chats.overview_digest().unwrap();
@@ -11619,6 +11623,39 @@ async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
         today::inbox_badges(&workspace, &[question, approval]).unwrap(),
         (2, 1)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_refuses_to_send_when_a_ticket_gets_blocked_while_the_app_opens() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let input = today_start(
+        &f,
+        TodayTarget::ticket(&ticket.reference),
+        None,
+        today::Recipient::Agent { id: agent },
+    );
+    let opening = f.fake.hold_next_open();
+    let chats = Arc::clone(&f.chats);
+    let started = tokio::spawn(async move { chats.give_today(input).await });
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_open_attempts(1))
+        .await
+        .expect("the app is opening");
+    let blocker = f.core().create_ticket("Approve release").unwrap();
+    f.core()
+        .add_dependency(&blocker.reference, &ticket.reference, None)
+        .unwrap();
+    opening.send(()).unwrap();
+    assert!(
+        started
+            .await
+            .unwrap()
+            .unwrap_err()
+            .message
+            .contains("blocker")
+    );
+    assert!(f.submitted().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -11667,6 +11704,42 @@ async fn upcoming_delegation_moves_only_after_a_chat_reply() {
         f.core().today_todo_for_start(&row).unwrap().bucket,
         TodayBucket::Date(day)
     );
+    let rescheduled = TodayBucket::Date(day.succ_opt().unwrap().succ_opt().unwrap());
+    f.core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Change {
+                    row: row.clone(),
+                    words: None,
+                    note: None,
+                    day: Some(rescheduled),
+                    tomorrow: false,
+                    before: None,
+                    after: None,
+                },
+            },
+        )
+        .unwrap();
+    f.core()
+        .today_day(
+            day.succ_opt()
+                .unwrap()
+                .and_hms_opt(8, 0, 0)
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .single()
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(
+        f.chats.today_start_status(&started.chat_id).unwrap(),
+        today::TodayStartStatus::Started
+    ));
+    assert_eq!(
+        f.core().today_todo_for_start(&row).unwrap().bucket,
+        rescheduled
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -11705,6 +11778,45 @@ async fn today_does_not_retry_a_saved_start_with_an_outdated_note() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn today_pending_suggestion_cannot_be_replayed_after_skip() {
+    use ticketd_core::today::TodayTarget;
+    let f = Fixture::new().await;
+    let source = f.chat().await;
+    let before = f.submitted().len();
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the stock".into(),
+        },
+        None,
+        today::Recipient::App { id: "codex".into() },
+    );
+    f.core()
+        .request_planning_give(
+            &source,
+            None,
+            input.request_id,
+            input.row.as_deref().unwrap(),
+            "codex",
+        )
+        .unwrap();
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    assert!(f.chats.give_today(input.clone()).await.is_err());
+    assert!(
+        f.core()
+            .today_chat_start(input.request_id)
+            .unwrap()
+            .is_some()
+    );
+    f.core()
+        .decide_day_suggestion(&input.request_id.to_string(), false)
+        .unwrap();
+    let refused = f.chats.give_today(input).await.unwrap_err();
+    assert!(refused.message.contains("suggestion"));
+    assert_eq!(f.submitted().len(), before);
+}
+
+#[tokio::test(start_paused = true)]
 async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
     use ticketd_core::today::TodayTarget;
     let f = Fixture::new().await;
@@ -11731,9 +11843,16 @@ async fn today_saved_agent_assignment_and_retry_start_exactly_one_chat() {
         .pop()
         .unwrap();
 
-    let started = f.chats.give_today(input.clone()).await.unwrap();
+    let retry = today::TodayGiveInput {
+        request_id: uuid::Uuid::new_v4(),
+        ..input.clone()
+    };
+    let started = f.chats.give_today(retry).await.unwrap();
+    wait_until("the reused Chat submits its first message", || {
+        !f.submitted().is_empty()
+    })
+    .await;
     let again = f.chats.give_today(input).await.unwrap();
-    settle().await;
     assert_eq!(hidden.id, started.chat_id);
     assert_eq!(again.chat_id, started.chat_id);
     assert_eq!(

@@ -3995,7 +3995,11 @@ impl Workspace {
         &mut self,
         write: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        write_scope::run_chat(&self.connection, true, self.chat_write_budget, write)
+        if self.connection.is_autocommit() {
+            write_scope::run_chat(&self.connection, true, self.chat_write_budget, write)
+        } else {
+            write_scope::run_savepoint(&self.connection, || write(&self.connection))
+        }
     }
 
     fn update_chat(
@@ -5145,6 +5149,21 @@ impl Workspace {
         .map(|_| ())
     }
 
+    /// Revalidates a queued start before releasing its queue.
+    pub fn resume_chat_queue_checked(
+        &mut self,
+        id: &str,
+        still_current: impl Fn() -> bool,
+        check: impl FnOnce(&Workspace) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.in_immediate_write(|workspace| {
+            if still_current() {
+                check(workspace)?;
+            }
+            workspace.resume_chat_queue_if(id, still_current)
+        })
+    }
+
     /// Record the harness-session identity now in use. A new identity is appended to the
     /// Chat's history; reporting the current one again changes nothing.
     pub fn record_chat_session(
@@ -5244,6 +5263,22 @@ impl Workspace {
             InputSource::Person,
         )?;
         Ok((receipt, links_changed))
+    }
+
+    /// Applies a guarded start at the same admission boundary as ordinary Chat input.
+    pub fn save_chat_input_checked(
+        &mut self,
+        command_id: Option<&str>,
+        chat_id: &str,
+        text: &str,
+        files: &[ChatAttachmentContent],
+        change: Option<&ChatInputChange>,
+        check: impl FnOnce(&Workspace) -> Result<(), Error>,
+    ) -> Result<(ChatInputReceipt, bool), Error> {
+        self.in_immediate_write(|workspace| {
+            check(workspace)?;
+            workspace.save_chat_input_with_change(command_id, chat_id, text, files, change)
+        })
     }
 
     /// Saves a person's reply with the takeover of the run that owns the Chat.

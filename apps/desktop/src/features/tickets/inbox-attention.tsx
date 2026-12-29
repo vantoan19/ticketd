@@ -42,6 +42,8 @@ import {
 
 type TicketRead = {
   entries: Entry[];
+  busyTickets?: ReadonlySet<string>;
+  closedChatTickets?: ReadonlySet<string>;
   restoredReviews?: ReadonlyMap<number, HistoryEntry>;
   statuses: ReadonlyMap<string, string>;
   /** The Project status each reviewed ticket shows now. */
@@ -100,6 +102,10 @@ const emptyChatRead: ChatRead = {
 function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
   return {
     entries: ticket.entries,
+    ...(ticket.busyTickets && { busyTickets: ticket.busyTickets }),
+    ...(ticket.closedChatTickets && {
+      closedChatTickets: ticket.closedChatTickets,
+    }),
     ...(ticket.restoredReviews && { restoredReviews: ticket.restoredReviews }),
     statuses: ticket.statuses,
     ...(ticket.projectStatuses && {
@@ -167,6 +173,8 @@ async function readTicket(
     writeReviewRestorations(workspaceId, current);
   return {
     entries: attention.entries,
+    busyTickets: new Set(attention.busy_tickets),
+    closedChatTickets: new Set(attention.closed_chat_tickets),
     restoredReviews: new Map(
       current.map((restored) => [restored.id, restored.transition]),
     ),

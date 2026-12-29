@@ -13,7 +13,7 @@ use ticketd_chat_host::{
 };
 use ticketd_core::{
     ChatLink, ChatTurnState, NewManagedWorktree, Workspace, WriteRequest, WriteResult,
-    today::{TodayAction, TodayTarget},
+    today::{PlanningHelper, TodayAction, TodayTarget},
 };
 use uuid::Uuid;
 
@@ -54,6 +54,8 @@ pub(crate) enum TodayStartStatus {
 #[derive(Deserialize, Serialize)]
 struct Launch {
     request: TodayGiveInput,
+    #[serde(default)]
+    approval_required: bool,
     harness: String,
     agent_name: String,
     model: Option<String>,
@@ -64,11 +66,13 @@ struct Launch {
     warning: Option<FolderWarning>,
 }
 
-pub(super) struct TodayDispatch<'a> {
-    pub request: Uuid,
-    pub agent: Option<&'a str>,
-    pub row: &'a str,
-    pub revision: Option<&'a str>,
+#[derive(Clone)]
+pub(super) struct TodayDispatch {
+    pub(super) input: TodayGiveInput,
+    approval: TodayGiveInput,
+    approval_required: bool,
+    row: String,
+    revision: String,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -89,17 +93,74 @@ impl FolderWarning {
 }
 
 impl TodayGiveInput {
-    fn recipient_id(&self) -> &str {
+    fn recipient(&self) -> PlanningHelper {
         match &self.to {
-            Recipient::Agent { id } | Recipient::App { id } => id,
+            Recipient::Agent { id } => PlanningHelper::Agent { id: id.clone() },
+            Recipient::App { id } => PlanningHelper::App { id: id.clone() },
         }
     }
 
-    fn agent_id(&self) -> Option<&str> {
+    pub(super) fn agent_id(&self) -> Option<&str> {
         match &self.to {
             Recipient::Agent { id } => Some(id),
             Recipient::App { .. } => None,
         }
+    }
+}
+
+impl TodayDispatch {
+    pub(super) fn check(
+        &self,
+        workspace: &Workspace,
+        chat: &str,
+    ) -> Result<(), ticketd_core::Error> {
+        let unavailable = |message: &str| ticketd_core::Error::InvalidToday(message.into());
+        let saved = workspace.today_chat_start(self.input.request_id)?;
+        if !saved.is_some_and(|saved| {
+            saved.chat_id.as_deref() == Some(chat)
+                && saved.todo_id == self.row
+                && saved.row_revision.as_deref() == Some(self.revision.as_str())
+        }) {
+            return Err(unavailable("This start does not match the saved to-do."));
+        }
+        if self.approval_required && !workspace.today_start_needs_approval(self.input.request_id)? {
+            return Err(unavailable("This start is no longer authorized."));
+        }
+        workspace.check_today_start(
+            self.input.request_id,
+            &self.row,
+            &self.input.recipient(),
+            Some(&self.revision),
+            Some(chat),
+            self.input.earlier_chat.as_deref(),
+        )?;
+        if self.approval.request_id != self.input.request_id {
+            workspace.check_today_start(
+                self.approval.request_id,
+                &self.row,
+                &self.approval.recipient(),
+                Some(&self.revision),
+                Some(chat),
+                self.approval.earlier_chat.as_deref(),
+            )?;
+        }
+        let chat = workspace.chat(chat)?;
+        if chat.archived || chat.trashed {
+            return Err(unavailable("This Chat is unavailable."));
+        }
+        if let Some(agent) = self.input.agent_id()
+            && workspace.agent(agent)?.runs_with.harness.as_str() != chat.harness
+        {
+            return Err(unavailable(
+                "The agent changed Chat apps before it could start.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn admission(&self, chat: String) -> ticketd_chat_host::StartAdmission {
+        let dispatch = self.clone();
+        Box::new(move |workspace| dispatch.check(workspace, &chat))
     }
 }
 
@@ -162,6 +223,7 @@ pub(super) fn inbox_badges(
         .filter(|row| asking(row))
         .flat_map(chat_tickets)
         .collect();
+    let inbox = workspace.inbox_attention()?;
     let busy: HashSet<_> = rows
         .iter()
         .filter(|row| {
@@ -172,9 +234,14 @@ pub(super) fn inbox_badges(
                 && (matches!(row.status.rank, Rank::Working | Rank::Monitoring) || scheduled(row))
         })
         .flat_map(chat_tickets)
+        .chain(inbox.busy_tickets.iter().map(String::as_str))
         .collect();
     let covered = |reference: &str| questions.contains(reference) || busy.contains(reference);
-    let inbox = workspace.inbox_attention()?;
+    let closed: HashSet<_> = inbox
+        .closed_chat_tickets
+        .iter()
+        .map(String::as_str)
+        .collect();
     let reviews: HashMap<_, _> = inbox
         .entries
         .iter()
@@ -189,6 +256,8 @@ pub(super) fn inbox_badges(
     let mut merged = HashSet::new();
     let mut chat_count = 0;
     let mut unmuted = 0;
+    let mut counted = HashSet::new();
+    let mut attention_tickets: HashSet<_> = reviews.keys().copied().collect();
     for row in waiting {
         if !asking(row)
             && (chat_tickets(row).any(|reference| busy.contains(reference))
@@ -198,6 +267,8 @@ pub(super) fn inbox_badges(
         {
             continue;
         }
+        counted.insert(row.id.as_str());
+        attention_tickets.extend(chat_tickets(row));
         chat_count += 1;
         unmuted += usize::from(!row.muted);
     }
@@ -210,17 +281,13 @@ pub(super) fn inbox_badges(
             continue;
         };
         if row.retention != "active"
+            || counted.contains(row.id.as_str())
             || row.planning
             || row.sub_agent.is_some()
             || (row.today_todo_id.is_none() && !row.tracked_main_turn)
             || chat_tickets(row)
                 .any(|reference| covered(reference) || reviews.contains_key(reference))
-            || row.tickets.iter().any(|ticket| {
-                matches!(
-                    ticket.status.as_str(),
-                    "Done" | "Canceled" | "Duplicate" | "In review"
-                )
-            })
+            || chat_tickets(row).any(|reference| closed.contains(reference))
         {
             continue;
         }
@@ -229,24 +296,25 @@ pub(super) fn inbox_badges(
         {
             continue;
         }
+        attention_tickets.extend(chat_tickets(row));
         chat_count += 1;
         unmuted += usize::from(!row.muted);
     }
     let groups = reviews.values().collect::<HashSet<_>>().len();
-    let runs = inbox
-        .entries
-        .iter()
-        .filter(|entry| {
-            entry.run_needs_you
-                && !covered(&entry.reference)
-                && !reviews.contains_key(entry.reference.as_str())
-        })
-        .count();
+    let runs = inbox.entries.iter().filter(|entry| {
+        entry.run_needs_you
+            && !covered(&entry.reference)
+            && !reviews.contains_key(entry.reference.as_str())
+    });
+    let run_count = runs.clone().count();
+    attention_tickets.extend(runs.map(|entry| entry.reference.as_str()));
     let due = inbox
         .entries
         .iter()
         .filter(|entry| {
             entry.kind == "reminder"
+                && !covered(&entry.reference)
+                && !attention_tickets.contains(entry.reference.as_str())
                 && inbox.reminders.iter().any(|reminder| {
                     reminder.reference == entry.reference
                         && reminder.due_at == entry.to_value
@@ -254,8 +322,10 @@ pub(super) fn inbox_badges(
                             .is_ok_and(|due| due <= now)
                 })
         })
-        .count();
-    let shared = groups + runs + due;
+        .map(|entry| entry.reference.as_str())
+        .collect::<HashSet<_>>()
+        .len();
+    let shared = groups + run_count + due;
     Ok((chat_count + shared, unmuted + shared))
 }
 
@@ -324,11 +394,23 @@ impl Chats {
         let _one_at_a_time = self.ticket_starts.lock().await;
         let host = self.host()?;
         let service = Arc::clone(self);
+        let approval = request.clone();
         let (row, launch, existing, revision) =
             blocking(move || service.plan_today_start(request, expected_revision.as_deref()))
                 .await
                 .map_err(|error| failed(error.to_string()))??;
         let request = &launch.request;
+        let dispatch = || -> Outcome<TodayDispatch> {
+            Ok(TodayDispatch {
+                input: request.clone(),
+                approval: approval.clone(),
+                approval_required: launch.approval_required,
+                row: row.clone(),
+                revision: revision.clone().ok_or_else(|| {
+                    failed("This start predates the saved to-do revision. Give it again.")
+                })?,
+            })
+        };
         self.check_agent_app(&launch.harness)?;
         let picks = StartSettings {
             model: launch.model.clone(),
@@ -357,9 +439,8 @@ impl Chats {
             let live = self.live(&chat_id);
             if queued && live.activity == Activity::Idle && !spoken {
                 host.prepare_first_send(&chat_id, picks.clone()).await?;
-                self.workspace()?
-                    .check_today_start_revision(&row, revision.as_deref())?;
-                match host.resume_queue(&chat_id).await {
+                let admission = dispatch()?.admission(chat_id.clone());
+                match host.resume_start_queue(&chat_id, admission).await {
                     Ok(()) | Err(HostError::Working) => {}
                     Err(error) => return Err(error.into()),
                 }
@@ -371,27 +452,25 @@ impl Chats {
                 {
                     let retry = format!("{}:retry:{}", request.request_id, turn.id);
                     let mut workspace = self.workspace()?;
-                    workspace.check_today_start_revision(&row, revision.as_deref())?;
                     if let Some(agent) = request.agent_id() {
                         workspace.prepare_chat_input(&retry, &chat_id, Some(agent), &[])?;
                     }
                     drop(workspace);
-                    host.send(
+                    host.send_start(
                         &chat_id,
-                        Some(&retry),
+                        &retry,
                         &launch.message,
-                        ticketd_chat_host::SendMode::Auto,
+                        Vec::new(),
+                        dispatch()?.admission(chat_id.clone()),
                     )
                     .await?;
                 }
                 chat_id
             } else {
-                self.create_today_chat(&row, revision.as_deref(), &launch, picks)
-                    .await?
+                self.create_today_chat(dispatch()?, &launch, picks).await?
             }
         } else {
-            self.create_today_chat(&row, revision.as_deref(), &launch, picks)
-                .await?
+            self.create_today_chat(dispatch()?, &launch, picks).await?
         };
         if !already_spoken {
             self.workspace()?.record_today_delegation(
@@ -438,18 +517,32 @@ impl Chats {
                 false
             };
             if !completed {
-                workspace.check_today_start_revision(
+                if launch.approval_required
+                    && !workspace.today_start_needs_approval(request.request_id)?
+                {
+                    return Err(failed("This start is no longer authorized."));
+                }
+                let revision = saved.row_revision.as_deref().ok_or_else(|| {
+                    failed("This start predates the saved to-do revision. Give it again.")
+                })?;
+                if expected_revision.is_some_and(|expected| expected != revision) {
+                    return Err(failed("The to-do changed before it could be given."));
+                }
+                workspace.check_today_start(
+                    request.request_id,
                     &saved.todo_id,
-                    saved.row_revision.as_deref().or(expected_revision),
+                    &request.recipient(),
+                    Some(revision),
+                    saved.chat_id.as_deref(),
+                    request.earlier_chat.as_deref(),
                 )?;
             }
             return Ok((saved.todo_id, launch, saved.chat_id, saved.row_revision));
         }
-        workspace.check_chat_suggestion_start(
-            request.request_id,
-            request.row.as_deref(),
-            request.recipient_id(),
-        )?;
+        let approval_required = workspace.today_start_needs_approval(request.request_id)?;
+        if approval_required && request.row.is_none() {
+            return Err(failed("This start requires the suggested to-do."));
+        }
         let (harness, agent_name, model) = match &request.to {
             Recipient::Agent { id } => {
                 let agent = workspace.agent(id)?;
@@ -521,13 +614,42 @@ impl Chats {
         {
             let launch: Launch =
                 serde_json::from_str(&saved.plan).map_err(|error| failed(error.to_string()))?;
-            if launch.request.to == request.to
+            if (!launch.approval_required
+                || workspace.today_start_needs_approval(launch.request.request_id)?)
+                && launch.request.to == request.to
                 && launch.request.earlier_chat == request.earlier_chat
                 && saved.row_revision.as_deref() == Some(todo.revision.as_str())
             {
-                return Ok((row, launch, Some(chat_id), saved.row_revision));
+                workspace.check_today_start(
+                    request.request_id,
+                    &row,
+                    &request.recipient(),
+                    Some(&todo.revision),
+                    Some(&chat_id),
+                    request.earlier_chat.as_deref(),
+                )?;
+                match workspace.check_today_start(
+                    launch.request.request_id,
+                    &row,
+                    &launch.request.recipient(),
+                    Some(&todo.revision),
+                    Some(&chat_id),
+                    launch.request.earlier_chat.as_deref(),
+                ) {
+                    Ok(_) => return Ok((row, launch, Some(chat_id), saved.row_revision)),
+                    Err(ticketd_core::Error::InvalidToday(_)) => {}
+                    Err(error) => return Err(error.into()),
+                }
             }
         }
+        workspace.check_today_start(
+            request.request_id,
+            &row,
+            &request.recipient(),
+            Some(&todo.revision),
+            None,
+            request.earlier_chat.as_deref(),
+        )?;
         let mut folder = earlier
             .as_ref()
             .filter(|chat| !chat.folder_managed)
@@ -621,6 +743,7 @@ impl Chats {
         }
         let launch = Launch {
             request,
+            approval_required,
             harness,
             agent_name,
             model: remembered,
@@ -637,8 +760,7 @@ impl Chats {
 
     async fn create_today_chat(
         self: &Arc<Self>,
-        row: &str,
-        revision: Option<&str>,
+        dispatch: TodayDispatch,
         launch: &Launch,
         picks: StartSettings,
     ) -> Outcome<String> {
@@ -683,12 +805,7 @@ impl Chats {
                     permission: picks.permission,
                 },
                 follows,
-                Some(TodayDispatch {
-                    request: id,
-                    agent: launch.request.agent_id(),
-                    row,
-                    revision,
-                }),
+                Some(dispatch),
             )
             .await?;
         if let Some(error) = created.send_error {

@@ -200,3 +200,25 @@ test("keeps a delegated answer after reading it, then lets it age out", () => {
   completed.tickets[0]!.status = "Done";
   expect(attentionRows(model, day, now, () => false)).toEqual([]);
 });
+
+test("busy tickets suppress competing problems, and an overlapping reminder stays actionable without adding to the count", () => {
+  const problem = chat("blocked", "blocked", "T-AB1");
+  const question = chat("question", "question", "T-AB2");
+  const due = {
+    ...review(1, "T-AB2"),
+    kind: "reminder",
+    to_value: earlier,
+  };
+  delete due.review_cycle;
+  const projection = projectInboxAttention(
+    {
+      ...attention([due], [problem, question]),
+      busyTickets: new Set(["T-AB1"]),
+      reminders: new Map([["T-AB2", earlier]]),
+    },
+    now,
+  );
+  expect(projection.waitingChats.map(({ id }) => id)).toEqual(["question"]);
+  expect(projection.entries).toEqual([due]);
+  expect(projection.needsCount).toBe(1);
+});

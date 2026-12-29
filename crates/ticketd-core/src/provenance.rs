@@ -295,6 +295,17 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
             "only an Activity origin can describe a work action".into(),
         ));
     }
+    if let Some(day) = field("today_day")
+        && (!matches!(kind, Kind::Status)
+            || !matches!((from, to), (Some("Done"), _) | (_, Some("Done")))
+            || !day
+                .parse::<chrono::NaiveDate>()
+                .is_ok_and(|date| date.to_string() == day))
+    {
+        return Err(Error::SyncFile(
+            "invalid Today day on a status transition".into(),
+        ));
+    }
     if matches!(kind, Kind::Status) {
         // A move within a kind is between two statuses of one kind.
         let within = field("from_status_id") != field("to_status_id");
@@ -353,8 +364,8 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         field("from_status").zip(field("to_status")),
     )?;
     connection.execute(
-        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3 WHERE id = ?1",
-        params![record.id, field("from_status_id"), field("to_status_id")],
+        "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3, today_day = ?4 WHERE id = ?1",
+        params![record.id, field("from_status_id"), field("to_status_id"), field("today_day")],
     )?;
     if matches!(kind, Kind::Status)
         && let Some(ticket) = field("ticket_id")

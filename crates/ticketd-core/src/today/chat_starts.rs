@@ -41,6 +41,19 @@ pub(super) const REVISIONS: Migration = Migration {
     tables: &[],
 };
 
+pub(super) const PENDING_MOVES: Migration = Migration {
+    id: "today.chat_start_pending_moves",
+    requires: &["today.chat_start_revisions"],
+    apply: |tx| {
+        tx.execute(
+            "ALTER TABLE today_chat_starts ADD COLUMN pending_bucket TEXT",
+            [],
+        )?;
+        Ok(())
+    },
+    tables: &[],
+};
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct TodayChatStart {
     pub todo_id: String,
@@ -128,6 +141,98 @@ impl Workspace {
         Ok(todo)
     }
 
+    pub fn check_today_start(
+        &self,
+        request: Uuid,
+        row: &str,
+        recipient: &super::PlanningHelper,
+        revision: Option<&str>,
+        own_chat: Option<&str>,
+        earlier_chat: Option<&str>,
+    ) -> Result<TodayTodo, Error> {
+        let todo = self.check_today_start_revision(row, revision)?;
+        self.check_chat_suggestion_start(request, &todo, recipient, earlier_chat)?;
+        if let Some(earlier) = earlier_chat {
+            let chat = self.chat(earlier)?;
+            if chat.trashed {
+                return Err(invalid("the earlier Chat is unavailable"));
+            }
+        }
+        let own_delegation = if let Some(chat) = own_chat {
+            self.latest_today_chat_start(&todo.id)?
+                .is_some_and(|launch| {
+                    launch.chat_id.as_deref() == Some(chat)
+                        && launch.row_revision.as_deref() == Some(todo.revision.as_str())
+                })
+        } else {
+            false
+        };
+        if !own_delegation
+            && todo
+                .delegation
+                .as_ref()
+                .is_some_and(|owner| !owner.answered)
+        {
+            return Err(invalid("an agent is already working on this to-do"));
+        }
+        if let TodayTarget::Record { id, .. } = &todo.target {
+            self.check_ticket_start(id, own_chat, earlier_chat, None)?;
+        }
+        Ok(todo)
+    }
+
+    /// Check the latest ticket state after opening the app, excluding its own pending Chat.
+    /// Assign and start can deliberately add a different Agent to a ticket.
+    pub fn check_ticket_start(
+        &self,
+        ticket: &str,
+        own_chat: Option<&str>,
+        earlier_chat: Option<&str>,
+        collaborator: Option<&str>,
+    ) -> Result<(), Error> {
+        let idle = super::choices::idle_ticket_sql("?2", "?3", "?4");
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 AND t.trashed = 0
+             AND t.status IN ('Todo', 'In progress')
+             AND NOT {}
+             AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                            WHERE d.dependent_id = t.id AND {})
+             AND {idle}
+             AND NOT EXISTS(SELECT 1 FROM today_todos x
+                            WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
+                              AND json_extract(x.payload, '$.target.id') = t.id
+                              AND json_extract(x.payload, '$.deleted_at') IS NULL
+                              AND json_type(x.payload, '$.delegation') = 'object'
+                              AND COALESCE(json_extract(x.payload, '$.delegation.answered'), 0) = 0
+                              AND (?2 IS NULL OR NOT EXISTS (
+                                  SELECT 1 FROM today_chat_starts own WHERE own.chat_id = ?2
+                                    AND own.todo_id = x.id
+                              ))
+                              AND (?4 IS NULL
+                                OR json_extract(x.payload, '$.delegation.device_id') IS NOT ?5
+                                OR json_extract(x.payload, '$.delegation.agent_id') IS NULL
+                                OR json_extract(x.payload, '$.delegation.agent_id') = ?4)))",
+            crate::source::held_sql("t.id"),
+            crate::readiness::unresolved_sql("b.status"),
+        );
+        if !self.connection.query_row(
+            &sql,
+            params![
+                ticket,
+                own_chat,
+                earlier_chat,
+                collaborator,
+                workspace_generation(&self.connection)?
+            ],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(invalid(
+                "the ticket is unavailable or an agent is already working on it",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn today_chat_start(&self, request: Uuid) -> Result<Option<TodayChatStart>, Error> {
         self.connection
             .query_row(
@@ -175,10 +280,16 @@ impl Workspace {
         revision: &str,
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
-            workspace.check_today_start_revision(row, Some(revision))?;
+            let todo = workspace.check_today_start_revision(row, Some(revision))?;
+            let day = workspace.today_day(chrono::Local::now())?;
+            let pending = match todo.bucket {
+                super::TodayBucket::Date(date) if date <= day => None,
+                bucket => Some(serde_json::to_string(&bucket)?),
+            };
             workspace.connection.execute(
-                "INSERT INTO today_chat_starts (request_id, todo_id, plan, row_revision) VALUES (?1, ?2, ?3, ?4)",
-                params![request.to_string(), row, plan, revision],
+                "INSERT INTO today_chat_starts (request_id, todo_id, plan, row_revision, pending_bucket)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![request.to_string(), row, plan, revision, pending],
             )?;
             Ok(())
         })
@@ -292,7 +403,7 @@ impl Workspace {
 
     /// A future to-do moves only after its current local Chat starts responding.
     pub fn confirm_today_delegation(&mut self, row: &str, chat_id: &str) -> Result<bool, Error> {
-        self.in_write_scope(|workspace| {
+        self.in_immediate_write(|workspace| {
             let latest = workspace.latest_today_chat_start(row)?;
             if latest.and_then(|launch| launch.chat_id).as_deref() != Some(chat_id) {
                 return Ok(false);
@@ -308,6 +419,21 @@ impl Workspace {
                 .as_ref()
                 .is_none_or(|owner| owner.device_id != device)
             {
+                return Ok(false);
+            }
+            let pending: Option<String> = workspace.connection.query_row(
+                "SELECT pending_bucket FROM today_chat_starts WHERE chat_id = ?1",
+                [chat_id],
+                |stored| stored.get(0),
+            )?;
+            let Some(pending) = pending else {
+                return Ok(false);
+            };
+            workspace.connection.execute(
+                "UPDATE today_chat_starts SET pending_bucket = NULL WHERE chat_id = ?1",
+                [chat_id],
+            )?;
+            if pending != serde_json::to_string(&todo.bucket)? {
                 return Ok(false);
             }
             let today = workspace.today_day(chrono::Local::now())?;

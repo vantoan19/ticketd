@@ -212,7 +212,8 @@ pub(crate) const FILE_FORMAT_WITH_TICKET_ENTRIES: i64 = 20;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
 const FILE_FORMAT_WITH_TODAY_INSTRUCTIONS: i64 = 21;
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_TODAY_INSTRUCTIONS;
+const FILE_FORMAT_WITH_STATUS_DAY: i64 = 22;
+const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_STATUS_DAY;
 
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
@@ -983,6 +984,12 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let status_day: &[Field] = match block {
+        Block::Record(SyncKind::RecordOrigin) if format >= FILE_FORMAT_WITH_STATUS_DAY => {
+            &[("today_day", Type::Text, false)]
+        }
+        _ => &[],
+    };
     let presentation = match block {
         Block::Record(SyncKind::Ticket) if format >= FILE_FORMAT_WITH_TYPED_SOURCE => {
             SOURCE_PRESENTATION
@@ -1036,6 +1043,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(agent_profile)
             .chain(agent_advisers)
             .chain(versioned_fields)
+            .chain(status_day)
             .chain(presentation)
             .chain(project_instructions)
             .chain(group_values)
@@ -1484,6 +1492,9 @@ fn write_block(
         }
         Block::Record(SyncKind::Ticket) if fields.keys().any(|name| is_ticket_entry(name)) => {
             FILE_FORMAT_WITH_TICKET_ENTRIES
+        }
+        Block::Record(SyncKind::RecordOrigin) if fields.contains_key("today_day") => {
+            FILE_FORMAT_WITH_STATUS_DAY
         }
         Block::Record(SyncKind::RecordOrigin)
             if ORIGIN_STATUS_IDS
@@ -2965,11 +2976,11 @@ fn read_record_before_source_presentation(
         )],
         SyncKind::RecordOrigin => &[(
             "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
-                    channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id FROM record_origins WHERE id = ?1",
+                    channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id, today_day FROM record_origins WHERE id = ?1",
             &[
                 "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                 "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                "from_status_id", "to_status_id",
+                "from_status_id", "to_status_id", "today_day",
             ],
         )],
         SyncKind::Document => &[(
@@ -4877,7 +4888,8 @@ review_decision: dismissed changed_at deferred_until
                 "to_status work_action from_status_id to_status_id\n",
             );
         assert_ne!(format_20, format_19);
-        assert_eq!(LATEST_FILE_FORMAT, 21);
+        let format_22 = format_20.replace("to_status_id\n", "to_status_id today_day\n");
+        assert_eq!(LATEST_FILE_FORMAT, 22);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -4900,6 +4912,7 @@ review_decision: dismissed changed_at deferred_until
             (19, format_19.as_str()),
             (20, format_20.as_str()),
             (21, format_20.as_str()),
+            (22, format_22.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,

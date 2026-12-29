@@ -159,6 +159,7 @@ fn attachment_preview_backups_inspect_and_restore_with_their_chat_data() {
                  DROP TABLE today_ticks;
                  DROP TABLE today_todos;
                  DROP TABLE today_clock;
+                 ALTER TABLE record_origins DROP COLUMN today_day;
                  DROP INDEX inbox_current_review_history;
                  DROP TABLE inbox_review_resumptions;
                  DROP TABLE inbox_review_reads;

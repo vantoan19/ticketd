@@ -69,7 +69,10 @@ export function attentionRows(
   const activeTickets =
     workingTickets ??
     new Set(working.flatMap((chat) => [...chatTickets(chat)]));
-  const occupied = new Set(activeTickets);
+  const occupied = new Set([
+    ...activeTickets,
+    ...(attention.busyTickets ?? []),
+  ]);
   const waiting: TodayAttentionRow[] = [];
   const problems: ChatSummary[] = [];
   const runs: TodayAttentionRow[] = [];

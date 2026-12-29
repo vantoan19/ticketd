@@ -62,6 +62,20 @@ pub(crate) const STORAGE: Storage = Storage {
         sync::MIGRATION,
         chat_starts::MIGRATION,
         chat_starts::REVISIONS,
+        Migration {
+            id: "today.status_days",
+            requires: &["statuses.record-origin-ids"],
+            apply: |tx| {
+                tx.execute("ALTER TABLE record_origins ADD COLUMN today_day TEXT", [])?;
+                Ok(())
+            },
+            tables: &[Table::exported(
+                "record_origins",
+                "id, kind, record_id, ticket_id, created_at, actor, device_label, checkout_label, channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id, today_day",
+                ChangeToken::Moves,
+            ).legacy_export_order(33)],
+        },
+        chat_starts::PENDING_MOVES,
         planning::MIGRATION,
         conversation::MIGRATION,
         conversation::SUGGESTION_REVISIONS,
@@ -1013,10 +1027,19 @@ pub(crate) fn record_ticket_status(
     let target = TodayTarget::ticket(id);
     let todo_id = target.todo_id()?;
     let todo = load_todo(connection, &todo_id)?.filter(|todo| todo.deleted_at.is_none());
+    let day = current_day(connection, Local::now())?;
+    if before == Status::Done || after == Status::Done {
+        connection.execute(
+            "UPDATE record_origins SET today_day = ?2 WHERE id = (
+                 SELECT origin_id FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
+                 ORDER BY number DESC LIMIT 1
+             )",
+            params![id, day.to_string()],
+        )?;
+    }
     if todo.is_none() && (!local_person || after != Status::InProgress) {
         return Ok(());
     }
-    let day = current_day(connection, Local::now())?;
     if todo.is_none() && local_person && after == Status::InProgress {
         let source_title =
             connection.query_row("SELECT title FROM tickets WHERE id = ?1", [id], |row| {
@@ -1039,19 +1062,27 @@ pub(crate) fn record_ticket_status(
         };
         return touch_todo(connection, &mut todo);
     }
-    reconcile_today_ticket(connection, id)
+    reconcile_ticket_on_day(connection, id, Some(day))
 }
 
 /// Either the status snapshot, its origin, or the to-do can arrive first.
 pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Result<(), Error> {
+    reconcile_ticket_on_day(connection, id, None)
+}
+
+fn reconcile_ticket_on_day(
+    connection: &Connection,
+    id: &str,
+    recorded_here: Option<NaiveDate>,
+) -> Result<(), Error> {
     let todo_id = TodayTarget::ticket(id).todo_id()?;
     let Some(todo) = load_todo(connection, &todo_id)?.filter(|todo| todo.deleted_at.is_none())
     else {
         return Ok(());
     };
-    let transition: Option<(String, String, String)> = connection
+    let transition: Option<(String, String, String, Option<String>)> = connection
         .query_row(
-            "SELECT t.status, COALESCE(o.created_at, h.timestamp), COALESCE(o.id, h.timestamp)
+            "SELECT t.status, COALESCE(o.created_at, h.timestamp), COALESCE(o.id, h.timestamp), o.today_day
          FROM tickets t JOIN ticket_history h ON h.number = (
              SELECT latest.number FROM ticket_history latest
              WHERE latest.ticket_id = t.id AND latest.kind = 'status'
@@ -1062,15 +1093,19 @@ pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Resul
          WHERE t.id = ?1 AND t.trashed = 0 AND t.status = h.to_value
            AND (h.sync_snapshot = 0 OR h.origin_id IS NULL OR o.id IS NOT NULL)",
             [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((status, time, origin)) = transition else {
+    let Some((status, time, origin, saved_day)) = transition else {
         return Ok(());
     };
     let instant = DateTime::parse_from_rfc3339(&time)
         .map_err(|_| invalid("the completion time is invalid"))?;
-    let day = today_date(instant.with_timezone(&Local).naive_local())?;
+    let day = match (recorded_here, saved_day) {
+        (Some(day), _) => day,
+        (_, Some(day)) => parse_day(&day)?,
+        _ => today_date(instant.with_timezone(&Local).naive_local())?,
+    };
     let done = status == Status::Done.to_string();
     let previous = load_tick(connection, &todo_id, day)?;
     if previous.as_ref().is_some_and(|tick| !tick.automatic) {
@@ -1079,8 +1114,9 @@ pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Resul
     if previous.is_none()
         && (!done
             || !matches!(todo.bucket, TodayBucket::Date(date) if date <= day)
-            || DateTime::parse_from_rfc3339(&todo.origin.created_at)
-                .is_ok_and(|created| created > instant))
+            || (recorded_here.is_none()
+                && DateTime::parse_from_rfc3339(&todo.origin.created_at)
+                    .is_ok_and(|created| created > instant)))
     {
         return Ok(());
     }
@@ -1205,6 +1241,30 @@ impl Workspace {
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }
 
+    pub(crate) fn today_non_chat_work(&self) -> Result<Vec<String>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "WITH busy AS (
+                 SELECT ticket_id AS id FROM automation_runs WHERE status IN ('queued', 'running')
+                 UNION
+                 SELECT json_extract(payload, '$.target.id') FROM today_todos
+                 WHERE json_extract(payload, '$.target.kind') = 'ticket'
+                   AND json_extract(payload, '$.deleted_at') IS NULL
+                   AND json_extract(payload, '$.delegation.device_id') <> ?1
+                   AND COALESCE(json_extract(payload, '$.delegation.answered'), 0) = 0
+                 UNION
+                 SELECT o.ticket_id FROM record_origins o JOIN tickets t ON t.id = o.ticket_id
+                 WHERE t.status = 'In progress' AND o.channel = 'command_line'
+                   AND o.actor IS NOT NULL AND o.actor COLLATE NOCASE NOT IN ('local-person', 'person')
+                   AND julianday(o.created_at) > julianday('now', '-12 hours')
+             )
+             SELECT t.reference FROM busy JOIN tickets t ON t.id = busy.id
+             WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')",
+        )?;
+        let device = crate::chats::journal::workspace_generation(&self.connection)?;
+        let rows = statement.query_map([device], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>().map_err(Error::from)
+    }
+
     /// Current ticket state and the latest actual status transition decide a completion.
     pub fn today_completed_tickets(
         &self,
@@ -1217,7 +1277,7 @@ impl Workspace {
             .ok_or_else(|| invalid("the day starts at an invalid local time"))?;
         let mut statement = self.connection.prepare_cached(
             "SELECT t.reference, t.title, COALESCE(origin.created_at, h.timestamp),
-                    COALESCE(origin.actor, h.editing_agent)
+                    COALESCE(origin.actor, h.editing_agent), origin.today_day
              FROM tickets t JOIN ticket_history h ON h.number = (
                  SELECT h2.number FROM ticket_history h2
                  WHERE h2.ticket_id = t.id AND h2.kind = 'status' AND h2.from_value <> h2.to_value
@@ -1227,14 +1287,15 @@ impl Workspace {
                 AND origin.kind = 'status' AND origin.ticket_id = t.id AND origin.to_status = h.to_value
              WHERE t.trashed = 0 AND t.status = 'Done' AND h.to_value = 'Done'
                AND (h.sync_snapshot = 0 OR h.origin_id IS NULL OR origin.id IS NOT NULL)
-               AND julianday(COALESCE(origin.created_at, h.timestamp)) >= julianday(?1)
+               AND (origin.today_day = ?2 OR (origin.today_day IS NULL
+                    AND julianday(COALESCE(origin.created_at, h.timestamp)) >= julianday(?1)))
                AND NOT EXISTS (
                    SELECT 1 FROM external_ownership o
                    WHERE o.ticket_id = t.id AND o.authority = 'external'
                )
              ORDER BY julianday(COALESCE(origin.created_at, h.timestamp)) DESC, t.reference",
         )?;
-        let rows = statement.query_map([midnight.to_rfc3339()], |row| {
+        let rows = statement.query_map(params![midnight.to_rfc3339(), day.to_string()], |row| {
             Ok((
                 TodayCompletedTicket {
                     reference: row.get(0)?,
@@ -1242,11 +1303,16 @@ impl Workspace {
                     agent: row.get(3)?,
                 },
                 row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(4)?,
             ))
         })?;
         let mut completed = Vec::new();
         for row in rows {
-            let (ticket, timestamp) = row?;
+            let (ticket, timestamp, saved_day) = row?;
+            if saved_day.is_some() {
+                completed.push(ticket);
+                continue;
+            }
             let parsed = DateTime::parse_from_rfc3339(&timestamp)
                 .map_err(|_| invalid("the completion time is invalid"))?;
             if today_date(parsed.with_timezone(&zone).naive_local())? == day {
@@ -1298,7 +1364,12 @@ impl Workspace {
                     }
                     join_reminder(&mut rows, reminder);
                 }
-                rows.sort_by_key(|row| row.todo.rank);
+                rows.sort_by_key(|row| {
+                    let unranked = row.reminder.as_ref().is_some_and(|reminder| {
+                        reminder.standalone && row.todo.revision == reminder.due_at
+                    });
+                    (unranked, row.todo.rank)
+                });
                 if !carry {
                     rows.sort_by_key(|row| row.reminder.is_none());
                 }
@@ -1510,59 +1581,56 @@ impl Workspace {
         limit: u32,
     ) -> Result<Vec<TodayPastDay>, Error> {
         self.read(|_| {
-            let cutoff = before
-                .and_time(today_boundary())
-                .and_local_timezone(Local)
-                .earliest()
-                .ok_or_else(|| invalid("the day starts at an invalid local time"))?;
-            let sql = "SELECT t.reference, t.title, h.timestamp, COALESCE(h.editing_agent, o.actor), h.to_value
-                       FROM visible_ticket_history h
-                       JOIN tickets t ON t.id = h.ticket_id
-                       LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
-                       WHERE h.kind = 'status' AND h.from_value <> h.to_value
-                         AND julianday(h.timestamp) < julianday(?1) AND t.trashed = 0
-                         AND NOT EXISTS (SELECT 1 FROM external_ownership e
-                                         WHERE e.ticket_id = t.id AND e.authority = 'external')
-                       ORDER BY julianday(h.timestamp) DESC, h.origin_id DESC, h.number DESC";
-            let mut statement = self.connection.prepare_cached(sql)?;
-            let transitions = statement.query_map([cutoff.to_rfc3339()], |row| {
-                Ok((
-                    TodayCompletedTicket {
-                        reference: row.get(0)?,
-                        title: row.get(1)?,
-                        agent: row.get(3)?,
-                    },
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(4)?,
-                ))
-            })?;
-            let mut days = std::collections::BTreeMap::new();
-            let mut seen = std::collections::HashSet::new();
-            for transition in transitions {
-                let (ticket, timestamp, status) = transition?;
-                let instant = DateTime::parse_from_rfc3339(&timestamp)
-                    .map_err(|_| invalid("the completion time is invalid"))?;
-                let day = today_date(instant.with_timezone(&Local).naive_local())?;
-                if seen.insert((day, ticket.reference.clone())) && status == "Done" {
-                    days.entry(day).or_insert_with(Vec::new).push(ticket);
+            let before = before.to_string();
+            let transitions = "SELECT t.id, t.reference, t.title,
+                     COALESCE(o.today_day, date(h.timestamp, 'localtime', '-4 hours')) AS day,
+                     COALESCE(h.editing_agent, o.actor) AS agent, h.to_value AS status,
+                     julianday(h.timestamp) AS instant, h.origin_id, h.number
+                 FROM visible_ticket_history h JOIN tickets t ON t.id = h.ticket_id
+                 LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
+                 WHERE h.kind = 'status' AND h.from_value <> h.to_value AND t.trashed = 0
+                   AND NOT EXISTS (SELECT 1 FROM external_ownership e
+                                   WHERE e.ticket_id = t.id AND e.authority = 'external')";
+            let mut page = self.connection.prepare_cached(&format!(
+                "WITH transitions AS ({transitions}), latest AS (
+                     SELECT *, row_number() OVER (
+                         PARTITION BY id, day ORDER BY instant DESC, origin_id DESC, number DESC
+                     ) AS position
+                     FROM transitions WHERE day < ?1
+                 ), completions AS (
+                     SELECT * FROM latest WHERE position = 1 AND status = 'Done'
+                 ), page AS (
+                     SELECT day FROM completions
+                     UNION
+                     SELECT day FROM today_ticks WHERE day < ?1 AND json_extract(payload, '$.done') = 1
+                     ORDER BY day DESC LIMIT ?2 OFFSET ?3
+                 )
+                 SELECT page.day, c.reference, c.title, c.agent
+                 FROM page LEFT JOIN completions c ON c.day = page.day
+                 ORDER BY page.day DESC, c.instant DESC, c.origin_id DESC, c.number DESC"
+            ))?;
+            let mut curs = page.query(params![before, limit, offset])?;
+            let mut days: Vec<(NaiveDate, Vec<TodayCompletedTicket>)> = Vec::new();
+            while let Some(row) = curs.next()? {
+                let day = parse_day(&row.get::<_, String>(0)?)?;
+                if days.last().is_none_or(|(previous, _)| *previous != day) {
+                    days.push((day, Vec::new()));
                 }
-            }
-            let mut statement = self.connection.prepare_cached(
-                "SELECT DISTINCT day FROM today_ticks WHERE day < ?1
-                 AND json_extract(payload, '$.done') = 1",
-            )?;
-            for day in statement.query_map([before.to_string()], |row| row.get::<_, String>(0))? {
-                days.entry(parse_day(&day?)?).or_default();
+                if let Some(reference) = row.get(1)?
+                    && let Some((_, tickets)) = days.last_mut()
+                {
+                    tickets.push(TodayCompletedTicket {
+                        reference,
+                        title: row.get(2)?,
+                        agent: row.get(3)?,
+                    });
+                }
             }
             let mut statement = self.connection.prepare_cached(
                 "SELECT payload FROM today_ticks WHERE day = ?1 AND json_extract(payload, '$.done') = 1
                  ORDER BY json_extract(payload, '$.snapshot.rank'), todo_id",
             )?;
-            days.into_iter()
-                .rev()
-                .skip(offset as usize)
-                .take(limit as usize)
-                .map(|(day, mut completed_tickets)| {
+            days.into_iter().map(|(day, mut completed_tickets)| {
                     let ticks: Vec<TodayTick> = decode_rows(&mut statement, [day.to_string()])?;
                     let rows = ticks.into_iter()
                         .map(|tick| self.today_row(tick.snapshot.clone(), Some(tick)))

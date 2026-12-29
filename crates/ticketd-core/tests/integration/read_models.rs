@@ -88,6 +88,8 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
         entries,
         reviews,
         reminders,
+        busy_tickets: Vec::new(),
+        closed_chat_tickets: Vec::new(),
     }
 }
 

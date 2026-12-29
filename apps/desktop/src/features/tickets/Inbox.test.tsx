@@ -1476,7 +1476,7 @@ test("Workspace restore immediately resets state to an empty loading snapshot", 
 
   const harness = renderAttentionHarness(client);
   await waitFor(() => expect(harness.read()?.loading).toBe(false));
-  expect(harness.read()?.needsCount).toBe(2);
+  expect(harness.read()?.needsCount).toBe(1);
 
   let resolveReplaced!: (value: InboxAttention) => void;
   vi.spyOn(inboxClient, "attention").mockReturnValueOnce(
