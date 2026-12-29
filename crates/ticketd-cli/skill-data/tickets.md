@@ -134,8 +134,9 @@ work by itself: `--agent` still names who makes the change.
 
 ## Workspace and Project statuses
 
-The Workspace owns the named statuses of tickets without a Project. A Project
-can have its own statuses. Each has one of the kinds above except Duplicate.
+The Workspace owns the named statuses of tickets without a Project and Projects
+that share its workflow. A Project can have its own statuses. Each has one of
+the kinds above except Duplicate.
 Ticket output keeps `status` as the kind and adds `project_status` for any
 named status, including one owned by the Workspace.
 
@@ -148,7 +149,10 @@ ticketd workspace status delete Drafting --to "In progress" --preview
 ```
 
 Previewing a kind change or deletion reports affected tickets, including those
-in Trash. Run the same command without `--preview` to apply it.
+in Trash, and which Projects would have tickets moved. Run the same command
+without `--preview` to apply it. `ticketd project statuses` reports the Project's
+status source and counts for that Project. Use the Workspace commands to edit
+shared definitions.
 
 ```sh
 ticketd project statuses PROJECT_ID

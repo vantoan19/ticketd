@@ -2780,6 +2780,17 @@ fn workspace_status_json(statuses: ticketd_core::ProjectStatuses) -> serde_json:
     }))
 }
 
+fn project_status_json(
+    statuses: ticketd_core::ProjectStatuses,
+    source: ticketd_core::ProjectStatusSource,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::json!({
+        "source": source,
+        "own": statuses.own,
+        "statuses": statuses.statuses,
+    }))
+}
+
 fn status_place<'a>(
     before: &'a Option<String>,
     after: &'a Option<String>,
@@ -3779,7 +3790,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         }
         Command::Project { command } => match command {
             ProjectCommand::Statuses { project } => {
-                serde_json::to_string(&workspace.project_statuses(&project)?)?
+                let (statuses, source) = workspace.read(|workspace| Ok((
+                    workspace.project_statuses(&project)?,
+                    workspace.project_status_source(&project)?,
+                )))?;
+                project_status_json(statuses, source)?
             }
             ProjectCommand::Fields { project } => {
                 serde_json::to_string(&workspace.project_fields(&project)?)?
@@ -3867,23 +3882,26 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 StatusCommand::Add {
                     project,
                     args: StatusAdd { name, kind, color, before, after },
-                } => serde_json::to_string(&workspace.add_project_status(
-                    &project,
-                    &name,
-                    kind,
-                    color,
-                    status_place(&before, &after),
-                )?)?,
+                } => project_status_json(
+                    workspace.add_project_status(&project, &name, kind, color, status_place(&before, &after))?,
+                    ticketd_core::ProjectStatusSource::Private,
+                )?,
                 StatusCommand::Edit { project, args } => {
                     let (status, edit) = args.into_edit();
-                    serde_json::to_string(&workspace.edit_project_status(&project, &status, edit)?)?
+                    project_status_json(
+                        workspace.edit_project_status(&project, &status, edit)?,
+                        ticketd_core::ProjectStatusSource::Private,
+                    )?
                 }
                 StatusCommand::Move {
                     project,
                     args: StatusMove { status, before, after },
                 } => {
                     let place = status_place(&before, &after).ok_or("name a place")?;
-                    serde_json::to_string(&workspace.move_project_status(&project, &status, place)?)?
+                    project_status_json(
+                        workspace.move_project_status(&project, &status, place)?,
+                        ticketd_core::ProjectStatusSource::Private,
+                    )?
                 }
                 StatusCommand::Delete {
                     project,
@@ -4597,7 +4615,29 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     )?,
                 },
             },
-            Some(WorkspaceCommand::Statuses) => workspace_status_json(workspace.workspace_statuses()?)?,
+            Some(WorkspaceCommand::Statuses) => {
+                let (statuses, projects) = workspace.read(|workspace| {
+                    let sources = workspace.project_status_catalog()?.project_sources;
+                    let projects = workspace.list_projects()?
+                        .into_iter()
+                        .filter(|project| {
+                            sources.get(&project.id) == Some(&ticketd_core::ProjectStatusSource::Workspace)
+                        })
+                        .map(|project| serde_json::json!({
+                            "id": project.id,
+                            "name": project.name,
+                            "archived": project.archived,
+                        }))
+                        .collect::<Vec<_>>();
+                    Ok((workspace.workspace_statuses()?, projects))
+                })?;
+                serde_json::to_string(&serde_json::json!({
+                    "owner": "workspace",
+                    "own": statuses.own,
+                    "statuses": statuses.statuses,
+                    "inheriting_projects": projects,
+                }))?
+            }
             Some(WorkspaceCommand::Status { command }) => match command {
                 WorkspaceStatusCommand::Add(StatusAdd { name, kind, color, before, after }) => {
                     workspace_status_json(workspace.add_workspace_status(

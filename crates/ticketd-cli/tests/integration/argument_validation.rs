@@ -402,6 +402,68 @@ fn workspace_status_commands_preview_and_update_unlinked_tickets() {
 }
 
 #[test]
+fn a_project_shows_workspace_statuses_without_editing_their_definitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let project = json(&[
+        "project",
+        "create",
+        "Press kit",
+        dir.path().to_str().unwrap(),
+    ]);
+    let project = project["id"].as_str().unwrap();
+    let statuses = json(&[
+        "workspace",
+        "status",
+        "add",
+        "Drafting",
+        "--kind",
+        "in-progress",
+    ]);
+    let shared = statuses["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|status| status["name"] == "Drafting")
+        .unwrap();
+    assert_eq!(
+        json(&["workspace", "statuses"])["inheriting_projects"][0]["id"],
+        project
+    );
+    let listed = json(&["project", "statuses", project]);
+    assert_eq!(listed["source"], "workspace");
+    assert_eq!(listed["statuses"], statuses["statuses"]);
+    let ticket = json(&["create", "Film the reel", "--project", project]);
+    let reference = ticket["reference"].as_str().unwrap();
+    assert_eq!(
+        json(&["change", reference, "--status", "Drafting"])["project_status"]["id"],
+        shared["id"]
+    );
+    assert_eq!(
+        json(&["list", "--project", project, "--status", "Drafting"])[0]["reference"],
+        reference
+    );
+    let refused = run(
+        &workspace,
+        &[
+            "project", "status", "edit", project, "Drafting", "--name", "Working",
+        ],
+        "",
+    );
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("uses Workspace statuses"));
+    assert_eq!(
+        json(&["show", reference])["project_status"]["name"],
+        "Drafting"
+    );
+}
+
+#[test]
 fn workspace_fields_are_managed_and_named_from_the_command_line_without_a_project() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("w.sqlite3");
