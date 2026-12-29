@@ -394,6 +394,80 @@ async fn cancelling_before_the_binding_switch_preserves_the_saved_sign_in() {
     assert_eq!(entries.values().next().unwrap(), PLANTED.as_bytes());
 }
 
+#[tokio::test]
+async fn replacing_or_disconnecting_notion_preserves_the_linear_sign_in() {
+    const NOTION: &str = "https://mcp.notion.com/mcp";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    let linear = workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+
+    let connect_notion = |name: &str| {
+        let mut grant = browser_grant();
+        grant.resource = NOTION.into();
+        let mut identity = sign_in(name);
+        identity.tools[0].name = "notion-fetch".into();
+        workspace
+            .begin_plugin_connector_browser_sign_in(PluginConnectorId::Notion)
+            .unwrap()
+            .check_with_account(NOTION, grant, identity.account, identity.tools)
+            .unwrap()
+    };
+    let notion = workspace
+        .complete_plugin_connector_sign_in(connect_notion("Riley"))
+        .unwrap();
+    assert_eq!(notion.id, PluginConnectorId::Notion);
+    assert_eq!(notion.account.as_ref().unwrap().name, "Riley");
+    assert_eq!(notion.sign_in, PluginConnectorSignIn::Browser);
+
+    let credentials = workspace
+        .connector_credentials(PluginConnectorId::Notion, NOTION)
+        .unwrap();
+    assert_eq!(credentials.tools()[0].name, "notion-fetch");
+    assert!(matches!(
+        workspace.connector_credentials(PluginConnectorId::Notion, ADDRESS),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert!(credentials.read().unwrap().browser());
+    workspace
+        .complete_plugin_connector_sign_in(connect_notion("Morgan"))
+        .unwrap();
+    assert_eq!(
+        credentials.check_current(),
+        Err(ConnectorCredentialError::SignInAgain)
+    );
+
+    let reopened = open(&path, &keychain);
+    let notion = reopened
+        .plugin_connector(PluginConnectorId::Notion)
+        .unwrap();
+    assert_eq!(notion.account.unwrap().name, "Morgan");
+    assert_eq!(notion.status, PluginConnectorStatus::Connected);
+    reopened
+        .disconnect_plugin_connector(PluginConnectorId::Notion)
+        .unwrap();
+    assert_eq!(
+        reopened
+            .plugin_connector(PluginConnectorId::Notion)
+            .unwrap()
+            .status,
+        PluginConnectorStatus::Disconnected
+    );
+    assert_eq!(reopened.linear_connector().unwrap(), linear);
+    assert_eq!(
+        reopened
+            .linear_credentials(ADDRESS)
+            .unwrap()
+            .read()
+            .unwrap()
+            .access_token(),
+        PLANTED
+    );
+}
+
 fn browser_grant() -> BrowserGrant {
     BrowserGrant {
         resource: ADDRESS.into(),

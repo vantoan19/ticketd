@@ -12,7 +12,9 @@ use crate::{
     keys::{self, KeychainError, Keys},
 };
 
-use super::{BrowserGrant, ToolShape, connector_workspace_path, storage};
+use super::{
+    BrowserGrant, ConnectorId, PluginConnectorId, ToolShape, connector_workspace_path, storage,
+};
 
 pub(super) mod oauth;
 
@@ -83,7 +85,8 @@ impl ConnectorCredential {
 
 /// An address-bound state captured under the Workspace guard. Keychain and
 /// provider I/O must happen after dropping that guard.
-pub struct LinearCredentials {
+pub struct ConnectorCredentials {
+    connector: ConnectorId,
     keys: Keys,
     workspace: PathBuf,
     address: String,
@@ -93,12 +96,23 @@ pub struct LinearCredentials {
     tools: Vec<ToolShape>,
 }
 
+pub type LinearCredentials = ConnectorCredentials;
+
 impl Workspace {
     pub fn linear_credentials(
         &self,
         address: &str,
     ) -> Result<LinearCredentials, ConnectorCredentialError> {
-        let saved = storage::linear(&self.connection).map_err(|_| BINDING_UNAVAILABLE)?;
+        self.connector_credentials(PluginConnectorId::Linear, address)
+    }
+
+    pub fn connector_credentials(
+        &self,
+        connector: impl Into<ConnectorId>,
+        address: &str,
+    ) -> Result<ConnectorCredentials, ConnectorCredentialError> {
+        let connector = connector.into();
+        let saved = storage::read(&self.connection, &connector).map_err(|_| BINDING_UNAVAILABLE)?;
         let reference = saved
             .reference
             .ok_or(ConnectorCredentialError::Disconnected)?;
@@ -113,7 +127,8 @@ impl Workspace {
             .browser_tools
             .or_else(|| binding.sign_in.map(|sign_in| sign_in.tools))
             .ok_or(BINDING_UNAVAILABLE)?;
-        Ok(LinearCredentials {
+        Ok(ConnectorCredentials {
+            connector,
             keys: self.keys.clone(),
             workspace: connector_workspace_path(&self.connection)
                 .map_err(|_| BINDING_UNAVAILABLE)?,
@@ -126,7 +141,11 @@ impl Workspace {
     }
 }
 
-impl LinearCredentials {
+impl ConnectorCredentials {
+    pub fn connector(&self) -> &ConnectorId {
+        &self.connector
+    }
+
     pub fn tools(&self) -> &[ToolShape] {
         &self.tools
     }
@@ -144,7 +163,7 @@ impl LinearCredentials {
             .map_err(|_| BINDING_UNAVAILABLE)?;
         db.busy_timeout(Duration::ZERO)
             .map_err(|_| BINDING_UNAVAILABLE)?;
-        let current = storage::linear(&db).map_err(|_| BINDING_UNAVAILABLE)?;
+        let current = storage::read(&db, &self.connector).map_err(|_| BINDING_UNAVAILABLE)?;
         if self.matches(&current) {
             Ok(())
         } else {
@@ -196,15 +215,16 @@ impl LinearCredentials {
         let db = &workspace.connection;
         let _writer = keys::lock_writer(db).map_err(|_| BINDING_UNAVAILABLE)?;
         crate::write_scope::run(db, |tx| {
-            let current = storage::linear(tx)?;
+            let current = storage::read(tx, &self.connector)?;
             if self.matches(&current) {
                 let mut binding = current.binding.ok_or(super::ConnectorFailure::Damaged)?;
                 binding.key_refused = true;
                 binding.revision = Uuid::new_v4();
                 // The same pasted credential may belong to a ticket source.
                 // Refusal retires the connector's approval, not the entry.
-                storage::replace_linear(
+                storage::replace(
                     tx,
+                    &self.connector,
                     &self.address,
                     &binding,
                     Some((super::API_KEY, self.reference)),
