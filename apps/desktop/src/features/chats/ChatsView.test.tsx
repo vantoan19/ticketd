@@ -4640,6 +4640,67 @@ test("while a turn runs its steps show as they start, and the working line only 
   ).toMatch(/^Working for \d/);
 });
 
+test("keeps interim commits and the current Step visible below a folded stretch", async () => {
+  await open(
+    one({ id: "live-commit", title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      inTurn(reply("progress", "The limiter is in. Checking the boundary.")),
+      readFile("read"),
+      inTurn({
+        id: "commit",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: 'git commit -m "Add limiter"',
+            command: 'git commit -m "Add limiter"',
+            output: "[fix/limiter b12c34d] Add limiter",
+            state: "done",
+            exit_code: 0,
+          },
+        ],
+      }),
+      inTurn({
+        id: "test",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "running",
+          },
+        ],
+      }),
+    ]),
+  );
+  const log = conversation();
+  const folded = await log.findByRole("button", {
+    name: "Read 1 file and ran 1 command",
+  });
+  const commit = log.getByRole("article", { name: "Commit b12c34d" });
+  const current = log.getByRole("button", { name: "Running npm test" });
+  expect(folded.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    folded.compareDocumentPosition(commit) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    commit.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    log.getByText("The limiter is in. Checking the boundary."),
+  ).toBeTruthy();
+  fireEvent.click(folded);
+  expect(folded.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    log.getByRole("button", { name: "Open src/auth/limiter.ts" }),
+  ).toBeTruthy();
+  expect(log.getByRole("button", { name: "Running npm test" })).toBe(current);
+});
+
 test("an answered approval folds into its step row, which says the decision", async () => {
   await open(
     one({ id: "c1", title: "Limiter", activity: "working" }, [

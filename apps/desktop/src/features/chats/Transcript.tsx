@@ -2044,7 +2044,11 @@ const TurnView = memo(function TurnView({
     useMainSummary &&
     (summaryOnly || turn.unconfirmed || Boolean(turn.marker));
   const summaryLineShowsAuthor = !inSubAgent;
-  const replyTime = useMainSummary && !showFoldButton && !showSummaryStatic;
+  const replyTime =
+    useMainSummary &&
+    !showFoldButton &&
+    !showSummaryStatic &&
+    Boolean(turn.started);
   const open =
     !showFoldButton ||
     Boolean(searched) ||

@@ -31,8 +31,6 @@
   --chat-prose: 684px;
   --chat-scroll-track: 0px;
   --chat-gutter: 32px;
-  /* Leave room for the transcript scrollbar in the Find and jump strips. */
-  --chat-track: 10px;
   /* Measured by lib/width-queries (data-width), not a query container: WebKit
      restyles a container's whole subtree each time it resizes. */
   contain: inline-size layout style;
@@ -1200,7 +1198,8 @@
   position: relative;
   top: 1px;
 }
-.chat-fold > svg {
+.chat-fold > svg,
+.chat-fold > .chat-turn-failed {
   flex: none;
 }
 /* A long label stays on one line and gives way with an ellipsis; the chevron

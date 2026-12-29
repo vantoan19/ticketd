@@ -3680,7 +3680,7 @@ html[data-hover-held] .sidebar-nav button:hover:not([data-active="true"]) {
 }
 @media (pointer: coarse) {
   .chat-you-actions .ui-button,
-  .chat-turnpart .chat-fold {
+  .chat-turnpart button.chat-fold {
     min-width: var(--target-coarse);
     min-height: var(--target-coarse);
   }
