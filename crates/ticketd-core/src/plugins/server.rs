@@ -49,6 +49,24 @@ pub struct ProgramDescriptor {
     pub env: BTreeMap<String, String>,
 }
 
+impl ProgramDescriptor {
+    /// Launchers that can download their target package at startup.
+    pub fn downloads_code(&self) -> bool {
+        let file = self
+            .command
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let command = file
+            .strip_suffix(".cmd")
+            .or_else(|| file.strip_suffix(".exe"))
+            .or_else(|| file.strip_suffix(".bat"))
+            .unwrap_or(&file);
+        matches!(command, "npx" | "uvx")
+    }
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct SignInField {
     pub key: String,

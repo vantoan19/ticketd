@@ -9,7 +9,7 @@ use std::{
 use ticketd_process::{OwnedChild, terminal};
 use tokio::process::Command;
 
-use super::{Given, ProgramDescriptor, ServerEntry};
+use super::{Given, ProgramDescriptor, SignInField};
 use crate::keys::Redactions;
 
 pub(super) fn inherited_env(name: &str) -> bool {
@@ -37,9 +37,8 @@ pub(super) fn inherited_env(name: &str) -> bool {
         )
 }
 
-pub(super) fn values(server: &ServerEntry, given: Given<'_>) -> BTreeMap<String, String> {
-    server
-        .sign_in_fields
+pub(super) fn values(fields: &[SignInField], given: Given<'_>) -> BTreeMap<String, String> {
+    fields
         .iter()
         .filter_map(|field| {
             let values = if field.secret {
@@ -154,7 +153,11 @@ impl Launch {
             ));
         }
         let args: Vec<_> = descriptor.args.iter().map(|arg| expand(arg)).collect();
-        if redactions.contains_secret(&serde_json::json!([command, args, cwd])) {
+        if redactions.contains_secret(&serde_json::json!([
+            command.to_string_lossy(),
+            args,
+            cwd.to_string_lossy()
+        ])) {
             return Err(io::Error::other(
                 "a plugin key cannot be used in the command or working folder",
             ));

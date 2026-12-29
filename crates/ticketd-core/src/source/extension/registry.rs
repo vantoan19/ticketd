@@ -783,6 +783,7 @@ impl ExtensionRegistry {
     }
 
     pub fn shutdown(&self) {
+        self.plugins().end_all_wait();
         self.host.shutdown();
     }
 
