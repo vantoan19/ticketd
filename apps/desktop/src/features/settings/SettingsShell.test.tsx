@@ -208,7 +208,14 @@ test("the nav lists the decided groups and pages in order, with no entry per con
     ["Setup", [expect.stringMatching(/^Set up ticketd \d of 5$/)]],
     [
       "Preferences",
-      ["Appearance", "Attention", "Terminal", "Browser", "Quick capture"],
+      [
+        "Appearance",
+        "Today",
+        "Attention",
+        "Terminal",
+        "Browser",
+        "Quick capture",
+      ],
     ],
     ["Workspace", ["Workspace sync", "Storage", "Backups & export", "Tags"]],
     [
@@ -243,6 +250,7 @@ test("every page opens with its title and one job line, and no page says changes
   await act(async () => {});
   const jobs: [string, string][] = [
     ["Appearance", "Choose a theme and how tickets open on this computer."],
+    ["Today", "What ticketd opens on, and who helps you plan your day."],
     ["Attention", "What reaches your Inbox, and when ticketd notifies you."],
     [
       "Terminal",

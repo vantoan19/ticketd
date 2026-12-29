@@ -53,6 +53,32 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "appearance",
   },
   {
+    title: "Open ticketd on",
+    description: "The page you see first.",
+    keywords: "today launch startup default all tickets",
+    section: "today",
+  },
+  {
+    title: "Who helps you plan",
+    description: "Any Agent you made, or a Chat app on its own.",
+    keywords: "today planning helper",
+    section: "today",
+  },
+  {
+    title: "Suggest to-dos every weekday",
+    description:
+      "At this time, or when you open ticketd after it. Uses some of your plan’s limit each day.",
+    keywords: "today schedule automatic suggestions",
+    section: "today",
+  },
+  {
+    title: "Offer suggestions on Today",
+    description:
+      "Shows the line with Get suggestions. You can write to your agent either way.",
+    keywords: "hide planning suggestions",
+    section: "today",
+  },
+  {
     title: "Follow tickets I create",
     description:
       "Their updates reach your Inbox. Reviews arrive for every ticket.",
