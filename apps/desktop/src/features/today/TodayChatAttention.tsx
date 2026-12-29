@@ -13,12 +13,14 @@ import { partDraft, partValues } from "@/features/chats/question-parts";
 import { useChat } from "@/features/chats/use-chats";
 import { agentPageId } from "@/features/settings/settings-sections";
 import { SettingsNavigation } from "@/lib/settings-navigation";
+import { TodayMessage } from "./TodayMessage";
 import type { TodayOperation } from "./TodayAttention";
 
 type Answer = ItemOf<"request">;
 
 export function TodayChatAttention({
   chat,
+  complete,
   disabled,
   shortcutsAfter,
   openChat,
@@ -26,6 +28,7 @@ export function TodayChatAttention({
   perform,
 }: {
   chat: ChatSummary;
+  complete?: (() => void) | undefined;
   disabled: boolean;
   shortcutsAfter: number;
   openChat: () => void;
@@ -137,6 +140,34 @@ export function TodayChatAttention({
     if (currentTurn && chats.retryMessage)
       await chats.retryMessage(chat.id, currentTurn.id, message.id, ids);
     else await sendForTurn(message.text)();
+  }
+  if (chat.today_answer) {
+    const reply = items.filter((item) => item.kind === "response").at(-1);
+    return (
+      <>
+        {reply?.text && (
+          <p className="wrap-anywhere whitespace-pre-wrap text-sm">
+            {reply.text}
+          </p>
+        )}
+        <TodayMessage
+          label={
+            "Write back to " + (chat.started_agent_name ?? chat.harness_name)
+          }
+          disabled={disabled}
+          send={(words) => sendForTurn(words)()}
+          perform={perform}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {complete && (
+            <Button size="sm" disabled={disabled} onClick={complete}>
+              Tick to-do
+            </Button>
+          )}
+          {open}
+        </div>
+      </>
+    );
   }
   return (
     <>

@@ -25,6 +25,7 @@ const delegationSchema = lazySchema(() =>
     agent_label: z.string(),
     device_id: z.string(),
     device_label: z.string(),
+    answered: z.boolean().optional(),
     since: z.string(),
   }),
 );
@@ -99,7 +100,13 @@ const listSchema = lazySchema(() =>
     device_label: z.string().nullable().optional(),
     ticket_work: z.array(ticketWorkSchema).optional(),
     completed_tickets: z
-      .array(z.object({ reference: z.string(), title: z.string() }))
+      .array(
+        z.object({
+          reference: z.string(),
+          title: z.string(),
+          agent: z.string().nullish(),
+        }),
+      )
       .optional(),
     rows: z.array(rowSchema),
   }),

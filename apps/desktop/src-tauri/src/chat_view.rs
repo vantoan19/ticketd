@@ -923,6 +923,9 @@ pub struct LinkedSubAgentView {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today_answer: Option<TodayAnswer>,
     pub id: String,
     pub title: String,
     pub harness_id: String,
@@ -990,6 +993,14 @@ pub struct Summary {
     /// Running monitor and daemon tasks: a quiet count beside Done or Idle, never a status.
     #[serde(skip_serializing_if = "is_zero")]
     pub quiet_tasks: usize,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TodayAnswer {
+    pub turn: String,
+    pub ended_at: String,
+    pub background_failed: bool,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -4119,7 +4130,29 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .max_by_key(|tool| tool.position)
             .and_then(|tool| running_words(tool, chat))
     });
+    let today_answer = tracker.last_turn.as_ref().and_then(|turn| {
+        if chat.archived
+            || chat.trashed
+            || turn.position <= chat.attention_dismissed_through
+            || !matches!(status.rank, Rank::Done | Rank::Idle)
+            || !matches!(TurnEnding::of(turn), Some(TurnEnding::Completed))
+        {
+            return None;
+        }
+        Some(TodayAnswer {
+            turn: turn.id.clone(),
+            ended_at: turn.ended_at.clone()?,
+            background_failed: tracker.background_tasks.iter().any(|task| {
+                task.state == ticketd_core::BackgroundTaskState::Failed
+                    && task
+                        .ended_at
+                        .as_ref()
+                        .is_some_and(|at| at >= &turn.started_at)
+            }),
+        })
+    });
     Summary {
+        today_answer,
         id: chat.id.clone(),
         title: display_title(chat, around),
         harness_id: chat.harness.clone(),

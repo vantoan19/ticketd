@@ -41,6 +41,14 @@ export function useTodayAttention(list: TodayList) {
     day,
     now,
     (row) => {
+      if (
+        row.kind === "chat" &&
+        row.chat.today_answer &&
+        list.rows.some(
+          ({ todo, tick }) => todo.id === row.chat.today_todo_id && tick?.done,
+        )
+      )
+        return true;
       const saved = local.has(row.key)
         ? local.get(row.key)
         : window.localStorage.getItem(storageKey(row));
