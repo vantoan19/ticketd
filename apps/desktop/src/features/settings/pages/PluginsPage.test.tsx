@@ -226,7 +226,9 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
     screen.getByRole("dialog", { name: "Disconnect Linear?" }),
   );
   expect(
-    confirm.getByText(/remove ticketd in your Linear account’s connected app settings/),
+    confirm.getByText(
+      /remove ticketd in your Linear account’s connected app settings/,
+    ),
   ).toBeTruthy();
 });
 
