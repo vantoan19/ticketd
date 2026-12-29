@@ -6567,17 +6567,23 @@ impl Workspace {
     /// ticket's [`Self::ticket_writing_agents`] says exactly who runs.
     pub fn tickets_with_running_writers(&self) -> Result<Vec<(String, String)>, Error> {
         self.read(|_| {
-            let mut statement = self.connection.prepare(
-                "WITH running AS (
+            let mut statement = self.connection.prepare_cached(
+                "WITH running AS MATERIALIZED (
                      SELECT id FROM chats WHERE trashed = 0 AND (
                          EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = chats.id AND state = 'active')
                       OR EXISTS (SELECT 1 FROM chat_sub_agent_runs WHERE chat_id = chats.id AND state = 'running')))
-                 SELECT DISTINCT t.id, t.reference FROM tickets t WHERE t.id IN (
-                     SELECT a.ticket_id FROM activities a JOIN chat_record_writes w ON w.activity_id = a.id
-                     WHERE w.chat_id IN (SELECT id FROM running) AND w.explicit_work = 0
+                 SELECT DISTINCT t.id, t.reference FROM (
+                     SELECT a.ticket_id FROM running r
+                     CROSS JOIN chat_record_writes w ON w.chat_id = r.id
+                     JOIN activities a ON a.id = w.activity_id
+                     WHERE w.explicit_work = 0 AND w.activity_id IS NOT NULL
                      UNION
-                     SELECT h.ticket_id FROM ticket_history h JOIN chat_record_writes w ON w.history_number = h.number
-                     WHERE h.kind = 'status' AND w.chat_id IN (SELECT id FROM running))
+                     SELECT h.ticket_id FROM running r
+                     CROSS JOIN chat_record_writes w ON w.chat_id = r.id
+                     JOIN ticket_history h ON h.number = w.history_number
+                     WHERE h.kind = 'status' AND w.history_number IS NOT NULL
+                 ) ids
+                 CROSS JOIN tickets t ON t.id = ids.ticket_id
                  ORDER BY t.reference",
             )?;
             let tickets = statement
@@ -6924,7 +6930,9 @@ impl Workspace {
         let mut statement = self.connection.prepare_cached(
             "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
              FROM chat_tools WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS ?3
-               AND state = 'completed' AND id <> ?4 ORDER BY position DESC",
+               AND state = 'completed' AND id <> ?4
+               AND position >= COALESCE((SELECT position FROM chat_turns WHERE id = ?2), 0)
+             ORDER BY position DESC",
         )?;
         Ok(statement
             .query_map(
