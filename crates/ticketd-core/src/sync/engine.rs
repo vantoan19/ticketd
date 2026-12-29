@@ -1768,21 +1768,28 @@ fn merge_records(
         false
     });
     let mut conflicts = top.conflicts;
-    let part = |record: Option<&'_ SyncRecord>, id: &str| {
-        record.and_then(|record| record.parts.iter().find(|part| part.id == id).cloned())
-    };
-    let ids: BTreeSet<&String> = local
+    fn index_parts(record: &SyncRecord) -> std::collections::HashMap<&str, &crate::SyncPart> {
+        let mut indexed = std::collections::HashMap::with_capacity(record.parts.len());
+        for part in &record.parts {
+            indexed.entry(part.id.as_str()).or_insert(part);
+        }
+        indexed
+    }
+    let base_parts = base.map(index_parts);
+    let local_parts = index_parts(local);
+    let remote_parts = index_parts(remote);
+    let ids: BTreeSet<&str> = local
         .parts
         .iter()
         .chain(&remote.parts)
-        .map(|part| &part.id)
+        .map(|part| part.id.as_str())
         .collect();
-    let mut parts = Vec::new();
+    let mut parts = Vec::with_capacity(ids.len());
     for id in ids {
         let (b, l, r) = (
-            part(base, id),
-            part(Some(local), id),
-            part(Some(remote), id),
+            base_parts.as_ref().and_then(|map| map.get(id).copied()),
+            local_parts.get(id).copied(),
+            remote_parts.get(id).copied(),
         );
         let kept = match (b, l, r) {
             // Artifact sections are never removed: a side without one has not seen it.
@@ -1796,13 +1803,13 @@ fn merge_records(
                         | SyncPartKind::ArtifactRelease
                 ) =>
             {
-                Some(kept)
+                Some(kept.clone())
             }
             (b, Some(l), Some(r)) => {
                 let (part, part_conflicts) = if l.kind == SyncPartKind::Evidence {
-                    merge_evidence_part(b.as_ref(), &l, &r)?
+                    merge_evidence_part(b, l, r)?
                 } else {
-                    merge_part(b.as_ref(), &l, &r)
+                    merge_part(b, l, r)
                 };
                 conflicts.extend(part_conflicts.into_iter().map(|conflict| Conflict {
                     field: format!("{id}:{}", conflict.field),
@@ -1815,13 +1822,13 @@ fn merge_records(
             (Some(_), Some(kept), None) | (Some(_), None, Some(kept))
                 if matches!(kept.kind, SyncPartKind::Comment | SyncPartKind::Outcome) =>
             {
-                Some(kept)
+                Some(kept.clone())
             }
             // Removed on one side: gone, unless the other side changed it meanwhile.
             (Some(b), Some(changed), None) | (Some(b), None, Some(changed)) => {
-                (changed != b).then_some(changed)
+                (changed != b).then(|| changed.clone())
             }
-            (None, Some(added), None) | (None, None, Some(added)) => Some(added),
+            (None, Some(added), None) | (None, None, Some(added)) => Some(added.clone()),
             (_, None, None) => None,
         };
         parts.extend(kept);

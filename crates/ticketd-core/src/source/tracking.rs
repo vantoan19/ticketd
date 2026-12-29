@@ -310,58 +310,142 @@ pub(crate) fn availability_projection(
     connection: &Connection,
     ticket_id: &str,
 ) -> Result<Option<SourceAvailability>, Error> {
+    Ok(availability_projections(connection, &[ticket_id])?.remove(ticket_id))
+}
+
+/// Read source availability projections for a batch of ticket IDs together, loading
+/// removal state, configured connections, and active GitHub rules at most once.
+pub(crate) fn availability_projections(
+    connection: &Connection,
+    ticket_ids: &[&str],
+) -> Result<HashMap<String, SourceAvailability>, Error> {
+    struct AvailabilityRow {
+        id: String,
+        authority: String,
+        error_code: Option<String>,
+        error_message: Option<String>,
+        failing_since: Option<String>,
+        attempted: Option<String>,
+        provider: String,
+        partition: String,
+        linked_at: String,
+        removed_at: Option<String>,
+        affinity: Option<String>,
+        github_bound: bool,
+    }
+
+    if ticket_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let mut query = connection.prepare_cached(
-        "SELECT o.authority, s.last_error_code, s.last_error_message, s.failing_since,
-                s.last_attempt_at, i.provider, i.locator, i.partition, i.linked_at, i.external_id
-         FROM external_identities i
+        "SELECT i.ticket_id, o.authority, s.last_error_code, s.last_error_message,
+                s.failing_since, s.last_attempt_at, i.provider, i.locator, i.partition,
+                i.linked_at, i.external_id, r.removed_at, a.connection_id,
+                b.ticket_id IS NOT NULL OR l.ticket_id IS NOT NULL
+         FROM json_each(?1) ids
+         JOIN external_identities i ON i.ticket_id = ids.value
          JOIN external_ownership o ON o.ticket_id = i.ticket_id
-         JOIN source_sync s ON s.ticket_id = i.ticket_id WHERE i.ticket_id = ?1",
+         JOIN source_sync s ON s.ticket_id = i.ticket_id
+         LEFT JOIN source_connection_removals r ON r.ticket_id = i.ticket_id
+         LEFT JOIN source_connection_tickets a ON a.ticket_id = i.ticket_id
+         LEFT JOIN github_ticket_bindings b ON b.ticket_id = i.ticket_id
+         LEFT JOIN github_legacy_ticket_bindings l ON l.ticket_id = i.ticket_id",
     )?;
-    let mut rows = query.query([ticket_id])?;
-    let Some(row) = rows.next()? else {
-        return Ok(None);
-    };
-    let authority: String = row.get(0)?;
-    let provider: String = row.get(5)?;
-    let part = match row.get::<_, Option<String>>(7)? {
-        Some(part) => part,
-        None => super::legacy_reference_partition(
-            &provider,
-            &row.get::<_, String>(9)?,
-            &row.get::<_, String>(6)?,
-        )
-        .unwrap_or_default(),
-    };
-    let attempted: Option<String> = row.get(4)?;
-    let unavailable = if authority != "external" {
-        None
-    } else if let Some(since) = super::connection_removed_at(connection, ticket_id)? {
-        Some(SourceUnavailable {
-            code: super::CONNECTION_REMOVED.into(),
-            message: "Connection removed".into(),
-            since,
-        })
-    } else if super::selected_connection(connection, ticket_id, &provider, &part)?.is_none() {
-        Some(SourceUnavailable {
-            code: FailureCode::NotConfigured.as_str().into(),
-            message: "Not connected on this desktop".into(),
-            since: match attempted {
-                Some(time) => time,
-                None => row.get(8)?,
-            },
-        })
-    } else {
-        let code: Option<String> = row.get(1)?;
-        unavailable(
-            &authority,
-            code.as_deref()
-                .filter(|code| *code != FailureCode::NotConfigured.as_str()),
-            row.get::<_, Option<String>>(2)?.as_deref(),
-            row.get::<_, Option<String>>(3)?.as_deref(),
-            attempted.as_deref(),
-        )
-    };
-    Ok(Some(SourceAvailability { unavailable }))
+    let rows = query
+        .query_map([serde_json::to_string(ticket_ids)?], |row| {
+            let provider: String = row.get(6)?;
+            let partition = match row.get::<_, Option<String>>(8)? {
+                Some(part) => part,
+                None => super::legacy_reference_partition(
+                    &provider,
+                    &row.get::<_, String>(10)?,
+                    &row.get::<_, String>(7)?,
+                )
+                .unwrap_or_default(),
+            };
+            Ok(AvailabilityRow {
+                id: row.get(0)?,
+                authority: row.get(1)?,
+                error_code: row.get(2)?,
+                error_message: row.get(3)?,
+                failing_since: row.get(4)?,
+                attempted: row.get(5)?,
+                provider,
+                partition,
+                linked_at: row.get(9)?,
+                removed_at: row.get(11)?,
+                affinity: row.get(12)?,
+                github_bound: row.get(13)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let repositories = super::github_integration::active_repository_rules(
+        connection,
+        rows.iter()
+            .filter(|row| {
+                row.authority == "external"
+                    && row.removed_at.is_none()
+                    && !row.github_bound
+                    && super::configured_storage::uses_repository_routing(
+                        &row.provider,
+                        row.affinity.as_deref(),
+                    )
+            })
+            .map(|row| super::github_integration::repository_for_partition(&row.partition)),
+    )?;
+    let mut configurations = None;
+    let mut projections = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let unavailable = if row.authority != "external" {
+            None
+        } else if let Some(since) = row.removed_at {
+            Some(SourceUnavailable {
+                code: super::CONNECTION_REMOVED.into(),
+                message: "Connection removed".into(),
+                since,
+            })
+        } else {
+            let github_route = super::configured_storage::uses_repository_routing(
+                &row.provider,
+                row.affinity.as_deref(),
+            ) && (row.github_bound
+                || repositories.contains(&super::github_integration::repository_for_partition(
+                    &row.partition,
+                )));
+            let configured = github_route || {
+                let sources = match &configurations {
+                    Some(sources) => sources,
+                    None => configurations.insert(super::configured_sources(connection)?),
+                };
+                super::configured_storage::select_connection(
+                    sources,
+                    row.affinity.as_deref(),
+                    &row.provider,
+                    &row.partition,
+                )
+                .is_some()
+            };
+            if !configured {
+                Some(SourceUnavailable {
+                    code: FailureCode::NotConfigured.as_str().into(),
+                    message: "Not connected on this desktop".into(),
+                    since: row.attempted.unwrap_or(row.linked_at),
+                })
+            } else {
+                unavailable(
+                    &row.authority,
+                    row.error_code
+                        .as_deref()
+                        .filter(|code| *code != FailureCode::NotConfigured.as_str()),
+                    row.error_message.as_deref(),
+                    row.failing_since.as_deref(),
+                    row.attempted.as_deref(),
+                )
+            }
+        };
+        projections.insert(row.id, SourceAvailability { unavailable });
+    }
+    Ok(projections)
 }
 
 /// Read the compact unavailable indicator together for a page's external owners.
@@ -785,133 +869,225 @@ pub(crate) fn status_choices(ownership: Ownership, category: StateCategory) -> V
     }
 }
 
-pub(crate) fn populate(connection: &Connection, ticket: &mut Ticket) -> Result<(), Error> {
-    let row: Option<SourceRow> = connection
+fn closed_at_batch(
+    connection: &Connection,
+    ids: &[&str],
+) -> Result<HashMap<String, String>, Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if let &[ticket_id] = ids {
+        return Ok(conversation::closed_at(connection, ticket_id)?
+            .into_iter()
+            .map(|at| (ticket_id.to_owned(), at))
+            .collect());
+    }
+    let mut statement = connection.prepare_cached(
+        "SELECT s.ticket_id, c.event, c.created_at \
+         FROM json_each(?1) ids \
+         JOIN source_sync s ON s.ticket_id = ids.value \
+         JOIN source_conversation c ON c.ticket_id = s.ticket_id \
+         WHERE s.state_category <> 'open' \
+           AND s.external_updated_at <> '' AND s.conversation_updated_at = s.external_updated_at \
+           AND c.kind = 'event' AND c.event IN ('closed', 'reopened') \
+         ORDER BY s.ticket_id, c.position, c.rowid",
+    )?;
+    let rows = statement.query_map([serde_json::to_string(ids)?], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    type LatestLifecycle = (chrono::DateTime<chrono::FixedOffset>, String, String);
+    let mut per_ticket: HashMap<String, Option<LatestLifecycle>> = HashMap::new();
+    for row in rows {
+        let (ticket_id, kind, at) = row?;
+        match per_ticket.entry(ticket_id) {
+            std::collections::hash_map::Entry::Occupied(mut occupied) => {
+                let Some(latest) = occupied.get_mut() else {
+                    continue;
+                };
+                let Ok(time) = chrono::DateTime::parse_from_rfc3339(&at) else {
+                    *occupied.get_mut() = None;
+                    continue;
+                };
+                if time >= latest.0 {
+                    *latest = (time, kind, at);
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                let value = chrono::DateTime::parse_from_rfc3339(&at)
+                    .ok()
+                    .map(|time| (time, kind, at));
+                vacant.insert(value);
+            }
+        }
+    }
+    Ok(per_ticket
+        .into_iter()
+        .filter_map(|(ticket_id, latest)| {
+            let (_, kind, at) = latest?;
+            (kind != "reopened").then_some((ticket_id, at))
+        })
+        .collect())
+}
+
+pub(crate) fn populate_batch(
+    connection: &Connection,
+    tickets: &mut [Ticket],
+    indices: &[usize],
+) -> Result<(), Error> {
+    if indices.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = indices
+        .iter()
+        .map(|&index| tickets[index].id.as_str())
+        .collect();
+    let mut rows: HashMap<String, SourceRow> = connection
         .prepare_cached(
-            "SELECT i.provider, i.external_id, i.locator, i.display, i.url, i.origin, o.authority, \
+            "SELECT i.ticket_id, i.provider, i.external_id, i.locator, i.display, i.url, i.origin, o.authority, \
                     s.state_category, s.state_name, s.last_refreshed_at, \
                     s.last_attempt_at, s.last_error_code, s.last_error_message, \
                     s.conversation_error_code, s.conversation_error_message, s.discovery_matches, o.changed_at, \
                     s.external_author, s.external_created_at, i.provider_name, i.provider_icon_svg \
-             FROM external_identities i \
+             FROM json_each(?1) ids \
+             JOIN external_identities i ON i.ticket_id = ids.value \
              JOIN external_ownership o ON o.ticket_id = i.ticket_id \
-             JOIN source_sync s ON s.ticket_id = i.ticket_id \
-             WHERE i.ticket_id = ?1",
+             JOIN source_sync s ON s.ticket_id = i.ticket_id",
         )?
-        .query_row(
-            [&ticket.id],
-            |row| {
-                Ok(SourceRow {
-                    provider: row.get(0)?,
-                    id: row.get(1)?,
-                    locator: row.get(2)?,
-                    display: row.get(3)?,
-                    url: row.get(4)?,
-                    origin: row.get(5)?,
-                    authority: row.get(6)?,
-                    category: row.get(7)?,
-                    name: row.get(8)?,
-                    refreshed: row.get(9)?,
-                    attempted: row.get(10)?,
-                    error_code: row.get(11)?,
-                    error_message: row.get(12)?,
-                    conversation_error_code: row.get(13)?,
-                    conversation_error_message: row.get(14)?,
-                    discovery_matches: row.get(15)?,
-                    ownership_changed_at: row.get(16)?,
-                    author: row.get(17)?,
-                    created_at: row.get(18)?,
-                    provider_name: row.get(19)?,
-                    provider_icon_svg: row.get(20)?,
-                })
-            },
-        )
-        .optional()?;
-    let Some(row) = row else {
-        ticket.source = None;
-        return Ok(());
-    };
-    let state = ExternalState {
-        category: StateCategory::parse(&row.category),
-        name: row.name,
-    };
-    let ownership = if row.authority == "external" {
-        Ownership::External
-    } else {
-        Ownership::Local
-    };
-    let external = ownership == Ownership::External;
-    let status_choices = status_choices(ownership, state.category);
-    let duplicate_target = duplicate_target(connection, &ticket.id)?;
-    let closed_at = conversation::closed_at(connection, &ticket.id)?;
-    let unavailable =
-        availability_projection(connection, &ticket.id)?.and_then(|value| value.unavailable);
-    let description = super::cached_description(connection, &row.provider)?;
-    let (provider_name, place, number, place_label) = super::display_parts(
-        description.as_deref(),
-        &row.provider,
-        &row.locator,
-        &row.display,
-    );
-    let duplicate_number = match &duplicate_target {
-        Some(DuplicateTarget::External {
-            identity,
-            locator,
-            display,
-            ..
-        }) if identity.provider == row.provider && !place.is_empty() => {
-            let (_, target_place, target_number, _) =
-                super::display_parts(description.as_deref(), &row.provider, locator, display);
-            (place == target_place && !target_number.is_empty()).then_some(target_number)
+        .query_map([serde_json::to_string(&ids)?], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                SourceRow {
+                    provider: row.get(1)?,
+                    id: row.get(2)?,
+                    locator: row.get(3)?,
+                    display: row.get(4)?,
+                    url: row.get(5)?,
+                    origin: row.get(6)?,
+                    authority: row.get(7)?,
+                    category: row.get(8)?,
+                    name: row.get(9)?,
+                    refreshed: row.get(10)?,
+                    attempted: row.get(11)?,
+                    error_code: row.get(12)?,
+                    error_message: row.get(13)?,
+                    conversation_error_code: row.get(14)?,
+                    conversation_error_message: row.get(15)?,
+                    discovery_matches: row.get(16)?,
+                    ownership_changed_at: row.get(17)?,
+                    author: row.get(18)?,
+                    created_at: row.get(19)?,
+                    provider_name: row.get(20)?,
+                    provider_icon_svg: row.get(21)?,
+                },
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        for &index in indices {
+            tickets[index].source = None;
         }
-        _ => None,
-    };
-    ticket.source = Some(TicketSource {
-        provider_name: row.provider_name.unwrap_or(provider_name),
-        provider_icon_svg: row.provider_icon_svg.or_else(|| {
-            description.and_then(|description| description.presentation.icon_svg.clone())
-        }),
-        place,
-        place_label,
-        number,
-        duplicate_number,
-        provider: row.provider,
-        id: row.id,
-        locator: row.locator,
-        display: row.display,
-        url: row.url,
-        origin: if row.origin == "published" {
-            Origin::Published
+        return Ok(());
+    }
+    let matched_ids: Vec<&str> = rows.keys().map(String::as_str).collect();
+    let closed_ids: Vec<&str> = rows
+        .iter()
+        .filter(|(_, row)| row.category != "open")
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let mut duplicate_targets = duplicate_targets(connection, &matched_ids)?;
+    let mut closed_times = closed_at_batch(connection, &closed_ids)?;
+    let mut availabilities = availability_projections(connection, &matched_ids)?;
+    let descriptions =
+        super::cached_descriptions(connection, rows.values().map(|row| row.provider.as_str()))?;
+    for &index in indices {
+        let ticket = &mut tickets[index];
+        let Some(row) = rows.remove(&ticket.id) else {
+            ticket.source = None;
+            continue;
+        };
+        let state = ExternalState {
+            category: StateCategory::parse(&row.category),
+            name: row.name,
+        };
+        let ownership = if row.authority == "external" {
+            Ownership::External
         } else {
-            Origin::Imported
-        },
-        ownership,
-        discovery_matches: row.discovery_matches,
-        ownership_changed_at: row.ownership_changed_at,
-        closure_unrecognized: state.category == StateCategory::Unknown,
-        status_locked: external && status_choices.is_empty(),
-        status_choices,
-        state,
-        author: row.author,
-        created_at: row.created_at,
-        closed_at,
-        last_refreshed_at: row.refreshed,
-        last_attempt_at: row.attempted,
-        unavailable,
-        last_error: row
-            .error_code
-            .filter(|code| code != FailureCode::NotConfigured.as_str())
-            .map(|code| SourceFailure {
-                code,
-                message: row.error_message.unwrap_or_default(),
+            Ownership::Local
+        };
+        let external = ownership == Ownership::External;
+        let status_choices = status_choices(ownership, state.category);
+        let duplicate_target = duplicate_targets.remove(&ticket.id);
+        let closed_at = closed_times.remove(&ticket.id);
+        let unavailable = availabilities
+            .remove(&ticket.id)
+            .and_then(|value| value.unavailable);
+        let description = descriptions.get(&row.provider).map(std::ops::Deref::deref);
+        let (provider_name, place, number, place_label) =
+            super::display_parts(description, &row.provider, &row.locator, &row.display);
+        let duplicate_number = match &duplicate_target {
+            Some(DuplicateTarget::External {
+                identity,
+                locator,
+                display,
+                ..
+            }) if identity.provider == row.provider && !place.is_empty() => {
+                let (_, target_place, target_number, _) =
+                    super::display_parts(description, &row.provider, locator, display);
+                (place == target_place && !target_number.is_empty()).then_some(target_number)
+            }
+            _ => None,
+        };
+        ticket.source = Some(TicketSource {
+            provider_name: row.provider_name.unwrap_or(provider_name),
+            provider_icon_svg: row.provider_icon_svg.or_else(|| {
+                description.and_then(|description| description.presentation.icon_svg.clone())
             }),
-        conversation_error: row.conversation_error_code.map(|code| SourceFailure {
-            code,
-            message: row.conversation_error_message.unwrap_or_default(),
-        }),
-        content_locked: external,
-        duplicate_target,
-    });
+            place,
+            place_label,
+            number,
+            duplicate_number,
+            provider: row.provider,
+            id: row.id,
+            locator: row.locator,
+            display: row.display,
+            url: row.url,
+            origin: if row.origin == "published" {
+                Origin::Published
+            } else {
+                Origin::Imported
+            },
+            ownership,
+            discovery_matches: row.discovery_matches,
+            ownership_changed_at: row.ownership_changed_at,
+            closure_unrecognized: state.category == StateCategory::Unknown,
+            status_locked: external && status_choices.is_empty(),
+            status_choices,
+            state,
+            author: row.author,
+            created_at: row.created_at,
+            closed_at,
+            last_refreshed_at: row.refreshed,
+            last_attempt_at: row.attempted,
+            unavailable,
+            last_error: row
+                .error_code
+                .filter(|code| code != FailureCode::NotConfigured.as_str())
+                .map(|code| SourceFailure {
+                    code,
+                    message: row.error_message.unwrap_or_default(),
+                }),
+            conversation_error: row.conversation_error_code.map(|code| SourceFailure {
+                code,
+                message: row.conversation_error_message.unwrap_or_default(),
+            }),
+            content_locked: external,
+            duplicate_target,
+        });
+    }
     Ok(())
 }
 
@@ -1121,11 +1297,74 @@ pub(super) struct RefreshRun {
 }
 
 #[derive(Default)]
+struct RefreshWriteCache {
+    open_attempt_providers: HashSet<String>,
+    projects_by_remote: HashMap<String, Option<String>>,
+    default_statuses: HashMap<(String, u8), Option<String>>,
+}
+
+impl RefreshWriteCache {
+    fn load(connection: &Connection) -> Result<Self, Error> {
+        let open_attempt_providers = connection
+            .prepare_cached(
+                "SELECT DISTINCT provider FROM publication_attempts \
+                 WHERE status IN ('in_flight', 'unresolved')",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<HashSet<String>, _>>()?;
+        Ok(Self {
+            open_attempt_providers,
+            projects_by_remote: HashMap::new(),
+            default_statuses: HashMap::new(),
+        })
+    }
+
+    fn has_open_attempts(&self, provider: &str) -> bool {
+        self.open_attempt_providers.contains(provider)
+    }
+
+    fn active_project_id(
+        &mut self,
+        connection: &Connection,
+        repository: &str,
+    ) -> Result<Option<String>, Error> {
+        if let Some(cached) = self.projects_by_remote.get(repository) {
+            return Ok(cached.clone());
+        }
+        let project_id = crate::projects::find_by_remote(connection, repository)?
+            .filter(|project| !project.archived)
+            .map(|project| project.id);
+        self.projects_by_remote
+            .insert(repository.to_owned(), project_id.clone());
+        Ok(project_id)
+    }
+
+    fn default_status_of(
+        &mut self,
+        connection: &Connection,
+        project_id: Option<&str>,
+        status: Status,
+    ) -> Result<Option<String>, Error> {
+        let Some(project_id) = project_id else {
+            return Ok(None);
+        };
+        let key = (project_id.to_owned(), status as u8);
+        if let Some(cached) = self.default_statuses.get(&key) {
+            return Ok(cached.clone());
+        }
+        let resolved = statuses::default_of(connection, Some(project_id), status)?;
+        self.default_statuses.insert(key, resolved.clone());
+        Ok(resolved)
+    }
+}
+
+#[derive(Default)]
 struct Applied {
     imported: Vec<String>,
     updated: Vec<String>,
     unchanged: u32,
     recorded: HashSet<String>,
+    cache: RefreshWriteCache,
 }
 
 impl Workspace {
@@ -2047,6 +2286,105 @@ struct PreloadedIdentity {
     conversation_updated_at: Option<String>,
 }
 
+type PreloadedApplyRows = (
+    HashMap<(String, String), PreloadedIdentity>,
+    HashMap<(String, String), Existing>,
+);
+
+fn preload_apply_identities(
+    connection: &Connection,
+    issues: &[ExternalIssue],
+) -> Result<PreloadedApplyRows, Error> {
+    let mut by_provider: HashMap<&str, Vec<&str>> = HashMap::new();
+    for issue in issues {
+        by_provider
+            .entry(issue.reference.identity.provider.as_str())
+            .or_default()
+            .push(issue.reference.identity.id.as_str());
+    }
+    let mut preloaded = HashMap::new();
+    let mut existing = HashMap::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT i.external_id, i.ticket_id, i.url, i.partition, c.connection_id, o.authority, s.conversation_updated_at, \
+                t.reference, t.title, t.body, t.status, i.locator, i.display, \
+                s.state_category, s.state_name, COALESCE(s.external_updated_at, ''), \
+                i.repository, i.provider_name, i.provider_icon_svg \
+         FROM json_each(?2) ids \
+         JOIN external_identities i ON i.provider = ?1 AND i.external_id = ids.value \
+         LEFT JOIN tickets t ON t.id = i.ticket_id \
+         LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id \
+         LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
+         LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id",
+    )?;
+    for (provider, ids) in by_provider {
+        let rows = statement.query_map(params![provider, serde_json::to_string(&ids)?], |row| {
+            let external_id: String = row.get(0)?;
+            let ticket_id: String = row.get(1)?;
+            let url: String = row.get(2)?;
+            let partition: Option<String> = row.get(3)?;
+            let affinity: Option<String> = row.get(4)?;
+            let authority: Option<String> = row.get(5)?;
+            let conversation_updated_at: Option<String> = row.get(6)?;
+            let ticket_row = match (
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
+            ) {
+                (Some(reference), Some(title), Some(body), Some(status)) => {
+                    let status: Status = status.parse().map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            10,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                    Some(Existing {
+                        id: ticket_id.clone(),
+                        reference,
+                        title,
+                        body,
+                        status,
+                        authority: authority.clone(),
+                        locator: row.get(11)?,
+                        display: row.get(12)?,
+                        url: url.clone(),
+                        state_category: row.get(13)?,
+                        state_name: row.get(14)?,
+                        updated_at: row.get(15)?,
+                        partition: partition.clone(),
+                        repository: row.get(16)?,
+                        provider_name: row.get(17)?,
+                        provider_icon_svg: row.get(18)?,
+                    })
+                }
+                _ => None,
+            };
+            Ok((
+                external_id,
+                PreloadedIdentity {
+                    ticket_id,
+                    url,
+                    partition,
+                    affinity,
+                    authority,
+                    conversation_updated_at,
+                },
+                ticket_row,
+            ))
+        })?;
+        for row in rows {
+            let (external_id, identity_entry, existing_entry) = row?;
+            let key = (provider.to_owned(), external_id);
+            if let Some(existing_entry) = existing_entry {
+                existing.insert(key.clone(), existing_entry);
+            }
+            preloaded.insert(key, identity_entry);
+        }
+    }
+    Ok((preloaded, existing))
+}
+
 fn preload_identities(
     connection: &Connection,
     issues: &[ExternalIssue],
@@ -2536,7 +2874,9 @@ impl Workspace {
                 }
             }
             let mut routes = RefreshRoutes::new(transaction);
-            let mut preloaded = preload_identities(transaction, &gathered.issues)?;
+            let (mut preloaded, mut preloaded_existing) =
+                preload_apply_identities(transaction, &gathered.issues)?;
+            let mut consumed_existing: HashSet<(String, String)> = HashSet::new();
             let descriptions = super::cached_descriptions(
                 transaction,
                 gathered
@@ -2544,7 +2884,10 @@ impl Workspace {
                     .iter()
                     .map(|issue| issue.reference.identity.provider.as_str()),
             )?;
-            let mut applied = Applied::default();
+            let mut applied = Applied {
+                cache: RefreshWriteCache::load(transaction)?,
+                ..Applied::default()
+            };
             // Workspace events: what a source brings in is logged with actor `sync`, and a
             // first import logs nothing. That is every issue new to this Workspace that
             // comes from a part of its source no run has read
@@ -2558,6 +2901,7 @@ impl Workspace {
             // arrive in a part already read, log as `sync`. The write scope folds the
             // events of an imported ticket into its one `ticket.created`.
             let own_actor = crate::events::actor(transaction)?;
+            let mut current_actor = own_actor;
             let mut read_before: HashMap<String, HashSet<String>> = HashMap::new();
             for provider in gathered
                 .issues
@@ -2606,6 +2950,7 @@ impl Workspace {
                             routes.clear_removed(&origin.ticket_id);
                         }
                         preloaded.remove(&key);
+                        preloaded_existing.remove(&key);
                         (issue, true)
                     } else if let Some(independent) = &transfer.independent
                         && let Some(owner) =
@@ -2675,26 +3020,40 @@ impl Workspace {
                             .get(key.0.as_str())
                             .is_some_and(|read| read.contains(part))
                     });
-                crate::events::set_actor(
-                    transaction,
-                    Some(if first_import {
-                        crate::events::Acting::Silent
-                    } else {
-                        crate::events::Acting::Sync
-                    }),
-                )?;
+                let target_actor = Some(if first_import {
+                    crate::events::Acting::Silent
+                } else {
+                    crate::events::Acting::Sync
+                });
+                if current_actor != target_actor {
+                    crate::events::set_actor(transaction, target_actor)?;
+                    current_actor = target_actor;
+                }
                 let presentation = descriptions.get(key.0.as_str()).map(|description| {
                     (
                         description.descriptor.name.as_str(),
                         description.presentation.icon_svg.as_deref(),
                     )
                 });
+                let issue_key = (
+                    issue.reference.identity.provider.clone(),
+                    issue.reference.identity.id.clone(),
+                );
+                let first_visit = consumed_existing.insert(issue_key.clone());
+                let existing = if followed_transfer || issue_key != key || !first_visit {
+                    load_existing(transaction, &issue.reference.identity)?
+                } else {
+                    preloaded_existing.remove(&issue_key)
+                };
                 let accepted = apply_issue(
                     transaction,
                     engine,
-                    issue,
-                    gathered.conversations.get(&key),
-                    presentation,
+                    IssueApply {
+                        issue,
+                        existing,
+                        read: gathered.conversations.get(&key),
+                        presentation,
+                    },
                     attempt,
                     &mut applied,
                 )?;
@@ -2724,7 +3083,9 @@ impl Workspace {
                     );
                 }
             }
-            crate::events::set_actor(transaction, own_actor)?;
+            if current_actor != own_actor {
+                crate::events::set_actor(transaction, own_actor)?;
+            }
             for DiscoveryMembership {
                 provider,
                 site,
@@ -3018,19 +3379,18 @@ struct Existing {
     updated_at: String,
 }
 
-/// Applies one observed issue and returns the ticket ID if the read was accepted.
-fn apply_issue(
+struct IssueApply<'a> {
+    issue: &'a ExternalIssue,
+    existing: Option<Existing>,
+    read: Option<&'a Conversation>,
+    presentation: Option<(&'a str, Option<&'a str>)>,
+}
+
+fn load_existing(
     connection: &Connection,
-    engine: &Engine,
-    issue: &ExternalIssue,
-    read: Option<&Conversation>,
-    presentation: Option<(&str, Option<&str>)>,
-    attempt: RefreshAttempt<'_>,
-    applied: &mut Applied,
-) -> Result<Option<String>, Error> {
-    let now = attempt.started_at;
-    let identity = &issue.reference.identity;
-    let existing: Option<Existing> = connection
+    identity: &ExternalIdentity,
+) -> Result<Option<Existing>, Error> {
+    Ok(connection
         .prepare_cached(
             "SELECT t.id, t.reference, t.title, t.body, t.status, o.authority, i.locator, i.display, i.url, \
                     s.state_category, s.state_name, \
@@ -3069,7 +3429,25 @@ fn apply_issue(
                 provider_icon_svg: row.get(15)?,
             })
         })
-        .optional()?;
+        .optional()?)
+}
+
+/// Applies one observed issue and returns the ticket ID if the read was accepted.
+fn apply_issue(
+    connection: &Connection,
+    engine: &Engine,
+    item: IssueApply<'_>,
+    attempt: RefreshAttempt<'_>,
+    applied: &mut Applied,
+) -> Result<Option<String>, Error> {
+    let IssueApply {
+        issue,
+        existing,
+        read,
+        presentation,
+    } = item;
+    let now = attempt.started_at;
+    let identity = &issue.reference.identity;
     // A provider's title may hold line breaks or run very long; the ticket keeps the
     // same one-line, bounded title a person could write (see `imported_title`).
     let imported = crate::ticket_change::imported_title(&issue.title);
@@ -3080,21 +3458,22 @@ fn apply_issue(
     let category = issue.state.category;
     match existing {
         None => {
-            if super::publication::awaited_by_open_attempt(connection, engine, issue)? {
+            if applied.cache.has_open_attempts(&identity.provider)
+                && super::publication::awaited_by_open_attempt(connection, engine, issue)?
+            {
                 return Ok(None);
             }
             let status = status_for(None, category, Status::Todo);
             let id = Uuid::new_v4().to_string();
             let reference = crate::device::issue_reference(connection)?;
-            let project = match issue.repository.as_deref() {
-                Some(repository) => crate::projects::find_by_remote(connection, repository)?,
+            let project_id = match issue.repository.as_deref() {
+                Some(repository) => applied.cache.active_project_id(connection, repository)?,
                 None => None,
             };
-            let project_id = project
-                .as_ref()
-                .filter(|project| !project.archived)
-                .map(|project| project.id.as_str());
-            let project_status = statuses::default_of(connection, project_id, status)?;
+            let project_status =
+                applied
+                    .cache
+                    .default_status_of(connection, project_id.as_deref(), status)?;
             connection
                 .prepare_cached(
                     "INSERT INTO tickets (id, reference, title, status, body, project_id, project_status_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -3119,7 +3498,7 @@ fn apply_issue(
                 &issue.display,
                 Some(&issue.reference.identity.provider),
             )?;
-            if let Some(project_id) = project_id {
+            if let Some(project_id) = project_id.as_deref() {
                 history::record(
                     connection,
                     &id,

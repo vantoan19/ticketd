@@ -3,7 +3,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use ticketd_source_sdk::{
     ChoiceOption, ConfigValues, ConnectionCheck, ConnectionInfo, Conversation,
@@ -14,7 +14,7 @@ use ticketd_source_sdk::{
 use uuid::Uuid;
 
 use crate::{
-    api::{Client, Graphql, Page},
+    api::{Client, ConcurrentGraphql, Graphql, PAGE_SIZE, Page},
     model::{Comment, History, Id, Issue, Named, PROVIDER, Person, RelatedIssue, Relation, Team},
     publication,
 };
@@ -254,12 +254,95 @@ impl Extension for Linear {
         {
             return Err(protocol("Linear returned an issue from an unselected team"));
         }
-        let issues = page
+        let nodes: Vec<Issue> = page
             .nodes
             .into_iter()
             .filter(|issue| issue.trashed != Some(true))
-            .map(|issue| external_issue(&api, issue))
-            .collect::<Result<_, _>>()?;
+            .collect();
+        let followup_count = nodes.iter().filter(|issue| needs_followup(issue)).count();
+        let issues = if followup_count <= 1 {
+            nodes
+                .into_iter()
+                .map(|issue| external_issue(&api, issue))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            const MAX_WORKERS: usize = 4;
+            type DiscoverSlot = Mutex<Option<Result<(usize, ExternalIssue, u32), ExtensionError>>>;
+            let concurrent = api.concurrent()?;
+            let mut outputs: Vec<Option<ExternalIssue>> = vec![None; nodes.len()];
+            let mut work: Vec<(usize, Issue)> = Vec::with_capacity(followup_count);
+            for (index, mut issue) in nodes.into_iter().enumerate() {
+                if needs_followup(&issue) {
+                    work.push((index, issue));
+                } else {
+                    let labels = issue
+                        .labels
+                        .take()
+                        .into_iter()
+                        .flat_map(|labels| labels.nodes)
+                        .map(|label| label.name)
+                        .collect();
+                    outputs[index] = Some(issue.into_external(labels, None));
+                }
+            }
+            let total = work.len();
+            let workers = total.min(MAX_WORKERS);
+            let queue = Mutex::new(work.into_iter().enumerate());
+            let failed = std::sync::atomic::AtomicBool::new(false);
+            let results: Vec<DiscoverSlot> = (0..total).map(|_| Mutex::new(None)).collect();
+            let run_worker = || {
+                loop {
+                    if failed.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some((slot_index, (output_index, issue))) = next else {
+                        break;
+                    };
+                    let outcome = external_issue_concurrent(&concurrent, issue)
+                        .map(|(external, pages)| (output_index, external, pages));
+                    if outcome.is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    *results[slot_index]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+                }
+            };
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+                for _ in 1..workers {
+                    handles.push(scope.spawn(run_worker));
+                }
+                run_worker();
+                for handle in handles {
+                    if handle.join().is_err() {
+                        return Err(ExtensionError::new(
+                            ErrorCode::Protocol,
+                            "a Linear discovery worker stopped",
+                        ));
+                    }
+                }
+                Ok::<_, ExtensionError>(())
+            })?;
+            let mut total_pages = 0_u32;
+            for slot in results {
+                let entry = slot
+                    .into_inner()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ok_or_else(|| {
+                        ExtensionError::new(
+                            ErrorCode::Protocol,
+                            "a Linear discovery lookup did not finish",
+                        )
+                    })?;
+                let (output_index, external, pages) = entry?;
+                outputs[output_index] = Some(external);
+                total_pages = total_pages.saturating_add(pages);
+            }
+            api.record_completed(total_pages, None)?;
+            outputs.into_iter().flatten().collect()
+        };
         Ok(DiscoveryPage {
             issues,
             next_cursor,
@@ -612,6 +695,14 @@ fn issue_id(reference: &ExternalRef) -> Result<Uuid, ExtensionError> {
         .ok_or_else(|| protocol("the issue reference is missing its Linear UUID"))
 }
 
+fn needs_followup(issue: &Issue) -> bool {
+    issue.state.category() == StateCategory::Duplicate
+        || match &issue.labels {
+            None => true,
+            Some(labels) => !matches!(labels.next_cursor(), Ok(None)),
+        }
+}
+
 fn external_issue(api: &Graphql<'_>, mut issue: Issue) -> Result<ExternalIssue, ExtensionError> {
     let id = issue.id;
     let labels = api
@@ -630,6 +721,68 @@ fn external_issue(api: &Graphql<'_>, mut issue: Issue) -> Result<ExternalIssue, 
         None
     };
     Ok(issue.into_external(labels, duplicate))
+}
+
+fn external_issue_concurrent(
+    concurrent: &ConcurrentGraphql<'_>,
+    mut issue: Issue,
+) -> Result<(ExternalIssue, u32), ExtensionError> {
+    let id = issue.id;
+    let (label_nodes, label_pages) = concurrent_all_from::<Named>(
+        concurrent,
+        "LinearIssueLabels",
+        json!({"id": id}),
+        &["issue", "labels"],
+        issue.labels.take(),
+    )?;
+    let labels = label_nodes.into_iter().map(|label| label.name).collect();
+    let (duplicate, relation_pages) = if issue.state.category() == StateCategory::Duplicate {
+        canonical_issue_concurrent(concurrent, id)?
+    } else {
+        (None, 0)
+    };
+    Ok((
+        issue.into_external(labels, duplicate),
+        label_pages.saturating_add(relation_pages),
+    ))
+}
+
+fn concurrent_all_from<T: DeserializeOwned>(
+    concurrent: &ConcurrentGraphql<'_>,
+    operation: &str,
+    mut variables: Value,
+    path: &[&str],
+    first: Option<Page<T>>,
+) -> Result<(Vec<T>, u32), ExtensionError> {
+    variables["first"] = json!(PAGE_SIZE);
+    let mut pages = 0_u32;
+    let mut page = match first {
+        Some(page) => page,
+        None => {
+            let (page, _) = concurrent.request::<Page<T>>(operation, variables.clone(), path)?;
+            pages = pages.saturating_add(1);
+            page
+        }
+    };
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    loop {
+        let cursor = page.next_cursor()?;
+        items.append(&mut page.nodes);
+        let Some(cursor) = cursor else {
+            return Ok((items, pages));
+        };
+        if !seen.insert(cursor.clone()) {
+            return Err(ExtensionError::new(
+                ErrorCode::Protocol,
+                "Linear repeated a continuation cursor",
+            ));
+        }
+        variables["after"] = json!(cursor);
+        let (next_page, _) = concurrent.request::<Page<T>>(operation, variables.clone(), path)?;
+        pages = pages.saturating_add(1);
+        page = next_page;
+    }
 }
 
 fn canonical_issue(api: &Graphql<'_>, id: Uuid) -> Result<Option<RelatedIssue>, ExtensionError> {
@@ -654,6 +807,33 @@ fn canonical_issue(api: &Graphql<'_>, id: Uuid) -> Result<Option<RelatedIssue>, 
                 && relation.related_issue.id != id
         })
         .map(|relation| relation.related_issue))
+}
+
+fn canonical_issue_concurrent(
+    concurrent: &ConcurrentGraphql<'_>,
+    id: Uuid,
+) -> Result<(Option<RelatedIssue>, u32), ExtensionError> {
+    let (relations, pages) = match concurrent.all::<Relation>(
+        "LinearRelations",
+        json!({"id": id}),
+        &["issue", "relations"],
+    ) {
+        Ok(result) => result,
+        // No accessible target is weaker evidence than withdrawing a duplicate.
+        Err(error) if matches!(error.code(), ErrorCode::NotFound | ErrorCode::Forbidden) => {
+            return Ok((None, 0));
+        }
+        Err(error) => return Err(error),
+    };
+    let target = relations
+        .into_iter()
+        .find(|relation| {
+            relation.kind == "duplicate"
+                && relation.issue.id == id
+                && relation.related_issue.id != id
+        })
+        .map(|relation| relation.related_issue);
+    Ok((target, pages))
 }
 
 fn protocol(message: &str) -> ExtensionError {

@@ -122,26 +122,56 @@ fn replace_links(
     fields: &BTreeMap<String, SyncValue>,
 ) -> Result<(), Error> {
     let wanted = links(fields)?;
-    for held in held_links(connection, artifact_id)? {
-        if !wanted.iter().any(|link| {
-            (&link.owner_kind, &link.owner_id, &link.version_id)
-                == (&held.owner_kind, &held.owner_id, &held.version_id)
-        }) {
-            connection.execute(
-                "DELETE FROM artifact_references WHERE via = 'link' AND artifact_id = ?1
-                     AND owner_kind = ?2 AND owner_id = ?3 AND version_id = ?4",
-                params![artifact_id, held.owner_kind, held.owner_id, held.version_id],
-            )?;
+    let wanted_keys: HashSet<(&str, &str, &str)> = wanted
+        .iter()
+        .map(|link| {
+            (
+                link.owner_kind.as_str(),
+                link.owner_id.as_str(),
+                link.version_id.as_str(),
+            )
+        })
+        .collect();
+    let held = held_links(connection, artifact_id)?;
+    let mut delete_statement = None;
+    for link in &held {
+        if !wanted_keys.contains(&(
+            link.owner_kind.as_str(),
+            link.owner_id.as_str(),
+            link.version_id.as_str(),
+        )) {
+            let statement = match &mut delete_statement {
+                Some(statement) => statement,
+                None => delete_statement.insert(connection.prepare_cached(
+                    "DELETE FROM artifact_references WHERE via = 'link' AND artifact_id = ?1
+                         AND owner_kind = ?2 AND owner_id = ?3 AND version_id = ?4",
+                )?),
+            };
+            statement.execute(params![
+                artifact_id,
+                link.owner_kind,
+                link.owner_id,
+                link.version_id
+            ])?;
         }
     }
-    for link in wanted {
-        connection.execute(
+    drop(delete_statement);
+    if !wanted.is_empty() {
+        let mut insert_statement = connection.prepare_cached(
             "INSERT INTO artifact_references(owner_kind, owner_id, artifact_id, version_id, via, origin)
              VALUES (?1, ?2, ?3, ?4, 'link', ?5)
              ON CONFLICT(owner_kind, owner_id, artifact_id, version_id, via)
              DO UPDATE SET origin = excluded.origin WHERE origin IS NOT excluded.origin",
-            params![link.owner_kind, link.owner_id, artifact_id, link.version_id, link.origin],
         )?;
+        for link in wanted {
+            insert_statement.execute(params![
+                link.owner_kind,
+                link.owner_id,
+                artifact_id,
+                link.version_id,
+                link.origin
+            ])?;
+        }
     }
     Ok(())
 }
@@ -247,22 +277,38 @@ fn release_parts(record: &SyncRecord) -> impl Iterator<Item = &SyncPart> {
 
 /// The versions with every predecessor before the versions that follow it.
 fn ordered(versions: Vec<ArtifactVersion>) -> Result<Vec<ArtifactVersion>, Error> {
-    let mut pending = versions;
-    let mut placed: HashSet<String> = HashSet::new();
-    let mut ordered = Vec::with_capacity(pending.len());
-    while !pending.is_empty() {
-        let (ready, rest): (Vec<_>, Vec<_>) = pending.into_iter().partition(|version| {
-            version
-                .predecessor_id
-                .as_ref()
-                .is_none_or(|predecessor| placed.contains(predecessor))
-        });
-        if ready.is_empty() {
-            return Err(bad("a version follows one that the file does not hold"));
+    let total = versions.len();
+    let mut slots: Vec<Option<ArtifactVersion>> = versions.into_iter().map(Some).collect();
+    let mut wave: Vec<usize> = Vec::new();
+    let mut children: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, slot) in slots.iter().enumerate() {
+        if let Some(version) = slot {
+            match &version.predecessor_id {
+                None => wave.push(index),
+                Some(predecessor) => {
+                    children.entry(predecessor.clone()).or_default().push(index);
+                }
+            }
         }
-        placed.extend(ready.iter().map(|version| version.id.clone()));
-        ordered.extend(ready);
-        pending = rest;
+    }
+    let mut ordered = Vec::with_capacity(total);
+    while !wave.is_empty() {
+        let mut next_wave = Vec::new();
+        for index in wave {
+            if let Some(version) = slots[index].take() {
+                if let Some(dependents) = children.remove(&version.id) {
+                    next_wave.extend(dependents);
+                }
+                ordered.push(version);
+            }
+        }
+        if next_wave.len() > 1 {
+            next_wave.sort_unstable();
+        }
+        wave = next_wave;
+    }
+    if ordered.len() != total {
+        return Err(bad("a version follows one that the file does not hold"));
     }
     Ok(ordered)
 }

@@ -1134,13 +1134,16 @@ impl RemoteStorage for S3Remote<'_> {
                 ("x-amz-checksum-sha256", STANDARD.encode(digest)),
                 condition,
             ];
-            let response = self.client.send(&S3Call {
-                method: "PUT",
-                key: &object,
-                query: &[],
-                headers: &headers,
-                body: &body,
-            })?;
+            let response = self.client.send_with_sha256(
+                &S3Call {
+                    method: "PUT",
+                    key: &object,
+                    query: &[],
+                    headers: &headers,
+                    body: &body,
+                },
+                Some(&hash),
+            )?;
             match response.status {
                 200 => {
                     let version = self.committed_version(&response)?;

@@ -22,6 +22,8 @@ use ticketd_remote_storage::RemoteError;
 const MAX_RETRIES: u32 = 4;
 /// The longest `Retry-After` a call waits out itself.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// SHA-256 of an empty payload, used to skip hashing empty GET/HEAD/DELETE bodies.
+const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// One request, before it is signed. `key` is a plain object key, or empty for the bucket.
 pub struct S3Call<'a> {
@@ -120,12 +122,22 @@ impl<'a> S3Client<'a> {
     ///   lost is safe to repeat: it was conditional, so the repeat is refused and the caller
     ///   reads what is stored.
     pub fn send(&self, call: &S3Call<'_>) -> Result<S3Response, RemoteError> {
+        self.send_with_sha256(call, None)
+    }
+
+    /// Signs and sends with an optional precomputed lowercase hex SHA-256 digest of `call.body`,
+    /// avoiding a duplicate full-body hash when the caller already computed it.
+    pub(crate) fn send_with_sha256(
+        &self,
+        call: &S3Call<'_>,
+        body_sha256: Option<&str>,
+    ) -> Result<S3Response, RemoteError> {
         let url = self.target.url(call.key, call.query);
         let mut renewed = false;
         let mut attempt = 0;
         loop {
             let credentials = self.credentials.credentials().map_err(credentials_error)?;
-            let request = sign_request(&self.target, &credentials, call, &url)?;
+            let request = sign_request(&self.target, &credentials, call, &url, body_sha256)?;
             let response = self.transport.send(request).map_err(transport_error)?;
             if response.status < 400 {
                 return Ok(response);
@@ -176,6 +188,7 @@ fn sign_request(
     credentials: &super::Credentials,
     call: &S3Call<'_>,
     url: &str,
+    body_sha256: Option<&str>,
 ) -> Result<S3Request, RemoteError> {
     let unsignable = || RemoteError::Other("ticketd could not sign the S3 request".into());
     let identity: Identity = SigningCredentials::new(
@@ -200,13 +213,18 @@ fn sign_request(
         .build()
         .map_err(|_| unsignable())?
         .into();
+    let signable_body = match body_sha256 {
+        Some(hash) => SignableBody::Precomputed(hash.to_owned()),
+        None if call.body.is_empty() => SignableBody::Precomputed(EMPTY_SHA256.to_owned()),
+        None => SignableBody::Bytes(call.body),
+    };
     let signable = SignableRequest::new(
         call.method,
         url,
         call.headers
             .iter()
             .map(|(name, value)| (*name, value.as_str())),
-        SignableBody::Bytes(call.body),
+        signable_body,
     )
     .map_err(|_| unsignable())?;
     let (instructions, _signature) = sign(signable, &params)

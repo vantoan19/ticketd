@@ -407,7 +407,7 @@ pub(crate) fn awaited_by_open_attempt(
                 (Some(host), Some(repository))
             })
     };
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT a.title, a.body, COALESCE(g.tracker_started_at, c.tracker_started_at, a.started_at),
                 a.destination, s.derived_configuration, a.destination_host, a.destination_site_unconfirmed
          FROM publication_attempts a LEFT JOIN publication_connections c ON c.attempt_id = a.id

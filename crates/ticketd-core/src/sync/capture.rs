@@ -171,14 +171,32 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
          CREATE TABLE IF NOT EXISTS sync_capture (id INTEGER PRIMARY KEY CHECK (id = 1), applying INTEGER NOT NULL, marks INTEGER NOT NULL, origin TEXT);
          INSERT OR IGNORE INTO sync_capture (id, applying, marks) VALUES (1, 0, 0);",
     )?;
-    let existing: std::collections::HashSet<String> = connection
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+    let mut existing_tables = std::collections::HashSet::new();
+    let mut existing_triggers = std::collections::HashSet::new();
+    {
+        let mut statement = connection
+            .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'trigger')")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let kind: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            if kind == "table" {
+                existing_tables.insert(name);
+            } else {
+                existing_triggers.insert(name);
+            }
+        }
+    }
     for (table, kind, owner) in CAPTURED {
         // A table of a later format version gets its triggers when that version
         // runs this again.
-        if !existing.contains(table) {
+        if !existing_tables.contains(table) {
+            continue;
+        }
+        if existing_triggers.contains(&format!("sync_capture_{table}_insert"))
+            && existing_triggers.contains(&format!("sync_capture_{table}_update"))
+            && existing_triggers.contains(&format!("sync_capture_{table}_delete"))
+        {
             continue;
         }
         capture_table(connection, table, kind, owner)?;

@@ -34,6 +34,8 @@ struct Planned {
     len: u64,
     /// The part's SHA-256, as base64 like S3 writes it.
     checksum: String,
+    /// The part's SHA-256, as lowercase hex for SigV4 payload signing.
+    sha256_hex: String,
 }
 
 /// How the file is cut, and its SHA-256, before anything is sent.
@@ -66,11 +68,13 @@ fn plan(content: &mut dyn RemoteContent, size: u64, part_size: u64) -> Result<Pl
             part.update(&*chunk);
             left -= chunk.len() as u64;
         }
+        let digest = part.finalize();
         parts.push(Planned {
             number: u32::try_from(parts.len() + 1).map_err(|_| changed())?,
             offset,
             len,
-            checksum: STANDARD.encode(part.finalize()),
+            checksum: STANDARD.encode(digest),
+            sha256_hex: hex(&digest),
         });
         offset += len;
     }
@@ -266,13 +270,16 @@ impl S3Remote<'_> {
                 .map_err(|_| changed())?;
             let number = planned.number.to_string();
             let headers = [("x-amz-checksum-sha256", planned.checksum.clone())];
-            let response = self.client.send(&S3Call {
-                method: "PUT",
-                key: object,
-                query: &[("partNumber", number.as_str()), ("uploadId", id.as_str())],
-                headers: &headers,
-                body: &bytes,
-            })?;
+            let response = self.client.send_with_sha256(
+                &S3Call {
+                    method: "PUT",
+                    key: object,
+                    query: &[("partNumber", number.as_str()), ("uploadId", id.as_str())],
+                    headers: &headers,
+                    body: &bytes,
+                },
+                Some(&planned.sha256_hex),
+            )?;
             let code = crate::client::error_of(&response).map(|error| error.code);
             match (response.status, code.as_deref()) {
                 (200, _) => {

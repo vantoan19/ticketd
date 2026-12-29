@@ -1404,12 +1404,10 @@ impl GithubConnector {
                 return Ok(items);
             };
             let (page, next) = self.json(&current, subject)?;
-            items.extend(
-                page.as_array()
-                    .ok_or_else(|| SourceError::Protocol("expected a list".into()))?
-                    .iter()
-                    .cloned(),
-            );
+            let Value::Array(array) = page else {
+                return Err(SourceError::Protocol("expected a list".into()));
+            };
+            items.extend(array);
             url = next;
         }
         match url {
