@@ -75,8 +75,14 @@ pub struct TicketFilter {
     pub query: String,
     pub project: Option<String>,
     pub unlinked: bool,
+    /// Limit Workflow samples to tickets using the Workspace statuses.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_status_scope: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
+    /// Keep only tickets of the selected kind outside the Board's named status groups.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub board_unmapped_status: bool,
     /// Project statuses by ID; a ticket passes with the kind above or one of these.
     pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
@@ -101,8 +107,10 @@ impl Default for TicketFilter {
             query: String::new(),
             project: None,
             unlinked: false,
+            workspace_status_scope: false,
             plan: None,
             status: None,
+            board_unmapped_status: false,
             project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
@@ -387,18 +395,16 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
 
 /// The `ORDER BY` of a page.
 fn order_by(
-    connection: &Connection,
     filter: &TicketFilter,
     sorted: &crate::field_views::Sorted,
-) -> Result<String, Error> {
-    Ok(match filter.order {
+    values: &mut Vec<Value>,
+) -> String {
+    match filter.order {
         TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
-        TicketOrder::Workflow => crate::statuses::workflow_order_sql(
-            connection,
-            filter.project.as_deref(),
-            &sorted.order,
-        )?,
-    })
+        TicketOrder::Workflow => {
+            crate::status_columns::workflow_order_sql(filter, &sorted.order, values)
+        }
+    }
 }
 
 /// What a search for some text reads. A trigram index can only narrow a search for three
@@ -471,16 +477,17 @@ impl Workspace {
         if filter.unlinked {
             sql.push_str(" AND t.project_id IS NULL");
         }
+        if filter.workspace_status_scope {
+            sql.push_str(&crate::status_columns::workspace_scope_condition(
+                &self.connection,
+            )?);
+        }
         if let Some(plan) = &filter.plan {
             sql.push_str(" AND t.plan_id = ?");
             values.push(plan.clone().into());
         }
         if filter.status.is_some() || !filter.project_statuses.is_empty() {
-            let (any, more) = crate::status_columns::condition(
-                &self.connection,
-                filter.status,
-                &filter.project_statuses,
-            )?;
+            let (any, more) = crate::status_columns::condition(&self.connection, filter)?;
             sql.push_str(&any);
             values.extend(more);
         }
@@ -565,7 +572,7 @@ impl Workspace {
                 crate::readiness::indicator_sql("t")
             );
             let sorted = crate::field_views::sorted(connection, filter)?;
-            sql.push_str(&order_by(connection, filter, &sorted)?);
+            sql.push_str(&order_by(filter, &sorted, &mut values));
             values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
@@ -612,15 +619,23 @@ impl Workspace {
             let (conditions, mut values) = self.filter_conditions(filter)?;
             let trashed = trashed_column(filter.order);
             let sorted = crate::field_views::sorted(connection, filter)?;
+            let status = crate::statuses::ref_sql("t");
+            let fields = crate::fields::row_sql("t");
+            // SQLite checks these uncorrelated guards once per page.
             let mut sql = format!(
-                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {}, {}, {}, {} FROM tickets t WHERE {trashed} = 0{conditions}",
+                "SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id,
+                        t.plan_id, t.updated_at, {}, t.number,
+                        CASE WHEN EXISTS (SELECT 1 FROM project_statuses) THEN {status} END,
+                        {},
+                        CASE WHEN EXISTS (SELECT 1 FROM ticket_field_values)
+                             THEN {fields} ELSE '[]' END,
+                        {}
+                   FROM tickets t WHERE {trashed} = 0{conditions}",
                 crate::readiness::indicator_sql("t"),
-                crate::statuses::ref_sql("t"),
                 crate::assigned_agent::ref_sql("t"),
-                crate::fields::row_sql("t"),
                 sorted.value
             );
-            sql.push_str(&order_by(connection, filter, &sorted)?);
+            sql.push_str(&order_by(filter, &sorted, &mut values));
             // The row's own column comes before the conditions.
             values.splice(0..0, sorted.value_values);
             values.extend(sorted.order_values);
@@ -707,7 +722,7 @@ impl Workspace {
                 values.extend(named.iter().cloned().map(Value::from));
             }
             let sorted = crate::field_views::sorted(tx, filter)?;
-            sql.push_str(&order_by(tx, filter, &sorted)?);
+            sql.push_str(&order_by(filter, &sorted, &mut values));
             values.extend(sorted.order_values);
             sql.push_str(" LIMIT ? OFFSET ?");
             values.push(i64::from(filter.limit.clamp(1, 100)).into());
@@ -850,6 +865,94 @@ impl Workspace {
 mod tests {
     use super::*;
     use crate::document_links::query_plan_tests::inspect_query_plans;
+
+    #[test]
+    fn workspace_workflow_counts_use_the_kind_index_when_every_project_follows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("counts.sqlite3")).unwrap();
+        let project = workspace
+            .create_project("Press kit", dir.path().to_str().unwrap())
+            .unwrap();
+        workspace.create_ticket("A Workspace ticket").unwrap();
+        workspace
+            .create_ticket_in_project("A Project ticket", Some(&project.id))
+            .unwrap();
+        let filter = TicketFilter {
+            workspace_status_scope: true,
+            ..Default::default()
+        };
+
+        let (summary, trace) =
+            inspect_query_plans(&workspace, |w| w.count_board_with_layout(&filter)).unwrap();
+        assert_eq!(summary.counts.total(), 2);
+        trace.assert_matching_statements(
+            "Workspace workflow counts",
+            |sql| sql.contains("GROUP BY t.status"),
+            &["COVERING INDEX tickets_trashed_status"],
+            &["CORRELATED SCALAR SUBQUERY"],
+            &[],
+        );
+
+        workspace
+            .add_project_status(
+                &project.id,
+                "Drafting",
+                Status::InProgress,
+                crate::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            workspace
+                .count_board_with_layout(&filter)
+                .unwrap()
+                .counts
+                .total(),
+            1
+        );
+    }
+
+    #[test]
+    fn ordinary_ticket_pages_use_less_database_work_without_statuses_or_fields() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
+        for index in 0..50 {
+            workspace.create_ticket(&format!("Ticket {index}")).unwrap();
+        }
+
+        let instructions = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&instructions);
+        workspace.connection.progress_handler(
+            100,
+            Some(move || {
+                counter.fetch_add(100, Ordering::Relaxed);
+                false
+            }),
+        );
+        let page = workspace
+            .find_ticket_row_page(&TicketFilter::default())
+            .unwrap();
+        workspace
+            .connection
+            .progress_handler(0, None::<fn() -> bool>);
+
+        assert_eq!(page.rows.len(), 50);
+        assert!(
+            page.rows
+                .iter()
+                .all(|row| row.project_status.is_none() && row.fields.is_empty())
+        );
+        let instructions = instructions.load(Ordering::Relaxed);
+        assert!(
+            instructions < 9_000,
+            "empty status and field projections brought the page to {instructions} SQLite instructions"
+        );
+    }
 
     #[test]
     fn compact_source_reads_do_not_grow_with_duplicate_rows() {

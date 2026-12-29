@@ -22,10 +22,15 @@ import type { ProjectStatus } from "@/lib/api/project-statuses";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { WorkflowNavigation } from "./navigation";
+import { SettingsWorkflow } from "./SettingsWorkflow";
+import { StatusFlow } from "./StatusFlow";
 import { WorkflowPage } from "./WorkflowPage";
+import { WorkflowScopePicker } from "./WorkflowScopePicker";
+import { useState } from "react";
 
 const bridge = vi.hoisted(() => ({
   calls: [] as [string, Record<string, unknown>][],
+  ticketReads: [] as Record<string, unknown>[],
   answer: (() => undefined) as (
     command: string,
     args: Record<string, unknown>,
@@ -35,7 +40,16 @@ const bridge = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: Record<string, unknown>) => {
     if (command === "workspace_change_token") return 1;
-    if (command === "find_ticket_rows") return { rows: [], next_offset: null };
+    if (command === "workspace_fields") {
+      const fields = bridge.answer(command, args);
+      return Array.isArray(fields) ? fields : [];
+    }
+    if (command === "excluded_project_fields" || command === "list_plans")
+      return [];
+    if (command === "find_ticket_rows") {
+      bridge.ticketReads.push(args);
+      return { rows: [], next_offset: null };
+    }
     // Read for what starts at a status; starts.test.tsx is about them.
     if (command === "automation_list" || command === "agent_list") return [];
     bridge.calls.push([command, args]);
@@ -48,6 +62,8 @@ window.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 };
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.scrollIntoView ??= () => {};
 
 const status = (
   name: string,
@@ -85,11 +101,789 @@ const writes = () =>
 beforeEach(() => {
   statuses = { own: true, statuses: marketing };
   bridge.calls = [];
+  bridge.ticketReads = [];
   bridge.answer = () => statuses;
 });
 afterEach(cleanup);
 
 const project: Project = { id: "p1", name: "Marketing", path: "", paths: [] };
+
+test("Edit Workspace field opens the same definition in Workspace Fields", async () => {
+  const user = userEvent.setup();
+  const area = {
+    id: "area",
+    name: "Area",
+    type: "text",
+    workspace: true,
+    on_cards: true,
+    tickets: 0,
+    kept: 0,
+    types: [],
+    options: [],
+  };
+  bridge.answer = (command) =>
+    command === "workspace_fields" || command === "project_fields"
+      ? [area]
+      : undefined;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[project]} initialTab="fields" />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+  await user.click(
+    await screen.findByRole("button", { name: /^Area, Text, Workspace/ }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Edit Workspace field" }),
+  );
+  expect(
+    ((await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement)
+      .value,
+  ).toBe("Area");
+  expect(
+    screen.getByRole("radio", { name: "Fields" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  ).toBeTruthy();
+});
+
+test("Settings opens Workflow on Workspace and selecting a Project reads its own statuses", async () => {
+  const user = userEvent.setup();
+  bridge.answer = (command) =>
+    command === "workspace_statuses"
+      ? { own: false, statuses: builtIn }
+      : statuses;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[project]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  expect(
+    await screen.findByText("The Workspace uses the built-in statuses."),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("heading", {
+      name: "Workflow",
+      description: "See statuses and fields for this Workspace or a Project.",
+    }),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(bridge.ticketReads).toContainEqual(
+      expect.objectContaining({
+        filter: expect.objectContaining({
+          project: null,
+          status: "Todo",
+          workspace_status_scope: true,
+        }),
+      }),
+    ),
+  );
+  const picker = screen.getByRole("combobox", {
+    name: "Workflow settings for Workspace",
+  });
+  await user.click(picker);
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+
+  await card("Drafting");
+  expect(
+    screen.getByRole("combobox", { name: "Workflow settings for Marketing" }),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.every(([command]) =>
+      ["workspace_statuses", "project_statuses"].includes(command),
+    ),
+  ).toBe(true);
+});
+
+test("a sharing Project asks who a status edit applies to and opens the same status", async () => {
+  const user = userEvent.setup();
+  bridge.answer = (command, args) =>
+    command === "workspace_statuses"
+      ? {
+          own: true,
+          statuses: [status("Scheduled", "In progress", { tickets: 6 })],
+        }
+      : command === "project_statuses" && args.projectId === "p1"
+        ? {
+            own: false,
+            statuses: [status("Scheduled", "In progress", { tickets: 1 })],
+          }
+        : undefined;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow
+          projects={[{ ...project, status_source: "workspace" }]}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+
+  const step = await card("Scheduled");
+  expect(step.getAttribute("aria-label")).toContain("1 ticket");
+  expect(screen.getByText("Marketing uses Workspace statuses.")).toBeTruthy();
+  fireEvent.keyDown(step, { key: "F2" });
+  const choice = within(
+    await screen.findByRole("dialog", {
+      name: "Who should this change apply to?",
+    }),
+  );
+  await user.click(
+    choice.getByRole("button", { name: /^Change for the Workspace/ }),
+  );
+  expect(
+    await screen.findByRole("list", { name: "Workspace statuses" }),
+  ).toBeTruthy();
+  const editor = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Status name",
+  });
+  expect(editor.value).toBe("Scheduled");
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("radio", { name: "Fields" }));
+  await user.click(screen.getByRole("radio", { name: "Statuses" }));
+  await card("Scheduled");
+  expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
+  expect(
+    bridge.calls.some(
+      ([command]) => command === "change_project_status_source",
+    ),
+  ).toBe(false);
+  expect(
+    bridge.calls.some(([command]) => /^(add|edit|move|delete)_/.test(command)),
+  ).toBe(false);
+});
+
+test.each([false, true])(
+  "the private choice copies named statuses and handles a duplicate name %s",
+  async (duplicateName) => {
+    const user = userEvent.setup();
+    const preview = {
+      project_id: "p1",
+      from: "workspace",
+      to: "private",
+      fingerprint: "copy",
+      affected_tickets: 0,
+      affected_trashed_tickets: 0,
+      remapped_tickets: 3,
+      automations: 1,
+      automation_names: ["Prepare work"],
+      samples: [],
+    };
+    statuses = { own: false, statuses: marketing };
+    bridge.answer = (command, args) => {
+      if (command === "preview_project_status_source") return preview;
+      if (command === "change_project_status_source") {
+        statuses = {
+          own: true,
+          statuses: [
+            ...(duplicateName
+              ? [
+                  status("Scheduled", "In progress", {
+                    id: "another-scheduled",
+                  }),
+                ]
+              : []),
+            ...marketing.map((item) => ({
+              ...item,
+              id: `private-${item.id}`,
+            })),
+          ],
+        };
+        return { result: "applied", value: { preview, receipt: "copy" } };
+      }
+      if (command === "edit_project_status") {
+        statuses = {
+          ...statuses,
+          statuses: statuses.statuses.map((item) =>
+            item.id === args.status
+              ? { ...item, name: String(args.name) }
+              : item,
+          ),
+        };
+      }
+      return statuses;
+    };
+    open({ ...project, status_source: "workspace" });
+    fireEvent.keyDown(await card("Scheduled"), { key: "F2" });
+    await user.click(
+      screen.getByRole("button", { name: /^Change only for Marketing/ }),
+    );
+    expect(
+      await screen.findByText(/Tickets keep their current status/, {
+        selector: "p",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "These Automations will no longer start for tickets in Marketing.",
+      ),
+    ).toBeTruthy();
+    const losingCoverage = screen.getByRole("list", {
+      name: "Automations losing coverage",
+    });
+    expect(within(losingCoverage).getByText("Prepare work")).toBeTruthy();
+    expect(
+      bridge.calls.some(
+        ([command]) => command === "change_project_status_source",
+      ),
+    ).toBe(false);
+    await user.click(
+      screen.getByRole("button", { name: "Create Marketing’s copy" }),
+    );
+    if (duplicateName) {
+      await screen.findByText(
+        "The status changed. Choose a current status to continue.",
+      );
+      expect(screen.queryByRole("textbox", { name: "Status name" })).toBeNull();
+      return;
+    }
+    const editor = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Status name",
+    });
+    expect(editor.value).toBe("Scheduled");
+    expect(await card("Drafting")).toBeTruthy();
+    fireEvent.change(editor, { target: { value: "Queued" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await card("Queued");
+    expect(bridge.calls).toContainEqual([
+      "edit_project_status",
+      { projectId: "p1", status: "private-scheduled", name: "Queued" },
+    ]);
+    expect(
+      bridge.calls.some(([command]) => command === "edit_workspace_status"),
+    ).toBe(false);
+  },
+);
+
+test.each(["stable IDs", "ambiguous step", "ambiguous neighbor"])(
+  "a deferred move handles %s when names collide",
+  async (scenario) => {
+    const moving = status("Scheduled", "In progress", { id: "moving" });
+    const beside = status("Published", "Done", { id: "beside" });
+    statuses = {
+      own: true,
+      statuses: [
+        status("Scheduled", "In progress"),
+        moving,
+        status("Published", "Done"),
+        status("Editing", "In review"),
+        beside,
+      ],
+    };
+    render(
+      <TestReads>
+        <StatusLineRegion>
+          <StatusFlow
+            project={project}
+            initialIntent={{
+              action: "move",
+              step:
+                scenario === "ambiguous step"
+                  ? { ...moving, id: "old-step" }
+                  : moving,
+              beside:
+                scenario === "ambiguous neighbor"
+                  ? { ...beside, id: "old-neighbor" }
+                  : beside,
+              after: false,
+            }}
+          />
+        </StatusLineRegion>
+      </TestReads>,
+    );
+    if (scenario === "stable IDs") {
+      await waitFor(() =>
+        expect(writes()).toEqual([
+          [
+            "move_project_status",
+            { projectId: "p1", status: "moving", before: "beside" },
+          ],
+        ]),
+      );
+    } else {
+      await screen.findByText(
+        "The status changed. Choose a current status to continue.",
+      );
+      expect(writes()).toEqual([]);
+    }
+  },
+);
+
+test("the first edit summarizes the reach of many sharing Projects", async () => {
+  const sharing: Project[] = Array.from({ length: 12 }, (_, i) => ({
+    ...project,
+    id: `project-${i}`,
+    name: `Project ${i}`,
+    status_source: "workspace",
+  }));
+  statuses = { own: false, statuses: marketing };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <WorkflowPage
+          projects={sharing}
+          projectId="project-0"
+          known
+          onTickets={() => {}}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  fireEvent.keyDown(await card("Scheduled"), { key: "F2" });
+  const prompt = within(
+    await screen.findByRole("dialog", {
+      name: "Who should this change apply to?",
+    }),
+  );
+  expect(
+    prompt.getByText("Used by 12 Projects and tickets without a Project."),
+  ).toBeTruthy();
+});
+
+test("a Project can choose built-ins, review a stale return to Workspace and undo it", async () => {
+  const user = userEvent.setup();
+  const builtin = {
+    project_id: "p1",
+    from: "private",
+    to: "built_in",
+    fingerprint: "built-ins",
+    affected_tickets: 1,
+    affected_trashed_tickets: 0,
+    remapped_tickets: 1,
+    automations: 0,
+    automation_names: [],
+    samples: [{ reference: "T-KQ1", from: "Scheduled", to: "In progress" }],
+  };
+  const sharing = {
+    ...builtin,
+    from: "built_in",
+    to: "workspace",
+    fingerprint: "shared-1",
+    samples: [{ reference: "T-KQ1", from: "In progress", to: "Drafting" }],
+  };
+  const updated = {
+    ...sharing,
+    fingerprint: "shared-2",
+    affected_tickets: 2,
+    affected_trashed_tickets: 1,
+  };
+  const receipt = { preview: updated, receipt: "return-receipt" };
+  bridge.answer = (command, args) => {
+    if (command === "preview_project_status_source") {
+      if (args.source === "built_in") return builtin;
+      if (args.source === "private")
+        return { ...sharing, to: "private", affected_tickets: 0, samples: [] };
+      return sharing;
+    }
+    if (command === "change_project_status_source") {
+      if (args.source === "built_in") {
+        statuses = { own: false, statuses: builtIn };
+        return {
+          result: "applied",
+          value: { preview: builtin, receipt: "built-ins-receipt" },
+        };
+      }
+      if ((args.preview as typeof sharing).fingerprint === "shared-1")
+        return { result: "changed", value: updated };
+      statuses = { own: false, statuses: marketing };
+      return { result: "applied", value: receipt };
+    }
+    if (command === "undo_project_status_source") {
+      statuses = { own: false, statuses: builtIn };
+      return null;
+    }
+    return statuses;
+  };
+  open({ ...project, status_source: "private" });
+  await card("Scheduled");
+  await user.click(
+    screen.getByRole("button", { name: "Use built-in statuses…" }),
+  );
+  await screen.findByText("T-KQ1 · Scheduled → In progress");
+  await user.click(
+    screen.getByRole("button", { name: "Use built-in statuses" }),
+  );
+  await screen.findByText("Marketing uses the built-in statuses.");
+  fireEvent.keyDown(await card("Todo"), { key: "F2" });
+  expect(
+    await screen.findByRole("dialog", {
+      name: "Give Marketing its own statuses?",
+    }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(
+    bridge.calls.some(([command]) => command === "edit_project_status"),
+  ).toBe(false);
+  await user.click(
+    screen.getByRole("button", { name: "Use Workspace statuses…" }),
+  );
+  await screen.findByText("T-KQ1 · In progress → Drafting");
+  await user.click(
+    screen.getByRole("button", { name: "Use Workspace statuses" }),
+  );
+  expect(await screen.findByText(/Impact changed/)).toBeTruthy();
+  expect(
+    screen.getByText(/2 tickets will change status in Marketing.*1 in Trash/),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.filter(
+      ([command]) => command === "change_project_status_source",
+    ),
+  ).toHaveLength(2);
+  await user.click(
+    screen.getByRole("button", { name: "Use Workspace statuses" }),
+  );
+  await screen.findByText("Marketing uses Workspace statuses.");
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByText("Marketing uses the built-in statuses.");
+  expect(bridge.calls).toContainEqual([
+    "change_project_status_source",
+    { projectId: "p1", source: "workspace", preview: updated },
+  ]);
+  expect(bridge.calls).toContainEqual([
+    "undo_project_status_source",
+    { change: receipt },
+  ]);
+});
+
+test("Workspace deletion requires a second confirmation when impact changes", async () => {
+  const user = userEvent.setup();
+  const target = { id: "drafting", name: "Drafting", color: "neutral" };
+  const alternative = { id: "published", name: "Published", color: "neutral" };
+  const preview = {
+    tickets: 3,
+    trashed_tickets: 1,
+    automations: 1,
+    target,
+    projects: [{ id: "p1", name: "Marketing", tickets: 2, trashed_tickets: 1 }],
+  };
+  const changed = { ...preview, tickets: 4, target: alternative };
+  let attempts = 0;
+  bridge.answer = (command, args) => {
+    if (command === "workspace_statuses") return statuses;
+    if (command === "preview_workspace_status_delete")
+      return args.to === "published"
+        ? { ...preview, target: alternative }
+        : preview;
+    if (command === "delete_workspace_status") {
+      attempts++;
+      if (attempts === 1) return { result: "changed", value: changed };
+      statuses = {
+        own: true,
+        statuses: marketing.filter(({ id }) => id !== "scheduled"),
+      };
+      return {
+        result: "applied",
+        value: {
+          project_id: "",
+          status: marketing[2],
+          target: alternative,
+          tickets: [],
+          previous_order: marketing.map(({ id }) => id),
+        },
+      };
+    }
+    if (command === "undo_workspace_status_removal") {
+      statuses = { own: true, statuses: marketing };
+      return [];
+    }
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow
+          projects={[{ ...project, status_source: "workspace" }]}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  expect(
+    screen.getByText(/Used by Marketing and tickets without a Project/),
+  ).toBeTruthy();
+  await user.click(await card("Scheduled"));
+  expect(bridge.ticketReads).toContainEqual(
+    expect.objectContaining({
+      filter: expect.objectContaining({
+        project: null,
+        status: null,
+        project_statuses: ["scheduled"],
+      }),
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: /Delete status/ }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Delete Scheduled?" }),
+  );
+  expect(dialog.getByText(/Marketing.*2 tickets/)).toBeTruthy();
+  expect(dialog.getByText(/1 in Trash/, { selector: "p" })).toBeTruthy();
+  expect(attempts).toBe(0);
+  await user.click(dialog.getByRole("combobox", { name: "Move tickets to" }));
+  await user.click(await screen.findByRole("option", { name: "Published" }));
+  await waitFor(() =>
+    expect(bridge.calls).toContainEqual([
+      "preview_workspace_status_delete",
+      { status: "scheduled", to: "published" },
+    ]),
+  );
+  await user.click(dialog.getByRole("button", { name: "Move 3 and delete" }));
+  expect(await dialog.findByText(/Impact changed/)).toBeTruthy();
+  expect(attempts).toBe(1);
+  await user.click(dialog.getByRole("button", { name: "Move 4 and delete" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  expect(attempts).toBe(2);
+  expect(bridge.calls).toContainEqual([
+    "delete_workspace_status",
+    { status: "scheduled", to: "published", preview: changed },
+  ]);
+  await user.click(undo);
+  expect(await card("Scheduled")).toBeTruthy();
+});
+
+test("canceling a Workspace kind preview leaves the status and tickets unchanged", async () => {
+  const user = userEvent.setup();
+  bridge.answer = (command) => {
+    if (command === "workspace_statuses") return statuses;
+    if (command === "preview_workspace_status_edit")
+      return {
+        tickets: 3,
+        trashed_tickets: 0,
+        projects: [],
+        automations: 0,
+        target: marketing[2],
+      };
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(await card("Scheduled"));
+  await user.click(screen.getByRole("radio", { name: "In review" }));
+  const dialog = within(
+    await screen.findByRole("dialog", {
+      name: "Change Scheduled to In review?",
+    }),
+  );
+  expect(await dialog.findByText("3 tickets will change kind.")).toBeTruthy();
+  expect(bridge.calls).toContainEqual([
+    "preview_workspace_status_edit",
+    { status: "scheduled", kind: "In review" },
+  ]);
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect((await card("Scheduled")).getAttribute("aria-label")).toContain(
+    "In progress",
+  );
+  expect(
+    bridge.calls.some(([command]) => command === "edit_workspace_status"),
+  ).toBe(false);
+});
+
+test("searching a long Project list keeps Fields open and restores focus after selection or Escape", async () => {
+  const user = userEvent.setup();
+  const name = "North American Studio with a long Project name";
+  const projects = ["Mori", "Studio", "Workshop", "Gallery", name].map(
+    (name, index) => ({
+      ...project,
+      id: `project-${index}`,
+      name,
+    }),
+  );
+  bridge.answer = (command, args) =>
+    command === "project_fields" && args.projectId === "project-4"
+      ? [
+          {
+            id: "print-size",
+            name: "Print size",
+            type: "text",
+            on_cards: false,
+            types: [],
+            tickets: 0,
+            kept: 0,
+          },
+        ]
+      : undefined;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={projects} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(screen.getByRole("radio", { name: "Fields" }));
+  const workspace = screen.getByRole("button", {
+    name: "Workflow settings for Workspace",
+  });
+  await user.click(workspace);
+  const search = await screen.findByRole("combobox", {
+    name: "Search projects",
+  });
+  expect(document.activeElement).toBe(search);
+  await user.type(search, "no such scope{Enter}");
+  expect(await screen.findByText("No matches")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(workspace));
+
+  await user.keyboard("{Enter}");
+  await user.type(
+    await screen.findByRole("combobox", { name: "Search projects" }),
+    "North American",
+  );
+  await screen.findByRole("option", { name });
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Print size")).toBeTruthy();
+  expect(
+    screen.getByRole("radio", { name: "Fields" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  const projectScope = screen.getByRole("button", {
+    name: `Workflow settings for ${name}`,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(projectScope));
+  await user.click(projectScope);
+  await user.click(await screen.findByRole("option", { name: "Workspace" }));
+  expect(
+    await screen.findByText("No Workspace fields are set up."),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.filter(([command]) =>
+      /^(add|edit|move|delete)_/.test(command),
+    ),
+  ).toEqual([]);
+});
+
+test("with zero active Projects Workflow shows Workspace without a scope picker", async () => {
+  render(
+    <TestReads>
+      <SettingsWorkflow
+        projects={[{ ...project, archived: true }]}
+        initialTab="fields"
+      />
+    </TestReads>,
+  );
+  expect(screen.getByText("Workspace")).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Workflow settings for Workspace" }),
+  ).toBeNull();
+  expect(
+    await screen.findByText("No Workspace fields are set up."),
+  ).toBeTruthy();
+  expect(bridge.calls.some(([command]) => command === "project_fields")).toBe(
+    false,
+  );
+});
+
+test.each(["short", "searchable"] as const)(
+  "the %s scope list and trigger distinguish Projects with the same name",
+  async (kind) => {
+    const user = userEvent.setup();
+    const studios: Project[] = [
+      { ...project, id: "studio-east", name: "Studio", path: "/east" },
+      {
+        ...project,
+        id: "studio-west",
+        name: "Studio",
+        remote: "github.com/print/west",
+      },
+      { ...project, id: "studio-local", name: "Studio" },
+    ];
+    const projects =
+      kind === "short"
+        ? studios
+        : [
+            ...studios,
+            { ...project, id: "mori", name: "Mori" },
+            { ...project, id: "gallery", name: "Gallery" },
+          ];
+    const role = kind === "short" ? "combobox" : "button";
+    bridge.answer = (command) =>
+      command === "project_fields" ? [] : undefined;
+    render(
+      <TestReads>
+        <StatusLineRegion>
+          <SettingsWorkflow projects={projects} initialTab="fields" />
+        </StatusLineRegion>
+      </TestReads>,
+    );
+    await user.click(
+      screen.getByRole(role, { name: "Workflow settings for Workspace" }),
+    );
+    expect(
+      await screen.findByRole("option", { name: "Studio — /east" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Studio — studio-local" }),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole("option", { name: "Studio — github.com/print/west" }),
+    );
+    expect(
+      screen.getByRole(role, {
+        name: "Workflow settings for Studio — github.com/print/west",
+      }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(bridge.calls).toContainEqual([
+        "project_fields",
+        { projectId: "studio-west" },
+      ]),
+    );
+  },
+);
+
+test("choosing a Workflow scope leaves newer focus in place", async () => {
+  const user = userEvent.setup();
+  const projects = ["Mori", "Studio", "Workshop", "Gallery", "Marketing"].map(
+    (name) => ({
+      ...project,
+      id: name,
+      name,
+    }),
+  );
+  function Picker() {
+    const [current, setCurrent] = useState<string>();
+    return (
+      <>
+        <WorkflowScopePicker
+          projects={projects}
+          project={projects.find(({ id }) => id === current)}
+          onSelect={setCurrent}
+        />
+        {current && (
+          <button ref={(button) => button?.focus()}>New action</button>
+        )}
+        <button>Next action</button>
+      </>
+    );
+  }
+  render(<Picker />);
+  await user.click(
+    screen.getByRole("button", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Studio" }));
+  await user.tab();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Next action" }),
+  );
+});
+
 function open(of: Project = project, signal = fakeChangeSignal()) {
   render(
     <TestReads signal={signal}>
@@ -112,19 +906,29 @@ const plusBetween = (left: string, right: string) =>
     name: `Add a status between ${left} and ${right}`,
   });
 
-test("a Project nobody changed shows four built-in steps and opening it changes nothing", async () => {
-  statuses = { own: false, statuses: builtIn };
-  open({ ...project, name: "Mori" });
+test.each([undefined, "workspace"] as const)(
+  "a fresh Project (%s) shows four editable built-in steps",
+  async (source) => {
+    statuses = { own: false, statuses: builtIn };
+    open({
+      ...project,
+      name: "Mori",
+      ...(source && { status_source: source }),
+    });
 
-  await card("Todo");
-  expect(
-    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
-  ).toHaveLength(4);
-  expect(
-    screen.getByText(/Mori uses the standard statuses\. Change one/),
-  ).toBeTruthy();
-  expect(writes()).toEqual([]);
-});
+    await card("Todo");
+    expect(
+      screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+    ).toHaveLength(4);
+    expect(
+      screen.getByText(/Mori uses the standard statuses\. Change one/),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Add a status at the end" }),
+    ).toBeTruthy();
+    expect(writes()).toEqual([]);
+  },
+);
 
 test("Enter adds the step after its neighbor; a refused name says why and keeps the text", async () => {
   open();

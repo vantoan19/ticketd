@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { invoke } from "@/lib/api/bridge-failure";
 import type { BridgeCommand } from "@/lib/api/bridge-commands";
-import type { FieldType } from "@/lib/api/client";
+import { projectFieldSchema, type FieldType } from "@/lib/api/client";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { colorSchema, type TicketTagColor } from "@/lib/api/ticket-tag-groups";
 
@@ -22,6 +22,11 @@ const fieldsSchema = lazySchema(() =>
         "agent",
       ]),
       on_cards: z.boolean(),
+      workspace: z.boolean().optional(),
+      position: z.number().int().optional(),
+      position_overridden: z.boolean().optional(),
+      cards_overridden: z.boolean().optional(),
+      types_overridden: z.boolean().optional(),
       /** The ticket types it shows on; empty means all. */
       types: z.array(z.string()),
       /** Tickets of the Project holding a value. */
@@ -41,6 +46,10 @@ export type ProjectFieldDetail = z.infer<typeof fieldsSchema>[number];
 const removedSchema = lazySchema(() =>
   z.object({ id: z.string(), name: z.string(), tickets: z.number() }),
 );
+export type FieldRemoval = z.infer<typeof removedSchema>;
+const workspaceDeleteSchema = lazySchema(() =>
+  z.object({ result: z.enum(["deleted", "changed"]), preview: removedSchema }),
+);
 
 /** Beside which field, by ID. */
 export type FieldPlace = { before?: string; after?: string };
@@ -52,38 +61,109 @@ const list = async (command: BridgeCommand, args: Record<string, unknown>) =>
 const removal = async (command: BridgeCommand, args: Record<string, unknown>) =>
   removedSchema.parse(await invoke(command, args));
 
+const columnsSchema = lazySchema(() => z.array(projectFieldSchema));
+
+const inScope =
+  <Result>(
+    read: (
+      command: BridgeCommand,
+      args: Record<string, unknown>,
+    ) => Promise<Result>,
+  ) =>
+  (
+    projectId: string | null,
+    project: BridgeCommand,
+    workspace: BridgeCommand,
+    args: Record<string, unknown> = {},
+  ) =>
+    projectId === null
+      ? read(workspace, args)
+      : read(project, { projectId, ...args });
+
+const scopedList = inScope(list);
+const scopedRemoval = inScope(removal);
+
 export const projectFieldsClient = {
-  list: (projectId: string) => list("project_fields", { projectId }),
+  workspaceColumns: async () =>
+    columnsSchema.parse(await invoke("workspace_field_columns", {})),
+  list: (projectId: string | null) =>
+    scopedList(projectId, "project_fields", "workspace_fields"),
+  excluded: (projectId: string) =>
+    list("excluded_project_fields", { projectId }),
   add: (
-    projectId: string,
+    projectId: string | null,
     field: { name: string; kind: FieldType; onCards: boolean },
     place: FieldPlace,
-  ) => list("add_project_field", { projectId, ...field, ...place }),
+  ) =>
+    scopedList(projectId, "add_project_field", "add_workspace_field", {
+      ...field,
+      ...place,
+    }),
   /** A field another Project uses. */
   addExisting: (projectId: string, field: string) =>
     list("add_existing_project_field", { projectId, field }),
-  edit: (projectId: string, field: string, edit: FieldEdit) =>
-    list("edit_project_field", { projectId, field, ...edit }),
-  move: (projectId: string, field: string, place: FieldPlace) =>
-    list("move_project_field", { projectId, field, ...place }),
+  promote: async (projectId: string, field: string) =>
+    fieldsSchema.element.parse(
+      await invoke("promote_project_field", { projectId, field }),
+    ),
+  edit: (projectId: string | null, field: string, edit: FieldEdit) =>
+    scopedList(projectId, "edit_project_field", "edit_workspace_field", {
+      field,
+      ...edit,
+    }),
+  move: (projectId: string | null, field: string, place: FieldPlace) =>
+    scopedList(projectId, "move_project_field", "move_workspace_field", {
+      field,
+      ...place,
+    }),
+  previewWorkspaceDelete: (field: string) =>
+    removal("preview_workspace_field_delete", { field }),
+  removeWorkspace: async (field: string, preview: FieldRemoval) =>
+    workspaceDeleteSchema.parse(
+      await invoke("delete_workspace_field", { field, preview }),
+    ),
   remove: (projectId: string, field: string) =>
     removal("delete_project_field", { projectId, field }),
-  restore: (projectId: string, field: string) =>
-    list("restore_project_field", { projectId, field }),
+  restore: (projectId: string | null, field: string) =>
+    scopedList(projectId, "restore_project_field", "restore_workspace_field", {
+      field,
+    }),
   addOption: (
-    projectId: string,
+    projectId: string | null,
     field: string,
     name: string,
     color: TicketTagColor,
-  ) => list("add_field_option", { projectId, field, name, color }),
+  ) =>
+    scopedList(projectId, "add_field_option", "add_workspace_field_option", {
+      field,
+      name,
+      color,
+    }),
   editOption: (
-    projectId: string,
+    projectId: string | null,
     field: string,
     option: string,
     edit: OptionEdit,
-  ) => list("edit_field_option", { projectId, field, option, ...edit }),
-  removeOption: (projectId: string, field: string, option: string) =>
-    removal("delete_field_option", { projectId, field, option }),
-  restoreOption: (projectId: string, field: string, option: string) =>
-    list("restore_field_option", { projectId, field, option }),
+  ) =>
+    scopedList(projectId, "edit_field_option", "edit_workspace_field_option", {
+      field,
+      option,
+      ...edit,
+    }),
+  moveWorkspaceOption: (field: string, option: string, place: FieldPlace) =>
+    list("move_workspace_field_option", { field, option, ...place }),
+  removeOption: (projectId: string | null, field: string, option: string) =>
+    scopedRemoval(
+      projectId,
+      "delete_field_option",
+      "delete_workspace_field_option",
+      { field, option },
+    ),
+  restoreOption: (projectId: string | null, field: string, option: string) =>
+    scopedList(
+      projectId,
+      "restore_field_option",
+      "restore_workspace_field_option",
+      { field, option },
+    ),
 };

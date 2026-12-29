@@ -19,6 +19,7 @@ test("the pages are the decided ones, each with a job line of its own", () => {
     "files",
     "backups-export",
     "tags",
+    "workflow",
     "command-line",
     "agent-skills",
     "agents",

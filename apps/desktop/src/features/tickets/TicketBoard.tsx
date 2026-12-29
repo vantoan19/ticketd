@@ -69,7 +69,7 @@ import { BoardQuickLook } from "./BoardQuickLook";
 import { coverAttachment, type CoverImage } from "./board-cover";
 import { useWaitingDelay } from "@/lib/waiting";
 import { emptyCopy } from "@/lib/empty-copy";
-import type { BrowseTicket, Project } from "@/lib/api/client";
+import type { BrowseTicket, Project, ProjectField } from "@/lib/api/client";
 import { FailureState } from "@/components/ui/failure-alert";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { useMenuParts } from "@/components/ui/menu-parts";
@@ -113,8 +113,13 @@ import {
   columnSpec,
   namedStatus,
   statusChoices,
+  canDropInStatusColumn,
+  statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
+import { withWorkspaceFields } from "./fields";
 import { statusWord } from "@/lib/statuses";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 import type { BoardMove } from "./useBoardStatus";
@@ -143,6 +148,7 @@ type BoardHighlight =
   | { kind: "prerequisite"; reference: string; dependent: string }
   | { kind: "plan"; id: string; name: string };
 type HighlightInput = "pointer" | "focus";
+type CardFieldDisplay = { fields: ProjectField[]; agentOnCards: boolean };
 const noHighlight = {
   pointer: null,
   focus: null,
@@ -183,6 +189,36 @@ export function TicketBoard({
   onRevealed?: () => void;
 }) {
   const { statusAction } = workspace;
+  const workspaceStatuses = useWorkspaceStatusColumns();
+  const workspaceFields = useWorkspaceFieldColumns();
+  const cardFieldsFor = useMemo(() => {
+    const ofProject = (project?: Project): CardFieldDisplay => {
+      const overrides = project?.field_overrides;
+      const fields = withWorkspaceFields(
+        workspaceFields,
+        project?.fields,
+        project?.name,
+        overrides,
+      );
+      // An excluded placement is absent from the effective fields.
+      const agentOnCards =
+        fields.find(({ type }) => type === "agent")?.on_cards ??
+        !workspaceFields.some(
+          (field) =>
+            field.type === "agent" &&
+            overrides?.some(({ id, excluded }) => id === field.id && excluded),
+        );
+      return { fields, agentOnCards };
+    };
+    const unlinked = ofProject();
+    const byProject = new Map(
+      workspace.projects.map((project) => [project.id, ofProject(project)]),
+    );
+    return (ticket: BrowseTicket) =>
+      (ticket.project_id === null
+        ? undefined
+        : byProject.get(ticket.project_id)) ?? unlinked;
+  }, [workspaceFields, workspace.projects]);
   const digest = useTicketAgentDigest();
   const agentsFor = (ticket: BrowseTicket) =>
     digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
@@ -342,10 +378,12 @@ export function TicketBoard({
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
-  // Who starts where is said on one Project's Board only.
+  // A Board spanning scopes can have different Automation coverage on each card.
   const oneProject = workspace.projects.find(
     (item) => item.id === workspace.navigation.project,
   );
+  const singleStartScope =
+    Boolean(oneProject) || workspace.navigation.project === "unlinked";
   const source = workspace.board.source ?? builtInBoardColumns;
   const ownColumns = Boolean(source.defaultColumn);
   // A kind without a status of the Project has a column only while it has tickets.
@@ -357,21 +395,30 @@ export function TicketBoard({
       column.total ||
       column.tickets.length > 0,
   );
-  // Some Project on this Board has statuses of its own, so its names need room.
+  // On a kind Board named statuses need room on the cards.
   const customized =
     ownColumns ||
     (workspace.navigation.project === "all" &&
-      workspace.projects.some((item) => item.statuses?.length));
-  // What a drop on a kind sets in the ticket's own Project: that kind's default.
-  const target = ownColumns ? null : drag?.target;
+      (workspaceStatuses.length > 0 ||
+        workspace.projects.some((item) => item.statuses?.length)));
+  // A drop on a kind uses that kind's default for this ticket.
+  const target =
+    drag?.target && columnById(source, drag.target).kind === drag.target
+      ? drag.target
+      : null;
   const targetStatuses =
-    target &&
-    workspace.projects.find((item) => item.id === drag?.ticket.project_id)
-      ?.statuses;
-  const becomes = targetStatuses
-    ? (targetStatuses.find((item) => item.kind === target && item.default)
-        ?.name ?? target)
-    : undefined;
+    target && drag
+      ? statusColumnsFor(
+          drag.ticket.project_id,
+          workspace.projects,
+          workspaceStatuses,
+        )
+      : undefined;
+  const becomes =
+    target && targetStatuses?.length
+      ? (targetStatuses.find((item) => item.kind === target && item.default)
+          ?.name ?? target)
+      : undefined;
   // What the person folded or opened; other columns follow their kind.
   const [foldChoices, setFoldChoices] = useState<ReadonlyMap<string, boolean>>(
     new Map(),
@@ -602,6 +649,22 @@ export function TicketBoard({
   };
   const reviewed =
     statusAction.review && columnById(source, statusAction.review.status);
+  const statusLayout = workspace.statusLayout;
+  if (!statusLayout.ready)
+    return (
+      <div className="ticket-scroll">
+        {statusLayout.failure ? (
+          <FailureState
+            failure={statusLayout.failure}
+            onRetry={statusLayout.retry}
+          />
+        ) : (
+          <div className="board-read-error" role="status">
+            <Spinner /> Loading Workspace statuses…
+          </div>
+        )}
+      </div>
+    );
   return (
     <BoardTagDisplay value={tagDisplay}>
       {reviewed?.kind === "Duplicate" && statusAction.review && (
@@ -657,6 +720,15 @@ export function TicketBoard({
           >
             Retry
           </Button>
+        </div>
+      )}
+      {statusLayout.failure && (
+        <div className="board-read-error" role="status">
+          <FailureState
+            size="inline"
+            failure={statusLayout.failure}
+            onRetry={statusLayout.retry}
+          />
         </div>
       )}
       {empty && <div className="ticket-scroll">{empty}</div>}
@@ -745,11 +817,18 @@ export function TicketBoard({
           const { tickets: items, total, loading, error } = column;
           // `status` is the column's ID, which on a built-in column is the
           // status's name; `kind` and `name` say what it is.
-          const { id: status, kind, name, color } = columnSpec(column);
+          const spec = columnSpec(column);
+          const { id: status, kind, name, color } = spec;
+          const canAdd = onAdd && kind !== "Duplicate" && !spec.unmapped;
           // The card's own column is not refused, only not a place to drop.
           const allowed =
             drag && status !== source.columnOf(drag.ticket)
-              ? ticketStatusChoices(drag.ticket).includes(kind)
+              ? canDropInStatusColumn(
+                  drag.ticket,
+                  spec,
+                  workspace.projects,
+                  workspaceStatuses,
+                ) && ticketStatusChoices(drag.ticket).includes(kind)
               : undefined;
           const isFolded = folded.has(status);
           const foldedPrerequisite =
@@ -795,6 +874,7 @@ export function TicketBoard({
                 <BoardCard
                   key={`${ticket.id}:${entering.serials.get(ticket.reference) ?? 0}`}
                   ticket={ticket}
+                  fieldDisplay={cardFieldsFor(ticket)}
                   agents={agentsFor(ticket)}
                   place={`${status}:${index}`}
                   fresh={
@@ -834,7 +914,9 @@ export function TicketBoard({
                   }
                   actions={cardActions}
                   menu={menu}
-                  showsOwnStatus={!ownColumns}
+                  showsOwnStatus={
+                    !ownColumns || status !== ticket.project_status?.id
+                  }
                 />
               ));
           for (const { reference, move, at } of slots
@@ -870,16 +952,15 @@ export function TicketBoard({
               key={status}
               name={name}
               disabled={isFolded}
-              {...(onAdd &&
-                kind !== "Duplicate" && {
-                  onAdd: () => {
-                    const add =
-                      boardRef.current?.querySelector<HTMLButtonElement>(
-                        `[data-board-status="${status}"] [data-project-add]`,
-                      );
-                    if (add) onAdd(status, add);
-                  },
-                })}
+              {...(canAdd && {
+                onAdd: () => {
+                  const add =
+                    boardRef.current?.querySelector<HTMLButtonElement>(
+                      `[data-board-status="${status}"] [data-project-add]`,
+                    );
+                  if (add) onAdd(status, add);
+                },
+              })}
               onFold={() => {
                 fold(status);
                 setColumnReveal({ status, kind: "fold" });
@@ -966,9 +1047,9 @@ export function TicketBoard({
                         >
                           {total ?? "…"}
                         </Count>
-                        {oneProject && (
+                        {singleStartScope && (
                           <ColumnStarts
-                            projectId={oneProject.id}
+                            projectId={oneProject?.id ?? null}
                             column={{ id: status, kind }}
                           />
                         )}
@@ -991,7 +1072,7 @@ export function TicketBoard({
                           >
                             <DesktopIcon name="ChevronsLeftRight" />
                           </IconButton>
-                          {onAdd && kind !== "Duplicate" && (
+                          {canAdd && (
                             <IconButton
                               label={`Add ${name} ticket`}
                               data-project-add=""
@@ -1101,6 +1182,7 @@ export function TicketBoard({
             <BoardCard
               copy
               ticket={drag.ticket}
+              fieldDisplay={cardFieldsFor(drag.ticket)}
               agents={agentsFor(drag.ticket)}
               {...scope}
               smooth={smooth}
@@ -1111,7 +1193,10 @@ export function TicketBoard({
               pending={false}
               failure={undefined}
               actions={previewActions}
-              showsOwnStatus={!ownColumns}
+              showsOwnStatus={
+                !ownColumns ||
+                source.columnOf(drag.ticket) !== drag.ticket.project_status?.id
+              }
               becomes={becomes}
             />
           </Card>
@@ -1140,6 +1225,7 @@ export function TicketBoard({
                 <BoardCard
                   copy
                   ticket={ticket}
+                  fieldDisplay={cardFieldsFor(ticket)}
                   agents={agentsFor(ticket)}
                   {...scope}
                   smooth={smooth}
@@ -1150,7 +1236,10 @@ export function TicketBoard({
                   pending={statusAction.pending.has(ticket.reference)}
                   failure={statusAction.failures[ticket.reference]}
                   actions={previewActions}
-                  showsOwnStatus={!ownColumns}
+                  showsOwnStatus={
+                    !ownColumns ||
+                    source.columnOf(ticket) !== ticket.project_status?.id
+                  }
                 />
               </Card>
             </FlightCard>
@@ -1313,6 +1402,7 @@ function CardButton({
 
 const BoardCard = memo(function BoardCard({
   ticket,
+  fieldDisplay: { fields, agentOnCards },
   agents,
   showPlan,
   showProject,
@@ -1344,6 +1434,7 @@ const BoardCard = memo(function BoardCard({
   /** Held over another column: the status a drop sets in its Project. */
   becomes?: string | undefined;
   ticket: BrowseTicket;
+  fieldDisplay: CardFieldDisplay;
   agents: readonly TicketAgent[] | undefined;
   /** The smooth spring the board read for this render. */
   smooth: ReturnType<typeof spring>;
@@ -1415,9 +1506,10 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const cardChoices = () =>
     statusChoices(
-      projects.find((project) => project.id === ticket.project_id)?.statuses,
+      statusColumnsFor(ticket.project_id, projects, workspaceStatuses),
       ticket.status,
     );
   const own = showsOwnStatus ? ticket.project_status?.name : undefined;
@@ -1662,13 +1754,7 @@ const BoardCard = memo(function BoardCard({
                 </span>
               )}
             </span>
-            <CardFields
-              fields={
-                projects.find(({ id }) => id === ticket.project_id)?.fields ??
-                []
-              }
-              ticket={ticket}
-            />
+            <CardFields fields={fields} ticket={ticket} />
             {cover && <BoardCardMedia image={cover} />}
             {cover && copy && (
               <span className="board-card-look" aria-hidden="true">
@@ -1724,36 +1810,30 @@ const BoardCard = memo(function BoardCard({
             />
           </span>
         )}
-        {/* The Agent field, where a Project has it, rules the face. */}
-        {ticket.assigned_agent &&
-          !projects
-            .find(({ id }) => id === ticket.project_id)
-            ?.fields?.some(
-              (field) => field.type === "agent" && !field.on_cards,
-            ) && (
-            <Tooltip
-              content={
-                ticket.assigned_agent.available
-                  ? assignedName(ticket.assigned_agent)
-                  : `${assignedName(ticket.assigned_agent)} is unavailable`
+        {ticket.assigned_agent && agentOnCards && (
+          <Tooltip
+            content={
+              ticket.assigned_agent.available
+                ? assignedName(ticket.assigned_agent)
+                : `${assignedName(ticket.assigned_agent)} is unavailable`
+            }
+          >
+            <span
+              className="board-card-agent"
+              // The face lies over the card, so a click on it is a click on the card.
+              onClick={(event) =>
+                event.currentTarget.parentElement
+                  ?.querySelector("button")
+                  ?.click()
               }
             >
-              <span
-                className="board-card-agent"
-                // The face lies over the card, so a click on it is a click on the card.
-                onClick={(event) =>
-                  event.currentTarget.parentElement
-                    ?.querySelector("button")
-                    ?.click()
-                }
-              >
-                <AssignedFace agent={ticket.assigned_agent} size={20} />
-                <span className="sr-only">
-                  {assignedName(ticket.assigned_agent)}
-                </span>
+              <AssignedFace agent={ticket.assigned_agent} size={20} />
+              <span className="sr-only">
+                {assignedName(ticket.assigned_agent)}
               </span>
-            </Tooltip>
-          )}
+            </span>
+          </Tooltip>
+        )}
         {footerTags.length > 0 && (
           <span className="board-card-tags" data-multi={manyTags || undefined}>
             <RowTags

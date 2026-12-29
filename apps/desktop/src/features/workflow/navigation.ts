@@ -1,9 +1,25 @@
 import { createContext } from "react";
+import type { ProjectStatus } from "@/lib/api/project-statuses";
+
+export type WorkflowTab = "statuses" | "fields";
+export type StatusReference = Pick<ProjectStatus, "id" | "name" | "kind">;
+export type StatusFlowIntent =
+  | { action: "open" | "rename" | "delete" | "insert"; step: StatusReference }
+  | {
+      action: "move";
+      step: StatusReference;
+      beside: StatusReference;
+      after: boolean;
+    };
+export type NavigateWorkflow = (
+  scope:
+    | string
+    | { tab?: WorkflowTab; field?: string; statusEdit?: StatusFlowIntent },
+  step?: string,
+) => void;
 
 /**
- * Opens a Project's workflow page, from its menu, the Display menu or an Agent's
- * face on a Board column, which names the status to show open.
+ * Opens Workspace Workflow settings or a Project's workflow. A Board column
+ * can also name the status to show open.
  */
-export const WorkflowNavigation = createContext<
-  ((projectId: string, step?: string) => void) | null
->(null);
+export const WorkflowNavigation = createContext<NavigateWorkflow | null>(null);

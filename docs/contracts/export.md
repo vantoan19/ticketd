@@ -126,7 +126,9 @@ The root object has integer `format_version` 3 and arrays named `projects`,
 `duplicate_tickets`, `ticket_parents`, `external_identities`, `external_ownership`, `source_sync`, `external_duplicate_targets`, `source_conversation`, `source_status`, `publication_attempts`, `discussions`, `discussion_entries`, `discussion_outcomes`, and the attachment, reminder, relationship, Chat and Automation arrays described below. Each array contains objects
 with the corresponding record fields.
 
-`project_statuses` holds the statuses Projects own: `id`, `project_id`, `name`,
+A Project’s `status_source` is `workspace`, `private`, or `built_in` when chosen explicitly. It is null when the Project still follows its existing private definitions or, when it has none, the Workspace.
+
+`project_statuses` holds the Workspace and Project status definitions. The `project_id` is null for a Workspace definition. Its fields are `id`, `project_id`, `name`,
 `kind`, `color`, `position`, `is_default` and `trashed` (1 for a deleted status,
 kept so that history can name it). A ticket's `project_status_id` names one of
 them, of the kind in its `status`; null shows the default status of that kind.
@@ -140,19 +142,27 @@ may have been removed, or be on another desktop. An `assigned_agent`
 `ticket_history` row holds the IDs before and after in `from_value` and
 `to_value`, empty for nobody.
 
-`ticket_fields` holds the fields: `id`, `name` and `type`.
-`ticket_field_options` holds the options of choice fields: `id`, `field_id`,
-`name`, `color`, `position` and `trashed`. A choice value names them by `id`.
-`project_fields` holds each Project's use of one: `id`, `project_id`,
-`field_id`, `position`, `on_cards`, `types` (a JSON list of ticket type names,
-empty for all) and `trashed`. `ticket_field_values` holds `ticket_id`,
+`ticket_fields` holds `id`, `name`, `type` and `promotion_fence`.
+`ticket_field_options` holds `id`, `field_id`, `name`, `color`, `position`,
+`trashed` and `promotion_fence`. The fence protects promoted definitions
+and options from older sync clients. A choice value names its options by ID.
+
+`project_fields` holds each placement’s `id`, `project_id`, `field_id`,
+`position`, `on_cards`, `types` (a JSON list of ticket type names, empty for
+all), `trashed`, `workspace`, `inherited`, `position_override`,
+`cards_override` and `types_override`. A Workspace placement has a null
+`project_id` and sets `workspace`. A Project inherits each setting whose
+override is null. A trashed inherited placement keeps the saved values.
+
+`ticket_field_values` holds `ticket_id`,
 `field_id` and `value`, the JSON of the value with its form, such as
 `{"number":"12.5"}`. A `ticket_history` row of kind `field:<field id>` records
 one change of a value, empty for none.
 
 **Export Markdown with files** and **Copy Markdown** of a ticket with field values
 start with a YAML header that lists them by field name under `fields`, a choice by
-its option names, after `assigned_agent` when there is one.
+its option names, after `assigned_agent` when there is one. An excluded
+field uses its ID so the value remains available for export.
 
 IDs are strings; `ticket_id`, `project_id`,
 `plan_id`, `child_id`, `parent_id`, `blocker_id`, and `dependent_id` refer to

@@ -267,6 +267,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "automations",
   },
   {
+    title: "Workflow",
+    description: "See statuses and fields for this Workspace or a Project.",
+    keywords: "workflow statuses fields custom built-in project workspace",
+    section: "workflow",
+  },
+  {
     title: "Workspace sync",
     description: "Keep this Workspace the same on your other computers.",
     keywords:

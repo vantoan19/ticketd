@@ -5,7 +5,11 @@ import type { FieldType } from "./FieldType";
 /**
  * One field of a Project, as the app's list of Projects carries it.
  */
-export type ProjectFieldColumn = { id: string, name: string, type: FieldType, on_cards: boolean,
+export type ProjectFieldColumn = { id: string, name: string, type: FieldType, workspace: boolean,
+/**
+ * The default rank, comparable across owners.
+ */
+position: number, on_cards: boolean,
 /**
  * The ticket types it shows on; empty means all.
  */

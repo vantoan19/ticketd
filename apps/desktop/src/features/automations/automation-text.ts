@@ -6,7 +6,7 @@ import {
   type AutomationSchedule,
 } from "@/features/automations/client";
 import { providerName, type SourceEntry } from "@/lib/api/sources";
-import type { Project } from "@/lib/api/client";
+import type { Project, ProjectStatusColumn } from "@/lib/api/client";
 import type { TicketStatus } from "@/lib/statuses";
 
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });
@@ -21,46 +21,78 @@ export function sourceName(
   return source === LOCAL_SOURCE ? "Local" : providerName(source, sources);
 }
 
-/**
- * A status as words: one Project's by its name, else the kind. `projects` is left
- * out, or empty, where the list is not at hand.
- */
+/** The displayed name of an exact status, or the kind when no ID was chosen. */
 export function statusText(
   kind: TicketStatus,
   id: string | undefined,
   projects?: readonly Project[],
+  workspaceStatuses?: readonly ProjectStatusColumn[],
 ): string {
   if (!id) return kind;
-  const found = projects
-    ?.flatMap((project) => project.statuses ?? [])
-    .find((status) => status.id === id);
+  const found =
+    workspaceStatuses?.find((status) => status.id === id) ??
+    projects
+      ?.flatMap((project) => project.statuses ?? [])
+      .find((status) => status.id === id);
   if (found) return found.name;
-  return projects?.length ? "a deleted status" : "a Project status";
+  for (const { retained_status_names: names } of projects ?? []) {
+    const retained = names && Object.hasOwn(names, id) ? names[id] : undefined;
+    if (retained) return retained;
+  }
+  return projects?.length || workspaceStatuses?.length
+    ? "a deleted status"
+    : "a named status";
 }
 
-/**
- * The Project statuses the menus offer beside the kinds: those of the Projects the
- * Automation works on, which its Project condition names, or else of every Project
- * in use. Each says its Project when there is more than one.
- */
-export function projectStatuses(
-  projects: Project[],
-  conditions: AutomationCondition[],
+export const STATUS_GROUPS = [
+  "Workspace statuses",
+  "Project statuses",
+] as const;
+
+/** Named choices available in at least one scope allowed by the Project conditions. */
+export function namedStatuses(
+  projects: readonly Project[],
+  conditions: readonly AutomationCondition[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
 ) {
-  const named = conditions.flatMap((condition) =>
-    condition.kind === "project" ? condition.any_of : [],
+  const narrowed = conditions.flatMap((condition) =>
+    condition.kind === "project" && condition.any_of.length
+      ? [condition.any_of]
+      : [],
   );
-  const own = projects.filter(
+  const eligible = projects.filter((project) =>
+    narrowed.length
+      ? narrowed.every((ids) => ids.includes(project.id))
+      : !project.archived,
+  );
+  const own = eligible.filter(
     (project) =>
       project.statuses?.length &&
-      (named.length ? named.includes(project.id) : !project.archived),
+      project.status_source !== "workspace" &&
+      project.status_source !== "built_in",
   );
-  return own.flatMap((project) =>
-    (project.statuses ?? []).map((status) => ({
-      ...status,
-      label: own.length > 1 ? `${status.name} (${project.name})` : status.name,
-    })),
-  );
+  const shared =
+    !narrowed.length ||
+    eligible.some(({ status_source }) => status_source === "workspace");
+  return [
+    ...(shared
+      ? workspaceStatuses.map((status) => ({
+          ...status,
+          label: status.name,
+          group: STATUS_GROUPS[0],
+        }))
+      : []),
+    ...own.flatMap((project) =>
+      (project.statuses ?? []).map((status) => ({
+        ...status,
+        group: STATUS_GROUPS[1],
+        label:
+          own.length > 1
+            ? status.name + " (" + project.name + ")"
+            : status.name,
+      })),
+    ),
+  ];
 }
 
 export function projectName(id: string, projects: Project[]): string {
