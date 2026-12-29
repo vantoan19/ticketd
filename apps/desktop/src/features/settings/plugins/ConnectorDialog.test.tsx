@@ -260,6 +260,7 @@ test("hosted browser details show the saved sign-in without a fabricated account
   render(
     <ConnectorDetails
       connector={hostedConnected}
+      directoryFailure={null}
       onBack={vi.fn()}
       onRefresh={vi.fn().mockResolvedValue(undefined)}
       onReconnect={vi.fn()}
