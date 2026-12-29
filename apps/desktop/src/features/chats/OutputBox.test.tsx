@@ -92,3 +92,30 @@ test("the output region reads command first and Copy retains the line breaks", a
     expect(writeText).toHaveBeenCalledWith("npm test\n--run\n\nfirst\nsecond"),
   );
 });
+
+test("a vertical scrollbar only offers Wrap when it clips the output text", () => {
+  let textRight = 47;
+  const range = document.createRange();
+  range.getBoundingClientRect = () => ({ right: textRight }) as DOMRect;
+  vi.spyOn(document, "createRange").mockReturnValue(range);
+  vi.stubGlobal("ResizeObserver", OutputResizeObserver);
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(676);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.getAttribute("role") === "region" ? 666 : 676;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(760);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(264);
+  render(
+    <OutputBox id="task" command="check" output="row 35" onOpen={vi.fn()} />,
+  );
+
+  const wrap = () => screen.queryByRole("button", { name: "Wrap" });
+  expect(wrap()).toBeNull();
+  expect(screen.getByRole("button", { name: "Open in tab" })).toBeTruthy();
+
+  textRight = 670;
+  act(() => layout());
+  expect(wrap()).toBeTruthy();
+});

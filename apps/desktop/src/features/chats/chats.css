@@ -1305,7 +1305,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 6px 4px 6px 12px;
 }
 .step-detail-path {
   min-width: 0;
@@ -1320,6 +1320,9 @@
 .step-inline-diff {
   display: flex;
   max-height: 220px;
+}
+.step-inline-diff .diff-review-body-wrap {
+  padding-block-end: 10px;
 }
 .web-sources-strip {
   display: flex;
