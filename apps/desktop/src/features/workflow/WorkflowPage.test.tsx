@@ -22,6 +22,7 @@ import type { ProjectStatus } from "@/lib/api/project-statuses";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { WorkflowNavigation } from "./navigation";
+import { SettingsWorkflow } from "./SettingsWorkflow";
 import { WorkflowPage } from "./WorkflowPage";
 
 const bridge = vi.hoisted(() => ({
@@ -48,6 +49,8 @@ window.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 };
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.scrollIntoView ??= () => {};
 
 const status = (
   name: string,
@@ -90,6 +93,131 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const project: Project = { id: "p1", name: "Marketing", path: "", paths: [] };
+
+test("Settings opens Workflow on Workspace and selecting a Project reads its own statuses", async () => {
+  const user = userEvent.setup();
+  bridge.answer = (command) =>
+    command === "workspace_statuses"
+      ? { own: false, statuses: builtIn }
+      : statuses;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[project]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  expect(
+    await screen.findByText("The Workspace uses the built-in statuses."),
+  ).toBeTruthy();
+  const picker = screen.getByRole("combobox", {
+    name: "Workflow settings for Workspace",
+  });
+  await user.click(picker);
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+
+  await card("Drafting");
+  expect(
+    screen.getByRole("combobox", { name: "Workflow settings for Marketing" }),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.every(([command]) =>
+      ["workspace_statuses", "project_statuses"].includes(command),
+    ),
+  ).toBe(true);
+});
+
+test("searching a long Project list keeps Fields open and restores focus after selection or Escape", async () => {
+  const user = userEvent.setup();
+  const name = "North American Studio with a long Project name";
+  const projects = ["Mori", "Studio", "Workshop", "Gallery", name].map(
+    (name, index) => ({
+      ...project,
+      id: `project-${index}`,
+      name,
+    }),
+  );
+  bridge.answer = (command, args) =>
+    command === "project_fields" && args.projectId === "project-4"
+      ? [
+          {
+            id: "print-size",
+            name: "Print size",
+            type: "text",
+            on_cards: false,
+            types: [],
+            tickets: 0,
+            kept: 0,
+          },
+        ]
+      : undefined;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={projects} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(screen.getByRole("radio", { name: "Fields" }));
+  const workspace = screen.getByRole("button", {
+    name: "Workflow settings for Workspace",
+  });
+  await user.click(workspace);
+  const search = await screen.findByRole("combobox", {
+    name: "Search projects",
+  });
+  expect(document.activeElement).toBe(search);
+  await user.type(search, "no such scope{Enter}");
+  expect(await screen.findByText("No matches")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(workspace));
+
+  await user.keyboard("{Enter}");
+  await user.type(
+    await screen.findByRole("combobox", { name: "Search projects" }),
+    "North American",
+  );
+  await screen.findByRole("option", { name });
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Print size")).toBeTruthy();
+  expect(
+    screen.getByRole("radio", { name: "Fields" }).getAttribute("aria-checked"),
+  ).toBe("true");
+  const projectScope = screen.getByRole("button", {
+    name: `Workflow settings for ${name}`,
+  });
+  await waitFor(() => expect(document.activeElement).toBe(projectScope));
+  await user.click(projectScope);
+  await user.click(await screen.findByRole("option", { name: "Workspace" }));
+  expect(
+    await screen.findByText("No Workspace fields are set up."),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.filter(([command]) =>
+      /^(add|edit|move|delete)_/.test(command),
+    ),
+  ).toEqual([]);
+});
+
+test("with zero active Projects Workflow shows Workspace without a scope picker", () => {
+  render(
+    <TestReads>
+      <SettingsWorkflow
+        projects={[{ ...project, archived: true }]}
+        initialTab="fields"
+      />
+    </TestReads>,
+  );
+  expect(screen.getByText("Workspace")).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Workflow settings for Workspace" }),
+  ).toBeNull();
+  expect(screen.getByText("No Workspace fields are set up.")).toBeTruthy();
+  expect(bridge.calls).toEqual([]);
+});
+
 function open(of: Project = project, signal = fakeChangeSignal()) {
   render(
     <TestReads signal={signal}>

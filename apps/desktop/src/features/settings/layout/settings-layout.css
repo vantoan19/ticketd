@@ -33,6 +33,17 @@
   content: "/";
   margin-right: 8px;
 }
+.settings-panel-bar[data-compact] {
+  height: auto;
+  min-height: var(--pane-header-height);
+  flex-wrap: wrap;
+  padding-block: 4px;
+}
+.settings-panel-bar[data-compact] h1 {
+  display: inline;
+  margin: 0;
+  font: inherit;
+}
 /* The parent step of a drill-in breadcrumb is a button that looks like text
    (its look is in the surface roles). */
 .settings-crumb-link {

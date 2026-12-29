@@ -851,7 +851,7 @@ test("Settings' way back names the open Document, or the sidebar name of where y
   expect(await screen.findByRole("heading", { name: doc.title })).toBeTruthy();
 });
 
-test("Settings' way back names the Project scope it was opened from", async () => {
+test("Workflow opens on Workspace and Settings' way back names the Project it was opened from", async () => {
   const user = userEvent.setup();
   const project = { ...projectForRemote, id: "project-a", name: "Place A" };
   const tickets = [bulkTicket(1, { project_id: "project-a" })];
@@ -866,6 +866,13 @@ test("Settings' way back names the Project scope it was opened from", async () =
   );
   await user.click(await sidebar.findByRole("button", { name: "Place A" }));
   await user.click(screen.getByRole("button", { name: "Settings" }));
+  const sections = within(
+    await screen.findByRole("navigation", { name: "Settings sections" }),
+  );
+  await user.click(sections.getByRole("button", { name: "Workflow" }));
+  await screen.findByRole("combobox", {
+    name: "Workflow settings for Workspace",
+  });
   await user.click(
     await screen.findByRole("button", { name: "Back to Place A" }),
   );
@@ -873,6 +880,46 @@ test("Settings' way back names the Project scope it was opened from", async () =
     sidebar
       .getByRole("button", { name: "Place A" })
       .getAttribute("aria-current"),
+  ).toBe("page");
+});
+
+test("Workspace Workflow shortcuts open their named tab and go back to All tickets or No project", async () => {
+  const user = userEvent.setup();
+  bridge.invoke.mockImplementation((command: string, args?: object) => {
+    if (command === "list_projects")
+      return [{ ...projectForRemote, id: "project-a", name: "Place A" }];
+    if (command === "find_tickets")
+      return [bulkTicket(1, { project_id: null })];
+    if (command === "workspace_statuses") return { own: false, statuses: [] };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+
+  await user.click(
+    await screen.findByRole("button", { name: /Display: (List|Board)/ }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Workspace fields…" }),
+  );
+  await screen.findByText("No Workspace fields are set up.");
+  await user.click(
+    await screen.findByRole("button", { name: "Back to All tickets" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "No project" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Display: (List|Board)/ }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Workspace workflow…" }),
+  );
+  await screen.findByText("The Workspace uses the built-in statuses.");
+  await user.click(
+    await screen.findByRole("button", { name: "Back to No project" }),
+  );
+  expect(
+    (await screen.findByRole("button", { name: "No project" })).getAttribute(
+      "aria-current",
+    ),
   ).toBe("page");
 });
 

@@ -44,8 +44,11 @@ import { SourcesPage } from "@/features/settings/pages/SourcesPage";
 import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
 import { useSettingsState } from "@/features/settings/use-settings-state";
+import { SettingsWorkflow } from "@/features/workflow/SettingsWorkflow";
+import type { WorkflowTab } from "@/features/workflow/navigation";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { browserClient, useBrowserSupported } from "@/lib/api/browser";
+import type { Project } from "@/lib/api/client";
 // The keyframes of the page's own entrance (settings-layout.css plays them).
 import "@/components/ui/enter";
 import "@/features/settings/settings.css";
@@ -78,6 +81,8 @@ export function SettingsView({
   syncSetupProvider,
   sourceControlTarget,
   instructionProjectId,
+  workflowProjects = [],
+  workflowTab,
   selected: chosenName = "appearance",
 }: {
   /** The open page, under its current or an old name (`resolveSettingsPage`). */
@@ -86,6 +91,8 @@ export function SettingsView({
   syncSetupProvider?: SyncProvider | undefined;
   sourceControlTarget?: SourceControlTarget | undefined;
   instructionProjectId?: string | undefined;
+  workflowProjects?: Project[];
+  workflowTab?: WorkflowTab | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
   /** Leaves Settings for the Automations view. */
@@ -210,6 +217,13 @@ export function SettingsView({
       {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
       {selected === "tags" && <TagsPage key={restores} />}
+      {selected === "workflow" && (
+        <SettingsWorkflow
+          key={`${recoveryGeneration}:${workflowTab ?? ""}`}
+          projects={workflowProjects}
+          initialTab={workflowTab}
+        />
+      )}
       {selected === "backups-export" && (
         <BackupsExportPage
           onRestore={replaced}

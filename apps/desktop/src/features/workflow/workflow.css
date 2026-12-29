@@ -12,6 +12,42 @@
   color: var(--muted-foreground);
   font-weight: 400;
 }
+.wf-settings .settings-shell .settings-page-column {
+  max-width: none;
+  padding: 8px 24px 24px;
+}
+[data-wf-scope-trigger] {
+  max-inline-size: min(200px, 42vw);
+}
+[data-wf-scope-options] {
+  inline-size: min(280px, var(--radix-select-content-available-width));
+}
+.wf-scope-name {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wf-scope-note {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wf-canvas > .wf-scope-note {
+  margin-inline: 24px;
+}
+.wf-workspace-statuses {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
+  gap: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-workspace-statuses .wf-card {
+  cursor: default;
+}
 .wf-canvas {
   position: relative;
   display: flex;

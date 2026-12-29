@@ -196,7 +196,11 @@ import {
   AutomationNavigation,
   RunNavigation,
 } from "@/features/automations/navigation";
-import { WorkflowNavigation } from "@/features/workflow/navigation";
+import {
+  WorkflowNavigation,
+  type NavigateWorkflow,
+  type WorkflowTab,
+} from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { lazyView, type PreloadableView } from "./lazy-view";
@@ -536,11 +540,13 @@ function AppContent() {
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
   const [instructionProjectId, setInstructionProjectId] = useState<string>();
+  const [workflowTab, setWorkflowTab] = useState<WorkflowTab>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
     (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
       const nextPage = resolveSettingsPage(page);
       setSettingsPage(nextPage);
+      setWorkflowTab(undefined);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
         nextPage === "source-control" && target && "githubHost" in target
@@ -673,7 +679,14 @@ function AppContent() {
     projectId: string;
     step: string;
   } | null>(null);
-  const openWorkflow = (projectId: string, step?: string) => {
+  const openWorkflow: NavigateWorkflow = (target, step) => {
+    if (typeof target !== "string") {
+      openView("settings");
+      setSettingsSection("workflow");
+      setWorkflowTab(target.tab);
+      return;
+    }
+    const projectId = target;
     setWorkflowStep(step ? { projectId, step } : null);
     nav.openRecord("workflow", { key: projectId });
   };
@@ -2282,6 +2295,8 @@ function AppContent() {
                                                   instructionProjectId={
                                                     instructionProjectId
                                                   }
+                                                  workflowProjects={projects}
+                                                  workflowTab={workflowTab}
                                                   syncSetupProvider={
                                                     syncSetupProvider
                                                   }
@@ -3126,7 +3141,7 @@ function PageNavigation({
 }: {
   run: (runId: string) => void;
   automation: (automationId: string) => void;
-  workflow: (projectId: string, step?: string) => void;
+  workflow: NavigateWorkflow;
   children: ReactNode;
 }) {
   return (

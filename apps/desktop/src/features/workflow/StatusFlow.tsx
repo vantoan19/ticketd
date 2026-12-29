@@ -73,10 +73,12 @@ type Drag = {
 export function StatusFlow({
   project,
   opened,
+  showOwnership = false,
 }: {
   project: Project;
   /** The status to show open, asked for from its Board column. */
   opened?: string | undefined;
+  showOwnership?: boolean;
 }) {
   const line = useStatusLine();
   const wrote = useWrote();
@@ -614,6 +616,14 @@ export function StatusFlow({
             select(null);
         }}
       >
+        {showOwnership && (
+          <p className="wf-scope-note">
+            {project.name} uses{" "}
+            {statuses.value.own
+              ? "its own statuses."
+              : "the built-in statuses."}
+          </p>
+        )}
         <LayoutGroup>
           <ol
             ref={flow}
