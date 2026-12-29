@@ -356,6 +356,11 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3 WHERE id = ?1",
         params![record.id, field("from_status_id"), field("to_status_id")],
     )?;
+    if matches!(kind, Kind::Status)
+        && let Some(ticket) = field("ticket_id")
+    {
+        crate::today::reconcile_today_ticket(connection, ticket)?;
+    }
     Ok(())
 }
 

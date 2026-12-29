@@ -76,6 +76,12 @@ impl FolderWarning {
 }
 
 impl TodayGiveInput {
+    fn recipient_id(&self) -> &str {
+        match &self.to {
+            Recipient::Agent { id } | Recipient::App { id } => id,
+        }
+    }
+
     fn agent_id(&self) -> Option<&str> {
         match &self.to {
             Recipient::Agent { id } => Some(id),
@@ -233,9 +239,25 @@ impl Chats {
                     ticketd_core::Error::RequestConflict(request.request_id.to_string()).into(),
                 );
             }
-            workspace.today_todo_for_start(&saved.todo_id)?;
+            if saved
+                .chat_id
+                .as_ref()
+                .is_none_or(|chat| self.live(chat).activity == Activity::Idle)
+            {
+                workspace.check_chat_suggestion_start(
+                    request.request_id,
+                    request.row.as_deref(),
+                    request.recipient_id(),
+                )?;
+                workspace.today_todo_for_start(&saved.todo_id)?;
+            }
             return Ok((saved.todo_id, launch, saved.chat_id));
         }
+        workspace.check_chat_suggestion_start(
+            request.request_id,
+            request.row.as_deref(),
+            request.recipient_id(),
+        )?;
         let (harness, agent_name, model) = match &request.to {
             Recipient::Agent { id } => {
                 let agent = workspace.agent(id)?;
@@ -312,6 +334,7 @@ impl Chats {
                 serde_json::from_str(&saved.plan).map_err(|error| failed(error.to_string()))?;
             if launch.request.to == request.to
                 && launch.request.earlier_chat == request.earlier_chat
+                && launch.request.request_id == request.request_id
             {
                 return Ok((row, launch, Some(chat_id)));
             }

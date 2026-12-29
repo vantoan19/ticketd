@@ -3693,7 +3693,7 @@ impl Apply<'_> {
             let now = statuses::of_ticket(c, id)?.1;
             history::set_status_ids(c, id, shown.as_deref(), now.as_deref())?;
         }
-        Ok(())
+        crate::today::reconcile_today_ticket(c, id)
     }
 
     fn write(&mut self, field: &str) -> Result<(), Error> {

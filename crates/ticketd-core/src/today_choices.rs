@@ -46,9 +46,7 @@ impl Workspace {
                    AND EXISTS(SELECT 1 FROM tickets member WHERE member.plan_id = p.id AND member.trashed = 0
                               AND julianday(member.updated_at) >= julianday('now', '-7 days'))
                WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
-                   AND NOT {}
-                   AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-                                  WHERE d.dependent_id = t.id AND {})
+                   {}
                    AND NOT EXISTS(SELECT 1 FROM today_todos x
                                   WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
                                     AND json_extract(x.payload, '$.target.id') = t.id
@@ -56,17 +54,6 @@ impl Workspace {
                                     AND json_extract(x.payload, '$.bucket.date') IS NOT NULL)
                    AND NOT EXISTS(SELECT 1 FROM ticket_reminders r
                                   WHERE r.ticket_id = t.id AND julianday(r.due_at) > julianday('now'))
-                   AND NOT EXISTS(SELECT 1 FROM automation_runs a
-                                  WHERE a.ticket_id = t.id AND a.status IN ('queued', 'running'))
-                   AND NOT EXISTS(SELECT 1 FROM chat_links l
-                                  JOIN chats c ON c.id = l.chat_id AND c.trashed = 0 AND c.archived = 0
-                                  JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
-                                  WHERE l.kind = 'ticket' AND l.target_id = t.id)
-                   AND NOT EXISTS(SELECT 1 FROM ticket_work_attempts w
-                                  LEFT JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
-                                  LEFT JOIN chat_sub_agent_runs run ON run.id = w.sub_agent_run_id AND run.state = 'running'
-                                  WHERE w.ticket_id = t.id AND w.state = 'working'
-                                    AND (run.id IS NOT NULL OR (w.sub_agent_run_id IS NULL AND turn.id IS NOT NULL)))
              ), reasons AS (
                SELECT *, COALESCE(unblocked, created) AS ready_since,
                       CASE WHEN is_later THEN 4
@@ -85,8 +72,7 @@ impl Workspace {
              FROM reasons
              ORDER BY priority, CASE WHEN priority = 1 THEN ready_since END DESC, number DESC
              LIMIT ?1 OFFSET ?2",
-            crate::source::held_sql("t.id"),
-            readiness::unresolved_sql("b.status"),
+            available_ticket_sql(),
         );
         let mut statement = self.connection.prepare_cached(&sql)?;
         let items = statement
@@ -170,4 +156,34 @@ fn page(mut items: Vec<TodayChoice>, limit: u32) -> TodayChoices {
     let has_more = items.len() > limit as usize;
     items.truncate(limit as usize);
     TodayChoices { items, has_more }
+}
+
+pub(super) fn available_ticket_sql() -> String {
+    format!(
+        "AND NOT {}
+                   AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                                  WHERE d.dependent_id = t.id AND {})
+                   AND NOT EXISTS(SELECT 1 FROM automation_runs a
+                                  WHERE a.ticket_id = t.id AND a.status IN ('queued', 'running'))
+                   AND NOT EXISTS(SELECT 1 FROM chat_links l
+                                  JOIN chats c ON c.id = l.chat_id AND c.trashed = 0 AND c.archived = 0
+                                  JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
+                                  WHERE l.kind = 'ticket' AND l.target_id = t.id)
+                   AND NOT EXISTS(SELECT 1 FROM ticket_work_attempts w
+                                  LEFT JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
+                                  LEFT JOIN chat_sub_agent_runs run ON run.id = w.sub_agent_run_id AND run.state = 'running'
+                                  WHERE w.ticket_id = t.id AND w.state = 'working'
+                                    AND (run.id IS NOT NULL OR (w.sub_agent_run_id IS NULL AND turn.id IS NOT NULL)))
+                   AND NOT EXISTS(SELECT 1 FROM record_origins o
+                                  WHERE o.ticket_id = t.id AND t.status = 'In progress'
+                                    AND o.channel = 'command_line' AND o.actor IS NOT NULL
+                                    AND o.actor COLLATE NOCASE NOT IN ('local-person', 'person')
+                                    AND julianday(o.created_at) > julianday('now', '-12 hours'))
+                   AND NOT EXISTS(SELECT 1 FROM today_todos x
+                                  WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
+                                    AND json_extract(x.payload, '$.target.id') = t.id AND json_extract(x.payload, '$.deleted_at') IS NULL
+                                    AND json_extract(x.payload, '$.delegation.answered') = 0)",
+        crate::source::held_sql("t.id"),
+        readiness::unresolved_sql("b.status"),
+    )
 }

@@ -289,6 +289,58 @@ fn sync_preserves_a_move_and_a_tick_made_on_different_computers() {
 }
 
 #[test]
+fn a_completion_syncs_when_the_finishing_desk_never_saw_the_todo() {
+    let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
+    let ticket = devices.workspaces[0]
+        .create_ticket("Inspect the proof")
+        .unwrap();
+    let done = ticketd_core::TicketPatch {
+        status: Some(ticketd_core::Status::Done),
+        ..Default::default()
+    };
+    devices.sync(0);
+    devices.sync(1);
+    let day = TodayBucket::Date(
+        devices.workspaces[0]
+            .today_day(chrono::Local::now())
+            .unwrap(),
+    );
+    let added = change(
+        &mut devices.workspaces[0],
+        "add privately",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&ticket.reference),
+            note: None,
+            day: Some(day),
+            tomorrow: false,
+        },
+    );
+    devices.workspaces[1]
+        .change_ticket(&ticket.reference, done)
+        .unwrap();
+    assert!(devices.workspaces[1].today_list(day).unwrap().is_empty());
+    devices.sync(1);
+    devices.sync(0);
+    devices.sync(1);
+    let first = devices.workspaces[0]
+        .today_list(day)
+        .unwrap()
+        .remove(0)
+        .tick
+        .unwrap();
+    assert!(first.done && first.automatic);
+    assert_eq!(first.todo_id, added.todo.id);
+    assert_eq!(
+        devices.workspaces[1]
+            .today_list(day)
+            .unwrap()
+            .remove(0)
+            .tick,
+        Some(first),
+    );
+}
+
+#[test]
 fn two_additions_of_the_same_ticket_and_competing_edits_converge() {
     let mut devices = super::support::sync_desks::Devices::new(&["Studio", "Laptop"]);
     let ticket = devices.workspaces[0]
@@ -663,6 +715,82 @@ fn today_choose_excludes_scheduled_blocked_and_trashed_and_puts_unstaffed_work_f
         [&progress.reference, &ready.reference]
     );
     assert!(!page.has_more);
+}
+
+#[test]
+fn recent_cli_work_and_synced_delegations_stay_out_of_ready() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let cli = workspace
+        .create_ticket("Worked on from the command line")
+        .unwrap();
+    let delegated = workspace
+        .create_ticket("Given on another computer")
+        .unwrap();
+    let free = workspace.create_ticket("Ready to pick up").unwrap();
+    workspace.act_from_command_line().unwrap();
+    workspace
+        .change_ticket(
+            &cli.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InProgress),
+                editing_agent: Some("Builder".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let added = change(
+        &mut workspace,
+        "scheduled later",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&delegated.reference),
+            day: Some(TodayBucket::Later),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    change(
+        &mut workspace,
+        "delegated",
+        TodayAction::Delegate {
+            row: added.todo.id.clone(),
+            delegation: Some(ticketd_core::today::TodayDelegation {
+                agent_id: None,
+                agent_label: "Builder".into(),
+                device_id: uuid::Uuid::new_v4().to_string(),
+                device_label: "Laptop".into(),
+                since: chrono::Utc::now().to_rfc3339(),
+                answered: false,
+            }),
+        },
+    );
+    let choices = workspace.today_ready(0, 10).unwrap();
+    assert_eq!(choices.items.len(), 1);
+    assert_eq!(
+        choices.items[0].reference.as_deref(),
+        Some(free.reference.as_str())
+    );
+    assert!(workspace.today_todo_for_start(&added.todo.id).is_err());
+
+    let blocked = change(
+        &mut workspace,
+        "add free",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&free.reference),
+            day: None,
+            note: None,
+            tomorrow: false,
+        },
+    );
+    workspace
+        .add_dependency(&cli.reference, &free.reference, None)
+        .unwrap();
+    assert!(
+        workspace.today_list(blocked.todo.bucket).unwrap()[0]
+            .source
+            .blocked
+    );
+    assert!(workspace.today_todo_for_start(&blocked.todo.id).is_err());
 }
 
 #[test]

@@ -762,6 +762,10 @@ function TodayListContent({
       !source.trashed &&
       !source.missing &&
       !source.archived &&
+      !source.blocked &&
+      (!source.status ||
+        source.status === "Todo" ||
+        source.status === "In progress") &&
       (row.todo.target.type === "text" || row.todo.target.kind === "ticket");
     return (
       <TodayTodo

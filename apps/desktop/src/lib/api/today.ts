@@ -76,6 +76,7 @@ const rowSchema = lazySchema(() =>
       missing: z.boolean(),
       archived: z.boolean().optional(),
       externally_owned: z.boolean().optional(),
+      blocked: z.boolean().optional(),
       status: z.enum(ticketStatuses).nullable(),
     }),
   }),

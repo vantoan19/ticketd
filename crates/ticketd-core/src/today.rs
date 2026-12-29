@@ -63,6 +63,7 @@ pub(crate) const STORAGE: Storage = Storage {
         chat_starts::MIGRATION,
         planning::MIGRATION,
         conversation::MIGRATION,
+        conversation::SUGGESTION_REVISIONS,
     ],
 };
 
@@ -161,6 +162,8 @@ pub struct TodaySource {
     pub archived: bool,
     #[serde(default)]
     pub externally_owned: bool,
+    #[serde(default)]
+    pub blocked: bool,
     pub status: Option<Status>,
 }
 
@@ -825,6 +828,7 @@ impl Workspace {
             missing: false,
             archived: false,
             externally_owned: false,
+            blocked: false,
             status: None,
         };
         let (kind, id) = match target {
@@ -835,23 +839,28 @@ impl Workspace {
             TodayTarget::Record { kind, id } => (*kind, id),
         };
         if kind == TodayRecordKind::Ticket {
+            let sql = format!(
+                "SELECT title, reference, trashed, status,
+                    EXISTS(SELECT 1 FROM external_ownership o WHERE o.ticket_id = tickets.id AND o.authority = 'external'),
+                    EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                           WHERE d.dependent_id = tickets.id AND {})
+                 FROM tickets WHERE id = ?1",
+                crate::readiness::unresolved_sql("b.status"),
+            );
             let saved = self
                 .connection
-                .query_row(
-                    "SELECT title, reference, trashed, status, EXISTS(SELECT 1 FROM external_ownership o WHERE o.ticket_id = tickets.id AND o.authority = 'external') FROM tickets WHERE id = ?1",
-                    [id],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get::<_, String>(3)?,
-                            row.get(4)?,
-                        ))
-                    },
-                )
+                .query_row(&sql, [id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                })
                 .optional()?;
-            if let Some((title, reference, trashed, status, externally_owned)) = saved {
+            if let Some((title, reference, trashed, status, externally_owned, blocked)) = saved {
                 return Ok(TodaySource {
                     title,
                     reference: Some(reference),
@@ -859,6 +868,7 @@ impl Workspace {
                     missing: false,
                     archived: false,
                     externally_owned,
+                    blocked,
                     status: Some(
                         status
                             .parse()
@@ -975,32 +985,71 @@ pub(crate) fn record_ticket_status(
         };
         return touch_todo(connection, &mut todo);
     }
-    let Some(todo) = todo else {
+    reconcile_today_ticket(connection, id)
+}
+
+/// Either the status snapshot, its origin, or the to-do can arrive first.
+pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Result<(), Error> {
+    let todo_id = TodayTarget::ticket(id).todo_id()?;
+    let Some(todo) = load_todo(connection, &todo_id)?.filter(|todo| todo.deleted_at.is_none())
+    else {
         return Ok(());
     };
-    if let Some(mut tick) = load_tick(connection, &todo_id, day)? {
-        if tick.automatic && tick.done != (after == Status::Done) {
-            tick.done = after == Status::Done;
-            tick.updated_at = provenance::now(connection)?;
-            tick.revision = Uuid::new_v4().to_string();
-            save_tick(connection, &tick)?;
-        }
-    } else if after == Status::Done && matches!(todo.bucket, TodayBucket::Date(date) if date <= day)
+    let transition: Option<(String, String, String)> = connection
+        .query_row(
+            "SELECT t.status, COALESCE(o.created_at, h.timestamp), COALESCE(o.id, h.timestamp)
+         FROM tickets t JOIN ticket_history h ON h.number = (
+             SELECT latest.number FROM ticket_history latest
+             WHERE latest.ticket_id = t.id AND latest.kind = 'status'
+               AND latest.from_value <> latest.to_value ORDER BY latest.number DESC LIMIT 1
+         )
+         LEFT JOIN record_origins o ON o.id = h.origin_id AND o.ticket_id = t.id
+             AND o.kind = 'status' AND o.to_status = h.to_value AND o.from_status <> o.to_status
+         WHERE t.id = ?1 AND t.trashed = 0 AND t.status = h.to_value
+           AND (h.sync_snapshot = 0 OR h.origin_id IS NULL OR o.id IS NOT NULL)",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((status, time, origin)) = transition else {
+        return Ok(());
+    };
+    let instant = DateTime::parse_from_rfc3339(&time)
+        .map_err(|_| invalid("the completion time is invalid"))?;
+    let day = today_date(instant.with_timezone(&Local).naive_local())?;
+    let done = status == Status::Done.to_string();
+    let previous = load_tick(connection, &todo_id, day)?;
+    if previous
+        .as_ref()
+        .is_some_and(|tick| !tick.automatic || tick.done == done)
     {
-        save_tick(
-            connection,
-            &TodayTick {
-                todo_id,
-                day,
-                done: true,
-                automatic: true,
-                updated_at: provenance::now(connection)?,
-                revision: Uuid::new_v4().to_string(),
-                snapshot: todo,
-            },
-        )?;
+        return Ok(());
     }
-    Ok(())
+    if previous.is_none()
+        && (!done
+            || !matches!(todo.bucket, TodayBucket::Date(date) if date <= day)
+            || DateTime::parse_from_rfc3339(&todo.origin.created_at)
+                .is_ok_and(|created| created > instant))
+    {
+        return Ok(());
+    }
+    let namespace = Uuid::from_u128(0x1b9b9e47_7cff_4db7_bbc0_d16c74df1ffd);
+    let revision = Uuid::new_v5(
+        &namespace,
+        format!("{todo_id}:{origin}:{status}").as_bytes(),
+    );
+    save_tick(
+        connection,
+        &TodayTick {
+            todo_id,
+            day,
+            done,
+            automatic: true,
+            updated_at: time,
+            revision: revision.to_string(),
+            snapshot: previous.map_or(todo, |tick| tick.snapshot),
+        },
+    )
 }
 
 fn parse_day(value: &str) -> Result<NaiveDate, Error> {

@@ -123,6 +123,13 @@ impl Chats {
             if earlier.trashed {
                 return Err(ticketd_core::Error::ChatTrashed(earlier.id).into());
             }
+            if ticket
+                .prerequisites
+                .iter()
+                .any(|item| !item.trashed && item.unresolved)
+            {
+                return Err(failed("The ticket has open blockers."));
+            }
             let agent = workspace.agent(&input.agent_id)?;
             let mut links: Vec<LinkRef> = earlier.links.into_iter().map(LinkRef::from).collect();
             for link in input.links {

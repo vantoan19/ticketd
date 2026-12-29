@@ -51,6 +51,19 @@ impl Workspace {
         if source.trashed || source.missing || source.archived {
             return Err(invalid("the to-do’s record is unavailable"));
         }
+        if source.blocked {
+            return Err(invalid("the ticket has open blockers"));
+        }
+        if source.status.is_some_and(|status| {
+            !matches!(status, crate::Status::Todo | crate::Status::InProgress)
+        }) {
+            return Err(invalid("the ticket is no longer available to start"));
+        }
+        if let super::TodayBucket::Date(day) = todo.bucket
+            && super::load_tick(&self.connection, &todo.id, day)?.is_some_and(|tick| tick.done)
+        {
+            return Err(invalid("the to-do is already done"));
+        }
         match &todo.target {
             TodayTarget::Text { .. }
             | TodayTarget::Record {

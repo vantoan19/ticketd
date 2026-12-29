@@ -506,29 +506,22 @@ impl Workspace {
         };
         let sql = format!(
             "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 AND t.trashed = 0
-             AND t.status IN ('Todo', 'In progress') AND NOT {}
-             AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-                 WHERE d.dependent_id = t.id AND {})
-             AND NOT EXISTS(SELECT 1 FROM automation_runs a WHERE a.ticket_id = t.id AND a.status IN ('running','queued'))
-             AND NOT EXISTS(SELECT 1 FROM chat_links l JOIN chats c ON c.id = l.chat_id
-                 JOIN chat_turns t ON t.chat_id = c.id AND t.state = 'active'
-                 WHERE l.kind = 'ticket' AND l.target_id = ?1 AND c.trashed = 0 AND c.archived = 0))",
-            crate::source::held_sql("t.id"), crate::readiness::unresolved_sql("b.status"),
+             AND t.status IN ('Todo', 'In progress') {})",
+            super::choices::available_ticket_sql(),
         );
         Ok(self.connection.query_row(&sql, [id], |row| row.get(0))?)
     }
 
     pub fn day_suggestions(&self, day: NaiveDate) -> Result<Vec<DaySuggestion>, Error> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT s.id, t.chat_id, s.target, s.reason, s.recipient, s.helper_name, NULL
+            "SELECT s.id, t.chat_id, s.target, s.reason, s.recipient, s.helper_name, NULL, NULL
              FROM today_suggestions s JOIN today_planning_turns t ON t.id = s.turn_id
              JOIN today_planning_chats c ON c.chat_id = t.chat_id
              WHERE c.day = ?1 AND s.state = 'visible'
              UNION ALL
-             SELECT s.id, s.chat_id, s.target, s.reason, s.recipient, s.helper_name, s.todo_id
+             SELECT s.id, s.chat_id, s.target, s.reason, s.recipient, s.helper_name, s.todo_id, s.todo_revision
              FROM today_chat_suggestions s LEFT JOIN today_planning_turns t ON t.id = s.turn_id
-             WHERE s.day = ?1 AND s.state = 'visible' AND (s.turn_id IS NULL OR t.state = 'finished')
-             LIMIT 3",
+             WHERE s.day = ?1 AND s.state = 'visible' AND (s.turn_id IS NULL OR t.state = 'finished')",
         )?;
         let records = stmt.query_map([day.to_string()], |row| {
             Ok((
@@ -539,19 +532,15 @@ impl Workspace {
                 row.get(4)?,
                 row.get(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })?;
         let mut suggestions = Vec::new();
         for record in records {
-            let (id, chat_id, target, reason, recipient, helper_name, row) = record?;
+            let (id, chat_id, target, reason, recipient, helper_name, row, revision) = record?;
             let target = serde_json::from_str(&target)?;
             let eligible = if let Some(id) = &row {
-                let source = self.today_source(&target)?;
-                !source.missing
-                    && !source.trashed
-                    && self
-                        .find_todo(id)
-                        .is_ok_and(|todo| todo.delegation.is_none())
+                self.is_current_chat_suggestion(id, &target, revision.as_deref())?
             } else {
                 self.day_suggestion_eligible(day, &target)?
             };
@@ -567,9 +556,78 @@ impl Workspace {
                     helper_name,
                     row,
                 });
+                if suggestions.len() == 3 {
+                    break;
+                }
             }
         }
         Ok(suggestions)
+    }
+
+    fn is_current_chat_suggestion(
+        &self,
+        row: &str,
+        target: &TodayTarget,
+        revision: Option<&str>,
+    ) -> Result<bool, Error> {
+        let todo = match self.today_todo_for_start(row) {
+            Ok(todo) => todo,
+            Err(Error::InvalidToday(_) | Error::NotFound(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if revision != Some(todo.revision.as_str())
+            || todo.target != *target
+            || todo
+                .delegation
+                .as_ref()
+                .is_some_and(|owner| !owner.answered)
+        {
+            return Ok(false);
+        }
+        let TodayTarget::Record {
+            kind: TodayRecordKind::Ticket,
+            id,
+        } = target
+        else {
+            return Ok(true);
+        };
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 {})",
+            super::choices::available_ticket_sql()
+        );
+        Ok(self.connection.query_row(&sql, [id], |row| row.get(0))?)
+    }
+
+    pub fn check_chat_suggestion_start(
+        &self,
+        id: Uuid,
+        row: Option<&str>,
+        recipient: &str,
+    ) -> Result<(), Error> {
+        let saved = self.connection.query_row(
+            "SELECT todo_id, target, todo_revision, recipient, state FROM today_chat_suggestions WHERE id = ?1",
+            [id.to_string()],
+            |row| Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            )),
+        ).optional()?;
+        if let Some((todo_id, target, revision, proposed, state)) = saved
+            && (state != "visible"
+                || row != Some(todo_id.as_str())
+                || proposed != recipient
+                || !self.is_current_chat_suggestion(
+                    &todo_id,
+                    &serde_json::from_str(&target)?,
+                    revision.as_deref(),
+                )?)
+        {
+            return Err(invalid("this suggestion is no longer available"));
+        }
+        Ok(())
     }
 
     pub fn decide_day_suggestion(&mut self, id: &str, accepted: bool) -> Result<(), Error> {

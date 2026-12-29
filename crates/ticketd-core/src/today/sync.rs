@@ -187,7 +187,17 @@ fn dismissed(record: &SyncRecord) -> bool {
 
 pub(crate) fn apply(c: &Connection, record: &SyncRecord) -> Result<(), Error> {
     match record.kind {
-        SyncKind::TodayTodo => super::save_todo(c, &payload(record)?)?,
+        SyncKind::TodayTodo => {
+            let todo: TodayTodo = payload(record)?;
+            super::save_todo(c, &todo)?;
+            if let TodayTarget::Record {
+                kind: super::TodayRecordKind::Ticket,
+                id,
+            } = &todo.target
+            {
+                super::reconcile_today_ticket(c, id)?;
+            }
+        }
         SyncKind::TodayTick => super::save_tick(c, &payload(record)?)?,
         SyncKind::ReviewDecision => {
             c.execute(
@@ -241,7 +251,11 @@ pub(crate) fn merge<'a>(
         SyncKind::TodayTick => {
             let ours: TodayTick = payload(local)?;
             let theirs: TodayTick = payload(remote)?;
-            (time(&theirs.updated_at)?, theirs.revision) >= (time(&ours.updated_at)?, ours.revision)
+            (
+                !theirs.automatic,
+                time(&theirs.updated_at)?,
+                theirs.revision,
+            ) >= (!ours.automatic, time(&ours.updated_at)?, ours.revision)
         }
         SyncKind::ReviewDecision => {
             let key = |record: &'a SyncRecord| {

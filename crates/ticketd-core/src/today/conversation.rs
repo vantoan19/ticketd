@@ -54,6 +54,19 @@ pub(crate) const MIGRATION: Migration = Migration {
     ],
 };
 
+pub(super) const SUGGESTION_REVISIONS: Migration = Migration {
+    id: "today.suggestion_revisions",
+    requires: &["today.conversation"],
+    apply: |tx| {
+        tx.execute(
+            "ALTER TABLE today_chat_suggestions ADD COLUMN todo_revision TEXT",
+            [],
+        )?;
+        Ok(())
+    },
+    tables: &[],
+};
+
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlanningAction {
@@ -575,11 +588,15 @@ impl Workspace {
     ) -> Result<bool, Error> {
         self.in_immediate_write(|workspace| {
             let to = if crate::harnesses::descriptor(recipient).is_some() {
-                PlanningHelper::App { id: recipient.to_owned() }
+                PlanningHelper::App {
+                    id: recipient.to_owned(),
+                }
             } else {
-                PlanningHelper::Agent { id: workspace.find_agent(recipient)?.id }
+                PlanningHelper::Agent {
+                    id: workspace.find_agent(recipient)?.id,
+                }
             };
-            let todo = workspace.find_todo(row)?;
+            let todo = workspace.today_todo_for_start(row)?;
             if let Some(claim) = claim {
                 if !workspace.planning_has_claim(chat, claim)? {
                     return Err(invalid("this planning turn is no longer active"));
@@ -589,8 +606,13 @@ impl Workspace {
                     [claim], |row| row.get(0),
                 ).optional()?;
                 if let Some(message) = direct {
-                    let requested = directive(&message, &["give ", "start ", "assign ", "delegate "])
-                        .and_then(|tail| tail.rsplit_once(" to ").or_else(|| tail.rsplit_once(" with ")));
+                    let requested =
+                        directive(&message, &["give ", "start ", "assign ", "delegate "]).and_then(
+                            |tail| {
+                                tail.rsplit_once(" to ")
+                                    .or_else(|| tail.rsplit_once(" with "))
+                            },
+                        );
                     let allowed = if let Some((target, recipient)) = requested {
                         workspace.authorizes_todo_target(target, &todo)?
                             && workspace.authorizes_recipient(recipient, &to)?
@@ -598,7 +620,15 @@ impl Workspace {
                         false
                     };
                     if allowed {
-                        workspace.save_planning_action(claim, id, &PlanningAction::Give { row: todo.id, revision: todo.revision, to })?;
+                        workspace.save_planning_action(
+                            claim,
+                            id,
+                            &PlanningAction::Give {
+                                row: todo.id,
+                                revision: todo.revision,
+                                to,
+                            },
+                        )?;
                         return Ok(true);
                     }
                 }
@@ -621,11 +651,22 @@ impl Workspace {
             let target = serde_json::to_string(&todo.target)?;
             workspace.connection.execute(
                 "INSERT INTO today_chat_suggestions
-                 SELECT ?1, ?2, ?3, ?4, 'Suggested agent start', ?5, ?6, 'visible', ?7, ?8
+                 SELECT ?1, ?2, ?3, ?4, 'Suggested agent start', ?5, ?6, 'visible', ?7, ?8, ?9
                  WHERE NOT EXISTS (
-                     SELECT 1 FROM today_chat_suggestions WHERE day = ?3 AND target = ?4 AND recipient = ?5
+                     SELECT 1 FROM today_chat_suggestions WHERE day = ?3 AND target = ?4
+                         AND recipient = ?5 AND todo_revision = ?9
                  ) ON CONFLICT(id) DO NOTHING",
-                params![id.to_string(), chat, day.to_string(), target, recipient, name, claim, todo.id],
+                params![
+                    id.to_string(),
+                    chat,
+                    day.to_string(),
+                    target,
+                    recipient,
+                    name,
+                    claim,
+                    todo.id,
+                    todo.revision
+                ],
             )?;
             Ok(false)
         })
