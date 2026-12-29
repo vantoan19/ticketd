@@ -45,7 +45,7 @@ import {
 } from "@/lib/shortcuts";
 import { reviewCheckSummary } from "./acceptance-section";
 import { BlockerList } from "./BlockerList";
-import { Snooze } from "./Inbox";
+import { Snooze } from "./Snooze";
 import { useInboxTriage } from "./inbox-triage-context";
 import { useInboxAttention, type Attention } from "./use-inbox-attention";
 import { TicketNavigation } from "./navigation";

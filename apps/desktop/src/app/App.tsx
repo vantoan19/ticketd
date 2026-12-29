@@ -166,14 +166,14 @@ import {
   useWorkspaceState,
 } from "@/lib/workspace-state";
 import { ChatProvider } from "@/features/chats/ChatProvider";
+import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
+import { createRecordTabExtension } from "@/features/tabs/record-tab-extension";
+import { useRunningTerminalOwners } from "@/features/tabs/owner-tabs-runtime";
 import {
-  MainObjectTabsProvider,
-  createRecordTabExtension,
-  useRunningTerminalOwners,
   useMainObjectTabs,
   type MainObjectTabsExtensions,
-  type RecordTabTarget,
-} from "@/features/tabs";
+} from "@/features/tabs/main-object-tabs-context";
+import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
 import { useNativeTabsShortcut } from "@/features/tabs/use-tabs-shortcuts";
 import { ChatPresentationVisible } from "@/features/chats/use-arrivals";
 import {

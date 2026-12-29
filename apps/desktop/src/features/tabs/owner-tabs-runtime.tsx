@@ -1,6 +1,7 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -33,12 +34,13 @@ import {
 import {
   TerminalTabIcon,
   TerminalTabMenuRows,
-  TerminalTabView,
   notifyOwnerTerminalsChanged,
   subscribeAnyOwnerTerminals,
   terminalTabTooltip,
   type XtermHandleFactory,
 } from "./terminal";
+
+import { LazyTerminalTabView as TerminalTabView } from "./terminal/LazyTerminalTabView";
 import {
   restoreOwnerTerminals,
   type TerminalRestoreClient,
@@ -523,31 +525,37 @@ export function useOwnerTabsRuntime({
         return <div className="terminal-view" data-terminal-restoring="" />;
       }
       return (
-        <TerminalTabView
-          owner={apiOwner}
-          terminalId={tab.liveTerminalId}
-          folderOverride={tab.folderOverride}
-          initialFolder={tab.cwd ?? defaultFolder}
-          initialShellName={tab.shellName}
-          initialHidden={tab.hiddenFromAgents}
-          hiddenFromAgents={tab.hiddenFromAgents}
-          active={active}
-          client={terminalClient}
-          createHandle={createTerminalHandle}
-          onInfoChange={(info, commandFailed) =>
-            handleTerminalInfoChange(tab, info, commandFailed)
+        <Suspense
+          fallback={
+            <div className="terminal-view" data-terminal-restoring="" />
           }
-          onAutoClose={(liveId) => {
-            store.close(tab.key);
-            // The store releases the shell by the live id it knew; make sure this one ends too.
-            if (liveId !== tab.liveTerminalId) {
-              void terminalClient
-                .close(liveId)
-                .then(() => notifyOwnerTerminalsChanged(apiOwner))
-                .catch(() => {});
+        >
+          <TerminalTabView
+            owner={apiOwner}
+            terminalId={tab.liveTerminalId}
+            folderOverride={tab.folderOverride}
+            initialFolder={tab.cwd ?? defaultFolder}
+            initialShellName={tab.shellName}
+            initialHidden={tab.hiddenFromAgents}
+            hiddenFromAgents={tab.hiddenFromAgents}
+            active={active}
+            client={terminalClient}
+            createHandle={createTerminalHandle}
+            onInfoChange={(info, commandFailed) =>
+              handleTerminalInfoChange(tab, info, commandFailed)
             }
-          }}
-        />
+            onAutoClose={(liveId) => {
+              store.close(tab.key);
+              // The store releases the shell by the live id it knew; make sure this one ends too.
+              if (liveId !== tab.liveTerminalId) {
+                void terminalClient
+                  .close(liveId)
+                  .then(() => notifyOwnerTerminalsChanged(apiOwner))
+                  .catch(() => {});
+              }
+            }}
+          />
+        </Suspense>
       );
     }
     if (tab.kind === "browser") {

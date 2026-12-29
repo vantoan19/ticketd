@@ -1,5 +1,6 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  Suspense,
   useContext,
   useCallback,
   useEffect,
@@ -47,7 +48,7 @@ import {
 } from "@/features/tabs/MainObjectTabsPanel";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
-import { RecordTabStage } from "@/features/tabs/RecordTabStage";
+import { LazyRecordTabStage as RecordTabStage } from "@/features/tabs/LazyRecordTabStage";
 import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
 import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
@@ -353,7 +354,7 @@ export function ChatTabsPanel({
   }, [open, expanded, activeKey, besideReference]);
 
   const gitRefreshToken = useMemo(() => {
-    const { files } = conversationFiles(snapshot.items);
+    const { files } = conversationFiles(snapshot.items, false);
     return [
       snapshot.items.length,
       chat.activity,
@@ -598,32 +599,34 @@ export function ChatTabsPanel({
                       onClose={() => store.close(tab.key)}
                     />
                   ) : tab.kind === "record" ? (
-                    <RecordTabStage
-                      recordKind={tab.recordKind}
-                      id={tab.id}
-                      reference={tab.reference}
-                      title={tab.title}
-                      active={isTabActive}
-                      preview={tab.preview}
-                      projects={recordContext?.projects ?? []}
-                      plans={recordContext?.plans ?? []}
-                      onKeepPreview={() => store.keep(tab.key)}
-                      onOpenRecordTab={(target, options) =>
-                        store.open(
-                          toChatRecordTarget(target),
-                          options?.keep ? { keep: true } : undefined,
-                        )
-                      }
-                      onPromoteRecord={recordContext?.onPromoteRecord}
-                      onUpdateTitle={(title) =>
-                        store.update(tab.key, retitled(title))
-                      }
-                      onCloseTab={() => store.close(tab.key)}
-                      version={tab.version}
-                      onVersion={(version) =>
-                        store.update(tab.key, pinned(version))
-                      }
-                    />
+                    <Suspense fallback={null}>
+                      <RecordTabStage
+                        recordKind={tab.recordKind}
+                        id={tab.id}
+                        reference={tab.reference}
+                        title={tab.title}
+                        active={isTabActive}
+                        preview={tab.preview}
+                        projects={recordContext?.projects ?? []}
+                        plans={recordContext?.plans ?? []}
+                        onKeepPreview={() => store.keep(tab.key)}
+                        onOpenRecordTab={(target, options) =>
+                          store.open(
+                            toChatRecordTarget(target),
+                            options?.keep ? { keep: true } : undefined,
+                          )
+                        }
+                        onPromoteRecord={recordContext?.onPromoteRecord}
+                        onUpdateTitle={(title) =>
+                          store.update(tab.key, retitled(title))
+                        }
+                        onCloseTab={() => store.close(tab.key)}
+                        version={tab.version}
+                        onVersion={(version) =>
+                          store.update(tab.key, pinned(version))
+                        }
+                      />
+                    </Suspense>
                   ) : (
                     <ChatFileStage
                       chatId={chat.id}

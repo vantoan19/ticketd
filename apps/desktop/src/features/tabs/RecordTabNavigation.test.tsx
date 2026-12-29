@@ -840,11 +840,14 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     });
 
     // Sticky .reader-bar renders mono reference + Copy + Open ↗.
-    const readerBar = panel.querySelector('[data-reader-bar="ticket"]');
-    expect(readerBar).not.toBeNull();
-    expect(readerBar?.textContent).toContain("T-UB412");
+    const readerBar = await waitFor(() => {
+      const found = panel.querySelector('[data-reader-bar="ticket"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(readerBar.textContent).toContain("T-UB412");
     expect(
-      within(readerBar as HTMLElement).getByRole("button", {
+      within(readerBar).getByRole("button", {
         name: /Open T-UB412 as main view/i,
       }),
     ).toBeTruthy();

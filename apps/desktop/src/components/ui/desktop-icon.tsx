@@ -26,7 +26,9 @@ export function DesktopIcon({
   if (!svg) return null;
 
   // Inline the checked-in artwork so currentColor and the optical strokes stay intact.
-  const artwork = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"));
+  const artwork = svg.includes("<svg")
+    ? svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"))
+    : svg;
   return (
     <svg
       className={className}

@@ -1,6 +1,8 @@
 import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
+  Suspense,
+  lazy,
   useCallback,
   useContext,
   useEffect,
@@ -31,7 +33,11 @@ import { attachments } from "@/lib/api/attachments";
 import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import "@/features/attachments/attachment-preview.css";
-import { DocumentTabStage } from "./DocumentTabStage";
+const DocumentTabStage = lazy(() =>
+  import("./DocumentTabStage").then((module) => ({
+    default: module.DocumentTabStage,
+  })),
+);
 import { useChatTabs } from "./chat-tab-items";
 import { TabsPanel, type TabsPanelItem } from "./TabsPanel";
 import {
@@ -260,31 +266,33 @@ function renderTabStage(
 ): ReactNode {
   if (tab.kind === "record" && tab.recordKind === "document") {
     return (
-      <DocumentTabStage
-        documentId={tab.id}
-        title={tab.title}
-        active={active}
-        preview={tab.preview}
-        currentTicket={owner.kind === "ticket" ? owner.id : null}
-        onKeepPreview={() => store.keep(tab.key)}
-        onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
-        onTitleChange={(nextTitle) => {
-          store.update(tab.key, (current) =>
-            current.title === nextTitle
-              ? current
-              : { ...current, title: nextTitle },
-          );
-        }}
-        onOpenDocument={(id, nextTitle) => {
-          store.open({
-            kind: "record",
-            recordKind: "document",
-            id,
-            title: nextTitle?.trim() || "Document",
-          });
-        }}
-        onClose={() => store.close(tab.key)}
-      />
+      <Suspense fallback={null}>
+        <DocumentTabStage
+          documentId={tab.id}
+          title={tab.title}
+          active={active}
+          preview={tab.preview}
+          currentTicket={owner.kind === "ticket" ? owner.id : null}
+          onKeepPreview={() => store.keep(tab.key)}
+          onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
+          onTitleChange={(nextTitle) => {
+            store.update(tab.key, (current) =>
+              current.title === nextTitle
+                ? current
+                : { ...current, title: nextTitle },
+            );
+          }}
+          onOpenDocument={(id, nextTitle) => {
+            store.open({
+              kind: "record",
+              recordKind: "document",
+              id,
+              title: nextTitle?.trim() || "Document",
+            });
+          }}
+          onClose={() => store.close(tab.key)}
+        />
+      </Suspense>
     );
   }
   const custom = extensions.stageRenderers?.[tab.kind];

@@ -1,6 +1,5 @@
 import { MainObjectOpeners } from "@/features/artifacts/chat/MainObjectOpeners";
 import { useInboxTriage, triageId } from "./inbox-triage-context";
-import { ChatDetail } from "@/features/chats/ChatDetail";
 import {
   BesideTicket,
   OpenTicketBeside,
@@ -10,8 +9,9 @@ import { useBackLayer } from "@/lib/back-layers";
 import { useSteady } from "@/lib/steady";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TicketDetails } from "@/features/tickets/TicketDetails";
-import "@/features/chats/chats.css";
 import {
+  Suspense,
+  lazy,
   useCallback,
   useContext,
   useEffect,
@@ -23,6 +23,12 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+
+const ChatDetail = lazy(() =>
+  import("@/features/chats/ChatDetail").then((module) => ({
+    default: module.ChatDetail,
+  })),
+);
 import {
   useDefaultLayout,
   useGroupRef,
@@ -51,25 +57,31 @@ import {
 import { usePlanLastLook } from "@/features/plans/plan-last-look";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import {
-  MainObjectDetailsPopover,
-  MainObjectDocumentNavigationProvider,
   DETAILS_COLUMN_WIDTH,
   MIN_MAIN_WIDTH,
-  MainObjectOwnerKeyContext,
-  MainObjectTabsPanel,
   clampTabsPanelWidth,
   mainObjectKey,
-  openBrowserTab,
+} from "@/features/tabs/tabs-storage";
+import { MainObjectDetailsPopover } from "@/features/tabs/MainObjectWorkspace";
+import { MainObjectTabsPanel } from "@/features/tabs/MainObjectTabsPanel";
+import {
+  MainObjectDocumentNavigationProvider,
   openDocumentInMainObjectTab,
   useActiveTabDocumentId,
-  useContainerWidth,
-  useMainObjectDetailsState,
+  type MainObjectDocumentOpener,
+} from "@/features/tabs/document-tab-opener";
+import {
+  MainObjectOwnerKeyContext,
+  type RecordClickOptions,
+} from "@/features/tabs/record-tab-navigation";
+import { openBrowserTab } from "@/features/tabs/owner-tabs-runtime";
+import { useContainerWidth } from "@/features/tabs/use-container-width";
+import { useMainObjectDetailsState } from "@/features/tabs/use-main-object-details-state";
+import {
   useMainObjectPanelState,
   useMainObjectTabs,
   type MainObjectAttachmentOpener,
-  type MainObjectDocumentOpener,
-  type RecordClickOptions,
-} from "@/features/tabs";
+} from "@/features/tabs/main-object-tabs-context";
 import { WebLinkNavigationProvider } from "@/features/tabs/web-link-routing";
 import { useRecordTabsLayout } from "@/features/tabs/use-record-tabs-layout";
 import { useNarrowPane } from "@/features/tickets/useNarrowPane";
@@ -1163,30 +1175,32 @@ export function TicketWorkspaceView({
       >
         <BesideTicket.Provider value={chatBeside ? selected : null}>
           <div className="inbox-chat-detail" data-inbox-chat>
-            <ChatDetail
-              key={triage.chatId}
-              id={triage.chatId}
-              visible={!hidden}
-              expanded={expanded}
-              single={narrow || expanded}
-              returnLabel="Inbox"
-              onExpand={() => setExpanded(true)}
-              onReturn={() => {
-                // Expanded returns beside the Inbox; a narrow window returns to the list.
-                if (expanded) setExpanded(false);
-                else triage.choose(null);
-              }}
-              onClose={() => triage.choose(null)}
-              // Read once, on mount: a Chat moved beside a ticket keeps focus on it.
-              focusRequest={!chatBeside}
-              onRequestsAnswered={() =>
-                workspaceRef.current
-                  ?.querySelector<HTMLElement>(
-                    '.inbox-entry[aria-current="true"] .inbox-ticket',
-                  )
-                  ?.focus({ preventScroll: true })
-              }
-            />
+            <Suspense fallback={null}>
+              <ChatDetail
+                key={triage.chatId}
+                id={triage.chatId}
+                visible={!hidden}
+                expanded={expanded}
+                single={narrow || expanded}
+                returnLabel="Inbox"
+                onExpand={() => setExpanded(true)}
+                onReturn={() => {
+                  // Expanded returns beside the Inbox; a narrow window returns to the list.
+                  if (expanded) setExpanded(false);
+                  else triage.choose(null);
+                }}
+                onClose={() => triage.choose(null)}
+                // Read once, on mount: a Chat moved beside a ticket keeps focus on it.
+                focusRequest={!chatBeside}
+                onRequestsAnswered={() =>
+                  workspaceRef.current
+                    ?.querySelector<HTMLElement>(
+                      '.inbox-entry[aria-current="true"] .inbox-ticket',
+                    )
+                    ?.focus({ preventScroll: true })
+                }
+              />
+            </Suspense>
           </div>
         </BesideTicket.Provider>
       </TicketNavigation.Provider>

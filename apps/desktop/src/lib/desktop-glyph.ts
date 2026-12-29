@@ -9,7 +9,9 @@ const drawings = import.meta.glob<string>("../assets/icons/svg/*.svg", {
 
 /** One drawing's elements, with attributes spelled as React takes them. */
 function nodes(svg: string): IconNode {
-  const body = svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"));
+  const body = svg.includes("<svg")
+    ? svg.slice(svg.indexOf(">") + 1, svg.lastIndexOf("</svg>"))
+    : svg;
   return [...body.matchAll(/<([a-z]+)([^>]*?)\/?>/g)].map((element, key) => [
     element[1] as IconNode[number][0],
     {
