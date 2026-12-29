@@ -53,11 +53,6 @@ pub trait RemoteConnector: Send + Sync {
         Ok(reqwest::header::HeaderMap::new())
     }
 
-    fn while_approved(&self, effect: &mut dyn FnMut()) -> bool {
-        effect();
-        true
-    }
-
     fn classify_live(&self, _: &Tool) -> Option<ToolKind> {
         None
     }

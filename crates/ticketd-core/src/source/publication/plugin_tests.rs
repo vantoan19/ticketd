@@ -288,7 +288,6 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     use crate::{
         ChatObservation, NewChat,
         connector_calls::ToolChoice,
-        connector_setup::{FolderTool, ProgramAccount, ToolKind, ToolShape},
         source::{PublicationCaller, PublicationCommand},
     };
     let tracker = Tracker::new();
@@ -304,37 +303,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             .publish_ticket_from_shell(&engine, &tracker.reference, &options(&tracker.connection))
             .is_err()
     );
-    let plugins = registry.plugins();
-    let plugin = plugins.list().unwrap().remove(0);
-    let server = &plugin.folder.servers[0];
-    let setup = workspace
-        .begin_program_connector_sign_in(plugin.clone(), server, Default::default())
-        .unwrap();
-    let tool = plugins
-        .cached_program_tools("orbit", "server", &plugin.revision)
-        .unwrap()
-        .into_iter()
-        .find(|tool| tool.name == "tickets_create")
-        .unwrap();
-    workspace
-        .complete_program_connector_sign_in(
-            setup,
-            &plugins,
-            vec![FolderTool {
-                shape: ToolShape {
-                    name: "tickets_create".into(),
-                    kind: ToolKind::Change,
-                    input: Value::Object((*tool.input_schema).clone()),
-                    output: None,
-                },
-                description: "Create an issue".into(),
-            }],
-            Some(ProgramAccount {
-                id: "owner".into(),
-                name: "Owner".into(),
-            }),
-        )
-        .unwrap();
+    let plugin = connect(&workspace, &registry);
     let chat = workspace
         .create_chat(
             None,
@@ -364,11 +333,13 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         expected_fingerprint: None,
     };
     let caller = || PublicationCaller {
+        participant_id: None,
+        advice_lead_chat_id: None,
         chat_id: chat.id.clone(),
         agent_id: None,
         run_id: None,
     };
-    let start = |workspace: &Workspace| {
+    let start = |workspace: &mut Workspace| {
         workspace.prepare_command_publication(&engine, &registry, command(), caller())
     };
     assert!(
@@ -385,7 +356,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             )
             .is_err()
     );
-    let initial = start(&workspace).unwrap();
+    let initial = start(&mut workspace).unwrap();
     let approval = initial.approval.unwrap();
     let key = approval.tool_review.unwrap();
     assert_eq!(key.tool, "tickets_create");
@@ -398,7 +369,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     workspace
         .choose_connector_tools(std::slice::from_ref(&key), true, ToolChoice::Allow)
         .unwrap();
-    let authorized = start(&workspace).unwrap();
+    let authorized = start(&mut workspace).unwrap();
     assert!(authorized.approval.is_none());
     fs::write(tracker.data.join("mode"), "lost").unwrap();
     let forward = |write: &mut dyn FnMut()| {
@@ -414,9 +385,32 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     let sent = tracker.requests().remove(0);
     let attempt_id = sent["once"].as_str().unwrap();
     assert!(tracker.repeat(attempt_id).is_err());
-    let repeat = start(&workspace).unwrap();
+    let repeat = start(&mut workspace).unwrap();
     let confirm = repeat.approval.unwrap();
     assert!(confirm.prior_uncertain);
+    let prior = confirm.prior_uncertain_call.unwrap();
+    let turn = workspace.chat(&chat.id).unwrap().active_turn.unwrap();
+    let receipt = workspace
+        .connector_change_receipt(&chat.id, &turn.id, prior)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        receipt.summary.outcome,
+        crate::connector_calls::ConnectorOutcome::NotConfirmed
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&receipt.approved_input.unwrap().exact).unwrap(),
+        sent
+    );
+    let place: String = workspace
+        .connection
+        .query_row(
+            "SELECT place FROM connector_calls WHERE id = ?1",
+            [prior.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(place, plugin.folder.display_name);
     assert_eq!(serde_json::from_str::<Value>(&confirm.exact).unwrap(), sent);
     workspace
         .choose_connector_tools(&[key], true, ToolChoice::Block)
@@ -426,7 +420,7 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
             .publish_admitted_command(&engine, repeat.publication, forward)
             .is_err()
     );
-    assert!(start(&workspace).is_err());
+    assert!(start(&mut workspace).is_err());
     tracker.check_unresolved(attempt_id);
     fs::write(tracker.data.join("mode"), "").unwrap();
     let attached = workspace
@@ -443,5 +437,172 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
         .unwrap();
     assert_eq!(attached.attempt.state, AttemptState::Succeeded);
     assert_eq!(tracker.requests().len(), 1);
+    registry.shutdown();
+}
+
+fn connect(workspace: &Workspace, registry: &ExtensionRegistry) -> crate::plugins::ApprovedPlugin {
+    use crate::connector_setup::{FolderTool, ProgramAccount, ToolKind, ToolShape};
+    let plugins = registry.plugins();
+    let plugin = plugins.list().unwrap().remove(0);
+    let server = &plugin.folder.servers[0];
+    let setup = workspace
+        .begin_program_connector_sign_in(plugin.clone(), server, Default::default())
+        .unwrap();
+    let tool = plugins
+        .cached_program_tools("orbit", "server", &plugin.revision)
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.name == "tickets_create")
+        .unwrap();
+    workspace
+        .complete_program_connector_sign_in(
+            setup,
+            &plugins,
+            vec![FolderTool {
+                shape: ToolShape {
+                    name: "tickets_create".into(),
+                    kind: ToolKind::Change,
+                    input: Value::Object((*tool.input_schema).clone()),
+                    output: None,
+                },
+                description: tool.description.as_deref().unwrap_or_default().into(),
+            }],
+            Some(ProgramAccount {
+                id: "owner".into(),
+                name: "Owner".into(),
+            }),
+        )
+        .unwrap();
+    plugin
+}
+
+#[test]
+fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in_run_again() {
+    use crate::{
+        AutomationAgentSettings, AutomationDefinition, AutomationRunAgain, ChatObservation,
+        RunAction, Step, StepAction, StepOutcome, Trigger,
+        connector_calls::{ReviewedConnectorTool, ToolChoice},
+        connector_setup::ConnectorId,
+        source::{PublicationCaller, PublicationCommand},
+    };
+    let tracker = Tracker::new();
+    let (mut workspace, registry) = open(tracker.root.path());
+    let plugin = connect(&workspace, &registry);
+    let engine = registry.engine().unwrap();
+    let id = ConnectorId::from_plugin(&plugin.folder, "server").unwrap();
+    let create = workspace
+        .folder_connector_tools(&id, &plugin.revision)
+        .unwrap()
+        .remove(0);
+    let reviewed = ReviewedConnectorTool::new(
+        id.as_str(),
+        "tickets_create",
+        &create.description,
+        create.shape.kind,
+        &json!({"input":create.shape.input, "output":create.shape.output}),
+    );
+    let key = workspace
+        .connector_tool_setting(&reviewed)
+        .unwrap()
+        .unwrap()
+        .key;
+    workspace
+        .choose_connector_tools(std::slice::from_ref(&key), true, ToolChoice::Allow)
+        .unwrap();
+    let agent = workspace
+        .create_automation_agent(AutomationAgentSettings::default())
+        .unwrap();
+    workspace
+        .set_automation_connector(&agent.id, &key.connector, true)
+        .unwrap();
+    workspace
+        .set_automation_connector_tool(&agent.id, &key, true)
+        .unwrap();
+    let automation = workspace
+        .create_automation(AutomationDefinition {
+            name: "Publish issues".into(),
+            trigger: Some(Trigger::ByHand),
+            conditions: vec![],
+            steps: vec![Step {
+                id: "publish".into(),
+                action: StepAction::RunAgent {
+                    agent_id: Some(agent.id.clone()),
+                    execution_folder: Some(tracker.root.path().to_string_lossy().into()),
+                    on_failure: None,
+                },
+            }],
+        })
+        .unwrap();
+    let run = workspace.run_automation_now(&automation.id).unwrap();
+    workspace.start_automation_runs(1).unwrap();
+    let RunAction::RunAgent(step) = workspace.advance_automation_run(&run.id, None).unwrap() else {
+        panic!("the run starts the agent step");
+    };
+    workspace
+        .record_chat_observations(
+            &step.chat_id,
+            vec![ChatObservation::TurnStarted {
+                turn_id: uuid::Uuid::new_v4().to_string(),
+                native_turn_id: None,
+                origin: None,
+            }],
+        )
+        .unwrap();
+    let prepare = |workspace: &mut Workspace, reference: &str| {
+        workspace.prepare_command_publication(
+            &engine,
+            &registry,
+            PublicationCommand {
+                reference: reference.into(),
+                connection: tracker.connection.clone(),
+                destination: Some("web".into()),
+                expected_fingerprint: None,
+            },
+            PublicationCaller {
+                participant_id: None,
+                advice_lead_chat_id: None,
+                chat_id: step.chat_id.clone(),
+                agent_id: Some(agent.id.clone()),
+                run_id: Some(run.id.clone()),
+            },
+        )
+    };
+    let start = prepare(&mut workspace, &tracker.reference).unwrap();
+    assert!(start.approval.is_none());
+    fs::write(tracker.data.join("mode"), "lost").unwrap();
+    assert!(matches!(
+        workspace.publish_admitted_command(&engine, start.publication, |write| {
+            write();
+            true
+        }),
+        Err(crate::Error::Publication(
+            super::PublicationError::Unresolved { .. }
+        ))
+    ));
+    let another = workspace
+        .create_ticket("A different issue in the same service")
+        .unwrap();
+    let Err(error) = prepare(&mut workspace, &another.reference) else {
+        panic!("an Automation cannot approve a new issue after an uncertain call");
+    };
+    assert!(error.to_string().contains("not confirmed"), "{error}");
+    assert_eq!(tracker.requests().len(), 1);
+    workspace
+        .advance_automation_run(
+            &run.id,
+            Some(StepOutcome::Failed {
+                reason: "Publication not confirmed".into(),
+            }),
+        )
+        .unwrap();
+    let AutomationRunAgain::Review { connector_effects } = workspace
+        .run_automation_again_after_review(&run.id, &[])
+        .unwrap()
+    else {
+        panic!("publication must appear in the review before a rerun");
+    };
+    assert_eq!(connector_effects.len(), 1);
+    assert!(!connector_effects[0].confirmed);
+    assert_eq!(connector_effects[0].tool, "tickets_create");
     registry.shutdown();
 }

@@ -4,7 +4,7 @@ use std::{
     future::{Future, poll_fn},
     io,
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     task::Poll,
@@ -39,20 +39,27 @@ type Check = Box<dyn FnOnce(&Tool, &mut dyn FnMut()) -> Result<(), String> + Sen
 pub(super) struct PendingCall {
     id: String,
     gate: Arc<Wire>,
-    pub sent: Arc<AtomicBool>,
 }
 
 impl Drop for PendingCall {
     fn drop(&mut self) {
-        self.gate
-            .calls
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(&self.id);
+        self.cancel_before_write();
     }
 }
 
 impl PendingCall {
+    // Remove the permit and observe whether the first write began under the
+    // same lock. A cancelled caller cannot report "not sent" while a writer
+    // still has a permit to start sending.
+    pub(super) fn cancel_before_write(&self) -> bool {
+        self.gate
+            .calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.id)
+            .is_some_and(|call| !call.sent)
+    }
+
     pub(super) fn params(&self, name: String, input: JsonObject) -> CallToolRequestParams {
         let mut params = CallToolRequestParams::new(name).with_arguments(input);
         let mut meta = RequestMetaObject::default();
@@ -67,7 +74,7 @@ impl PendingCall {
 struct Admitted {
     tool: Tool,
     deadline: Instant,
-    sent: Arc<AtomicBool>,
+    sent: bool,
     check: Option<Check>,
 }
 
@@ -84,7 +91,7 @@ pub(super) struct Wire {
     calls: Mutex<HashMap<String, Admitted>>,
     pub list_changed: Notify,
     pub stopped: AtomicBool,
-    pub crashed: AtomicBool,
+    crashed_at: OnceLock<Instant>,
 }
 
 impl Wire {
@@ -100,12 +107,22 @@ impl Wire {
             calls: Mutex::default(),
             list_changed: Notify::new(),
             stopped: AtomicBool::new(false),
-            crashed: AtomicBool::new(false),
+            crashed_at: OnceLock::new(),
         }
     }
 
     pub(super) fn approval_current(&self) -> bool {
         (self.approved)().is_some()
+    }
+
+    pub(super) fn mark_crashed(&self) {
+        if !self.stopped.load(Ordering::Acquire) {
+            self.crashed_at.get_or_init(Instant::now);
+        }
+    }
+
+    pub(super) fn crashed_at(&self) -> Option<Instant> {
+        self.crashed_at.get().copied()
     }
 
     pub(super) fn alive(&self) -> bool {
@@ -180,7 +197,6 @@ impl Wire {
                 Fault::NotSent("The program has no current listing for this tool.".into())
             })?;
         let id = Uuid::new_v4().to_string();
-        let sent = Arc::new(AtomicBool::new(false));
         self.calls
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -189,46 +205,55 @@ impl Wire {
                 Admitted {
                     tool,
                     deadline,
-                    sent: Arc::clone(&sent),
+                    sent: false,
                     check: Some(check),
                 },
             );
         Ok(PendingCall {
             id,
             gate: Arc::clone(self),
-            sent,
         })
     }
 
     fn authorize(&self, id: &str, mut write: impl FnMut()) -> io::Result<()> {
         let cancelled = || io::Error::other("the call was cancelled before writing");
-        let (tool, check) = {
+        let (tool, check, deadline) = {
             let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
             let entry = calls.get_mut(id).ok_or_else(cancelled)?;
             let check = entry.check.take().ok_or_else(cancelled)?;
-            (entry.tool.clone(), check)
+            (entry.tool.clone(), check, entry.deadline)
         };
+        // Scanning the approved package can take time. Keep the shared
+        // approval lease through the first poll, but take it before entering
+        // the caller's permission guards.
+        let _approval = (Instant::now() < deadline)
+            .then(|| (self.approved)())
+            .flatten()
+            .ok_or_else(cancelled)?;
         let mut sent = false;
         // This callback encloses the first pipe poll in the caller's original
         // authorization. No Workspace or stop guard remains across an await.
         check(&tool, &mut || {
-            let calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
-            let Some(entry) = calls.get(id) else { return };
+            if sent || Instant::now() >= deadline {
+                return;
+            }
+            let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
+            let Some(entry) = calls.get_mut(id) else {
+                return;
+            };
             let catalogue = self
                 .catalogue
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
-            if !sent
-                && Instant::now() < entry.deadline
-                && self.alive()
+            if self.alive()
                 && catalogue
                     .tools
                     .as_ref()
                     .is_some_and(|tools| tools.contains(&entry.tool))
-                && let Some(_approval) = (self.approved)()
+                && Instant::now() < deadline
             {
                 sent = true;
-                entry.sent.store(true, Ordering::Release);
+                entry.sent = true;
                 write();
             }
         })
@@ -296,8 +321,8 @@ impl Transport<RoleClient> for CheckedPipes {
 
     async fn receive(&mut self) -> Option<ServerJsonRpcMessage> {
         let message = self.pipes.receive().await;
-        if message.is_none() && !self.gate.stopped.load(Ordering::Acquire) {
-            self.gate.crashed.store(true, Ordering::Release);
+        if message.is_none() {
+            self.gate.mark_crashed();
         }
 
         if matches!(
@@ -426,4 +451,48 @@ pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {
     let _ = tokio::time::timeout(Duration::from_secs(6), stop).await;
     drop(child);
     drop(running);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn approval_returning_after_the_deadline_cannot_write() {
+        let mut command = tokio::process::Command::new("cat");
+        command.stdin(std::process::Stdio::piped());
+        let child = OwnedChild::spawn(command).unwrap();
+        let running = tempfile::tempfile().unwrap();
+        let approval_started = Arc::new(AtomicBool::new(false));
+        let started = Arc::clone(&approval_started);
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let wire = Arc::new(Wire::new(
+            child,
+            running,
+            Box::new(move || {
+                started.store(true, Ordering::Release);
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                Some(tempfile::tempfile().unwrap())
+            }),
+        ));
+        let tool = Tool::new("create", "Create a record", Arc::new(JsonObject::new()));
+        assert!(wire.publish_tools(wire.inventory_generation(), vec![tool]));
+        let pending = wire
+            .admit(
+                "create",
+                deadline,
+                Box::new(|_, send| {
+                    send();
+                    Ok(())
+                }),
+            )
+            .unwrap();
+
+        let mut wrote = false;
+        let result = wire.authorize(&pending.id, || wrote = true);
+
+        assert!(approval_started.load(Ordering::Acquire));
+        assert!(result.is_err());
+        assert!(!wrote);
+    }
 }

@@ -78,6 +78,10 @@ pub(crate) fn register(
     let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)
         .ok_or("The plugin connector is unavailable.")?;
     let tools = crate::open_workspace()?.folder_connector_tools(&id, &plugin.revision)?;
+    let _approval = registry
+        .approval_lease(&plugin)
+        .map_err(failure)?
+        .ok_or_else(|| BridgeFailure::rejected("The plugin approval changed."))?;
     if let Some(adapter) = FolderRemote::new(registry.clone(), plugin, entry, tools) {
         broker.register_remote_connector(Arc::new(adapter), changes_recovered);
     }
@@ -363,9 +367,11 @@ fn plugin_folder_remove(
     confirmation: ticketd_core::plugins::PluginRemoval,
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
+    broker: State<'_, Arc<ReadBroker>>,
 ) -> Result<(), BridgeFailure> {
     crate::open_workspace()?.remove_plugin(&sources.plugins(), &confirmation)?;
-    let prefix = format!("plugin:{}:", confirmation.name.replace('.', "-"));
+    broker.unregister_plugin_connectors(&confirmation.name, &confirmation.approval);
+    let prefix = ConnectorId::plugin_prefix(&confirmation.name);
     operations
         .resume_failures
         .lock()?

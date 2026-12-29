@@ -71,6 +71,22 @@ impl GuardedClient {
         call: Option<&rmcp::model::CallToolRequestParams>,
         request: impl Future<Output = Result<T, HttpError>> + Send,
     ) -> Result<T, HttpError> {
+        // Verify the approved copy before entering the Stop and Workspace
+        // guards. Keep the lease only through the request's first poll.
+        let mut approval = if self.adapter.folder().is_some() {
+            let adapter = self.adapter.clone();
+            let lease = tokio::task::spawn_blocking(move || {
+                adapter
+                    .folder()
+                    .and_then(crate::FolderRemote::approval_lease)
+            })
+            .await
+            .map_err(std::io::Error::other)?
+            .ok_or_else(|| std::io::Error::other(changed_tool()))?;
+            Some(lease)
+        } else {
+            None
+        };
         let mut request = std::pin::pin!(request);
         let mut first_poll = true;
         poll_fn(|cx| {
@@ -78,15 +94,13 @@ impl GuardedClient {
                 return request.as_mut().poll(cx);
             }
             first_poll = false;
+            let _approval = approval.take();
             if let Some(call) = call
                 && let Some(write) = &self.write
             {
                 if call.name == write.tool {
                     return write.start(call, &self.inventory_changed, || {
-                        let mut result = None;
-                        self.adapter
-                            .while_approved(&mut || result = Some(request.as_mut().poll(cx)));
-                        result
+                        Some(request.as_mut().poll(cx))
                     });
                 }
                 if !write.consume_status(call) {
@@ -100,10 +114,7 @@ impl GuardedClient {
                     return Err(changed_tool());
                 }
                 self.credentials.check_current().map_err(credential_error)?;
-                let mut result = None;
-                self.adapter
-                    .while_approved(&mut || result = Some(request.as_mut().poll(cx)));
-                result.ok_or_else(changed_tool)
+                Ok(request.as_mut().poll(cx))
             }) {
                 Ok(Ok(result)) => result,
                 Ok(Err(error)) | Err(error) => {

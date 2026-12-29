@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app_channel::AppCommand,
     connector_calls::{
-        ConnectorApproval, ConnectorApprovalPreview, ToolChoice, automation_call_allowed,
-        connector_call_allowed,
+        ChangeEnd, ChangeOwner, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
+        NewChange, ToolChoice, changes::dispatch_allowed,
     },
     connector_setup::{
         LinearPublicationTool, linear_publication_enabled, linear_publication_tool_on,
@@ -68,6 +68,8 @@ impl PublicationCommand {
 /// Values supplied by the host after authenticating the Harness session.
 pub struct PublicationCaller {
     pub chat_id: String,
+    pub participant_id: Option<String>,
+    pub advice_lead_chat_id: Option<String>,
     pub run_id: Option<String>,
     pub agent_id: Option<String>,
 }
@@ -85,12 +87,14 @@ pub struct CommandPublication {
 
 struct Authority {
     caller: PublicationCaller,
-    generation: String,
+    call: NewChange,
     tool: Authorization,
     attempt_id: String,
     repeat: bool,
     request: PublishRequest,
-    approval: Option<ConnectorApproval>,
+    approval: ConnectorApproval,
+    asked: bool,
+    sent: std::sync::atomic::AtomicBool,
 }
 
 type WhileCurrent = dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync;
@@ -130,6 +134,8 @@ struct ProgramAuthorization {
     origin: SharedProgramOrigin,
     setting: ConnectorToolSetting,
     shape: ToolShape,
+    description: String,
+    place: String,
     source_revision: String,
     provider: String,
     approval: Uuid,
@@ -232,6 +238,8 @@ impl Workspace {
             origin,
             setting,
             shape: tool.shape,
+            description: tool.description,
+            place: plugin.folder.change_place(&program.server),
             provider: provider.into(),
             source_revision: source.revision,
             approval: program.generation,
@@ -260,7 +268,7 @@ impl Workspace {
     }
 
     pub fn prepare_command_publication(
-        &self,
+        &mut self,
         engine: &Engine,
         registry: &super::super::ExtensionRegistry,
         command: PublicationCommand,
@@ -270,9 +278,9 @@ impl Workspace {
             return Err(not_sent(USE_WINDOW).into());
         }
         let chat = self.chat(&caller.chat_id)?;
-        if chat.trashed || chat.active_turn.is_none() {
+        let Some(turn) = chat.active_turn.filter(|_| !chat.trashed) else {
             return Err(not_sent(USE_WINDOW).into());
-        }
+        };
         let generation = self.chat_change_cursor()?.0;
         let preview = self.preview_publication(
             engine,
@@ -282,12 +290,6 @@ impl Workspace {
         )?;
         let tool = self.publication_authorization(engine, registry, &command, &preview.provider)?;
         let setting = tool.setting();
-        if setting.review.is_some() || setting.choice == ToolChoice::Block {
-            return Err(not_sent(
-                "Creating issues is blocked. Review the tool in Settings → Plugins.",
-            )
-            .into());
-        }
         let repeat = preview.attempt.is_some() && matches!(&tool, Authorization::Program(_));
         let attempt_id = preview
             .attempt
@@ -321,7 +323,7 @@ impl Workspace {
             body: preview.body,
             destination,
         };
-        let (place, exact) = match &tool {
+        let (target, place, exact) = match &tool {
             Authorization::Linear(linear) => {
                 let team = Uuid::parse_str(&request.destination)
                     .ok()
@@ -333,10 +335,11 @@ impl Workspace {
                 };
                 (
                     target,
+                    team.to_string(),
                     serde_json::json!({"teamId":team, "title": request.title, "description":request.body}),
                 )
             }
-            Authorization::Program(_) => {
+            Authorization::Program(program) => {
                 let source =
                     super::super::configured_source(&self.connection, &command.connection)?
                         .ok_or_else(|| not_sent(USE_WINDOW))?;
@@ -361,65 +364,112 @@ impl Workspace {
                         "{} · {} ({})",
                         source.saved.account, destination, request.destination
                     ),
+                    program.place.clone(),
                     serde_json::Value::Object(creation_input(&request, &attempt_id)),
                 )
             }
         };
-        let approval = if let Some(run) = &caller.run_id {
-            if !caller
-                .agent_id
-                .as_deref()
-                .map(|agent| {
-                    self.automation_connector_allowed(&caller.chat_id, run, agent, &setting.key)
-                })
-                .transpose()?
-                .unwrap_or(false)
-            {
-                return Err(not_sent("Creating issues is not allowed for this Automation agent. Review its connector choices.").into());
-            }
-            None
-        } else if setting.choice == ToolChoice::Ask || repeat {
-            let asker = caller
-                .agent_id
-                .as_deref()
-                .and_then(|id| self.agent(id).ok())
-                .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
-
-            Some(ConnectorApproval {
-                call_id: Uuid::new_v4(),
-                asker,
-                service: preview.provider_name,
-                action: format!("publish {} as an issue", preview.reference),
-                place,
-                before: None,
-                preview: Some(ConnectorApprovalPreview::Page {
-                    title: request.title.clone(),
-                    markdown: request.body.clone(),
-                }),
-                exact: serde_json::to_string_pretty(&exact)?,
-                prior_uncertain: repeat,
-                prior_uncertain_call: None,
-                tool_review: Some(setting.key.clone()),
-                always_allow: false,
-            })
-        } else {
-            None
+        let call = NewChange {
+            id: Uuid::new_v4(),
+            owner: ChangeOwner {
+                chat_id: caller.chat_id.clone(),
+                run_id: caller.run_id.clone(),
+                generation,
+            },
+            turn_id: turn.id,
+            participant_id: caller.participant_id.clone(),
+            agent_id: caller.agent_id.clone(),
+            advice_lead_chat_id: caller.advice_lead_chat_id.clone(),
+            connector: setting.key.connector.clone(),
+            tool: setting.key.tool.clone(),
+            review: setting.key.clone(),
+            fingerprint: Sha256::digest(serde_json::to_vec(&(
+                "publication",
+                &command.connection,
+                &preview.reference,
+                &request,
+                &setting.key,
+            ))?)
+            .into(),
+            place,
+            target: target.clone(),
+            again: repeat,
+        };
+        let exact = serde_json::to_string_pretty(&exact)?;
+        let (prior, choice) = match self.open_connector_change(&call, setting.review.is_some(), || true)? {
+            ChangeStart::Opened { prior_uncertain, choice } => (prior_uncertain, choice),
+            ChangeStart::Blocked { why } => return Err(not_sent(why).into()),
+            ChangeStart::Reused | ChangeStart::Unavailable => return Err(not_sent(
+                "This publication is already being handled or its Chat has ended. Review the ticket before publishing again.",
+            ).into()),
+        };
+        if repeat && caller.run_id.is_some() {
+            let why = "A person must review an uncertain publication before trying again.";
+            self.finish_connector_change(
+                call.id,
+                &call.owner,
+                ChangeEnd::Blocked {
+                    why: why.into(),
+                    next: "Review the ticket in ticketd.",
+                },
+            )?;
+            return Err(not_sent(why).into());
+        }
+        let asked = choice == ToolChoice::Ask || repeat || prior.is_some();
+        let asker = caller
+            .agent_id
+            .as_deref()
+            .and_then(|id| self.agent(id).ok())
+            .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
+        let approval = ConnectorApproval {
+            call_id: call.id,
+            asker,
+            service: preview.provider_name,
+            action: format!("publish {} as an issue", preview.reference),
+            place: target,
+            before: None,
+            preview: Some(ConnectorApprovalPreview::Page {
+                title: request.title.clone(),
+                markdown: request.body.clone(),
+            }),
+            exact,
+            prior_uncertain: repeat || prior.is_some(),
+            prior_uncertain_call: prior,
+            tool_review: Some(setting.key.clone()),
+            always_allow: false,
         };
         Ok(PublicationStart {
-            approval: approval.clone(),
+            approval: asked.then(|| approval.clone()),
             publication: CommandPublication {
                 command,
                 authority: Arc::new(Authority {
                     caller,
-                    generation,
+                    call,
                     tool,
                     attempt_id,
                     repeat,
                     request,
                     approval,
+                    asked,
+                    sent: Default::default(),
                 }),
             },
         })
+    }
+
+    pub fn decline_command_publication(
+        &mut self,
+        publication: CommandPublication,
+    ) -> Result<(), Error> {
+        let call = &publication.authority.call;
+        self.finish_connector_change(
+            call.id,
+            &call.owner,
+            ChangeEnd::NotMade {
+                why: "Publication was declined or its approval expired.".into(),
+                next: "Review the ticket before publishing again.",
+            },
+        )
     }
 
     pub fn publish_admitted_command(
@@ -428,11 +478,25 @@ impl Workspace {
         publication: CommandPublication,
         while_current: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
     ) -> Result<PublishOutcome, Error> {
+        let authority = publication.authority.clone();
+        let call = &authority.call;
         let reference = publication.command.reference.clone();
         let options = publication
             .command
-            .options(publication.authority.caller.agent_id.clone());
-        self.publish_ticket_with_access(
+            .options(authority.caller.agent_id.clone());
+        // The durable connector claim serializes this team or service with
+        // generic changes. The publication attempt still owns the issue ID.
+        let claimed =
+            self.claim_connector_change(call, &authority.approval, authority.asked, || true);
+        if !matches!(claimed, Ok(true)) {
+            self.decline_command_publication(publication)?;
+            claimed?;
+            return Err(not_sent(
+                "Publication permission or an earlier outcome changed. Review the ticket again.",
+            )
+            .into());
+        }
+        let result = self.publish_ticket_with_access(
             engine,
             &reference,
             &options,
@@ -440,41 +504,41 @@ impl Workspace {
                 publication,
                 while_current: Arc::new(while_current),
             },
-        )
+        );
+        let end = match &result {
+            Ok(published) if !published.replayed => ChangeEnd::Made {
+                link: published.attempt.issue.as_ref().map(|issue| issue.url.clone()),
+            },
+            Err(Error::Publication(PublicationError::Unresolved { .. })) => ChangeEnd::NotConfirmed {
+                why: "The tracker did not confirm publication. Check the ticket before creating another issue.".into(),
+            },
+            Err(Error::Publication(PublicationError::Failed { .. })) | Ok(_) => ChangeEnd::NotMade {
+                why: "No new issue was created by this command.".into(),
+                next: "Review the ticket in ticketd.",
+            },
+            Err(_) if authority.sent.load(std::sync::atomic::Ordering::Acquire) => ChangeEnd::NotConfirmed {
+                why: "Publication was interrupted before the issue could be confirmed.".into(),
+            },
+            Err(_) => ChangeEnd::NotMade {
+                why: "The ticket, sign-in or permission changed before sending.".into(),
+                next: "Review the ticket in ticketd.",
+            },
+        };
+        self.finish_connector_change(call.id, &call.owner, end)?;
+        result
     }
 }
 
 impl CommandPublication {
     pub fn approval_required(&self) -> bool {
-        self.authority.approval.is_some()
+        self.authority.asked
     }
 }
 
 impl Authority {
     fn check(&self, db: &Connection, source_id: &str) -> Result<(), Error> {
         self.tool.check(db, source_id)?;
-        let current = self.tool.setting();
-        if self.generation != crate::chats::journal::workspace_generation(db)? {
-            return Err(not_sent("The Workspace changed. Run the publication again.").into());
-        }
-        let permitted = match &self.caller.run_id {
-            Some(run) => self
-                .caller
-                .agent_id
-                .as_deref()
-                .map(|agent| {
-                    automation_call_allowed(db, &self.caller.chat_id, run, agent, &current.key)
-                })
-                .transpose()?
-                .unwrap_or(false),
-            None => connector_call_allowed(
-                db,
-                &current.key,
-                &self.caller.chat_id,
-                self.approval.as_ref(),
-            )?,
-        };
-        if permitted {
+        if dispatch_allowed(db, &self.call, self.asked.then_some(&self.approval))? {
             Ok(())
         } else {
             Err(not_sent(
@@ -493,6 +557,8 @@ fn command_origin(
         &caller.chat_id,
         &caller.run_id,
         &caller.agent_id,
+        &caller.participant_id,
+        &caller.advice_lead_chat_id,
         &setting.key,
     ))?)
 }
@@ -654,6 +720,8 @@ impl Access {
                         if let Authorization::Program(tool) = &authorized.tool
                             && live.is_none_or(|(live, _)| {
                                 live.name != CREATE
+                                    || live.description.as_deref().unwrap_or_default()
+                                        != tool.description
                                     || tool.shape.input.as_object()
                                         != Some(live.input_schema.as_ref())
                                     || tool.shape.output.as_ref()
@@ -668,7 +736,12 @@ impl Access {
                                 not_sent("The reviewed issue creation tool changed.").into()
                             );
                         }
-                        if !while_current(write) {
+                        if !while_current(&mut || {
+                            authorized
+                                .sent
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            write();
+                        }) {
                             return Err(
                                 not_sent("The calling Chat or Automation has stopped.").into()
                             );

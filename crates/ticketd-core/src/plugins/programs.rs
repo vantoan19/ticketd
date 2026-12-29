@@ -202,7 +202,7 @@ impl Program {
                     wait,
                 })
             }
-            _ if !pending.sent.load(Ordering::Acquire) => Err(Fault::NotSent(
+            _ if pending.cancel_before_write() => Err(Fault::NotSent(
                 "The program or call permission changed before sending.".into(),
             )),
             _ => Err(Fault::NoAnswer),
@@ -274,13 +274,41 @@ struct Key {
 #[derive(Default)]
 struct Slot {
     crashes: VecDeque<Instant>,
+    paused: bool,
     running: Option<Running>,
+}
+
+impl Slot {
+    fn record_crash(&mut self, at: Instant) {
+        self.crashes
+            .retain(|previous| at.duration_since(*previous) <= CRASH_WINDOW);
+        self.crashes.push_back(at);
+        self.paused |= self.crashes.len() >= CRASH_LIMIT;
+    }
+
+    fn observe_running_exit(&mut self) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        if running.crash_recorded {
+            return;
+        }
+        let wire = &running.program.0.wire;
+        if !wire.alive() {
+            wire.mark_crashed();
+        }
+        if let Some(at) = wire.crashed_at() {
+            running.crash_recorded = true;
+            self.record_crash(at);
+        }
+    }
 }
 
 struct Running {
     binding: Binding,
     fields: Vec<SignInField>,
     program: Program,
+    crash_recorded: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -562,7 +590,7 @@ impl PluginRegistry {
     /// End one program and clear its crash history for Try again.
     pub async fn end(&self, name: &str, server: &str, purpose: Purpose) {
         let key = self.program_key(name, server, purpose);
-        end_matching(|candidate| candidate == &key).await;
+        end_matching(|candidate| candidate == &key, true).await;
     }
 
     pub fn program_stopped(&self, name: &str, server: &str, purpose: Purpose) -> bool {
@@ -570,35 +598,28 @@ impl PluginRegistry {
         let Some(slot) = key.existing_slot() else {
             return false;
         };
-        let Ok(slot) = slot.state.try_lock() else {
+        let Ok(mut slot) = slot.state.try_lock() else {
             return false;
         };
-        let current = slot
-            .crashes
-            .iter()
-            .filter(|time| time.elapsed() <= CRASH_WINDOW)
-            .count();
-        let just_crashed = slot
-            .running
-            .as_ref()
-            .is_some_and(|running| running.program.0.wire.crashed.load(Ordering::Acquire));
-        current + usize::from(just_crashed) >= CRASH_LIMIT
+        slot.observe_running_exit();
+        slot.paused
     }
 
     pub fn end_wait(&self, name: &str, server: &str, purpose: Purpose) {
-        let registry = self.clone();
-        let name = name.to_owned();
-        let server = server.to_owned();
-        let _ = wait(async move { registry.end(&name, &server, purpose).await });
+        let key = self.program_key(name, server, purpose);
+        let _ = wait(async move { end_matching(|candidate| candidate == &key, false).await });
     }
 
     pub async fn end_all(&self) {
-        end_matching(|candidate| candidate.store == self.approved).await;
+        end_matching(|candidate| candidate.store == self.approved, false).await;
     }
 
     pub async fn end_plugin(&self, name: &str) {
-        end_matching(|candidate| candidate.store == self.approved && candidate.plugin == name)
-            .await;
+        end_matching(
+            |candidate| candidate.store == self.approved && candidate.plugin == name,
+            false,
+        )
+        .await;
     }
 
     pub fn end_all_wait(&self) {
@@ -616,7 +637,11 @@ impl PluginRegistry {
         let registry = self.clone();
         let name = name.to_owned();
         let stopped = wait(async move {
-            end_matching(|key| key.store == registry.approved && key.plugin == name).await
+            end_matching(
+                |key| key.store == registry.approved && key.plugin == name,
+                true,
+            )
+            .await
         })?;
         if stopped {
             Ok(())
@@ -683,7 +708,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-async fn end_matching(matches: impl Fn(&Key) -> bool) -> bool {
+async fn end_matching(matches: impl Fn(&Key) -> bool, reset_crashes: bool) -> bool {
     let matched: Vec<_> = slots()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -698,12 +723,16 @@ async fn end_matching(matches: impl Fn(&Key) -> bool) -> bool {
     for slot in matched {
         ending.spawn(async move {
             let mut slot = slot.state.lock().await;
-            slot.crashes.clear();
+            slot.observe_running_exit();
             if let Some(running) = &slot.running {
                 if !stop(&running.program).await {
                     return false;
                 }
                 slot.running = None;
+            }
+            if reset_crashes {
+                slot.crashes.clear();
+                slot.paused = false;
             }
             true
         });
@@ -762,13 +791,17 @@ async fn start_slot(
     }) {
         return Err(StartError::NotApproved);
     }
+    slot.observe_running_exit();
+    if slot.paused {
+        return Err(StartError::Crashed);
+    }
     if let Some(running) = &slot.running
         && running.binding.approval.revision == approval.revision
         && approval
             .generation
             .is_none_or(|generation| generation == running.program.0.generation)
         && running.binding.values == program_launch::values(&running.fields, given)
-        && !running.program.0.wire.crashed.load(Ordering::Acquire)
+        && running.program.0.wire.crashed_at().is_none()
         && running.program.0.wire.alive()
         && registry.program_approval_current(
             &key.plugin,
@@ -797,16 +830,14 @@ async fn start_slot(
         values: program_launch::values(&entry.sign_in_fields, given),
     };
     if let Some(running) = slot.running.take() {
-        let crashed = running.program.0.wire.crashed.load(Ordering::Acquire)
-            || (!running.program.0.wire.stopped.load(Ordering::Acquire)
-                && !running.program.0.wire.alive());
         stop(&running.program).await;
-        if crashed {
-            slot.crashes.push_back(Instant::now());
+        if !running.crash_recorded
+            && let Some(at) = running.program.0.wire.crashed_at()
+        {
+            slot.record_crash(at);
         }
     }
-    slot.crashes.retain(|time| time.elapsed() <= CRASH_WINDOW);
-    if slot.crashes.len() >= CRASH_LIMIT {
+    if slot.paused {
         return Err(StartError::Crashed);
     }
     let redactions = Redactions::default();
@@ -824,19 +855,20 @@ async fn start_slot(
                 binding,
                 fields: entry.sign_in_fields,
                 program: program.clone(),
+                crash_recorded: false,
             });
             Ok(program)
         }
-        Err((error, crashed)) => {
-            if crashed {
-                slot.crashes.push_back(Instant::now());
+        Err((error, crashed_at)) => {
+            if let Some(at) = crashed_at {
+                slot.record_crash(at);
             }
             Err(error)
         }
     }
 }
 
-type StartFailure = (StartError, bool);
+type StartFailure = (StartError, Option<Instant>);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct HandshakeKey {
@@ -893,18 +925,20 @@ async fn start(
     let tools = match tools {
         Ok(Ok(tools)) => tools,
         result => {
-            let crashed = !wire.alive();
+            if !wire.alive() {
+                wire.mark_crashed();
+            }
             program_wire::shutdown(Some(line), &wire).await;
             let error = match result {
                 Ok(Err(error)) => start_error(error),
                 _ => StartError::Timeout,
             };
-            return Err((error, crashed));
+            return Err((error, wire.crashed_at()));
         }
     };
     if serde_json::to_value(&tools).is_ok_and(|value| redactions.contains_secret(&value)) {
         program_wire::shutdown(Some(line), &wire).await;
-        return Err((StartError::NotStarted(HIDDEN.into()), false));
+        return Err((StartError::NotStarted(HIDDEN.into()), None));
     }
     let run = ApprovedRun {
         registry: registry.clone(),
@@ -921,7 +955,7 @@ async fn start(
     };
     if !run.current() {
         program_wire::shutdown(Some(line), &wire).await;
-        return Err((StartError::NotApproved, false));
+        return Err((StartError::NotApproved, None));
     }
     if !wire.publish_tools(inventory_generation, tools.clone()) {
         program_wire::shutdown(Some(line), &wire).await;
@@ -929,7 +963,7 @@ async fn start(
             StartError::NotStarted(
                 "The program changed its tools during startup. Try again.".into(),
             ),
-            false,
+            None,
         ));
     }
     run.cache_tools(&tools);
@@ -954,16 +988,19 @@ async fn start(
 
 enum AttemptError {
     Start(StartError),
-    Handshake { refusal: bool, crashed: bool },
+    Handshake {
+        refusal: bool,
+        crashed_at: Option<Instant>,
+    },
 }
 
 impl AttemptError {
     fn failure(self) -> StartFailure {
         match self {
-            Self::Start(error) => (error, false),
-            Self::Handshake { crashed, .. } => (
+            Self::Start(error) => (error, None),
+            Self::Handshake { crashed_at, .. } => (
                 StartError::NotStarted("The program did not establish an MCP connection.".into()),
-                crashed,
+                crashed_at,
             ),
         }
     }
@@ -1052,12 +1089,14 @@ async fn connect(
     match attempt {
         Ok(Ok(line)) => Ok((line, wire, generation, development)),
         result => {
-            let crashed = !wire.alive();
+            if !wire.alive() {
+                wire.mark_crashed();
+            }
             program_wire::shutdown(None, &wire).await;
             Err(match result {
                 Ok(Err(error)) => AttemptError::Handshake {
                     refusal: program_wire::protocol_refusal(&error),
-                    crashed,
+                    crashed_at: wire.crashed_at(),
                 },
                 _ => AttemptError::Start(StartError::Timeout),
             })
@@ -1099,9 +1138,7 @@ async fn monitor(session: Arc<Session>, line: Line, run: ApprovedRun, done: watc
             () = session.stop.notified() => break,
             _ = polls.tick() => {
                 if !session.wire.alive() || line.is_closed() {
-                    if !session.wire.stopped.load(Ordering::Acquire) {
-                        session.wire.crashed.store(true, Ordering::Release);
-                    }
+                    session.wire.mark_crashed();
                     break;
                 }
                 let check = run.clone();
@@ -1141,4 +1178,27 @@ async fn monitor(session: Arc<Session>, line: Line, run: ApprovedRun, done: watc
 
 fn start_error(error: io::Error) -> StartError {
     StartError::NotStarted(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crashes_pause_only_within_the_window_and_expiry_does_not_reset_the_pause() {
+        let first = Instant::now();
+        let later = first + CRASH_WINDOW * 2;
+        let mut slot = Slot::default();
+        for _ in 0..(CRASH_LIMIT - 1) {
+            slot.record_crash(first);
+        }
+        slot.record_crash(later);
+        assert!(!slot.paused);
+        for _ in 0..(CRASH_LIMIT - 1) {
+            slot.record_crash(later);
+        }
+        assert!(slot.paused);
+        slot.record_crash(later + CRASH_WINDOW * 2);
+        assert!(slot.paused);
+    }
 }
