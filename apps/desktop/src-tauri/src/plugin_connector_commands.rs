@@ -308,6 +308,9 @@ fn cancel_plugin_connector_browser(
 
 command_family![
     list_plugin_connectors: blocking,
+    list_connector_tool_settings: blocking,
+    choose_connector_tool_settings: blocking,
+    list_recent_connector_calls: blocking,
     connect_plugin_connector,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,
