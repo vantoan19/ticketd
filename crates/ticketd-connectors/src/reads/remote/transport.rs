@@ -388,3 +388,6 @@ impl WriteDispatch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
