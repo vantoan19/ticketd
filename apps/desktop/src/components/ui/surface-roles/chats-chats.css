@@ -1110,6 +1110,9 @@ button.chat-steps:hover .chat-step-command {
 .chat-queue-card:focus-within {
   background: var(--accent);
 }
+.chat-queue[data-single] .chat-queue-card:is(:hover, :focus-within) {
+  background: transparent;
+}
 /* Leaving: no fill and no pointer while its space closes. */
 .chat-queue-card:has(> [role="group"]:focus-visible) {
   outline: 2px solid var(--ring);

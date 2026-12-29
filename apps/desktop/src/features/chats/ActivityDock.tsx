@@ -822,7 +822,7 @@ function QueueCard({
                   <IconButton
                     type="button"
                     label="Move queued message up"
-                    size="icon-row-action"
+                    size="icon-compact"
                     aria-describedby={textId}
                     disabled={!move.up}
                     onClick={() => reorder(-1)}
@@ -832,7 +832,7 @@ function QueueCard({
                   <IconButton
                     type="button"
                     label="Move queued message down"
-                    size="icon-row-action"
+                    size="icon-compact"
                     aria-describedby={textId}
                     disabled={!move.down}
                     onClick={() => reorder(1)}
@@ -845,7 +845,7 @@ function QueueCard({
                 <IconButton
                   type="button"
                   label={steerEffect === undefined ? "Send now" : "Steer"}
-                  size="icon-row-action"
+                  size="icon-compact"
                   {...(steerEffect && {
                     tooltipLabel: `Steer now: ${steerEffect}`,
                   })}
@@ -863,7 +863,7 @@ function QueueCard({
                 <IconButton
                   type="button"
                   label="Edit in the message box"
-                  size="icon-row-action"
+                  size="icon-compact"
                   aria-describedby={textId}
                   onClick={onEdit}
                 >
@@ -873,7 +873,7 @@ function QueueCard({
               <IconButton
                 type="button"
                 label="Remove from queue"
-                size="icon-row-action"
+                size="icon-compact"
                 disabled={!canRemove}
                 aria-describedby={textId}
                 onClick={onRemove}
@@ -1128,7 +1128,7 @@ export function ChatQueueSection({
         <QueueSection key="queue" single={single}>
           <div className="chat-queue-head">
             <CornerDownRight
-              size={13}
+              size={16}
               className="chat-queue-icon shrink-0"
               aria-hidden="true"
             />

@@ -1111,9 +1111,8 @@ function OptionLine({ option }: { option: Option }) {
  * The small Permissions trigger beside the picker. It always names the mode
  * that applies ("Ask before edits"), never a bare "Default" (STATIC-13). Full
  * access, where the harness never asks, trades the shield for a struck one, so
- * it reads at a glance, and picking it asks first. It gives way before the
- * picker does: below a 510px composer only the shield shows (after the effort
- * word yields to its bars at 719px).
+ * it reads at a glance, and picking it asks first. The composer swaps the
+ * label for the shield when its other controls need the space.
  */
 function PermissionPicker({
   setting,

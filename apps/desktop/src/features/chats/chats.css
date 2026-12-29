@@ -2201,9 +2201,6 @@ button.web-source-pill {
     > .effort-glyph {
     display: none;
   }
-  .chat-composer-row .chat-controls > [data-control] {
-    gap: 4px;
-  }
 }
 @container message-composer (max-width: 370px) {
   .chat-composer-row {

@@ -60,23 +60,23 @@ export function AgentRecipientPicker({
   return (
     <DropdownMenu>
       <Tooltip content={`Sending to ${profile.name}`}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          data-recipient=""
-          variant="ghost-foreground"
-          size="control"
-          className="max-w-2/5 min-w-0 shrink-0"
-          disabled={disabled}
-          aria-label={`Sending to ${profile.name}. Choose an Agent`}
-        >
-          <AgentFace agent={profile} size={20} />
-          <span className="truncate">
-            {handle ? `@${handle}` : profile.name}
-          </span>
-          <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
-        </Button>
-      </DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            data-recipient=""
+            variant="ghost-foreground"
+            size="control"
+            className="max-w-2/5 min-w-0 shrink-0"
+            disabled={disabled}
+            aria-label={`Sending to ${profile.name}. Choose an Agent`}
+          >
+            <AgentFace agent={profile} size={20} />
+            <span className="truncate">
+              {handle ? `@${handle}` : profile.name}
+            </span>
+            <DesktopIcon name="ChevronDown" size={14} data-icon="inline-end" />
+          </Button>
+        </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="start" className="w-89">
         <DropdownMenuRadioGroup value={recipient.id}>
