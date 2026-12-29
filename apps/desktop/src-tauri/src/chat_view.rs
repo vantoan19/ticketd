@@ -4633,6 +4633,43 @@ mod tests {
     }
 
     #[test]
+    fn a_connector_step_uses_the_saved_call_across_harnesses() {
+        use ticketd_core::connector_calls::{CallStep, DEVELOPMENT_CONNECTOR, STEP_RECORD};
+
+        let input = serde_json::to_string(&CallStep {
+            connector: DEVELOPMENT_CONNECTOR.into(),
+            tool: "read_note".into(),
+            target: "Launch checklist".into(),
+            why: None,
+        })
+        .expect("the call record serializes");
+        let mut observed = tool(STEP_RECORD, &input, ChatToolState::Completed, None);
+        observed.id = "ticketd:connector:f4beea9b-038b-4cd0-a3b6-3591f68b0001".into();
+
+        for harness in ["claude-code", "codex", "antigravity"] {
+            let mut chat_record = chat(None);
+            chat_record.harness = harness.to_owned();
+            let steps = steps(&observed, harness, &chat_record, None);
+            let [step] = steps.as_slice() else {
+                panic!("expected one connector step for {harness}");
+            };
+            assert_eq!(step.state, "done");
+            assert_eq!(step.target, "Launch checklist");
+            assert!(step.command.is_none() && step.output.is_none());
+            let call = &step.ticketd.as_ref().expect("connector sentence")[0];
+            assert_eq!(call.verb, "read");
+            assert_eq!(call.connector.as_deref(), Some(DEVELOPMENT_CONNECTOR));
+            assert_eq!(
+                call.words
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect::<Vec<_>>(),
+                ["Launch checklist", "in", "Development"],
+            );
+        }
+    }
+
+    #[test]
     fn terminal_read_and_list_steps_render_across_claude_codex_and_antigravity() {
         let bin = "/Users/me/ticketd/target/debug/ticketd";
         let list_cmd = format!("{bin} terminal list");

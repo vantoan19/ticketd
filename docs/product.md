@@ -93,6 +93,16 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   how Agents can use its tools. GitHub displays its existing `gh` sign-in.
   ticketd checks a pasted Linear key with the service before saving it. A
   refused check leaves the current sign-in intact.
+- **Reads from a Chat:** Agents discover reviewed tools with
+  `ticketd connector tools` and call them through the running desktop. The
+  command follows the Harness's existing permission rules and a read needs
+  no approval in ticketd. Development builds include a synthetic connector
+  for testing this path.
+- **Result pickup:** If a command ends before its read does, an Agent in the
+  same Chat can retrieve the result by ID and page through long answers. The
+  desktop records what was read in the Chat. Its result cache lives in memory
+  until the app closes and is bounded by size. Any result printed by the
+  Harness becomes part of ordinary Chat history.
 - **Device-local credentials:** Each connector has one sign-in. Keys live in
   the operating system keychain, with a session-only fallback if Linux has no
   Secret Service. The connector shows the account and workspace. Disconnect

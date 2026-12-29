@@ -2,8 +2,8 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -101,8 +101,13 @@ fn page(reply: AppReply) -> CallPage {
     serde_json::from_value(output).unwrap()
 }
 
-#[tokio::test]
-async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_chat() {
+fn setup() -> (
+    tempfile::TempDir,
+    Workspace,
+    String,
+    Arc<SlowService>,
+    Arc<ReadBroker>,
+) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
@@ -138,7 +143,13 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
         Arc::new(move || session.workspace()),
         [("fixture", service.clone() as Arc<dyn ReadServer>)].into(),
     ));
-    let caller = admission(&chat.id);
+    (folder, workspace, chat.id, service, broker)
+}
+
+#[tokio::test]
+async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_chat() {
+    let (_folder, workspace, chat_id, service, broker) = setup();
+    let caller = admission(&chat_id);
     let request = read_call("fixture");
     let id = request.id;
     let first_command = tokio::spawn(broker.clone().answers(caller.clone(), request));
@@ -186,7 +197,7 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
     assert_eq!(result_from_alias.answer.as_deref(), Some("😀"));
     assert_eq!(service.reads.load(Ordering::SeqCst), 1);
 
-    let items = workspace.chat_snapshot(&chat.id, 30).unwrap().items;
+    let items = workspace.chat_snapshot(&chat_id, 30).unwrap().items;
     let mut steps = items.iter().filter_map(|item| match item {
         ChatItem::Tool(tool) if tool.name == STEP_RECORD => Some(tool),
         _ => None,
@@ -206,4 +217,48 @@ async fn an_interrupted_command_leaves_one_paged_read_and_one_record_in_its_own_
             why: None,
         },
     );
+}
+
+#[tokio::test]
+async fn stopping_a_chat_before_transport_refuses_the_read_even_after_a_new_admission() {
+    let (_folder, workspace, chat_id, service, broker) = setup();
+    let active = Arc::new(Mutex::new(true));
+    let active_until_stop = active.clone();
+    let stopped_caller = ReadAdmission {
+        while_current: Arc::new(move |effect| {
+            let is_current = active_until_stop.lock().unwrap();
+            if *is_current {
+                effect();
+            }
+            *is_current
+        }),
+        ..admission(&chat_id)
+    };
+    let request = read_call("fixture");
+    let id = request.id;
+    let command = tokio::spawn(broker.clone().answers(stopped_caller, request));
+    tokio::time::timeout(Duration::from_secs(5), service.arrived.notified())
+        .await
+        .unwrap();
+
+    *active.lock().unwrap() = false;
+    service.release.add_permits(1);
+    let original = tokio::time::timeout(Duration::from_secs(5), command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        original,
+        AppReply::Error { code, .. } if code == "inactive_session"
+    ));
+
+    let outcome = page(
+        broker
+            .answers(admission(&chat_id), read_result(id, 0))
+            .await,
+    );
+    assert_eq!(outcome.state, CallState::NotMade);
+    assert_eq!(outcome.answer, None);
+    assert_eq!(service.reads.load(Ordering::SeqCst), 0);
+    assert!(workspace.has_connector_call(&chat_id, None, id).unwrap());
 }

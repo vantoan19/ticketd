@@ -9,6 +9,8 @@ mod argument_validation;
 mod artifact_command;
 mod attachment_command;
 mod board_command;
+mod connector_command;
+
 mod discussion_command;
 mod github_cli;
 mod hosted_agent;
