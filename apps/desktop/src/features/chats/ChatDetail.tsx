@@ -1,6 +1,9 @@
 import { AgentFace } from "@/features/agents/AgentFace";
 import { AgentSourceComments } from "@/features/chats/AgentSourceQuote";
-import { useAgentRecords, useAskedPlace } from "@/features/chats/use-agent-records";
+import {
+  useAgentRecords,
+  useAskedPlace,
+} from "@/features/chats/use-agent-records";
 import type { AgentWork } from "@/lib/api/agent-work";
 import "./chat-navigation.css";
 import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
