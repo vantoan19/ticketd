@@ -6,6 +6,8 @@
 //! sub-agent (the author line already names the main agent). Everywhere else it is absent
 //! and the record shows its author alone.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 use ticketd_core::{ActivityFeedEntry, ChatWriteCredit, Error, HistoryEntry, Workspace};
@@ -21,21 +23,57 @@ struct CreditedSubAgent {
     title: String,
 }
 
-/// The credit as the interface reads it, when a sub-agent of a Chat this computer holds.
-fn credited_to(workspace: &Workspace, credit: &ChatWriteCredit) -> Result<Option<Value>, Error> {
-    let Some(native_id) = &credit.sub_agent else {
-        return Ok(None);
-    };
-    let Some(record) = workspace.chat_sub_agent(&credit.chat_id, native_id)? else {
-        return Ok(None);
-    };
-    let chat = workspace.chat(&credit.chat_id)?;
-    Ok(Some(json!(CreditedSubAgent {
-        chat_id: chat.id.clone(),
-        retention: retention(&chat),
-        sub_agent: record.native_id.clone(),
-        title: record.title(),
-    })))
+/// Per-call cache of Chat retentions and resolved sub-agent credits so a ticket's feed
+/// or history does not re-query SQLite for repeated entries from the same sub-agent.
+struct CreditLookup<'a> {
+    workspace: &'a Workspace,
+    chat_retentions: HashMap<String, &'static str>,
+    credited: HashMap<(String, String), Option<Value>>,
+}
+
+impl<'a> CreditLookup<'a> {
+    fn new(workspace: &'a Workspace) -> Self {
+        Self {
+            workspace,
+            chat_retentions: HashMap::new(),
+            credited: HashMap::new(),
+        }
+    }
+
+    fn chat_retention(&mut self, chat_id: &str) -> Result<&'static str, Error> {
+        if let Some(&ret) = self.chat_retentions.get(chat_id) {
+            return Ok(ret);
+        }
+        let chat = self.workspace.chat(chat_id)?;
+        let ret = retention(&chat);
+        self.chat_retentions.insert(chat.id, ret);
+        Ok(ret)
+    }
+
+    /// The credit as the interface reads it, when a sub-agent of a Chat this computer holds.
+    fn credited_to(&mut self, credit: &ChatWriteCredit) -> Result<Option<Value>, Error> {
+        let Some(native_id) = &credit.sub_agent else {
+            return Ok(None);
+        };
+        let key = (credit.chat_id.clone(), native_id.clone());
+        if let Some(cached) = self.credited.get(&key) {
+            return Ok(cached.clone());
+        }
+        let value = match self.workspace.chat_sub_agent(&credit.chat_id, native_id)? {
+            Some(record) => {
+                let chat_retention = self.chat_retention(&credit.chat_id)?;
+                Some(json!(CreditedSubAgent {
+                    chat_id: credit.chat_id.clone(),
+                    retention: chat_retention,
+                    sub_agent: record.native_id.clone(),
+                    title: record.title(),
+                }))
+            }
+            None => None,
+        };
+        self.credited.insert(key, value.clone());
+        Ok(value)
+    }
 }
 
 /// A ticket's feed, each recorded change and authored Activity carrying its credit.
@@ -53,6 +91,7 @@ pub fn credited_feed(
         }
     }
     let credits = workspace.ticket_write_credits_for(reference, &activities, &statuses)?;
+    let mut lookup = CreditLookup::new(workspace);
     feed.into_iter()
         .map(|entry| {
             let credit = match &entry {
@@ -60,7 +99,7 @@ pub fn credited_feed(
                 ActivityFeedEntry::Automatic { id, .. } => credits.statuses.get(id),
             };
             let credited = credit
-                .map(|credit| credited_to(workspace, credit))
+                .map(|credit| lookup.credited_to(credit))
                 .transpose()?
                 .flatten();
             let mut value = serde_json::to_value(&entry)?;
@@ -78,12 +117,13 @@ pub fn credited_feed(
 
 /// A ticket's history, each status move carrying its credit.
 pub fn credited_history(workspace: &Workspace, reference: &str) -> Result<Vec<Value>, Error> {
+    let mut lookup = CreditLookup::new(workspace);
     workspace
         .ticket_history_credits(reference)?
         .into_iter()
         .map(|(entry, credit): (HistoryEntry, _)| {
             let credited = credit
-                .map(|credit| credited_to(workspace, &credit))
+                .map(|credit| lookup.credited_to(&credit))
                 .transpose()?
                 .flatten();
             let mut value = serde_json::to_value(&entry)?;

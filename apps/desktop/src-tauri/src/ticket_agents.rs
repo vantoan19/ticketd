@@ -257,6 +257,7 @@ pub struct Reader<'a> {
     workspace: &'a Workspace,
     /// The Chats outside the trash.
     chats: &'a [Chat],
+    chats_by_id: HashMap<&'a str, &'a Chat>,
     live: &'a HashMap<String, ChatLive>,
     summarize: &'a Summarize<'a>,
     facts: HashMap<String, Rc<Facts>>,
@@ -294,9 +295,11 @@ impl<'a> Reader<'a> {
                     .get(&attempt.chat_id)
                     .is_some_and(|chat| !chat.interactions.is_empty())
         }));
+        let chats_by_id = chats.iter().map(|chat| (chat.id.as_str(), chat)).collect();
         Ok(Self {
             workspace,
             chats,
+            chats_by_id,
             live,
             summarize,
             facts: HashMap::new(),
@@ -371,7 +374,7 @@ impl<'a> Reader<'a> {
             wanted.push((linked_sub.chat_id, Some(linked_sub.sub_agent_id)));
         }
         for chat_id in linked {
-            let Some(chat) = self.chats.iter().find(|chat| chat.id == chat_id) else {
+            let Some(chat) = self.chats_by_id.get(chat_id.as_str()).copied() else {
                 continue;
             };
             let facts = self.facts(chat)?;
@@ -393,7 +396,7 @@ impl<'a> Reader<'a> {
             .filter(|owner| !self.owners.contains(owner))
             .collect::<Vec<_>>()
         {
-            let Some(chat) = self.chats.iter().find(|chat| chat.id == chat_id) else {
+            let Some(chat) = self.chats_by_id.get(chat_id.as_str()).copied() else {
                 continue;
             };
             let facts = self.facts(chat)?;
@@ -416,7 +419,7 @@ impl<'a> Reader<'a> {
             .cloned()
             .collect();
         for attempt in work {
-            if let Some(chat) = self.chats.iter().find(|chat| chat.id == attempt.chat_id) {
+            if let Some(chat) = self.chats_by_id.get(attempt.chat_id.as_str()).copied() {
                 let facts = self.facts(chat)?;
                 if let Some(view) = facts.work_view(&attempt) {
                     rows.push((view, facts.summary.updated_at.clone()));
@@ -450,7 +453,7 @@ impl<'a> Reader<'a> {
             .filter(|chat| chat.active_turn.is_some() || asked(chat))
         {
             for link in &chat.links {
-                if link.kind != ChatLinkKind::Ticket {
+                if link.kind != ChatLinkKind::Ticket || tickets.contains_key(&link.id) {
                     continue;
                 }
                 if let Some(reference) = self.workspace.ticket_reference_of(&link.id)? {
@@ -465,7 +468,9 @@ impl<'a> Reader<'a> {
             tickets.insert(id, reference);
         }
         for attempt in &self.work {
-            if let Some(reference) = self.workspace.ticket_reference_of(&attempt.ticket_id)? {
+            if !tickets.contains_key(&attempt.ticket_id)
+                && let Some(reference) = self.workspace.ticket_reference_of(&attempt.ticket_id)?
+            {
                 tickets.insert(attempt.ticket_id.clone(), reference);
             }
         }

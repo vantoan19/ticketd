@@ -405,10 +405,21 @@ pub fn git_commit_in_dir(folder: &Path, message: &str) -> Result<ChatGitCommitRe
         return Err(git_failure("Commit message cannot be empty."));
     }
 
-    let before = git_status_in_dir(folder)?;
-    if !before.is_git_repo {
+    if folder_probe::branch(folder).is_none() {
         return Err(git_failure("This folder is not a Git repository."));
     }
+    let pre_status = run_git(folder, &["status", "--porcelain=v2", "-z"])?;
+    if !pre_status.status.success() {
+        let stderr = String::from_utf8_lossy(&pre_status.stderr);
+        if stderr.to_ascii_lowercase().contains("not a git repository") {
+            return Err(git_failure("This folder is not a Git repository."));
+        }
+        return Err(git_failure(command_error(
+            "Could not read Git status",
+            &pre_status,
+        )));
+    }
+    let before = parse_porcelain_v2_branch_z(&pre_status.stdout);
     if before.dirty_count == 0 {
         return Err(git_failure("There are no changes to commit."));
     }
@@ -426,52 +437,45 @@ pub fn git_commit_in_dir(folder: &Path, message: &str) -> Result<ChatGitCommitRe
         return Err(git_failure(command_error("Git commit failed", &commit_out)));
     }
 
-    let sha_out = run_git(folder, &["rev-parse", "HEAD"])?;
-    if !sha_out.status.success() {
-        return Err(git_failure(command_error(
-            "Could not read commit hash",
-            &sha_out,
-        )));
-    }
-    let sha = String::from_utf8_lossy(&sha_out.stdout).trim().to_owned();
+    let (show_res, status_res) = std::thread::scope(|scope| {
+        let show_handle = scope.spawn(|| {
+            run_git(
+                folder,
+                &[
+                    "show",
+                    "-m",
+                    "--first-parent",
+                    "--numstat",
+                    "--format=%H%x00%h%x00%s%x00",
+                    "HEAD",
+                ],
+            )
+        });
+        let status_res = git_status_in_dir(folder);
+        let show_res = show_handle
+            .join()
+            .unwrap_or_else(|_| Err(git_failure("Could not read commit details.")));
+        (show_res, status_res)
+    });
 
-    let short_out = run_git(folder, &["rev-parse", "--short", "HEAD"])?;
-    if !short_out.status.success() {
+    let show_out = show_res?;
+    if !show_out.status.success() {
         return Err(git_failure(command_error(
-            "Could not read short commit hash",
-            &short_out,
+            "Could not read commit details",
+            &show_out,
         )));
     }
-    let short_sha = String::from_utf8_lossy(&short_out.stdout).trim().to_owned();
-
-    let log_out = run_git(folder, &["log", "-1", "--format=%s", "HEAD"])?;
-    if !log_out.status.success() {
-        return Err(git_failure(command_error(
-            "Could not read commit summary",
-            &log_out,
-        )));
-    }
-    let summary = String::from_utf8_lossy(&log_out.stdout).trim().to_owned();
-
-    let numstat_out = run_git(
-        folder,
-        &[
-            "show",
-            "-m",
-            "--first-parent",
-            "--numstat",
-            "--format=",
-            "HEAD",
-        ],
-    )?;
-    if !numstat_out.status.success() {
-        return Err(git_failure(command_error(
-            "Could not read commit diffstat",
-            &numstat_out,
-        )));
-    }
-    let (files_changed, added, removed) = parse_numstat(&numstat_out.stdout);
-    let status = git_status_in_dir(folder)?;
+    let mut parts = show_out.stdout.splitn(4, |&byte| byte == 0);
+    let (Some(sha_bytes), Some(short_bytes), Some(summary_bytes), Some(numstat_bytes)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(git_failure("Could not parse commit details."));
+    };
+    let sha = String::from_utf8_lossy(sha_bytes).trim().to_owned();
+    let short_sha = String::from_utf8_lossy(short_bytes).trim().to_owned();
+    let summary = String::from_utf8_lossy(summary_bytes).trim().to_owned();
+    let (files_changed, added, removed) = parse_numstat(numstat_bytes);
+    let status = status_res?;
 
     Ok(ChatGitCommitResult {
         sha,
@@ -488,25 +492,45 @@ pub fn resolve_pr_url_in_dir(
     folder: &Path,
     branch_override: Option<&str>,
 ) -> Result<String, ChatFailure> {
-    let status = git_status_in_dir(folder)?;
-    if !status.is_git_repo {
+    let Some(probed) = folder_probe::branch(folder) else {
         return Err(git_failure("This folder is not a Git repository."));
-    }
+    };
 
     let branch = match branch_override.map(str::trim).filter(|b| !b.is_empty()) {
         Some(explicit) => explicit.to_owned(),
-        None if status.detached => {
-            return Err(git_failure(
-                "Cannot open a pull request from a detached HEAD.",
-            ));
-        }
-        None => status
-            .branch
-            .ok_or_else(|| git_failure("Could not determine the current Git branch."))?,
+        None => match probed {
+            Branch::Named(name) => name,
+            Branch::Detached(_) => {
+                return Err(git_failure(
+                    "Cannot open a pull request from a detached HEAD.",
+                ));
+            }
+            Branch::Unreadable => {
+                let sym = run_git(folder, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+                if !sym.status.success() {
+                    let stderr = String::from_utf8_lossy(&sym.stderr);
+                    if stderr.to_ascii_lowercase().contains("not a git repository") {
+                        return Err(git_failure("This folder is not a Git repository."));
+                    }
+                    return Err(git_failure(
+                        "Cannot open a pull request from a detached HEAD.",
+                    ));
+                }
+                let name = String::from_utf8_lossy(&sym.stdout).trim().to_owned();
+                if name.is_empty() {
+                    return Err(git_failure("Could not determine the current Git branch."));
+                }
+                name
+            }
+        },
     };
 
     let remote_out = run_git(folder, &["remote", "get-url", "origin"])?;
     if !remote_out.status.success() {
+        let stderr = String::from_utf8_lossy(&remote_out.stderr);
+        if stderr.to_ascii_lowercase().contains("not a git repository") {
+            return Err(git_failure("This folder is not a Git repository."));
+        }
         return Err(git_failure(
             "No origin remote is configured for this repository.",
         ));

@@ -106,6 +106,8 @@ struct EmulatorCallbacks {
     scrolled_newlines: u64,
     last_scrolled_row_ended_line: bool,
     scroll_capture: vt100::capture::BasicFormattedCaptureState,
+    scratch: String,
+    probe: String,
 }
 
 impl vt100::Callbacks for EmulatorCallbacks {
@@ -121,17 +123,17 @@ impl vt100::Callbacks for EmulatorCallbacks {
         if alternate_screen {
             return;
         }
-        let mut scratch = String::new();
-        let _ = contents.write_formatted_basic(&mut scratch, &mut self.scroll_capture);
+        self.scratch.clear();
+        let _ = contents.write_formatted_basic(&mut self.scratch, &mut self.scroll_capture);
         self.scrolled_newlines = self
             .scrolled_newlines
-            .saturating_add(scratch.matches('\n').count() as u64);
+            .saturating_add(self.scratch.matches('\n').count() as u64);
         // `BasicFormattedCaptureState::newline_pending` is private in `vt100`, so probe with a
         // cloned state because `write_formatted_basic` emits a leading `\n` iff it is set.
-        let mut probe = String::new();
+        self.probe.clear();
         let mut probe_state = self.scroll_capture.clone();
-        let _ = contents.write_formatted_basic(&mut probe, &mut probe_state);
-        self.last_scrolled_row_ended_line = probe.starts_with('\n');
+        let _ = contents.write_formatted_basic(&mut self.probe, &mut probe_state);
+        self.last_scrolled_row_ended_line = self.probe.starts_with('\n');
     }
 }
 
@@ -329,6 +331,10 @@ impl TerminalSessionInner {
 
 struct TerminalSession {
     inner: Mutex<TerminalSessionInner>,
+    /// Serializes IPC event delivery (replay in `attach`/`restart` vs. live reader/exit
+    /// emits) without holding `inner` during base64 encoding or channel writes.
+    /// Lock order when both are acquired: `emit_lock` -> (`sessions`) -> `inner`.
+    emit_lock: Mutex<()>,
 }
 
 impl TerminalSession {
@@ -651,21 +657,27 @@ impl TerminalRegistry {
             return Err(BridgeFailure::plain("ticketd is shutting down."));
         }
 
-        let open_workspace = Arc::clone(&self.open_workspace);
-        let default_folder = (self.default_folder)();
-        let owner_for_resolve = owner.clone();
-        let resolved = tokio::task::spawn_blocking(move || {
-            let workspace = open_workspace().map_err(BridgeFailure::from)?;
-            resolve_terminal_folder(
-                &workspace,
-                &owner_for_resolve,
-                folder_override.as_deref(),
-                default_folder.as_deref().and_then(|p| p.to_str()),
-                std::env::home_dir(),
-            )
-        })
-        .await
-        .map_err(|error| BridgeFailure::plain(&error.to_string()))??;
+        let resolved = if let Some(raw_override) = folder_override {
+            tokio::task::spawn_blocking(move || resolve_folder_override(&raw_override))
+                .await
+                .map_err(|error| BridgeFailure::plain(&error.to_string()))??
+        } else {
+            let open_workspace = Arc::clone(&self.open_workspace);
+            let default_folder = (self.default_folder)();
+            let owner_for_resolve = owner.clone();
+            tokio::task::spawn_blocking(move || {
+                let workspace = open_workspace().map_err(BridgeFailure::from)?;
+                resolve_terminal_folder(
+                    &workspace,
+                    &owner_for_resolve,
+                    None,
+                    default_folder.as_deref().and_then(|p| p.to_str()),
+                    std::env::home_dir(),
+                )
+            })
+            .await
+            .map_err(|error| BridgeFailure::plain(&error.to_string()))??
+        };
 
         let canonical_target = canonicalize_best_effort(Path::new(&resolved.folder));
         self.coordinator
@@ -713,6 +725,7 @@ impl TerminalRegistry {
                 sink: Some(sink),
                 live: Arc::clone(&live),
             }),
+            emit_lock: Mutex::new(()),
         });
 
         let info = session.info();
@@ -750,13 +763,18 @@ impl TerminalRegistry {
         sink: TerminalEventSink,
     ) -> Result<TerminalInfo, BridgeFailure> {
         let session = self.get_session(id)?;
-        let mut inner = session
-            .inner
+        let _emit = session
+            .emit_lock
             .lock()
             .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-        inner.sink = Some(Arc::clone(&sink));
-        let info = inner.info();
-        let replay = inner.emulator.raw_replay_bytes();
+        let (info, replay) = {
+            let mut inner = session
+                .inner
+                .lock()
+                .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+            inner.sink = Some(Arc::clone(&sink));
+            (inner.info(), inner.emulator.raw_replay_bytes())
+        };
         let _ = sink(TerminalStreamEvent::Title {
             id: info.id.clone(),
             title: info.title.clone(),
@@ -886,32 +904,39 @@ impl TerminalRegistry {
         });
 
         let info = {
-            // Swap in the new shell only while the session is still registered: if it
-            // was closed or shut down during the restart, nothing would ever stop it.
-            let sessions = self
-                .sessions
+            let _emit = session
+                .emit_lock
                 .lock()
-                .map_err(|_| BridgeFailure::plain("Terminal registry state was poisoned"))?;
-            let still_open = !self.shutting_down.load(Ordering::SeqCst)
-                && sessions
-                    .get(id)
-                    .is_some_and(|current| Arc::ptr_eq(current, &session));
-            if !still_open {
-                None
-            } else {
-                let mut inner = session
-                    .inner
-                    .lock()
-                    .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-                inner.folder = folder_str;
-                inner.canonical_folder = canonical;
-                inner.shell_name = shell_name.clone();
-                inner.title = shell_name;
-                inner.status = TerminalStatus::Running;
-                inner.emulator = TerminalEmulator::new(cols, rows);
-                inner.sink = Some(Arc::clone(&sink));
-                inner.live = Arc::clone(&live);
-                let info = inner.info();
+                .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+            let swapped =
+                {
+                    // Swap in the new shell only while the session is still registered: if it
+                    // was closed or shut down during the restart, nothing would ever stop it.
+                    let sessions = self.sessions.lock().map_err(|_| {
+                        BridgeFailure::plain("Terminal registry state was poisoned")
+                    })?;
+                    let still_open = !self.shutting_down.load(Ordering::SeqCst)
+                        && sessions
+                            .get(id)
+                            .is_some_and(|current| Arc::ptr_eq(current, &session));
+                    if !still_open {
+                        None
+                    } else {
+                        let mut inner = session.inner.lock().map_err(|_| {
+                            BridgeFailure::plain("Terminal session state was poisoned")
+                        })?;
+                        inner.folder = folder_str;
+                        inner.canonical_folder = canonical;
+                        inner.shell_name = shell_name.clone();
+                        inner.title = shell_name;
+                        inner.status = TerminalStatus::Running;
+                        inner.emulator = TerminalEmulator::new(cols, rows);
+                        inner.sink = Some(Arc::clone(&sink));
+                        inner.live = Arc::clone(&live);
+                        Some(inner.info())
+                    }
+                };
+            if let Some(ref info) = swapped {
                 let _ = sink(TerminalStreamEvent::Title {
                     id: info.id.clone(),
                     title: info.title.clone(),
@@ -920,8 +945,8 @@ impl TerminalRegistry {
                     id: info.id.clone(),
                     status: info.status,
                 });
-                Some(info)
             }
+            swapped
         };
         let Some(info) = info else {
             discard_live_pty(&live).await;
@@ -1009,9 +1034,7 @@ impl TerminalRegistry {
                 .collect()
         };
         let count = removed.len();
-        for session in &removed {
-            stop_and_wait_session(session).await;
-        }
+        stop_and_wait_sessions(removed).await;
         tracing::info!(closed_count = count, "closed owner terminal sessions");
         Ok(count)
     }
@@ -1058,9 +1081,7 @@ impl TerminalRegistry {
         let raw_target = strip_windows_verbatim_prefix(PathBuf::from(folder));
         let removed = self.remove_sessions_in_folder(&target, &raw_target)?;
         let count = removed.len();
-        for session in &removed {
-            stop_and_wait_session(session).await;
-        }
+        stop_and_wait_sessions(removed).await;
         tracing::info!(
             closed_count = count,
             folder = %ticketd_diagnostics::display_path(&target),
@@ -1084,9 +1105,7 @@ impl TerminalRegistry {
 
         let removed = self.remove_sessions_in_folder(&target, &raw_target)?;
         let count = removed.len();
-        for session in &removed {
-            stop_and_wait_session(session).await;
-        }
+        stop_and_wait_sessions(removed).await;
         tracing::info!(
             closed_count = count,
             folder = %ticketd_diagnostics::display_path(&target),
@@ -1174,9 +1193,7 @@ impl TerminalRegistry {
             let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
             sessions.drain().map(|(_, s)| s).collect()
         };
-        for session in &all {
-            stop_and_wait_session(session).await;
-        }
+        stop_and_wait_sessions(all).await;
     }
 
     fn get_session(&self, id: &str) -> Result<Arc<TerminalSession>, BridgeFailure> {
@@ -1378,21 +1395,31 @@ fn start_session_tasks(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
-                        let mut inner = reader_session
-                            .inner
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner);
-                        if !Arc::ptr_eq(&inner.live, &reader_live) {
-                            break;
-                        }
-                        let title_update = inner.emulator.process(chunk);
-                        if let Some(ref title) = title_update {
-                            inner.title = title.clone();
-                        }
-                        if let Some(sink) = inner.sink.as_ref() {
+                        let (sink_and_id, title_update) = {
+                            let mut inner = reader_session
+                                .inner
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner);
+                            if !Arc::ptr_eq(&inner.live, &reader_live) {
+                                break;
+                            }
+                            let title_update = inner.emulator.process(chunk);
+                            if let Some(ref title) = title_update {
+                                inner.title = title.clone();
+                            }
+                            let sink_and_id = inner
+                                .sink
+                                .as_ref()
+                                .map(|sink| (Arc::clone(sink), inner.id.clone()));
+                            (sink_and_id, title_update)
+                        };
+                        if let Some((sink, id)) = sink_and_id {
                             let data_base64 =
                                 base64::engine::general_purpose::STANDARD.encode(chunk);
-                            let id = inner.id.clone();
+                            let _emit = reader_session
+                                .emit_lock
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner);
                             let sent = sink(TerminalStreamEvent::Output {
                                 id: id.clone(),
                                 data_base64,
@@ -1417,18 +1444,29 @@ fn start_session_tasks(
         let _ = tokio::time::timeout(READER_DRAIN_TIMEOUT, reader_done_rx).await;
 
         {
-            let mut inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if Arc::ptr_eq(&inner.live, &live) {
-                let status = TerminalStatus::Exited { code };
-                inner.status = status;
-                if let Some(sink) = inner.sink.as_ref() {
-                    let id = inner.id.clone();
-                    let _ = sink(TerminalStreamEvent::Status {
-                        id: id.clone(),
-                        status,
-                    });
-                    let _ = sink(TerminalStreamEvent::Exit { id, code });
+            let _emit = session
+                .emit_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let exit_event = {
+                let mut inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                if Arc::ptr_eq(&inner.live, &live) {
+                    let status = TerminalStatus::Exited { code };
+                    inner.status = status;
+                    inner
+                        .sink
+                        .as_ref()
+                        .map(|sink| (Arc::clone(sink), inner.id.clone(), status))
+                } else {
+                    None
                 }
+            };
+            if let Some((sink, id, status)) = exit_event {
+                let _ = sink(TerminalStreamEvent::Status {
+                    id: id.clone(),
+                    status,
+                });
+                let _ = sink(TerminalStreamEvent::Exit { id, code });
             }
         }
 
@@ -1443,6 +1481,23 @@ async fn stop_and_wait_session(session: &TerminalSession) {
         Arc::clone(&inner.live)
     };
     stop_live_pty(&live).await;
+}
+
+async fn stop_and_wait_sessions(sessions: Vec<Arc<TerminalSession>>) {
+    if sessions.is_empty() {
+        return;
+    }
+    if let [session] = sessions.as_slice() {
+        stop_and_wait_session(session).await;
+        return;
+    }
+    let mut join_set = tokio::task::JoinSet::new();
+    for session in sessions {
+        join_set.spawn(async move {
+            stop_and_wait_session(&session).await;
+        });
+    }
+    while join_set.join_next().await.is_some() {}
 }
 
 /// Kills a shell that was started but never registered, and frees its worktree claim.
@@ -1645,6 +1700,20 @@ fn plan_winning_project_folder(
     Ok(winner.and_then(|(id, _)| project_map.get(&id).and_then(|(_, folder)| folder.clone())))
 }
 
+fn resolve_folder_override(raw_override: &str) -> Result<ResolvedTerminalFolder, BridgeFailure> {
+    let trimmed = raw_override.trim();
+    let canonical = canonical_existing_dir(Path::new(trimmed)).ok_or_else(|| {
+        BridgeFailure::coded(
+            "not_a_folder",
+            "That folder is unavailable. Choose another folder.".into(),
+        )
+    })?;
+    Ok(ResolvedTerminalFolder {
+        folder: canonical.to_string_lossy().into_owned(),
+        source: TerminalFolderSource::Override,
+    })
+}
+
 pub fn resolve_terminal_folder(
     workspace: &Workspace,
     owner: &MainObjectOwner,
@@ -1654,17 +1723,7 @@ pub fn resolve_terminal_folder(
 ) -> Result<ResolvedTerminalFolder, BridgeFailure> {
     owner.validate()?;
     if let Some(raw_override) = folder_override {
-        let trimmed = raw_override.trim();
-        let canonical = canonical_existing_dir(Path::new(trimmed)).ok_or_else(|| {
-            BridgeFailure::coded(
-                "not_a_folder",
-                "That folder is unavailable. Choose another folder.".into(),
-            )
-        })?;
-        return Ok(ResolvedTerminalFolder {
-            folder: canonical.to_string_lossy().into_owned(),
-            source: TerminalFolderSource::Override,
-        });
+        return resolve_folder_override(raw_override);
     }
 
     match owner {

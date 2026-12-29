@@ -284,35 +284,79 @@ impl Chats {
         self.track_profiles("codex", ids)
     }
 
-    /// Syncs named account profiles used by running Chats into `HarnessMonitor`.
-    /// Returns `true` if a Workspace read failed and the caller should retry soon.
-    pub(crate) fn sync_live_profiles(&self, host: &ChatHost) -> bool {
-        let running = host.running_chat_ids();
+    fn cached_live_profiles(
+        &self,
+        running: &HashSet<String>,
+    ) -> Option<HashMap<&'static str, HashSet<Uuid>>> {
+        let mut live = lock(&self.live_profiles);
+        if running.is_empty() {
+            *live = LiveProfiles::default();
+            return Some(HashMap::new());
+        }
+        if live.chats == *running {
+            return Some(live.profiles.clone());
+        }
+        None
+    }
+
+    fn read_live_profiles(&self, running: HashSet<String>) -> Option<LiveProfiles> {
+        let catalog = self.catalog();
+        let workspace = self.workspace().ok()?;
+        let mut next = LiveProfiles::default();
+        let refreshed = next.refresh(running, |id| {
+            let chat = workspace.chat(id)?;
+            let Some(account) = chat.codex_account else {
+                return Ok(None);
+            };
+            let key = catalog
+                .iter()
+                .find(|d| d.key.as_str() == chat.harness && d.supports_profiles)
+                .map(|d| d.key.as_str());
+            Ok(key.map(|k| (k, account.id)))
+        });
+        refreshed.then_some(next)
+    }
+
+    fn apply_live_profiles(&self, host: &ChatHost, fetched: Option<LiveProfiles>) -> bool {
         let (profiles, retry) = {
             let mut live = lock(&self.live_profiles);
-            let mut retry = false;
-            if running.is_empty() {
-                *live = LiveProfiles::default();
-            } else if live.chats != running {
-                let catalog = self.catalog();
-                retry = !self.workspace().is_ok_and(|workspace| {
-                    live.refresh(running, |id| {
-                        let chat = workspace.chat(id)?;
-                        let Some(account) = chat.codex_account else {
-                            return Ok(None);
-                        };
-                        let key = catalog
-                            .iter()
-                            .find(|d| d.key.as_str() == chat.harness && d.supports_profiles)
-                            .map(|d| d.key.as_str());
-                        Ok(key.map(|k| (k, account.id)))
-                    })
-                });
+            match fetched {
+                Some(next) => {
+                    *live = next;
+                    (live.profiles.clone(), false)
+                }
+                None => (live.profiles.clone(), true),
             }
-            (live.profiles.clone(), retry)
         };
         host.monitor().set_live_profiles(profiles);
         retry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync_live_profiles(&self, host: &ChatHost) -> bool {
+        let running = host.running_chat_ids();
+        if let Some(profiles) = self.cached_live_profiles(&running) {
+            host.monitor().set_live_profiles(profiles);
+            return false;
+        }
+        let fetched = self.read_live_profiles(running);
+        self.apply_live_profiles(host, fetched)
+    }
+
+    /// Syncs named account profiles used by running Chats into `HarnessMonitor`.
+    /// Returns `true` if a Workspace read failed and the caller should retry soon.
+    pub(crate) async fn sync_live_profiles_async(self: &Arc<Self>, host: &ChatHost) -> bool {
+        let running = host.running_chat_ids();
+        if let Some(profiles) = self.cached_live_profiles(&running) {
+            host.monitor().set_live_profiles(profiles);
+            return false;
+        }
+        let chats = Arc::clone(self);
+        let fetched = blocking(move || chats.read_live_profiles(running))
+            .await
+            .ok()
+            .flatten();
+        self.apply_live_profiles(host, fetched)
     }
 
     pub(crate) fn unavailable_status(&self, descriptor: Harness) -> HarnessStatus {

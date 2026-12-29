@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ticketd_chat_host::{AdviceCoordinator, ChatHost};
 
-use super::{ChatFailure, Chats};
+use super::{ChatFailure, Chats, Outcome, blocking, failed};
 
 /// How often waiting advice is sent and settled, and timeouts are noticed.
 const TEND_INTERVAL: Duration = Duration::from_secs(1);
@@ -38,7 +38,8 @@ pub(crate) async fn tend_advice(chats: Arc<Chats>) {
         }
         // Answers of other Chats waited for the Stop to be saved.
         if held && !host.stops_unsaved() {
-            chats.publish_agent_answers();
+            let chats = Arc::clone(&chats);
+            let _ = blocking(move || chats.publish_agent_answers()).await;
         }
     }
 }
@@ -49,9 +50,18 @@ impl Chats {
     }
 
     pub(super) async fn interrupt_advice(&self) {
-        let interrupted = self
-            .workspace()
-            .and_then(|mut workspace| Ok(workspace.interrupt_advice()?));
+        let open = self.open_workspace.clone();
+        #[cfg(test)]
+        self.workspace_uses
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let interrupted = blocking(move || -> Outcome<()> {
+            let mut workspace = open()?;
+            workspace.interrupt_advice()?;
+            Ok(())
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))
+        .and_then(|res| res);
         if let Err(error) = interrupted {
             tracing::warn!(error_kind = error.code, "could not mark advice interrupted");
         }

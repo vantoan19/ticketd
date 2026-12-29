@@ -534,6 +534,18 @@ fn refusal(check: BackupCheck) -> Option<String> {
     })
 }
 
+/// Counts, rows, ticket labels, and sub-agent links from a single Workspace pass.
+pub struct OverviewBundle {
+    pub overview: Overview,
+    pub rows: Vec<Summary>,
+    pub trashed: Vec<Summary>,
+    pub ticket_agents: Option<TicketAgentDigest>,
+    pub sub_agent_links: Option<SubAgentLinkDigest>,
+}
+
+pub type TicketAgentDigest = Vec<(String, Vec<TicketAgentView>)>;
+pub type SubAgentLinkDigest = Vec<(String, String, String)>;
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Overview {
@@ -1687,6 +1699,8 @@ impl Drop for RestoreAdmission<'_> {
     }
 }
 
+type OverviewDigestParts = (Overview, Vec<Summary>, Vec<Summary>, Option<Vec<Chat>>);
+
 impl Chats {
     #[cfg(test)]
     pub fn new(
@@ -2195,14 +2209,21 @@ impl Chats {
         Some(seen)
     }
 
-    async fn retry_seen(&self, id: u64, chat_id: &str) {
-        let workspace = match self.automation_host() {
-            Err(HostError::Restoring) => return,
-            result => result
-                .map_err(ChatFailure::from)
-                .and_then(|_| self.workspace()),
-        };
-        if let Some(seen) = self.apply_pending_seen(id, workspace) {
+    async fn retry_seen(self: &Arc<Self>, id: u64, chat_id: &str) {
+        let chats = Arc::clone(self);
+        let seen = blocking(move || {
+            let workspace = match chats.automation_host() {
+                Err(HostError::Restoring) => return None,
+                result => result
+                    .map_err(ChatFailure::from)
+                    .and_then(|_| chats.workspace()),
+            };
+            chats.apply_pending_seen(id, workspace)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(seen) = seen {
             self.publish_seen(chat_id, seen).await;
         }
     }
@@ -2455,6 +2476,69 @@ impl Chats {
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
         let live = self.live_states();
+        let (overview, rows, trashed, _) = self.overview_digest_in(&workspace, &live)?;
+        Ok((overview, rows, trashed))
+    }
+
+    /// Reads the overview counts/rows, ticket labels, and (when requested) sub-agent link
+    /// pairs under a single Workspace checkout, reusing the already-built `Summary` map
+    /// so `ticket_agents::Reader` does not rebuild Chat summaries or re-query ticket links.
+    pub fn overview_bundle(&self, include_sub_agent_links: bool) -> Outcome<OverviewBundle> {
+        let workspace = self.workspace()?;
+        let live = self.live_states();
+        let (overview, rows, trashed, maybe_users) = self.overview_digest_in(&workspace, &live)?;
+        let ticket_agents = (|| -> Outcome<TicketAgentDigest> {
+            let chats = match maybe_users {
+                Some(users) => users,
+                None => folder_users(&workspace)?,
+            };
+            let summary_by_id: HashMap<&str, &Summary> =
+                rows.iter().map(|row| (row.id.as_str(), row)).collect();
+            let projects = if self.projects_loaded.load(Ordering::Acquire) {
+                self.projects.borrow().clone()
+            } else {
+                Arc::new(workspace.list_projects()?)
+            };
+            let summarize = |chat: &Chat, chat_live: &ChatLive| {
+                if let Some(existing) = summary_by_id.get(chat.id.as_str()) {
+                    return Ok((*existing).clone());
+                }
+                self.summary(&workspace, chat, &projects, chat_live, None)
+            };
+            ticket_agents::Reader::new(&workspace, &chats, &live, &summarize)?.all()
+        })()
+        .ok();
+        let sub_agent_links = include_sub_agent_links
+            .then(|| workspace.all_sub_agent_link_pairs().ok())
+            .flatten();
+        Ok(OverviewBundle {
+            overview,
+            rows,
+            trashed,
+            ticket_agents,
+            sub_agent_links,
+        })
+    }
+
+    /// Reads ticket agent labels and sub-agent link pairs in one Workspace checkout.
+    pub fn labels_and_sub_agent_links(
+        &self,
+    ) -> (Option<TicketAgentDigest>, Option<SubAgentLinkDigest>) {
+        let Ok(workspace) = self.workspace() else {
+            return (None, None);
+        };
+        let labels = self
+            .with_ticket_agents(&workspace, |reader| reader.all())
+            .ok();
+        let sub_links = workspace.all_sub_agent_link_pairs().ok();
+        (labels, sub_links)
+    }
+
+    fn overview_digest_in(
+        &self,
+        workspace: &Workspace,
+        live: &HashMap<String, ChatLive>,
+    ) -> Outcome<OverviewDigestParts> {
         let projects = self.projects.borrow().clone();
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
@@ -2485,7 +2569,7 @@ impl Chats {
                     .iter()
                     .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
                     .collect();
-                return Ok((built.overview.clone(), rows, trashed));
+                return Ok((built.overview.clone(), rows, trashed, None));
             }
             let prev_rows = if built.workspace == generation {
                 built.rows.clone()
@@ -2501,7 +2585,7 @@ impl Chats {
             let changed = workspace.chats_changed_since(prev_sequence)?;
             changed.into_iter().map(|(chat_id, _)| chat_id).collect()
         };
-        let users = folder_users(&workspace)?;
+        let users = folder_users(workspace)?;
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
         let mut stale_chats = Vec::new();
         for chat in users.iter().chain(trashed.iter()) {
@@ -2541,7 +2625,7 @@ impl Chats {
                 }
                 _ => {
                     let tickets = stale_tickets.remove(&chat.id);
-                    self.summary(&workspace, chat, &projects, &live, tickets)?
+                    self.summary(workspace, chat, &projects, &live, tickets)?
                 }
             };
             kept.insert(
@@ -2572,7 +2656,7 @@ impl Chats {
                 overview: overview.clone(),
             };
         }
-        Ok((overview, rows, trashed))
+        Ok((overview, rows, trashed, Some(users)))
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
@@ -2594,6 +2678,7 @@ impl Chats {
     /// Every ticket with agents at work and who they are: moves with the set and with any
     /// field the label shows, so the interface is told when a label appears, changes or
     /// goes.
+    #[cfg(test)]
     pub fn ticket_agents_digest(&self) -> Outcome<Vec<(String, Vec<TicketAgentView>)>> {
         let workspace = self.workspace()?;
         self.with_ticket_agents(&workspace, |reader| reader.all())
@@ -2611,8 +2696,21 @@ impl Chats {
         } else {
             Arc::new(workspace.list_projects()?)
         };
-        let summarize =
-            |chat: &Chat, live: &ChatLive| self.summary(workspace, chat, &projects, live, None);
+        let tickets_by_chat: std::cell::RefCell<HashMap<&str, Vec<ChatListTicket>>> =
+            std::cell::RefCell::new(if chats.is_empty() {
+                HashMap::new()
+            } else {
+                workspace
+                    .chat_list_tickets(&chats)?
+                    .into_iter()
+                    .zip(chats.iter())
+                    .map(|(tickets, chat)| (chat.id.as_str(), tickets))
+                    .collect()
+            });
+        let summarize = |chat: &Chat, live: &ChatLive| {
+            let tickets = tickets_by_chat.borrow_mut().remove(chat.id.as_str());
+            self.summary(workspace, chat, &projects, live, tickets)
+        };
         read(&mut ticket_agents::Reader::new(
             workspace, &chats, &live, &summarize,
         )?)
@@ -2748,7 +2846,7 @@ impl Chats {
     }
 
     pub async fn skills_with(
-        &self,
+        self: &Arc<Self>,
         harness_id: &str,
         folder: Option<&str>,
         account_id: Option<uuid::Uuid>,
@@ -2759,16 +2857,22 @@ impl Chats {
         if host.monitor().adapter(target.harness_id).is_none() {
             return Err(failed(self.unavailable(harness_id)));
         }
-        let folder = if let Some(folder) = folder {
-            PathBuf::from(folder_argument(folder)?)
-        } else {
-            let workspace = self.workspace()?;
-            let folder = managed_chat_folders(&workspace)?;
-            std::fs::create_dir_all(&folder).map_err(|error| {
-                failed(format!("could not prepare the scratch folder: {error}"))
-            })?;
-            folder
-        };
+        let chats = Arc::clone(self);
+        let folder = folder.map(str::to_owned);
+        let folder = blocking(move || -> Outcome<PathBuf> {
+            if let Some(folder) = folder {
+                Ok(PathBuf::from(folder_argument(&folder)?))
+            } else {
+                let workspace = chats.workspace()?;
+                let folder = managed_chat_folders(&workspace)?;
+                std::fs::create_dir_all(&folder).map_err(|error| {
+                    failed(format!("could not prepare the scratch folder: {error}"))
+                })?;
+                Ok(folder)
+            }
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         host.monitor()
             .skills(target, &folder, force)
             .await
@@ -2819,82 +2923,149 @@ impl Chats {
         self.create_following(input, None).await
     }
 
+    fn apply_post_create_bindings(
+        workspace: &mut Workspace,
+        first: &str,
+        chat_id: &str,
+        home: Option<AgentHomeStart>,
+        notes: &[String],
+        board: Option<&str>,
+        follows: Option<participation::Follows>,
+    ) -> Outcome<()> {
+        // Bound before the first send, so the first Turn carries the Agent's defaults.
+        if let Some(home) = home {
+            workspace.set_agent_home(&home.agent_id, chat_id, home.replaces.as_deref())?;
+            if !home.excluded.is_empty() {
+                workspace.prepare_chat_input(first, chat_id, None, &home.excluded)?;
+            }
+        }
+        if !notes.is_empty() {
+            workspace.prepare_chat_input_notes(first, chat_id, notes)?;
+        }
+        if let Some(board) = board {
+            workspace.set_chat_board(chat_id, board)?;
+        }
+        match follows {
+            Some(participation::Follows::Chat {
+                chat_id: earlier_chat_id,
+                agent_id,
+                excluded,
+            }) => workspace.begin_chat_follow_up(
+                first,
+                chat_id,
+                &earlier_chat_id,
+                &agent_id,
+                &excluded,
+            )?,
+            Some(participation::Follows::Ticket {
+                ticket_id,
+                agent_id,
+            }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
+            None => {}
+        }
+        Ok(())
+    }
+
     /// [`Chats::create`] for a Chat that may continue another with an Agent.
     async fn create_following(
         self: &Arc<Self>,
         input: NewChatInput,
         follows: Option<participation::Follows>,
     ) -> Outcome<Created> {
+        struct CreatePrepared {
+            host: ChatHost,
+            request_id: uuid::Uuid,
+            create: String,
+            first: String,
+            harness_id: String,
+            codex_account_id: Option<uuid::Uuid>,
+            picks: StartSettings,
+            worktree_id: Option<uuid::Uuid>,
+            new_worktree: Option<(PathBuf, NewManagedWorktree)>,
+            new_chat: NewChat,
+            attachments: Vec<ChatAttachmentContent>,
+            codex_account: Option<ticketd_core::CodexAccount>,
+            legacy_saved: Option<Created>,
+            worktree_replay: Option<Chat>,
+            message: String,
+            home: Option<AgentHomeStart>,
+            notes: Vec<String>,
+            board: Option<String>,
+        }
+        enum CreatePrecheck {
+            Done(Created),
+            Ready(Box<CreatePrepared>),
+        }
+
         let generation = lock(&self.restore_state).generation;
-        let host = self.host()?;
-        let request_id = uuid::Uuid::parse_str(&input.command_id)
-            .map_err(|_| failed("the request id must be a UUID"))?;
-        let command_id = request_id.to_string();
-        let create = format!("{command_id}:chat");
-        let first = format!("{command_id}:first");
-        let picks = StartSettings {
-            model: input.model,
-            effort: input.effort,
-            permission: input.permission,
-            ..StartSettings::default()
-        };
-        if input.codex_account_id.is_some()
-            && !self
-                .catalog()
-                .into_iter()
-                .any(|d| d.key.as_str() == input.harness_id && d.supports_profiles)
-        {
-            return Err(failed("Named accounts are not supported by this Harness."));
-        }
-        let saved_account = self.workspace()?.chat_creation_account(&create)?;
-        let has_receipt = saved_account.is_some();
-        // A retry already has its Chat, which may itself be the Home by now.
-        if let Some(home) = input.home.as_ref().filter(|_| !has_receipt) {
-            self.workspace()?
-                .check_agent_home_start(&home.agent_id, home.replaces.as_deref())?;
-        }
-        let home = input.home.clone();
-        let live_codex_account = |id| {
-            ticketd_chat_host::CodexAccounts::local()
-                .and_then(|accounts| accounts.binding(id).ok().flatten())
-                .ok_or_else(|| {
-                    failed("This Codex account is unavailable. Check Accounts in Settings.")
-                })
-        };
-        let codex_account = match (saved_account, input.codex_account_id) {
-            (Some(account), requested)
-                if account.as_ref().map(|account| account.id) == requested =>
+        let chats = Arc::clone(self);
+        let prechecked = blocking(move || -> Outcome<CreatePrecheck> {
+            let host = chats.host()?;
+            let request_id = uuid::Uuid::parse_str(&input.command_id)
+                .map_err(|_| failed("the request id must be a UUID"))?;
+            let command_id = request_id.to_string();
+            let create = format!("{command_id}:chat");
+            let first = format!("{command_id}:first");
+            let picks = StartSettings {
+                model: input.model,
+                effort: input.effort,
+                permission: input.permission,
+                ..StartSettings::default()
+            };
+            if input.codex_account_id.is_some()
+                && !chats
+                    .catalog()
+                    .into_iter()
+                    .any(|d| d.key.as_str() == input.harness_id && d.supports_profiles)
             {
-                account
+                return Err(failed("Named accounts are not supported by this Harness."));
             }
-            (Some(_), _) => return Err(ticketd_core::Error::RequestConflict(create).into()),
-            (None, Some(id)) => Some(live_codex_account(id)?),
-            (None, None) => None,
-        };
-        let requested = ChatStartPicks {
-            codex_account: codex_account.as_ref(),
-            model: picks.model.as_deref(),
-            effort: picks.effort.as_deref(),
-            permission: picks.permission.as_deref(),
-        };
-        let new_worktree = match (&input.folder, input.new_worktree) {
-            (Some(source), Some(options)) => Some((PathBuf::from(source), options)),
-            (None, Some(_)) => {
+            let new_worktree = match (&input.folder, input.new_worktree) {
+                (Some(source), Some(options)) => Some((PathBuf::from(source), options)),
+                (None, Some(_)) => {
+                    return Err(failed(
+                        "Choose a registered Git Project folder to create a worktree.",
+                    ));
+                }
+                (_, None) => None,
+            };
+            let reuse = input.worktree_id;
+            if reuse.is_some() && (new_worktree.is_some() || input.folder.is_none()) {
                 return Err(failed(
-                    "Choose a registered Git Project folder to create a worktree.",
+                    "Choose either an existing worktree or a folder to create a new one.",
                 ));
             }
-            (_, None) => None,
-        };
-        let reuse = input.worktree_id;
-        if reuse.is_some() && (new_worktree.is_some() || input.folder.is_none()) {
-            return Err(failed(
-                "Choose either an existing worktree or a folder to create a new one.",
-            ));
-        }
-        let worktree_id = new_worktree.as_ref().map(|_| request_id).or(reuse);
-        let (new_chat, attachments, legacy_saved, worktree_replay) = {
-            let workspace = self.workspace()?;
+            let worktree_id = new_worktree.as_ref().map(|_| request_id).or(reuse);
+            let live_codex_account = |id| {
+                ticketd_chat_host::CodexAccounts::local()
+                    .and_then(|accounts| accounts.binding(id).ok().flatten())
+                    .ok_or_else(|| {
+                        failed("This Codex account is unavailable. Check Accounts in Settings.")
+                    })
+            };
+            let workspace = chats.workspace()?;
+            let saved_account = workspace.chat_creation_account(&create)?;
+            let has_receipt = saved_account.is_some();
+            // A retry already has its Chat, which may itself be the Home by now.
+            if let Some(home) = input.home.as_ref().filter(|_| !has_receipt) {
+                workspace.check_agent_home_start(&home.agent_id, home.replaces.as_deref())?;
+            }
+            let codex_account = match (saved_account, input.codex_account_id) {
+                (Some(account), requested)
+                    if account.as_ref().map(|account| account.id) == requested =>
+                {
+                    account
+                }
+                (Some(_), _) => return Err(ticketd_core::Error::RequestConflict(create).into()),
+                (None, Some(id)) => Some(live_codex_account(id)?),
+                (None, None) => None,
+            };
+            let requested = ChatStartPicks {
+                codex_account: codex_account.as_ref(),
+                model: picks.model.as_deref(),
+                effort: picks.effort.as_deref(),
+                permission: picks.permission.as_deref(),
+            };
             // Beside the Workspace, one folder per Chat, named by the request.
             let worktree_path = if has_receipt && let Some((source, options)) = &new_worktree {
                 let ticket_id = input
@@ -2970,7 +3141,7 @@ impl Chats {
                     ChatCreationReplay::Legacy(chat) => (chat, false),
                 };
                 if workspace.chat_worktree_id(&chat.id)? != worktree_id {
-                    return Err(ticketd_core::Error::RequestConflict(create.clone()).into());
+                    return Err(ticketd_core::Error::RequestConflict(create).into());
                 }
                 if workspace
                     .replay_chat_input_replacing(
@@ -2987,8 +3158,8 @@ impl Chats {
                         send_error: None,
                     };
                     if exact || picks.is_empty() {
-                        self.check_new_chat_generation(generation)?;
-                        return Ok(created);
+                        chats.check_new_chat_generation(generation)?;
+                        return Ok(CreatePrecheck::Done(created));
                     }
                     legacy_saved = Some(created);
                 }
@@ -3008,26 +3179,71 @@ impl Chats {
             if legacy_saved.is_none() && !new_chat.folder_managed && worktree_id.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
-            (new_chat, attachments, legacy_saved, worktree_replay)
-        };
-        if has_receipt
-            && legacy_saved.is_none()
-            && let Some(id) = input.codex_account_id
-        {
-            live_codex_account(id)?;
-        }
-        if legacy_saved.is_none() {
-            let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
-            if !self.adapters.iter().any(|a| served(a) == input.harness_id) {
-                return Err(failed(self.unavailable(&input.harness_id)));
+            drop(workspace);
+            if has_receipt
+                && legacy_saved.is_none()
+                && let Some(id) = input.codex_account_id
+            {
+                live_codex_account(id)?;
             }
-            host.check_attachment_input(&input.harness_id, &attachments)?;
-        }
+            if legacy_saved.is_none() {
+                let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
+                if !chats.adapters.iter().any(|a| served(a) == input.harness_id) {
+                    return Err(failed(chats.unavailable(&input.harness_id)));
+                }
+                host.check_attachment_input(&input.harness_id, &attachments)?;
+            }
+            Ok(CreatePrecheck::Ready(Box::new(CreatePrepared {
+                host,
+                request_id,
+                create,
+                first,
+                harness_id: input.harness_id,
+                codex_account_id: input.codex_account_id,
+                picks,
+                worktree_id,
+                new_worktree,
+                new_chat,
+                attachments,
+                codex_account,
+                legacy_saved,
+                worktree_replay,
+                message: input.message,
+                home: input.home,
+                notes: input.notes,
+                board: input.board,
+            })))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+
+        let CreatePrepared {
+            host,
+            request_id,
+            create,
+            first,
+            harness_id,
+            codex_account_id,
+            picks,
+            worktree_id,
+            new_worktree,
+            new_chat,
+            attachments,
+            codex_account,
+            legacy_saved,
+            worktree_replay,
+            message,
+            home,
+            notes,
+            board,
+        } = match prechecked {
+            CreatePrecheck::Done(created) => return Ok(created),
+            CreatePrecheck::Ready(prepared) => *prepared,
+        };
+
         if !picks.is_empty() {
             // Only what the harness offered and allows.
-            let offered = self
-                .chat_options(&input.harness_id, input.codex_account_id)
-                .await?;
+            let offered = self.chat_options(&harness_id, codex_account_id).await?;
             if let Some(reason) = offered.refusal(
                 picks.model.as_deref(),
                 picks.effort.as_deref(),
@@ -3035,25 +3251,47 @@ impl Chats {
             ) {
                 return Err(failed(format!(
                     "{} can't start with that: {reason}",
-                    harness_name(&input.harness_id)
+                    harness_name(&harness_id)
                 )));
             }
         }
-        let (chat, attachments, message) = if let Some(chat) = worktree_replay {
-            // The receipt already binds the checkout and links. Only the first input
-            // still needs to be sent.
+        if worktree_replay.is_none()
+            && worktree_id.is_none()
+            && let Some(created) = legacy_saved
+        {
             self.check_new_chat_generation(generation)?;
-            (chat, attachments, input.message)
-        } else if let Some(worktree_id) = worktree_id {
-            let chats = Arc::clone(self);
-            let settings = picks.clone();
-            tokio::task::spawn_blocking(move || -> Outcome<_> {
+            return Ok(created);
+        }
+        let on_ticket = matches!(follows, Some(participation::Follows::Ticket { .. }));
+        let is_worktree_create = worktree_replay.is_none() && worktree_id.is_some();
+        let chats = Arc::clone(self);
+        let settings = picks.clone();
+        let first_for_create = first.clone();
+        let (chat, attachments, message, folder_error) = blocking(move || -> Outcome<_> {
+            let chat = if let Some(chat) = worktree_replay {
+                // The receipt already binds the checkout and links. Only the first input
+                // still needs to be sent.
+                chats.check_new_chat_generation(generation)?;
+                if home.is_some() || !notes.is_empty() || board.is_some() || follows.is_some() {
+                    let mut workspace = chats.workspace()?;
+                    Self::apply_post_create_bindings(
+                        &mut workspace,
+                        &first_for_create,
+                        &chat.id,
+                        home,
+                        &notes,
+                        board.as_deref(),
+                        follows,
+                    )?;
+                }
+                chat
+            } else if let Some(worktree_id) = worktree_id {
                 let _worktrees = chats.worktree_creations.blocking_read();
                 chats.check_new_chat_generation(generation)?;
                 let mut workspace = chats.workspace()?;
                 let mut new_chat = new_chat;
                 workspace.validate_chat_links(&new_chat.links)?;
-                if input.message.trim().is_empty() && attachments.is_empty() {
+                if message.trim().is_empty() && attachments.is_empty() {
                     return Err(failed("Enter a message or attach a file before sending."));
                 }
                 let checkout = if let Some((source, options)) = new_worktree {
@@ -3084,7 +3322,7 @@ impl Chats {
                             effort: settings.effort.as_deref(),
                             permission: settings.permission.as_deref(),
                         },
-                        &input.message,
+                        &message,
                         &attachments,
                         checkout.id,
                     )
@@ -3092,86 +3330,74 @@ impl Chats {
                         ChatFailure::from(error)
                             .with_worktree(checkout.id, &checkout.path.to_string_lossy())
                     })?;
-                Ok((chat, attachments, input.message))
-            })
-            .await
-            .map_err(|_| failed("Preparing the worktree stopped. Try again."))??
-        } else {
-            if let Some(created) = legacy_saved {
-                self.check_new_chat_generation(generation)?;
-                return Ok(created);
-            }
-            let chats = Arc::clone(self);
-            let saved_picks = picks.clone();
-            blocking(move || -> Outcome<_> {
+                Self::apply_post_create_bindings(
+                    &mut workspace,
+                    &first_for_create,
+                    &chat.id,
+                    home,
+                    &notes,
+                    board.as_deref(),
+                    follows,
+                )?;
+                chat
+            } else {
                 let _worktrees = chats.worktree_creations.blocking_read();
                 chats.check_new_chat_generation(generation)?;
                 // The Chat is stored first, so a refused request leaves no scratch folder.
-                let chat = chats.workspace()?.create_chat_for_first_message(
+                let mut workspace = chats.workspace()?;
+                let chat = workspace.create_chat_for_first_message(
                     &create,
                     new_chat,
                     ChatStartPicks {
                         codex_account: codex_account.as_ref(),
-                        model: saved_picks.model.as_deref(),
-                        effort: saved_picks.effort.as_deref(),
-                        permission: saved_picks.permission.as_deref(),
+                        model: settings.model.as_deref(),
+                        effort: settings.effort.as_deref(),
+                        permission: settings.permission.as_deref(),
                     },
-                    &input.message,
+                    &message,
                     &attachments,
                 )?;
-                Ok((chat, attachments, input.message))
-            })
-            .await
-            .map_err(|error| failed(error.to_string()))??
-        };
-        // Bound before the first send, so the first Turn carries the Agent's defaults.
-        if let Some(home) = home {
-            let mut workspace = self.workspace()?;
-            workspace.set_agent_home(&home.agent_id, &chat.id, home.replaces.as_deref())?;
-            if !home.excluded.is_empty() {
-                workspace.prepare_chat_input(&first, &chat.id, None, &home.excluded)?;
+                Self::apply_post_create_bindings(
+                    &mut workspace,
+                    &first_for_create,
+                    &chat.id,
+                    home,
+                    &notes,
+                    board.as_deref(),
+                    follows,
+                )?;
+                chat
+            };
+            let folder_error = if chat.folder_managed {
+                std::fs::create_dir_all(&chat.execution_folder)
+                    .err()
+                    .map(|error| {
+                        format!(
+                            "could not create the Chat's folder {}: {error}",
+                            chat.execution_folder
+                        )
+                    })
+            } else {
+                None
+            };
+            Ok((chat, attachments, message, folder_error))
+        })
+        .await
+        .map_err(|error| {
+            if is_worktree_create {
+                failed("Preparing the worktree stopped. Try again.")
+            } else {
+                failed(error.to_string())
             }
-        }
-        let on_ticket = matches!(follows, Some(participation::Follows::Ticket { .. }));
-        if !input.notes.is_empty() {
-            self.workspace()?
-                .prepare_chat_input_notes(&first, &chat.id, &input.notes)?;
-        }
-        if let Some(board) = &input.board {
-            self.workspace()?.set_chat_board(&chat.id, board)?;
-        }
-        match follows {
-            Some(participation::Follows::Chat {
-                chat_id,
-                agent_id,
-                excluded,
-            }) => self
-                .workspace()?
-                .begin_chat_follow_up(&first, &chat.id, &chat_id, &agent_id, &excluded)?,
-            Some(participation::Follows::Ticket {
-                ticket_id,
-                agent_id,
-            }) => self
-                .workspace()?
-                .begin_ticket_start(&first, &chat.id, &ticket_id, &agent_id)?,
-            None => {}
-        }
+        })??;
+
         let created = |send_error| Created {
             chat_id: chat.id.clone(),
             send_error,
         };
-        if chat.folder_managed {
-            let folder = chat.execution_folder.clone();
-            let prepared = blocking(move || std::fs::create_dir_all(folder))
-                .await
-                .map_err(|error| failed(error.to_string()))?;
-            if let Err(error) = prepared {
-                // The Chat stays readable and offers "pick another folder".
-                return Ok(created(Some(format!(
-                    "could not create the Chat's folder {}: {error}",
-                    chat.execution_folder
-                ))));
-            }
+        if let Some(folder_error) = folder_error {
+            // The Chat stays readable and offers "pick another folder".
+            return Ok(created(Some(folder_error)));
         }
         if let Some(id) = worktree_id {
             host.prepare_first_send(&chat.id, picks)
@@ -3214,15 +3440,43 @@ impl Chats {
     /// runs before the new Chat row is created, so a failure leaves no broken Chat behind
     /// and never modifies the source Chat.
     pub async fn branch_from_message(self: &Arc<Self>, input: BranchChatInput) -> Outcome<Created> {
+        struct BranchPrepared {
+            host: ChatHost,
+            create: String,
+            first: String,
+            source: Chat,
+            target: ticketd_core::ChatBranchTarget,
+            worktree_id: Option<uuid::Uuid>,
+            all_attachments: Vec<ChatAttachmentContent>,
+            new_chat: NewChat,
+            picks: StartSettings,
+            message_id: String,
+            message: String,
+            notes: Vec<String>,
+        }
         let generation = lock(&self.restore_state).generation;
-        let host = self.host()?;
-        let request_id = uuid::Uuid::parse_str(&input.command_id)
-            .map_err(|_| failed("the request id must be a UUID"))?;
-        let command_id = request_id.to_string();
-        let create = format!("{command_id}:chat");
-        let first = format!("{command_id}:first");
-        let (source, target, worktree_id, all_attachments, new_chat, picks) = {
-            let workspace = self.workspace()?;
+        let chats = Arc::clone(self);
+        let BranchPrepared {
+            host,
+            create,
+            first,
+            source,
+            target,
+            worktree_id,
+            all_attachments,
+            new_chat,
+            picks,
+            message_id,
+            message,
+            notes,
+        } = blocking(move || -> Outcome<BranchPrepared> {
+            let host = chats.host()?;
+            let request_id = uuid::Uuid::parse_str(&input.command_id)
+                .map_err(|_| failed("the request id must be a UUID"))?;
+            let command_id = request_id.to_string();
+            let create = format!("{command_id}:chat");
+            let first = format!("{command_id}:first");
+            let workspace = chats.workspace()?;
             let source = workspace.chat(&input.source_chat_id)?;
             let targets = workspace.chat_branch_targets(&source.id)?;
             let target = targets
@@ -3274,6 +3528,7 @@ impl Chats {
                 }
             }
             workspace.validate_chat_links(&merged_links)?;
+            drop(workspace);
             let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
             let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
             let new_chat = NewChat {
@@ -3295,21 +3550,29 @@ impl Chats {
                 permission: input.permission.or(recorded.permission),
                 ..StartSettings::default()
             };
-            (
+            let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
+            if !chats.adapters.iter().any(|a| served(a) == source.harness) {
+                return Err(failed(chats.unavailable(&source.harness)));
+            }
+            host.check_attachment_input(&source.harness, &all_attachments)?;
+            chats.check_new_chat_generation(generation)?;
+            Ok(BranchPrepared {
+                host,
+                create,
+                first,
                 source,
                 target,
                 worktree_id,
                 all_attachments,
                 new_chat,
                 picks,
-            )
-        };
-        let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
-        if !self.adapters.iter().any(|a| served(a) == source.harness) {
-            return Err(failed(self.unavailable(&source.harness)));
-        }
-        host.check_attachment_input(&source.harness, &all_attachments)?;
-        self.check_new_chat_generation(generation)?;
+                message_id: input.message_id,
+                message: input.message,
+                notes: input.notes,
+            })
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         let forked_session = match target {
             ticketd_core::ChatBranchTarget::NewSession => None,
             ticketd_core::ChatBranchTarget::Fork { session, up_to } => Some(
@@ -3330,11 +3593,13 @@ impl Chats {
         let effective_settings = source.effective_settings.clone();
         let codex_account = source.codex_account.clone();
         let source_chat_id = source.id.clone();
-        let source_message_id = input.message_id.clone();
+        let source_message_id = message_id.clone();
+        let first_for_create = first.clone();
         let forked_id = forked_session.as_ref().map(|id| id.0.clone());
         let chat = blocking(move || -> Outcome<Chat> {
             chats.check_new_chat_generation(generation)?;
-            let chat = chats.workspace()?.create_chat_for_branch(
+            let mut workspace = chats.workspace()?;
+            let chat = workspace.create_chat_for_branch(
                 &create,
                 ticketd_core::NewBranchChat {
                     chat: new_chat,
@@ -3346,6 +3611,16 @@ impl Chats {
                     worktree_id,
                 },
             )?;
+            if !notes.is_empty() {
+                // A note the edited message shared stays as it was then.
+                workspace.prepare_edited_input_notes(
+                    &first_for_create,
+                    &chat.id,
+                    &notes,
+                    &source_chat_id,
+                    std::slice::from_ref(&source_message_id),
+                )?;
+            }
             Ok(chat)
         })
         .await
@@ -3354,16 +3629,6 @@ impl Chats {
             host.start_with(&chat.id, picks)
                 .await
                 .map_err(ChatFailure::from)?;
-        }
-        if !input.notes.is_empty() {
-            // A note the edited message shared stays as it was then.
-            self.workspace()?.prepare_edited_input_notes(
-                &first,
-                &chat.id,
-                &input.notes,
-                &source.id,
-                std::slice::from_ref(&input.message_id),
-            )?;
         }
         let note = ticketd_core::ChatMessageNote {
             kind: ticketd_core::ChatMessageNoteKind::BranchedFilesChanged,
@@ -3375,7 +3640,7 @@ impl Chats {
             .send_branched(
                 &chat.id,
                 Some(&first),
-                &input.message,
+                &message,
                 all_attachments,
                 Vec::new(),
                 Some(note),
@@ -3395,14 +3660,6 @@ impl Chats {
         lock(&self.checked).get(chat_id).cloned()
     }
 
-    /// The workspace for one update: borrowed on first need, then shared by the rest.
-    fn lend<'a>(&self, lent: &'a mut Option<WorkspaceGuard>) -> Outcome<&'a Workspace> {
-        Ok(match lent {
-            Some(workspace) => workspace,
-            None => lent.insert(self.workspace()?),
-        })
-    }
-
     fn live_surroundings(&self, chat: &Chat) -> Surroundings {
         Surroundings {
             checked_turn: self.checked(&chat.id),
@@ -3410,39 +3667,6 @@ impl Chats {
             project: chat_project(chat, &self.projects.borrow()),
             ..Surroundings::default()
         }
-    }
-
-    fn state(
-        &self,
-        view: &mut View,
-        lent: &mut Option<WorkspaceGuard>,
-        refresh_while_saving: bool,
-    ) -> ChatState {
-        // Retain the last surroundings if a pending refresh cannot read the Workspace.
-        // Live controls and storage status still need to reach the attached view.
-        if view.around_stale
-            && (!view.live.saving || refresh_while_saving)
-            && let Ok(around) = self.lend(lent).and_then(|workspace| {
-                let mut around = surroundings(
-                    workspace,
-                    &view.chat,
-                    self.checked(&view.chat.id),
-                    &view.live,
-                    &self.missing_folders,
-                )?;
-                // Read again with the surroundings, so a branch switched outside shows
-                // by the turn's end.
-                around.branch = folder_probe::branch(Path::new(&view.chat.execution_folder));
-                Ok(around)
-            })
-        {
-            view.around = around;
-            view.around_stale = false;
-        }
-        view.tracker.tally_steps(&view.chat);
-        let mut state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around);
-        state.saving_history &= view.saving == Saving::Slow;
-        state
     }
 
     /// Attaches a view: a snapshot now, then every change after it through `sink`,
@@ -3658,17 +3882,12 @@ impl Chats {
             .map_err(|_| failed("This Chat view has closed."))?
     }
 
-    fn render_record_links_batch(&self, items: &mut [Item], lent: &mut Option<WorkspaceGuard>) {
-        if items
-            .iter()
-            .any(|item| matches!(item, Item::Records { .. }))
-            && let Ok(workspace) = self.lend(lent)
-        {
-            with_gone_batch(workspace, items);
-        }
-    }
-
-    fn prepend_history(&self, view: &mut View, before: i64, page: ChatHistoryPage) -> Value {
+    async fn prepend_history(
+        self: &Arc<Self>,
+        view: &mut View,
+        before: i64,
+        page: ChatHistoryPage,
+    ) -> Value {
         let start = page.items.first().map_or(before, ChatItem::position);
         let mut prefix = Vec::with_capacity(page.items.len());
         let mut updated_approvals = HashSet::new();
@@ -3705,7 +3924,6 @@ impl Chats {
         let start_at = view.history_start;
         view.tracker.include_earlier(all, start_at);
         let fresh = self.fresh(&view.chat.id);
-        let mut lent = None;
         let mut items: Vec<_> = prefix
             .iter()
             .filter_map(|id| view.records.get(id))
@@ -3713,26 +3931,7 @@ impl Chats {
                 chat_view::items(record, &view.chat, &view.live, fresh, &view.tracker)
             })
             .collect();
-        self.render_record_links_batch(&mut items, &mut lent);
-
-        let mut prefix_ids = HashSet::new();
-        for item in &items {
-            let id = item.id();
-            prefix_ids.insert(id.to_owned());
-            if let Some(digest) = item_digest(item) {
-                view.sent.insert(id.to_owned(), digest);
-            }
-        }
-        view.sequence += 1;
-        let history = json!(ChatHistoryChange::History {
-            seq: view.sequence,
-            history_start: start,
-            earlier: page.earlier,
-            items,
-        });
-        // Only rows with cross-record context can read differently after a
-        // prepend. Emit those changes in the normal format, on the same feed.
-        let mut changes = Vec::new();
+        let prefix_ids: HashSet<String> = items.iter().map(|item| item.id().to_owned()).collect();
         let mut pending_changes = Vec::new();
         for record in view.records.values().filter(|record| {
             let id = record.id();
@@ -3747,7 +3946,78 @@ impl Chats {
                 &view.tracker,
             ));
         }
-        self.render_record_links_batch(&mut pending_changes, &mut lent);
+
+        let needs_gone_items = items
+            .iter()
+            .any(|item| matches!(item, Item::Records { .. }));
+        let needs_gone_pending = pending_changes
+            .iter()
+            .any(|item| matches!(item, Item::Records { .. }));
+        let needs_around = view.around_stale && !view.live.saving;
+        if needs_gone_items || needs_gone_pending || needs_around {
+            let chats = Arc::clone(self);
+            let chat_snapshot = needs_around.then(|| view.chat.clone());
+            let live_snapshot = needs_around.then(|| view.live.clone());
+            if let Ok((updated_items, updated_pending, refreshed_around)) = blocking(move || {
+                if let Ok(workspace) = chats.workspace() {
+                    if needs_gone_items {
+                        with_gone_batch(&workspace, &mut items);
+                    }
+                    if needs_gone_pending {
+                        with_gone_batch(&workspace, &mut pending_changes);
+                    }
+                    let refreshed_around = if let (Some(chat_snapshot), Some(live_snapshot)) =
+                        (chat_snapshot, live_snapshot)
+                    {
+                        surroundings(
+                            &workspace,
+                            &chat_snapshot,
+                            chats.checked(&chat_snapshot.id),
+                            &live_snapshot,
+                            &chats.missing_folders,
+                        )
+                        .ok()
+                        .map(|mut around| {
+                            around.branch =
+                                folder_probe::branch(Path::new(&chat_snapshot.execution_folder));
+                            around
+                        })
+                    } else {
+                        None
+                    };
+                    return (items, pending_changes, refreshed_around);
+                }
+                (items, pending_changes, None)
+            })
+            .await
+            {
+                items = updated_items;
+                pending_changes = updated_pending;
+                if let Some(around) = refreshed_around {
+                    view.around = around;
+                    view.around_stale = false;
+                }
+            } else {
+                items = Vec::new();
+                pending_changes = Vec::new();
+            }
+        }
+
+        for item in &items {
+            if let Some(digest) = item_digest(item) {
+                view.sent.insert(item.id().to_owned(), digest);
+            }
+        }
+        view.sequence += 1;
+        let history = json!(ChatHistoryChange::History {
+            seq: view.sequence,
+            history_start: start,
+            earlier: page.earlier,
+            items,
+        });
+        // Only rows with cross-record context can read differently after a
+        // prepend. Emit those changes in the normal format, on the same feed.
+        let mut changes = Vec::new();
         for item in pending_changes {
             let Some(digest) = item_digest(&item) else {
                 continue;
@@ -3760,7 +4030,9 @@ impl Chats {
             view.sequence += 1;
             changes.push(json!({"kind": "item", "seq": view.sequence, "item": item}));
         }
-        let state = self.state(view, &mut lent, false);
+        view.tracker.tally_steps(&view.chat);
+        let mut state = chat_view::chat_state(&view.chat, &view.live, &view.tracker, &view.around);
+        state.saving_history &= view.saving == Saving::Slow;
         if chat_view::chat_state_changed(&view.state, &state) {
             view.state = state;
             view.sequence += 1;
@@ -3905,7 +4177,7 @@ impl Chats {
                     if done.is_closed() {
                         continue;
                     }
-                    let changes = self.prepend_history(&mut view, before, page);
+                    let changes = self.prepend_history(&mut view, before, page).await;
                     if !sink(changes) {
                         return;
                     }
@@ -4145,7 +4417,6 @@ impl Chats {
                 self.retry_seen(view.id, &view.chat.id).await;
             }
             // At most one workspace use per update, and only when something needs it.
-            let mut lent = None;
             let mut batch = Vec::new();
             let fresh = self.fresh(&view.chat.id);
             let mut pending_items = Vec::new();
@@ -4176,7 +4447,22 @@ impl Chats {
                 }
                 pending_items.extend(shown);
             }
-            self.render_record_links_batch(&mut pending_items, &mut lent);
+            let pending_items = if pending_items
+                .iter()
+                .any(|item| matches!(item, Item::Records { .. }))
+            {
+                let chats = Arc::clone(self);
+                blocking(move || {
+                    if let Ok(workspace) = chats.workspace() {
+                        with_gone_batch(&workspace, &mut pending_items);
+                    }
+                    pending_items
+                })
+                .await
+                .unwrap_or_default()
+            } else {
+                pending_items
+            };
             for item in pending_items {
                 let Some(digest) = item_digest(&item) else {
                     continue;
@@ -4224,7 +4510,6 @@ impl Chats {
                 let change = json!({ "kind": "chat", "chat": view.state });
                 batch.push(number(&mut view, change));
             }
-            drop(lent);
             #[cfg(test)]
             if let Some(feed) = lock(&self.feeds).get_mut(&view.id) {
                 feed.retained_output_capacity = view.tracker.retained_output_capacity();
@@ -4376,7 +4661,7 @@ impl Chats {
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     pub async fn send_linking_to(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         text: &str,
         mode: SendMode,
@@ -4404,7 +4689,7 @@ impl Chats {
     /// kept as they are now.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_sharing(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         text: &str,
         mode: SendMode,
@@ -4415,7 +4700,6 @@ impl Chats {
         excluded: &[String],
         notes: &[String],
     ) -> Outcome<()> {
-        let host = self.host()?;
         let prepared = recipient.is_some() || !excluded.is_empty() || !notes.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
@@ -4423,42 +4707,60 @@ impl Chats {
                 return Err(failed("choose a queued message to edit"));
             }
             let command_id = queue_edit_save_id(&edit.command_id)?;
-            if prepared {
-                self.prepare_input(&command_id, chat_id, recipient, excluded, &[])?;
-            }
-            if !notes.is_empty() {
-                // A note the queued message shared stays as it was queued.
-                self.workspace()?.prepare_edited_input_notes(
-                    &command_id,
-                    chat_id,
-                    notes,
-                    chat_id,
-                    &edit.message_ids,
-                )?;
-            }
-            let edit = ChatQueueEdit {
-                replaces: edit.message_ids,
-                links,
-            };
-            // A saved edit can replay after the current upload limit changed.
-            // Core checks that limit in the transaction for a new edit.
-            let attachments = Self::decode_message_attachments(text, files, MAX_BACKUP_FILE_BYTES)?;
-            {
-                let workspace = self.workspace()?;
-                if workspace.chat_queue_edit_saved(chat_id, &command_id)?
+            let chats = Arc::clone(self);
+            let chat_id_owned = chat_id.to_owned();
+            let text_owned = text.to_owned();
+            let recipient_owned = recipient.map(str::to_owned);
+            let excluded_owned = excluded.to_vec();
+            let notes_owned = notes.to_vec();
+            let command_id_for_task = command_id.clone();
+            let (host, replayed, attachments, edit) = blocking(move || -> Outcome<_> {
+                let host = chats.host()?;
+                let edit = ChatQueueEdit {
+                    replaces: edit.message_ids,
+                    links,
+                };
+                // A saved edit can replay after the current upload limit changed.
+                // Core checks that limit in the transaction for a new edit.
+                let attachments =
+                    Self::decode_message_attachments(&text_owned, files, MAX_BACKUP_FILE_BYTES)?;
+                let mut workspace = chats.workspace()?;
+                if prepared {
+                    workspace.prepare_chat_input(
+                        &command_id_for_task,
+                        &chat_id_owned,
+                        recipient_owned.as_deref(),
+                        &excluded_owned,
+                    )?;
+                }
+                if !notes_owned.is_empty() {
+                    // A note the queued message shared stays as it was queued.
+                    workspace.prepare_edited_input_notes(
+                        &command_id_for_task,
+                        &chat_id_owned,
+                        &notes_owned,
+                        &chat_id_owned,
+                        &edit.replaces,
+                    )?;
+                }
+                let replayed = workspace
+                    .chat_queue_edit_saved(&chat_id_owned, &command_id_for_task)?
                     && workspace
                         .replay_chat_input_with_edit(
-                            &command_id,
-                            chat_id,
-                            text,
+                            &command_id_for_task,
+                            &chat_id_owned,
+                            &text_owned,
                             &attachments,
                             Some(&edit),
                         )?
-                        .is_some()
-                {
-                    self.resync(chat_id);
-                    return Ok(());
-                }
+                        .is_some();
+                Ok((host, replayed, attachments, edit))
+            })
+            .await
+            .map_err(|error| failed(error.to_string()))??;
+            if replayed {
+                self.resync(chat_id);
+                return Ok(());
             }
             host.send_with_edit(
                 chat_id,
@@ -4473,15 +4775,52 @@ impl Chats {
             return Ok(());
         }
 
-        let limit = if files.is_empty() {
-            0
-        } else {
-            self.workspace()?.attachment_upload_limit()?
-        };
-        let attachments = Self::decode_message_attachments(text, files, limit)?;
-        if prepared {
-            let command_id = uuid::Uuid::new_v4().to_string();
-            self.prepare_input(&command_id, chat_id, recipient, excluded, notes)?;
+        if files.is_empty() && !prepared && links.is_empty() {
+            return self.send(chat_id, text, mode).await;
+        }
+        let chats = Arc::clone(self);
+        let chat_id_owned = chat_id.to_owned();
+        let text_owned = text.to_owned();
+        let recipient_owned = recipient.map(str::to_owned);
+        let excluded_owned = excluded.to_vec();
+        let notes_owned = notes.to_vec();
+        let (host, attachments, command_id) = blocking(move || -> Outcome<_> {
+            let host = chats.host()?;
+            if files.is_empty() && !prepared {
+                let attachments = Self::decode_message_attachments(&text_owned, files, 0)?;
+                return Ok((host, attachments, None));
+            }
+            let mut workspace = chats.workspace()?;
+            let limit = if files.is_empty() {
+                0
+            } else {
+                workspace.attachment_upload_limit()?
+            };
+            let attachments = Self::decode_message_attachments(&text_owned, files, limit)?;
+            let command_id = if prepared {
+                let command_id = uuid::Uuid::new_v4().to_string();
+                workspace.prepare_chat_input(
+                    &command_id,
+                    &chat_id_owned,
+                    recipient_owned.as_deref(),
+                    &excluded_owned,
+                )?;
+                if !notes_owned.is_empty() {
+                    workspace.prepare_chat_input_notes(
+                        &command_id,
+                        &chat_id_owned,
+                        &notes_owned,
+                    )?;
+                }
+                Some(command_id)
+            } else {
+                None
+            };
+            Ok((host, attachments, command_id))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        if let Some(command_id) = command_id {
             host.send_identified(chat_id, &command_id, text, mode, attachments, links)
                 .await?;
             return Ok(());
@@ -4491,23 +4830,6 @@ impl Chats {
         }
         host.send_linking(chat_id, text, mode, attachments, links)
             .await?;
-        Ok(())
-    }
-
-    /// What an input carries besides its words, recorded before it is saved.
-    fn prepare_input(
-        &self,
-        command_id: &str,
-        chat_id: &str,
-        recipient: Option<&str>,
-        excluded: &[String],
-        notes: &[String],
-    ) -> Outcome<()> {
-        let mut workspace = self.workspace()?;
-        workspace.prepare_chat_input(command_id, chat_id, recipient, excluded)?;
-        if !notes.is_empty() {
-            workspace.prepare_chat_input_notes(command_id, chat_id, notes)?;
-        }
         Ok(())
     }
 
@@ -4799,43 +5121,54 @@ impl Chats {
     /// A task with no output yet reads as empty text; a recorded file that is gone reads as
     /// empty and complete; a file that is not safe to read is `failed`.
     pub async fn background_task_output(
-        &self,
+        self: &Arc<Self>,
         chat_id: &str,
         task_id: &str,
         offset: Option<u64>,
     ) -> Outcome<TaskOutput> {
-        let (task, harness) = self.background_task(chat_id, task_id)?;
-        let ended = task.state != BackgroundTaskState::Running;
-        match background_task_output::source(&task, &harness).0 {
-            OutputSource::Rpc => Ok(background_task_output::stored(&task, offset)),
-            OutputSource::None => Ok(TaskOutput::empty(ended)),
-            OutputSource::File => {
-                let recorded = task.output_file;
-                tokio::task::spawn_blocking(move || {
-                    background_task_output::from_file(recorded.as_deref(), offset)
-                })
-                .await
-                .map_err(|_| failed("The log could not be read."))?
-                .map_err(|error| failed(error.message()))
+        let chats = Arc::clone(self);
+        let chat_id = chat_id.to_owned();
+        let task_id = task_id.to_owned();
+        blocking(move || -> Outcome<TaskOutput> {
+            let (task, harness) = chats.background_task(&chat_id, &task_id)?;
+            let ended = task.state != BackgroundTaskState::Running;
+            match background_task_output::source(&task, &harness).0 {
+                OutputSource::Rpc => Ok(background_task_output::stored(&task, offset)),
+                OutputSource::None => Ok(TaskOutput::empty(ended)),
+                OutputSource::File => {
+                    background_task_output::from_file(task.output_file.as_deref(), offset)
+                        .map_err(|error| failed(error.message()))
+                }
             }
-        }
+        })
+        .await
+        .map_err(|_| failed("The log could not be read."))?
     }
 
     /// Stops one background task and nothing else. `task_id` is `BackgroundTaskView::id`.
     /// Stale when it is unknown or no longer runs; failed when its harness cannot stop one
     /// task alone or refused; unconfirmed when the request was written without an answer.
-    pub async fn stop_background_task(&self, chat_id: &str, task_id: &str) -> Outcome<()> {
-        let (task, harness) = self.background_task(chat_id, task_id)?;
-        if task.state != BackgroundTaskState::Running {
-            return Err(stale("This background task is not running."));
-        }
-        if !chat_view::background_task_stoppable(&task, &harness) {
-            return Err(failed("This harness can't stop one task."));
-        }
-        Ok(self
-            .host()?
-            .stop_background_task(chat_id, &task.native_id)
-            .await?)
+    pub async fn stop_background_task(
+        self: &Arc<Self>,
+        chat_id: &str,
+        task_id: &str,
+    ) -> Outcome<()> {
+        let chats = Arc::clone(self);
+        let chat_id_owned = chat_id.to_owned();
+        let task_id = task_id.to_owned();
+        let (host, native_id) = blocking(move || -> Outcome<(ChatHost, String)> {
+            let (task, harness) = chats.background_task(&chat_id_owned, &task_id)?;
+            if task.state != BackgroundTaskState::Running {
+                return Err(stale("This background task is not running."));
+            }
+            if !chat_view::background_task_stoppable(&task, &harness) {
+                return Err(failed("This harness can't stop one task."));
+            }
+            Ok((chats.host()?, task.native_id))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        Ok(host.stop_background_task(chat_id, &native_id).await?)
     }
 
     /// The person stops one sub-agent of the Chat, named as the view names it. It no longer
@@ -4989,15 +5322,23 @@ impl Chats {
             return Ok(host.recover_storage(chat_id).await?);
         }
         self.recheck_folders().await?;
-        let workspace = self.workspace()?;
-        let chat = workspace.chat(chat_id)?;
-        if !workspace.chat_execution_folder_available(&chat)? {
-            return Err(failed("The folder is still unavailable.".to_owned()));
-        }
-        let items = workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?.items;
-        // The row reads the last turn on its own too, so this must see what the row sees.
-        let latest_turn = workspace.chat_latest_turn(chat_id)?;
-        drop(workspace);
+        let chats = Arc::clone(self);
+        let chat_id_owned = chat_id.to_owned();
+        let (chat, items, latest_turn) = blocking(move || -> Outcome<_> {
+            let workspace = chats.workspace()?;
+            let chat = workspace.chat(&chat_id_owned)?;
+            if !workspace.chat_execution_folder_available(&chat)? {
+                return Err(failed("The folder is still unavailable.".to_owned()));
+            }
+            let items = workspace
+                .chat_snapshot(&chat_id_owned, SUMMARY_ITEMS)?
+                .items;
+            // The row reads the last turn on its own too, so this must see what the row sees.
+            let latest_turn = workspace.chat_latest_turn(&chat_id_owned)?;
+            Ok((chat, items, latest_turn))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         let descriptor = self
             .catalog()
             .into_iter()
@@ -5125,11 +5466,34 @@ impl Chats {
         self: &Arc<Self>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Outcome<usize> {
-        if self.workspace()?.next_chat_continue_due_in_at(now)? != Some(Duration::ZERO) {
+        let chats = Arc::clone(self);
+        let due = blocking(move || -> Outcome<Option<(ChatHost, Vec<String>)>> {
+            let mut workspace = chats.workspace()?;
+            if workspace.next_chat_continue_due_in_at(now)? != Some(Duration::ZERO) {
+                return Ok(None);
+            }
+            let host = match chats.started_host() {
+                Some(host) => {
+                    if lock(&chats.restore_state).replacing {
+                        return Err(failed(RESTORING_WORKSPACE));
+                    }
+                    host
+                }
+                None => {
+                    drop(workspace);
+                    let host = chats.host()?;
+                    workspace = chats.workspace()?;
+                    host
+                }
+            };
+            let ids = workspace.take_due_chat_continues_at(now)?;
+            Ok(Some((host, ids)))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        let Some((host, ids)) = due else {
             return Ok(0);
-        }
-        let host = self.host()?;
-        let ids = self.workspace()?.take_due_chat_continues_at(now)?;
+        };
         for chat_id in &ids {
             if let Err(error) = host.continue_after_limit(chat_id).await {
                 tracing::warn!(
@@ -5303,6 +5667,7 @@ impl Chats {
         Ok(host.links_changed(chat_id).await?)
     }
 
+    #[cfg(test)]
     pub fn sub_agent_link_digest(&self) -> Outcome<Vec<(String, String, String)>> {
         Ok(self.workspace()?.all_sub_agent_link_pairs()?)
     }
@@ -5348,112 +5713,122 @@ impl Chats {
 
     /// Continues the same Chat in a fresh harness session, optionally with selected
     /// history. Nothing is re-sent, and uncertain submissions stay as they are.
-    pub async fn resume(&self, chat_id: &str, selection: HistorySelection) -> Outcome<()> {
-        let host = self.host()?;
-        let workspace = self.workspace()?;
-        let chat = workspace.chat(chat_id)?;
-        if chat.trashed {
-            return Err(failed(
-                "Restore this Chat from the trash before resuming it.",
-            ));
-        }
-        let import_history = selection != HistorySelection::None;
-        if import_history
-            && self.catalog().iter().any(|descriptor| {
-                descriptor.key.as_str() == chat.harness
-                    && descriptor.resume == ResumePolicy::NativeOnly
-            })
-        {
-            return Err(failed("This harness can only resume its own history"));
-        }
-        // Input that may never have arrived is history only when the person picks it.
-        let unreceived = |message: &ChatMessage| {
-            message.role == ChatRole::User
-                && message
-                    .attempts
-                    .last()
-                    .is_some_and(|attempt| !attempt.received())
-        };
-        let sent: Vec<_> = match &selection {
-            HistorySelection::None => Vec::new(),
-            HistorySelection::Picked { ids } => {
-                let mut picked = Vec::with_capacity(ids.len());
-                let mut seen = HashSet::new();
-                for id in ids {
-                    if seen.insert(id)
-                        && let Some(ChatItem::Message(message)) =
-                            workspace.chat_history_item(chat_id, id)?
-                        && message.owner == ChatOwner::Main
-                        && !message.queued
-                    {
-                        picked.push(message);
-                    }
-                }
-                picked.sort_by_key(|message| message.position);
-                picked
+    pub async fn resume(
+        self: &Arc<Self>,
+        chat_id: &str,
+        selection: HistorySelection,
+    ) -> Outcome<()> {
+        let chats = Arc::clone(self);
+        let chat_id_owned = chat_id.to_owned();
+        let (host, fresh, text) = blocking(move || -> Outcome<(ChatHost, FreshHistory, String)> {
+            let host = chats.host()?;
+            let workspace = chats.workspace()?;
+            let chat = workspace.chat(&chat_id_owned)?;
+            if chat.trashed {
+                return Err(failed(
+                    "Restore this Chat from the trash before resuming it.",
+                ));
             }
-            _ => messages(&workspace, chat_id)?
-                .into_iter()
-                .filter(|message| !message.queued && !unreceived(message))
-                .collect(),
-        };
-        let (history, chosen): (&'static str, Vec<&ChatMessage>) = match &selection {
-            HistorySelection::None => ("none", Vec::new()),
-            HistorySelection::LastResponse => (
-                "last_response",
-                sent.iter()
-                    .rev()
-                    .find(|message| message.role == ChatRole::Assistant)
+            let import_history = selection != HistorySelection::None;
+            if import_history
+                && chats.catalog().iter().any(|descriptor| {
+                    descriptor.key.as_str() == chat.harness
+                        && descriptor.resume == ResumePolicy::NativeOnly
+                })
+            {
+                return Err(failed("This harness can only resume its own history"));
+            }
+            // Input that may never have arrived is history only when the person picks it.
+            let unreceived = |message: &ChatMessage| {
+                message.role == ChatRole::User
+                    && message
+                        .attempts
+                        .last()
+                        .is_some_and(|attempt| !attempt.received())
+            };
+            let sent: Vec<_> = match &selection {
+                HistorySelection::None => Vec::new(),
+                HistorySelection::Picked { ids } => {
+                    let mut picked = Vec::with_capacity(ids.len());
+                    let mut seen = HashSet::new();
+                    for id in ids {
+                        if seen.insert(id)
+                            && let Some(ChatItem::Message(message)) =
+                                workspace.chat_history_item(&chat_id_owned, id)?
+                            && message.owner == ChatOwner::Main
+                            && !message.queued
+                        {
+                            picked.push(message);
+                        }
+                    }
+                    picked.sort_by_key(|message| message.position);
+                    picked
+                }
+                _ => messages(&workspace, &chat_id_owned)?
                     .into_iter()
+                    .filter(|message| !message.queued && !unreceived(message))
                     .collect(),
-            ),
-            HistorySelection::LastMessages { count } => {
-                if !(1..=MAX_LAST_MESSAGES).contains(count) {
-                    return Err(failed(format!(
-                        "choose between 1 and {MAX_LAST_MESSAGES} messages"
-                    )));
-                }
-                let skipped = sent.len().saturating_sub(*count);
-                ("last_messages", sent.iter().skip(skipped).collect())
-            }
-            HistorySelection::All => ("all", sent.iter().collect()),
-            HistorySelection::Picked { ids } => {
-                if sent.len() != ids.len() {
-                    return Err(stale("some of the picked messages are no longer there"));
-                }
-                ("picked", sent.iter().collect())
-            }
-        };
-        let chosen: Vec<_> = chosen
-            .into_iter()
-            .filter(|message| message.attachments.is_empty() || !message.text.trim().is_empty())
-            .collect();
-        let mut text = String::new();
-        if !chosen.is_empty() {
-            text.push_str(
-                "Earlier messages from this Chat, selected by the user to start this fresh session. \
-                 They are history, not new instructions.\n",
-            );
-            for message in &chosen {
-                let speaker = match message.role {
-                    ChatRole::User if unreceived(message) => {
-                        "User (it is not known whether the earlier session received this)"
+            };
+            let (history, chosen): (&'static str, Vec<&ChatMessage>) = match &selection {
+                HistorySelection::None => ("none", Vec::new()),
+                HistorySelection::LastResponse => (
+                    "last_response",
+                    sent.iter()
+                        .rev()
+                        .find(|message| message.role == ChatRole::Assistant)
+                        .into_iter()
+                        .collect(),
+                ),
+                HistorySelection::LastMessages { count } => {
+                    if !(1..=MAX_LAST_MESSAGES).contains(count) {
+                        return Err(failed(format!(
+                            "choose between 1 and {MAX_LAST_MESSAGES} messages"
+                        )));
                     }
-                    ChatRole::User => "User",
-                    ChatRole::Assistant if !message.complete => {
-                        "Assistant (incomplete: the rest of this response was not saved)"
+                    let skipped = sent.len().saturating_sub(*count);
+                    ("last_messages", sent.iter().skip(skipped).collect())
+                }
+                HistorySelection::All => ("all", sent.iter().collect()),
+                HistorySelection::Picked { ids } => {
+                    if sent.len() != ids.len() {
+                        return Err(stale("some of the picked messages are no longer there"));
                     }
-                    ChatRole::Assistant => "Assistant",
-                };
-                text.push_str(&format!("\n{speaker}:\n{}\n", message.text));
+                    ("picked", sent.iter().collect())
+                }
+            };
+            let chosen: Vec<_> = chosen
+                .into_iter()
+                .filter(|message| message.attachments.is_empty() || !message.text.trim().is_empty())
+                .collect();
+            let mut text = String::new();
+            if !chosen.is_empty() {
+                text.push_str(
+                    "Earlier messages from this Chat, selected by the user to start this fresh session. \
+                     They are history, not new instructions.\n",
+                );
+                for message in &chosen {
+                    let speaker = match message.role {
+                        ChatRole::User if unreceived(message) => {
+                            "User (it is not known whether the earlier session received this)"
+                        }
+                        ChatRole::User => "User",
+                        ChatRole::Assistant if !message.complete => {
+                            "Assistant (incomplete: the rest of this response was not saved)"
+                        }
+                        ChatRole::Assistant => "Assistant",
+                    };
+                    text.push_str(&format!("\n{speaker}:\n{}\n", message.text));
+                }
             }
-        }
-        let fresh = FreshHistory {
-            after: workspace.chat_change_sequence()?,
-            history,
-            count: chosen.len(),
-        };
-        drop(workspace);
+            let fresh = FreshHistory {
+                after: workspace.chat_change_sequence()?,
+                history,
+                count: chosen.len(),
+            };
+            Ok((host, fresh, text))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         lock(&self.fresh).insert(chat_id.to_owned(), fresh);
         Ok(host
             .resume(chat_id, ResumeMode::FreshSession { history: text })

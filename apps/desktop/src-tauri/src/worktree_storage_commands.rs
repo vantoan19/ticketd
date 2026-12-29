@@ -91,17 +91,101 @@ pub async fn worktree_storage_list() -> Result<Vec<StorageWorktree>, BridgeFailu
     .map_err(BridgeFailure::from)?
 }
 
+fn clone_measurement(measurement: &WorktreeStorageMeasurement) -> WorktreeStorageMeasurement {
+    WorktreeStorageMeasurement {
+        size_bytes: measurement.size_bytes,
+        size_complete: measurement.size_complete,
+        last_file_edit: measurement.last_file_edit,
+        edit_complete: measurement.edit_complete,
+    }
+}
+
 #[tauri::command]
 pub async fn worktree_storage_measure(
     ids: Vec<Uuid>,
 ) -> Result<Vec<StorageMeasurement>, BridgeFailure> {
     blocking(move || {
-        ids.into_iter()
-            .map(|id| {
-                let measurement = open_workspace()?.measure_managed_worktree(id)?;
-                Ok(StorageMeasurement { id, measurement })
-            })
-            .collect()
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut unique = Vec::with_capacity(ids.len());
+        let mut index_by_id: HashMap<Uuid, usize> = HashMap::with_capacity(ids.len());
+        for &id in &ids {
+            if let std::collections::hash_map::Entry::Vacant(entry) = index_by_id.entry(id) {
+                entry.insert(unique.len());
+                unique.push(id);
+            }
+        }
+        let measured: Vec<Option<WorktreeStorageMeasurement>> = if unique.len() == 1 {
+            let measurement = open_workspace()?.measure_managed_worktree(unique[0])?;
+            vec![measurement]
+        } else {
+            let worker_count = unique.len().min(4);
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let worker_outputs = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..worker_count)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let mut local = Vec::new();
+                            loop {
+                                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some(&id) = unique.get(idx) else {
+                                    break;
+                                };
+                                let result = open_workspace()
+                                    .and_then(|workspace| workspace.measure_managed_worktree(id))
+                                    .map_err(BridgeFailure::from);
+                                local.push((idx, result));
+                            }
+                            local
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().map_err(|_| {
+                            BridgeFailure::plain("Measuring worktree storage stopped unexpectedly.")
+                        })
+                    })
+                    .collect::<Result<Vec<_>, BridgeFailure>>()
+            })?;
+            type MeasureResult = Result<Option<WorktreeStorageMeasurement>, BridgeFailure>;
+            let mut results: Vec<Option<MeasureResult>> = (0..unique.len()).map(|_| None).collect();
+            for batch in worker_outputs {
+                for (idx, result) in batch {
+                    results[idx] = Some(result);
+                }
+            }
+            results
+                .into_iter()
+                .map(|slot| {
+                    slot.unwrap_or_else(|| {
+                        Err(BridgeFailure::plain(
+                            "Worktree storage measurement did not complete.",
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, BridgeFailure>>()?
+        };
+        if unique.len() == ids.len() {
+            Ok(unique
+                .into_iter()
+                .zip(measured)
+                .map(|(id, measurement)| StorageMeasurement { id, measurement })
+                .collect())
+        } else {
+            Ok(ids
+                .into_iter()
+                .map(|id| {
+                    let measurement = index_by_id
+                        .get(&id)
+                        .and_then(|&idx| measured.get(idx))
+                        .and_then(|entry| entry.as_ref().map(clone_measurement));
+                    StorageMeasurement { id, measurement }
+                })
+                .collect())
+        }
     })
     .await
     .map_err(BridgeFailure::from)?

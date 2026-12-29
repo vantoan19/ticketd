@@ -11,7 +11,7 @@ use ticketd_core::{
 
 use super::{
     AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, NewChatInput, Outcome,
-    blocking, failed, managed_chat_folders,
+    RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
 };
 use crate::chat_view::WORK_ON_LEAD;
 
@@ -240,20 +240,28 @@ impl Chats {
         last: &TicketStart,
         now: NewChatInput,
     ) -> Outcome<()> {
-        let chat = self.workspace()?.chat(&last.chat_id)?;
-        if chat.folder_managed {
-            std::fs::create_dir_all(&chat.execution_folder)
-                .map_err(|error| failed(format!("could not create the Chat's folder: {error}")))?;
-        }
+        let chats = Arc::clone(self);
+        let chat_id = last.chat_id.clone();
+        let chat_id = blocking(move || -> Outcome<String> {
+            let chat = chats.workspace()?.chat(&chat_id)?;
+            if chat.folder_managed {
+                std::fs::create_dir_all(&chat.execution_folder).map_err(|error| {
+                    failed(format!("could not create the Chat's folder: {error}"))
+                })?;
+            }
+            Ok(chat.id)
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
         let settings = StartSettings {
             model: now.model,
             ..StartSettings::default()
         };
-        host.prepare_first_send(&chat.id, settings)
+        host.prepare_first_send(&chat_id, settings)
             .await
             .map_err(ChatFailure::from)?;
         if last.first_message == FirstMessage::Queued {
-            match host.resume_queue(&chat.id).await {
+            match host.resume_queue(&chat_id).await {
                 // A Chat that is working takes its queue itself: a second click got here
                 // while the first one's message was being handed over.
                 Ok(()) | Err(HostError::Working) => {}
@@ -261,7 +269,7 @@ impl Chats {
             }
         } else {
             host.send(
-                &chat.id,
+                &chat_id,
                 Some(&last.request_id),
                 &now.message,
                 SendMode::Auto,
@@ -394,16 +402,25 @@ impl Chats {
     }
 
     /// Stop one request: publication is revoked before anything is cancelled.
-    pub async fn stop_agent_request(&self, request_id: &str) -> Outcome<AgentRequest> {
-        let request = self.workspace()?.stop_agent_request(request_id)?;
-        if request.state != AgentRequestState::Stopped {
-            return Ok(request);
-        }
-        if let Some(message) = &request.message_id {
-            let withdrawn = self
-                .workspace()?
-                .withdraw_chat_input(&request.chat_id, message)
-                .is_ok();
+    pub async fn stop_agent_request(self: &Arc<Self>, request_id: &str) -> Outcome<AgentRequest> {
+        let chats = Arc::clone(self);
+        let request_id = request_id.to_owned();
+        let (request, withdrawn) = blocking(move || -> Outcome<(AgentRequest, Option<bool>)> {
+            let mut workspace = chats.workspace()?;
+            let request = workspace.stop_agent_request(&request_id)?;
+            if request.state != AgentRequestState::Stopped {
+                return Ok((request, None));
+            }
+            let withdrawn = request.message_id.as_deref().map(|message| {
+                workspace
+                    .withdraw_chat_input(&request.chat_id, message)
+                    .is_ok()
+            });
+            Ok((request, withdrawn))
+        })
+        .await
+        .map_err(|error| failed(error.to_string()))??;
+        if let Some(withdrawn) = withdrawn {
             let host = self.host()?;
             if withdrawn {
                 host.notify_changed(&request.chat_id).await?;
@@ -418,18 +435,50 @@ impl Chats {
     /// Mark read the Chats whose latest outcome these discussions show.
     pub async fn discussions_seen(self: &Arc<Self>, discussion_ids: Vec<String>) -> Outcome<()> {
         let chats = Arc::clone(self);
-        let shown = blocking(move || -> Outcome<Vec<String>> {
-            let workspace = chats.workspace()?;
+        let (host, changed) = blocking(move || -> Outcome<(Option<ChatHost>, Vec<String>)> {
+            let mut workspace = chats.workspace()?;
             let mut shown = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for id in &discussion_ids {
-                shown.extend(workspace.chats_shown_by_discussion(id)?);
+                for chat_id in workspace.chats_shown_by_discussion(id)? {
+                    if seen.insert(chat_id.clone()) {
+                        shown.push(chat_id);
+                    }
+                }
             }
-            Ok(shown)
+            if shown.is_empty() {
+                return Ok((None, Vec::new()));
+            }
+            let host = match chats.started_host() {
+                Some(host) => {
+                    if lock(&chats.restore_state).replacing {
+                        return Err(failed(RESTORING_WORKSPACE));
+                    }
+                    host
+                }
+                None => {
+                    drop(workspace);
+                    let host = chats.host()?;
+                    workspace = chats.workspace()?;
+                    host
+                }
+            };
+            let mut changed = Vec::new();
+            for chat_id in shown {
+                let updated = chats
+                    .write_explicit_seen(&chat_id, || workspace.try_mark_chat_seen(&chat_id))?;
+                if updated.is_some() {
+                    changed.push(chat_id);
+                }
+            }
+            Ok((Some(host), changed))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
-        for chat_id in shown {
-            self.mark_read(&chat_id).await?;
+        if let Some(host) = host {
+            for chat_id in changed {
+                host.notify_changed(&chat_id).await?;
+            }
         }
         Ok(())
     }

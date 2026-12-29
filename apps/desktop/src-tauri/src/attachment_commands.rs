@@ -1044,7 +1044,7 @@ command_family![
     attachment_cleanup_review: blocking,
     purge_attachment: blocking,
     remove_remote_attachment: blocking,
-    open_removed_drive_file,
+    open_removed_drive_file: blocking,
     quarantine_attachment: blocking,
     restore_attachment: blocking,
     rename_attachment,

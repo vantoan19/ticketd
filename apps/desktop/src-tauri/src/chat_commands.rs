@@ -259,33 +259,26 @@ pub fn watch_overview(app: &AppHandle) {
                 .map(|_| Instant::now() + OVERVIEW_INTERVAL)
         };
         // The first reading sets what is already there; nothing in it is announced.
-        let initial_digest = {
+        let initial_bundle = {
             let chats = chats.clone();
-            blocking(move || {
-                (
-                    read_labels(&chats),
-                    chats.sub_agent_link_digest().ok(),
-                    chats.overview_digest(),
-                )
-            })
-            .await
-            .ok()
+            blocking(move || chats.overview_bundle(true)).await.ok()
         };
-        let sent = if let Some((_, _, Ok((overview, rows, trashed)))) = &initial_digest {
-            notify(&app, &chats, &mut notifier, rows);
-            shown = Some((rows.clone(), trashed.clone()));
-            set_badge(&app, overview.app_icon);
-            tray::update_chat_overview(&app, overview);
+        let sent = if let Some(Ok(bundle)) = &initial_bundle {
+            notify(&app, &chats, &mut notifier, &bundle.rows);
+            shown = Some((bundle.rows.clone(), bundle.trashed.clone()));
+            set_badge(&app, bundle.overview.app_icon);
+            tray::update_chat_overview(&app, &bundle.overview);
             Some(emit_overview(
                 &app,
-                overview.clone(),
-                initial_digest.as_ref().and_then(|(c, _, _)| c.as_ref()),
+                bundle.overview.clone(),
+                bundle.ticket_agents.as_ref(),
             ))
         } else {
             None
         };
-        let (current, current_sub_links) = initial_digest
-            .map(|(current, sub_links, _)| (current, sub_links))
+        let (current, current_sub_links) = initial_bundle
+            .and_then(Result::ok)
+            .map(|bundle| (bundle.ticket_agents, bundle.sub_agent_links))
             .unwrap_or((None, None));
         labels.after_overview(current, sent);
         let mut label_retry = labels
@@ -338,13 +331,9 @@ pub fn watch_overview(app: &AppHandle) {
                 // is actually needed.
                 let (current, current_sub_links) = {
                     let chats = chats.clone();
-                    blocking(move || {
-                        let current = read_labels(&chats);
-                        let sub_links = chats.sub_agent_link_digest().ok();
-                        (current, sub_links)
-                    })
-                    .await
-                    .unwrap_or((None, None))
+                    blocking(move || chats.labels_and_sub_agent_links())
+                        .await
+                        .unwrap_or((None, None))
                 };
                 let needs_overview =
                     labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
@@ -385,25 +374,13 @@ pub fn watch_overview(app: &AppHandle) {
                 continue;
             }
             seen = written;
-            let Ok((digest_result, current, current_sub_links)) = ({
+            let Ok(bundle_result) = ({
                 let chats = chats.clone();
-                blocking(move || {
-                    let digest = chats.overview_digest();
-                    if digest.is_ok() {
-                        (
-                            digest,
-                            read_labels(&chats),
-                            chats.sub_agent_link_digest().ok(),
-                        )
-                    } else {
-                        (digest, None, None)
-                    }
-                })
-                .await
+                blocking(move || chats.overview_bundle(true)).await
             }) else {
                 continue;
             };
-            let Ok((overview, rows, trashed)) = digest_result else {
+            let Ok(bundle) = bundle_result else {
                 // A label or sub-agent link change waits for the overview too: try again soon.
                 labels.failed();
                 label_retry = labels
@@ -415,6 +392,13 @@ pub fn watch_overview(app: &AppHandle) {
                     .then(|| Instant::now() + OVERVIEW_INTERVAL);
                 continue;
             };
+            let (overview, rows, trashed, current, current_sub_links) = (
+                bundle.overview,
+                bundle.rows,
+                bundle.trashed,
+                bundle.ticket_agents,
+                bundle.sub_agent_links,
+            );
             notify(&app, &chats, &mut notifier, &rows);
             let announced = labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
             let digest = (rows, trashed);
@@ -603,11 +587,6 @@ impl<T: PartialEq> DigestWatch<T> {
     }
 }
 
-/// The ticket labels as they read now; `None` when they cannot be read.
-fn read_labels(chats: &Chats) -> Option<LabelDigest> {
-    chats.ticket_agents_digest().ok()
-}
-
 async fn sleep_until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at.into()).await,
@@ -679,9 +658,10 @@ pub fn chat_overview(bridge: State<'_, ChatBridge>) -> Outcome<ChatOverview<Labe
 }
 
 fn overview_for_window(chats: &Chats) -> Outcome<ChatOverview<LabelDigest>> {
+    let bundle = chats.overview_bundle(false)?;
     Ok(ChatOverview {
-        counts: chats.overview()?,
-        ticket_agents: read_labels(chats),
+        counts: bundle.overview,
+        ticket_agents: bundle.ticket_agents,
     })
 }
 

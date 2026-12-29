@@ -174,7 +174,7 @@ pub(crate) async fn run_scheduler<F, S, R, U>(
             if now >= startup_ready_at {
                 startup_done = true;
             }
-            let retry_live = chats.sync_live_profiles(&host);
+            let retry_live = chats.sync_live_profiles_async(&host).await;
             let mut next = monitor.tick_due(now, startup_done).await;
             if !startup_done && monitor.has_ready_usage_targets() {
                 next = Some(next.map_or(startup_ready_at, |cur| cur.min(startup_ready_at)));

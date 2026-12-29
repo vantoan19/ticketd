@@ -400,6 +400,6 @@ command_family![
     automation_stop_and_turn_off,
     automation_runs_at_once: blocking,
     set_automation_runs_at_once: blocking,
-    start_at_login,
-    set_start_at_login,
+    start_at_login: blocking,
+    set_start_at_login: blocking,
 ];
