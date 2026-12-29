@@ -1,0 +1,353 @@
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    io,
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use rmcp::{
+    model::{
+        CallToolRequestParams, ClientCapabilities, ClientConfig, ClientJsonRpcMessage,
+        ClientRequest, ErrorCode, Implementation, JsonObject, ProtocolVersion, RequestMetaObject,
+        ServerJsonRpcMessage, ServerNotification, Tool,
+    },
+    service::{
+        ClientInitializeError, ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
+        RunningService,
+    },
+    transport::{Transport, async_rw::AsyncRwTransport},
+};
+use ticketd_process::OwnedChild;
+use tokio::{
+    process::{ChildStdin, ChildStdout},
+    sync::{Mutex as AsyncMutex, Notify},
+};
+use uuid::Uuid;
+
+use super::Fault;
+
+const DISPATCH_MARK: &str = "dev.ticketd/dispatch";
+
+type Check = Box<dyn FnOnce(&Tool) -> Result<(), String> + Send>;
+
+pub(super) struct PendingCall {
+    id: String,
+    gate: Arc<Wire>,
+    pub sent: Arc<AtomicBool>,
+}
+
+impl Drop for PendingCall {
+    fn drop(&mut self) {
+        self.gate
+            .calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.id);
+    }
+}
+
+impl PendingCall {
+    pub(super) fn params(&self, name: String, input: JsonObject) -> CallToolRequestParams {
+        let mut params = CallToolRequestParams::new(name).with_arguments(input);
+        let mut meta = RequestMetaObject::default();
+        meta.0
+            .0
+            .insert(DISPATCH_MARK.into(), self.id.clone().into());
+        params.meta = Some(meta);
+        params
+    }
+}
+
+struct Admitted {
+    tool: Tool,
+    deadline: Instant,
+    sent: Arc<AtomicBool>,
+    check: Check,
+}
+
+pub(super) struct Wire {
+    child: Mutex<Option<OwnedChild>>,
+    catalogue: RwLock<Option<Vec<Tool>>>,
+    calls: Mutex<HashMap<String, Admitted>>,
+    pub list_changed: Notify,
+    pub stopped: AtomicBool,
+    pub crashed: AtomicBool,
+}
+
+impl Wire {
+    pub(super) fn new(child: OwnedChild) -> Self {
+        Self {
+            child: Mutex::new(Some(child)),
+            catalogue: RwLock::new(None),
+            calls: Mutex::default(),
+            list_changed: Notify::new(),
+            stopped: AtomicBool::new(false),
+            crashed: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn alive(&self) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && self
+                .child
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    pub(super) fn take_child(&self) -> Option<OwnedChild> {
+        self.child
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+    }
+
+    pub(super) fn tools(&self) -> Vec<Tool> {
+        self.catalogue
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_tools(&self, tools: Option<Vec<Tool>>) {
+        *self
+            .catalogue
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = tools;
+    }
+
+    pub(super) fn admit(
+        self: &Arc<Self>,
+        name: &str,
+        deadline: Instant,
+        check: Check,
+    ) -> Result<PendingCall, Fault> {
+        let tool = self
+            .catalogue
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .and_then(|tools| tools.iter().find(|tool| tool.name == name))
+            .cloned()
+            .ok_or_else(|| {
+                Fault::NotSent("The program has no current listing for this tool.".into())
+            })?;
+        let id = Uuid::new_v4().to_string();
+        let sent = Arc::new(AtomicBool::new(false));
+        self.calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                id.clone(),
+                Admitted {
+                    tool,
+                    deadline,
+                    sent: Arc::clone(&sent),
+                    check,
+                },
+            );
+        Ok(PendingCall {
+            id,
+            gate: Arc::clone(self),
+            sent,
+        })
+    }
+
+    async fn authorize(&self, id: &str) -> io::Result<Arc<AtomicBool>> {
+        let (tool, check) = {
+            let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
+            let entry = calls
+                .get_mut(id)
+                .ok_or_else(|| io::Error::other("the call was cancelled before writing"))?;
+            (
+                entry.tool.clone(),
+                std::mem::replace(
+                    &mut entry.check,
+                    Box::new(|_| Err("This call has already been checked.".into())),
+                ),
+            )
+        };
+        if !self.alive() {
+            return Err(io::Error::other("the program stopped before writing"));
+        }
+        tokio::task::spawn_blocking(move || check(&tool))
+            .await
+            .map_err(|_| io::Error::other("the call permission check stopped"))?
+            .map_err(io::Error::other)?;
+        let calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
+        let entry = calls
+            .get(id)
+            .ok_or_else(|| io::Error::other("the call was cancelled before writing"))?;
+        let catalogue = self
+            .catalogue
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
+        if Instant::now() >= entry.deadline
+            || !self.alive()
+            || !catalogue
+                .as_ref()
+                .is_some_and(|tools| tools.contains(&entry.tool))
+        {
+            return Err(io::Error::other(
+                "the program, tool or deadline changed before writing",
+            ));
+        }
+        entry.sent.store(true, Ordering::Release);
+        Ok(Arc::clone(&entry.sent))
+    }
+}
+
+struct CheckedPipes {
+    pipes: AsyncRwTransport<RoleClient, ChildStdout, ChildStdin>,
+    gate: Arc<Wire>,
+    order: Arc<AsyncMutex<()>>,
+}
+
+impl Transport<RoleClient> for CheckedPipes {
+    type Error = io::Error;
+
+    fn send(
+        &mut self,
+        mut item: ClientJsonRpcMessage,
+    ) -> impl Future<Output = io::Result<()>> + Send + 'static {
+        let tool_id = match &mut item {
+            ClientJsonRpcMessage::Request(message) => match &mut message.request {
+                ClientRequest::CallToolRequest(request) => Some(
+                    request
+                        .params
+                        .meta
+                        .as_mut()
+                        .and_then(|meta| meta.0.0.remove(DISPATCH_MARK))
+                        .and_then(|value| value.as_str().map(str::to_owned)),
+                ),
+                _ => None,
+            },
+            _ => None,
+        };
+        // AsyncRwTransport obtains the pipe on first poll, so no content has
+        // been written while the per-call permit is checked.
+        let write = self.pipes.send(item);
+        let gate = Arc::clone(&self.gate);
+        let order = Arc::clone(&self.order);
+        async move {
+            let _order = order.lock().await;
+            if let Some(tool_id) = tool_id {
+                let tool_id =
+                    tool_id.ok_or_else(|| io::Error::other("missing tool call permit"))?;
+                gate.authorize(&tool_id).await?;
+            }
+            write.await
+        }
+    }
+
+    async fn receive(&mut self) -> Option<ServerJsonRpcMessage> {
+        let message = self.pipes.receive().await;
+        if matches!(
+            &message,
+            Some(ServerJsonRpcMessage::Notification(notification))
+                if matches!(notification.notification, ServerNotification::ToolListChangedNotification(_))
+        ) {
+            self.gate.set_tools(None);
+            self.gate.list_changed.notify_one();
+        }
+        message
+    }
+
+    async fn close(&mut self) -> io::Result<()> {
+        self.pipes.close().await
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Handshake {
+    #[default]
+    Initialize,
+    Discover,
+}
+
+pub(super) type Line = RunningService<RoleClient, ClientConfig>;
+
+pub(super) async fn connect(
+    handshake: Handshake,
+    stdout: ChildStdout,
+    stdin: ChildStdin,
+    gate: Arc<Wire>,
+) -> Result<Line, ClientInitializeError> {
+    let client = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("ticketd", env!("CARGO_PKG_VERSION")),
+    )
+    .with_protocol_version(ProtocolVersion::V_2025_11_25);
+    let lifecycle = match handshake {
+        Handshake::Initialize => ClientLifecycleMode::Initialize,
+        Handshake::Discover => ClientLifecycleMode::Discover {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        },
+    };
+    client
+        .serve_with_lifecycle(
+            CheckedPipes {
+                pipes: AsyncRwTransport::new(stdout, stdin),
+                gate,
+                order: Arc::default(),
+            },
+            lifecycle,
+        )
+        .await
+}
+
+pub(super) fn protocol_refusal(error: &ClientInitializeError) -> bool {
+    match error {
+        ClientInitializeError::JsonRpcError(error) => matches!(
+            error.code,
+            ErrorCode::METHOD_NOT_FOUND
+                | ErrorCode::UNSUPPORTED_PROTOCOL_VERSION
+                | ErrorCode::INVALID_REQUEST
+        ),
+        ClientInitializeError::NoCompatibleProtocolVersion { .. } => true,
+        _ => false,
+    }
+}
+
+pub(super) async fn list_tools(peer: &Peer<RoleClient>) -> io::Result<Vec<Tool>> {
+    let tools = peer
+        .list_all_tools()
+        .await
+        .map_err(|_| io::Error::other("the program did not return a complete tool list"))?;
+    let mut names = HashSet::new();
+    if !tools
+        .iter()
+        .all(|tool| !tool.name.is_empty() && names.insert(tool.name.as_ref()))
+    {
+        return Err(io::Error::other(
+            "the program listed a tool with an empty or duplicate name",
+        ));
+    }
+    Ok(tools)
+}
+
+pub(super) async fn shutdown(line: Option<Line>, wire: &Wire) {
+    wire.stopped.store(true, Ordering::Release);
+    let Some(mut child) = wire.take_child() else {
+        return;
+    };
+    let stop = async {
+        if let Some(line) = line {
+            let _ = tokio::time::timeout(Duration::from_millis(250), line.cancel()).await;
+        }
+        if tokio::time::timeout(Duration::from_millis(300), child.wait())
+            .await
+            .is_err()
+        {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(6), stop).await;
+}

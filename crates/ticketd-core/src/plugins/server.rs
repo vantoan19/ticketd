@@ -151,6 +151,7 @@ fn program(root: &std::path::Path, server: &Value) -> Result<ProgramDescriptor, 
             name.eq_ignore_ascii_case("PLUGIN_ROOT")
                 || name.eq_ignore_ascii_case("PLUGIN_DATA")
                 || name.contains('=')
+                || name.to_ascii_uppercase().starts_with("TICKETD_")
         })
     {
         return Err(format!("Remove the reserved or invalid env name {key:?}"));
@@ -350,30 +351,9 @@ fn sign_in(key: &str, field: &Value, transport: Transport) -> Result<(), String>
         || !key
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        || ["XDG_", "TICKETD_"]
-            .iter()
-            .any(|prefix| key.starts_with(prefix))
-        || crate::source::inherited_env(key)
-        || matches!(
-            key,
-            "PLUGIN_ROOT"
-                | "PLUGIN_DATA"
-                | "APPDATA"
-                | "LOCALAPPDATA"
-                | "PROGRAMDATA"
-                | "PROGRAMFILES"
-                | "SYSTEMDRIVE"
-                | "COMSPEC"
-                | "PATHEXT"
-                | "HOMEDRIVE"
-                | "HOMEPATH"
-                | "USERNAME"
-                | "TZ"
-                | "NODE_EXTRA_CA_CERTS"
-                | "SSL_CERT_FILE"
-                | "SSL_CERT_DIR"
-                | "REQUESTS_CA_BUNDLE"
-        )
+        || key.starts_with("TICKETD_")
+        || super::program_launch::inherited_env(key)
+        || matches!(key, "PLUGIN_ROOT" | "PLUGIN_DATA")
     {
         return Err(format!(
             "Reserved or invalid signIn name {key:?}. Use a name such as ACME_KEY"
