@@ -1,5 +1,7 @@
 //! Authenticated Connector discovery, dispatch, and result pickup.
 
+mod automation;
+pub use automation::AutomationConnector;
 mod changes;
 mod policy;
 use policy::{ReadPolicy, blocked_tool, changed_tool, unanswered};

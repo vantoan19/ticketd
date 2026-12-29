@@ -1,6 +1,8 @@
 //! Connector command and call records. Service answers stay in the desktop.
 
+pub(crate) mod automation;
 pub(crate) mod changes;
+pub use automation::{AutomationConnectorChoice, AutomationConnectorEffect};
 pub(crate) mod policy;
 pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
 pub use changes::{
@@ -58,6 +60,7 @@ pub(crate) const STORAGE: Storage = Storage {
         changes::MIGRATION,
         changes::LATER_NOTES_MIGRATION,
         policy::MIGRATION,
+        automation::MIGRATION,
     ],
 };
 

@@ -523,6 +523,7 @@ fn save_snapshot_packed_inner(
     })?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
+    crate::connector_calls::automation::forget(&destination)?;
     }
     // Links are made beside the staged file, and move to the final name before the file does.
     let staged_store = linked_store(staged.path());

@@ -9,7 +9,7 @@ use ticketd_core::{
 use super::*;
 
 impl ReadBroker {
-    fn reviewed_inventory(&self, workspace: &Workspace, connector: &str) -> Vec<ReviewedConnectorTool> {
+    pub(super) fn reviewed_inventory(&self, workspace: &Workspace, connector: &str) -> Vec<ReviewedConnectorTool> {
         let mut inventory = self.servers.get(connector)
             .map(|server| server.policy_tools(workspace))
             .unwrap_or_default();
