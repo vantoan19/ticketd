@@ -650,6 +650,8 @@ export interface Navigation {
   clearWayBack: () => void;
   /** Drop every remembered place, graph and history step from a replaced Workspace. */
   reset: () => void;
+  /** Resolve the launch destination while the person is still at the initial Place. */
+  startToday: () => void;
   /** Close the foremost open layer, or else step back in the history. */
   back: () => void;
   forward: () => void;
@@ -708,6 +710,17 @@ export function useNavigation(options: NavigationOptions = {}): Navigation {
         }
       },
       clearWayBack: () => apply({ type: "clear" }),
+      startToday: () => {
+        if (latest.current !== initial) return;
+        const next: State = {
+          ...initial,
+          steps: [
+            { view: "today", graphOrigin: null, key: null, record: null },
+          ],
+        };
+        latest.current = next;
+        setState(next);
+      },
       reset: () => {
         places.clear?.();
         apply({ type: "reset" });

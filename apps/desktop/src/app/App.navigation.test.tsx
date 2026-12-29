@@ -1766,8 +1766,8 @@ test("shows attention for a reminder while another view is active and after reop
   expect(unreadInbox.querySelector('[data-tone="attention"]')).toBeNull();
   expect(unreadInbox.querySelector(".sidebar-count")?.textContent).toBe("");
   expect(screen.getByRole("heading", { name: "Projects" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Ready 4" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "In progress 2" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Ready/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^In progress/ })).toBeNull();
   app.unmount();
   render(<App />);
   await act(async () => {
@@ -2453,4 +2453,163 @@ test("the update prompt card stays hidden while About shows the update itself, a
     uninstall();
     platformStub.mockRestore();
   }
+});
+
+test("opens on Today by default for an existing Workspace and keeps the queue shortcuts", async () => {
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "workspace_info")
+      return { ...(bridgeDefault(command, args) as object), tickets: 1 };
+    if (command === "today_planning_settings")
+      return {
+        helper: null,
+        fallback_app: null,
+        weekday: false,
+        weekday_minute: 480,
+        hidden: false,
+      };
+    if (command === "sidebar_counts")
+      return {
+        unread_inbox: 0,
+        total: 10,
+        ready: 4,
+        in_progress: 2,
+        runs_needing_you: 0,
+      };
+    return bridgeDefault(command, args);
+  });
+  render(<App />);
+  expect(await screen.findByRole("tab", { name: "Today" })).toBeTruthy();
+  const sidebar = within(
+    screen.getByRole("navigation", { name: "Workspace views" }),
+  );
+  expect(sidebar.getAllByRole("button")[0]).toBe(
+    sidebar.getByRole("button", { name: "Today" }),
+  );
+  expect(sidebar.queryByRole("button", { name: /^Ready/ })).toBeNull();
+  fireEvent.keyDown(window, { key: "g" });
+  fireEvent.keyDown(window, { key: "r" });
+  expect(
+    await screen.findByRole("heading", { name: /^All tickets/ }),
+  ).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Filter by Ready, 4 tickets" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Filter by In progress, 2 tickets" }),
+  );
+  expect(
+    screen
+      .getByRole("button", { name: "Filter by In progress, 2 tickets" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  fireEvent.keyDown(window, { key: "g" });
+  fireEvent.keyDown(window, { key: "t" });
+  expect(await screen.findByRole("tab", { name: "Today" })).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  const palette = await screen.findByRole("combobox", {
+    name: "Search tickets and destinations",
+  });
+  fireEvent.change(palette, { target: { value: "Go to In progress" } });
+  fireEvent.click(await screen.findByRole("option", { name: "In progress" }));
+  expect(
+    await screen.findByRole("heading", { name: /^All tickets/ }),
+  ).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  fireEvent.change(
+    await screen.findByRole("combobox", {
+      name: "Search tickets and destinations",
+    }),
+    { target: { value: "Go to Today" } },
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "Today" }));
+  expect(await screen.findByRole("tab", { name: "Today" })).toBeTruthy();
+});
+
+test("Today explains the queue move once and dismissing the hint survives reopening", async () => {
+  let hintDay = "2026-12-29";
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "workspace_info")
+      return { ...(bridgeDefault(command, args) as object), tickets: 1 };
+    if (command === "today_planning_settings") {
+      if (args?.dismissHint) hintDay = "";
+      return {
+        helper: null,
+        fallback_app: null,
+        weekday: false,
+        weekday_minute: 480,
+        hidden: false,
+        migration_hint_day: hintDay,
+      };
+    }
+    return bridgeDefault(command, args);
+  });
+  const first = render(<App />);
+  const hint = await screen.findByRole("complementary", {
+    name: "Ticket filters moved",
+  });
+  expect(hint.textContent).toContain(
+    "Ready and In progress are now filters in All tickets.",
+  );
+  fireEvent.click(
+    within(hint).getByRole("button", { name: "Dismiss ticket filters hint" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("complementary", { name: "Ticket filters moved" }),
+    ).toBeNull(),
+  );
+  first.unmount();
+  render(<App />);
+  await screen.findByRole("tab", { name: "Today" });
+  expect(
+    screen.queryByRole("complementary", { name: "Ticket filters moved" }),
+  ).toBeNull();
+});
+
+test("the Today launch preference is saved by Settings and used when ticketd reopens", async () => {
+  let settings = {
+    helper: null,
+    fallback_app: null,
+    weekday: false,
+    weekday_minute: 480,
+    hidden: false,
+    start_on_today: true,
+  };
+  bridge.invoke.mockImplementation((command, args) => {
+    if (command === "workspace_info")
+      return { ...(bridgeDefault(command, args) as object), tickets: 1 };
+    if (command === "today_planning_settings") {
+      const saved = args?.settings as typeof settings | undefined;
+      if (saved) settings = saved;
+      return settings;
+    }
+    if (command === "find_tickets") return [bulkTicket(1)];
+    return bridgeDefault(command, args);
+  });
+  const first = render(<App />);
+  await screen.findByRole("tab", { name: "Today" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const nav = await screen.findByRole("navigation", {
+    name: "Settings sections",
+  });
+  fireEvent.click(within(nav).getByRole("button", { name: "Today" }));
+  const opens = await screen.findByRole("combobox", {
+    name: "Open ticketd on",
+  });
+  await waitFor(() => expect(opens.hasAttribute("disabled")).toBe(false));
+  fireEvent.keyDown(opens, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "All tickets" }));
+  await waitFor(() => expect(settings.start_on_today).toBe(false));
+  const offer = screen.getByRole("switch", {
+    name: "Offer suggestions on Today",
+  });
+  await waitFor(() => expect(offer.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(offer);
+  await waitFor(() => expect(settings.hidden).toBe(true));
+  first.unmount();
+  render(<App />);
+  await screen.findByRole("heading", { name: "All tickets" });
+  expect(screen.queryByRole("tab", { name: "Today" })).toBeNull();
 });

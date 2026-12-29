@@ -308,6 +308,8 @@ export const SHORTCUTS = [
       ["go-inbox", "I", "Go to Inbox"],
       ["go-all", "A", "Go to All tickets"],
       ["go-ready", "R", "Go to Ready"],
+      ["go-progress", "P", "Go to In progress"],
+      ["go-today", "T", "Go to Today"],
       ["go-chats", "C", "Go to Chats"],
       ["go-documents", "D", "Go to Documents"],
       ["go-whiteboards", "W", "Go to Whiteboards"],

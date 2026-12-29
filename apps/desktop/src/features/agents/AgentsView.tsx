@@ -27,6 +27,7 @@ export function AgentsView({
   onRoute,
   onOpenChats,
   onOpenAutomations,
+  onPlanningAgent,
 }: {
   projects?: readonly Project[] | undefined;
   /** Where the shell's history is. Kept here when nothing owns it. */
@@ -34,6 +35,7 @@ export function AgentsView({
   onRoute?: ((route: AgentRoute) => void) | undefined;
   onOpenChats?: (() => void) | undefined;
   onOpenAutomations?: (() => void) | undefined;
+  onPlanningAgent?: ((agent: Agent) => Promise<void>) | undefined;
 }) {
   const [own, setOwn] = useState<AgentRoute>({ page: "directory" });
   const route = given ?? own;
@@ -74,7 +76,13 @@ export function AgentsView({
     case "directory":
       return <Directory agents={agents} go={go} onOpenChats={onOpenChats} />;
     case "new":
-      return <NewAgent projects={projects} go={go} />;
+      return (
+        <NewAgent
+          projects={projects}
+          go={go}
+          onPlanningAgent={route.planning ? onPlanningAgent : undefined}
+        />
+      );
     case "suggestions":
       return <AllSuggestions agents={agents} projects={projects} go={go} />;
     case "requests":

@@ -203,6 +203,8 @@ const planningSettingsSchema = lazySchema(() =>
     weekday: z.boolean(),
     weekday_minute: z.number().int(),
     hidden: z.boolean(),
+    start_on_today: z.boolean().optional(),
+    migration_hint_day: z.string().nullable().optional(),
   }),
 );
 const planningViewSchema = lazySchema(() =>
@@ -252,6 +254,14 @@ export const planningClient = {
   async settings(settings?: PlanningSettings) {
     return planningSettingsSchema.parse(
       await invoke("today_planning_settings", { settings }),
+    );
+  },
+  async migrationHint(dismiss = false) {
+    return planningSettingsSchema.parse(
+      await invoke("today_planning_settings", {
+        prepareHint: !dismiss,
+        dismissHint: dismiss,
+      }),
     );
   },
   async start(temporaryHelper?: TodayRecipient) {
