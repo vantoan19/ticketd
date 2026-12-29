@@ -642,7 +642,7 @@ pub fn run() -> Result<(), tauri::Error> {
         tauri::Error::Setup((Box::new(error) as Box<dyn std::error::Error>).into())
     })?);
     install_bundled_sources(&sources);
-    let refresh_registry = sources.clone();
+    let setup_sources = sources.clone();
     let context = tauri::generate_context!();
     #[cfg(feature = "perf-lab")]
     if context.config().identifier == "com.vantoan19.ticketd" {
@@ -807,7 +807,7 @@ pub fn run() -> Result<(), tauri::Error> {
             );
             if plugin_folder_commands::register_approved(
                 &connectors,
-                &sources.plugins(),
+                &setup_sources.plugins(),
                 connector_recovery.is_ok(),
             )
             .is_err()
@@ -842,10 +842,13 @@ pub fn run() -> Result<(), tauri::Error> {
                         vec![
                             terminal::ipc::part(terminal_registry.clone()),
                             connector_ipc::part(connectors.clone(), chat.chats()),
-                            connector_ipc::plugin_check_part(connectors.clone(), sources.plugins()),
+                            connector_ipc::plugin_check_part(
+                                connectors.clone(),
+                                setup_sources.plugins(),
+                            ),
                             publication_ipc::part(
                                 terminal_registry.open_workspace_fn(),
-                                sources.clone(),
+                                setup_sources.clone(),
                                 chat.chats(),
                             ),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
@@ -880,8 +883,8 @@ pub fn run() -> Result<(), tauri::Error> {
             updates::start(app.handle());
             agent_skills::refresh_at_launch();
             publish_source_refresh_activity(app.handle().clone(), coordinator.activity());
-            publish_source_shutdown_notices(app.handle().clone(), refresh_registry.clone());
-            start_periodic_refresh(coordinator, refresh_registry);
+            publish_source_shutdown_notices(app.handle().clone(), setup_sources.clone());
+            start_periodic_refresh(coordinator, setup_sources);
             pull_request_refresh::start(app.handle().clone());
             start_reminder_timer(open_workspace);
             let handle = app.handle().clone();

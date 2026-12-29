@@ -42,7 +42,7 @@ fn list_plugin_connectors(
     github: State<'_, GithubReadinessChecks>,
     operations: State<'_, plugin_folder_commands::PluginFolderOperations>,
 ) -> Result<Vec<ConnectorDirectoryEntry>, BridgeFailure> {
-    let (linear, notion, atlassian, linear_sources) = {
+    let (linear, notion, atlassian, mut linear_sources) = {
         let workspace = open_workspace()?;
         (
             workspace.plugin_connector(PluginConnectorId::Linear)?,
@@ -72,7 +72,7 @@ fn list_plugin_connectors(
         .into_iter()
         .map(|connector| ConnectorDirectoryEntry {
             linear_sources: if connector.id == PluginConnectorId::Linear {
-                linear_sources.clone()
+                std::mem::take(&mut linear_sources)
             } else {
                 Vec::new()
             },
