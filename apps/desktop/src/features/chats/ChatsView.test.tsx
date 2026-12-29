@@ -2037,6 +2037,7 @@ test("an approval names an unsaved sub-agent without linking to its missing view
   const request = await screen.findByRole("group", {
     name: /Sub-agent wants to run/,
   });
+  expect(screen.queryByText("Waiting for you")).toBeNull();
   expect(
     within(request).queryByRole("button", { name: "Sub-agent" }),
   ).toBeNull();
@@ -2046,6 +2047,13 @@ test("an approval names an unsaved sub-agent without linking to its missing view
       screen.queryByRole("group", { name: /Sub-agent wants to run/ }),
     ).toBeNull(),
   );
+});
+
+test("a waiting Chat without a visible request shows its transcript status", async () => {
+  await open(one({ id: "c1", title: "Limiter", activity: "waiting" }));
+  expect(
+    within(screen.getByLabelText("Conversation")).getByText("Waiting for you"),
+  ).toBeTruthy();
 });
 
 test("Antigravity approval warnings stay with their choices when an answer needs retry", async () => {

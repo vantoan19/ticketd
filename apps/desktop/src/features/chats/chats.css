@@ -3503,18 +3503,6 @@ button.web-source-pill {
 .chat-subagent-state-icon {
   flex: none;
 }
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-480"])
-  .chat-subagent-row:has(> .chat-subagent-refs) {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-:where(:is(.ticket-detail, .chat-pane)[data-width~="max-480"])
-  .chat-subagent-row:has(> .chat-subagent-refs)
-  > .chat-subagent-refs {
-  order: 2;
-  flex-basis: 100%;
-  margin-left: 26px;
-}
 .chat-quiet-ref {
   display: inline-flex;
   flex: none;
@@ -3589,6 +3577,27 @@ button.web-source-pill {
   flex: 1 1 0;
 }
 @container sub-agent-card (max-width: 600px) {
+  .chat-subagent-row:has(.chat-subagent-detail, .chat-subagent-refs) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(50%);
+    grid-template-rows: var(--text-row-line) minmax(22px, auto);
+    align-items: start;
+    row-gap: 0;
+    padding-block: 10px 9px;
+  }
+
+  .chat-subagent-row > .chat-subagent {
+    grid-area: 1 / 1 / 3 / 2;
+    align-items: flex-start;
+    width: auto;
+    max-width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .chat-subagent-badge {
+    margin-top: 2px;
+  }
+
   .chat-subagent-lines {
     flex-direction: column;
     gap: 0;
@@ -3597,6 +3606,27 @@ button.web-source-pill {
   .chat-subagent-lines > .chat-subagent-detail {
     flex: 0 1 auto;
     max-width: 100%;
+  }
+
+  .chat-subagent-right {
+    grid-area: 1 / 2;
+    align-self: center;
+  }
+
+  .chat-subagent-refs {
+    grid-area: 2 / 2;
+    justify-content: flex-end;
+    margin-inline-end: -6px;
+  }
+}
+
+/* When the detail and ticket controls cannot share a line, let the controls
+   take the full row below the detail so each link stays visible. */
+@container sub-agent-card (max-width: 340px) {
+  .chat-subagent-refs {
+    grid-area: 3 / 1 / 4 / 3;
+    justify-content: flex-start;
+    margin-inline: 26px 0;
   }
 }
 .chat-subagent .chat-step-suffix {
@@ -4307,6 +4337,19 @@ button.web-source-pill {
   display: block;
   height: 1px;
   margin: 0 16px 12px;
+}
+
+.chat-details-popover [data-chat-rail].rail-scroll,
+.chat-details-popover [data-chat-rail] > .rail-section {
+  padding-block-end: 8px;
+}
+
+.chat-details-popover [data-chat-rail] > .rail-section:first-child {
+  padding-block-start: 8px;
+}
+
+.chat-details-popover [data-chat-rail] > .rail-section + .rail-section::before {
+  margin-block-end: 4px;
 }
 
 [data-chat-rail] .rail-section-head {
