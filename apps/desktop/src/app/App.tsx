@@ -125,7 +125,12 @@ import {
 } from "react";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
-import { WorkspaceReads, useReplaced } from "@/lib/workspace-reads";
+import { WorkspaceReads, useRead, useReplaced } from "@/lib/workspace-reads";
+import {
+  builtInStatuses,
+  WorkspaceStatusColumns,
+  workspaceStatusColumnsRead,
+} from "@/features/tickets/workspace-statuses";
 import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
 import {
   openAgentPicker,
@@ -404,6 +409,7 @@ export function App() {
 }
 
 function UpdateShell() {
+  const columns = useRead(workspaceStatusColumnsRead, undefined);
   const recovery = useDraftRecovery();
   return (
     <UpdatesProvider
@@ -413,7 +419,9 @@ function UpdateShell() {
         window.dispatchEvent(new Event(windowQuittingEvent));
       }}
     >
-      <AppContent />
+      <WorkspaceStatusColumns value={columns.value ?? builtInStatuses}>
+        <AppContent />
+      </WorkspaceStatusColumns>
     </UpdatesProvider>
   );
 }

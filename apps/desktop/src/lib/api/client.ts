@@ -984,6 +984,11 @@ export const client = {
           : invoke("list_plans", { limit, offset })),
       );
   },
+  async workspaceStatusColumns() {
+    return z
+      .array(projectStatusSchema)
+      .parse(await invoke("workspace_status_columns"));
+  },
   async listProjects() {
     return z.array(projectSchema).parse(await invoke("list_projects"));
   },

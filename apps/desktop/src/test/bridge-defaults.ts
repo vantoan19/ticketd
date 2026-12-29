@@ -182,6 +182,8 @@ export function bridgeDefault(
       return { entries: [], reviews: [], reminders: [] };
     case "chat_list_attention":
       return { active: [], archived: [] };
+    case "workspace_statuses":
+      return { own: false, statuses: [] };
     case "chat_list":
     case "chat_harnesses":
     case "chat_harness_snapshots":
@@ -193,6 +195,7 @@ export function bridgeDefault(
     case "automation_run_list":
     case "automation_run_list_all":
     case "automation_run_list_for_ticket":
+    case "workspace_status_columns":
     case "list_projects":
     case "project_instructions_summaries":
     case "list_plans":

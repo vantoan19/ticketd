@@ -64,6 +64,7 @@ const list = async (command: BridgeCommand, args: Record<string, unknown>) =>
   statusesSchema.parse(await invoke(command, args));
 
 export const projectStatusesClient = {
+  workspaceStatuses: () => list("workspace_statuses", {}),
   list: (projectId: string) => list("project_statuses", { projectId }),
   add: (
     projectId: string,
