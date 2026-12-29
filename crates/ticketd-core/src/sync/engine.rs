@@ -2946,6 +2946,10 @@ impl Workspace {
             } else {
                 None
             };
+            let had_field_fence = kind == SyncKind::TicketField
+                && local
+                    .as_ref()
+                    .is_some_and(|record| record.fields.contains_key(FIELD_PROMOTION_FENCE));
             let (mut merged, conflicts) = match local {
                 Some(local) => {
                     if legacy_github_id
@@ -3038,6 +3042,19 @@ impl Workspace {
             let missing =
                 workspace.apply_sync_record_with_status_origin(&merged, accepted_origin)?;
             settle_statuses(&workspace.connection, kind, id)?;
+            if kind == SyncKind::TicketField
+                && !had_field_fence
+                && merged.fields.contains_key(FIELD_PROMOTION_FENCE)
+            {
+                // An option seen only by this receiver still needs a protected file.
+                let connection = &workspace.connection;
+                let mut options = connection.prepare_cached(
+                    "SELECT id FROM ticket_field_options WHERE field_id = ?1 AND promotion_fence = 0",
+                )?;
+                for option in options.query_map([id], |row| row.get::<_, String>(0))? {
+                    mark_dirty(connection, RecordKind::TicketFieldOption, &option?)?;
+                }
+            }
             if let Some(other) = demoted {
                 workspace.apply_sync_record(&other)?;
                 mark_dirty(&workspace.connection, RecordKind::Ticket, &other.id)?;
