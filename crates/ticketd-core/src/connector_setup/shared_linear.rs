@@ -5,7 +5,7 @@ use crate::source::{ExtensionRegistry, LinearSourceSignIn, linear_source_sign_in
 use super::*;
 
 const PROVIDER: &str = "linear";
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct LinearSourceChoice {
     pub id: String,
     pub name: String,

@@ -40,13 +40,14 @@ enum ConnectorView {
 fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
-) -> Result<Vec<ConnectorView>, BridgeFailure> {
-    let (linear, notion, atlassian) = {
+) -> Result<Vec<ConnectorDirectoryEntry>, BridgeFailure> {
+    let (linear, notion, atlassian, linear_sources) = {
         let workspace = open_workspace()?;
         (
             workspace.plugin_connector(PluginConnectorId::Linear)?,
             workspace.plugin_connector(PluginConnectorId::Notion)?,
             workspace.plugin_connector(PluginConnectorId::Atlassian)?,
+            workspace.linear_source_sign_in_choices(&sources)?,
         )
     };
     let engine = sources.engine().map_err(ticketd_core::Error::from)?;
@@ -66,13 +67,34 @@ fn list_plugin_connectors(
         connectors.push(development);
         connectors
     };
-    let mut connectors: Vec<_> = connectors.into_iter().map(ConnectorView::BuiltIn).collect();
+    let mut connectors: Vec<_> = connectors
+        .into_iter()
+        .map(|connector| ConnectorDirectoryEntry {
+            linear_sources: if connector.id == PluginConnectorId::Linear {
+                linear_sources.clone()
+            } else {
+                Vec::new()
+            },
+            connector: ConnectorView::BuiltIn(connector),
+        })
+        .collect();
     connectors.extend(
         plugin_folder_commands::online_views(&sources.plugins())?
             .into_iter()
-            .map(ConnectorView::Folder),
+            .map(|connector| ConnectorDirectoryEntry {
+                connector: ConnectorView::Folder(connector),
+                linear_sources: Vec::new(),
+            }),
     );
     Ok(connectors)
+}
+
+#[derive(Serialize)]
+struct ConnectorDirectoryEntry {
+    #[serde(flatten)]
+    connector: ConnectorView,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    linear_sources: Vec<LinearSourceChoice>,
 }
 
 #[tauri::command]
@@ -151,13 +173,6 @@ async fn connect_folder_connector(
         Ok(view)
     })
     .await?
-}
-
-#[tauri::command]
-fn list_linear_source_sign_ins(
-    sources: State<'_, SourceRegistry>,
-) -> Result<Vec<LinearSourceChoice>, BridgeFailure> {
-    Ok(open_workspace()?.linear_source_sign_in_choices(&sources)?)
 }
 
 #[tauri::command]
@@ -409,7 +424,6 @@ command_family![
     list_recent_connector_calls: blocking,
     connect_plugin_connector,
     connect_folder_connector,
-    list_linear_source_sign_ins: blocking,
     share_linear_source_sign_in,
     disconnect_plugin_connector: blocking,
     prepare_plugin_connector_browser,

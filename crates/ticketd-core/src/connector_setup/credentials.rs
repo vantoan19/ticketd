@@ -324,9 +324,15 @@ impl ConnectorCredentials {
             Some(reference) if self.browser => self
                 .read_browser(reference, refused)
                 .map(CredentialValue::Browser),
-            Some(reference) if self.folder => serde_json::from_str(&self.keys.read(reference)?)
-                .map(CredentialValue::Folder)
-                .map_err(|_| BINDING_UNAVAILABLE),
+            Some(reference) if self.folder => self
+                .keys
+                .read(reference)
+                .map_err(ConnectorCredentialError::from)
+                .and_then(|value| {
+                    serde_json::from_str(&value)
+                        .map(CredentialValue::Folder)
+                        .map_err(|_| BINDING_UNAVAILABLE)
+                }),
             Some(reference) => self
                 .keys
                 .read(reference)
