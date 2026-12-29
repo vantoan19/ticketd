@@ -456,7 +456,8 @@ impl ReadBroker {
                                 id: record.id,
                             };
                             let answer = reply(change_page(record, body, from, reused, id));
-                            let printed = matches!(answer, AppReply::Success { .. }).then_some(receipt);
+                            let printed =
+                                matches!(answer, AppReply::Success { .. }).then_some(receipt);
                             return (answer, printed);
                         }
                         if cached.is_some_and(|cached| cached.body.is_err()) {

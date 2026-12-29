@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use ticketd_connectors::reads::{ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, ReadServer, linear};
+use ticketd_connectors::reads::{
+    ChangeApproval, ReadAdmission, ReadBroker, ReadCaller, ReadServer, linear,
+};
 
 use crate::{
     app_channel::{AppPart, PartReply},

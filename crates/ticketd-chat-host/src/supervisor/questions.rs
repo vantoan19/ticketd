@@ -357,8 +357,8 @@ impl Supervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ticketd_core::Workspace;
     use crate::testing::FakeAdapter;
+    use ticketd_core::Workspace;
 
     async fn shown(host: &crate::ChatHost, chat: &str, id: &str) {
         timeout(Duration::from_secs(5), async {
