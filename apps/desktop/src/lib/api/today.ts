@@ -148,11 +148,11 @@ export const todayClient = {
       .array()
       .parse(await invoke("today_convert", { row, ticket, requestId }));
   },
-  async undoMany(batch: string) {
+  async undoMany(batch: string, requestId: string = crypto.randomUUID()) {
     return changeSchema.array().parse(
       await invoke("today_undo_many", {
         batch,
-        requestId: crypto.randomUUID(),
+        requestId,
       }),
     );
   },

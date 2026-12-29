@@ -27,10 +27,13 @@ import { useRead, useWrote } from "@/lib/workspace-reads";
 import { todayRead } from "./TodayMenuItem";
 import { TodayComposer } from "./TodayComposer";
 import { TodayTodo } from "./TodayTodo";
+import { TodayPlaces, type TodayPlace } from "./TodayTicketDetails";
 import "./today.css";
 
 type TodayProps = {
   disabledReason?: string | null;
+  projects?: readonly TodayPlace[];
+  plans?: readonly TodayPlace[];
   onOpenTicket?: (reference: string) => void;
   onOpenRecord?: (target: TodayRecordTarget) => void;
 };
@@ -68,7 +71,11 @@ export function Today(props: TodayProps) {
               </div>
             )}
             {result.value ? (
-              <TodayListContent {...props} list={result.value} />
+              <TodayPlaces.Provider
+                value={{ projects: props.projects, plans: props.plans }}
+              >
+                <TodayListContent {...props} list={result.value} />
+              </TodayPlaces.Provider>
             ) : (
               <WaitingGate when={waiting} label="Reading Today">
                 <p className="text-sm text-muted-foreground">Reading Today…</p>
@@ -191,7 +198,8 @@ function TodayListContent({
           next.delete(duplicate);
           return next;
         });
-        requestAnimationFrame(() => focusRow(duplicate));
+        if (rows.some(({ todo, tick }) => todo.id === duplicate && tick?.done))
+          setDoneOpen(true);
       }
       if (options.leaves && id) {
         const index = visible.findIndex(({ todo }) => todo.id === id);
@@ -205,6 +213,13 @@ function TodayListContent({
         setExpanded(undefined);
       }
       await wrote();
+      if (duplicate)
+        requestAnimationFrame(() => {
+          focusRow(duplicate);
+          rowButtons.current
+            .get(duplicate)
+            ?.scrollIntoView?.({ block: "nearest" });
+        });
       const undoId = crypto.randomUUID();
       status.show(
         duplicate
@@ -213,7 +228,7 @@ function TodayListContent({
               message: notice,
               undo: options.batch
                 ? async () => {
-                    await todayClient.undoMany(requestId);
+                    await todayClient.undoMany(requestId, undoId);
                     await wrote();
                   }
                 : () => undo(requestId, undoId),
@@ -277,8 +292,9 @@ function TodayListContent({
           client.showTicket(ticket),
           historyClient.list(ticket),
         ]);
-        const last = history.find(
-          ({ kind, to_value }) => kind === "status" && to_value === "Done",
+        const last = history.findLast(
+          ({ kind, to_value, from_value }) =>
+            kind === "status" && to_value === "Done" && from_value !== "Done",
         );
         await client.changeTicket(ticket, {
           status: last?.from_value || "Todo",

@@ -62,6 +62,7 @@ function TodayMenuAction({
 
   async function apply() {
     const requestId = crypto.randomUUID();
+    const undoId = crypto.randomUUID();
     const day = value?.day ? { date: value.day } : undefined;
     try {
       if (existing) {
@@ -86,7 +87,7 @@ function TodayMenuAction({
             ? `${targets.length} to-dos added`
             : "Added to your to-dos",
         undo: async () => {
-          if (references) await todayClient.undoMany(requestId);
+          if (references) await todayClient.undoMany(requestId, undoId);
           else
             await todayClient.write({
               operation: "undo",

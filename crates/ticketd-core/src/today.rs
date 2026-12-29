@@ -428,7 +428,8 @@ impl Workspace {
                 Self::today_change(todo, Some(previous), None, None, source)
             }
             TodayAction::Done { row, day, undo } => {
-                let todo = self.find_todo(&row)?;
+                let mut todo = self.find_todo(&row)?;
+                let previous_todo = todo.clone();
                 let day = match day {
                     Some(TodayBucket::Date(day)) => day,
                     Some(TodayBucket::Later) => {
@@ -459,10 +460,25 @@ impl Workspace {
                 if Some(&tick) != previous_tick.as_ref() {
                     save_tick(connection, &tick)?;
                 }
+                if undo
+                    && previous_tick
+                        .as_ref()
+                        .is_some_and(|tick| tick.done || tick.automatic)
+                {
+                    let mut others = open_today_todos(connection, day)?;
+                    others.retain(|other| other.id != todo.id);
+                    if let Some(last) = others.last()
+                        && last.rank >= todo.rank
+                    {
+                        todo.rank = rank_between(Some(last), None)
+                            .ok_or_else(|| invalid("the to-do cannot be moved to the end"))?;
+                        touch_todo(connection, &mut todo)?;
+                    }
+                }
                 let source = self.today_source(&todo.target)?;
                 return Ok(Self::today_change(
-                    todo.clone(),
-                    Some(todo),
+                    todo,
+                    Some(previous_todo),
                     Some(tick),
                     previous_tick,
                     source,
@@ -714,7 +730,9 @@ impl Workspace {
             if current_tick.as_ref().map(|current| &current.revision) != Some(&tick.revision) {
                 return Err(Error::TodayUndoChanged);
             }
-            if change.previous_tick.as_ref() == Some(&tick) {
+            if change.previous_tick.as_ref() == Some(&tick)
+                && change.previous_todo.as_ref() == Some(&change.todo)
+            {
                 return Ok(Self::today_change(
                     current.clone(),
                     Some(current),
@@ -730,8 +748,21 @@ impl Workspace {
             restored.updated_at = provenance::now(connection)?;
             restored.revision = Uuid::new_v4().to_string();
             save_tick(connection, &restored)?;
+            let todo = match change
+                .previous_todo
+                .filter(|previous| previous != &change.todo)
+            {
+                Some(mut previous) => {
+                    if current.revision != change.todo.revision {
+                        return Err(Error::TodayUndoChanged);
+                    }
+                    touch_todo(connection, &mut previous)?;
+                    previous
+                }
+                None => current.clone(),
+            };
             return Ok(Self::today_change(
-                current.clone(),
+                todo,
                 Some(current),
                 Some(restored),
                 current_tick,
@@ -894,6 +925,9 @@ pub(crate) fn record_ticket_status(
     let target = TodayTarget::ticket(id);
     let todo_id = target.todo_id()?;
     let todo = load_todo(connection, &todo_id)?.filter(|todo| todo.deleted_at.is_none());
+    if todo.is_none() && (!local_person || after != Status::InProgress) {
+        return Ok(());
+    }
     let day = current_day(connection, Local::now())?;
     if todo.is_none() && local_person && after == Status::InProgress {
         let source_title =

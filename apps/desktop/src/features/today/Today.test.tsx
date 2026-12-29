@@ -158,7 +158,11 @@ test("keeps missing record titles visible and removes the unavailable source act
 
 test("shows five choices and then ten more and leaves Choose tickets open after adding", async () => {
   const choices = Array.from({ length: 15 }, (_, number) => ({
-    target: { type: "record", kind: "ticket", id: String(number) },
+    target: {
+      type: "record" as const,
+      kind: "ticket" as const,
+      id: String(number),
+    },
     title: `Candidate ${number}`,
     reference: `T-${number}`,
     reason: "Ready",
@@ -174,7 +178,11 @@ test("shows five choices and then ten more and leaves Choose tickets open after 
   const list = await screen.findByRole("list", { name: "Available tickets" });
   expect(list.children).toHaveLength(5);
   fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  await waitFor(() => expect(list.children).toHaveLength(15));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("list", { name: "Available tickets" }).children,
+    ).toHaveLength(15),
+  );
   await act(async () =>
     fireEvent.click(screen.getByRole("button", { name: "Add Candidate 0" })),
   );

@@ -66,7 +66,10 @@ export function TodayComposer({
       ticketsOnly: choosing,
       pages: limit.query === query ? limit.pages : 1,
     },
-    { active: !disabled && (searchable || choosing) },
+    {
+      active: !disabled && (searchable || choosing),
+      keepPreviousData: limit.query === query && limit.pages > 1,
+    },
   );
   const container = useRef<HTMLDivElement>(null);
 

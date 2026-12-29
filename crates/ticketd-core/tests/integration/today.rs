@@ -699,3 +699,48 @@ fn today_paste_links_exact_references_and_undo_leaves_an_existing_row() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].todo, first.todo);
 }
+
+#[test]
+fn a_ticket_ticks_its_todo_until_reopened_on_the_same_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let day =
+        ticketd_core::today::TodayBucket::Date(workspace.today_day(chrono::Local::now()).unwrap());
+    let ticket = workspace.create_ticket("Prepare proof").unwrap();
+    change(
+        &mut workspace,
+        "proof",
+        TodayAction::Add {
+            target: TodayTarget::ticket(&ticket.reference),
+            day: Some(day),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        workspace.today_list(day).unwrap()[0]
+            .tick
+            .as_ref()
+            .unwrap()
+            .automatic
+    );
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::Todo),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(workspace.today_list(day).unwrap()[0].tick.is_none());
+}

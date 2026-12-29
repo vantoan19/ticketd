@@ -2821,6 +2821,8 @@ function AppContent() {
                                               shownGraphOrigin === null &&
                                               !hideForFirstRunPending && (
                                                 <Today
+                                                  projects={projects}
+                                                  plans={plans}
                                                   onOpenRecord={({
                                                     kind,
                                                     id,
