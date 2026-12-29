@@ -200,6 +200,7 @@ pub use plan_work::{
     PlanFlow, PlanFlowEdge, PlanFlowMember, PlanFlowTicket, PlanFlowWork, PlanWork,
     PlanWorkBlocker, PlanWorkGroup, PlanWorkMember, PlanWorkSummary,
 };
+pub mod connector_setup;
 pub mod keys;
 mod retry;
 pub mod source;
@@ -454,6 +455,8 @@ fn not_found_hint(reference: &str) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    ConnectorSignIn(#[from] connector_setup::ConnectorFailure),
     #[error("cannot reopen workspace at {}: {source}. Restore the workspace file or make its folder available, then retry", path.display())]
     WorkspaceUnavailable {
         path: std::path::PathBuf,

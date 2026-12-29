@@ -1,0 +1,241 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use serde_json::Value;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+const KEY: &str = "lin_api_planted_do_not_record";
+const INITIALIZE: &str = "initialize";
+const NOTIFY: &str = "notifications/initialized";
+const LIST: &str = "tools/list";
+const ACCOUNT: &str = "account";
+
+#[tokio::test]
+async fn checks_the_mcp_tool_inventory_and_projects_the_linear_account() {
+    let (result, requests) = fixture(&[
+        Response::Initialize,
+        Response::Initialized,
+        Response::Tools,
+        Response::Viewer,
+    ])
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, ACCOUNT]);
+    let sign_in = result.unwrap();
+    assert_eq!(sign_in.account.name, "Riley Hart");
+    assert_eq!(sign_in.account.workspace, "Sunset Studio");
+    assert_eq!(sign_in.tools[0].name, "list_issues");
+    assert_eq!(sign_in.tools[0].kind, ToolKind::Read);
+    assert_eq!(sign_in.tools[0].input, json!({"type": "object"}));
+    assert_eq!(sign_in.tools[1].name, "new_tool");
+    assert_eq!(sign_in.tools[1].kind, ToolKind::Change);
+}
+
+#[tokio::test]
+async fn a_refused_key_is_not_replayed_and_the_refusal_omits_the_echoed_key() {
+    let (result, requests) = fixture(&[Response::Status("401 Unauthorized", KEY)]).await;
+    assert_eq!(requests, [INITIALIZE]);
+    assert_eq!(result, Err(SignInError::Refused));
+    assert!(!result.unwrap_err().to_string().contains(KEY));
+}
+
+#[tokio::test]
+async fn a_rate_limit_or_malformed_reply_does_not_complete_sign_in() {
+    for (response, expected) in [
+        (
+            Response::Status("429 Too Many Requests", KEY),
+            SignInError::RateLimited,
+        ),
+        (
+            Response::Status("200 OK", "<html>unavailable</html>"),
+            SignInError::UnexpectedReply,
+        ),
+    ] {
+        let (result, requests) =
+            fixture(&[Response::Initialize, Response::Initialized, response]).await;
+        assert_eq!(requests, [INITIALIZE, NOTIFY, LIST]);
+        assert_eq!(result, Err(expected));
+    }
+}
+
+#[tokio::test]
+async fn an_account_response_can_refuse_a_key_after_mcp_discovery() {
+    let (result, requests) = fixture(&[
+        Response::Initialize,
+        Response::Initialized,
+        Response::Tools,
+        Response::ViewerRefused,
+    ])
+    .await;
+    assert_eq!(requests, [INITIALIZE, NOTIFY, LIST, ACCOUNT]);
+    assert_eq!(result, Err(SignInError::Refused));
+}
+
+#[tokio::test]
+async fn a_redirect_does_not_forward_the_key() {
+    let (result, requests) = fixture(&[Response::Redirect]).await;
+    assert_eq!(result, Err(SignInError::UnexpectedReply));
+    assert_eq!(requests, [INITIALIZE]);
+}
+
+#[derive(Clone, Copy)]
+enum Response {
+    Initialize,
+    Initialized,
+    Tools,
+    Viewer,
+    ViewerRefused,
+    Status(&'static str, &'static str),
+    Redirect,
+}
+
+async fn fixture(responses: &[Response]) -> (Result<SignIn, SignInError>, Vec<String>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let responses = responses.to_vec();
+    let server = tokio::spawn(async move {
+        let mut methods = vec![];
+        for response in responses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, request) = read_http(&mut socket).await;
+            let is_mcp = headers.starts_with("POST /mcp ");
+            let expected = if is_mcp {
+                format!("Bearer {KEY}")
+            } else {
+                KEY.into()
+            };
+            assert!(
+                headers
+                    .lines()
+                    .any(|line| line.split_once(": ").is_some_and(|(name, value)| {
+                        name.eq_ignore_ascii_case("authorization") && value == expected
+                    })),
+                "expected the fixture's authorization header",
+            );
+            let method = request["method"].as_str().unwrap_or(ACCOUNT);
+            methods.push(method.to_owned());
+            let id = &request["id"];
+            let rpc = |result| json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string();
+            let (status, content, extra, body) = match response {
+                Response::Initialize => {
+                    assert_eq!(request["params"]["protocolVersion"], "2025-11-25");
+                    assert_eq!(request["params"]["capabilities"], json!({}));
+                    (
+                        "200 OK",
+                        "application/json",
+                        String::new(),
+                        rpc(json!({
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "linear-fixture", "version": "1"}
+                        })),
+                    )
+                }
+                Response::Initialized => (
+                    "202 Accepted",
+                    "application/json",
+                    String::new(),
+                    String::new(),
+                ),
+                Response::Tools => (
+                    "200 OK",
+                    "application/json",
+                    String::new(),
+                    rpc(json!({
+                        "tools": [
+                            {"name": "new_tool", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
+                            {"name": "list_issues", "inputSchema": {"type": "object"}}
+                        ]
+                    })),
+                ),
+                Response::Viewer => (
+                    "200 OK",
+                    "application/json",
+                    String::new(),
+                    json!({
+                        "data": {
+                            "viewer": {"id": "viewer-id", "displayName": "Riley Hart"},
+                            "organization": {"id": "workspace-id", "name": "Sunset Studio"}
+                        }
+                    })
+                    .to_string(),
+                ),
+                Response::ViewerRefused => (
+                    "400 Bad Request", "application/json", String::new(), json!({
+                        "errors": [{"message": KEY, "extensions": {"type": "authentication error"}}],
+                        "data": null
+                    }).to_string()
+                ),
+                Response::Status(status, body) => {
+                    (status, "text/plain", String::new(), body.to_owned())
+                }
+                Response::Redirect => (
+                    "307 Temporary Redirect",
+                    "text/plain",
+                    format!("Location: http://{address}/elsewhere\r\n"),
+                    String::new(),
+                ),
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {content}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
+        // Catch an unexpected retry or redirect using wire observations.
+        if let Ok(Ok((_socket, _))) =
+            tokio::time::timeout(Duration::from_millis(150), listener.accept()).await
+        {
+            methods.push("unexpected extra HTTP request".into());
+        }
+        methods
+    });
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        check(
+            &format!("http://{address}/mcp"),
+            &format!("http://{address}/graphql"),
+            KEY,
+        ),
+    )
+    .await
+    .unwrap();
+    (result, server.await.unwrap())
+}
+
+async fn read_http(socket: &mut TcpStream) -> (String, Value) {
+    let mut buffer = Vec::new();
+    let end = loop {
+        let mut chunk = [0; 1024];
+        let read = socket.read(&mut chunk).await.unwrap();
+        assert!(read > 0, "request ended before headers");
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(end) = buffer.windows(4).position(|part| part == b"\r\n\r\n") {
+            break end + 4;
+        }
+    };
+    let headers = String::from_utf8(buffer[..end].to_vec()).unwrap();
+    let size: usize = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.parse().unwrap())
+        })
+        .unwrap_or(0);
+    if size == 0 {
+        return (headers, Value::Null);
+    }
+    while buffer.len() < end + size {
+        let mut chunk = [0; 1024];
+        let read = socket.read(&mut chunk).await.unwrap();
+        assert!(read > 0, "request ended before body");
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    (
+        headers,
+        serde_json::from_slice(&buffer[end..end + size]).unwrap(),
+    )
+}
