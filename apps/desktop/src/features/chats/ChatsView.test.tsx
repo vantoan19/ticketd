@@ -2206,6 +2206,46 @@ test("an approval preserves option focus order, numbered shortcuts, and retry", 
   await waitFor(() => expect(document.activeElement).toBe(guidance));
 });
 
+test("arrow keys visit both visible approval choices when Deny is supplied first", async () => {
+  const client = await open(
+    one({ id: "c1", title: "Limiter", activity: "waiting" }, [
+      {
+        ...approval,
+        options: [
+          { id: "deny", label: "Deny" },
+          { id: "once", label: "Allow once" },
+          { id: "session", label: "Allow for this session" },
+        ],
+      },
+    ]),
+  );
+  const answer = vi.spyOn(client, "answer");
+  const user = userEvent.setup();
+  const box = composer("Queue for Codex");
+  const once = button("Allow once");
+  const deny = button("Deny");
+
+  box.focus();
+  await user.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(once);
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(deny);
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("{ArrowUp}{ArrowDown}{ArrowUp}");
+  expect(document.activeElement).toBe(once);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(once.getAttribute("aria-keyshortcuts")).toBe("2");
+  expect(deny.getAttribute("aria-keyshortcuts")).toBe("1");
+  expect(answer).not.toHaveBeenCalled();
+
+  await user.keyboard("3");
+  expect(answer.mock.calls).toEqual([
+    ["c1", "req-1", { option_id: "session" }],
+  ]);
+  await waitFor(() => expect(document.activeElement).toBe(box));
+});
+
 test.each(["once", "session", "deny"] as const)(
   "an approval submitted by pointer returns the supplied %s option and restores focus",
   async (choice) => {

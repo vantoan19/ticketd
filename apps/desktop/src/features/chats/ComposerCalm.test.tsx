@@ -481,7 +481,7 @@ test("ActivityDock focusTarget auto-selects and focuses card #2+ when matched", 
   expect(document.activeElement).toBe(heading);
 });
 
-test("approval card command well wraps on a recessed tray and F2 footer", async () => {
+test("approval wraps its command in the recessed well and keeps Copy inside", async () => {
   const approvalWithCommand: TranscriptItem = {
     ...approval,
     command: "npm test -- src/features/chats/ComposerCalm.test.tsx --run",
@@ -506,13 +506,12 @@ test("approval card command well wraps on a recessed tray and F2 footer", async 
     /\.chat-approval-command > \.chat-out\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*white-space:\s*pre-wrap;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-approval-content\s*\{[^}]*padding:\s*12px 16px;/,
+    /\.chat-approval-content\s*\{[^}]*padding:\s*14px 16px 8px;/,
   );
   expect(chatsCss).toMatch(
-    /\.chat-request-footer\s*\{[^}]*padding:\s*10px 16px;/,
+    /\.chat-request-footer\s*\{[^}]*padding:\s*2px 16px 16px;/,
   );
   expect(chatsCss).toMatch(/\.chat-approval-command\s*\{[^}]*display:\s*flex;/);
-  expect(chatsCss).toMatch(/\.chat-approval-copy\s*\{[^}]*position:\s*static;/);
 });
 
 test("sub-agent view puts ActivityDock above its hairline card and keeps calm Stop and Steer controls", async () => {

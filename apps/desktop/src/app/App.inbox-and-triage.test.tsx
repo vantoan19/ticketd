@@ -2084,18 +2084,21 @@ test.for([
       name: "wants to run",
     });
     expect(document.activeElement).toBe(requestTitle);
-    for (const [index, label] of [
-      "Allow once",
-      "Allow for this session",
-      "Decline",
-    ].entries()) {
-      const option = screen.getByRole("button", { name: label });
-      expect(option.getAttribute("aria-keyshortcuts")).toBe(String(index + 1));
-      expect(option.querySelector("kbd")?.textContent).toBe(String(index + 1));
-      expect(option.querySelector("kbd")?.getAttribute("aria-hidden")).toBe(
-        "true",
-      );
-    }
+    const request = screen.getByRole("group", { name: "wants to run" });
+    const controls = within(request);
+    expect(
+      controls
+        .getByRole("button", { name: "Allow once" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("1");
+    expect(
+      controls
+        .getByRole("button", { name: "Decline" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("3");
+    expect(
+      controls.getByRole("button", { name: "More ways to allow" }),
+    ).toHaveProperty("ariaExpanded", "false");
     if (multiple)
       act(() =>
         chats.push("triage-chat", {
@@ -2166,6 +2169,9 @@ test.for([
       act(() => composer.focus());
       await user.keyboard("1j");
       act(() => releaseAnswer());
+      expect(answer.mock.calls).toEqual([
+        ["triage-chat", "triage-request", { option_id: "allow" }],
+      ]);
       await vi.waitFor(() =>
         expect(
           screen.queryByRole("group", { name: "wants to run" }),
@@ -2218,18 +2224,26 @@ test.for([
         }),
       );
     }
-    await vi.waitFor(() =>
-      expect(answer).toHaveBeenCalledWith("triage-chat", "triage-request", {
-        option_id:
-          choice === "1" ? "allow" : choice === "2" ? "session" : "deny",
-      }),
-    );
-    const label =
+    const option =
       choice === "1"
-        ? "Allow once"
+        ? { id: "allow", label: "Allow once" }
         : choice === "2"
-          ? "Allow for this session"
-          : "Decline";
+          ? { id: "session", label: "Allow for this session" }
+          : { id: "deny", label: "Decline" };
+    const decision = [
+      "triage-chat",
+      "triage-request",
+      { option_id: option.id },
+    ];
+    await vi.waitFor(() =>
+      expect(answer.mock.calls).toEqual([
+        decision,
+        ...(mode === "retry" ? [decision] : []),
+        ...(multiple
+          ? [["triage-chat", "second-request", { option_id: "build" }]]
+          : []),
+      ]),
+    );
     expect(screen.queryByRole("group", { name: "wants to run" })).toBeNull();
     expect(
       await screen.findByRole("button", { name: "Chats, 1 working" }),
@@ -2238,7 +2252,7 @@ test.for([
       expect.objectContaining({
         id: "triage-request",
         state: "answered",
-        outcome: `You chose "${label}"`,
+        outcome: `You chose "${option.label}"`,
       }),
     );
     expect(screen.getByRole("button", { name: /^Triage Chat/ })).toBe(approval);

@@ -2132,19 +2132,25 @@ test.each([
       const allow = screen.getByRole("button", { name: "Allow once" });
       allow.focus();
       if (choice === "1") {
-        await user.keyboard("{ArrowDown}{ArrowDown}");
+        await user.keyboard("{ArrowDown}");
         expect(document.activeElement).toBe(
           screen.getByRole("button", { name: "Decline" }),
         );
-        await user.keyboard("{ArrowUp}{ArrowUp}");
+        await user.keyboard("{ArrowUp}");
         expect(document.activeElement).toBe(allow);
       }
       await user.keyboard(choice);
       await vi.waitFor(() =>
-        expect(answer).toHaveBeenCalledWith("strip-chat", "approval", {
-          option_id:
-            choice === "1" ? "allow" : choice === "2" ? "session" : "deny",
-        }),
+        expect(answer.mock.calls).toEqual([
+          [
+            "strip-chat",
+            "approval",
+            {
+              option_id:
+                choice === "1" ? "allow" : choice === "2" ? "session" : "deny",
+            },
+          ],
+        ]),
       );
       expect(
         await screen.findByRole("button", { name: "Chats, 1 working" }),
