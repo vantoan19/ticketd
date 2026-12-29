@@ -10,13 +10,16 @@ use uuid::Uuid;
 use crate::format::{ChangeToken, Storage, Table, named::Migration};
 use crate::{Error, RecordOrigin, Status, Workspace, WriteResult, provenance, write_scope};
 
+pub(crate) mod sync;
+
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
-        id: "today-todos",
-        requires: &[],
-        apply: |tx| {
-            tx.execute_batch(
+    migrations: &[
+        Migration {
+            id: "today-todos",
+            requires: &[],
+            apply: |tx| {
+                tx.execute_batch(
                 "CREATE TABLE today_todos (id TEXT NOT NULL PRIMARY KEY, payload TEXT NOT NULL);
                  CREATE INDEX today_todo_bucket ON today_todos (json_extract(payload, '$.bucket.date'));
                  CREATE TABLE today_ticks (
@@ -28,23 +31,25 @@ pub(crate) const STORAGE: Storage = Storage {
                  CREATE TABLE today_write_turns (request_id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL, turn_id TEXT NOT NULL);
                  CREATE INDEX today_writes_by_turn ON today_write_turns (chat_id, turn_id);",
             )?;
-            Ok(())
+                Ok(())
+            },
+            tables: &[
+                Table::exported("today_todos", "id, payload", ChangeToken::Moves),
+                Table::exported("today_ticks", "todo_id, day, payload", ChangeToken::Moves),
+                Table::omitted(
+                    "today_write_turns",
+                    "device-local associations between Today writes and Chat Turns",
+                    ChangeToken::Unchanged,
+                ),
+                Table::omitted(
+                    "today_clock",
+                    "the last day shown on this computer",
+                    ChangeToken::Unchanged,
+                ),
+            ],
         },
-        tables: &[
-            Table::exported("today_todos", "id, payload", ChangeToken::Moves),
-            Table::exported("today_ticks", "todo_id, day, payload", ChangeToken::Moves),
-            Table::omitted(
-                "today_write_turns",
-                "device-local associations between Today writes and Chat Turns",
-                ChangeToken::Unchanged,
-            ),
-            Table::omitted(
-                "today_clock",
-                "the last day shown on this computer",
-                ChangeToken::Unchanged,
-            ),
-        ],
-    }],
+        sync::MIGRATION,
+    ],
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +109,9 @@ pub struct TodayDelegation {
 pub struct TodayTodo {
     pub id: String,
     pub target: TodayTarget,
+    /// Last known title for a source that has yet to arrive, or a Chat on another device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_title: Option<String>,
     pub note: Option<String>,
     pub bucket: TodayBucket,
     pub rank: i64,
@@ -285,7 +293,12 @@ impl Workspace {
     }
 
     fn today_row(&self, todo: TodayTodo, tick: Option<TodayTick>) -> Result<TodayRow, Error> {
-        let source = self.today_source(&todo.target)?;
+        let mut source = self.today_source(&todo.target)?;
+        if source.missing
+            && let Some(title) = &todo.source_title
+        {
+            source.title.clone_from(title);
+        }
         Ok(TodayRow { todo, tick, source })
     }
 
@@ -366,6 +379,7 @@ impl Workspace {
                         TodayTodo {
                             id,
                             target,
+                            source_title: None,
                             note: None,
                             bucket: day,
                             rank: 0,
@@ -384,6 +398,9 @@ impl Workspace {
                 };
                 if let Some(note) = note {
                     todo.note = note;
+                }
+                if matches!(todo.target, TodayTarget::Record { .. }) {
+                    todo.source_title = Some(source.title.clone());
                 }
                 todo.bucket = day;
                 todo.rank = position(connection, day, &todo.id, None, None)?;
@@ -946,14 +963,20 @@ fn load_tick(
         .transpose()
 }
 
+fn tick_id(todo: &str, day: NaiveDate) -> String {
+    const TICK_NAMESPACE: Uuid = Uuid::from_u128(0xf8f1b0df_9434_49c7_b886_bba79032e559);
+    Uuid::new_v5(&TICK_NAMESPACE, format!("{todo}:{day}").as_bytes()).to_string()
+}
+
 fn save_tick(connection: &Connection, tick: &TodayTick) -> Result<(), Error> {
     connection.execute(
-        "INSERT INTO today_ticks(todo_id, day, payload) VALUES (?1, ?2, ?3)
+        "INSERT INTO today_ticks(todo_id, day, payload, id) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(todo_id, day) DO UPDATE SET payload = excluded.payload",
         params![
             tick.todo_id,
             tick.day.to_string(),
-            serde_json::to_string(tick)?
+            serde_json::to_string(tick)?,
+            tick_id(&tick.todo_id, tick.day),
         ],
     )?;
     Ok(())

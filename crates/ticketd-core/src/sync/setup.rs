@@ -998,6 +998,13 @@ named_pending_records! {
         "SELECT NULL, 'Agent memory' FROM agent_memories WHERE id = ?1",
     Discussion("discussion", "d.id IN (SELECT id FROM discussions)") =>
         "SELECT NULL, COALESCE(quote, 'Discussion') FROM discussions WHERE id = ?1",
+    TodayTodo("today_todo", "d.id IN (SELECT id FROM today_todos)") =>
+        "SELECT NULL, COALESCE(json_extract(payload, '$.target.words'),
+         json_extract(payload, '$.source_title'), 'To-do') FROM today_todos WHERE id = ?1",
+    TodayTick("today_tick", "d.id IN (SELECT id FROM today_ticks)") =>
+        "SELECT NULL, 'To-do tick' FROM today_ticks WHERE id = ?1",
+    ReviewDecision("review_decision", "d.id IN (SELECT id FROM synced_review_decisions)") =>
+        "SELECT NULL, 'Review decision' FROM synced_review_decisions WHERE id = ?1",
     WorkspaceInstructions("workspace_instructions", "d.id IN (SELECT id FROM workspace_instructions)") =>
         "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1",
     TicketTagLayout("ticket_tag_layout") =>

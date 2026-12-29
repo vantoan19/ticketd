@@ -246,6 +246,8 @@ Automation arrays hold what Workspace sync also carries, plus the runs. `automat
 
 Follow and inbox records use `local-person` as a stable personal preference scope, independent of editing-agent attribution. Activity inbox entries retain the Activity ID and original brief in `from_value` and `to_value`, and `editing_agent` is descriptive attribution.
 
+The `today_todos` array holds each to-do's `id` and `payload` (a JSON string with its target, title snapshot, note, date or Later, order, attribution, delegation, revision and deletion state). The `today_ticks` array pairs `todo_id` and the tick's `day` with a `payload` containing the completion state and the to-do's snapshot. The `inbox_review_decisions` array identifies a review cycle by `id` and records `dismissed` (0 or 1), `changed_at` and a nullable `deferred_until` date. A Workspace backup restores these records together with the list's daily history.
+
 This portable data export is for inspection and transfer, not a live write
 interface. Generic import is not supported. It is not a full backup: database
 metadata and successful request replay outcomes are excluded. Use the backup

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type DragEventHandler,
@@ -74,11 +75,9 @@ export function TodayTodo({
           } as const
         )[todo.target.kind]
       : null;
-  const sourceLabel = source.trashed
-    ? "In Trash"
-    : source.missing
-      ? "Unavailable on this computer"
-      : source.archived
+  const sourceLabel = source.trashed || source.missing
+    ? null
+    : source.archived
         ? `${recordLabel} archived`
         : source.status === "Canceled" || source.status === "Duplicate"
           ? source.status
@@ -93,7 +92,18 @@ export function TodayTodo({
       : null;
   const actor = todo.origin.actor;
   const attribution = actor && actor !== "Person" ? `Added by ${actor}` : null;
-  const link = title
+  const device = todo.origin.device_label;
+  const sourceDescription = useId();
+  let unavailable: string | null = null;
+  if (source.missing && todo.target.type === "record") {
+    unavailable =
+      todo.target.kind === "chat"
+        ? `This Chat is on ${device || "another computer"}`
+        : device
+          ? `Hasn’t arrived from ${device} yet`
+          : "Hasn’t arrived by sync yet";
+  }
+  const link = (unavailable ? "" : title)
     .match(/https?:\/\/[^\s<>"\u201c\u201d]+/i)?.[0]
     ?.replace(/[.,;!?]+$/, "");
   const [linkError, setLinkError] = useState(false);
@@ -169,6 +179,7 @@ export function TodayTodo({
             className="min-w-0 rounded-sm py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-ring"
             ref={titleRef}
             aria-label={title}
+            aria-describedby={unavailable ? sourceDescription : undefined}
             aria-expanded={expanded}
             aria-keyshortcuts="ArrowUp ArrowDown Space Alt+ArrowUp Alt+ArrowDown Escape"
             onClick={onToggle}
@@ -186,6 +197,14 @@ export function TodayTodo({
             >
               {title}
             </span>
+            {unavailable && (
+              <span
+                id={sourceDescription}
+                className="block text-xs text-muted-foreground"
+              >
+                {unavailable}
+              </span>
+            )}
             {(sourceLabel ||
               carry ||
               attribution ||
@@ -193,7 +212,7 @@ export function TodayTodo({
               <span className="block truncate text-xs text-muted-foreground">
                 {[sourceLabel, carry, attribution, expanded ? null : todo.note]
                   .filter(Boolean)
-                  .join(" Ã‚Â· ")}
+                  .join(" · ")}
               </span>
             )}
           </button>
@@ -331,8 +350,12 @@ function TodayEdit({
     source: { title },
   } = row;
   const original = todo.target.type === "text" ? todo.target.words : undefined;
-  const [words, setWords] = useState(original ?? "");
-  const [note, setNote] = useState(todo.note ?? "");
+  const [initial] = useState(() => ({
+    words: original,
+    note: todo.note ?? "",
+  }));
+  const [words, setWords] = useState(initial.words ?? "");
+  const [note, setNote] = useState(initial.note);
   const editor = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!disabled)
@@ -349,8 +372,8 @@ function TodayEdit({
         const fields = {
           ...(original !== undefined &&
             changedWords &&
-            changedWords !== original && { words: changedWords }),
-          ...(note.trim() !== (todo.note ?? "") && { note }),
+            changedWords !== initial.words && { words: changedWords }),
+          ...(note.trim() !== initial.note && { note }),
         };
         if (!Object.keys(fields).length || (await onEdit(fields))) onClose();
       }}

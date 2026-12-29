@@ -133,12 +133,15 @@ function TodayListContent({
     });
   }
 
-  async function undo(requestId: string) {
+  async function undo(requestId: string, undoId: string) {
     if (writing.current || disabledReason) return;
     writing.current = true;
     setBusy(true);
     try {
-      await todayClient.write({ operation: "undo", request_id: requestId });
+      await todayClient.write(
+        { operation: "undo", request_id: requestId },
+        undoId,
+      );
     } finally {
       try {
         await wrote();
@@ -194,9 +197,10 @@ function TodayListContent({
         setExpanded(undefined);
       }
       await wrote();
+      const undoId = crypto.randomUUID();
       status.show(
         duplicate
-          ? { message: "Itâ€™s on your list already" }
+          ? { message: "It’s on your list already" }
           : {
               message: notice,
               undo: options.batch
@@ -204,7 +208,7 @@ function TodayListContent({
                     await todayClient.undoMany(requestId);
                     await wrote();
                   }
-                : () => undo(requestId),
+                : () => undo(requestId, undoId),
               keyboardUndo: true,
             },
       );
@@ -418,7 +422,7 @@ function TodayListContent({
                 timeZone: "UTC",
               }).format(labelDate)}
             </time>
-            {done.length > 0 && ` Ã‚Â· ${done.length} of ${total} done`}
+            {done.length > 0 && ` · ${done.length} of ${total} done`}
           </p>
         </div>
       </header>

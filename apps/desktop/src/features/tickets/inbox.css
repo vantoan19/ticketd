@@ -524,10 +524,6 @@
   white-space: pre-line;
 }
 
-.inbox-review-complete {
-  margin-inline-start: 24px;
-}
-
 @container inbox (max-width: 400px) {
   .inbox-review-preview {
     flex-wrap: wrap;
