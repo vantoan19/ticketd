@@ -17,6 +17,10 @@ export interface SettingsEntry {
   keywords?: string;
   /** The page that holds the setting. */
   section: SettingsPageId;
+  /** Shown only on macOS. */
+  macOnly?: boolean;
+  /** Shown only when Workspace sync is connected (on the connected rail or its options). */
+  syncConnectedOnly?: boolean;
 }
 
 /**
@@ -117,6 +121,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "screenshot screen capture permission privacy macos system settings",
     section: "quick-capture",
+    macOnly: true,
   },
   {
     title: "Location",
@@ -248,12 +253,14 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "rename name this computer desktop device ticket code last change",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Check for changes every",
     description: "Your own changes upload right after each save.",
     keywords: "check interval seconds poll sync frequency options",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Files from your other computers",
@@ -261,6 +268,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "attachments download automatically every file works offline saves disk space files",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Stop syncing on this computer",
@@ -268,6 +276,7 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     keywords:
       "disconnect google drive s3 sign out account remove unlink stop syncing",
     section: "workspace-sync",
+    syncConnectedOnly: true,
   },
   {
     title: "Ticket sources",

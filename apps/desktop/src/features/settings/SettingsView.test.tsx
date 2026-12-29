@@ -13,6 +13,10 @@ import { RestorePointsProvider } from "@/features/backups/RestorePointsProvider"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { SettingsView } from "@/features/settings/SettingsView";
+import { SettingsStateContext } from "@/features/settings/use-settings-state";
+import { SyncStatusContext } from "@/features/sync/sync-status";
+import { syncSettings, syncStatus } from "@/features/sync/sync-fixtures";
+import { syncApi } from "@/lib/sync-api";
 import { loadPreferences } from "@/lib/preferences";
 import { workspaceClient } from "@/lib/api/workspace";
 import { cliClient } from "@/lib/api/cli";
@@ -58,6 +62,17 @@ vi.mock("@/lib/api/client", () => ({
     restoreWorkspace: vi.fn(),
   },
 }));
+vi.mock("@/lib/sync-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sync-api")>()),
+  syncApi: {
+    status: vi.fn(),
+    settings: vi.fn(),
+    setSettings: vi.fn(),
+    setupOptions: vi.fn(),
+    devices: vi.fn(),
+    flushOnExit: vi.fn(),
+  },
+}));
 
 const info = {
   path: "/Users/me/Library/Application Support/ticketd/workspace.sqlite3",
@@ -89,6 +104,8 @@ beforeEach(() => {
     points: [],
     total_bytes: 0,
   });
+  vi.mocked(syncApi.settings).mockResolvedValue(syncSettings());
+  vi.mocked(syncApi.devices).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -1131,4 +1148,54 @@ test("Storage refreshes running terminals after review_again when a shell starts
     acknowledgeIgnored: false,
     closeRunningTerminals: true,
   });
+});
+
+test("SettingsView highlights Computers and Stop syncing on this computer on connected Workspace sync", async () => {
+  const clearTarget = vi.fn();
+  const status = syncStatus();
+  const renderWithTarget = (title: string, id: number) => (
+    <SyncStatusContext.Provider
+      value={{
+        status,
+        apply: () => {},
+        refresh: () => Promise.reject(new Error("unused")),
+        openSettings: () => {},
+        openReview: () => {},
+      }}
+    >
+      <SettingsStateContext.Provider
+        value={{
+          query: "",
+          setQuery: () => {},
+          openPage: () => {},
+          needsSetup: {},
+          refreshIndicators: () => {},
+          target: { page: "workspace-sync", title, id },
+          clearTarget,
+        }}
+      >
+        <SettingsView selected="workspace-sync" onRestore={async () => {}} />
+      </SettingsStateContext.Provider>
+    </SyncStatusContext.Provider>
+  );
+
+  const view = render(renderWithTarget("Computers", 1));
+  await waitFor(() =>
+    expect(
+      view.container
+        .querySelector("[data-found]")
+        ?.getAttribute("data-setting"),
+    ).toBe("Computers"),
+  );
+  expect(clearTarget).toHaveBeenCalledTimes(1);
+
+  view.rerender(renderWithTarget("Stop syncing on this computer", 2));
+  await waitFor(() =>
+    expect(
+      view.container
+        .querySelector("[data-found]")
+        ?.getAttribute("data-setting"),
+    ).toBe("Stop syncing on this computer"),
+  );
+  expect(view.container.querySelectorAll("[data-found]")).toHaveLength(1);
 });

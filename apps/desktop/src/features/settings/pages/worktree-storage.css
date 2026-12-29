@@ -40,6 +40,22 @@
   color: var(--muted-foreground);
 }
 
+@media (min-width: 768px) {
+  .worktree-storage-table :is(th, td) {
+    block-size: 56px;
+    padding: 8px var(--set-inset);
+  }
+
+  .worktree-storage-table thead th {
+    block-size: 32px;
+    padding-block: 2px;
+  }
+
+  .worktree-section .worktree-storage-table thead tr th:first-child {
+    padding-inline-start: var(--set-inset);
+  }
+}
+
 .worktree-storage-table thead th:nth-child(2) {
   width: 100px;
 }
@@ -158,7 +174,7 @@
 .worktree-storage-label {
   width: fit-content;
   max-width: calc(100% - 22px);
-  margin: 4px 0 0 22px;
+  margin: 0 0 0 22px;
   overflow-wrap: anywhere;
 }
 
@@ -172,7 +188,8 @@
 }
 
 .worktree-section [data-slot="section-header"] {
-  margin-block-end: 12px;
+  margin-block-end: var(--set-head);
+  row-gap: 0;
 }
 
 .worktree-section [data-slot="section-header-actions"] {

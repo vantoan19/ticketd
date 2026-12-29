@@ -236,18 +236,30 @@ test("clear failure stays in the confirm popover with inline error and retry", a
   expect(screen.getByRole("status").textContent).toContain("Cleared");
 });
 
-test("Open links radio group defaults to Ask each time and persists changes per computer", () => {
+test("Open links radio group uses small previews, defaults to Ask each time, and persists changes per computer", () => {
   const clearBrowsingData = vi.fn(async () => {});
   const { unmount } = render(
     <BrowserPage client={clientWith({ clearBrowsingData })} />,
   );
 
   const group = screen.getByRole("radiogroup", { name: "Open links" });
+  expect(group.getAttribute("data-variant")).toBe("preview");
+  expect(group.closest(".pic-choices")).toBeTruthy();
+
   const ask = within(group).getByRole("radio", { name: /Ask each time/ });
   const inApp = within(group).getByRole("radio", { name: /In ticketd/ });
   const external = within(group).getByRole("radio", {
     name: /In your browser/,
   });
+
+  expect(within(inApp).getByText("Opens in the Tabs panel.")).toBeTruthy();
+  for (const tile of [ask, inApp, external]) {
+    const picture = tile.querySelector(
+      '[data-slot="choice-tile-preview"] > .pic-stage[data-picture="link"]',
+    );
+    expect(picture?.getAttribute("aria-hidden")).toBe("true");
+    expect(picture?.querySelector("svg.pic-window")).toBeTruthy();
+  }
 
   expect(ask.getAttribute("aria-checked")).toBe("true");
   expect(inApp.getAttribute("aria-checked")).toBe("false");
@@ -274,6 +286,26 @@ test("Open links radio group defaults to Ask each time and persists changes per 
   expect(
     within(remounted)
       .getByRole("radio", { name: /In your browser/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+test("Open links reports an error and keeps the previous choice when storage fails", () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("quota");
+  });
+  render(<BrowserPage client={clientWith()} />);
+
+  const group = screen.getByRole("radiogroup", { name: "Open links" });
+  fireEvent.click(within(group).getByRole("radio", { name: /In ticketd/ }));
+
+  const section = screen.getByRole("region", { name: "Open links" });
+  expect(within(section).getByRole("alert").textContent).toContain(
+    "Couldn’t save the Open links choice.",
+  );
+  expect(
+    within(group)
+      .getByRole("radio", { name: /Ask each time/ })
       .getAttribute("aria-checked"),
   ).toBe("true");
 });

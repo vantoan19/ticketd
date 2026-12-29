@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ChatClientContext } from "@/features/chats/client";
+import { createMockChatClient } from "@/features/chats/mock-client";
 import { SettingsNav } from "@/features/settings/SettingsNav";
 import { setDetailedLogging } from "@/features/settings/detailed-logging";
+import type { Need } from "@/features/settings/settings-needs";
+import type { SettingsPageId } from "@/features/settings/settings-sections";
 import {
   SettingsStateContext,
   type SettingsState,
 } from "@/features/settings/use-settings-state";
+import * as useNeedsModule from "@/features/settings/use-needs";
 import { SyncStatusContext } from "@/features/sync/sync-status";
 import { syncStatus } from "@/features/sync/sync-fixtures";
 import { SourceActivityContext } from "@/features/tickets/source-activity";
@@ -22,6 +27,7 @@ import type { GithubIntegration } from "@/lib/api/github";
 import { beaconSource, githubIntegration } from "@/test/source-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@/features/settings/use-needs", { spy: true });
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -29,7 +35,10 @@ window.ResizeObserver = class {
 };
 
 beforeEach(() => setDetailedLogging(null));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const ready: UpdateSnapshot = {
   ...initialUpdateState,
@@ -190,4 +199,58 @@ test("several problems each mark only their own page", () => {
     "Needs sign-in",
   ]);
   expect(screen.queryByRole("img", { name: "Update ready" })).toBeNull();
+});
+
+test("a collapsed Chat app's indicator rolls up onto Chat apps until Chat apps is expanded", async () => {
+  const client = createMockChatClient();
+  const harnessNeed: Need = {
+    kind: "agents",
+    page: "agent:codex" as unknown as Need["page"],
+    mark: "Needs sign-in",
+    opens: true,
+  };
+  vi.spyOn(useNeedsModule, "useNeeds").mockReturnValue([harnessNeed]);
+
+  const renderNav = (selected: SettingsPageId) => (
+    <ChatClientContext.Provider value={client}>
+      <SettingsStateContext.Provider
+        value={{
+          query: "",
+          setQuery: () => {},
+          openPage: () => {},
+          needsSetup: {},
+          refreshIndicators: () => {},
+        }}
+      >
+        <SettingsNav selected={selected} onBack={() => {}} />
+      </SettingsStateContext.Provider>
+    </ChatClientContext.Provider>
+  );
+
+  const view = render(renderNav("appearance"));
+  await act(async () => {});
+  expect(
+    page("agents").getByRole("img", { name: "Needs sign-in" }),
+  ).toBeTruthy();
+  expect(
+    screen
+      .getByRole("navigation", { name: "Settings sections" })
+      .querySelector(
+        '[data-responsive-navigation="settings-section:agent:codex"]',
+      ),
+  ).toBeNull();
+
+  view.rerender(renderNav("agents"));
+  await act(async () => {});
+  expect(
+    page("agent:codex").getByRole("img", { name: "Needs sign-in" }),
+  ).toBeTruthy();
+  expect(page("agents").queryByRole("img")).toBeNull();
+
+  view.rerender(renderNav("agent:codex"));
+  await act(async () => {});
+  expect(
+    page("agent:codex").getByRole("img", { name: "Needs sign-in" }),
+  ).toBeTruthy();
+  expect(page("agents").queryByRole("img")).toBeNull();
 });

@@ -1,18 +1,25 @@
 @import "../../../components/ui/surface-roles/settings-pages-appearance.css";
+@import "../pictures.css";
 
-/* Theme miniatures use the same scoped tokens as the full application. */
-.mgmt-theme-preview {
-  display: grid;
-  place-items: center;
+/* Theme miniatures use the same scoped tokens as the full application, on the
+   same compact preview tile size as Open tickets and Open links (styled in pictures.css). */
+.settings-page .mgmt-theme-tiles .mgmt-theme-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
-  aspect-ratio: 1.92;
+  aspect-ratio: auto;
+  height: 92px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  color: var(--foreground);
   overflow: hidden;
 }
-.mgmt-theme-art {
+.settings-page .mgmt-theme-tiles .mgmt-theme-art {
   position: relative;
-  width: 84%;
-  max-width: 178px;
-  aspect-ratio: 1.95;
+  width: 144px;
+  height: 74px;
+  aspect-ratio: auto;
 }
 .mgmt-mini-window {
   position: absolute;
@@ -98,29 +105,33 @@
   width: 43%;
 }
 
-/* Open tickets: two rows, each with a picture at its end. */
-.settings-page .mgmt-layout-tiles [data-slot="choice-tile"] {
-  position: relative;
-  justify-content: center;
-  min-height: 68px;
-  padding-inline: 16px 128px;
-}
+/* Open tickets: preview tiles matching Theme and Open links. */
 .mgmt-ticket-preview {
-  position: absolute;
-  inset-inline-end: 16px;
-  inset-block-start: 50%;
   display: flex;
   flex-direction: column;
-  width: 96px;
-  height: 46px;
   overflow: hidden;
-  transform: translateY(-50%);
+}
+.pic-stage .mgmt-ticket-preview {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: 135px;
+  height: 74px;
+  --mini-radius: var(--radius-segment);
+}
+.layout-pictures .mgmt-mini-toolbar {
+  height: 10px;
+  flex: none;
 }
 :is(.mgmt-mini-ticket-list, .mgmt-mini-ticket-body) {
   display: grid;
   align-content: start;
   gap: 4px;
   padding: 4px 5px;
+}
+.layout-pictures :is(.mgmt-mini-ticket-list, .mgmt-mini-ticket-body) {
+  gap: 6px;
+  padding-block: 8px;
 }
 .mgmt-mini-ticket-list {
   width: 38%;
@@ -154,12 +165,16 @@
   }
   .settings-page
     .mgmt-theme-tiles
-    [data-slot="choice-tiles"]
-    [data-slot="choice-tile"] {
+    > [data-slot="choice-tiles"][data-variant="preview"]
+    > [data-slot="choice-tile"] {
     gap: 8px;
     padding: 4px 4px 8px;
   }
-  .settings-page .mgmt-theme-tiles [data-slot="choice-tile"] > span:last-child {
+  .settings-page
+    .mgmt-theme-tiles
+    > [data-slot="choice-tiles"][data-variant="preview"]
+    > [data-slot="choice-tile"]
+    > span:last-child {
     gap: 8px;
     padding-inline: 4px;
   }
@@ -182,6 +197,23 @@
     display: none;
   }
 }
+@container cfg-column (width < 560px) {
+  .pic-choices .pic-stage .mgmt-ticket-preview {
+    width: 96px;
+    height: 52px;
+  }
+  .layout-pictures :is(.mgmt-mini-ticket-list, .mgmt-mini-ticket-body) {
+    gap: 4px;
+    padding-block: 5px;
+  }
+  .settings-page .mgmt-theme-tiles .mgmt-theme-preview {
+    height: 72px;
+  }
+  .settings-page .mgmt-theme-tiles .mgmt-theme-art {
+    width: 84%;
+    height: 54px;
+  }
+}
 @container cfg-column (width < 485px) {
   .mgmt-theme-tiles .mgmt-mini-card i {
     height: 1px;
@@ -200,13 +232,6 @@
   }
   .mgmt-theme-tiles .mgmt-mini-sidebar :is(b, i) {
     height: 1px;
-  }
-  .settings-page .mgmt-layout-tiles [data-slot="choice-tile"] {
-    padding-inline-end: 104px;
-  }
-  .mgmt-ticket-preview {
-    inset-inline-end: 12px;
-    width: 76px;
   }
 }
 @container cfg-column (width < 386px) {

@@ -55,6 +55,14 @@ export function pendingCount(
   return status.pending_total ?? status.pending_uploads.length;
 }
 
+/** Whether Settings › Workspace sync shows the connected settings view (not setup or first sync). */
+export function isSyncConnectedView(status: SyncStatus | null): boolean {
+  return (
+    status?.connection === "connected" &&
+    (!status.first_sync || status.recovery !== null)
+  );
+}
+
 /** "3 changes", "1 change". */
 export function changes(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "change" : "changes"}`;
