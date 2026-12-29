@@ -48,6 +48,7 @@ import {
   AlertTitle,
 } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChatUsageProblem } from "@/features/sync-status/AgentUsageSummary";
@@ -2448,7 +2449,7 @@ function Conversation({
                     />
                   )
                 ) : paused ? (
-                  <div className="agent-paused">
+                  <Card variant="composer" className="agent-paused">
                     <span>{paused}</span>
                     {onDiscussion && (
                       <Button
@@ -2461,7 +2462,7 @@ function Conversation({
                         Comment only
                       </Button>
                     )}
-                  </div>
+                  </Card>
                 ) : (
                   // One composed tray (CH-22): the problem notice, the request, the
                   // plan pill and the queue sit inside the composer's one ring, as

@@ -63,7 +63,7 @@ function Line({
   const profile = useAgentProfile(agent);
   return (
     <div className="agent-line">
-      <AgentFace agent={profile} />
+      <AgentFace agent={profile} size={20} />
       <div>
         {onOpen ? (
           <Tooltip content="Open Chat">
@@ -138,7 +138,6 @@ export function AdviceFold({
     return (
       <details className="agent-exchange">
         <summary>
-          <Face advice={only} />
           <span>
             {leadName} asked {only.adviser_name}
           </span>

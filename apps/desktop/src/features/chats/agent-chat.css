@@ -1,20 +1,20 @@
 /* Saved Agents in a Chat, drawn from the Desktop 73 Agent screens. A Chat with no
    saved Agent matches none of this. */
 
-/* The answer: who gave it, then everything it did, indented under the name. */
+/* The author identifies the answer above the conversation column. */
 .agent-author {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
 }
 .agent-author strong {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: 500;
+  font-weight: 400;
 }
 .agent-author small {
   line-height: var(--text-ui-line);
@@ -27,15 +27,11 @@
 .agent-author .chat-turn-time {
   margin-inline-start: auto;
 }
-.chat-turn-unit[data-agent] > :not(.agent-author, .agent-exchange) {
-  padding-inline-start: 32px;
+.chat-turn-unit[data-agent] > .agent-author {
+  margin-block-end: -4px;
 }
-.chat-turn-unit[data-agent] > .agent-exchange {
-  margin-inline-start: 32px;
-}
-/* A turn's work bleeds 12px past the column for its hover fill. */
-.chat-turn-unit[data-agent] > .chat-turnpart {
-  padding-inline-start: 44px;
+.chat-turn-unit[data-agent] > .agent-author:not(:has(+ .chat-turnpart)) {
+  margin-block-end: -8px;
 }
 /* The author line carries the turn's one time, and its name replaces the app's. */
 .chat-turn-unit[data-agent] > :not(.agent-author) .chat-turn-time,
@@ -46,7 +42,6 @@
 /* The person's own message. */
 .chat-you > .chat-asked {
   display: block;
-  margin-bottom: 2px;
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
@@ -92,64 +87,50 @@
   font-weight: 600;
 }
 
-/* What was asked of another Agent. */
+/* The disclosure reads as a line of work. Its conversation has its own paper. */
 .agent-exchange {
+  min-width: 0;
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+}
+.agent-exchange > summary {
   width: fit-content;
   max-width: 100%;
-  border-radius: var(--radius-card);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  padding-inline-end: 8px;
+  gap: 6px;
+  color: var(--muted-foreground);
 }
-.agent-exchange[open] {
-  width: auto;
-  box-shadow: inset 0 0 0 1px var(--input);
+.agent-exchange > summary:hover {
+  color: var(--foreground);
 }
 .agent-exchange > summary > small {
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
 }
-.agent-exchange > summary .agent-face {
-  border-radius: var(--radius-card);
-}
-.agent-exchange > summary {
-  min-width: 0;
-  padding: 5px 6px 5px 0;
-  border-radius: var(--radius);
-  color: var(--muted-foreground);
-}
-.agent-exchange[open] > summary {
-  padding: 8px 12px;
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
-  background: var(--hover);
-  color: var(--foreground);
-}
-.agent-exchange[open] > summary:hover {
-  background: var(--accent);
-}
-.agent-asked-reply > summary:hover {
-  background: var(--hover);
+.agent-exchange > summary > svg:last-child {
+  flex: none;
+  rotate: -90deg;
 }
 .agent-exchange[open] > summary > svg:last-child {
-  margin-inline-start: auto;
+  rotate: none;
 }
 .agent-exchange-log {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
-  margin-inline: 12px;
-  padding: 12px 0 8px;
+  gap: 14px;
+  margin-block-start: 8px;
+  padding: 14px 15px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
 }
 .agent-line {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
-.agent-line strong {
-  font-weight: 500;
-}
-.agent-line-name {
-  font-weight: 500;
+.agent-line :is(strong, .agent-line-name) {
+  font-weight: 400;
 }
 .agent-line-name:hover {
   text-decoration: underline;
@@ -161,44 +142,45 @@
   font-size: var(--text-ui);
 }
 .agent-line p {
-  margin-top: 2px;
-  font-size: var(--text-body);
-  line-height: var(--text-body-line);
+  color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 
-/* Several Agents asked at once: one row each. */
+/* Several Agents asked at once share a card, with one row each. */
 .agent-exchange[data-many] {
-  width: auto;
-  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
 }
 .agent-exchange[data-many] > summary {
-  padding: 10px 12px;
-  border-radius: var(--radius-card);
-  background: var(--hover);
+  width: 100%;
+  min-height: 40px;
+  gap: 10px;
+  padding: 8px 14px;
   color: var(--foreground);
 }
-.agent-exchange[data-many][open] > summary {
-  border-radius: var(--radius-card) var(--radius-card) 0 0;
+.agent-exchange[data-many] > summary:hover {
+  background: var(--hover);
 }
-.agent-exchange[data-many] > summary strong {
-  font-weight: 500;
+.agent-exchange[data-many] > summary > strong {
+  font-weight: 400;
 }
-.agent-exchange[data-many] > summary small,
+.agent-exchange[data-many] > summary > small,
 .agent-replied small {
   color: var(--muted-foreground);
   font-size: var(--text-ui);
 }
-.agent-exchange[data-many] > summary > svg:last-child {
+.agent-exchange[data-many] > summary > small {
+  order: 1;
   margin-inline-start: auto;
 }
 .agent-asked-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 170px) minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
-  min-height: 41px;
-  padding: 6px 12px;
+  gap: 8px 10px;
+  min-height: 40px;
+  padding: 8px 14px;
   border-top: 1px solid var(--hairline);
   list-style: none;
 }
@@ -221,7 +203,9 @@
   color: var(--muted-foreground);
 }
 .agent-asked-reply .agent-exchange-log {
-  padding-bottom: 12px;
+  margin: 0;
+  padding: 6px 14px 14px;
+  border: 0;
 }
 @media (max-width: 760px) {
   .agent-asked-row {
@@ -446,6 +430,7 @@
   border-top: 1px solid var(--hairline);
 }
 .agent-issue[data-presentation="advice"] {
+  margin-block: 28px 8px;
   padding: 14px 16px 16px;
   border-radius: var(--radius-panel);
   font-size: var(--text-row);
@@ -496,10 +481,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-block: 8px 0;
+  min-height: 46px;
+  padding: 9px 16px;
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
 }
 .agent-paused button {
   color: var(--foreground);
@@ -687,7 +673,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 .agent-results-row > .agent-reply-actions {
   margin: 0;
@@ -768,20 +754,10 @@
   border-top: 1px solid var(--border);
   content: "";
 }
-/* An answer of words alone starts right under its author, as drawn; what
-   follows it keeps the turn's own spacing. */
-.chat-turn-unit[data-agent]:has(> .agent-author + div > .chat-ai) {
-  gap: 4px;
-}
-.chat-turn-unit[data-agent]:has(> .agent-author + div > .chat-ai)
-  > .agent-author
-  + div
-  ~ * {
-  margin-top: 8px;
-}
-/* With nothing to review, the row's first words stand on the answer's text. */
+/* Let the first named action's icon share the column edge. */
 .agent-results-row > button[data-variant="ghost"]:first-child {
-  padding-inline-start: 0;
+  margin-inline-start: -8px;
+  gap: 6px;
 }
 /* Opened from the plus, the record picker starts where the box does. */
 .agent-link-anchor {
@@ -791,13 +767,16 @@
 .agent-replied .agent-face[data-size="20"] {
   --agent-face-radius: var(--radius-card);
 }
-/* An answer that opens with what was asked of another Agent starts it 10px
-   under the author, and what follows stays 12px below. */
-.chat-turn-unit[data-agent]:has(> .agent-author + .agent-exchange) {
-  gap: 10px;
+/* The one-line advice disclosure and a work summary read like adjacent steps. */
+.chat-turn-unit[data-agent]
+  > .agent-exchange:not([data-many], [open]):has(+ .chat-turnpart) {
+  margin-block-end: -4px;
 }
-.chat-turn-unit[data-agent] > .agent-author + .agent-exchange ~ * {
-  margin-top: 2px;
+.chat-turn-unit[data-agent]
+  > .chat-turnpart:not([data-fold])
+  > .chat-turn-rows
+  > .chat-stretch:first-child {
+  margin-block-start: -4px;
 }
 
 /* Who the next message can be for: the name over what the Agent does. */
@@ -818,25 +797,8 @@
   line-height: var(--text-ui-line);
 }
 
-.agent-exchange > summary {
-  min-height: 28px;
-}
-
 .agent-exchange :is(.agent-exchange-log p, .agent-asked-row) {
   overflow-wrap: anywhere;
-}
-
-.agent-exchange .agent-exchange-log p {
-  font-size: var(--text-row);
-  line-height: var(--text-row-line);
-}
-
-.agent-exchange[data-many] > summary strong {
-  font-weight: 400;
-}
-
-.chat-turn-unit[data-agent] > .agent-exchange {
-  margin-inline-start: 0;
 }
 
 .agent-home-suggestion {
@@ -855,6 +817,3 @@
   padding: 0 16px 6px;
 }
 
-.chat-turn-unit[data-agent] > [data-anchor]:has(.chat-ai) {
-  padding-inline-start: 0;
-}
