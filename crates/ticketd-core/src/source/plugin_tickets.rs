@@ -95,6 +95,7 @@ pub(in crate::source) struct PluginSource {
     registry: PluginRegistry,
     pub(in crate::source) plugin: String,
     pub(in crate::source) revision: String,
+    pub(in crate::source) generation: uuid::Uuid,
     pub(super) server: ServerEntry,
     pub(in crate::source) provider: String,
     pub(in crate::source) name: String,
@@ -116,6 +117,7 @@ impl PluginSource {
             registry,
             plugin: plugin.folder.name.clone(),
             revision: plugin.revision.clone(),
+            generation: plugin.generation,
             server: server.clone(),
             provider: tickets.id.clone(),
             name: plugin.folder.display_name.clone(),
@@ -247,7 +249,7 @@ impl PluginSource {
                 .await;
             decode(tool, result, read)
         };
-        plugins::wait(with_cancellation(refresh, task))
+        plugins::programs::wait(with_cancellation(refresh, task))
             .map_err(|_| SourceError::Unavailable("The plugin runtime is unavailable.".into()))?
     }
 

@@ -316,7 +316,7 @@ pub(crate) fn remove_package(path: &Path) {
     }
 }
 
-fn package_entry(metadata: &fs::Metadata) -> io::Result<()> {
+pub(super) fn package_entry(metadata: &fs::Metadata) -> io::Result<()> {
     let kind = metadata.file_type();
     #[cfg(windows)]
     {
