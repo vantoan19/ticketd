@@ -55,6 +55,7 @@ import { useTodayRecipients, type GiveChoice } from "./use-today-recipients";
 import { useTodayGive } from "./use-today-give";
 import { TodayComposer } from "./TodayComposer";
 import { TodayPictures } from "./TodayPictures";
+import { TodayPlanning } from "./TodayPlanning";
 import { TodayTodo } from "./TodayTodo";
 import { TodayWorking } from "./TodayWorking";
 import { TodayAttention } from "./TodayAttention";
@@ -67,6 +68,7 @@ type TodayProps = {
   focusWork?: { reference: string } | undefined;
   projects?: readonly TodayPlace[];
   plans?: readonly TodayPlace[];
+  onNewAgent?: () => void;
   onOpenTicket?: (reference: string) => void;
   onGiveChatToAnotherAgent?: (chat: ChatSummary) => void;
   onOpenRecord?: (target: TodayRecordTarget) => void;
@@ -244,6 +246,7 @@ function TodayListContent({
   disabledReason,
   onOpenTicket,
   onOpenRecord,
+  onNewAgent,
   bucket,
   attention,
   occupied,
@@ -986,6 +989,20 @@ function TodayListContent({
         onAdd={add}
         giveChoices={giving.pending ? undefined : recipients}
       />
+      {bucket === undefined &&
+        !disabledReason &&
+        Boolean(recipients?.length) && (
+          <TodayPlanning
+            day={day}
+            recipients={recipients ?? []}
+            onNewAgent={onNewAgent}
+            onOpenChat={
+              onOpenRecord
+                ? (id) => onOpenRecord({ type: "record", kind: "chat", id })
+                : undefined
+            }
+          />
+        )}
       {problem && !problem.row && (
         <p role="alert" className="text-sm text-destructive">
           {problem.message}

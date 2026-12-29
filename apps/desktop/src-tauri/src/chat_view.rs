@@ -936,6 +936,9 @@ pub struct Summary {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub today_todo_id: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub planning: bool,
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_ticket_title: Option<String>,
@@ -4128,6 +4131,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         turn_running: chat.active_turn.is_some() && live.activity != Activity::Idle,
         tracked_main_turn: false,
         today_todo_id: None,
+        planning: false,
         first_ticket_title: around.links.iter().find_map(|link| match link {
             LinkedRecord::Ticket { title, .. } => Some(title.clone()),
             _ => None,

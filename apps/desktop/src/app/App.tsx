@@ -2851,6 +2851,9 @@ function AppContent() {
                                               shownGraphOrigin === null &&
                                               !hideForFirstRunPending && (
                                                 <Today
+                                                  onNewAgent={() =>
+                                                    openAgents({ page: "new" })
+                                                  }
                                                   focusWork={todayWork}
                                                   projects={projects}
                                                   plans={plans}

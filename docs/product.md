@@ -55,6 +55,9 @@ After seven days, a review moves under **Reviews older than seven days** and no 
 - Give a ticket or written to-do to an Agent or Chat app from Today. The ticket’s assigned Agent is offered first. Starting a saved Agent also assigns the ticket without starting an Automation. A Chat app on its own keeps the assignment. Giving a written to-do sends its words and note in a Chat without creating a ticket.
 - A failed start leaves the to-do available to retry in its original Chat. Concurrent starts in the same Git Project use a managed worktree for the new Chat. When the folder is missing, ticketd uses a scratch folder. When agents share a folder outside Git, ticketd tells you.
 - Workspace sync carries the list, ticks, delegation and the decision to dismiss or defer a review. A linked Chat stays on its own computer. If a linked record is unavailable on this computer, the to-do keeps its last-known title.
+- Get up to three day suggestions from a saved Agent or Chat app. Adding suggested work or giving it to an agent takes your approval. Skip removes the suggestion for the day. The helper, suggestions and planning Chats stay on this computer.
+- Weekday suggestions require opt-in and run once after the chosen time if you have not asked that day. The app stays in the tray for them. Antigravity suggestions start only when you ask.
+- A suggestion turn can record a suggestion or a question. It cannot change a to-do or ticket, start another agent, or grant a permission. On Claude Code and Codex, it uses the same tool restrictions as unattended Automations with all optional tools off.
 - A backup restores the list, including earlier days and review decisions. Full-workspace JSON exports include the same Today records.
 
 ### Context management

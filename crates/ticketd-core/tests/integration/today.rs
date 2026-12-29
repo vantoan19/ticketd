@@ -982,3 +982,110 @@ fn upcoming_includes_only_enabled_weekly_automations_on_their_today_day() {
     assert_eq!(runs[0].id, on.id);
     assert_eq!(upcoming[0].runs[0].time.to_string(), "02:00:00");
 }
+
+#[test]
+fn planning_reuses_one_chat_and_only_publishes_finished_suggestions() {
+    use ticketd_core::NewChat;
+    use ticketd_core::today::PlanningHelper;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("planning.sqlite3")).unwrap();
+    let day = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+    let helper = PlanningHelper::App { id: "codex".into() };
+    let new = NewChat {
+        title: Some("Plan for Tuesday".into()),
+        harness: "codex".into(),
+        execution_folder: dir.path().to_string_lossy().into_owned(),
+        folder_managed: false,
+        links: Vec::new(),
+    };
+    let chat = ws.planning_chat(day, &helper, new.clone()).unwrap();
+    assert!(ws.is_today_planning_chat(&chat.id).unwrap());
+    assert_eq!(ws.planning_chat(day, &helper, new).unwrap().id, chat.id);
+
+    let claim = ws.begin_planning_turn(&chat.id).unwrap();
+    assert!(
+        ws.save_chat_input(None, &chat.id, "An ordinary send")
+            .is_err()
+    );
+    assert!(
+        ws.save_planning_prompt(&chat.id, "forged", "Wrong owner")
+            .is_err()
+    );
+    ws.save_planning_prompt(&chat.id, &claim, "Suggest three things")
+        .unwrap();
+    for words in ["Call the printer", "Order paper", "Publish the schedule"] {
+        ws.record_day_suggestion(&chat.id, &claim, words, "We need it today", None)
+            .unwrap();
+    }
+    assert!(
+        ws.record_day_suggestion(&chat.id, &claim, "Fourth item", "No room", None)
+            .is_err()
+    );
+    assert!(ws.day_suggestions(day).unwrap().is_empty());
+    ws.finish_planning_turn(&claim, "finished").unwrap();
+    let suggestions = ws.day_suggestions(day).unwrap();
+    assert_eq!(suggestions.len(), 3);
+    assert_eq!(suggestions[0].title, "Call the printer");
+    ws.decide_day_suggestion(&suggestions[0].id, false).unwrap();
+
+    let next = ws.begin_planning_turn(&chat.id).unwrap();
+    assert!(!ws.planning_has_claim(&chat.id, &claim).unwrap());
+    assert!(
+        ws.record_day_suggestion(&chat.id, &next, "Call the printer", "Already skipped", None)
+            .is_err()
+    );
+    ws.record_day_suggestion(&chat.id, &next, "Buy ink", "We are out", None)
+        .unwrap();
+    ws.finish_planning_turn(&next, "stopped").unwrap();
+    assert_eq!(ws.day_suggestions(day).unwrap().len(), 2);
+    assert!(
+        ws.day_suggestions(day.succ_opt().unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn weekday_suggestions_are_opt_in_and_consider_the_whole_day() {
+    use ticketd_core::today::{PlanningHelper, PlanningSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::open(dir.path().join("planning.sqlite3")).unwrap();
+    let at = |date, hour| {
+        chrono::Utc
+            .with_ymd_and_hms(2026, 12, date, hour, 0, 0)
+            .unwrap()
+    };
+    assert!(!ws.planning_weekday_due(at(29, 8)).unwrap());
+    ws.set_planning_settings(&PlanningSettings {
+        weekday: true,
+        ..PlanningSettings::default()
+    })
+    .unwrap();
+    assert!(!ws.planning_weekday_due(at(29, 7)).unwrap());
+    assert!(ws.planning_weekday_due(at(29, 8)).unwrap());
+    let chat = ws
+        .planning_chat(
+            at(29, 8).date_naive(),
+            &PlanningHelper::App { id: "codex".into() },
+            ticketd_core::NewChat {
+                title: Some("Plan for Tuesday".into()),
+                harness: "codex".into(),
+                execution_folder: dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    ws.begin_planning_turn(&chat.id).unwrap();
+    assert!(!ws.planning_weekday_due(at(29, 10)).unwrap());
+    ws.recover_planning_turns().unwrap();
+    assert_eq!(
+        ws.latest_planning_turn(at(29, 8).date_naive())
+            .unwrap()
+            .unwrap()
+            .state,
+        "interrupted"
+    );
+    assert!(ws.planning_weekday_due(at(30, 8)).unwrap());
+}

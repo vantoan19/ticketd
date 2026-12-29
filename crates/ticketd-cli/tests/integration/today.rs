@@ -47,3 +47,59 @@ fn lists_a_previous_day_and_replays_a_write() {
     assert_eq!(rows[0]["todo"]["note"], "For the test bench");
     assert_eq!(rows[0]["todo"]["origin"]["channel"], "command_line");
 }
+
+#[test]
+fn suggestion_turn_cannot_use_other_cli_commands_or_an_old_claim() {
+    use ticketd_core::{NewChat, Workspace, today::PlanningHelper};
+
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("workspace.sqlite3");
+    let day = "2026-12-29".parse().unwrap();
+    let mut workspace = Workspace::open(&database).unwrap();
+    let chat = workspace
+        .planning_chat(
+            day,
+            &PlanningHelper::App { id: "codex".into() },
+            NewChat {
+                title: Some("Plan for Tuesday".into()),
+                harness: "codex".into(),
+                execution_folder: dir.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    let claim = workspace.begin_planning_turn(&chat.id).unwrap();
+    let run = |args: &[&str], claim: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("TICKETD_TEST_WORKSPACE", &database)
+            .env(ticketd_core::CHAT_ID_VARIABLE, &chat.id)
+            .env(ticketd_core::AUTOMATION_RUN_ID_VARIABLE, claim)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        ["today", "add", "Unauthorized"].as_slice(),
+        ["today", "ready"].as_slice(),
+        ["backup", "forbidden.sqlite3"].as_slice(),
+        ["chat", "reply", "--help"].as_slice(),
+    ] {
+        let result = run(args, &claim);
+        // Help may exit before dispatch. A command cannot escape the allowlist.
+        assert!(!result.status.success() || args.contains(&"--help"));
+    }
+    let suggest = ["today", "suggest", "Order cable", "--why", "One broke"];
+    assert!(!run(&suggest, "today-suggest:forged").status.success());
+    assert!(run(&suggest, &claim).status.success());
+    assert!(
+        run(&["today", "ask", "How many cables?"], &claim)
+            .status
+            .success()
+    );
+    assert!(workspace.day_suggestions(day).unwrap().is_empty());
+    workspace.finish_planning_turn(&claim, "finished").unwrap();
+    assert_eq!(workspace.day_suggestions(day).unwrap().len(), 1);
+    assert!(!run(&suggest, &claim).status.success());
+}

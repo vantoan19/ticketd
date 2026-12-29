@@ -2917,6 +2917,18 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     use clap::{CommandFactory, FromArgMatches};
     let args = Arguments::from_arg_matches(&describe(Arguments::command(), &[]).get_matches())
         .unwrap_or_else(|error| error.exit());
+    let planning = if let Some(chat) = origin.chat_id.as_deref() {
+        let workspace = open_workspace()?;
+        today::planning_claim(&workspace, chat, origin.automation_run_id.as_deref())?
+    } else {
+        None
+    };
+    if planning.is_some() && !matches!(
+        &args.command,
+        CliCommand::Workspace(Command::Today(args)) if args.is_planning_output()
+    ) {
+        return Err("A suggestion turn can only run ticketd today suggest or ticketd today ask.".into());
+    }
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
         CliCommand::Chat { command } => return chat_command(output, origin, command),
@@ -3036,7 +3048,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         if let Some(chat) = &origin.chat_id {
             workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
         }
-        if origin.automation_run_id.is_some() {
+        if origin.automation_run_id.is_some() && planning.is_none() {
             workspace.act_for_automation()?;
         }
         Ok(workspace)
@@ -3071,7 +3083,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return run_source_connection(&mut workspace, &id, operation, output);
     }
     let text = match command {
-        Command::Today(args) => today::run(&mut workspace, args)?,
+        Command::Today(args) => today::run(&mut workspace, args, origin.chat_id.as_deref(), planning.as_deref())?,
         Command::Instructions(args) => instructions::run(&mut workspace, args)?,
         Command::Board { command } => board::run(&mut workspace, command)?,
         Command::Artifact { command } => artifact::run(&mut workspace, command, output)?,

@@ -1,4 +1,6 @@
 mod chat_starts;
+mod planning;
+pub use planning::*;
 #[path = "today_choices.rs"]
 mod choices;
 pub use chat_starts::TodayChatStart;
@@ -57,6 +59,7 @@ pub(crate) const STORAGE: Storage = Storage {
         },
         sync::MIGRATION,
         chat_starts::MIGRATION,
+        planning::MIGRATION,
     ],
 };
 

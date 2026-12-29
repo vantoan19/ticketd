@@ -43,7 +43,9 @@ use crate::folder_probe;
 mod advice;
 pub(crate) use advice::tend_advice;
 mod participation;
+mod planning;
 mod today;
+pub(crate) use planning::{PlanningView, tend_planning};
 pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
@@ -1564,6 +1566,7 @@ pub struct Chats {
     restore_state: Mutex<RestoreState>,
     /// Starts on tickets go one at a time, so that two clicks make one Chat.
     ticket_starts: tokio::sync::Mutex<()>,
+    planning_starts: tokio::sync::Mutex<()>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
@@ -1658,6 +1661,7 @@ impl Chats {
             restore_state: Mutex::default(),
             worktree_creations: tokio::sync::RwLock::new(()),
             ticket_starts: tokio::sync::Mutex::new(()),
+            planning_starts: tokio::sync::Mutex::new(()),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
             checked: Mutex::new(HashMap::new()),
@@ -2395,6 +2399,7 @@ impl Chats {
             )?,
         );
         summary.tracked_main_turn = tracked_main_turn;
+        summary.planning = workspace.is_today_planning_chat(&chat.id)?;
         if summary.first_ticket.is_some() {
             summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
         }
@@ -3134,6 +3139,9 @@ impl Chats {
         let (source, target, worktree_id, all_attachments, new_chat, picks) = {
             let workspace = self.workspace()?;
             let source = workspace.chat(&input.source_chat_id)?;
+            if workspace.is_today_planning_chat(&source.id)? {
+                return Err(failed("A planning Chat stays with its day and helper."));
+            }
             let targets = workspace.chat_branch_targets(&source.id)?;
             let target = targets
                 .get(&input.message_id)
@@ -5655,6 +5663,9 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
 pub fn overview_of(rows: &[Summary]) -> Overview {
     let mut overview = Overview::default();
     for row in rows {
+        if row.planning && row.status.rank != Rank::Approval {
+            continue;
+        }
         let needs_you = row.status.rank.needs_you();
         overview.needs_you += usize::from(needs_you);
         overview.app_icon += usize::from(needs_you && !row.muted);
