@@ -122,7 +122,9 @@
 .ui-shimmer-window::before {
   content: attr(data-words);
   color: var(--shimmer-light);
-  animation: ui-shimmer var(--dur-shimmer) steps(45) infinite reverse;
+  /* Reversing the animation also reverses when each step jumps. Keep the
+     timing direction and move the lit copy in the opposite direction. */
+  animation: ui-shimmer-counter var(--dur-shimmer) steps(45) infinite;
 }
 @keyframes ui-shimmer {
   from {
@@ -130,5 +132,13 @@
   }
   to {
     transform: translateX(150%);
+  }
+}
+@keyframes ui-shimmer-counter {
+  from {
+    transform: translateX(150%);
+  }
+  to {
+    transform: translateX(-150%);
   }
 }

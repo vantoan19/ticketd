@@ -4728,7 +4728,7 @@ test("while a turn runs its steps show as they start, and the working line only 
   ).toMatch(/^Working for \d/);
 });
 
-test("keeps interim commits and the current Step visible below a folded stretch", async () => {
+test("shows interim commits and a folded stretch before the current Step", async () => {
   await open(
     one({ id: "live-commit", title: "Limiter", activity: "working" }, [
       youSaid,
@@ -4773,10 +4773,10 @@ test("keeps interim commits and the current Step visible below a folded stretch"
   const current = log.getByRole("button", { name: "Running npm test" });
   expect(folded.getAttribute("aria-expanded")).toBe("false");
   expect(
-    folded.compareDocumentPosition(commit) & Node.DOCUMENT_POSITION_FOLLOWING,
+    commit.compareDocumentPosition(folded) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    commit.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
+    folded.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
     log.getByText("The limiter is in. Checking the boundary."),
@@ -8130,6 +8130,28 @@ test("a working Chat opens with its done stretches folded and the one in progres
   expect(button("Running npm run lint")).toBeTruthy();
   // Only the turn is still going: no work line yet.
   noButton(/Worked/);
+});
+
+test("new running work keeps the earlier Step output open and focused", async () => {
+  const chatId = "stretch-inspected";
+  const client = await open(
+    one({ id: chatId, title: "Limiter", activity: "working" }, [
+      youSaid,
+      turnTiming("active"),
+      stepItem("read", readLimiter),
+      stepItem("failed", failedRun, "failed"),
+    ]),
+  );
+  fireEvent.click(button("Run npm run test:all, Failed"));
+  const output = () =>
+    screen.getByRole("region", { name: "Output of npm run test:all" });
+  output().focus();
+
+  act(() => client.push(chatId, stepItem("next", npmTest, "running")));
+
+  expect(button("Running npm test")).toBeTruthy();
+  expect(output().textContent).toContain("FAIL limiter.test.ts");
+  expect(document.activeElement).toBe(output());
 });
 
 /** What the transcript's reader sees: the scroller is 600px tall, `place` is where a stretch sits. */
