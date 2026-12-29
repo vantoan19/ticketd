@@ -1,6 +1,6 @@
 use super::*;
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
-use ticketd_connectors::{FolderRemote, reads::Input};
+use ticketd_connectors::FolderRemote;
 use ticketd_core::{
     ChatObservation, NewChat, Workspace, WorkspaceSession,
     app_channel::AppReply,
@@ -138,7 +138,7 @@ async fn desktop_shutdown_gives_a_dispatched_program_change_time_to_reply() {
         let command = ConnectorAction::Call {
             connector: connector.as_str().into(),
             tool: "post_update".into(),
-            input: Input::new(),
+            input: serde_json::Map::new(),
             set: Vec::new(),
             again: false,
         }

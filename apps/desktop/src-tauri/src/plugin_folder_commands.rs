@@ -53,6 +53,15 @@ pub(crate) struct FolderConnectorStatus {
     refresh_failure: Option<BridgeFailure>,
 }
 
+impl FolderConnectorStatus {
+    pub(crate) fn disconnected(view: FolderConnectorView) -> Self {
+        Self {
+            view,
+            refresh_failure: None,
+        }
+    }
+}
+
 pub(crate) fn connector_views(
     registry: &PluginRegistry,
     operations: &PluginFolderOperations,
@@ -262,9 +271,8 @@ async fn plugin_folder_approve(
             .map_err(failure)?
             .into_iter()
             .find(|plugin| plugin.folder.name == prepared.folder().name);
-        let approved = write
-            .add(prepared, &crate::open_workspace()?)
-            .map_err(failure)?;
+        let workspace = crate::open_workspace()?;
+        let approved = write.add(prepared, &workspace).map_err(failure)?;
         Ok::<_, BridgeFailure>((previous, approved))
     })
     .await??;

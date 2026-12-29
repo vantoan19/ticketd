@@ -386,7 +386,9 @@ fn disconnect_plugin_connector(
                 .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
         }
         plugin_folder_commands::register(&broker, &registry, plugin, entry, changes.0)?;
-        return Ok(ConnectorView::Folder(Box::new(view)));
+        return Ok(ConnectorView::Folder(Box::new(
+            plugin_folder_commands::FolderConnectorStatus::disconnected(view),
+        )));
     }
     let connector_id: PluginConnectorId =
         serde_json::from_value(serde_json::Value::String(connector_id))

@@ -193,10 +193,12 @@ fn program_sign_in_distinguishes_locked_and_removed_keys() {
     )
     .unwrap();
     let registry = ExtensionRegistry::new(root.path().join("extensions")).plugins();
-    let plugin = registry.add(registry.prepare(&folder).unwrap()).unwrap();
-    let server = &plugin.folder.servers[0];
     let keychain = Arc::new(MemoryKeychain::default());
     let mut workspace = open(&root.path().join("workspace.sqlite3"), &keychain);
+    let plugin = registry
+        .add(registry.prepare(&folder).unwrap(), &workspace)
+        .unwrap();
+    let server = &plugin.folder.servers[0];
     let pending = workspace
         .begin_program_connector_sign_in(
             plugin.clone(),
