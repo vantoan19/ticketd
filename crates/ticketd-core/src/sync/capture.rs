@@ -187,6 +187,7 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
             }
         }
     }
+    let mut sql = String::new();
     for (table, kind, owner) in CAPTURED {
         // A table of a later format version gets its triggers when that version
         // runs this again.
@@ -199,19 +200,16 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), Error> {
         {
             continue;
         }
-        capture_table(connection, table, kind, owner)?;
+        append_capture_table_sql(&mut sql, table, kind, owner);
+    }
+    if !sql.is_empty() {
+        connection.execute_batch(&sql)?;
     }
     Ok(())
 }
 
-/// The triggers that mark the record owning a row of `table` dirty. A named migration that
-/// adds a synced table calls this for it.
-pub(crate) fn capture_table(
-    connection: &Connection,
-    table: &str,
-    kind: RecordKind,
-    owner: &str,
-) -> Result<(), Error> {
+fn append_capture_table_sql(sql: &mut String, table: &str, kind: RecordKind, owner: &str) {
+    use std::fmt::Write;
     let kind = kind.as_str();
     // An upsert, not INSERT OR REPLACE: a conflict clause on the statement that
     // fired the trigger (INSERT OR IGNORE INTO ticket_tags) would override it.
@@ -222,14 +220,28 @@ pub(crate) fn capture_table(
     } else {
         "UPDATE"
     };
-    connection.execute_batch(&format!(
+    let _ = writeln!(
+        sql,
         "CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_insert AFTER INSERT ON \"{table}\"
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {new} END;
          CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_update AFTER {update} ON \"{table}\"
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old}{new} END;
          CREATE TRIGGER IF NOT EXISTS sync_capture_{table}_delete AFTER DELETE ON \"{table}\"
              WHEN (SELECT applying FROM sync_capture) = 0 BEGIN {old} END;"
-    ))?;
+    );
+}
+
+/// The triggers that mark the record owning a row of `table` dirty. A named migration that
+/// adds a synced table calls this for it.
+pub(crate) fn capture_table(
+    connection: &Connection,
+    table: &str,
+    kind: RecordKind,
+    owner: &str,
+) -> Result<(), Error> {
+    let mut sql = String::new();
+    append_capture_table_sql(&mut sql, table, kind, owner);
+    connection.execute_batch(&sql)?;
     Ok(())
 }
 

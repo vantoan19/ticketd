@@ -3962,6 +3962,35 @@ impl Workspace {
         result
     }
 
+    fn flush_pending_uploads(
+        &mut self,
+        pending: &mut Vec<(SyncKind, DirtyRecord, DisplacedRecord)>,
+        tracker: &mut UploadTracker<'_>,
+        uploaded: &mut usize,
+    ) -> Result<(), Error> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let items = std::mem::take(pending);
+        let count = items.len();
+        self.in_write_scope(|workspace| {
+            for (kind, dirty, record) in items {
+                let connection = &workspace.connection;
+                note_replaced(connection, kind, &dirty.id)?;
+                withdraw_oversized(connection, kind, &dirty.id)?;
+                store_written(connection, record)?;
+                // False when the record changed during the upload: it stays pending.
+                workspace.clear_dirty(&dirty)?;
+            }
+            Ok(())
+        })?;
+        for _ in 0..count {
+            tracker.step();
+        }
+        *uploaded += count;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn upload_parallel_batch(
         &mut self,
@@ -3980,24 +4009,125 @@ impl Workspace {
                 PreparedUpload::Ready(payload) => prepared.push((dirty, payload)),
             }
         }
+        if prepared.is_empty() {
+            return Ok(0);
+        }
+        if prepared.len() == 1 {
+            let Some((dirty, payload)) = prepared.pop() else {
+                return Ok(0);
+            };
+            let outcome = execute_remote_upload(remote, folder, &payload)?;
+            let upload = self.commit_remote_upload(
+                remote,
+                folder,
+                &dirty,
+                payload,
+                outcome,
+                held_membership,
+            )?;
+            tracker.step();
+            return Ok(usize::from(matches!(upload, RecordUpload::Written)));
+        }
+        // Match `transfers::run_batch`'s 4-worker `sync_channel(0)` backpressure while
+        // coalescing already-completed trivial uploads into one SQLite transaction per
+        // non-blocking drain wave (so a slow sibling never delays committing finished ones).
+        const UPLOAD_WORKERS: usize = 4;
+        let workers = UPLOAD_WORKERS.min(prepared.len());
+        let waiting = std::sync::Mutex::new(prepared.into_iter());
+        let queue = || {
+            waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let next = || queue().next();
+        let stop = || queue().by_ref().for_each(drop);
+        let run = tracing::Span::current();
+        let (results, finished) = std::sync::mpsc::sync_channel(0);
         let mut uploaded = 0;
-        transfers::run_batch(
-            prepared,
-            |(_, payload)| execute_remote_upload(remote, folder, payload),
-            |(dirty, payload), outcome| {
-                let upload = self.commit_remote_upload(
-                    remote,
-                    folder,
-                    &dirty,
-                    payload,
-                    outcome?,
-                    held_membership,
-                )?;
-                tracker.step();
-                uploaded += usize::from(matches!(upload, RecordUpload::Written));
-                Ok(())
-            },
-        )?;
+        let mut pending: Vec<(SyncKind, DirtyRecord, DisplacedRecord)> = Vec::new();
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let results = results.clone();
+                let (next, stop, run) = (&next, &stop, &run);
+                scope.spawn(move || {
+                    let _entered = run.enter();
+                    while let Some((dirty, payload)) = next() {
+                        let result = execute_remote_upload(remote, folder, &payload);
+                        if result.is_err() {
+                            stop();
+                        }
+                        if results.send((dirty, payload, result)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(results);
+            let mut outcome = Ok(());
+            while let Ok(first) = finished.recv() {
+                let mut ready = vec![first];
+                while let Ok(more) = finished.try_recv() {
+                    ready.push(more);
+                }
+                for (dirty, payload, result) in ready {
+                    let done = match result {
+                        Ok(RemoteUploadOutcome::Written {
+                            file,
+                            replaced: Ok(None),
+                            written_paged,
+                        }) if payload.kind != SyncKind::TicketTagLayout => {
+                            let UploadPayload { kind, local, .. } = *payload;
+                            pending.push((
+                                kind,
+                                dirty,
+                                DisplacedRecord {
+                                    root: None,
+                                    published: *file,
+                                    written: local,
+                                    written_paged,
+                                },
+                            ));
+                            Ok(())
+                        }
+                        other => {
+                            let flushed =
+                                self.flush_pending_uploads(&mut pending, tracker, &mut uploaded);
+                            if flushed.is_err() {
+                                stop();
+                            }
+                            outcome = outcome.and(flushed);
+                            match other {
+                                Ok(upload_outcome) => self
+                                    .commit_remote_upload(
+                                        remote,
+                                        folder,
+                                        &dirty,
+                                        payload,
+                                        upload_outcome,
+                                        held_membership,
+                                    )
+                                    .map(|upload| {
+                                        tracker.step();
+                                        uploaded +=
+                                            usize::from(matches!(upload, RecordUpload::Written));
+                                    }),
+                                Err(error) => Err(error),
+                            }
+                        }
+                    };
+                    if done.is_err() {
+                        stop();
+                    }
+                    outcome = outcome.and(done);
+                }
+                let flushed = self.flush_pending_uploads(&mut pending, tracker, &mut uploaded);
+                if flushed.is_err() {
+                    stop();
+                }
+                outcome = outcome.and(flushed);
+            }
+            outcome
+        })?;
         Ok(uploaded)
     }
 

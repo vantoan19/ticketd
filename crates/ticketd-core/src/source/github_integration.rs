@@ -59,7 +59,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
     ),
 ]);
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -631,21 +631,100 @@ fn host_names(connection: &Connection) -> Result<Vec<String>, Error> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+struct ActiveProject {
+    id: String,
+    name: String,
+    remote: Option<String>,
+}
+
+struct ProjectLogins {
+    by_project_host: HashMap<(String, String), String>,
+    hosts_by_project: HashMap<String, Vec<String>>,
+}
+
+impl ProjectLogins {
+    fn load(connection: &Connection) -> Result<Self, Error> {
+        let mut statement = connection
+            .prepare_cached("SELECT project_id, host, login FROM github_project_logins")?;
+        let mut rows = statement.query([])?;
+        let mut by_project_host = HashMap::new();
+        let mut hosts_by_project: HashMap<String, Vec<String>> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let project_id: String = row.get(0)?;
+            let host: String = row.get(1)?;
+            let login: String = row.get(2)?;
+            by_project_host.insert((project_id.clone(), host.to_ascii_lowercase()), login);
+            hosts_by_project.entry(project_id).or_default().push(host);
+        }
+        Ok(Self {
+            by_project_host,
+            hosts_by_project,
+        })
+    }
+
+    fn get(&self, project_id: &str, host: &str) -> Option<String> {
+        self.by_project_host
+            .get(&(project_id.to_owned(), host.to_ascii_lowercase()))
+            .cloned()
+    }
+}
+
+fn load_active_projects(connection: &Connection) -> Result<Vec<ActiveProject>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, name, remote FROM projects WHERE archived = 0 ORDER BY name, id",
+    )?;
+    Ok(statement
+        .query_map([], |row| {
+            Ok(ActiveProject {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                remote: row.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+fn projects_by_remote(projects: &[ActiveProject]) -> HashMap<String, SourceRepositoryProject> {
+    let mut map = HashMap::new();
+    for project in projects {
+        if let Some(remote) = &project.remote {
+            map.insert(
+                remote.to_ascii_lowercase(),
+                SourceRepositoryProject {
+                    id: project.id.clone(),
+                    name: project.name.clone(),
+                },
+            );
+        }
+    }
+    map
+}
+
 fn local_saved_repositories(connection: &Connection) -> Result<GithubSavedRepositories, Error> {
     let hosts = host_names(connection)?;
-    let repositories = repositories(connection)?;
+    let active_projects = load_active_projects(connection)?;
+    let by_remote = projects_by_remote(&active_projects);
+    let logins = ProjectLogins::load(connection)?;
+    let repositories = repositories_with_data(connection, &by_remote, &logins)?;
+    let covered_project_sites: HashSet<(&str, &str)> = repositories
+        .iter()
+        .filter_map(|entry| {
+            let project_id = entry.project.as_ref()?.id.as_str();
+            let (site, _) = entry.rule.repository.split_once('/')?;
+            Some((project_id, site))
+        })
+        .collect();
     let mut project_sites_without_rules = Vec::new();
-    let mut pins =
-        connection.prepare("SELECT host FROM github_project_logins WHERE project_id = ?1")?;
-    for project in projects::list_projects_on(connection)?
-        .into_iter()
-        .filter(|project| !project.archived)
-    {
+    for project in active_projects {
         // A device-local pin can still serve a linked PR after editing the
         // Project remote. Keep its editor reachable even without a rule.
-        let mut sites = pins
-            .query_map([&project.id], |row| row.get::<_, String>(0))?
-            .collect::<Result<BTreeSet<_>, _>>()?;
+        let mut sites: BTreeSet<String> = logins
+            .hosts_by_project
+            .get(&project.id)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
         if let Some((hostname, _)) = project
             .remote
             .as_deref()
@@ -661,21 +740,12 @@ fn local_saved_repositories(connection: &Connection) -> Result<GithubSavedReposi
             sites.extend(matching.cloned());
         }
         for host in sites {
-            if repositories.iter().any(|entry| {
-                entry
-                    .project
-                    .as_ref()
-                    .is_some_and(|route| route.id == project.id)
-                    && entry
-                        .rule
-                        .repository
-                        .split_once('/')
-                        .is_some_and(|(site, _)| site == host)
-            }) {
+            if covered_project_sites.contains(&(project.id.as_str(), host.as_str())) {
                 continue;
             }
+            let login = logins.get(&project.id, &host);
             project_sites_without_rules.push(GithubProjectSite {
-                login: project_login(connection, Some(&project.id), &host)?,
+                login,
                 project: SourceRepositoryProject {
                     id: project.id.clone(),
                     name: project.name.clone(),
@@ -1112,46 +1182,138 @@ pub(super) fn save_rule(connection: &Connection, rule: &GithubRepositoryRule) ->
     Ok(())
 }
 
+struct RuleRow {
+    repository: String,
+    host: String,
+    assignee: Option<String>,
+    labels: String,
+    last_refreshed_at: Option<String>,
+    error_code: Option<String>,
+    error_message: Option<String>,
+}
+
 fn repositories(connection: &Connection) -> Result<Vec<GithubRepository>, Error> {
-    let mut statement = connection.prepare(
-        "SELECT r.repository, r.assignee, r.labels, s.last_refreshed_at,s.error_code,s.error_message,
-                (SELECT count(*) FROM external_identities i JOIN external_ownership o USING(ticket_id)
-                 JOIN tickets t ON t.id = i.ticket_id LEFT JOIN github_ticket_bindings b USING(ticket_id)
-                 WHERE i.provider = 'github'
-                   AND ((CASE WHEN r.host = 'github.com' THEN substr(r.repository, 12) ELSE '@' || r.repository END) = i.partition COLLATE NOCASE
-                     OR (b.repository = r.repository AND NOT EXISTS (SELECT 1 FROM github_repository_rules other
-                       WHERE other.repository = CASE WHEN substr(i.partition, 1, 1) = '@'
-                         THEN substr(i.partition, 2) ELSE 'github.com/' || i.partition END)))
-                   AND o.authority = 'external' AND t.trashed = 0)
+    let active_projects = load_active_projects(connection)?;
+    let by_remote = projects_by_remote(&active_projects);
+    let logins = ProjectLogins::load(connection)?;
+    repositories_with_data(connection, &by_remote, &logins)
+}
+
+fn repositories_with_data(
+    connection: &Connection,
+    projects_by_remote: &HashMap<String, SourceRepositoryProject>,
+    logins: &ProjectLogins,
+) -> Result<Vec<GithubRepository>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT r.repository, r.host, r.assignee, r.labels, s.last_refreshed_at, s.error_code, s.error_message
          FROM github_repository_rules r LEFT JOIN github_repository_status s USING(repository)
          ORDER BY r.repository",
     )?;
-    let mut records = statement.query([])?;
-    let mut repositories = Vec::new();
-    while let Some(row) = records.next()? {
-        let repository: String = row.get(0)?;
-        let (project, project_login) = repository_route(connection, &repository)?;
-        let error_code: Option<String> = row.get(4)?;
-        let error_message: Option<String> = row.get(5)?;
-        let legacy_failure = if error_code.is_none() {
-            pending_legacy_failure(connection, &repository)?
+    let rules = statement
+        .query_map([], |row| {
+            Ok(RuleRow {
+                repository: row.get(0)?,
+                host: row.get(1)?,
+                assignee: row.get(2)?,
+                labels: row.get(3)?,
+                last_refreshed_at: row.get(4)?,
+                error_code: row.get(5)?,
+                error_message: row.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if rules.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rule_repos: HashSet<String> = HashSet::with_capacity(rules.len());
+    let mut partition_to_rule: HashMap<String, String> = HashMap::with_capacity(rules.len());
+    let mut needs_legacy_failures = false;
+    for rule in &rules {
+        let repo_lower = rule.repository.to_ascii_lowercase();
+        let expected_partition = if rule.host == PUBLIC_HOST {
+            rule.repository.chars().skip(11).collect::<String>()
+        } else {
+            format!("@{}", rule.repository)
+        }
+        .to_ascii_lowercase();
+        partition_to_rule.insert(expected_partition, repo_lower.clone());
+        rule_repos.insert(repo_lower);
+        if rule.error_code.is_none() {
+            needs_legacy_failures = true;
+        }
+    }
+    let mut counts: HashMap<String, usize> = HashMap::with_capacity(rules.len());
+    {
+        let mut ticket_stmt = connection.prepare_cached(
+            "SELECT i.partition, b.repository
+             FROM external_identities i
+             JOIN external_ownership o USING(ticket_id)
+             JOIN tickets t ON t.id = i.ticket_id
+             LEFT JOIN github_ticket_bindings b USING(ticket_id)
+             WHERE i.provider = 'github' AND o.authority = 'external' AND t.trashed = 0",
+        )?;
+        let mut rows = ticket_stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let partition: Option<String> = row.get(0)?;
+            let bound: Option<String> = row.get(1)?;
+            let mut matched_by_partition = None;
+            if let Some(ref part) = partition {
+                let part_lower = part.to_ascii_lowercase();
+                if let Some(repo_key) = partition_to_rule.get(&part_lower) {
+                    *counts.entry(repo_key.clone()).or_insert(0) += 1;
+                    matched_by_partition = Some(repo_key.as_str());
+                }
+            }
+            if let Some(ref bound_repo) = bound {
+                let bound_lower = bound_repo.to_ascii_lowercase();
+                let other_rule_exists = partition
+                    .as_deref()
+                    .is_some_and(|part| rule_repos.contains(&repository_for_partition(part)));
+                if !other_rule_exists
+                    && matched_by_partition != Some(bound_lower.as_str())
+                    && rule_repos.contains(&bound_lower)
+                {
+                    *counts.entry(bound_lower).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    let mut legacy_failures = if needs_legacy_failures {
+        load_pending_legacy_failures(connection)?
+    } else {
+        HashMap::new()
+    };
+    let mut repositories = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let (site, path) = repository_parts(&rule.repository)?;
+        let remote_key = format!("{}/{path}", github::site_host(site)).to_ascii_lowercase();
+        let project = projects_by_remote.get(&remote_key).cloned();
+        let project_login = project
+            .as_ref()
+            .and_then(|project| logins.get(&project.id, site));
+        let repo_lower = rule.repository.to_ascii_lowercase();
+        let tracked_tickets =
+            u32::try_from(counts.get(&repo_lower).copied().unwrap_or(0)).unwrap_or(u32::MAX);
+        let legacy_failure = if rule.error_code.is_none() {
+            legacy_failures.remove(&repo_lower)
         } else {
             None
         };
         repositories.push(GithubRepository {
             rule: GithubRepositoryRule {
-                repository,
-                assignee: row.get(1)?,
-                labels: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                repository: rule.repository,
+                assignee: rule.assignee,
+                labels: serde_json::from_str(&rule.labels)?,
             },
             project,
             project_login,
-            tracked_tickets: row.get(6)?,
-            last_refreshed_at: row.get(3)?,
-            error: error_code
+            tracked_tickets,
+            last_refreshed_at: rule.last_refreshed_at,
+            error: rule
+                .error_code
                 .map(|code| SourceFailure {
                     code,
-                    message: error_message.unwrap_or_default(),
+                    message: rule.error_message.unwrap_or_default(),
                 })
                 .or(legacy_failure),
         });
@@ -1159,36 +1321,46 @@ fn repositories(connection: &Connection) -> Result<Vec<GithubRepository>, Error>
     Ok(repositories)
 }
 
-fn pending_legacy_failure(
+fn load_pending_legacy_failures(
     connection: &Connection,
-    repository: &str,
-) -> Result<Option<SourceFailure>, Error> {
+) -> Result<HashMap<String, SourceFailure>, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT a.login, s.error_code, s.error_message FROM github_legacy_repository_rules r
-         JOIN github_legacy_accounts a USING(connection_id) JOIN github_legacy_status s USING(connection_id)
-         WHERE r.repository = ?1 AND r.resolved = 0 AND s.error_code IS NOT NULL
+        "SELECT r.repository, a.login, s.error_code, s.error_message
+         FROM github_legacy_repository_rules r
+         JOIN github_legacy_accounts a USING(connection_id)
+         JOIN github_legacy_status s USING(connection_id)
+         WHERE r.resolved = 0 AND s.error_code IS NOT NULL
          ORDER BY s.last_attempt_at DESC, r.connection_id",
     )?;
-    let mut rows = statement.query([repository])?;
-    let mut code = None;
-    let mut messages = Vec::new();
+    let mut rows = statement.query([])?;
+    let mut grouped: HashMap<String, (String, Vec<String>)> = HashMap::new();
     while let Some(row) = rows.next()? {
-        if code.is_none() {
-            code = Some(row.get(1)?);
-        }
-        let login: String = row.get(0)?;
-        let message: Option<String> = row.get(2)?;
+        let repository: String = row.get(0)?;
+        let login: String = row.get(1)?;
+        let error_code: String = row.get(2)?;
+        let message: Option<String> = row.get(3)?;
+        let entry = grouped
+            .entry(repository.to_ascii_lowercase())
+            .or_insert_with(|| (error_code, Vec::new()));
         if let Some(message) = message {
             let detail = format!("Previous GitHub login {login}: {message}");
-            if !messages.contains(&detail) {
-                messages.push(detail);
+            if !entry.1.contains(&detail) {
+                entry.1.push(detail);
             }
         }
     }
-    Ok(code.map(|code| SourceFailure {
-        code,
-        message: messages.join("\n"),
-    }))
+    Ok(grouped
+        .into_iter()
+        .map(|(repo, (code, messages))| {
+            (
+                repo,
+                SourceFailure {
+                    code,
+                    message: messages.join("\n"),
+                },
+            )
+        })
+        .collect())
 }
 
 pub(super) fn repository_for_partition(partition: &str) -> String {

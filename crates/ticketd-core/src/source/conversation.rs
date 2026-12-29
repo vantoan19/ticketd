@@ -275,40 +275,24 @@ pub(crate) fn present(
     Ok(entries)
 }
 
-/// Makes the stored conversation of `ticket_id` equal `conversation`, and notes
-/// the issue update time it was read at. Entries the source no longer lists are
-/// removed; entries already stored are left as they are. Returns whether
-/// anything changed. Runs inside the caller's refresh transaction.
-pub(crate) fn store(
+fn upsert_entry(
     connection: &Connection,
     ticket_id: &str,
-    conversation: &Conversation,
-    issue_updated_at: &str,
-) -> Result<bool, Error> {
-    let incoming = entries_of(conversation);
-    let existing = load(connection, ticket_id)?;
-    let before: HashMap<_, (usize, &ConversationEntry)> = existing
-        .iter()
-        .enumerate()
-        .map(|(position, entry)| (key(entry), (position, entry)))
-        .collect();
-    let mut changed = existing.len() != incoming.len();
-    for (position, entry) in incoming.iter().enumerate() {
-        if before.get(&key(entry)) == Some(&(position, entry)) {
-            continue;
-        }
-        changed = true;
-        let (kind, id) = key(entry);
-        let position = i64::try_from(position).unwrap_or(i64::MAX);
-        match entry {
-            ConversationEntry::Comment {
-                author,
-                body,
-                url,
-                created_at,
-                edited_at,
-                ..
-            } => connection
+    position: usize,
+    entry: &ConversationEntry,
+) -> Result<(), Error> {
+    let (kind, id) = key(entry);
+    let position = i64::try_from(position).unwrap_or(i64::MAX);
+    match entry {
+        ConversationEntry::Comment {
+            author,
+            body,
+            url,
+            created_at,
+            edited_at,
+            ..
+        } => {
+            connection
                 .prepare_cached(
                     "INSERT INTO source_conversation (ticket_id, kind, entry_id, position, actor, body, url, created_at, edited_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
@@ -317,15 +301,17 @@ pub(crate) fn store(
                 )?
                 .execute(params![
                     ticket_id, kind, id, position, author, body, url, created_at, edited_at
-                ])?,
-            ConversationEntry::Event {
-                event,
-                state_category,
-                actor,
-                subject,
-                created_at,
-                ..
-            } => connection
+                ])?;
+        }
+        ConversationEntry::Event {
+            event,
+            state_category,
+            actor,
+            subject,
+            created_at,
+            ..
+        } => {
+            connection
                 .prepare_cached(
                     "INSERT INTO source_conversation (ticket_id, kind, entry_id, position, actor, event, subject, created_at, state_category) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
@@ -342,8 +328,46 @@ pub(crate) fn store(
                     subject,
                     created_at,
                     state_category.map(StateCategory::as_str)
-                ])?,
-        };
+                ])?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the stored conversation entries of `ticket_id` equal `conversation`.
+/// Entries the source no longer lists are removed; entries already stored are
+/// left as they are. When `known_empty` is true (a newly inserted ticket),
+/// skips reading existing rows. The caller records `conversation_updated_at`
+/// on `source_sync` in the same transaction. Returns whether anything changed.
+pub(crate) fn store_entries(
+    connection: &Connection,
+    ticket_id: &str,
+    conversation: &Conversation,
+    known_empty: bool,
+) -> Result<bool, Error> {
+    let incoming = entries_of(conversation);
+    if known_empty {
+        if incoming.is_empty() {
+            return Ok(false);
+        }
+        for (position, entry) in incoming.iter().enumerate() {
+            upsert_entry(connection, ticket_id, position, entry)?;
+        }
+        return Ok(true);
+    }
+    let existing = load(connection, ticket_id)?;
+    let before: HashMap<_, (usize, &ConversationEntry)> = existing
+        .iter()
+        .enumerate()
+        .map(|(position, entry)| (key(entry), (position, entry)))
+        .collect();
+    let mut changed = existing.len() != incoming.len();
+    for (position, entry) in incoming.iter().enumerate() {
+        if before.get(&key(entry)) == Some(&(position, entry)) {
+            continue;
+        }
+        changed = true;
+        upsert_entry(connection, ticket_id, position, entry)?;
     }
     let kept: std::collections::HashSet<_> = incoming.iter().map(key).collect();
     for entry in &existing {
@@ -356,9 +380,6 @@ pub(crate) fn store(
                 .execute(params![ticket_id, kind, id])?;
         }
     }
-    connection
-        .prepare_cached("UPDATE source_sync SET conversation_updated_at = ?2 WHERE ticket_id = ?1")?
-        .execute(params![ticket_id, issue_updated_at])?;
     Ok(changed)
 }
 

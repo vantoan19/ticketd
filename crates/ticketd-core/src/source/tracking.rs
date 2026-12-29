@@ -141,7 +141,10 @@ use crate::{Error, Status, Ticket, Workspace, duplicates, history, statuses};
 
 #[path = "configured_storage/refresh.rs"]
 pub(super) mod provider_refresh;
-use provider_refresh::{apply_transfer, suppress_unconfirmed_transfers, unverified_identity_match};
+use provider_refresh::{
+    apply_transfer, preload_unverified_github_identities, suppress_unconfirmed_transfers,
+    unverified_identity_match_preloaded,
+};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// Who may change a ticket's content now.
@@ -1575,23 +1578,72 @@ impl Workspace {
             &mut gathered,
             received_at,
         )?;
-        for (source, batch) in &mut gathered {
+        struct ConversationJob<'a> {
+            slot: usize,
+            source: &'a super::ConfiguredSource,
+            engine: Engine,
+            eligible: Vec<usize>,
+            batch: Gathered,
+        }
+        let unverified_github = preload_unverified_github_identities(&self.connection)?;
+        let mut gathered_slots: Vec<Option<(Option<&super::ConfiguredSource>, Gathered)>> =
+            Vec::with_capacity(gathered.len());
+        let mut conv_jobs: Vec<ConversationJob<'_>> = Vec::new();
+        for (source, mut batch) in gathered {
             if !held.is_empty() {
-                suppress_unconfirmed_transfers(batch, &held);
+                suppress_unconfirmed_transfers(&mut batch, &held);
             }
             engine.check_refresh_canceled()?;
-            if let (Some(source), Some(scoped)) = (source, batch.conversation_engine.take()) {
-                gather_conversations(
+            let work = if let (Some(source_ref), Some(scoped)) =
+                (source, batch.conversation_engine.take())
+            {
+                let eligible = select_eligible_conversations(
                     &self.connection,
                     &scoped,
-                    source,
-                    &tracked,
-                    batch,
+                    source_ref,
+                    &batch,
                     &transfers,
-                    received_at,
+                    &unverified_github,
                 )?;
+                (!eligible.is_empty()).then_some((source_ref, scoped, eligible))
+            } else {
+                None
+            };
+            let slot = gathered_slots.len();
+            if let Some((source_ref, scoped, eligible)) = work {
+                gathered_slots.push(None);
+                conv_jobs.push(ConversationJob {
+                    slot,
+                    source: source_ref,
+                    engine: scoped,
+                    eligible,
+                    batch,
+                });
+            } else {
+                gathered_slots.push(Some((source, batch)));
             }
         }
+        if !conv_jobs.is_empty() {
+            let outer_workers = conv_jobs.len().min(4);
+            let inner_workers = (4 / outer_workers).max(1);
+            let finished = gather_jobs(conv_jobs, |mut job| {
+                fetch_conversations(
+                    &job.engine,
+                    job.source,
+                    &tracked,
+                    &mut job.batch,
+                    &job.eligible,
+                    inner_workers,
+                    received_at,
+                )?;
+                Ok((job.slot, job.source, job.batch))
+            })?;
+            for (slot, source_ref, batch) in finished {
+                gathered_slots[slot] = Some((Some(source_ref), batch));
+            }
+        }
+        let gathered: Vec<(Option<&super::ConfiguredSource>, Gathered)> =
+            gathered_slots.into_iter().flatten().collect();
         engine.check_refresh_canceled()?;
         let report = self.in_write_scope(|workspace| {
             let mut report = RefreshReport {
@@ -2308,13 +2360,15 @@ fn preload_apply_identities(
         "SELECT i.external_id, i.ticket_id, i.url, i.partition, c.connection_id, o.authority, s.conversation_updated_at, \
                 t.reference, t.title, t.body, t.status, i.locator, i.display, \
                 s.state_category, s.state_name, COALESCE(s.external_updated_at, ''), \
-                i.repository, i.provider_name, i.provider_icon_svg \
+                i.repository, i.provider_name, i.provider_icon_svg, \
+                obs.last_attempt_seq, s.last_attempt_at, s.last_refreshed_at \
          FROM json_each(?2) ids \
          JOIN external_identities i ON i.provider = ?1 AND i.external_id = ids.value \
          LEFT JOIN tickets t ON t.id = i.ticket_id \
          LEFT JOIN source_connection_tickets c ON c.ticket_id = i.ticket_id \
          LEFT JOIN external_ownership o ON o.ticket_id = i.ticket_id \
-         LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id",
+         LEFT JOIN source_sync s ON s.ticket_id = i.ticket_id \
+         LEFT JOIN source_refresh_observations obs ON obs.ticket_id = i.ticket_id",
     )?;
     for (provider, ids) in by_provider {
         let rows = statement.query_map(params![provider, serde_json::to_string(&ids)?], |row| {
@@ -2356,6 +2410,11 @@ fn preload_apply_identities(
                         repository: row.get(16)?,
                         provider_name: row.get(17)?,
                         provider_icon_svg: row.get(18)?,
+                        observation: Some(AttemptObservation {
+                            last_attempt_seq: row.get(19)?,
+                            last_attempt_at: row.get(20)?,
+                            last_refreshed_at: row.get(21)?,
+                        }),
                     })
                 }
                 _ => None,
@@ -2515,21 +2574,16 @@ fn apply_conversation_read(
     }
 }
 
-/// Reads the conversation of each gathered issue whose
-/// stored conversation is older than the issue itself. A failure keeps what
-/// was stored and leaves the issue due again next time. It is recorded as a
-/// conversation failure only: the issue itself was read, so it never makes a
-/// ticket unavailable. Only a failure of the source as a whole stops further
-/// reads.
-fn gather_conversations(
+/// Selects the gathered issues whose stored conversation is older than the
+/// issue itself. Runs sequentially against SQLite before any connector call.
+fn select_eligible_conversations(
     connection: &Connection,
     engine: &Engine,
     source: &super::ConfiguredSource,
-    tracked: &[Tracked],
-    gathered: &mut Gathered,
+    gathered: &Gathered,
     transfers: &RefreshTransfers,
-    received_at: &dyn Fn() -> Option<String>,
-) -> Result<(), Error> {
+    unverified_github: &HashMap<String, String>,
+) -> Result<Vec<usize>, Error> {
     let checked_partitions = gathered
         .configurations
         .get(&source.saved.provider)
@@ -2556,7 +2610,12 @@ fn gather_conversations(
                         && !gathered.transfers.contains_key(&key)
                         && entry.is_none())
                     || (entry.is_none()
-                        && unverified_identity_match(connection, identity)?.is_some())
+                        && unverified_identity_match_preloaded(
+                            connection,
+                            identity,
+                            unverified_github,
+                        )?
+                        .is_some())
                     || !issue_can_refresh_preloaded(
                         &mut routes,
                         issue,
@@ -2592,7 +2651,23 @@ fn gather_conversations(
             crate::read_scope::run(connection, collect)?;
         }
     }
+    Ok(eligible)
+}
 
+/// Reads the conversation of each selected issue over the network. A failure
+/// keeps what was stored and leaves the issue due again next time. It is
+/// recorded as a conversation failure only: the issue itself was read, so it
+/// never makes a ticket unavailable. Only a failure of the source as a whole
+/// stops further reads.
+fn fetch_conversations(
+    engine: &Engine,
+    source: &super::ConfiguredSource,
+    tracked: &[Tracked],
+    gathered: &mut Gathered,
+    eligible: &[usize],
+    max_workers: usize,
+    received_at: &dyn Fn() -> Option<String>,
+) -> Result<(), Error> {
     let empty = engine.empty_conversations(
         &source.saved.provider,
         &eligible
@@ -2620,25 +2695,32 @@ fn gather_conversations(
     if rest.is_empty() {
         return Ok(());
     }
-    if rest.len() == 1 {
-        let issue = gathered.issues[rest[0]].clone();
-        engine.check_refresh_canceled()?;
-        let read = if empty.contains(&issue.reference.identity) {
-            Ok(Some(super::Conversation::default()))
-        } else {
-            engine.conversation(
-                &issue.reference.identity.provider,
-                &source.saved.config,
-                &issue.reference,
-            )
-        };
-        let _ = apply_conversation_read(&issue, read, tracked, gathered, received_at);
+    if max_workers <= 1 || rest.len() == 1 {
+        for &issue_idx in rest {
+            engine.check_refresh_canceled()?;
+            let issue = gathered.issues[issue_idx].clone();
+            let read = if empty.contains(&issue.reference.identity) {
+                Ok(Some(super::Conversation::default()))
+            } else {
+                engine.conversation(
+                    &issue.reference.identity.provider,
+                    &source.saved.config,
+                    &issue.reference,
+                )
+            };
+            if matches!(read, Err(SourceError::RefreshCanceled)) {
+                engine.check_refresh_canceled()?;
+                return Err(SourceError::RefreshCanceled.into());
+            }
+            if apply_conversation_read(&issue, read, tracked, gathered, received_at).is_break() {
+                return Ok(());
+            }
+        }
         return Ok(());
     }
-    const MAX_WORKERS: usize = 4;
     type ConversationSlot = std::sync::Mutex<Option<Result<Option<Conversation>, SourceError>>>;
     let total = rest.len();
-    let workers = total.min(MAX_WORKERS);
+    let workers = total.min(max_workers);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let stop = std::sync::atomic::AtomicBool::new(false);
     let canceled = std::sync::atomic::AtomicBool::new(false);
@@ -2876,6 +2958,7 @@ impl Workspace {
             let mut routes = RefreshRoutes::new(transaction);
             let (mut preloaded, mut preloaded_existing) =
                 preload_apply_identities(transaction, &gathered.issues)?;
+            let unverified_github = preload_unverified_github_identities(transaction)?;
             let mut consumed_existing: HashSet<(String, String)> = HashSet::new();
             let descriptions = super::cached_descriptions(
                 transaction,
@@ -3008,6 +3091,7 @@ impl Workspace {
                         gathered.partitions.get(&key),
                         &mut gathered.runs,
                         &mut gathered.failures,
+                        &unverified_github,
                     )?
                 {
                     continue;
@@ -3304,6 +3388,25 @@ fn stored_attempt_seq(connection: &Connection, ticket_id: &str) -> Result<Option
         .optional()?)
 }
 
+fn attempt_permitted_for(
+    stored_seq: Option<i64>,
+    last_attempt: Option<&str>,
+    last_refreshed: Option<&str>,
+    attempt: RefreshAttempt<'_>,
+) -> bool {
+    if stored_seq.is_some_and(|recorded| attempt.seq <= recorded) {
+        return false;
+    }
+    if (attempt.explicit_clock || stored_seq.is_none())
+        && (last_attempt.is_some_and(|recorded| older_observation(attempt.started_at, recorded))
+            || last_refreshed
+                .is_some_and(|recorded| older_observation(attempt.started_at, recorded)))
+    {
+        return false;
+    }
+    true
+}
+
 fn attempt_permitted(
     connection: &Connection,
     ticket_id: &str,
@@ -3320,15 +3423,13 @@ fn attempt_permitted(
             )?
             .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
-        if let Some((last_attempt, last_refreshed)) = times
-            && (last_attempt
-                .as_deref()
-                .is_some_and(|recorded| older_observation(attempt.started_at, recorded))
-                || last_refreshed
-                    .as_deref()
-                    .is_some_and(|recorded| older_observation(attempt.started_at, recorded)))
-        {
-            return Ok(false);
+        if let Some((last_attempt, last_refreshed)) = times {
+            return Ok(attempt_permitted_for(
+                stored_seq,
+                last_attempt.as_deref(),
+                last_refreshed.as_deref(),
+                attempt,
+            ));
         }
     }
     Ok(true)
@@ -3358,6 +3459,12 @@ pub(super) fn older_observation(incoming: &str, saved: &str) -> bool {
     }
 }
 
+struct AttemptObservation {
+    last_attempt_seq: Option<i64>,
+    last_attempt_at: Option<String>,
+    last_refreshed_at: Option<String>,
+}
+
 /// A tracked ticket as the refresh write reads it back.
 struct Existing {
     id: String,
@@ -3377,6 +3484,7 @@ struct Existing {
     state_name: Option<String>,
     /// The source's own update time of the issue last applied.
     updated_at: String,
+    observation: Option<AttemptObservation>,
 }
 
 struct IssueApply<'a> {
@@ -3427,6 +3535,7 @@ fn load_existing(
                 repository: row.get(13)?,
                 provider_name: row.get(14)?,
                 provider_icon_svg: row.get(15)?,
+                observation: None,
             })
         })
         .optional()?)
@@ -3488,7 +3597,15 @@ fn apply_issue(
                     project_status
                 ])?;
             crate::document_links::index_external_body(connection, &id, &issue.body)?;
-            link_with_presentation(connection, &id, issue, Origin::Imported, now, presentation)?;
+            link_with_presentation(
+                connection,
+                &id,
+                issue,
+                Origin::Imported,
+                now,
+                presentation,
+                read.map(|_| issue.updated_at.as_str()),
+            )?;
             applied.recorded.insert(id.clone());
             history::record(
                 connection,
@@ -3512,7 +3629,7 @@ fn apply_issue(
                 set_duplicate_target(connection, &id, issue)?;
             }
             if let Some(read) = read {
-                conversation::store(connection, &id, read, &issue.updated_at)?;
+                conversation::store_entries(connection, &id, read, true)?;
             }
             applied.imported.push(reference);
             Ok(Some(id))
@@ -3536,14 +3653,22 @@ fn apply_issue(
             state_category,
             state_name,
             updated_at,
+            observation,
             ..
         }) => {
             // An overlapping run can deliver an observation older than one already
             // applied (the slower of two refreshes). Confirmed source state never
             // moves backwards, and an old observation confirms nothing now.
-            if older_observation(&issue.updated_at, &updated_at)
-                || !attempt_permitted(connection, &id, attempt)?
-            {
+            let permitted = match observation {
+                Some(obs) if !applied.recorded.contains(&id) => attempt_permitted_for(
+                    obs.last_attempt_seq,
+                    obs.last_attempt_at.as_deref(),
+                    obs.last_refreshed_at.as_deref(),
+                    attempt,
+                ),
+                _ => attempt_permitted(connection, &id, attempt)?,
+            };
+            if older_observation(&issue.updated_at, &updated_at) || !permitted {
                 return Ok(None);
             }
             let previous = state_category.as_deref().map(StateCategory::parse);
@@ -3598,22 +3723,27 @@ fn apply_issue(
             // Who opened the issue and when is provenance, not a change to the
             // ticket; it also fills tickets tracked before it was stored.
             let (author, created_at) = opening(issue);
-            connection
-                .prepare_cached(
-                    "UPDATE source_sync SET state_category = ?2, state_name = ?3, external_updated_at = ?4, \
-                     last_refreshed_at = ?5, last_attempt_at = ?5, last_error_code = NULL, last_error_message = NULL, failing_since = NULL, \
-                     external_author = COALESCE(?6, external_author), external_created_at = COALESCE(?7, external_created_at) \
-                     WHERE ticket_id = ?1",
-                )?
-                .execute(params![
-                    id,
-                    category.as_str(),
-                    issue.state.name,
-                    issue.updated_at,
-                    now,
-                    author,
-                    created_at
-                ])?;
+            let sync_sql = if read.is_some() {
+                "UPDATE source_sync SET state_category = ?2, state_name = ?3, external_updated_at = ?4, \
+                 last_refreshed_at = ?5, last_attempt_at = ?5, last_error_code = NULL, last_error_message = NULL, failing_since = NULL, \
+                 external_author = COALESCE(?6, external_author), external_created_at = COALESCE(?7, external_created_at), \
+                 conversation_updated_at = ?4, conversation_error_code = NULL, conversation_error_message = NULL \
+                 WHERE ticket_id = ?1"
+            } else {
+                "UPDATE source_sync SET state_category = ?2, state_name = ?3, external_updated_at = ?4, \
+                 last_refreshed_at = ?5, last_attempt_at = ?5, last_error_code = NULL, last_error_message = NULL, failing_since = NULL, \
+                 external_author = COALESCE(?6, external_author), external_created_at = COALESCE(?7, external_created_at) \
+                 WHERE ticket_id = ?1"
+            };
+            connection.prepare_cached(sync_sql)?.execute(params![
+                id,
+                category.as_str(),
+                issue.state.name,
+                issue.updated_at,
+                now,
+                author,
+                created_at
+            ])?;
             applied.recorded.insert(id.clone());
             if let Some((name, icon)) = presentation {
                 let wanted_name = super::ticket_provider_name(Some(name));
@@ -3625,12 +3755,7 @@ fn apply_issue(
                 }
             }
             if let Some(read) = read {
-                changed |= conversation::store(connection, &id, read, &issue.updated_at)?;
-                connection
-                    .prepare_cached(
-                        "UPDATE source_sync SET conversation_error_code = NULL, conversation_error_message = NULL WHERE ticket_id = ?1",
-                    )?
-                    .execute([&id])?;
+                changed |= conversation::store_entries(connection, &id, read, false)?;
             }
             if changed {
                 applied.updated.push(reference);
@@ -3839,7 +3964,15 @@ pub(crate) fn link(
             description.presentation.icon_svg.as_deref(),
         )
     });
-    link_with_presentation(connection, ticket_id, issue, origin, now, presentation)
+    link_with_presentation(
+        connection,
+        ticket_id,
+        issue,
+        origin,
+        now,
+        presentation,
+        None,
+    )
 }
 
 fn link_with_presentation(
@@ -3849,6 +3982,7 @@ fn link_with_presentation(
     origin: Origin,
     now: &str,
     presentation: Option<(&str, Option<&str>)>,
+    conversation_updated_at: Option<&str>,
 ) -> Result<(), Error> {
     let identity = &issue.reference.identity;
     let category = issue.state.category;
@@ -3889,8 +4023,8 @@ fn link_with_presentation(
     let (author, created_at) = opening(issue);
     connection
         .prepare_cached(
-            "INSERT INTO source_sync (ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, external_author, external_created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+            "INSERT INTO source_sync (ticket_id, state_category, state_name, external_updated_at, last_refreshed_at, last_attempt_at, external_author, external_created_at, conversation_updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
         )?
         .execute(params![
             ticket_id,
@@ -3899,7 +4033,8 @@ fn link_with_presentation(
             issue.updated_at,
             now,
             author,
-            created_at
+            created_at,
+            conversation_updated_at
         ])?;
     Ok(())
 }

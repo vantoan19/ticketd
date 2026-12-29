@@ -782,8 +782,16 @@ impl Connector for GithubConnector {
         query: &str,
         config: &ConfigValues,
     ) -> Result<Vec<ChoiceOption>, SourceError> {
+        let needs_ambient_scope = match field {
+            "repositories" => true,
+            "labels" => Self::repositories(config)
+                .iter()
+                .any(|r| ValueFormat::OwnerName.is_valid(r)),
+            _ => false,
+        };
         if let Some(api) = &self.api
-            && api.needs_named_scope(configured_account(config))
+            && (api.needs_named_scope(configured_account(config))
+                || (needs_ambient_scope && api.credential_fingerprint().is_none()))
         {
             let scoped = api
                 .with_account_if_unset(configured_account(config))
