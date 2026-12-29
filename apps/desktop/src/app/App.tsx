@@ -1,3 +1,4 @@
+import { TodayMenusContext } from "@/features/today/TodayMenuItem";
 import {
   ARTIFACTS_PLACE_KEY,
   freshArtifactsPlace,
@@ -2790,6 +2791,53 @@ function AppContent() {
                                               shownGraphOrigin === null &&
                                               !hideForFirstRunPending && (
                                                 <Today
+                                                  onOpenRecord={({
+                                                    kind,
+                                                    id,
+                                                  }) => {
+                                                    switch (kind) {
+                                                      case "ticket":
+                                                        nav.openRecord(
+                                                          "tickets",
+                                                          {
+                                                            key: ticketsKey,
+                                                            record: id,
+                                                          },
+                                                        );
+                                                        break;
+                                                      case "plan":
+                                                        scope("all", "all", id);
+                                                        break;
+                                                      case "chat":
+                                                        nav.openRecord(
+                                                          "chats",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "document":
+                                                        setDocumentTarget({
+                                                          id,
+                                                          key: ++documentTargetKey.current,
+                                                        });
+                                                        nav.openRecord(
+                                                          "documents",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "artifact":
+                                                        nav.openRecord(
+                                                          "artifacts",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                      case "whiteboard":
+                                                        nav.openRecord(
+                                                          "whiteboards",
+                                                          { record: id },
+                                                        );
+                                                        break;
+                                                    }
+                                                  }}
                                                   disabledReason={
                                                     createDisabledReason
                                                   }
@@ -3177,7 +3225,9 @@ function ShellNavigation({
     <SteadyProvider context={SettingsNavigation} value={settings}>
       <SetupActionsContext.Provider value={actions}>
         <SteadyProvider context={ContextGraphNavigation} value={graph}>
-          {children}
+          <TodayMenusContext.Provider value={!newTicketDisabledReason}>
+            {children}
+          </TodayMenusContext.Provider>
         </SteadyProvider>
       </SetupActionsContext.Provider>
     </SteadyProvider>

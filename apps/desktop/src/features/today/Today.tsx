@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
@@ -17,21 +11,20 @@ import {
   type TodayAction,
   type TodayList,
   type TodayRow,
+  type TodayRecordTarget,
+  type TodayTarget,
 } from "@/lib/api/today";
 import { useWaitingDelay } from "@/lib/waiting";
-import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
+import { todayRead } from "./TodayMenuItem";
+import { TodayComposer } from "./TodayComposer";
 import { TodayTodo } from "./TodayTodo";
 import "./today.css";
-
-const todayRead = read<null, TodayList>({
-  key: "today",
-  call: () => todayClient.list(),
-  failure: "read Today",
-});
 
 type TodayProps = {
   disabledReason?: string | null;
   onOpenTicket?: (reference: string) => void;
+  onOpenRecord?: (target: TodayRecordTarget) => void;
 };
 
 export function Today(props: TodayProps) {
@@ -70,7 +63,9 @@ export function Today(props: TodayProps) {
               <TodayListContent {...props} list={result.value} />
             ) : (
               <WaitingGate when={waiting} label="Reading Today">
-                <p className="text-sm text-muted-foreground">Reading Today…</p>
+                <p className="text-sm text-muted-foreground">
+                  Reading TodayÃ¢â‚¬Â¦
+                </p>
               </WaitingGate>
             )}
           </div>
@@ -84,6 +79,7 @@ function TodayListContent({
   list,
   disabledReason,
   onOpenTicket,
+  onOpenRecord,
 }: TodayProps & { list: TodayList }) {
   const { day, rows } = list;
   const open = rows.filter((row) => !row.tick?.done);
@@ -94,13 +90,12 @@ function TodayListContent({
   );
   const [doneOpen, setDoneOpen] = useState(false);
   const [expanded, setExpanded] = useState<string>();
-  const [input, setInput] = useState("");
   const [problem, setProblem] = useState<{
     row: string | undefined;
     message: string;
   }>();
   const [busy, setBusy] = useState(false);
-  const form = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLTextAreaElement>(null);
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
   const dragSource = useRef<string>(null);
   const lastAdd = useRef<{ words: string; requestId: string }>(null);
@@ -157,7 +152,12 @@ function TodayListContent({
   async function save(
     action: TodayAction,
     notice: string,
-    options: { row?: string; requestId?: string; leaves?: boolean } = {},
+    options: {
+      row?: string;
+      requestId?: string;
+      leaves?: boolean;
+      batch?: TodayTarget[];
+    } = {},
   ) {
     if (writing.current || disabledReason) return false;
     const requestId = options.requestId ?? crypto.randomUUID();
@@ -166,7 +166,22 @@ function TodayListContent({
     setBusy(true);
     setProblem(undefined);
     try {
-      await todayClient.write(action, requestId);
+      const changes = options.batch
+        ? await todayClient.addMany(options.batch, { date: day }, requestId)
+        : [await todayClient.write(action, requestId)];
+      const duplicate =
+        action.operation === "add" &&
+        changes.length === 1 &&
+        changes[0]?.previous_todo?.revision === changes[0]?.todo.revision &&
+        changes[0]?.todo.id;
+      if (duplicate) {
+        setHidden((current) => {
+          const next = new Set(current);
+          next.delete(duplicate);
+          return next;
+        });
+        requestAnimationFrame(() => focusRow(duplicate));
+      }
       if (options.leaves && id) {
         const index = visible.findIndex(({ todo }) => todo.id === id);
         if (
@@ -179,11 +194,20 @@ function TodayListContent({
         setExpanded(undefined);
       }
       await wrote();
-      status.show({
-        message: notice,
-        undo: () => undo(requestId),
-        keyboardUndo: true,
-      });
+      status.show(
+        duplicate
+          ? { message: "Itâ€™s on your list already" }
+          : {
+              message: notice,
+              undo: options.batch
+                ? async () => {
+                    await todayClient.undoMany(requestId);
+                    await wrote();
+                  }
+                : () => undo(requestId),
+              keyboardUndo: true,
+            },
+      );
       return true;
     } catch (reason) {
       const failure = describeFailure(reason, "save the to-do");
@@ -195,29 +219,29 @@ function TodayListContent({
     }
   }
 
-  async function add(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const words = input.trim();
-    if (!words) return;
+  async function add(targets: TodayTarget[]) {
+    const [target] = targets;
+    if (!target) return false;
+    const key = JSON.stringify(targets);
     const attempt =
-      lastAdd.current?.words === words
+      lastAdd.current?.words === key
         ? lastAdd.current
-        : { words, requestId: crypto.randomUUID() };
+        : { words: key, requestId: crypto.randomUUID() };
     lastAdd.current = attempt;
-    if (
-      await save(
-        {
-          operation: "add",
-          target: { type: "text", words },
-          day: { date: day },
-        },
-        `Added to your to-dos. ${words}`,
-        { requestId: attempt.requestId },
-      )
-    ) {
-      lastAdd.current = null;
-      setInput((draft) => (draft.trim() === words ? "" : draft));
-    }
+    const saved = await save(
+      { operation: "add", target, day: { date: day } },
+      targets.length > 1
+        ? `${targets.length} to-dos added`
+        : target.type === "text"
+          ? `Added to your to-dos. ${target.words}`
+          : "Added to your to-dos",
+      {
+        requestId: attempt.requestId,
+        ...(targets.length > 1 && { batch: targets }),
+      },
+    );
+    if (saved) lastAdd.current = null;
+    return saved;
   }
 
   function tick(row: TodayRow) {
@@ -323,9 +347,20 @@ function TodayListContent({
             { row: id, leaves: true },
           )
         }
-        onOpenTicket={
-          reference && !source.missing && onOpenTicket
-            ? () => onOpenTicket(reference)
+        onOpenRecord={
+          row.todo.target.type === "record" &&
+          !source.missing &&
+          !source.trashed
+            ? row.todo.target.kind === "ticket"
+              ? reference && onOpenTicket
+                ? () => onOpenTicket(reference)
+                : undefined
+              : onOpenRecord
+                ? () => {
+                    if (row.todo.target.type === "record")
+                      onOpenRecord(row.todo.target);
+                  }
+                : undefined
             : undefined
         }
         onDragStart={(event) => {
@@ -383,7 +418,7 @@ function TodayListContent({
                 timeZone: "UTC",
               }).format(labelDate)}
             </time>
-            {done.length > 0 && ` · ${done.length} of ${total} done`}
+            {done.length > 0 && ` Ã‚Â· ${done.length} of ${total} done`}
           </p>
         </div>
       </header>
@@ -396,30 +431,13 @@ function TodayListContent({
           Show {open.length - visible.length} more to-dos
         </Button>
       )}
-      <form
-        className="flex min-h-11 items-center gap-3"
-        onSubmit={(event) => void add(event)}
-      >
-        <Button
-          type="submit"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Add to-dos"
-          disabled={busy || !input.trim() || Boolean(disabledReason)}
-        >
-          <DesktopIcon name="Plus" size={14} />
-        </Button>
-        <input
-          ref={form}
-          className="min-w-0 flex-1 rounded-sm bg-transparent py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label="Add a to-do"
-          placeholder="Add a to-do"
-          value={input}
-          disabled={Boolean(disabledReason)}
-          maxLength={2000}
-          onChange={(event) => setInput(event.target.value)}
-        />
-      </form>
+      <TodayComposer
+        inputRef={form}
+        initialOpen={open.length === 0}
+        busy={busy}
+        disabled={Boolean(disabledReason)}
+        onAdd={add}
+      />
       {problem && !problem.row && (
         <p role="alert" className="text-sm text-destructive">
           {problem.message}

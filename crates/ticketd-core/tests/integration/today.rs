@@ -290,3 +290,50 @@ fn today_appends_after_carried_work_and_reorders_it_without_changing_its_day() {
     );
     assert_order(&workspace, ["Carried", "Today"]);
 }
+
+#[test]
+fn today_choose_excludes_scheduled_blocked_and_trashed_and_puts_unstaffed_work_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let progress = workspace.create_ticket("Already started").unwrap();
+    let ready = workspace.create_ticket("Can start").unwrap();
+    let scheduled = workspace.create_ticket("Tomorrow").unwrap();
+    let blocked = workspace
+        .create_ticket("Waiting for the first ticket")
+        .unwrap();
+    let trashed = workspace.create_ticket("Trashed").unwrap();
+    workspace
+        .change_ticket(
+            &progress.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .add_dependency(&ready.reference, &blocked.reference, None)
+        .unwrap();
+    workspace
+        .set_trashed(&trashed.reference, true, None)
+        .unwrap();
+    change(
+        &mut workspace,
+        "schedule",
+        TodayAction::Add {
+            target: TodayTarget::ticket(scheduled.reference),
+            day: Some(date("2099-07-01")),
+            note: None,
+            tomorrow: false,
+        },
+    );
+    let page = workspace.today_ready(0, 5).unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|choice| choice.reference.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        [&progress.reference, &ready.reference]
+    );
+    assert!(!page.has_more);
+}

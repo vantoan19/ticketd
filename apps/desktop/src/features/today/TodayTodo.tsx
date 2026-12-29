@@ -11,6 +11,7 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { browserClient } from "@/lib/api/browser";
+import { TodayTicketDetails } from "./TodayTicketDetails";
 import type { TodayRow } from "@/lib/api/today";
 
 type Edit = { words?: string; note?: string };
@@ -31,7 +32,7 @@ export function TodayTodo({
   onRemove,
   onTomorrow,
   onLater,
-  onOpenTicket,
+  onOpenRecord,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -52,7 +53,7 @@ export function TodayTodo({
   onRemove: () => void;
   onTomorrow: () => void;
   onLater: () => void;
-  onOpenTicket: (() => void) | undefined;
+  onOpenRecord: (() => void) | undefined;
   onDragStart: DragEventHandler;
   onDragEnd: DragEventHandler;
   onDragOver: DragEventHandler<HTMLLIElement>;
@@ -60,6 +61,30 @@ export function TodayTodo({
 }) {
   const { todo, source, tick } = row;
   const title = source.title;
+  const recordLabel =
+    todo.target.type === "record"
+      ? (
+          {
+            ticket: "Ticket",
+            plan: "Plan",
+            chat: "Chat",
+            document: "Document",
+            artifact: "Artifact",
+            whiteboard: "Whiteboard",
+          } as const
+        )[todo.target.kind]
+      : null;
+  const sourceLabel = source.trashed
+    ? "In Trash"
+    : source.missing
+      ? "Unavailable on this computer"
+      : source.archived
+        ? `${recordLabel} archived`
+        : source.status === "Canceled" || source.status === "Duplicate"
+          ? source.status
+          : recordLabel === "Ticket"
+            ? source.reference
+            : recordLabel;
   const finished = Boolean(tick?.done);
   const date = typeof todo.bucket === "object" ? todo.bucket.date : null;
   const carry =
@@ -90,6 +115,11 @@ export function TodayTodo({
           <ContextMenuItem onSelect={onToggle}>
             {expanded ? "Close to-do" : "Open to-do"}
           </ContextMenuItem>
+          {onOpenRecord && (
+            <ContextMenuItem onSelect={onOpenRecord}>
+              Open {recordLabel}
+            </ContextMenuItem>
+          )}
           <ContextMenuItem disabled={disabled || busy} onSelect={onTick}>
             {finished ? "Untick" : "Tick"}
           </ContextMenuItem>
@@ -156,11 +186,14 @@ export function TodayTodo({
             >
               {title}
             </span>
-            {(carry || attribution || (todo.note && !expanded)) && (
+            {(sourceLabel ||
+              carry ||
+              attribution ||
+              (todo.note && !expanded)) && (
               <span className="block truncate text-xs text-muted-foreground">
-                {[carry, attribution, expanded ? null : todo.note]
+                {[sourceLabel, carry, attribution, expanded ? null : todo.note]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .join(" Ã‚Â· ")}
               </span>
             )}
           </button>
@@ -207,6 +240,9 @@ export function TodayTodo({
         </div>
         {expanded && (
           <div className="today-row-details pb-3">
+            {source.reference && !source.trashed && !source.missing && (
+              <TodayTicketDetails reference={source.reference} />
+            )}
             <TodayEdit
               row={row}
               disabled={disabled || finished}
@@ -215,15 +251,15 @@ export function TodayTodo({
               onClose={onClose}
             />
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {onOpenTicket && (
+              {onOpenRecord && (
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={onOpenTicket}
-                  aria-label={`Open ticket for ${title}`}
+                  onClick={onOpenRecord}
+                  aria-label={`Open ${recordLabel?.toLowerCase()} for ${title}`}
                 >
-                  Open ticket
+                  Open {recordLabel === "Ticket" ? "ticket" : recordLabel}
                 </Button>
               )}
               {!finished && (
@@ -269,7 +305,7 @@ export function TodayTodo({
             role="alert"
             className="today-row-details pb-2 text-sm text-destructive"
           >
-            {error ?? "Couldn’t open the link."}
+            {error ?? "CouldnÃ¢â‚¬â„¢t open the link."}
           </p>
         )}
       </li>

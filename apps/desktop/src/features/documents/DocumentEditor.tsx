@@ -1991,6 +1991,7 @@ function RecoveredDocumentEditor({
               <DropdownMenuSeparator />
               <DocumentActionRows
                 actions={{
+                  ...(!trashed && { todayId: reader.id }),
                   ...(onOpenGraph && {
                     onOpenGraph: () => navigate(() => onOpenGraph(reader.id)),
                   }),

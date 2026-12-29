@@ -1,3 +1,7 @@
+#[path = "today_choices.rs"]
+mod choices;
+pub use choices::{TodayChoice, TodayChoices};
+
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -127,6 +131,8 @@ pub struct TodaySource {
     pub reference: Option<String>,
     pub trashed: bool,
     pub missing: bool,
+    #[serde(default)]
+    pub archived: bool,
     pub status: Option<Status>,
 }
 
@@ -330,9 +336,7 @@ impl Workspace {
             } => {
                 let day = self.resolve_today_bucket(day, tomorrow)?;
                 let target = match target {
-                    TodayTarget::Text { words } => TodayTarget::Text {
-                        words: title(&words)?,
-                    },
+                    TodayTarget::Text { words } => self.today_words_target(&words)?,
                     TodayTarget::Record {
                         kind: TodayRecordKind::Ticket,
                         id,
@@ -618,6 +622,65 @@ impl Workspace {
         day.as_deref().map(parse_day).transpose()
     }
 
+    fn today_words_target(&self, words: &str) -> Result<TodayTarget, Error> {
+        let words = title(words)?;
+        let link = words.strip_prefix("ticketd://ticket/");
+        if link.is_some()
+            || (!words.contains(char::is_whitespace)
+                && words.to_ascii_uppercase().starts_with("T-"))
+        {
+            let reference = link.unwrap_or(&words);
+            let key = if reference.starts_with("T-") || reference.starts_with("t-") {
+                reference.to_ascii_uppercase()
+            } else {
+                reference.to_owned()
+            };
+            match self.today_ticket_id(&key) {
+                Ok(id) => return Ok(TodayTarget::ticket(id)),
+                Err(Error::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(TodayTarget::Text { words })
+    }
+
+    pub(crate) fn add_today_many(
+        &self,
+        targets: Vec<TodayTarget>,
+        day: Option<TodayBucket>,
+    ) -> Result<Vec<TodayChange>, Error> {
+        if targets.is_empty() || targets.len() > 50 {
+            return Err(invalid("add between 1 and 50 to-dos at once"));
+        }
+        let day = Some(self.resolve_today_bucket(day, false)?);
+        targets
+            .into_iter()
+            .map(|target| {
+                self.apply_today(TodayAction::Add {
+                    target,
+                    note: None,
+                    day,
+                    tomorrow: false,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn undo_today_many(&self, request_id: &str) -> Result<Vec<TodayChange>, Error> {
+        let Some((_, receipt)) = write_scope::request_outcome(&self.connection, request_id)? else {
+            return Err(Error::NotFound(request_id.into()));
+        };
+        let WriteResult::TodayBatch(changes) = serde_json::from_str(&receipt)? else {
+            return Err(invalid("the request did not add to-dos"));
+        };
+        changes
+            .into_iter()
+            .rev()
+            .filter(|change| change.previous_todo.as_ref() != Some(&change.todo))
+            .map(|change| self.restore_today_change(change))
+            .collect()
+    }
+
     fn undo_today(&self, request_id: &str) -> Result<TodayChange, Error> {
         let connection = &self.connection;
         let Some((_, saved)) = write_scope::request_outcome(connection, request_id)? else {
@@ -626,6 +689,11 @@ impl Workspace {
         let WriteResult::Today(change) = serde_json::from_str(&saved)? else {
             return Err(invalid("the request did not change Today"));
         };
+        self.restore_today_change(change)
+    }
+
+    fn restore_today_change(&self, change: TodayChange) -> Result<TodayChange, Error> {
+        let connection = &self.connection;
         let Some(current) = load_todo(connection, &change.todo.id)? else {
             return Err(Error::TodayUndoChanged);
         };
@@ -685,6 +753,7 @@ impl Workspace {
             reference: None,
             trashed: false,
             missing: false,
+            archived: false,
             status: None,
         };
         let (kind, id) = match target {
@@ -716,6 +785,7 @@ impl Workspace {
                     reference: Some(reference),
                     trashed,
                     missing: false,
+                    archived: false,
                     status: Some(
                         status
                             .parse()
@@ -728,29 +798,34 @@ impl Workspace {
             return Ok(source);
         }
         let (sql, label) = match kind {
-            TodayRecordKind::Plan => ("SELECT name, 0 FROM plans WHERE id = ?1", "Plan"),
+            TodayRecordKind::Plan => ("SELECT name, 0, archived FROM plans WHERE id = ?1", "Plan"),
             TodayRecordKind::Document => (
-                "SELECT title, trashed FROM documents WHERE id = ?1",
+                "SELECT title, trashed, 0 FROM documents WHERE id = ?1",
                 "Document",
             ),
-            TodayRecordKind::Artifact => {
-                ("SELECT title, 0 FROM artifacts WHERE id = ?1", "Artifact")
-            }
+            TodayRecordKind::Artifact => (
+                "SELECT title, 0, archived FROM artifacts WHERE id = ?1",
+                "Artifact",
+            ),
             TodayRecordKind::Whiteboard => (
-                "SELECT name, trashed FROM boards WHERE id = ?1",
+                "SELECT name, trashed, 0 FROM boards WHERE id = ?1",
                 "Whiteboard",
             ),
-            TodayRecordKind::Chat => ("SELECT title, trashed FROM chats WHERE id = ?1", "Chat"),
+            TodayRecordKind::Chat => (
+                "SELECT title, trashed, archived FROM chats WHERE id = ?1",
+                "Chat",
+            ),
             TodayRecordKind::Ticket => return Err(invalid("expected a non-ticket record")),
         };
-        let saved: Option<(Option<String>, bool)> = self
+        let saved: Option<(Option<String>, bool, bool)> = self
             .connection
-            .query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .optional()?;
         source.missing = saved.is_none();
-        let (title, trashed) = saved.unwrap_or_default();
+        let (title, trashed, archived) = saved.unwrap_or_default();
         source.title = title.unwrap_or_else(|| label.into());
         source.trashed = trashed;
+        source.archived = archived;
         Ok(source)
     }
 }

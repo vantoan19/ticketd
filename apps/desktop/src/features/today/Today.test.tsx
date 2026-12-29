@@ -10,12 +10,16 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Today } from "./Today";
 import { TestReads } from "@/lib/workspace-reads/testing";
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  bridge.choices.mockResolvedValue({ items: [], has_more: false });
+});
 afterEach(cleanup);
 
 const bridge = vi.hoisted(() => ({
   list: vi.fn(),
   write: vi.fn(),
+  choices: vi.fn(async () => ({ items: [], has_more: false })),
 }));
 
 vi.mock("@/lib/api/today", () => ({ todayClient: bridge }));
