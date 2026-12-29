@@ -1097,6 +1097,9 @@ pub struct Tracker {
     /// Every sub-agent of the Chat with its runs, oldest first. A run row names its
     /// sub-agent here, and a Step finds the run it ran in by where it was recorded.
     sub_agents: Vec<ChatSubAgent>,
+    /// Parsed JSON fields of each sub-agent's `payload`, keyed by `native_id`, refreshed
+    /// only when a sub-agent is inserted or its `payload` changes.
+    sub_agent_payloads: HashMap<String, ParsedSubAgentPayload>,
     /// Every background task of the Chat, oldest first.
     background_tasks: Vec<ChatBackgroundTask>,
     /// The Steps sub-agents ran, by tool id: they are kept apart from the main agent's
@@ -1128,6 +1131,53 @@ pub struct Tracker {
     untallied_tools: HashSet<String>,
     /// The Chat folder the tallies name files from.
     tallied_in: String,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedSubAgentPayload {
+    title: String,
+    kind: Option<String>,
+    prompt: Option<String>,
+    usage: Option<SubAgentUsage>,
+    model: Option<String>,
+    model_name: Option<String>,
+}
+
+impl ParsedSubAgentPayload {
+    fn parse(raw: &str) -> Self {
+        let payload = serde_json::from_str::<serde_json::Value>(raw).ok();
+        let said_non_empty = |key: &str| {
+            payload
+                .as_ref()
+                .and_then(|value| value.get(key))
+                .and_then(serde_json::Value::as_str)
+                .filter(|said| !said.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let said_raw = |key: &str| {
+            payload
+                .as_ref()
+                .and_then(|value| value.get(key))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        let title = payload
+            .as_ref()
+            .and_then(ticketd_core::sub_agent_title)
+            .unwrap_or_else(|| "Sub-agent".to_owned());
+        let usage = payload
+            .as_ref()
+            .and_then(|value| value.get("usage"))
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        Self {
+            title,
+            kind: said_non_empty("subagent_type"),
+            prompt: said_non_empty("prompt"),
+            usage,
+            model: said_raw("model"),
+            model_name: said_raw("model_name"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1370,6 +1420,15 @@ impl Tracker {
     pub fn from_snapshot(items: &[ChatItem], sub_agents: &[ChatSubAgent]) -> Self {
         let mut tracker = Self::from_items(items);
         tracker.sub_agents = sub_agents.to_vec();
+        tracker.sub_agent_payloads = sub_agents
+            .iter()
+            .map(|record| {
+                (
+                    record.native_id.clone(),
+                    ParsedSubAgentPayload::parse(&record.payload),
+                )
+            })
+            .collect();
         tracker
     }
 
@@ -1386,6 +1445,7 @@ impl Tracker {
         rebuilt.step_tallies = std::mem::take(&mut self.step_tallies);
         rebuilt.tallied_in = std::mem::take(&mut self.tallied_in);
         rebuilt.sub_agents = std::mem::take(&mut self.sub_agents);
+        rebuilt.sub_agent_payloads = std::mem::take(&mut self.sub_agent_payloads);
         rebuilt.background_tasks = std::mem::take(&mut self.background_tasks);
         rebuilt.older_sub_agent_tools_by_owner =
             std::mem::take(&mut self.older_sub_agent_tools_by_owner);
@@ -1427,9 +1487,12 @@ impl Tracker {
     }
 
     /// Reads the finished sub-agent Steps not read yet, so telling the Chat's state again
-    /// reads only what changed.
-    pub(crate) fn tally_steps(&mut self, chat: &Chat) {
+    /// reads only what changed. Returns `true` when step tallies or cached sub-agent
+    /// telemetry changed.
+    pub(crate) fn tally_steps(&mut self, chat: &Chat) -> bool {
+        let mut changed = false;
         if self.tallied_in != chat.execution_folder {
+            changed = true;
             self.tallied_in.clone_from(&chat.execution_folder);
             self.step_tallies.clear();
             self.sub_agent_telemetry.clear();
@@ -1484,6 +1547,7 @@ impl Tracker {
                     self.step_tallies.entry(tool_id)
                 {
                     entry.insert(StepTally::read(tool, chat));
+                    changed = true;
                     if let ChatOwner::SubAgent { native_id } = &tool.owner {
                         self.dirty_sub_agents.insert(native_id.clone());
                     }
@@ -1491,7 +1555,7 @@ impl Tracker {
             }
         }
         if self.dirty_sub_agents.is_empty() {
-            return;
+            return changed;
         }
         let dirty = std::mem::take(&mut self.dirty_sub_agents);
         let mut finished_dirty: Vec<usize> = Vec::new();
@@ -1503,14 +1567,16 @@ impl Tracker {
                 .latest()
                 .is_some_and(|run| run.state == ChatSubAgentState::Running)
             {
-                self.sub_agent_telemetry.remove(&record.native_id);
+                if self.sub_agent_telemetry.remove(&record.native_id).is_some() {
+                    changed = true;
+                }
                 self.dirty_sub_agents.insert(record.native_id.clone());
             } else {
                 finished_dirty.push(index);
             }
         }
         if finished_dirty.is_empty() {
-            return;
+            return changed;
         }
         let starters: HashSet<&str> = self
             .sub_agents
@@ -1527,14 +1593,18 @@ impl Tracker {
             let record = &self.sub_agents[index];
             let tools = self.tools_for_sub_agent(&record.native_id);
             if tools.is_empty() {
-                self.sub_agent_telemetry.remove(&record.native_id);
+                if self.sub_agent_telemetry.remove(&record.native_id).is_some() {
+                    changed = true;
+                }
                 continue;
             }
             if tools
                 .iter()
                 .any(|tool| tool.state == ChatToolState::Running)
             {
-                self.sub_agent_telemetry.remove(&record.native_id);
+                if self.sub_agent_telemetry.remove(&record.native_id).is_some() {
+                    changed = true;
+                }
                 self.dirty_sub_agents.insert(record.native_id.clone());
                 continue;
             }
@@ -1543,7 +1613,9 @@ impl Tracker {
                 .0;
             self.sub_agent_telemetry
                 .insert(record.native_id.clone(), telemetry);
+            changed = true;
         }
+        changed
     }
 
     fn tools_for_sub_agent(&self, native_id: &str) -> Vec<&ChatTool> {
@@ -1623,12 +1695,13 @@ impl Tracker {
 
     /// A sub-agent's record changed.
     pub fn note_sub_agent(&mut self, record: &ChatSubAgent) {
-        let starters_changed = match self
+        let (starters_changed, payload_changed) = match self
             .sub_agents
             .iter_mut()
             .find(|kept| kept.native_id == record.native_id)
         {
             Some(kept) => {
+                let payload_changed = kept.payload != record.payload;
                 let changed = kept.tool_id != record.tool_id
                     || kept.runs.len() != record.runs.len()
                     || kept
@@ -1637,13 +1710,19 @@ impl Tracker {
                         .zip(&record.runs)
                         .any(|(a, b)| a.tool_id != b.tool_id);
                 *kept = record.clone();
-                changed
+                (changed, payload_changed)
             }
             None => {
                 self.sub_agents.push(record.clone());
-                true
+                (true, true)
             }
         };
+        if payload_changed || !self.sub_agent_payloads.contains_key(&record.native_id) {
+            self.sub_agent_payloads.insert(
+                record.native_id.clone(),
+                ParsedSubAgentPayload::parse(&record.payload),
+            );
+        }
         if starters_changed {
             self.sub_agent_telemetry.clear();
             self.dirty_sub_agents
@@ -1789,7 +1868,13 @@ impl Tracker {
                     .get(&record.native_id)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                let mut view = sub_agent_view(record, chat, live, tickets)?;
+                let mut view = sub_agent_view(
+                    record,
+                    self.sub_agent_payloads.get(&record.native_id),
+                    chat,
+                    live,
+                    tickets,
+                )?;
                 if let Some(latest) = record.latest()
                     && latest.state == ChatSubAgentState::Completed
                     && let Some((position, text)) = self.sub_agent_results.get(&record.native_id)
@@ -3776,16 +3861,26 @@ fn model_label(reported: Option<&str>, recorded: Option<&str>, live: &ChatLive) 
     )
 }
 
+fn sub_agent_model_from(
+    model: Option<&str>,
+    model_name: Option<&str>,
+    harness: &str,
+    live: &ChatLive,
+) -> Option<String> {
+    let reports_model = descriptor(harness).is_none_or(|descriptor| descriptor.sub_agents.model);
+    model_label(model.filter(|_| reports_model), model_name, live)
+}
+
 /// The model a sub-agent's own frames reported, as the ticket's label names it.
 pub(crate) fn sub_agent_model(
     record: &ChatSubAgent,
     harness: &str,
     live: &ChatLive,
 ) -> Option<String> {
-    let reports_model = descriptor(harness).is_none_or(|descriptor| descriptor.sub_agents.model);
-    model_label(
-        record.said("model").filter(|_| reports_model).as_deref(),
+    sub_agent_model_from(
+        record.said("model").as_deref(),
         record.said("model_name").as_deref(),
+        harness,
         live,
     )
 }
@@ -3830,6 +3925,7 @@ pub(crate) fn running_words(tool: &ChatTool, chat: &Chat) -> Option<String> {
 /// A sub-agent as the screens read it, or `None` when it has no run yet.
 fn sub_agent_view(
     record: &ChatSubAgent,
+    parsed: Option<&ParsedSubAgentPayload>,
     chat: &Chat,
     live: &ChatLive,
     linked_tickets: &[SubAgentLinkedTicket],
@@ -3868,27 +3964,26 @@ fn sub_agent_view(
                 && live.sub_agent_direct_input.contains(&record.native_id),
         },
     );
-    let payload = serde_json::from_str::<serde_json::Value>(&record.payload).ok();
-    let said = |key: &str| {
-        payload
-            .as_ref()
-            .and_then(|value| value.get(key))
-            .and_then(serde_json::Value::as_str)
-            .filter(|said| !said.trim().is_empty())
-            .map(str::to_owned)
+    let owned_parsed;
+    let parsed = match parsed {
+        Some(cached) => cached,
+        None => {
+            owned_parsed = ParsedSubAgentPayload::parse(&record.payload);
+            &owned_parsed
+        }
     };
-    let title = payload
-        .as_ref()
-        .and_then(ticketd_core::sub_agent_title)
-        .unwrap_or_else(|| "Sub-agent".to_owned());
-    let prompt = said("prompt");
     Some(SubAgentView {
         id: record.native_id.clone(),
         native_id: record.native_id.clone(),
         parent: record.parent.clone(),
-        title,
-        kind: said("subagent_type"),
-        model: sub_agent_model(record, &chat.harness, live),
+        title: parsed.title.clone(),
+        kind: parsed.kind.clone(),
+        model: sub_agent_model_from(
+            parsed.model.as_deref(),
+            parsed.model_name.as_deref(),
+            &chat.harness,
+            live,
+        ),
         status: status_word(latest.state),
         stopped_by: latest.stopped_by.map(stopper_word),
         stop_reason: latest.stop_reason.clone(),
@@ -3902,13 +3997,9 @@ fn sub_agent_view(
         files_changed: Some(0),
         folder: None,
         files: Vec::new(),
-        usage: capabilities
-            .usage
-            .then_some(payload.as_ref())
-            .flatten()
-            .and_then(|payload| serde_json::from_value(payload.get("usage")?.clone()).ok()),
+        usage: capabilities.usage.then(|| parsed.usage.clone()).flatten(),
         brief: Some(BriefView {
-            text: prompt.filter(|_| capabilities.brief),
+            text: parsed.prompt.clone().filter(|_| capabilities.brief),
             source: if record.parent.is_some() {
                 "sub_agent"
             } else {

@@ -40,6 +40,8 @@ const QUIT_EVENT: &str = "chat-quit-requested";
 const OPEN_EVENT: &str = "chat-open-requested";
 /// Lists refetch on every overview event, so a streaming Chat must not fire one per text update.
 const OVERVIEW_INTERVAL: Duration = Duration::from_secs(1);
+/// Coalesces bursts of workspace-wide change notifications before refreshing overview state.
+const WORKSPACE_WAKE_COALESCE: Duration = Duration::from_millis(150);
 /// Quit waits this long for harnesses to stop; each Chat's own cleanup is bounded below it.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -288,77 +290,124 @@ pub fn watch_overview(app: &AppHandle) {
         let mut sub_link_retry = sub_agent_links
             .retry_due()
             .then(|| Instant::now() + OVERVIEW_INTERVAL);
+        // Answers settle as Chats change; recover any left by a quit once at startup.
+        {
+            let chats = chats.clone();
+            let _ = blocking(move || chats.publish_agent_answers()).await;
+        }
+        let mut workspace_wake_deadline: Option<Instant> = None;
         loop {
-            // Answers settle as Chats change; this also recovers ones left by a quit.
-            {
-                let chats = chats.clone();
-                let _ = blocking(move || chats.publish_agent_answers()).await;
-            }
             // A quiet window that ends is a reason to read again, like a change.
             let quiet = notifier.deadline();
-            let refresh_projects = tokio::select! {
+            enum Wake {
+                Chat,
+                Workspace,
+            }
+            let wake = tokio::select! {
                 changed = changed.changed() => {
                     if changed.is_err() {
                         break;
                     }
-                    false
+                    Wake::Chat
                 }
-                Ok(()) = workspace_changed.changed() => true,
-                () = sleep_until(project_retry) => true,
-                () = sleep_until(label_retry) => true,
-                () = sleep_until(sub_link_retry) => true,
-                () = sleep_until(quiet) => false,
+                Ok(()) = workspace_changed.changed(), if workspace_wake_deadline.is_none() => {
+                    workspace_changed.borrow_and_update();
+                    workspace_wake_deadline = Some(Instant::now() + WORKSPACE_WAKE_COALESCE);
+                    continue;
+                }
+                () = sleep_until(workspace_wake_deadline) => {
+                    workspace_wake_deadline = None;
+                    workspace_changed.borrow_and_update();
+                    Wake::Workspace
+                }
+                () = sleep_until(project_retry) => {
+                    workspace_wake_deadline = None;
+                    workspace_changed.borrow_and_update();
+                    Wake::Workspace
+                }
+                () = sleep_until(label_retry) => {
+                    workspace_wake_deadline = None;
+                    workspace_changed.borrow_and_update();
+                    Wake::Workspace
+                }
+                () = sleep_until(sub_link_retry) => {
+                    workspace_wake_deadline = None;
+                    workspace_changed.borrow_and_update();
+                    Wake::Workspace
+                }
+                () = sleep_until(quiet) => Wake::Chat,
             };
-            let projects_changed = if refresh_projects {
-                let chats = chats.clone();
-                match blocking(move || chats.refresh_projects()).await {
-                    Ok(Ok(changed)) => {
-                        project_retry = None;
-                        changed
+            let projects_changed = match wake {
+                Wake::Workspace => {
+                    // Combine answer publishing, Project refresh, ticket agent labels,
+                    // sub-agent links, and conditional overview calculation into one
+                    // blocking closure sharing a single Workspace handle.
+                    let chats = chats.clone();
+                    let refresh = blocking(move || {
+                        let step = chats.watch_workspace_refresh(|current, current_sub_links| {
+                            labels.changed(current) || sub_agent_links.changed(current_sub_links)
+                        });
+                        (labels, sub_agent_links, step)
+                    })
+                    .await;
+                    let Ok((returned_labels, returned_sub_links, step)) = refresh else {
+                        break;
+                    };
+                    labels = returned_labels;
+                    sub_agent_links = returned_sub_links;
+                    let projects_changed = match step.projects_result {
+                        Ok(changed) => {
+                            project_retry = None;
+                            changed
+                        }
+                        Err(_) => {
+                            project_retry = Some(Instant::now() + OVERVIEW_INTERVAL);
+                            false
+                        }
+                    };
+                    if !projects_changed {
+                        let overview = step.overview;
+                        announce_refresh(
+                            &mut labels,
+                            &mut sub_agent_links,
+                            step.labels,
+                            step.sub_agent_links,
+                            || overview.clone(),
+                            |counts, current_labels| emit_overview(&app, counts, current_labels),
+                        );
+                        label_retry = labels
+                            .retry_due()
+                            .then(|| Instant::now() + OVERVIEW_INTERVAL);
+                        sub_link_retry = sub_agent_links
+                            .retry_due()
+                            .then(|| Instant::now() + OVERVIEW_INTERVAL);
+                        continue;
                     }
-                    _ => {
-                        project_retry = Some(Instant::now() + OVERVIEW_INTERVAL);
-                        false
+                    true
+                }
+                Wake::Chat => {
+                    let pending_workspace = workspace_wake_deadline.take().is_some();
+                    if pending_workspace {
+                        workspace_changed.borrow_and_update();
+                    }
+                    let chats = chats.clone();
+                    match blocking(move || {
+                        chats.publish_and_maybe_refresh_projects(pending_workspace)
+                    })
+                    .await
+                    {
+                        Ok(Some(Ok(changed))) => {
+                            project_retry = None;
+                            changed
+                        }
+                        Ok(Some(Err(_))) => {
+                            project_retry = Some(Instant::now() + OVERVIEW_INTERVAL);
+                            false
+                        }
+                        Ok(None) | Err(_) => false,
                     }
                 }
-            } else {
-                false
             };
-            if refresh_projects && !projects_changed {
-                // A credited write on a ticket can bring an agent onto its label with no
-                // Chat record changing, and a sub-agent link change can happen without
-                // changing parent Chat summaries. Compute `overview()` only when an emit
-                // is actually needed.
-                let (current, current_sub_links) = {
-                    let chats = chats.clone();
-                    blocking(move || chats.labels_and_sub_agent_links())
-                        .await
-                        .unwrap_or((None, None))
-                };
-                let needs_overview =
-                    labels.changed(&current) || sub_agent_links.changed(&current_sub_links);
-                let overview = if needs_overview {
-                    let chats = chats.clone();
-                    blocking(move || chats.overview().ok()).await.ok().flatten()
-                } else {
-                    None
-                };
-                announce_refresh(
-                    &mut labels,
-                    &mut sub_agent_links,
-                    current,
-                    current_sub_links,
-                    || overview.clone(),
-                    |counts, current_labels| emit_overview(&app, counts, current_labels),
-                );
-                label_retry = labels
-                    .retry_due()
-                    .then(|| Instant::now() + OVERVIEW_INTERVAL);
-                sub_link_retry = sub_agent_links
-                    .retry_due()
-                    .then(|| Instant::now() + OVERVIEW_INTERVAL);
-                continue;
-            }
             if quiet.is_none_or(|at| at > Instant::now()) {
                 tokio::time::sleep(OVERVIEW_INTERVAL).await;
             }

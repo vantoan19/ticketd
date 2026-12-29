@@ -43,15 +43,24 @@ const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const RETIRED_TIMEOUT: Duration = Duration::from_secs(60);
 
 const EXTERNAL_LINK_INTERVAL: Duration = Duration::from_secs(1);
+/// Non-blocking write burst cap when SQLite `BEGIN IMMEDIATE` is dropped before `write_ready`.
+const ATTACHMENT_DELIVERY_BURST_BYTES: usize = 1024 * 1024;
+/// Non-blocking write burst cap when SQLite `BEGIN IMMEDIATE` stays held across `write_ready`.
+const ATTEMPT_DELIVERY_BURST_BYTES: usize = 256 * 1024;
 
 type EntryReader = Arc<dyn Fn(&str) -> Result<CheckedEntry, Error> + Send + Sync>;
 type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, EntryReader)>;
 type DeliveryGuard =
     dyn Fn(&mut dyn FnMut() -> io::Result<usize>) -> Result<io::Result<usize>, Error> + Send + Sync;
 
+struct Delivery {
+    guard: Arc<DeliveryGuard>,
+    max_burst_bytes: usize,
+}
+
 struct CheckedEntry {
     entry: AttachmentHtmlEntry,
-    delivery: Option<Arc<DeliveryGuard>>,
+    delivery: Option<Delivery>,
 }
 
 /// What a preview's pages may load from beyond their own origin.
@@ -488,16 +497,17 @@ impl Server {
             let known_page = self.pages.contains(&request.path);
             let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(checked), _permit)) = result {
-                let body = ResponseBody::Entry {
-                    entry: &checked.entry,
-                    page: &self.page_response,
-                    range: request.range,
-                    iframe_navigation: request.iframe_navigation,
-                };
                 if let Some(delivery) = checked.delivery {
+                    let segments = ResponseSegments::from_entry(
+                        checked.entry,
+                        &self.page_response,
+                        request.range,
+                        request.iframe_navigation,
+                        request.head,
+                    );
                     response_with_lease(
                         stream,
-                        body,
+                        segments,
                         request.head,
                         self.lease.subscribe(),
                         deadline,
@@ -505,6 +515,12 @@ impl Server {
                     )
                     .await
                 } else {
+                    let body = ResponseBody::Entry {
+                        entry: &checked.entry,
+                        page: &self.page_response,
+                        range: request.range,
+                        iframe_navigation: request.iframe_navigation,
+                    };
                     response(&mut stream, StatusCode::OK, body, request.head).await
                 }
             } else if known_page {
@@ -687,6 +703,38 @@ enum ResponseBody<'a> {
     PageUnavailable(&'a HtmlResponse),
 }
 
+fn format_headers(
+    status: StatusCode,
+    media_type: &str,
+    content_length: usize,
+    supports_range: bool,
+    content_range: Option<&str>,
+    csp: Option<&str>,
+) -> String {
+    let mut headers = format!(
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+    );
+    if status != StatusCode::NO_CONTENT {
+        headers.push_str(&format!("Content-Length: {content_length}\r\n"));
+    }
+    if supports_range {
+        headers.push_str("Accept-Ranges: bytes\r\n");
+    }
+    if let Some(range) = content_range {
+        headers.push_str(&format!("Content-Range: {range}\r\n"));
+    }
+    if let Some(csp) = csp {
+        headers.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
+    }
+    if status == StatusCode::METHOD_NOT_ALLOWED {
+        headers.push_str("Allow: GET, HEAD\r\n");
+    }
+    headers.push_str("\r\n");
+    headers
+}
+
 fn response_parts(
     mut status: StatusCode,
     body: ResponseBody<'_>,
@@ -728,31 +776,115 @@ fn response_parts(
         }
     }
     let content_length = parts.iter().map(|part| part.len()).sum::<usize>();
-    let mut headers = format!(
-        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
-         X-Content-Type-Options: nosniff\r\n\
-         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+    let headers = format_headers(
+        status,
+        media_type,
+        content_length,
+        supports_range,
+        content_range.as_deref(),
+        csp,
     );
-    if status != StatusCode::NO_CONTENT {
-        headers.push_str(&format!("Content-Length: {content_length}\r\n"));
-    }
-    if supports_range {
-        headers.push_str("Accept-Ranges: bytes\r\n");
-    }
-    if let Some(range) = content_range {
-        headers.push_str(&format!("Content-Range: {range}\r\n"));
-    }
-    if let Some(csp) = csp {
-        headers.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
-    }
-    if status == StatusCode::METHOD_NOT_ALLOWED {
-        headers.push_str("Allow: GET, HEAD\r\n");
-    }
-    headers.push_str("\r\n");
     if head || status == StatusCode::NO_CONTENT {
         parts = [&[], &[], &[]];
     }
     (headers, parts)
+}
+
+/// Owned response buffers shared across delivery bursts without copying `entry.bytes`.
+struct ResponseSegments {
+    headers: Vec<u8>,
+    entry_bytes: Vec<u8>,
+    first: std::ops::Range<usize>,
+    script: Vec<u8>,
+    third: std::ops::Range<usize>,
+}
+
+impl ResponseSegments {
+    fn from_entry(
+        entry: AttachmentHtmlEntry,
+        page: &HtmlResponse,
+        range: Option<&str>,
+        iframe_navigation: bool,
+        head: bool,
+    ) -> Self {
+        let mut status = StatusCode::OK;
+        let media_type = entry.media_type;
+        let (csp, [before, script_bytes, after]) =
+            page.prepare(media_type, &entry.bytes, iframe_navigation);
+        let mut first = 0..before.len();
+        let script_len = script_bytes.len();
+        let third = if after.is_empty() {
+            0..0
+        } else {
+            before.len()..before.len() + after.len()
+        };
+        let supports_range = media_type.starts_with("audio/") || media_type.starts_with("video/");
+        let mut content_range = None;
+        if supports_range {
+            // Media responses carry only the original bytes, with no injected script.
+            let total = first.len() as u64;
+            match byte_range(range, total) {
+                Ok(Some((start, end))) => {
+                    status = StatusCode::PARTIAL_CONTENT;
+                    first = start as usize..(end as usize).saturating_add(1);
+                    content_range = Some(format!("bytes {start}-{end}/{total}"));
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    status = StatusCode::RANGE_NOT_SATISFIABLE;
+                    first = 0..0;
+                    content_range = Some(format!("bytes */{total}"));
+                }
+            }
+        }
+        let content_length = first.len() + script_len + third.len();
+        let headers = format_headers(
+            status,
+            media_type,
+            content_length,
+            supports_range,
+            content_range.as_deref(),
+            csp,
+        );
+        if head || status == StatusCode::NO_CONTENT {
+            Self {
+                headers: headers.into_bytes(),
+                entry_bytes: Vec::new(),
+                first: 0..0,
+                script: Vec::new(),
+                third: 0..0,
+            }
+        } else {
+            let script = script_bytes.to_vec();
+            Self {
+                headers: headers.into_bytes(),
+                entry_bytes: entry.bytes,
+                first,
+                script,
+                third,
+            }
+        }
+    }
+
+    fn total_len(&self) -> usize {
+        self.headers.len() + self.first.len() + self.script.len() + self.third.len()
+    }
+
+    fn slice_from(&self, offset: usize) -> &[u8] {
+        let mut pos = offset;
+        for part in [
+            self.headers.as_slice(),
+            &self.entry_bytes[self.first.clone()],
+            self.script.as_slice(),
+            &self.entry_bytes[self.third.clone()],
+        ] {
+            if pos < part.len() {
+                return &part[pos..];
+            }
+            pos -= part.len();
+        }
+        &[]
+    }
 }
 
 async fn response(
@@ -771,92 +903,92 @@ async fn response(
 
 async fn response_with_lease(
     stream: TcpStream,
-    body: ResponseBody<'_>,
+    segments: ResponseSegments,
     head: bool,
     lease: watch::Receiver<Option<Instant>>,
     deadline: Instant,
-    delivery: Arc<DeliveryGuard>,
+    delivery: Delivery,
 ) -> io::Result<()> {
-    // Copy a bounded chunk into the blocking worker. The body stays borrowed
-    // and only socket writes that can make immediate progress take the guard.
-    const CHUNK: usize = 256 * 1024;
+    let total = segments.total_len();
+    if total == 0 {
+        return Ok(());
+    }
     let stream = Arc::new(stream);
-    let (headers, [first, second, third]) = response_parts(StatusCode::OK, body, head);
-    let mut parts = [headers.as_bytes(), first, second, third].into_iter();
-    let mut remaining = parts.next().unwrap_or_default();
-    let mut sent = 0;
-    loop {
-        let mut chunk = Vec::with_capacity(
-            CHUNK.min(
-                remaining.len()
-                    + parts
-                        .as_slice()
-                        .iter()
-                        .map(|part| part.len())
-                        .sum::<usize>(),
-            ),
-        );
-        while chunk.len() < CHUNK {
-            if remaining.is_empty() {
-                let Some(next) = parts.next() else { break };
-                remaining = next;
-            }
-            let count = remaining.len().min(CHUNK - chunk.len());
-            let (prefix, rest) = remaining.split_at(count);
-            chunk.extend_from_slice(prefix);
-            remaining = rest;
-        }
-        if chunk.is_empty() {
-            return Ok(());
-        }
-        let chunk = Arc::new(chunk);
-        let mut written = 0;
-        while written < chunk.len() {
+    let segments = Arc::new(segments);
+    let max_burst = delivery.max_burst_bytes;
+    let guard = delivery.guard;
+    let mut sent = 0usize;
+    let mut wait_writable = false;
+    while sent < total {
+        if wait_writable {
             stream.writable().await?;
-            let result = blocking({
-                let stream = Arc::clone(&stream);
-                let chunk = Arc::clone(&chunk);
-                let delivery = Arc::clone(&delivery);
-                let lease = lease.clone();
-                move || {
-                    delivery(&mut || {
-                        let activity = lease.borrow();
-                        if Instant::now() >= deadline
-                            || !activity
-                                .is_some_and(|last| Instant::now() < Server::deadline(Some(last)))
-                        {
+        }
+        let result = blocking({
+            let stream = Arc::clone(&stream);
+            let segments = Arc::clone(&segments);
+            let guard = Arc::clone(&guard);
+            let lease = lease.clone();
+            move || {
+                let mut hit_would_block = false;
+                let outcome = guard(&mut || {
+                    let mut burst_written = 0usize;
+                    let burst_limit = max_burst.min(total - sent);
+                    while burst_written < burst_limit {
+                        let now = Instant::now();
+                        let lease_valid = lease
+                            .borrow()
+                            .is_some_and(|last| now < Server::deadline(Some(last)));
+                        if now >= deadline || !lease_valid {
                             return Err(io::ErrorKind::ConnectionAborted.into());
                         }
-                        stream.try_write(&chunk[written..])
-                    })
-                }
-            })
-            .await
-            .map_err(io::Error::other)?;
-            match result {
-                Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(Ok(count)) => {
-                    sent += count;
-                    written += count;
-                }
-                Ok(Err(error)) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Ok(Err(error)) => return Err(error),
-                Err(_) if sent == 0 => {
-                    let mut stream = Arc::try_unwrap(stream).map_err(|_| {
-                        io::Error::other("Could not finish the HTML preview response.")
-                    })?;
-                    return response(
-                        &mut stream,
-                        StatusCode::NOT_FOUND,
-                        ResponseBody::Empty,
-                        head,
-                    )
-                    .await;
-                }
-                Err(_) => return Ok(()),
+                        let slice = segments.slice_from(sent + burst_written);
+                        let cap = slice.len().min(burst_limit - burst_written);
+                        match stream.try_write(&slice[..cap]) {
+                            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                            Ok(count) => burst_written += count,
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                                hit_would_block = true;
+                                return if burst_written > 0 {
+                                    Ok(burst_written)
+                                } else {
+                                    Err(error)
+                                };
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Ok(burst_written)
+                });
+                (outcome, hit_would_block)
             }
+        })
+        .await
+        .map_err(io::Error::other)?;
+        match result {
+            (Ok(Ok(0)), _) => return Err(io::ErrorKind::WriteZero.into()),
+            (Ok(Ok(count)), hit_would_block) => {
+                sent += count;
+                wait_writable = hit_would_block;
+            }
+            (Ok(Err(error)), _) if error.kind() == io::ErrorKind::WouldBlock => {
+                wait_writable = true;
+            }
+            (Ok(Err(error)), _) => return Err(error),
+            (Err(_), _) if sent == 0 => {
+                let mut stream = Arc::try_unwrap(stream)
+                    .map_err(|_| io::Error::other("Could not finish the HTML preview response."))?;
+                return response(
+                    &mut stream,
+                    StatusCode::NOT_FOUND,
+                    ResponseBody::Empty,
+                    head,
+                )
+                .await;
+            }
+            (Err(_), _) => return Ok(()),
         }
     }
+    Ok(())
 }
 
 fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
@@ -888,7 +1020,10 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
         Arc::new(move |path| {
             Ok(CheckedEntry {
                 entry: session.read(&*open()?, path)?,
-                delivery: Some(Arc::clone(&delivery)),
+                delivery: Some(Delivery {
+                    guard: Arc::clone(&delivery),
+                    max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
+                }),
             })
         }),
     )))
@@ -897,7 +1032,7 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
 /// An Artifact's or an attempt's pages, each read and delivery checked against the
 /// Workspace again. A macro, because the two sessions are separate types.
 macro_rules! artifact_session {
-    ($open:ident, $started:expr) => {{
+    ($open:ident, $started:expr, $max_burst_bytes:expr) => {{
         let (pages, session) = $started;
         let session = Arc::new(session);
         let open = Arc::new($open);
@@ -913,7 +1048,10 @@ macro_rules! artifact_session {
                 };
                 Ok(CheckedEntry {
                     entry,
-                    delivery: Some(delivery),
+                    delivery: Some(Delivery {
+                        guard: delivery,
+                        max_burst_bytes: $max_burst_bytes,
+                    }),
                 })
             }),
         ))
@@ -926,7 +1064,11 @@ fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
     version: &str,
 ) -> Result<PreviewAuthorization, Error> {
     let started = open()?.open_artifact_html_preview(artifact, version)?;
-    Ok(artifact_session!(open, started))
+    Ok(artifact_session!(
+        open,
+        started,
+        ATTACHMENT_DELIVERY_BURST_BYTES
+    ))
 }
 
 fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
@@ -934,7 +1076,11 @@ fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     attempt: &str,
 ) -> Result<PreviewAuthorization, Error> {
     let started = open()?.open_artifact_attempt_html_preview(attempt)?;
-    Ok(artifact_session!(open, started))
+    Ok(artifact_session!(
+        open,
+        started,
+        ATTEMPT_DELIVERY_BURST_BYTES
+    ))
 }
 
 fn parent_origin(webview: &tauri::WebviewWindow) -> Result<String, BridgeFailure> {

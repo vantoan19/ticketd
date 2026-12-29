@@ -102,6 +102,24 @@ pub struct TerminalOutputPage {
     pub status: TerminalStatus,
 }
 
+struct NewlineCounter(u64);
+
+impl std::fmt::Write for NewlineCounter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0 = self
+            .0
+            .saturating_add(s.bytes().filter(|&b| b == b'\n').count() as u64);
+        Ok(())
+    }
+
+    fn write_char(&mut self, c: char) -> std::fmt::Result {
+        if c == '\n' {
+            self.0 = self.0.saturating_add(1);
+        }
+        Ok(())
+    }
+}
+
 struct StartsWithNewline(Option<bool>);
 
 impl std::fmt::Write for StartsWithNewline {
@@ -119,14 +137,28 @@ impl std::fmt::Write for StartsWithNewline {
     }
 }
 
+fn has_pending_newline(state: &vt100::capture::BasicFormattedCaptureState) -> bool {
+    // `BasicFormattedCaptureState::newline_pending` is private in `vt100`, so probe the
+    // first byte against a non-empty 1x1 screen because `write_formatted_basic` emits a
+    // leading `\n` iff `newline_pending` is set.
+    let mut parser = vt100::Parser::new(NonZeroU16::MIN, NonZeroU16::MIN, 0);
+    parser.process(b"x");
+    let mut probe = StartsWithNewline(None);
+    let mut probe_state = state.clone();
+    let _ = parser.screen().write_contents_formatted_basic(
+        &mut probe,
+        vt100::capture::BasicFormattedCaptureRange::Full(&mut probe_state),
+    );
+    probe.0 == Some(true)
+}
+
 #[derive(Default)]
 struct EmulatorCallbacks {
     title: Option<String>,
     title_dirty: bool,
     scrolled_newlines: u64,
-    last_scrolled_row_ended_line: bool,
+    has_scrolled: bool,
     scroll_capture: vt100::capture::BasicFormattedCaptureState,
-    scratch: String,
 }
 
 impl vt100::Callbacks for EmulatorCallbacks {
@@ -142,18 +174,10 @@ impl vt100::Callbacks for EmulatorCallbacks {
         if alternate_screen {
             return;
         }
-        self.scratch.clear();
-        let _ = contents.write_formatted_basic(&mut self.scratch, &mut self.scroll_capture);
-        self.scrolled_newlines = self
-            .scrolled_newlines
-            .saturating_add(self.scratch.matches('\n').count() as u64);
-        // `BasicFormattedCaptureState::newline_pending` is private in `vt100`, so probe the
-        // first byte with an aborting writer because `write_formatted_basic` emits a leading
-        // `\n` iff it is set.
-        let mut probe = StartsWithNewline(None);
-        let mut probe_state = self.scroll_capture.clone();
-        let _ = contents.write_formatted_basic(&mut probe, &mut probe_state);
-        self.last_scrolled_row_ended_line = probe.0 == Some(true);
+        let mut counter = NewlineCounter(0);
+        let _ = contents.write_formatted_basic(&mut counter, &mut self.scroll_capture);
+        self.scrolled_newlines = self.scrolled_newlines.saturating_add(counter.0);
+        self.has_scrolled = true;
     }
 }
 
@@ -237,11 +261,13 @@ impl TerminalEmulator {
 
     fn plain_scrollback_text(&self) -> (u64, String, bool) {
         let callbacks = self.parser.callbacks();
+        let last_scrolled_row_ended_line =
+            callbacks.has_scrolled && has_pending_newline(&callbacks.scroll_capture);
         let start_line = callbacks
             .scrolled_newlines
-            .saturating_add(u64::from(callbacks.last_scrolled_row_ended_line));
+            .saturating_add(u64::from(last_scrolled_row_ended_line));
         let mut capture_state = callbacks.scroll_capture.clone();
-        let had_leading_newline = callbacks.last_scrolled_row_ended_line;
+        let had_leading_newline = last_scrolled_row_ended_line;
 
         let mut formatted = String::new();
         let _ = self.parser.screen().write_contents_formatted_basic(
@@ -780,41 +806,45 @@ impl TerminalRegistry {
         sink: TerminalEventSink,
     ) -> Result<TerminalInfo, BridgeFailure> {
         let session = self.get_session(id)?;
-        let _emit = session
-            .emit_lock
-            .lock()
-            .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-        let (info, replay) = {
-            let mut inner = session
-                .inner
+        crate::command_dispatch::blocking(move || -> Result<TerminalInfo, BridgeFailure> {
+            let _emit = session
+                .emit_lock
                 .lock()
                 .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
-            inner.sink = Some(Arc::clone(&sink));
-            inner.sink_generation = inner.sink_generation.wrapping_add(1);
-            (inner.info(), inner.emulator.raw_replay_bytes())
-        };
-        let _ = sink(TerminalStreamEvent::Title {
-            id: info.id.clone(),
-            title: info.title.clone(),
-        });
-        let _ = sink(TerminalStreamEvent::Status {
-            id: info.id.clone(),
-            status: info.status,
-        });
-        if !replay.is_empty() {
-            let data_base64 = base64::engine::general_purpose::STANDARD.encode(&replay);
-            let _ = sink(TerminalStreamEvent::Output {
+            let (info, replay) = {
+                let mut inner = session
+                    .inner
+                    .lock()
+                    .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+                inner.sink = Some(Arc::clone(&sink));
+                inner.sink_generation = inner.sink_generation.wrapping_add(1);
+                (inner.info(), inner.emulator.raw_replay_bytes())
+            };
+            let _ = sink(TerminalStreamEvent::Title {
                 id: info.id.clone(),
-                data_base64,
+                title: info.title.clone(),
             });
-        }
-        if let TerminalStatus::Exited { code } = info.status {
-            let _ = sink(TerminalStreamEvent::Exit {
+            let _ = sink(TerminalStreamEvent::Status {
                 id: info.id.clone(),
-                code,
+                status: info.status,
             });
-        }
-        Ok(info)
+            if !replay.is_empty() {
+                let data_base64 = base64::engine::general_purpose::STANDARD.encode(&replay);
+                let _ = sink(TerminalStreamEvent::Output {
+                    id: info.id.clone(),
+                    data_base64,
+                });
+            }
+            if let TerminalStatus::Exited { code } = info.status {
+                let _ = sink(TerminalStreamEvent::Exit {
+                    id: info.id.clone(),
+                    code,
+                });
+            }
+            Ok(info)
+        })
+        .await
+        .map_err(BridgeFailure::from)?
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<(), BridgeFailure> {

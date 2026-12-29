@@ -1044,25 +1044,36 @@ fn versions(
         RecordKind::Ticket => text(&record, "ref"),
         RecordKind::Document => id.to_owned(),
     };
-    let saved = workspace.versions(kind, &reference)?;
+    let saved = workspace.versions_with_content(kind, &reference)?;
     let mut names = SyncNameCache::new(workspace);
     // The core says when and by whom each version was replaced. The list shows
     // when and by whom it came to be, which is what replaced the version before it.
-    saved
+    let meta: Vec<(String, String, Option<String>)> = saved
         .iter()
+        .map(|version| {
+            (
+                version.id.to_string(),
+                version.replaced_at.clone(),
+                version.device.clone(),
+            )
+        })
+        .collect();
+    saved
+        .into_iter()
         .enumerate()
         .map(|(index, version)| {
             // A row names what selecting it shows: where the version differs from now.
-            let changed = Content::saved(workspace.version(version.id)?, &defaults)
+            let changed = Content::saved(version, &defaults)
                 .differences(&current, &mut names)
                 .into_iter()
                 .map(|difference| difference.field.to_owned())
                 .collect();
-            Ok(match saved.get(index + 1) {
-                Some(made_by) => VersionEntry {
-                    id: version.id.to_string(),
-                    timestamp: made_by.replaced_at.clone(),
-                    device: made_by.device.clone(),
+            let (id, replaced_at, _) = &meta[index];
+            Ok(match meta.get(index + 1) {
+                Some((_, made_at, made_device)) => VersionEntry {
+                    id: id.clone(),
+                    timestamp: made_at.clone(),
+                    device: made_device.clone(),
                     changed,
                     oldest: false,
                 },
@@ -1070,10 +1081,10 @@ fn versions(
                 // is the desktop it came from. A Document knows when it was
                 // created; a ticket only when this version ended.
                 None => VersionEntry {
-                    id: version.id.to_string(),
+                    id: id.clone(),
                     timestamp: Some(text(&record, "created_at"))
                         .filter(|created| !created.is_empty())
-                        .unwrap_or_else(|| version.replaced_at.clone()),
+                        .unwrap_or_else(|| replaced_at.clone()),
                     device: None,
                     changed,
                     oldest: true,
@@ -1095,11 +1106,11 @@ fn kept_here(
         RecordKind::Ticket => text(record, "ref"),
         RecordKind::Document => id.to_owned(),
     };
-    workspace
-        .versions(kind, &reference)?
-        .iter()
-        .map(|version| Ok(Content::saved(workspace.version(version.id)?, defaults)))
-        .collect()
+    Ok(workspace
+        .versions_with_content(kind, &reference)?
+        .into_iter()
+        .map(|version| Content::saved(version, defaults))
+        .collect())
 }
 
 /// How many of the storage's revisions History reads to tell which are kept here.

@@ -258,6 +258,7 @@ pub struct Reader<'a> {
     /// The Chats outside the trash.
     chats: &'a [Chat],
     chats_by_id: HashMap<&'a str, &'a Chat>,
+    chats_by_ticket: HashMap<&'a str, Vec<&'a str>>,
     live: &'a HashMap<String, ChatLive>,
     summarize: &'a Summarize<'a>,
     facts: HashMap<String, Rc<Facts>>,
@@ -298,11 +299,24 @@ impl<'a> Reader<'a> {
                     .get(&attempt.chat_id)
                     .is_some_and(|chat| !chat.interactions.is_empty())
         }));
-        let chats_by_id = chats.iter().map(|chat| (chat.id.as_str(), chat)).collect();
+        let mut chats_by_id = HashMap::with_capacity(chats.len());
+        let mut chats_by_ticket: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+        for chat in chats {
+            chats_by_id.insert(chat.id.as_str(), chat);
+            for link in &chat.links {
+                if link.kind == ChatLinkKind::Ticket {
+                    let entry = chats_by_ticket.entry(link.id.as_str()).or_default();
+                    if entry.last().copied() != Some(chat.id.as_str()) {
+                        entry.push(chat.id.as_str());
+                    }
+                }
+            }
+        }
         Ok(Self {
             workspace,
             chats,
             chats_by_id,
+            chats_by_ticket,
             live,
             summarize,
             facts: HashMap::new(),
@@ -348,21 +362,17 @@ impl<'a> Reader<'a> {
 
     /// The agents at work on one ticket, in display order.
     pub fn agents(&mut self, ticket_id: &str, reference: &str) -> Outcome<Vec<TicketAgentView>> {
-        let mut wanted: Vec<(String, Option<String>)> = self
-            .chats
-            .iter()
-            .filter(|chat| {
-                chat.links
-                    .iter()
-                    .any(|link| link.kind == ChatLinkKind::Ticket && link.id == ticket_id)
-            })
-            .map(|chat| (chat.id.clone(), None))
-            .collect();
+        let linked: Vec<&'a str> = self
+            .chats_by_ticket
+            .get(ticket_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut wanted: Vec<(String, Option<String>)> =
+            linked.iter().map(|&id| (id.to_owned(), None)).collect();
         // A sub-agent that asks for input is at work on the ticket its Chat is linked
         // to, before it has written anything: the label names it, not the main agent. A
         // Chat that only a writer's credit brings in is not linked, and its other
         // sub-agents' requests say nothing about this ticket.
-        let linked: Vec<String> = wanted.iter().map(|(chat_id, _)| chat_id.clone()).collect();
         let writers = match self.writers.remove(ticket_id) {
             Some(writers) => writers,
             None => {
@@ -384,7 +394,7 @@ impl<'a> Reader<'a> {
             }
         }
         for chat_id in linked {
-            let Some(chat) = self.chats_by_id.get(chat_id.as_str()).copied() else {
+            let Some(chat) = self.chats_by_id.get(chat_id).copied() else {
                 continue;
             };
             let facts = self.facts(chat)?;
@@ -395,7 +405,9 @@ impl<'a> Reader<'a> {
                     .filter(|(_, requests)| {
                         requests.approval.is_some() || requests.question.is_some()
                     })
-                    .filter_map(|(native, _)| native.clone().map(|id| (chat_id.clone(), Some(id)))),
+                    .filter_map(|(native, _)| {
+                        native.clone().map(|id| (chat_id.to_owned(), Some(id)))
+                    }),
             );
         }
         wanted.sort();
