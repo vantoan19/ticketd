@@ -359,7 +359,7 @@ function TodayListContent({
     <>
       <header className="mb-6 flex items-center gap-4">
         <span
-          className="today-date relative shrink-0 text-5xl leading-none tabular-nums"
+          className="today-date relative shrink-0 leading-none tabular-nums"
           aria-hidden="true"
         >
           {dateNumber}

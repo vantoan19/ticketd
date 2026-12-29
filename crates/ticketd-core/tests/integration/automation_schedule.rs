@@ -334,7 +334,7 @@ fn run_now_is_refused_unless_the_automation_is_by_hand_and_finished() {
 }
 
 #[test]
-fn a_failed_run_without_a_ticket_needs_you_but_has_no_ticket_to_put_it_in_the_inbox() {
+fn a_failed_run_without_a_ticket_needs_you_in_the_inbox() {
     let (_dir, mut workspace) = workspace();
     let automation = automation(&mut workspace, Trigger::ByHand);
     workspace.run_automation_now(&automation.id).unwrap();
@@ -350,7 +350,10 @@ fn a_failed_run_without_a_ticket_needs_you_but_has_no_ticket_to_put_it_in_the_in
     assert_eq!(run.status, AutomationRunStatus::NeedsAttention);
     assert!(run.needs_you);
     assert_eq!(workspace.sidebar_counts().unwrap().runs_needing_you, 1);
-    assert!(workspace.inbox_page(10, 0, false).unwrap().is_empty());
+    let entries = workspace.inbox_page(10, 0, false).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].from_value, run.id);
+    assert!(entries[0].run_needs_you);
     // Dismissing it works as for any run.
     assert!(!workspace.dismiss_automation_run(&run.id).unwrap().needs_you);
 }
