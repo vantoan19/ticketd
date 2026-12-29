@@ -7,6 +7,7 @@ import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import type {
   PluginFolder,
   PluginFolderServer,
+  PluginProgram,
 } from "@/lib/api/plugin-folders";
 
 import { pluginByline } from "./plugin-folder-byline";
