@@ -187,7 +187,10 @@ import {
   type ComposerContext,
 } from "@/features/chats/recipient";
 import { useChatAgents } from "@/features/chats/use-chat-agents";
-import { AgentChatContext } from "@/features/chats/agent-chat-context";
+import {
+  AgentChatContext,
+  type HomeAgent,
+} from "@/features/chats/agent-chat-context";
 import { agentIssue, type AgentIssue } from "@/features/chats/agent-issue";
 import { AgentSettingsMenu } from "@/features/chats/AgentSettingsMenu";
 import { AgentWorking } from "@/features/chats/AgentWorking";
@@ -865,14 +868,14 @@ function Conversation({
   onBranched,
   visible,
   chatAgents,
-  homeAgentId,
+  homeAgent,
   quote,
   onDiscussion,
   discussionId,
   openResultTicket,
 }: {
   chatAgents: ChatAgents | undefined;
-  homeAgentId: string | undefined;
+  homeAgent: HomeAgent | undefined;
   quote: ReactNode;
   onDiscussion: (() => void) | undefined;
   discussionId: string | undefined;
@@ -1196,7 +1199,7 @@ function Conversation({
     Boolean(permission?.changeable && shownOf(permission)),
   );
   const { links, commands: reportedCommands } = chat;
-  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgentId);
+  const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgent);
   const addressed = useMemo(
     () => addressedItems(all, recipientsByMessage(chatAgents)),
     [all, chatAgents],
@@ -2241,7 +2244,7 @@ function Conversation({
             <div
               ref={setBody}
               className="chat-body"
-              data-home={showComposer && homeAgentId ? "" : undefined}
+              data-home={showComposer && homeAgent ? "" : undefined}
               data-discussion={showComposer && discussion ? "" : undefined}
               onKeyDown={onPaneKey}
             >
@@ -2705,7 +2708,7 @@ function Conversation({
                           words === `Queue for ${name}`;
                         if (!plain) return words;
                         // An Agent's Home is one running Chat, not replies.
-                        if (homeAgentId) return `Message ${name}…`;
+                        if (homeAgent) return `Message ${name}…`;
                         if (discussion && chat.activity === "failed")
                           return `Write to ${name}…`;
                         return lastInput
@@ -2968,7 +2971,6 @@ function Conversation({
                       stopping={chat.stopping || unconfirmedStart}
                       leading={
                         <ComposerControls
-                          hideModel={discussion}
                           agentName={onlyAgent(chatAgents)}
                           chat={editingBranch ? branchChat : chat}
                           inputRef={messageBox}
@@ -2995,7 +2997,7 @@ function Conversation({
                         chat.harness.id === "codex" &&
                         chat.codex_account?.name &&
                         !discussion &&
-                        !homeAgentId
+                        !homeAgent
                       ) {
                         whisper.push(
                           <span
@@ -3114,7 +3116,7 @@ export const ChatDetail = memo(function ChatDetail({
   visible = true,
   heading,
   headerActions,
-  homeAgentId,
+  homeAgent,
   quote,
   onDiscussion,
   discussionId,
@@ -3160,7 +3162,7 @@ export const ChatDetail = memo(function ChatDetail({
   heading?: ReactNode;
   headerActions?: ReactNode;
   /** The Agent whose Home Chat this is. */
-  homeAgentId?: string | undefined;
+  homeAgent?: HomeAgent | undefined;
   /** What the Chat was asked about, over its first message. */
   quote?: ReactNode;
   /** Back to the discussion this Chat answers. */
@@ -4228,7 +4230,7 @@ export const ChatDetail = memo(function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
-                {...((onDiscussion || homeAgentId) && {
+                {...((onDiscussion || homeAgent) && {
                   extra: (
                     <AgentSettingsMenu
                       chat={chat}
@@ -4473,7 +4475,7 @@ export const ChatDetail = memo(function ChatDetail({
               showLinkedStrip={showLinkedStrip}
               inspectorMaximized={maximized}
               chatAgents={chatAgents}
-              homeAgentId={homeAgentId}
+              homeAgent={homeAgent}
               quote={quote}
               onDiscussion={onDiscussion}
               discussionId={discussionId}

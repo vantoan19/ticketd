@@ -159,7 +159,7 @@ export function HomePane({
     crumb: head,
     heading,
     headerActions: actions,
-    homeAgentId: agent.id,
+    homeAgent: agent,
   };
   const pane = {
     expanded: false,

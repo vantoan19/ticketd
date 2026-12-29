@@ -13,34 +13,45 @@ export type HomeProfile = {
   description: string;
 };
 
-export function AgentHomeIntro({
-  home,
+export function AgentHomeIntro({ home }: { home: HomeProfile }) {
+  return (
+    <div className="agent-intro">
+      <div className="agent-intro-identity">
+        <AgentFace
+          agent={{ id: home.agentId, avatar: home.avatar }}
+          size={36}
+        />
+        <h2 id="chat-heading">{home.name}</h2>
+      </div>
+      {home.description && <p>{home.description}</p>}
+    </div>
+  );
+}
+
+export function AgentHomeStarts({
+  disabled,
   onStart,
 }: {
-  home: HomeProfile;
+  disabled: boolean;
   /** Puts an idea's words in the composer, unsent. */
   onStart: (prompt: string) => void;
 }) {
   return (
-    <div className="agent-intro">
-      <AgentFace agent={{ id: home.agentId, avatar: home.avatar }} size={64} />
-      <h2 id="chat-heading">{home.name}</h2>
-      <small>@{home.handle}</small>
-      {home.description && <p>{home.description}</p>}
-      <div className="agent-starts">
-        {AGENT_IDEAS.map((idea) => (
-          <Button
-            key={idea.label}
-            type="button"
-            variant="ghost"
-            size="compact"
-            onClick={() => onStart(idea.prompt)}
-          >
-            <DesktopIcon name={idea.icon} size={14} data-icon="inline-start" />
-            {idea.label}
-          </Button>
-        ))}
-      </div>
+    <div className="agent-starts" role="group" aria-label="Suggested starts">
+      <p>Suggested</p>
+      {AGENT_IDEAS.map((idea) => (
+        <Button
+          key={idea.label}
+          type="button"
+          variant="ghost-foreground"
+          size="compact"
+          disabled={disabled}
+          onClick={() => onStart(idea.prompt)}
+        >
+          <DesktopIcon name={idea.icon} size={16} data-icon="inline-start" />
+          {idea.label}
+        </Button>
+      ))}
     </div>
   );
 }

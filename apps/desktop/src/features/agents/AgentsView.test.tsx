@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentsView } from "@/features/agents/AgentsView";
 import { LONG_LIST } from "@/features/agents/Requests";
@@ -182,6 +183,72 @@ test("a new Home Chat introduces the Agent, and a starter waits unsent in the bo
   });
   await waitFor(() => expect(box.value).toBe("Find the decision about "));
   expect(client.created).toHaveLength(0);
+});
+
+test("the first Home message uses the chosen settings on the Agent's saved harness", async () => {
+  const user = userEvent.setup();
+  show();
+  await openScout();
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Scout…",
+  });
+  await user.type(box, "Check the limiter");
+  await user.click(
+    await screen.findByRole("button", { name: /Claude Code, model Opus/ }),
+  );
+  const models = screen.getByRole("dialog", { name: "Harness and model" });
+  expect(screen.getByRole("img", { name: "Sending to Scout" })).toBeTruthy();
+  await user.type(
+    within(models).getByRole("textbox", { name: "Search models" }),
+    "Sonnet{Enter}{Escape}",
+  );
+  expect(document.activeElement).toBe(box);
+  expect(box.value).toBe("Check the limiter");
+
+  await user.click(
+    screen.getByRole("button", { name: "Permissions: Ask before edits" }),
+  );
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: /Accept edits/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]).toMatchObject({
+    harness_id: "claude-code",
+    message: "Check the limiter",
+    model: "sonnet",
+    permission: "acceptEdits",
+    home: { agent_id: scout.id, replaces: null },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "View Agent profile" }));
+  expect(await screen.findByText("Claude Code", { exact: true })).toBeTruthy();
+  expect(bridge.calls.some(([command]) => command === "agent_update")).toBe(
+    false,
+  );
+});
+
+test("a first Home Chat can still start on an explicitly chosen harness", async () => {
+  show();
+  await openScout();
+  const box = await screen.findByRole("textbox", { name: "Message Scout…" });
+  fireEvent.change(box, { target: { value: "Check with Codex" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Claude Code, model Opus/ }),
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
+  await screen.findByRole("radio", { name: /GPT-5\.5 Codex/ });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Search models" }), {
+    key: "Escape",
+  });
+  const send = screen.getByRole("button", { name: "Send" });
+  await waitFor(() => expect(send).toHaveProperty("disabled", false));
+  fireEvent.click(send);
+  await waitFor(() => expect(client.created).toHaveLength(1));
+  expect(client.created[0]).toMatchObject({
+    harness_id: "codex",
+    message: "Check with Codex",
+    home: { agent_id: scout.id, replaces: null },
+  });
 });
 
 test("the first words of a Home Chat show saved memory and leave out what is unticked", async () => {

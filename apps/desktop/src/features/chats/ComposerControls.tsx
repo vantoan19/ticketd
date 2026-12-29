@@ -21,6 +21,7 @@ import {
   X,
 } from "@/lib/icons";
 import { RadioGroup } from "radix-ui";
+import { composerMenuOffset } from "@/features/chats/composer-overlays";
 import { useAgentChat } from "@/features/chats/agent-chat-context";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -257,6 +258,7 @@ export function HarnessPicker({
   onModel,
   onEffort,
   changeable,
+  effortChangeable = changeable,
   reason,
   empty,
   loading = false,
@@ -299,6 +301,7 @@ export function HarnessPicker({
   onModel: (id: string) => void;
   onEffort: (id: string | null) => void;
   changeable: boolean;
+  effortChangeable?: boolean | undefined;
   /** Why model and effort cannot be changed, when they cannot. */
   reason?: string | null | undefined;
   /** Why New Chat offers only the harness's default model. */
@@ -342,9 +345,8 @@ export function HarnessPicker({
   const tabId = (id: string) => `${panelId}-tab-${id}`;
   const compact = useCompactChatPicker("harness");
   const waitingModels = useWaitingDelay(Boolean(loading), harnessId);
-  const [composerForm, setComposerForm] = useState<HTMLFormElement | null>(
-    null,
-  );
+  const { homeAgent, discussion } = useAgentChat();
+  const side = locked || homeAgent ? "top" : "bottom";
   // New Chat hides its own copy of a harness's notice while the popover shows it.
   useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
   const [viewed, setViewed] = useState(harnessId);
@@ -352,14 +354,12 @@ export function HarnessPicker({
     (next: boolean) => {
       setOpen(next);
       if (next) {
-        // An existing Chat opens above the composer, clear of its text field.
-        setComposerForm(locked ? (inputRef.current?.form ?? null) : null);
         setViewed(harnessId);
         setAll(false);
         setQuery("");
       }
     },
-    [harnessId, inputRef, locked],
+    [harnessId],
   );
   useImperativeHandle(openFromComposer, () => () => changeOpen(true), [
     changeOpen,
@@ -594,10 +594,24 @@ export function HarnessPicker({
 
   return (
     <Popover open={open} onOpenChange={changeOpen}>
-      {open && (compact || composerForm) && (
+      {open && (
         <PopoverAnchor
           virtualRef={
-            compact ? compactHarnessAnchor : { current: composerForm }
+            compact
+              ? compactHarnessAnchor
+              : {
+                  current: {
+                    getBoundingClientRect: () => {
+                      const button =
+                        triggerRef.current?.getBoundingClientRect();
+                      const box =
+                        inputRef.current?.form?.getBoundingClientRect();
+                      if (!button || !box) return button ?? new DOMRect();
+                      const edge = side === "top" ? box.top : box.bottom;
+                      return new DOMRect(button.left, edge, button.width, 0);
+                    },
+                  },
+                }
           }
         />
       )}
@@ -696,12 +710,12 @@ export function HarnessPicker({
       </Tooltip>
       <PopoverContent
         align={compact ? "center" : "start"}
-        alignOffset={compact || locked ? 0 : 5}
-        side={locked && !compact ? "top" : "bottom"}
-        sideOffset={compact || locked ? 8 : 14}
+        side={compact ? "bottom" : side}
+        sideOffset={compact ? 8 : 6}
         {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
         variant="form-footer"
-        className={locked ? "w-80" : "w-95"}
+        className={locked && !homeAgent && !discussion ? "w-80" : "w-95"}
+        data-agent-picker={homeAgent || discussion ? "" : undefined}
         data-chat-harness-picker={locked ? undefined : ""}
         data-compact-harness-picker={compact ? "" : undefined}
         aria-label="Harness and model"
@@ -1016,7 +1030,7 @@ export function HarnessPicker({
               stops={effortStops}
               value={effortId ?? OWN}
               onValueChange={(next) => onEffort(next === OWN ? null : next)}
-              disabled={!changeable}
+              disabled={!effortChangeable}
               loading={loading}
             />
           )}
@@ -1146,28 +1160,18 @@ function PermissionPicker({
   const [confirming, setConfirming] = useState<string | null>(null);
   const next = useRef<{ confirm: string } | "menu" | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  // An Agent's Home draws the discussion box's checked shield.
-  const { homeAgentId, agents } = useAgentChat();
-  // With an Agent, the menu and its question stand clear of the words being written.
-  const clear = discussion || homeAgentId !== undefined;
-  const [gap, setGap] = useState(4);
+  const { homeAgent } = useAgentChat();
+  const side = before && !homeAgent ? "bottom" : "top";
+  const [gap, setGap] = useState(6);
   const show = useCallback(
     (shows: boolean) => {
-      const button = trigger.current;
-      const box = clear && shows ? button?.closest(".chat-composer") : null;
-      if (button && box)
-        setGap(
-          button.getBoundingClientRect().top -
-            box.getBoundingClientRect().top +
-            6,
-        );
+      if (shows) setGap(composerMenuOffset(trigger.current, side));
       setOpen(shows);
     },
-    [clear],
+    [side],
   );
   useImperativeHandle(openFromComposer, () => () => show(true), [show]);
-  const shown =
-    value ?? setting.options.find((option) => option.is_default)?.id ?? null;
+  const shown = value ?? shownOf(setting);
   const label = shown ? labelOf(setting, shown) : "Permissions";
   const givesFullAccess = (id: string | null) =>
     setting.options.find((option) => option.id === id)?.permission ===
@@ -1176,7 +1180,7 @@ function PermissionPicker({
   const Mark = fullAccess ? ShieldOff : Shield;
   const face = (
     <>
-      {(discussion || homeAgentId) && !fullAccess ? (
+      {(discussion || homeAgent) && !fullAccess ? (
         <DesktopIcon name="ShieldCheck" data-permission-mark="" />
       ) : (
         <Mark aria-hidden data-permission-mark="" />
@@ -1227,7 +1231,7 @@ function PermissionPicker({
       </Tooltip>
       <DropdownMenuContent
         align="start"
-        side="top"
+        side={side}
         sideOffset={gap}
         collisionBoundary={[]}
         collisionPadding={8}
@@ -1275,7 +1279,9 @@ function PermissionPicker({
         <DropdownMenuSeparator />
         {/* The whole explanation is visible: a menu note cannot take focus. */}
         <p className="chat-pick-note">
-          This Chat only. Your {harness} settings are unchanged.
+          {homeAgent
+            ? `This Chat only. ${homeAgent.name}’s saved settings are unchanged.`
+            : `This Chat only. Your ${harness} settings are unchanged.`}
         </p>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -1287,13 +1293,11 @@ function PermissionPicker({
     >
       <PopoverAnchor virtualRef={trigger as RefObject<HTMLButtonElement>} />
       <FullAccessConfirm
-        to={
-          to ??
-          (homeAgentId ? agents?.get(homeAgentId)?.name : undefined) ??
-          harness
-        }
+        to={to ?? homeAgent?.name ?? harness}
         harness={harness}
         before={before}
+        remember={before && !homeAgent}
+        side={side}
         sideOffset={gap}
         onBack={() => answer("menu")}
         onClose={() => answer(null)}
@@ -1328,8 +1332,6 @@ function PermissionPicker({
  * shown is the one in effect.
  */
 type ComposerControlsProps = {
-  /** A discussion's box leaves model and effort to the Chat's menu. */
-  hideModel?: boolean;
   /** The one Agent this Chat is with; none when several share it. */
   agentName?: string | undefined;
   chat: ChatState;
@@ -1345,10 +1347,10 @@ function ComposerControlsBody({
   inputRef,
   openers,
   shortcutActive = true,
-  hideModel = false,
   agentName,
   markId,
 }: ComposerControlsProps & { markId?: string | undefined }) {
+  const { discussion, homeAgent } = useAgentChat();
   const model = chat.settings?.model;
   const effort = chat.settings?.effort;
   const reported = chat.settings?.permission;
@@ -1376,44 +1378,46 @@ function ComposerControlsBody({
   const starting = `${chat.harness.name} lists its models once the Chat's session starts.`;
   return (
     <div className="chat-controls" role="group" aria-label="Harness settings">
-      {!hideModel && (
-        <HarnessPicker
-          harnesses={tabs}
-          harnessId={chat.harness.id}
-          locked
-          shortcutActive={shortcutActive}
-          models={model?.options ?? start?.options.models ?? []}
-          model={model ? shownOf(model) : (start?.pick.model ?? null)}
-          efforts={
-            effort?.options ??
-            (start ? effortsOf(start.options, start.pick) : [])
-          }
-          effort={effort ? shownOf(effort) : (start?.pick.effort ?? null)}
-          onModel={(id) => onChange("model", id)}
-          onEffort={(id) => id && onChange("effort", id)}
-          changeable={changeable}
-          reason={
-            model || effort
-              ? changeable
-                ? null
-                : (model?.reason ??
-                  effort?.reason ??
-                  `Set in ${chat.harness.name}'s settings`)
-              : starting
-          }
-          empty={
-            model ? null : `${chat.harness.name} hasn't reported its model yet.`
-          }
-          pending={changePending(model) || changePending(effort)}
-          note={NEXT_MESSAGE}
-          held={changeHeld(model) || changeHeld(effort)}
-          inputRef={inputRef}
-          openFromComposer={openers.model}
-        />
-      )}
-      {permission && permissionId && (
+      <HarnessPicker
+        harnesses={tabs}
+        harnessId={chat.harness.id}
+        locked
+        shortcutActive={shortcutActive}
+        models={model?.options ?? start?.options.models ?? []}
+        model={model ? shownOf(model) : (start?.pick.model ?? null)}
+        efforts={
+          effort?.options ?? (start ? effortsOf(start.options, start.pick) : [])
+        }
+        effort={effort ? shownOf(effort) : (start?.pick.effort ?? null)}
+        onModel={(id) => onChange("model", id)}
+        onEffort={(id) => id && onChange("effort", id)}
+        changeable={Boolean(model?.changeable)}
+        effortChangeable={Boolean(effort?.changeable)}
+        reason={
+          model || effort
+            ? changeable
+              ? null
+              : (model?.reason ??
+                effort?.reason ??
+                `Set in ${chat.harness.name}'s settings`)
+            : starting
+        }
+        empty={
+          model ? null : `${chat.harness.name} hasn't reported its model yet.`
+        }
+        pending={changePending(model) || changePending(effort)}
+        note={
+          homeAgent
+            ? `This Chat only. ${homeAgent.name}’s saved settings are unchanged.`
+            : NEXT_MESSAGE
+        }
+        held={changeHeld(model) || changeHeld(effort)}
+        inputRef={inputRef}
+        openFromComposer={openers.model}
+      />
+      {permission && (permissionId || homeAgent || discussion) && (
         <PermissionPicker
-          discussion={hideModel}
+          discussion={discussion}
           to={agentName}
           setting={permission}
           held={changeHeld(permission)}
@@ -1533,6 +1537,7 @@ export function NewChatControls({
   usageSummary?: PickerUsageSummary | null | undefined;
   onViewUsage?: (() => void) | undefined;
 }) {
+  const { homeAgent } = useAgentChat();
   if (!harnessId) return <CheckingHarnesses />;
   const harness = harnesses.find((item) => item.id === harnessId);
   const name = harness?.name ?? harnessId;
@@ -1560,6 +1565,11 @@ export function NewChatControls({
             : `Asking ${name} for its models…`
         }
         notice={notice}
+        note={
+          homeAgent
+            ? `This Chat only. ${homeAgent.name}’s saved settings are unchanged.`
+            : null
+        }
         onOpenChange={onOpenChange}
         inputRef={inputRef}
         openFromComposer={openers.model}
@@ -1572,7 +1582,7 @@ export function NewChatControls({
         usageSummary={usageSummary}
         onViewUsage={onViewUsage}
       />
-      {permission?.changeable && (
+      {permission && (permission.changeable || homeAgent) && (
         <PermissionPicker
           setting={permission}
           value={pick.permission}

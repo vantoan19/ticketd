@@ -1851,6 +1851,11 @@ button.web-source-pill {
 .chat-picker-split:not(:has(> .chat-picker-body > [data-slot="alert"])) {
   height: 216px;
 }
+[data-agent-picker]
+  .chat-picker-split:not(:has(> .chat-picker-body > [data-slot="alert"])) {
+  height: auto;
+  max-height: 216px;
+}
 .chat-picker-rail {
   display: flex;
   flex: none;
