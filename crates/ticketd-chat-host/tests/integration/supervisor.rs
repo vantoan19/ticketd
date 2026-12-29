@@ -3046,7 +3046,7 @@ async fn an_automation_chat_keeps_the_guide_sent_with_its_prompt() {
 
 #[tokio::test(start_paused = true)]
 async fn a_cold_automation_prompt_waits_for_its_harness_lookup_to_recover() {
-    let f = Fixture::new(FakeAdapter::codex());
+    let mut f = Fixture::new(FakeAdapter::codex());
     let (chat, unattended) = f.automation_chat();
     let prompt_reads = Arc::new(AtomicUsize::new(0));
     let opener: WorkspaceOpener = {
@@ -3060,8 +3060,9 @@ async fn a_cold_automation_prompt_waits_for_its_harness_lookup_to_recover() {
             Ok(core)
         })
     };
-    let host = ChatHost::new(opener, vec![Arc::new(f.fake.clone())]).unwrap();
+    f.host = ChatHost::new(opener, vec![Arc::new(f.fake.clone())]).unwrap();
     let run = tokio::spawn({
+        let host = f.host.clone();
         let chat = chat.clone();
         async move {
             host.run_unattended(&chat, "Run Prompt", unattended, Duration::from_secs(60))
@@ -3322,19 +3323,19 @@ async fn saved_takeover_reply_retries_failed_read(fail_read: usize) {
         )
     };
     let receipt = send().await.unwrap();
-    settle(&f.host).await;
+    settle(&host).await;
     assert_eq!(fails.load(Ordering::SeqCst), 1);
     assert!(f.submits().is_empty());
     assert_eq!(f.core().chat_queue(&chat_id).unwrap()[0].id, receipt.id);
 
     tokio::time::sleep(Duration::from_secs(2)).await;
-    settle(&f.host).await;
+    settle(&host).await;
     assert_eq!(f.submits().len(), 1);
     assert_eq!(f.submits()[0].text, "Saved reply");
     assert!(f.core().chat_queue(&chat_id).unwrap().is_empty());
 
     let repeated = send().await.unwrap();
-    settle(&f.host).await;
+    settle(&host).await;
     assert_eq!(repeated.id, receipt.id);
     assert_eq!(f.submits().len(), 1);
     assert_eq!(
@@ -6702,7 +6703,7 @@ async fn an_unadopted_queue_edit_keeps_original_snapshots_through_host_restart()
             .is_err()
     );
     once_saved(async || reopened.resume_queue(&f.chat.id).await).await;
-    settle(&f.host).await;
+    settle(&reopened).await;
     assert_eq!(
         f.submits().len(),
         1,
@@ -6752,7 +6753,7 @@ async fn an_unadopted_queue_edit_keeps_original_snapshots_through_host_restart()
         )
         .await
         .unwrap();
-    settle(&f.host).await;
+    settle(&reopened).await;
     assert_eq!(retired.id, saved.id);
     assert!(retired.message.is_none());
     assert!(f.queued().is_empty());
