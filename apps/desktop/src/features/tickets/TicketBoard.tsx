@@ -113,8 +113,10 @@ import {
   columnSpec,
   namedStatus,
   statusChoices,
+  statusColumnsFor,
   type BoardColumnSpec,
 } from "./board-columns";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import { statusWord } from "@/lib/statuses";
 import type { TicketWorkspace } from "./useTicketWorkspace";
 import type { BoardMove } from "./useBoardStatus";
@@ -183,6 +185,7 @@ export function TicketBoard({
   onRevealed?: () => void;
 }) {
   const { statusAction } = workspace;
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const digest = useTicketAgentDigest();
   const agentsFor = (ticket: BrowseTicket) =>
     digest ? (digest.get(ticket.id) ?? NO_AGENTS) : undefined;
@@ -357,21 +360,27 @@ export function TicketBoard({
       column.total ||
       column.tickets.length > 0,
   );
-  // Some Project on this Board has statuses of its own, so its names need room.
+  // On a kind Board named statuses need room on the cards.
   const customized =
     ownColumns ||
     (workspace.navigation.project === "all" &&
-      workspace.projects.some((item) => item.statuses?.length));
-  // What a drop on a kind sets in the ticket's own Project: that kind's default.
+      (workspaceStatuses.length > 0 ||
+        workspace.projects.some((item) => item.statuses?.length)));
+  // A drop on a kind uses that kind's default for this ticket.
   const target = ownColumns ? null : drag?.target;
   const targetStatuses =
-    target &&
-    workspace.projects.find((item) => item.id === drag?.ticket.project_id)
-      ?.statuses;
-  const becomes = targetStatuses
-    ? (targetStatuses.find((item) => item.kind === target && item.default)
-        ?.name ?? target)
-    : undefined;
+    target && drag
+      ? statusColumnsFor(
+          drag.ticket.project_id,
+          workspace.projects,
+          workspaceStatuses,
+        )
+      : undefined;
+  const becomes =
+    target && targetStatuses?.length
+      ? (targetStatuses.find((item) => item.kind === target && item.default)
+          ?.name ?? target)
+      : undefined;
   // What the person folded or opened; other columns follow their kind.
   const [foldChoices, setFoldChoices] = useState<ReadonlyMap<string, boolean>>(
     new Map(),
@@ -602,6 +611,22 @@ export function TicketBoard({
   };
   const reviewed =
     statusAction.review && columnById(source, statusAction.review.status);
+  const statusCatalog = workspace.workspaceStatusCatalog;
+  if (statusCatalog && statusCatalog.value === undefined)
+    return (
+      <div className="ticket-scroll">
+        {statusCatalog.failure ? (
+          <FailureState
+            failure={statusCatalog.failure}
+            onRetry={statusCatalog.retry}
+          />
+        ) : (
+          <div className="board-read-error" role="status">
+            <Spinner /> Loading Workspace statuses…
+          </div>
+        )}
+      </div>
+    );
   return (
     <BoardTagDisplay value={tagDisplay}>
       {reviewed?.kind === "Duplicate" && statusAction.review && (
@@ -657,6 +682,15 @@ export function TicketBoard({
           >
             Retry
           </Button>
+        </div>
+      )}
+      {statusCatalog?.failure && (
+        <div className="board-read-error" role="status">
+          <FailureState
+            size="inline"
+            failure={statusCatalog.failure}
+            onRetry={statusCatalog.retry}
+          />
         </div>
       )}
       {empty && <div className="ticket-scroll">{empty}</div>}
@@ -1415,9 +1449,10 @@ const BoardCard = memo(function BoardCard({
           ? "Ready for review"
           : "";
   const state = readiness(ticket);
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const cardChoices = () =>
     statusChoices(
-      projects.find((project) => project.id === ticket.project_id)?.statuses,
+      statusColumnsFor(ticket.project_id, projects, workspaceStatuses),
       ticket.status,
     );
   const own = showsOwnStatus ? ticket.project_status?.name : undefined;

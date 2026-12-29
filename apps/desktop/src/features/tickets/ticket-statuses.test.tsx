@@ -18,7 +18,7 @@ import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { changeLine } from "@/features/chats/model";
 import { summarize } from "./inboxModel";
 
-// The rules of one Project's own statuses outside its Board.
+// Named statuses outside their Board.
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
 vi.mock("@uiw/react-codemirror", () => ({ default: () => null }));
@@ -60,6 +60,7 @@ const project = {
 const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 
 let saved: Ticket[];
+let workspaceStatuses: typeof statuses;
 let token = 0;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
@@ -87,6 +88,7 @@ const matching = (filter: FindFilter) =>
   saved.filter(
     (item) =>
       (!filter.project || item.project_id === filter.project) &&
+      (!filter.unlinked || item.project_id === null) &&
       ((!filter.status && !filter.project_statuses?.length) ||
         item.status === filter.status ||
         filter.project_statuses?.includes(item.project_status?.id ?? "")),
@@ -103,7 +105,7 @@ function counts(filter: FindFilter) {
     done: of("Done"),
     canceled: 0,
     duplicate: 0,
-    ...(filter.project && {
+    ...((filter.project || filter.unlinked) && {
       project_statuses: Object.fromEntries(
         statuses.map((item) => [
           item.id,
@@ -117,6 +119,7 @@ function counts(filter: FindFilter) {
 beforeEach(() => {
   vi.useFakeTimers();
   project.statuses = statuses;
+  workspaceStatuses = [];
   saved = [
     ticket(1, "In progress", "Drafting"),
     ticket(2, "In review"),
@@ -137,6 +140,7 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return token;
+      if (command === "workspace_status_columns") return workspaceStatuses;
       if (command === "list_projects") return [project, vault];
       if (command === "list_plans") return [];
       const filter = args?.filter;
@@ -163,12 +167,18 @@ beforeEach(() => {
             ? item.id === patch.project_status
             : item.kind === patch.status && item.default,
         );
-        const next = ticket(found.local_number!, patch.status, own?.name);
+        const next = {
+          ...ticket(found.local_number!, patch.status, own?.name),
+          project_id: found.project_id,
+        };
         saved = saved.map((item) => (item === found ? next : item));
         return next;
       }
       if (command === "create_ticket")
-        return ticket(6, "In progress", "Scheduled");
+        return {
+          ...ticket(6, "In progress", "Scheduled"),
+          project_id: workspaceStatuses.length ? null : project.id,
+        };
       if (command === "find_tickets_with_updates") return [];
       if (command === "bulk_status")
         return saved.filter((item) =>
@@ -199,6 +209,15 @@ const open = async (project?: RegExp) => {
   if (project) fireEvent.click(screen.getByRole("button", { name: project }));
   await settle(20);
 };
+const scopes = ["Press kit", "No project"];
+function statusScope(scope: string) {
+  if (scope === "No project") {
+    project.statuses = [];
+    workspaceStatuses = statuses;
+    saved = saved.map((item) => ({ ...item, project_id: null }));
+  }
+  return new RegExp(`^${scope}`);
+}
 const groups = () =>
   [...document.querySelectorAll(".ticket-group-header")].map((element) =>
     element.textContent!.replace(/\d.*$/, ""),
@@ -208,8 +227,8 @@ const ownWords = () =>
     (element) => element.textContent,
   );
 
-test("one Project's list groups by its statuses inside today's order of kinds", async () => {
-  await open(/^Press kit/);
+test.each(scopes)("the %s list groups by named status", async (scope) => {
+  await open(statusScope(scope));
   expect(groups()).toEqual(["Drafting", "Scheduled", "In review", "Idea"]);
   // The headers say the status, so the rows don't.
   expect(ownWords()).toEqual([]);
@@ -220,45 +239,48 @@ test("a list of several Projects groups by kind and names a differing status aft
   expect(ownWords().sort()).toEqual(["Drafting", "Idea", "Scheduled"]);
 });
 
-test("the ticket page offers its Project's statuses, writes the exact one and undoes to it", async () => {
-  await open(/^Press kit/);
-  fireEvent.click(
-    document.querySelector<HTMLElement>(`[data-ticket-reference="T-KQ1"]`)!,
-  );
-  await settle(20);
-  fireEvent.click(screen.getByRole("button", { name: "Status: Drafting" }));
-  await settle(20);
-  expect(
-    screen.getAllByRole("option").map((option) => option.textContent),
-  ).toEqual(
-    expect.arrayContaining(["Idea", "Drafting", "Scheduled", "Published"]),
-  );
-  // Its own status is the one marked.
-  expect(screen.getByRole("option", { name: "Drafting" }).innerHTML).toContain(
-    "choice-check",
-  );
-  fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
-  await settle(20);
-  // The same kind, another status: still a change.
-  expect(changes()[0]).toMatchObject({
-    status: "In progress",
-    project_status: "scheduled",
-    expected_project_status: "drafting",
-  });
-  expect(
-    screen.getByRole("button", { name: "Status: Scheduled" }),
-  ).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  await settle(20);
-  expect(changes()[1]).toMatchObject({
-    status: "In progress",
-    project_status: "drafting",
-    expected_project_status: "scheduled",
-  });
-});
+test.each(scopes)(
+  "a ticket in %s changes and undoes named status",
+  async (scope) => {
+    await open(statusScope(scope));
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-ticket-reference="T-KQ1"]`)!,
+    );
+    await settle(20);
+    fireEvent.click(screen.getByRole("button", { name: "Status: Drafting" }));
+    await settle(20);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(
+      expect.arrayContaining(["Idea", "Drafting", "Scheduled", "Published"]),
+    );
+    // Its own status is the one marked.
+    expect(
+      screen.getByRole("option", { name: "Drafting" }).innerHTML,
+    ).toContain("choice-check");
+    fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
+    await settle(20);
+    // The same kind, another status: still a change.
+    expect(changes()[0]).toMatchObject({
+      status: "In progress",
+      project_status: "scheduled",
+      expected_project_status: "drafting",
+    });
+    expect(
+      screen.getByRole("button", { name: "Status: Scheduled" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settle(20);
+    expect(changes()[1]).toMatchObject({
+      status: "In progress",
+      project_status: "drafting",
+      expected_project_status: "scheduled",
+    });
+  },
+);
 
-test("several tickets of one Project are offered its statuses", async () => {
-  await open(/^Press kit/);
+test.each(scopes)("bulk edit in %s offers named statuses", async (scope) => {
+  await open(statusScope(scope));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ4" }));
   openMenu("Status of selected tickets");
@@ -298,8 +320,8 @@ test("tickets of several Projects are offered the kinds", async () => {
   expect(args).not.toHaveProperty("projectStatus");
 });
 
-test("a new ticket is offered its Project's statuses and starts in the chosen one", async () => {
-  await open(/^Press kit/);
+test.each(scopes)("a new ticket in %s uses its named status", async (scope) => {
+  await open(statusScope(scope));
   await openNewTicket();
   const dialog = within(screen.getByRole("dialog", { name: "New ticket" }));
   fireEvent.click(dialog.getByRole("button", { name: "Status: Idea" }));
@@ -320,6 +342,7 @@ test("a new ticket is offered its Project's statuses and starts in the chosen on
       title: "Film the reel",
       status: "In progress",
       projectStatus: "scheduled",
+      projectId: scope === "No project" ? null : project.id,
     }),
   );
 });
@@ -347,11 +370,12 @@ test("moving to another Project says which status the ticket has now", async () 
   });
 });
 
-test("a status filter whose status is gone filters nothing", async () => {
+test.each(scopes)("the %s filter drops a deleted status", async (scope) => {
+  const destination = statusScope(scope);
   vi.useRealTimers();
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: /^Press kit/ }));
+  await user.click(await screen.findByRole("button", { name: destination }));
   await user.click(await screen.findByRole("button", { name: "Filters" }));
   await user.click(await screen.findByRole("menuitem", { name: /^Status/ }));
   await user.click(
@@ -368,11 +392,16 @@ test("a status filter whose status is gone filters nothing", async () => {
   // Deleted on the Workflow page, then the list is opened again.
   await user.keyboard("{Escape}{Escape}");
   await user.click(screen.getByRole("button", { name: /^Vault/ }));
-  project.statuses = statuses.filter((item) => item.name !== "Scheduled");
+  const remaining = statuses.filter((item) => item.name !== "Scheduled");
+  if (scope === "No project") workspaceStatuses = remaining;
+  else project.statuses = remaining;
   // The core moves its tickets to the kind's default.
-  saved[2] = ticket(3, "In progress", "Drafting");
+  saved[2] = {
+    ...ticket(3, "In progress", "Drafting"),
+    project_id: saved[2]!.project_id,
+  };
   token += 1;
-  await user.click(screen.getByRole("button", { name: /^Press kit/ }));
+  await user.click(screen.getByRole("button", { name: destination }));
   await vi.waitFor(
     () => {
       expect(screen.queryByLabelText("Active filters")).toBeNull();

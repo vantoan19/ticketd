@@ -29,6 +29,7 @@ import {
   columnSpec,
   projectBoardColumns,
 } from "./board-columns";
+import { workspaceStatusColumnsRead } from "./workspace-statuses";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
@@ -254,6 +255,10 @@ export function useTicketWorkspace(
   const plansFailure = plansState.failure;
   const refreshPlans = plansState.retry;
   const [filter, setProjectFilter] = useState("all");
+  const workspaceStatusCatalog = useRead(
+    workspaceStatusColumnsRead,
+    filter === "unlinked" ? undefined : skip,
+  );
   const [navigation, setNavigation] = useState<{
     kind: "all" | "ready" | "progress" | "trash";
     project: string;
@@ -270,6 +275,7 @@ export function useTicketWorkspace(
   const liveStatus = (chosen: string) =>
     !projectsState.value ||
     ticketStatuses.some((kind) => kind === chosen) ||
+    workspaceStatusCatalog.value?.some((status) => status.id === chosen) ||
     projects.some((project) =>
       project.statuses?.some((own) => own.id === chosen),
     )
@@ -856,11 +862,11 @@ export function useTicketWorkspace(
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  // One chosen Project with its own statuses shows them as columns; otherwise
-  // the columns are the kinds.
-  const ownStatuses = projects.find(
-    (project) => project.id === filterArgs.project,
-  )?.statuses;
+  const ownStatuses = filterArgs.unlinked
+    ? workspaceStatusCatalog.value
+    : projects.find((project) => project.id === filterArgs.project)?.statuses;
+  const workspaceStatusCatalogKnown =
+    !filterArgs.unlinked || workspaceStatusCatalog.value !== undefined;
   const columnSource = useMemo(
     () =>
       ownStatuses?.length
@@ -870,8 +876,10 @@ export function useTicketWorkspace(
   );
   const board = useTicketBoard(
     filterArgs,
-    // Which columns a Project has is not known until the Projects are read.
-    boardActive && !(filterArgs.project && projectsWaiting),
+    // Do not ask for built-in columns while the catalog for this scope is unknown.
+    boardActive &&
+      !(filterArgs.project && projectsWaiting) &&
+      workspaceStatusCatalogKnown,
     boardLimits,
     columnSource,
   );
@@ -881,7 +889,9 @@ export function useTicketWorkspace(
     loadMoreBoard.current = board.loadMore;
   });
   const boardSettled =
-    layout === "board" && !board.columns.some((column) => column.loading);
+    layout === "board" &&
+    workspaceStatusCatalogKnown &&
+    !board.columns.some((column) => column.loading);
   useEffect(() => {
     if (!active || !boardSettled || settling.current) return;
     const current = parts.current.board;
@@ -1766,6 +1776,7 @@ export function useTicketWorkspace(
   }
   return {
     columnSource,
+    workspaceStatusCatalog: filterArgs.unlinked ? workspaceStatusCatalog : null,
     layout,
     board,
     statusAction,

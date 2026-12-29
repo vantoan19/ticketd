@@ -86,17 +86,27 @@ export const builtInBoardColumns: BoardColumnSource = {
 };
 
 /**
- * The statuses a ticket of a Project can be given, in order. A kind without one
- * of the Project's statuses is offered only while the ticket has it (`kind`).
+ * A ticket's named choices in order. A kind without a named status is offered
+ * only while the ticket has it (`kind`).
  */
 export function statusChoices(
-  statuses: Project["statuses"],
+  statuses: readonly ProjectStatusColumn[] | undefined,
   kind?: string,
 ): readonly BoardColumnSpec[] {
   if (!statuses?.length) return builtInBoardColumns.columns;
   return projectBoardColumns(statuses).columns.filter(
     (column) => !column.hideWhenEmpty || column.id === kind,
   );
+}
+
+export function statusColumnsFor(
+  projectId: string | null,
+  projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
+) {
+  return projectId === null
+    ? workspaceStatuses
+    : projects.find((project) => project.id === projectId)?.statuses;
 }
 
 /** The Project status a choice names; a built-in one names only its kind. */

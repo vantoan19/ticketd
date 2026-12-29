@@ -23,7 +23,8 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
 import { client, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import { namedStatus, statusChoices } from "./board-columns";
+import { namedStatus, statusChoices, statusColumnsFor } from "./board-columns";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import { loadPreferences } from "@/lib/preferences";
 import { z } from "zod";
 import {
@@ -36,7 +37,7 @@ type Draft = {
   title: string;
   body: string;
   status: string;
-  /** A status of `project`, by ID, of the kind in `status`. */
+  /** A status available to `project`, by ID, of the kind in `status`. */
   projectStatus?: string | undefined;
   project: string;
   plan: string;
@@ -130,6 +131,7 @@ function RecoveredCreateTicketDialog({
   create,
 }: CreateTicketDialogProps) {
   const recovery = useDraftRecovery();
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const tagRead = useTicketTagVocabulary(open);
   const [expanded, setExpanded] = useState(false);
   const [savedDraft, setDraft] = useState<Draft | null>(() => {
@@ -185,11 +187,13 @@ function RecoveredCreateTicketDialog({
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
-  // A Board column of a Project's own status starts the ticket in that one.
+  // A named Board column starts the ticket in that status.
   const startingIn = (value: string) => {
-    const own = projects
-      .flatMap((project) => project.statuses ?? [])
-      .find((status) => status.id === value);
+    const own = statusColumnsFor(
+      navigation.project === "unlinked" ? null : navigation.project,
+      projects,
+      workspaceStatuses,
+    )?.find((status) => status.id === value);
     return own
       ? { status: own.kind, projectStatus: own.id }
       : { status: value, projectStatus: undefined };
@@ -296,10 +300,11 @@ function RecoveredCreateTicketDialog({
     : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });
-  // What the draft's Project offers; a kind without a choice shows its default.
-  const statuses = projects.find(
-    (project) => project.id === draft.project,
-  )?.statuses;
+  const statuses = statusColumnsFor(
+    draft.project || null,
+    projects,
+    workspaceStatuses,
+  );
   const choices = statusChoices(statuses, draft.status).filter(
     (choice) => choice.id !== "Duplicate",
   );

@@ -12,6 +12,7 @@ import { App } from "@/app/App";
 import type { FindFilter, Ticket } from "@/lib/api/client";
 import { bridgeDefault, unknownCommands } from "@/test/bridge-defaults";
 import { compactFixture } from "@/test/ticket-row-fixtures";
+import { deferred } from "@/lib/workspace-reads/test-support";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => bridge);
@@ -54,6 +55,8 @@ const project = {
 const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 
 let saved: Ticket[];
+let workspaceConfigured: boolean;
+let readWorkspaceStatuses: () => typeof statuses | Promise<typeof statuses>;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
   return {
@@ -68,7 +71,7 @@ function ticket(n: number, kind: string, own?: string): Ticket {
     }),
     trashed: false,
     tags: [],
-    project_id: "press",
+    project_id: workspaceConfigured ? null : "press",
     plan_id: null,
     availability: null,
     parent: null,
@@ -80,6 +83,7 @@ const matching = (filter: FindFilter) =>
   saved.filter(
     (item) =>
       (!filter.project || item.project_id === filter.project) &&
+      (!filter.unlinked || item.project_id === null) &&
       ((!filter.status && !filter.project_statuses?.length) ||
         item.status === filter.status ||
         filter.project_statuses?.includes(item.project_status?.id ?? "")),
@@ -96,7 +100,7 @@ function counts(filter: FindFilter) {
     done: of("Done"),
     canceled: 0,
     duplicate: 0,
-    ...(filter.project && {
+    ...((filter.project || filter.unlinked) && {
       project_statuses: Object.fromEntries(
         statuses.map((item) => [
           item.id,
@@ -109,6 +113,8 @@ function counts(filter: FindFilter) {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  workspaceConfigured = false;
+  readWorkspaceStatuses = () => (workspaceConfigured ? statuses : []);
   saved = [ticket(1, "In progress", "Drafting"), ticket(2, "In review")];
   bridge.invoke.mockReset();
   bridge.invoke.mockImplementation(
@@ -122,7 +128,13 @@ beforeEach(() => {
       },
     ) => {
       if (command === "workspace_change_token") return 0;
-      if (command === "list_projects") return [project, vault];
+      if (command === "workspace_status_columns")
+        return readWorkspaceStatuses();
+      if (command === "list_projects")
+        return [
+          workspaceConfigured ? { ...project, statuses: [] } : project,
+          vault,
+        ];
       if (command === "list_plans") return [];
       const filter = args?.filter;
       if (command === "find_ticket_rows" && filter) {
@@ -201,9 +213,16 @@ function hold(name: string) {
   };
 }
 
-test("a Project's Board has its statuses, moves within a kind with Undo, and adds there", async () => {
+const scopes = ["Press kit", "No project"];
+test.each(scopes)("the %s Board uses named statuses", async (scope) => {
+  if (scope === "No project") {
+    workspaceConfigured = true;
+    saved = [ticket(1, "In progress", "Drafting"), ticket(2, "In review")];
+  }
   await openBoard();
-  fireEvent.click(screen.getByRole("button", { name: /^Press kit/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: new RegExp(`^${scope}`) }),
+  );
   await settle(20);
 
   // In review has no status of its own: it has a column while a ticket is there.
@@ -256,46 +275,108 @@ test("a Project's Board has its statuses, moves within a kind with Undo, and add
     expect.objectContaining({
       status: "In progress",
       projectStatus: "scheduled",
+      projectId: scope === "No project" ? null : "press",
     }),
   );
 });
 
-test("a mixed Board says each ticket's status and where a drop lands", async () => {
+test("No project waits for Workspace statuses and retries after a failed read", async () => {
+  workspaceConfigured = true;
+  saved = [ticket(1, "In progress", "Drafting")];
+  const pending = deferred<typeof statuses>();
+  readWorkspaceStatuses = vi
+    .fn(async () => statuses)
+    .mockImplementationOnce(() => pending.promise);
   await openBoard();
-  expect(columnNames()).toEqual([
-    "Todo",
-    "In progress",
-    "In review",
-    "Done",
-    "Canceled",
-    "Duplicate",
+  fireEvent.click(screen.getByRole("button", { name: "No project" }));
+  await settle(20);
+  expect(columnNames()).toEqual([]);
+  expect(bridge.invoke.mock.calls).not.toContainEqual([
+    "find_ticket_rows",
+    expect.objectContaining({
+      withContinuation: true,
+      filter: expect.objectContaining({ unlinked: true }),
+    }),
   ]);
-  const own = () =>
-    [...document.querySelectorAll(".board-card-own")].map(
-      (element) => element.textContent,
-    );
-  expect(own()).toEqual(["Drafting"]);
 
-  const drop = hold("Done");
-  expect(own()).toContain("Drafting → Published");
-  expect(screen.getByText("Drop to change status to Published.")).toBeTruthy();
-  await drop();
+  pending.reject(new Error("The status catalog is temporarily unavailable"));
+  await settle(20);
+  expect(screen.getByText(/Couldn.t load Workspace statuses/)).toBeTruthy();
+  expect(columnNames()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle(20);
+  expect(within(column("Drafting")).getByText("Ticket 1")).toBeTruthy();
+});
+
+test.each(["Project", "Workspace"])(
+  "a mixed Board shows the %s status and drop target",
+  async (owner) => {
+    if (owner === "Workspace") {
+      workspaceConfigured = true;
+      saved = [
+        ticket(1, "In progress", "Drafting"),
+        { ...ticket(2, "In review"), project_id: "vault" },
+      ];
+    }
+    await openBoard();
+    expect(columnNames()).toEqual([
+      "Todo",
+      "In progress",
+      "In review",
+      "Done",
+      "Canceled",
+      "Duplicate",
+    ]);
+    const own = () =>
+      [...document.querySelectorAll(".board-card-own")].map(
+        (element) => element.textContent,
+      );
+    expect(own()).toEqual(["Drafting"]);
+
+    const drop = hold("Done");
+    expect(own()).toContain("Drafting → Published");
+    expect(
+      screen.getByText("Drop to change status to Published."),
+    ).toBeTruthy();
+    await drop();
+    expect(changes()).toEqual([
+      {
+        status: "Done",
+        expected_status: "In progress",
+        expected_project_status: "drafting",
+      },
+    ]);
+    // Undo restores the status the ticket left, not the kind's default.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await settle(20);
+    expect(changes()[1]).toEqual({
+      status: "In progress",
+      expected_status: "Done",
+      project_status: "drafting",
+      expected_project_status: "published",
+    });
+  },
+);
+
+test("the card’s status menu offers Workspace statuses for a ticket without a Project", async () => {
+  workspaceConfigured = true;
+  saved = [ticket(1, "In progress", "Drafting")];
+  await openBoard();
+  fireEvent.keyDown(
+    screen.getByRole("button", { name: /^Change status of T-KQ1/ }),
+    { key: "Enter" },
+  );
+  await settle(20);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Scheduled" }));
+  await settle(20);
   expect(changes()).toEqual([
     {
-      status: "Done",
+      status: "In progress",
       expected_status: "In progress",
+      project_status: "scheduled",
       expected_project_status: "drafting",
     },
   ]);
-  // Undo restores the status the ticket left, not the kind's default.
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  await settle(20);
-  expect(changes()[1]).toEqual({
-    status: "In progress",
-    expected_status: "Done",
-    project_status: "drafting",
-    expected_project_status: "published",
-  });
 });
 
 test.each([
