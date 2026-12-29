@@ -42,6 +42,7 @@ const choiceRead = read({
 type Props = {
   inputRef: Ref<HTMLTextAreaElement>;
   initialOpen: boolean;
+  compact?: boolean;
   busy: boolean;
   disabled: boolean;
   onAdd: (
@@ -55,6 +56,7 @@ type Props = {
 export function TodayComposer({
   inputRef,
   initialOpen,
+  compact = false,
   busy,
   disabled,
   onAdd,
@@ -147,7 +149,9 @@ export function TodayComposer({
           placeholder={
             choosing
               ? "Write a to-do, or find a ticket"
-              : "Write a to-do, or find anything"
+              : compact
+                ? "Add a to-do"
+                : "Write a to-do, or find anything"
           }
           rows={draft.includes("\n") ? 4 : 1}
           value={draft}
@@ -188,6 +192,16 @@ export function TodayComposer({
             }
           }}
         />
+        {compact && !choosing && !query && !disabled && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={false}
+            onClick={() => setChoosing(true)}
+          >
+            Choose tickets
+          </Button>
+        )}
         {query && (
           <Button type="submit" size="sm" disabled={busy || disabled}>
             Add
@@ -229,7 +243,7 @@ export function TodayComposer({
           Up to 50 to-dos at a time. The remaining lines stay here.
         </p>
       )}
-      {!disabled && (
+      {!disabled && (!compact || choosing || searchable) && (
         <div className="mt-4">
           <div className="flex items-center justify-between">
             {choosing ? (
@@ -237,14 +251,16 @@ export function TodayComposer({
                 {searchable ? "Tickets" : "Choose tickets"}
               </h3>
             ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={false}
-                onClick={() => setChoosing(true)}
-              >
-                Choose tickets
-              </Button>
+              !compact && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={false}
+                  onClick={() => setChoosing(true)}
+                >
+                  Choose tickets
+                </Button>
+              )
             )}
             {choosing && (
               <Button

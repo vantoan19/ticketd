@@ -65,6 +65,9 @@ const rowSchema = lazySchema(() =>
   z.object({
     todo: todoSchema,
     tick: tickSchema.nullable(),
+    reminder: z
+      .object({ due_at: z.string(), standalone: z.boolean(), due: z.boolean() })
+      .nullish(),
     source: z.object({
       title: z.string(),
       reference: z.string().nullable(),
@@ -83,6 +86,21 @@ const listSchema = lazySchema(() =>
     rows: z.array(rowSchema),
   }),
 );
+const pastDaySchema = lazySchema(() =>
+  z.object({ day: z.iso.date(), rows: z.array(rowSchema) }),
+);
+const upcomingDaySchema = lazySchema(() =>
+  z.object({
+    bucket: bucketSchema,
+    rows: z.array(rowSchema),
+    runs: z.array(
+      z.object({ id: z.string(), name: z.string(), time: z.string() }),
+    ),
+  }),
+);
+export type TodayPastDay = z.infer<typeof pastDaySchema>;
+export type TodayUpcomingDay = z.infer<typeof upcomingDaySchema>;
+
 const changeSchema = lazySchema(() =>
   rowSchema.extend({
     previous_todo: todoSchema.nullable(),
@@ -151,6 +169,12 @@ const startStatusSchema = lazySchema(() =>
   ]),
 );
 
+export type TodayReminderChange = {
+  reference: string;
+  expected: string | null;
+  due_at: string | null;
+};
+
 export const todayClient = {
   async give(input: TodayGiveInput) {
     return givenSchema.parse(await invoke("today_give", { input }));
@@ -160,8 +184,33 @@ export const todayClient = {
       await invoke("today_give_status", { chatId }),
     );
   },
+  async changeReminder(
+    change: TodayReminderChange,
+    action: TodayAction | null,
+    requestId: string,
+  ) {
+    return changeSchema
+      .nullable()
+      .parse(
+        await invoke("today_change_reminder", { change, action, requestId }),
+      );
+  },
   async deferReviews(ids: string[], day: string, undo = false): Promise<void> {
     await invoke("today_defer_reviews", { ids, day, undo });
+  },
+  async past(
+    before: string,
+    offset: number,
+    limit: number,
+  ): Promise<TodayPastDay[]> {
+    return pastDaySchema
+      .array()
+      .parse(await invoke("today_past", { before, offset, limit }));
+  },
+  async upcoming(after: string): Promise<TodayUpcomingDay[]> {
+    return upcomingDaySchema
+      .array()
+      .parse(await invoke("today_upcoming", { after }));
   },
   async list(bucket?: TodayBucket): Promise<TodayList> {
     return listSchema.parse(await invoke("today_list", { bucket }));

@@ -32,6 +32,11 @@ impl Workspace {
                    (SELECT MAX(h.timestamp) FROM dependencies d
                     JOIN visible_ticket_history h ON h.ticket_id = d.blocker_id
                     WHERE d.dependent_id = t.id AND h.kind = 'status' AND h.to_value = 'Done') AS unblocked,
+                   EXISTS(SELECT 1 FROM today_todos later
+                          WHERE json_extract(later.payload, '$.target.kind') = 'ticket'
+                            AND json_extract(later.payload, '$.target.id') = t.id
+                            AND json_extract(later.payload, '$.deleted_at') IS NULL
+                            AND json_extract(later.payload, '$.bucket.date') IS NULL) AS is_later,
                    ROW_NUMBER() OVER (PARTITION BY p.id ORDER BY
                        (SELECT COUNT(*) FROM dependencies d JOIN tickets dependent ON dependent.id = d.dependent_id
                         WHERE d.blocker_id = t.id AND dependent.plan_id = p.id AND dependent.trashed = 0
@@ -47,7 +52,8 @@ impl Workspace {
                    AND NOT EXISTS(SELECT 1 FROM today_todos x
                                   WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
                                     AND json_extract(x.payload, '$.target.id') = t.id
-                                    AND json_extract(x.payload, '$.deleted_at') IS NULL)
+                                    AND json_extract(x.payload, '$.deleted_at') IS NULL
+                                    AND json_extract(x.payload, '$.bucket.date') IS NOT NULL)
                    AND NOT EXISTS(SELECT 1 FROM ticket_reminders r
                                   WHERE r.ticket_id = t.id AND julianday(r.due_at) > julianday('now'))
                    AND NOT EXISTS(SELECT 1 FROM automation_runs a
@@ -63,7 +69,8 @@ impl Workspace {
                                     AND (run.id IS NOT NULL OR (w.sub_agent_run_id IS NULL AND turn.id IS NOT NULL)))
              ), reasons AS (
                SELECT *, COALESCE(unblocked, created) AS ready_since,
-                      CASE WHEN status = 'In progress' THEN 0
+                      CASE WHEN is_later THEN 4
+                           WHEN status = 'In progress' THEN 0
                            WHEN julianday(COALESCE(unblocked, created)) >= julianday('now', '-7 days') THEN 1
                            WHEN plan IS NOT NULL AND plan_order = 1 THEN 2
                            ELSE 3 END AS priority
@@ -73,6 +80,7 @@ impl Workspace {
                  WHEN 0 THEN 'In progress · Nobody on it'
                  WHEN 1 THEN 'Ready since ' || substr(ready_since, 1, 10)
                  WHEN 2 THEN 'Next in ' || plan
+                 WHEN 4 THEN 'Later'
                  ELSE COALESCE('Added on ' || substr(created, 1, 10), 'Ready') END
              FROM reasons
              ORDER BY priority, CASE WHEN priority = 1 THEN ready_since END DESC, number DESC

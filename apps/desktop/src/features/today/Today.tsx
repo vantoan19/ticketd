@@ -1,6 +1,8 @@
 import {
+  type ReactNode,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent,
@@ -19,13 +21,23 @@ import {
   useStatusLine,
   type StatusLineAction,
 } from "@/components/ui/use-status-line";
+import {
+  SegmentedTab,
+  SegmentedTabList,
+} from "@/components/ui/segmented-control";
+import { PastDays, UpcomingDays } from "./TodayDays";
+import { formatDate, moveReminder, nextDate } from "./today-date";
+import { AutomationNavigation } from "@/features/automations/navigation";
+import { useRollover } from "./use-rollover";
 import { WaitingGate } from "@/components/ui/waiting";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   todayClient,
   type TodayAction,
+  type TodayBucket,
   type TodayList,
   type TodayRow,
+  type TodayReminderChange,
   type TodayRecordTarget,
   type TodayTarget,
 } from "@/lib/api/today";
@@ -45,6 +57,7 @@ import {
 } from "./TodayGivePicker";
 import { useTodayGive } from "./use-today-give";
 import { TodayComposer } from "./TodayComposer";
+import { TodayPictures } from "./TodayPictures";
 import { TodayTodo } from "./TodayTodo";
 import { TodayAttention } from "./TodayAttention";
 import { useTodayAttention } from "./use-today-attention";
@@ -62,16 +75,24 @@ type TodayProps = {
 
 export function Today(props: TodayProps) {
   const shellLine = useContext(StatusLineContext);
+  const openAutomation = useContext(AutomationNavigation);
   const result = useRead(todayRead, null);
-  const { value, retry } = result;
+  const [tab, setTab] = useState<(typeof tabs)[number]>("Today");
+  const tabId = useId();
+  const { list, onFocusCapture, onBlurCapture } = useRollover(
+    result.value,
+    result.retry,
+  );
   const waiting = useWaitingDelay(result.status === "loading");
-  useEffect(() => {
-    if (!value?.next_read_ms) return;
-    const timer = window.setTimeout(() => void retry(), value.next_read_ms);
-    return () => window.clearTimeout(timer);
-  }, [value, retry]);
   const content = (
-    <div className="today-scroll min-h-0 flex-1 overflow-auto">
+    <div
+      className="today-scroll min-h-0 flex-1 overflow-auto"
+      role="tabpanel"
+      id={`${tabId}-panel`}
+      aria-labelledby={`${tabId}-${tab}`}
+      onFocusCapture={onFocusCapture}
+      onBlurCapture={onBlurCapture}
+    >
       <div className="today-list mx-auto px-4 py-8 sm:px-8 sm:py-10">
         {result.failure && (
           <div
@@ -90,11 +111,37 @@ export function Today(props: TodayProps) {
             </Button>
           </div>
         )}
-        {result.value ? (
+        {list ? (
           <TodayPlaces.Provider
             value={{ projects: props.projects, plans: props.plans }}
           >
-            <TodayListContent {...props} list={result.value} />
+            {tab === "Today" && (
+              <CurrentDay
+                {...props}
+                list={list}
+                onSeeTomorrow={() => setTab("Upcoming")}
+              />
+            )}
+            {tab === "Past" && <PastDays day={list.day} {...props} />}
+            {tab === "Upcoming" && (
+              <UpcomingDays
+                day={list.day}
+                onOpenAutomation={openAutomation ?? undefined}
+              >
+                {(group) => (
+                  <TodayListContent
+                    {...props}
+                    key={
+                      typeof group.bucket === "object"
+                        ? group.bucket.date
+                        : "later"
+                    }
+                    list={{ ...list, rows: group.rows }}
+                    bucket={group.bucket}
+                  />
+                )}
+              </UpcomingDays>
+            )}
           </TodayPlaces.Provider>
         ) : (
           <WaitingGate when={waiting} label="Reading Today">
@@ -106,9 +153,79 @@ export function Today(props: TodayProps) {
   );
   return (
     <section className="today flex min-h-0 min-w-0 flex-1 flex-col bg-(--surface)">
-      <PaneHeader title="Today" icon={<DesktopIcon name="Calendar" />} />
+      <PaneHeader
+        title="Today"
+        icon={<DesktopIcon name="Calendar" />}
+        actions={
+          <SegmentedTabList aria-label="Days">
+            {tabs.map((name, index) => (
+              <SegmentedTab
+                key={name}
+                id={`${tabId}-${name}`}
+                aria-controls={`${tabId}-panel`}
+                aria-selected={tab === name}
+                tabIndex={tab === name ? 0 : -1}
+                onClick={() => setTab(name)}
+                onKeyDown={(event) => {
+                  const next = {
+                    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                    ArrowRight: (index + 1) % tabs.length,
+                    Home: 0,
+                    End: tabs.length - 1,
+                  }[event.key];
+                  if (next === undefined) return;
+                  const name = tabs[next];
+                  if (!name) return;
+                  event.preventDefault();
+                  setTab(name);
+                  document.getElementById(`${tabId}-${name}`)?.focus();
+                }}
+              >
+                {name}
+              </SegmentedTab>
+            ))}
+          </SegmentedTabList>
+        }
+      />
       {shellLine ? content : <StatusLineRegion>{content}</StatusLineRegion>}
     </section>
+  );
+}
+
+const tabs = ["Past", "Today", "Upcoming"] as const;
+
+function CurrentDay(
+  props: TodayProps & { list: TodayList; onSeeTomorrow: () => void },
+) {
+  const attention = useTodayAttention(props.list.day);
+  const status = useStatusLine();
+  const previous = useRef(props.list.day);
+  useEffect(() => {
+    const day = props.list.day;
+    if (day <= previous.current) return;
+    previous.current = day;
+    status.show({
+      message: `It’s ${formatDate(day, { weekday: "long" })}. What you didn’t finish is still here`,
+    });
+  }, [props.list.day, status]);
+  return (
+    <TodayListContent
+      {...props}
+      needsCount={
+        attention.rows.length + Number(attention.conflicts.length > 0)
+      }
+      occupied={attention.occupied}
+      attention={(giveToAnother) => (
+        <TodayAttention
+          model={attention}
+          day={props.list.day}
+          {...props}
+          onGiveChatToAnotherAgent={
+            props.onGiveChatToAnotherAgent ?? giveToAnother
+          }
+        />
+      )}
+    />
   );
 }
 
@@ -116,25 +233,45 @@ function TodayListContent({
   list,
   disabledReason,
   onOpenTicket,
-  onGiveChatToAnotherAgent,
   onOpenRecord,
-}: TodayProps & { list: TodayList }) {
+  bucket,
+  attention,
+  occupied,
+  needsCount = 0,
+  onSeeTomorrow,
+}: TodayProps & {
+  list: TodayList;
+  bucket?: TodayBucket;
+  attention?: (giveToAnother: (chat: ChatSummary) => void) => ReactNode;
+  occupied?: ReadonlySet<string>;
+  needsCount?: number;
+  onSeeTomorrow?: () => void;
+}) {
   const { day, rows } = list;
-  const attention = useTodayAttention(day);
+  const destination = bucket ?? { date: day };
+  const workDay = typeof destination === "object" ? destination.date : day;
   const giving = useTodayGive();
-  const recipients = useTodayRecipients(!disabledReason);
+  const recipients = useTodayRecipients(
+    !disabledReason && bucket === undefined,
+  );
   const [handoff, setHandoff] = useState<ChatSummary>();
-  const needsCount =
-    attention.rows.length + Number(attention.conflicts.length > 0);
   const open = rows.filter(
     (row) =>
-      !row.tick?.done && !attention.occupied.has(row.source.reference ?? ""),
+      !row.tick?.done &&
+      (row.reminder || !occupied?.has(row.source.reference ?? "")),
   );
   const done = rows.filter((row) => row.tick?.done);
   const [hidden, setHidden] = useState(
     () =>
       new Set(open.length > 7 ? open.slice(5).map(({ todo }) => todo.id) : []),
   );
+  const [foldDay, setFoldDay] = useState(day);
+  if (foldDay !== day) {
+    setFoldDay(day);
+    setHidden(
+      new Set(open.length > 7 ? open.slice(5).map(({ todo }) => todo.id) : []),
+    );
+  }
   const [doneOpen, setDoneOpen] = useState(false);
   const [expanded, setExpanded] = useState<string>();
   const [problem, setProblem] = useState<{
@@ -150,7 +287,9 @@ function TodayListContent({
   const wrote = useWrote();
   const status = useStatusLine();
   const chat = useChatClient();
-  const visible = open.filter(({ todo }) => !hidden.has(todo.id));
+  const visible = open.filter(
+    ({ todo, reminder }) => reminder?.due || !hidden.has(todo.id),
+  );
   const labelDate = new Date(`${day}T12:00:00Z`);
   const total = rows.length;
   const dateNumber = new Intl.DateTimeFormat(undefined, {
@@ -201,7 +340,7 @@ function TodayListContent({
   }
 
   async function save(
-    action: TodayAction,
+    action: TodayAction | null,
     notice: string,
     options: {
       row?: string;
@@ -210,6 +349,7 @@ function TodayListContent({
       batch?: TodayTarget[];
       secondaryAction?: StatusLineAction;
       onSaved?: (row: string) => void;
+      reminder?: TodayReminderChange;
     } = {},
   ) {
     if (writing.current || disabledReason) return false;
@@ -219,11 +359,17 @@ function TodayListContent({
     setBusy(true);
     setProblem(undefined);
     try {
-      const changes = options.batch
-        ? await todayClient.addMany(options.batch, { date: day }, requestId)
-        : [await todayClient.write(action, requestId)];
+      const { reminder } = options;
+      const changes = reminder
+        ? [await todayClient.changeReminder(reminder, action, requestId)]
+        : options.batch
+          ? await todayClient.addMany(options.batch, destination, requestId)
+          : action
+            ? [await todayClient.write(action, requestId)]
+            : [];
       const duplicate =
-        action.operation === "add" &&
+        !reminder &&
+        action?.operation === "add" &&
         changes.length === 1 &&
         changes[0]?.previous_todo?.revision === changes[0]?.todo.revision &&
         changes[0]?.todo.id;
@@ -261,12 +407,27 @@ function TodayListContent({
           ? { message: "It’s on your list already" }
           : {
               message: notice,
-              undo: options.batch
+              undo: reminder
                 ? async () => {
-                    await todayClient.undoMany(requestId, undoId);
+                    await todayClient.changeReminder(
+                      {
+                        reference: reminder.reference,
+                        expected: reminder.due_at,
+                        due_at: reminder.expected,
+                      },
+                      action
+                        ? { operation: "undo", request_id: requestId }
+                        : null,
+                      undoId,
+                    );
                     await wrote();
                   }
-                : () => undo(requestId, undoId),
+                : options.batch
+                  ? async () => {
+                      await todayClient.undoMany(requestId, undoId);
+                      await wrote();
+                    }
+                  : () => undo(requestId, undoId),
               keyboardUndo: true,
               ...(options.secondaryAction && {
                 secondaryAction: options.secondaryAction,
@@ -295,7 +456,7 @@ function TodayListContent({
         : { words: key, requestId: crypto.randomUUID() };
     lastAdd.current = attempt;
     const saved = await save(
-      { operation: "add", target, day: { date: day } },
+      { operation: "add", target, day: destination },
       targets.length > 1
         ? `${targets.length} to-dos added${remaining ? `. ${remaining} lines left in the field` : ""}`
         : target.type === "text"
@@ -318,7 +479,8 @@ function TodayListContent({
     if (
       disabledReason ||
       writing.current ||
-      (externally_owned && kind === "Done")
+      destination === "later" ||
+      (!row.reminder && externally_owned && kind === "Done")
     )
       return;
     const ticket =
@@ -353,14 +515,25 @@ function TodayListContent({
       }
     }
     await save(
-      { operation: "done", row: id, undo, day: { date: day } },
+      row.reminder?.standalone
+        ? null
+        : { operation: "done", row: id, undo, day: destination },
       undo ? "Back on your to-dos" : "Done",
       {
         row: id,
         leaves: !undo,
+        ...(row.reminder &&
+          reference && {
+            reminder: {
+              reference,
+              expected: row.reminder.due_at,
+              due_at: null,
+            },
+          }),
         ...(ticket &&
           !undo &&
           kind !== "Done" &&
+          !row.reminder?.standalone &&
           kind !== "Canceled" &&
           kind !== "Duplicate" && {
             secondaryAction: {
@@ -420,13 +593,13 @@ function TodayListContent({
     const from = open.findIndex(({ todo }) => todo.id === source);
     const to = open.findIndex(({ todo }) => todo.id === target);
     if (from < 0 || to < 0 || from === to) return;
+    if (open[from]?.reminder?.standalone || open[to]?.reminder?.standalone)
+      return;
+    const position = from < to ? { after: target } : { before: target };
     void save(
-      {
-        operation: "reorder",
-        row: source,
-        day,
-        ...(from < to ? { after: target } : { before: target }),
-      },
+      destination === "later"
+        ? { operation: "change", row: source, ...position }
+        : { operation: "reorder", row: source, day: workDay, ...position },
       "Moved to-do",
       { row: source },
     );
@@ -455,14 +628,57 @@ function TodayListContent({
     }
   }
 
+  function schedule(row: TodayRow, next: TodayBucket) {
+    const { todo, reminder, source } = row;
+    if (
+      todo.bucket === "later"
+        ? next === "later"
+        : next !== "later" && todo.bucket.date === next.date
+    )
+      return;
+    const { reference } = source;
+    const linkedReminder =
+      reminder && reference
+        ? {
+            reference,
+            expected: reminder.due_at,
+            due_at:
+              next === "later"
+                ? null
+                : moveReminder(reminder.due_at, next.date),
+          }
+        : undefined;
+    const action = reminder?.standalone
+      ? next === "later"
+        ? ({ operation: "add", target: todo.target, day: next } as const)
+        : null
+      : ({ operation: "change", row: todo.id, day: next } as const);
+    const notice =
+      next === "later"
+        ? "Moved to Later"
+        : next.date === day
+          ? "Moved to Today"
+          : next.date === nextDate(day)
+            ? "Moved to tomorrow"
+            : `Moved to ${formatDate(next.date, { weekday: "long", month: "short", day: "numeric" })}`;
+    void save(action, notice, {
+      row: todo.id,
+      leaves: true,
+      ...(linkedReminder && { reminder: linkedReminder }),
+    });
+  }
+
   function renderRow(row: TodayRow) {
     const {
       todo: { id },
       source,
     } = row;
     const reference = source.reference;
+    const reminder = row.reminder;
     const attempt = giving.attempts[id];
     const delegatable =
+      bucket === undefined &&
+      !reminder?.standalone &&
       !row.tick?.done &&
       !source.trashed &&
       !source.missing &&
@@ -473,6 +689,22 @@ function TodayListContent({
         key={id}
         row={row}
         day={day}
+        planned={bucket !== undefined}
+        onSchedule={(day) => schedule(row, day)}
+        onDeleteReminder={
+          reminder && reference
+            ? () =>
+                void save(null, "Reminder deleted", {
+                  row: id,
+                  leaves: reminder.standalone,
+                  reminder: {
+                    reference,
+                    expected: reminder.due_at,
+                    due_at: null,
+                  },
+                })
+            : undefined
+        }
         expanded={expanded === id}
         disabled={Boolean(disabledReason)}
         busy={busy}
@@ -558,20 +790,6 @@ function TodayListContent({
             { row: id, leaves: true },
           )
         }
-        onTomorrow={() =>
-          void save(
-            { operation: "change", row: id, tomorrow: true },
-            "Moved to tomorrow",
-            { row: id, leaves: true },
-          )
-        }
-        onLater={() =>
-          void save(
-            { operation: "change", row: id, day: "later" },
-            "Moved to Later",
-            { row: id, leaves: true },
-          )
-        }
         onOpenRecord={
           row.todo.target.type === "record" &&
           !source.missing &&
@@ -613,54 +831,50 @@ function TodayListContent({
 
   return (
     <>
-      <header className="mb-6 flex items-center gap-4">
-        <span
-          className="today-date relative shrink-0 leading-none tabular-nums"
-          aria-hidden="true"
-        >
-          {dateNumber}
+      {bucket === undefined && (
+        <header className="mb-6 flex items-center gap-4">
           <span
-            className="today-date-ink"
-            style={{
-              clipPath: `inset(${100 - (100 * done.length) / Math.max(1, total)}% 0 0)`,
-            }}
+            className="today-date relative shrink-0 leading-none tabular-nums"
+            aria-hidden="true"
           >
             {dateNumber}
+            <span
+              className="today-date-ink"
+              style={{
+                clipPath: `inset(${100 - (100 * done.length) / Math.max(1, total)}% 0 0)`,
+              }}
+            >
+              {dateNumber}
+            </span>
           </span>
-        </span>
-        <div className="min-w-0">
-          <h2 className="text-2xl font-semibold">
-            {needsCount
-              ? needsCount === 1
-                ? "1 thing needs you"
-                : `${needsCount} things need you`
-              : open.length
-                ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
-                : done.length
-                  ? "All done for today"
-                  : "What do you want to get done today?"}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            <time dateTime={day}>
-              {new Intl.DateTimeFormat(undefined, {
-                weekday: "long",
-                timeZone: "UTC",
-              }).format(labelDate)}
-            </time>
-            {done.length > 0 && ` · ${done.length} of ${total} done`}
-          </p>
-        </div>
-      </header>
-      {disabledReason && (
+          <div className="min-w-0">
+            <h2 className="text-2xl font-semibold">
+              {needsCount
+                ? needsCount === 1
+                  ? "1 thing needs you"
+                  : `${needsCount} things need you`
+                : open.length
+                  ? `${open.length} to-do${open.length === 1 ? "" : "s"} left`
+                  : done.length
+                    ? "All done for today"
+                    : "What do you want to get done today?"}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              <time dateTime={day}>
+                {new Intl.DateTimeFormat(undefined, {
+                  weekday: "long",
+                  timeZone: "UTC",
+                }).format(labelDate)}
+              </time>
+              {done.length > 0 && ` · ${done.length} of ${total} done`}
+            </p>
+          </div>
+        </header>
+      )}
+      {bucket === undefined && disabledReason && (
         <p className="mb-3 text-sm text-muted-foreground">{disabledReason}</p>
       )}
-      <TodayAttention
-        model={attention}
-        day={day}
-        disabledReason={disabledReason}
-        onOpenTicket={onOpenTicket}
-        onGiveChatToAnotherAgent={onGiveChatToAnotherAgent ?? setHandoff}
-      />
+      {attention?.(setHandoff)}
       <Dialog
         open={Boolean(handoff)}
         onOpenChange={(open) => {
@@ -722,7 +936,8 @@ function TodayListContent({
       )}
       <TodayComposer
         inputRef={form}
-        initialOpen={open.length === 0}
+        initialOpen={bucket === undefined && open.length === 0}
+        compact={bucket !== undefined}
         busy={busy}
         disabled={Boolean(disabledReason)}
         onAdd={add}
@@ -732,6 +947,20 @@ function TodayListContent({
         <p role="alert" className="text-sm text-destructive">
           {problem.message}
         </p>
+      )}
+      {bucket === undefined &&
+        !open.length &&
+        !needsCount &&
+        done.length > 0 && <TodayPictures rows={done} />}
+      {onSeeTomorrow && !open.length && !needsCount && done.length > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-4"
+          onClick={onSeeTomorrow}
+        >
+          See tomorrow
+        </Button>
       )}
       {done.length > 0 && (
         <div className="mt-7">
