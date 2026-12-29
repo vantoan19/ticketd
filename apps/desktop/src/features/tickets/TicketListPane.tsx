@@ -59,6 +59,8 @@ import {
   watchManualScroll,
 } from "./reveal-after-layout";
 import { DisplayMenu } from "@/features/tickets/DisplayMenu";
+import { withWorkspaceFields } from "./fields";
+import { useWorkspaceFieldColumns } from "./workspace-fields";
 import { setPlanListDone, usePreferences } from "@/lib/preferences";
 import { TicketRowsSkeleton } from "@/features/tickets/TicketRowsSkeleton";
 import type { RecordClickOptions } from "@/features/tabs/record-tab-navigation";
@@ -234,6 +236,10 @@ function TicketListBody({
     }
   }, [coldStartSkeleton, waiting, viewKey, onColdStartSkeletonDone]);
   const listFailed = queryError || (refreshFailed && tickets.length === 0);
+  const showRefreshFailure =
+    refreshFailed &&
+    !queryError &&
+    (workspace.layout === "board" || tickets.length > 0);
   const listReadyForEmpty =
     !waiting && !listFailed && !refreshFailed && workspace.listKnown !== false;
   const {
@@ -330,6 +336,16 @@ function TicketListBody({
       ? projects.find((project) => project.id === navigation.project)
       : undefined;
   const archivedProject = scopedProject?.archived ? scopedProject : undefined;
+  const workspaceFields = useWorkspaceFieldColumns();
+  const cardFields =
+    scopedProject && !archivedProject
+      ? withWorkspaceFields(
+          workspaceFields,
+          scopedProject.fields,
+          scopedProject.name,
+          scopedProject.field_overrides,
+        )
+      : undefined;
   const addDisabled = scopedPlan?.archived === true || Boolean(archivedProject);
   const projectLifecycle = useProjectLifecycle(
     workspace.refreshCurrentScope,
@@ -721,9 +737,7 @@ function TicketListBody({
                 <DisplayMenu
                   onError={workspace.setError}
                   project={scopedProject?.id}
-                  fields={
-                    scopedProject?.archived ? undefined : scopedProject?.fields
-                  }
+                  fields={cardFields}
                   rowsOnly={trash || Boolean(navigation.plan)}
                   sorting={{
                     sort: workspace.sort,
@@ -765,7 +779,7 @@ function TicketListBody({
             </>
           )}
 
-          {refreshFailed && !queryError && tickets.length > 0 && (
+          {showRefreshFailure && (
             <div role="status" className="refresh-failed">
               Can’t refresh. Showing the last{" "}
               {workspace.layout === "board" ? "board" : "list"}.{" "}
@@ -1129,7 +1143,8 @@ function filterPropsOf(w: TicketWorkspace) {
     setQuery: w.setQuery,
     plan: w.plan,
     setPlan: w.setPlan,
-    status: w.status,
+    status: w.statusFilter,
+    statusMissing: w.statusMissing,
     setStatus: w.setStatus,
     tags: w.tags,
     setTags: w.setTags,

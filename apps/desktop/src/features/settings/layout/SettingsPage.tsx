@@ -1,5 +1,5 @@
 import { ShellNoticeSlot } from "@/components/ui/list-header";
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -37,6 +37,7 @@ export function SettingsPage({
   scrollTitleIntoView = false,
   wordmark = false,
   header = true,
+  compactHeader = false,
   children,
 }: {
   /** Breadcrumb group, muted: "Workspace". */
@@ -77,9 +78,12 @@ export function SettingsPage({
   wordmark?: boolean;
   /** Search has no page header: its labelled input opens the page. */
   header?: boolean;
+  /** Puts the title, accessory and controls in the panel bar. */
+  compactHeader?: boolean;
   children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const descriptionId = useId();
   const shell = useRef<HTMLDivElement>(null);
   // Whether the person's last focus or press was on this page.
   const inside = useRef(false);
@@ -178,7 +182,10 @@ export function SettingsPage({
       onFocus={claimPortaled}
       onPointerDown={claimPortaled}
     >
-      <div className="settings-panel-bar">
+      <div
+        className="settings-panel-bar"
+        data-compact={compactHeader || undefined}
+      >
         {drillIn && (
           <Button
             type="button"
@@ -191,12 +198,12 @@ export function SettingsPage({
             <ChevronLeft aria-hidden="true" />
           </Button>
         )}
-        {mobile ? (
+        {mobile && (
           // The nav is a sheet here: the breadcrumb becomes its trigger.
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size={compactHeader ? "icon-sm" : "sm"}
             className="-ml-2 min-w-0"
             data-responsive-navigation="settings-navigation"
             aria-haspopup="dialog"
@@ -205,14 +212,19 @@ export function SettingsPage({
             onClick={() => setNavOpen?.(true)}
           >
             <Menu aria-hidden="true" />
-            {label}
-            <ChevronDown aria-hidden="true" />
+            {!compactHeader && (
+              <>
+                {label}
+                <ChevronDown aria-hidden="true" />
+              </>
+            )}
             {setup && <StatusDot tone="attention" size={8} />}
           </Button>
-        ) : (
+        )}
+        {(!mobile || compactHeader) && (
           <nav aria-label="Breadcrumb">
             <ol>
-              <li>{group}</li>
+              {!mobile && <li>{group}</li>}
               {drillIn && (
                 <li>
                   <button
@@ -224,9 +236,34 @@ export function SettingsPage({
                   </button>
                 </li>
               )}
-              <li aria-current="page">{label}</li>
+              <li aria-current="page">
+                {compactHeader ? (
+                  <>
+                    <h1
+                      ref={heading}
+                      tabIndex={-1}
+                      aria-describedby={lede ? descriptionId : undefined}
+                    >
+                      {title}
+                    </h1>
+                    {lede && (
+                      <span id={descriptionId} className="sr-only">
+                        {lede}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  label
+                )}
+              </li>
             </ol>
           </nav>
+        )}
+        {compactHeader && (
+          <>
+            {titleAccessory}
+            {headerAction}
+          </>
         )}
         <div className="settings-panel-bar-end">
           <ShellNoticeSlot />
@@ -234,7 +271,7 @@ export function SettingsPage({
         </div>
       </div>
       <div className="settings-page-column">
-        {header ? (
+        {header && !compactHeader ? (
           <header
             className="settings-page-header"
             data-wordmark={wordmark || undefined}

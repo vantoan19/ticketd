@@ -1,6 +1,6 @@
 import { setNoteLink } from "@/features/whiteboards/note-links";
 import type { NewTicketSeed } from "./new-ticket-request";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
   describeFailure,
@@ -23,7 +23,8 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import { Switch } from "@/components/ui/switch";
 import { client, type Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
-import { namedStatus, statusChoices } from "./board-columns";
+import { namedStatus, statusChoices, statusColumnsFor } from "./board-columns";
+import { WorkspaceStatusColumns } from "./workspace-statuses";
 import { loadPreferences } from "@/lib/preferences";
 import { z } from "zod";
 import {
@@ -36,7 +37,7 @@ type Draft = {
   title: string;
   body: string;
   status: string;
-  /** A status of `project`, by ID, of the kind in `status`. */
+  /** A status available to `project`, by ID, of the kind in `status`. */
   projectStatus?: string | undefined;
   project: string;
   plan: string;
@@ -130,6 +131,7 @@ function RecoveredCreateTicketDialog({
   create,
 }: CreateTicketDialogProps) {
   const recovery = useDraftRecovery();
+  const workspaceStatuses = useContext(WorkspaceStatusColumns);
   const tagRead = useTicketTagVocabulary(open);
   const [expanded, setExpanded] = useState(false);
   const [savedDraft, setDraft] = useState<Draft | null>(() => {
@@ -185,11 +187,15 @@ function RecoveredCreateTicketDialog({
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
-  // A Board column of a Project's own status starts the ticket in that one.
+  // A named Board column starts the ticket in that status.
   const startingIn = (value: string) => {
-    const own = projects
-      .flatMap((project) => project.statuses ?? [])
-      .find((status) => status.id === value);
+    const own = statusColumnsFor(
+      navigation.project === "unlinked" || navigation.project === "all"
+        ? null
+        : navigation.project,
+      projects,
+      workspaceStatuses ?? [],
+    )?.find((status) => status.id === value);
     return own
       ? { status: own.kind, projectStatus: own.id }
       : { status: value, projectStatus: undefined };
@@ -296,10 +302,11 @@ function RecoveredCreateTicketDialog({
     : [];
   const update = (patch: Partial<Draft>) =>
     setDraft((old) => old && { ...old, ...patch });
-  // What the draft's Project offers; a kind without a choice shows its default.
-  const statuses = projects.find(
-    (project) => project.id === draft.project,
-  )?.statuses;
+  const statuses = statusColumnsFor(
+    draft.project || null,
+    projects,
+    workspaceStatuses ?? [],
+  );
   const choices = statusChoices(statuses, draft.status).filter(
     (choice) => choice.id !== "Duplicate",
   );
@@ -344,6 +351,14 @@ function RecoveredCreateTicketDialog({
     let creationAttempted = false;
     try {
       if (!submittedCreation) {
+        const waitingForStatuses =
+          !workspaceStatuses &&
+          (!currentDraft.project ||
+            projects.some(
+              (project) =>
+                project.id === currentDraft.project &&
+                project.status_source === "workspace",
+            ));
         submission = {
           ...currentDraft,
           requestId: currentDraft.requestId ?? crypto.randomUUID(),
@@ -352,9 +367,10 @@ function RecoveredCreateTicketDialog({
           createMore,
           // A kept draft may name a status its Project never had or lost. Decided with
           // the request ID, so a retry sends exactly what the first try sent.
-          projectStatus: currentDraft.requestId
-            ? currentDraft.projectStatus
-            : ownStatus?.id,
+          projectStatus:
+            currentDraft.requestId || waitingForStatuses
+              ? currentDraft.projectStatus
+              : ownStatus?.id,
         };
         setDraft(submission);
         recovery.retry();
@@ -669,7 +685,14 @@ function RecoveredCreateTicketDialog({
               selected={chosenId ?? draft.status}
               disabled={fieldsLocked}
               shortcut="ticket-status"
-              onSelect={(status) => update(startingIn(status))}
+              onSelect={(id) => {
+                const choice = choices.find((item) => item.id === id);
+                if (choice)
+                  update({
+                    status: choice.kind,
+                    projectStatus: namedStatus(choice)?.id,
+                  });
+              }}
               options={choices.map((choice) => ({
                 value: choice.id,
                 label: choice.name,
@@ -686,9 +709,15 @@ function RecoveredCreateTicketDialog({
               selected={draft.project}
               disabled={fieldsLocked}
               shortcut="ticket-project"
-              // A status belongs to one Project.
               onSelect={(project) =>
-                update({ project, projectStatus: undefined })
+                update({
+                  project,
+                  projectStatus: statusColumnsFor(
+                    project || null,
+                    projects,
+                    workspaceStatuses,
+                  )?.find(({ id }) => id === draft.projectStatus)?.id,
+                })
               }
               options={[
                 ...projects

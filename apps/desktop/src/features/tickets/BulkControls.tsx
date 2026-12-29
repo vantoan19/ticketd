@@ -43,6 +43,7 @@ import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { BulkTagDialog } from "@/features/tickets/BulkTagDialog";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { bulkStatusOptions } from "./bulk-status-options";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import {
   useSelectedTickets,
   type BulkEdit,
@@ -169,7 +170,12 @@ export function BulkControls({
     const ticket = asRead?.[reference] ?? listed.get(reference);
     return ticket ? [ticket] : [];
   });
-  const statuses = bulkStatusOptions(selectedTickets, count, projects);
+  const statuses = bulkStatusOptions(
+    selectedTickets,
+    count,
+    projects,
+    useWorkspaceStatusColumns(),
+  );
   const activePlans = plans.filter((item) => !item.archived);
   const inPlan = (id: string) =>
     selectedTickets.filter((ticket) => ticket.plan_id === id).length;

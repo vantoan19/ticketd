@@ -174,7 +174,7 @@ test("a suggestion names a Project's own status, not only its kind", async () =>
   );
   const view = render(suggestion());
   expect(
-    await screen.findByText("Status changes to a Project status"),
+    await screen.findByText("Status changes to a named status"),
   ).toBeTruthy();
 
   view.rerender(

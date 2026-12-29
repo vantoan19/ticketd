@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import {
@@ -23,7 +24,7 @@ import {
   TEXT_FIELDS,
   textInWords,
   textParts,
-  projectStatuses,
+  namedStatuses,
   statusText,
   type TextField,
 } from "@/features/automations/automation-text";
@@ -212,31 +213,19 @@ export function ChangeTicketFields({
   onChange: (change: StepChange) => void;
 }) {
   const id = useId();
-  const own = projectStatuses(projects, conditions);
-  const chosen =
-    change.action === "set_status" ? change.project_status : undefined;
+  const workspaceStatuses = useWorkspaceStatusColumns();
+  const named = namedStatuses(projects, conditions, workspaceStatuses);
   const statusOptions = [
     ...STATUSES,
-    ...own.map(({ id, kind, color, label }) => ({
+    ...named.map(({ id, kind, color, label, group }) => ({
       value: id,
       label,
+      group,
       icon: <StatusIcon status={kind} color={color} decorative />,
     })),
-    // One no longer offered stays named until another is picked.
-    ...(change.action === "set_status" &&
-    chosen &&
-    !own.some((status) => status.id === chosen)
-      ? [
-          {
-            value: chosen,
-            label: statusText(change.status, chosen, projects),
-            icon: <StatusIcon status={change.status} decorative />,
-          },
-        ]
-      : []),
   ];
   const setStatus = (value: string) => {
-    const status = own.find((item) => item.id === value);
+    const status = named.find((item) => item.id === value);
     const kind = directStatuses.find((item) => item === value);
     if (status)
       onChange({
@@ -286,6 +275,12 @@ export function ChangeTicketFields({
             label="Status"
             icon={<StatusIcon status={change.status} decorative />}
             value={change.project_status ?? change.status}
+            missingValueLabel={statusText(
+              change.status,
+              change.project_status,
+              projects,
+              workspaceStatuses,
+            )}
             onValueChange={setStatus}
             options={statusOptions}
           />
