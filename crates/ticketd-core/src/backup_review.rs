@@ -225,11 +225,19 @@ pub(crate) enum Ladder {
 /// another format is `NotTicketd`, and a cut-short, corrupted or unreadable schema
 /// (for example a damaged full-text index) is `Damaged`.
 pub(crate) fn check_backup(connection: &Connection, ladder: Ladder) -> Result<BackupCheck, Error> {
+    check_backup_metered(connection, ladder, None)
+}
+
+pub(crate) fn check_backup_metered(
+    connection: &Connection,
+    ladder: Ladder,
+    meter: Option<&crate::backup_archive::Meter<'_>>,
+) -> Result<BackupCheck, Error> {
     use rusqlite::ErrorCode::{
         DatabaseBusy, DatabaseCorrupt, DatabaseLocked, DiskFull, NotADatabase,
         OperationInterrupted, OutOfMemory, PermissionDenied, ReadOnly, SystemIoFailure,
     };
-    match check_backup_file(connection, ladder) {
+    match check_backup_file(connection, ladder, meter) {
         Err(Error::Database(rusqlite::Error::SqliteFailure(failure, message))) => {
             match failure.code {
                 NotADatabase => Ok(BackupCheck::NotTicketd),
@@ -644,7 +652,11 @@ fn check_fts_indexes(connection: &Connection) -> Result<Option<String>, Error> {
     Ok(None)
 }
 
-fn check_backup_file(connection: &Connection, ladder: Ladder) -> Result<BackupCheck, Error> {
+fn check_backup_file(
+    connection: &Connection,
+    ladder: Ladder,
+    meter: Option<&crate::backup_archive::Meter<'_>>,
+) -> Result<BackupCheck, Error> {
     if !table_exists(connection, "tickets")? {
         return Ok(BackupCheck::NotTicketd);
     }
@@ -705,7 +717,7 @@ fn check_backup_file(connection: &Connection, ladder: Ladder) -> Result<BackupCh
     if let Some(reason) = check_fts_indexes(connection)? {
         return Ok(BackupCheck::Damaged { reason });
     }
-    if let Err(error) = crate::backup_archive::validate(connection) {
+    if let Err(error) = crate::backup_archive::validate_metered(connection, meter) {
         return Ok(BackupCheck::Damaged {
             reason: match error {
                 Error::Backup(reason) => reason,

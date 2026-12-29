@@ -346,7 +346,7 @@ impl Workspace {
         backup_archive::extract(&source, staged_files.path())?;
         let staged = tempfile::NamedTempFile::new_in(parent)?;
         let mut restored = Connection::open(staged.path())?;
-        backup::copy(&source, &mut restored)?;
+        backup::copy_exclusive(&source, &mut restored)?;
         backup_archive::unpack_database(&restored)?;
         // The backup may be older than references this device has since issued, or come from
         // another device: a fresh code keeps the restored counter from issuing one twice.

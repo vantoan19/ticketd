@@ -275,10 +275,14 @@ impl Workspace {
         let folder = self.restore_points_folder()?;
         let mut points = Vec::new();
         let mut total_bytes = 0;
+        let (present_files, shared_bytes) = scan_shared_files(&folder.join(SHARED_FILES_FOLDER));
         for (stem, record) in records(&folder)? {
             let size_bytes = fs::metadata(point_file(&folder, &stem)).map_or(0, |m| m.len());
             total_bytes += size_bytes;
-            let missing = missing_shared_files(&folder, &record);
+            let missing = record
+                .files
+                .iter()
+                .any(|hash| !present_files.contains(hash.as_str()));
             points.push(RestorePoint {
                 path: point_file(&folder, &stem).display().to_string(),
                 kind: record.kind,
@@ -291,7 +295,7 @@ impl Workspace {
                 update_version: None,
             });
         }
-        total_bytes += directory_bytes(&folder.join(SHARED_FILES_FOLDER));
+        total_bytes += shared_bytes;
         for copy in self.safety_backups()? {
             total_bytes += copy.size_bytes;
             let summary = Connection::open_with_flags(
@@ -498,6 +502,26 @@ fn missing_shared_files(folder: &Path, record: &Record) -> bool {
     record.files.iter().any(|hash| !shared.join(hash).is_file())
 }
 
+fn scan_shared_files(folder: &Path) -> (std::collections::HashSet<String>, u64) {
+    let mut present = std::collections::HashSet::new();
+    let mut bytes = 0_u64;
+    let Ok(entries) = fs::read_dir(folder) else {
+        return (present, bytes);
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            bytes += metadata.len();
+            if let Some(name) = entry.file_name().to_str() {
+                present.insert(name.to_owned());
+            }
+        }
+    }
+    (present, bytes)
+}
+
 /// Removes what an interrupted save left: staged files and points that were never recorded.
 fn clear_unfinished(folder: &Path) -> Result<(), Error> {
     let found = scan(folder)?;
@@ -648,17 +672,6 @@ fn read_shared_hashes(path: &Path, verify: bool) -> Result<Vec<String>, Error> {
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     Ok(hashes)
-}
-
-fn directory_bytes(folder: &Path) -> u64 {
-    fs::read_dir(folder).map_or(0, |entries| {
-        entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.metadata().ok())
-            .filter(|metadata| metadata.is_file())
-            .map(|metadata| metadata.len())
-            .sum()
-    })
 }
 
 #[cfg(test)]

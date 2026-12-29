@@ -1,5 +1,6 @@
 //! Single-file attachment backup container, independent of the workspace schema.
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -224,8 +225,15 @@ fn open_retained(source: &Path, relative: &str) -> Result<PathBuf, Error> {
     }
 }
 
+/// Small files are read once into a reused buffer instead of double-reading + ZeroBlob.
+const INLINE_PACK_MAX: u64 = 4 * 1024 * 1024;
+
 /// The caller holds the upload lock; ordinary writes can resume while bytes stream.
-pub(crate) fn pack(connection: &Connection, files: Vec<(String, PathBuf)>) -> Result<(), Error> {
+pub(crate) fn pack(
+    connection: &Connection,
+    files: Vec<(String, PathBuf)>,
+    verify: bool,
+) -> Result<(), Error> {
     let has_attachments = table_exists(connection, "attachments")?
         && connection.query_row("SELECT EXISTS(SELECT 1 FROM attachments)", [], |r| {
             r.get::<_, bool>(0)
@@ -239,6 +247,7 @@ pub(crate) fn pack(connection: &Connection, files: Vec<(String, PathBuf)>) -> Re
          INSERT INTO ticketd_backup_container VALUES (1, '');
          CREATE TABLE ticketd_backup_files(path TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, data BLOB NOT NULL);"
     )?;
+    let mut buffer = Vec::new();
     for (relative, source) in files {
         let path = open_retained(&source, &relative)?;
         let mut input = File::open(&path)?;
@@ -247,6 +256,21 @@ pub(crate) fn pack(connection: &Connection, files: Vec<(String, PathBuf)>) -> Re
             .ok()
             .filter(|_| size <= crate::attachments::MAX_BACKUP_FILE_BYTES)
             .ok_or_else(|| too_large(&tx, &relative, size))?;
+        if size <= INLINE_PACK_MAX {
+            buffer.clear();
+            let read = (&mut input).take(size.saturating_add(1)).read_to_end(&mut buffer)?;
+            if read as u64 != size {
+                return Err(Error::Backup(format!(
+                    "attachment changed during backup: {relative}"
+                )));
+            }
+            let hash = format!("{:x}", Sha256::digest(&buffer));
+            tx.prepare_cached(
+                "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![relative, size, hash, buffer.as_slice()])?;
+            continue;
+        }
         // The checksum is known before the row is written. Updating a row afterwards would
         // rewrite its whole blob and leave the old pages free, doubling the backup's size.
         let (hashed, hash) = transfer(&mut input, &mut std::io::sink())?;
@@ -255,7 +279,10 @@ pub(crate) fn pack(connection: &Connection, files: Vec<(String, PathBuf)>) -> Re
                 "attachment changed during backup: {relative}"
             )));
         }
-        tx.execute("INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)", params![relative, size, hash, ZeroBlob(blob_size)])?;
+        tx.prepare_cached(
+            "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute(params![relative, size, hash, ZeroBlob(blob_size)])?;
         let id = tx.last_insert_rowid();
         let mut blob = tx.blob_open(MAIN_DB, "ticketd_backup_files", "data", id, false)?;
         input.seek(SeekFrom::Start(0))?;
@@ -273,7 +300,10 @@ pub(crate) fn pack(connection: &Connection, files: Vec<(String, PathBuf)>) -> Re
         [inventory],
     )?;
     tx.commit()?;
-    validate(connection)
+    if verify {
+        validate(connection)?;
+    }
+    Ok(())
 }
 
 /// [`pack`] for a restore point: the files go into `store`, one file per distinct content, and
@@ -285,6 +315,7 @@ pub(crate) fn pack_external(
     store: &Path,
     kind: ExternalFiles,
     meter: Option<&Meter<'_>>,
+    verify: bool,
 ) -> Result<(), Error> {
     let version = match kind {
         ExternalFiles::Copied => SHARED_CONTAINER_VERSION,
@@ -334,15 +365,20 @@ pub(crate) fn pack_external(
                     "attachment changed during backup: {relative}"
                 )));
             }
+            // On macOS, sync_data() issues fsync(fd) without a per-file F_FULLFSYNC drive flush;
+            // sync_directory(store) below issues one F_FULLFSYNC before committing the inventory.
+            #[cfg(target_os = "macos")]
+            staged.as_file().sync_data()?;
+            #[cfg(not(target_os = "macos"))]
             staged.as_file().sync_all()?;
             staged
                 .persist(&shared)
                 .map_err(|error| Error::Directory(error.error))?;
         }
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO ticketd_backup_files(path, size_bytes, sha256, data) VALUES (?1, ?2, ?3, x'')",
-            params![relative, size, hash],
-        )?;
+        )?
+        .execute(params![relative, size, hash])?;
     }
     let inventory = inventory_digest(&tx)?;
     tx.execute(
@@ -351,7 +387,10 @@ pub(crate) fn pack_external(
     )?;
     tx.commit()?;
     sync_directory(store)?;
-    validate_metered(connection, meter)
+    if verify {
+        validate_metered(connection, meter)?;
+    }
+    Ok(())
 }
 
 /// How [`pack_external`] puts a file into the store.
@@ -461,13 +500,9 @@ pub(crate) fn validate_metered(
 ) -> Result<(), Error> {
     let version = container_version(connection)?;
     let packaged = version.is_some();
-    // A restore point's bytes are in files, which `visit_files` has just read to the end.
-    let held = if version.is_some_and(|v| v != CONTAINER_VERSION) {
-        ""
-    } else {
-        " AND length(data)=?2"
-    };
-    if packaged {
+    // `visit_files` reads every packaged blob or shared file to EOF and checks
+    // both `size_bytes` and `sha256`, so this map replaces per-row SQL checks.
+    let verified = if packaged {
         let expected: String = connection.query_row(
             "SELECT inventory_sha256 FROM ticketd_backup_container",
             [],
@@ -476,12 +511,20 @@ pub(crate) fn validate_metered(
         if inventory_digest(connection)? != expected {
             return Err(Error::Backup("retained attachment file inventory is incomplete or damaged; choose a complete backup. Nothing was restored".into()));
         }
-        visit_files(connection, None, meter)?;
+        visit_files(connection, None, meter)?
     } else if table_exists(connection, "ticketd_backup_files")? {
         return Err(Error::Backup(
             "attachment backup container header is missing".into(),
         ));
-    }
+    } else {
+        HashMap::new()
+    };
+    let present = |locator: &str, size: u64| {
+        packaged
+            && (verified.get(locator) == Some(&size)
+                || verified.get(&crate::attachment_cleanup::quarantine_locator(locator))
+                    == Some(&size))
+    };
     if table_exists(connection, "attachments")? {
         let has_purge =
             connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? >= 54;
@@ -512,11 +555,7 @@ pub(crate) fn validate_metered(
         // Files an Artifact version opens may no longer be the File's current contents.
         for (locator, size) in crate::artifacts::retained_locators(connection)? {
             checked_path(&locator)?;
-            let present = packaged && connection.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM ticketd_backup_files WHERE (path=?1 OR path=?3) AND size_bytes=?2{held})"),
-                params![locator, size, crate::attachment_cleanup::quarantine_locator(&locator)], |r| r.get::<_, bool>(0)
-            )?;
-            if !present {
+            if !present(&locator, size) {
                 return Err(Error::Backup(format!(
                     "missing Artifact member bytes: {locator}; choose a complete backup. Nothing was restored"
                 )));
@@ -529,11 +568,7 @@ pub(crate) fn validate_metered(
             let locator: String = row.get(1)?;
             let size: u64 = row.get(2)?;
             checked_path(&locator)?;
-            let present = packaged && connection.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM ticketd_backup_files WHERE (path=?1 OR path=?3) AND size_bytes=?2{held})"),
-                params![locator, size, crate::attachment_cleanup::quarantine_locator(&locator)], |r| r.get::<_, bool>(0)
-            )?;
-            if !present {
+            if !present(&locator, size) {
                 missing.push(name);
             }
         }
@@ -580,7 +615,7 @@ fn visit_files(
     connection: &Connection,
     destination: Option<&Path>,
     meter: Option<&Meter<'_>>,
-) -> Result<(), Error> {
+) -> Result<HashMap<String, u64>, Error> {
     let shared = match container_version(connection)? {
         Some(version) if version != CONTAINER_VERSION => Some(shared_files(connection, version)?),
         _ => None,
@@ -589,6 +624,7 @@ fn visit_files(
         "SELECT rowid, path, size_bytes, sha256 FROM ticketd_backup_files ORDER BY path",
     )?;
     let mut rows = query.query([])?;
+    let mut verified = HashMap::new();
     while let Some(row) = rows.next()? {
         let id: i64 = row.get(0)?;
         let path: String = row.get(1)?;
@@ -616,6 +652,11 @@ fn visit_files(
             }
             let mut output = File::options().write(true).create_new(true).open(&target)?;
             let result = transfer_metered(&mut source, &mut output, meter)?;
+            // On macOS, sync_data() issues fsync(fd) without a per-file F_FULLFSYNC drive flush;
+            // extract() issues one F_FULLFSYNC via sync_directory() before returning.
+            #[cfg(target_os = "macos")]
+            output.sync_data()?;
+            #[cfg(not(target_os = "macos"))]
             output.sync_all()?;
             result
         } else {
@@ -626,8 +667,9 @@ fn visit_files(
                 "missing or damaged attachment bytes: {path}; choose a complete backup"
             )));
         }
+        verified.insert(path, size);
     }
-    Ok(())
+    Ok(verified)
 }
 
 pub(crate) fn extract(connection: &Connection, destination: &Path) -> Result<(), Error> {

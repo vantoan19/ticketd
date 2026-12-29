@@ -15,7 +15,7 @@ use std::{
 use crate::{
     ChatJournalCutoff, Error, SettledChatJournalCutoff, UpgradeState, Workspace,
     backup_archive::{ExternalFiles, Meter, linked_store, pack, pack_external},
-    backup_review::{BackupCheck, Ladder, check_backup},
+    backup_review::{BackupCheck, Ladder, check_backup_metered},
 };
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,14 @@ pub(crate) fn copy(source: &Connection, destination: &mut Connection) -> Result<
     copy_metered(source, destination, None, false)
 }
 
+/// [`copy`] for an immutable source and private destination where no concurrent writer exists.
+pub(crate) fn copy_exclusive(
+    source: &Connection,
+    destination: &mut Connection,
+) -> Result<(), Error> {
+    copy_metered(source, destination, None, true)
+}
+
 /// [`copy`], counting the database bytes copied into `meter`. The pause between small steps lets
 /// other connections write meanwhile; `exclusive` is for a caller that holds the Workspace
 /// exclusively, so nothing can write and the copy runs in large steps without pausing.
@@ -48,7 +56,7 @@ fn copy_metered(
     let (pages_per_step, pause) = if exclusive {
         (2000, Duration::ZERO)
     } else {
-        (100, Duration::from_millis(25))
+        (250, Duration::from_millis(2))
     };
     let page_size = database_page_size(source)?;
     let backup = Backup::new(source, destination)?;
@@ -113,11 +121,19 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), Error> {
 }
 
 fn validate_against(connection: &Connection, ladder: Ladder) -> Result<(), Error> {
+    validate_against_metered(connection, ladder, None)
+}
+
+fn validate_against_metered(
+    connection: &Connection,
+    ladder: Ladder,
+    meter: Option<&Meter<'_>>,
+) -> Result<(), Error> {
     // A backup from before Efforts became Plans gets the legacy-schema message, not a missing table.
     if table_exists(connection, "efforts").unwrap_or(false) {
         return Err(Error::LegacyEffortWorkspace);
     }
-    let check = check_backup(connection, ladder)?;
+    let check = check_backup_metered(connection, ladder, meter)?;
     match &check {
         BackupCheck::Valid { .. } => Ok(()),
         BackupCheck::NewerFormat {
@@ -526,10 +542,11 @@ fn save_snapshot_packed_inner(
     let file_count = files.len() as u64;
     let had_files = !files.is_empty();
     let pack_started = Instant::now();
+    let verify = !check_schema;
     let result = match packing {
-        Packing::Embedded => pack(&destination, files),
+        Packing::Embedded => pack(&destination, files, verify),
         Packing::Shared(store) => {
-            pack_external(&destination, files, store, ExternalFiles::Copied, meter)
+            pack_external(&destination, files, store, ExternalFiles::Copied, meter, verify)
         }
         Packing::Linked(_) => pack_external(
             &destination,
@@ -537,12 +554,13 @@ fn save_snapshot_packed_inner(
             &staged_store,
             ExternalFiles::Linked,
             meter,
+            verify,
         ),
     }
     .and_then(|()| {
         if check_schema {
             // The ladder is not required of the live Workspace: see `Ladder::Unchecked`.
-            validate_against(&destination, Ladder::Unchecked)?;
+            validate_against_metered(&destination, Ladder::Unchecked, meter)?;
         }
         Ok(())
     });
