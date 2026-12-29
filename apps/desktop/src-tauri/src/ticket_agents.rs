@@ -15,13 +15,14 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::Serialize;
 use ticketd_chat_host::{Activity, ChatLive};
 use ticketd_core::{
     Chat, ChatInteractionKind, ChatInteractionState, ChatItem, ChatLinkKind, ChatOwner,
-    ChatSubAgent, ChatSubAgentState, ChatToolState, TicketWorkAttempt, TicketWorkState,
-    TicketWorkWorker, TicketWritingAgent, Workspace,
+    ChatSnapshot, ChatSubAgent, ChatSubAgentState, ChatToolState, TicketWorkAttempt,
+    TicketWorkState, TicketWorkWorker, TicketWritingAgent, Workspace,
 };
 
 use crate::chat_view::{
@@ -99,22 +100,21 @@ pub struct TicketAgentView {
 type Owner = (String, Option<String>);
 
 struct Facts {
-    chat: Chat,
+    snapshot: Arc<ChatSnapshot>,
     live: ChatLive,
     summary: Summary,
-    sub_agents: Vec<ChatSubAgent>,
-    items: Vec<ChatItem>,
     /// The pending requests by the sub-agent that asked (`None` is the main agent).
     requests: HashMap<Option<String>, PendingRequests>,
 }
 
 impl Facts {
     fn main_runs(&self) -> bool {
-        self.chat.active_turn.is_some() && self.live.activity != Activity::Idle
+        self.snapshot.chat.active_turn.is_some() && self.live.activity != Activity::Idle
     }
 
     fn running_sub_agents(&self) -> usize {
-        self.sub_agents
+        self.snapshot
+            .sub_agents
             .iter()
             .filter(|record| {
                 record
@@ -125,7 +125,7 @@ impl Facts {
     }
 
     fn view(&self, sub_agent: Option<&ChatSubAgent>) -> Option<TicketAgentView> {
-        let chat = &self.chat;
+        let chat = &self.snapshot.chat;
         let (started_at, model, title, doing) = match sub_agent {
             None => (
                 chat.active_turn.as_ref()?.started_at.clone(),
@@ -177,8 +177,12 @@ impl Facts {
 
     fn work_view(&self, work: &TicketWorkAttempt) -> Option<TicketAgentView> {
         let native = work.worker.sub_agent();
-        let sub_agent =
-            native.and_then(|id| self.sub_agents.iter().find(|record| record.native_id == id));
+        let sub_agent = native.and_then(|id| {
+            self.snapshot
+                .sub_agents
+                .iter()
+                .find(|record| record.native_id == id)
+        });
         if work.state == TicketWorkState::Finished {
             let owner = match native {
                 Some(_) => Some(sub_agent?),
@@ -200,15 +204,15 @@ impl Facts {
             id: work.id.clone(),
             chat_id: work.chat_id.clone(),
             started_agent_id: None,
-            retention: retention(&self.chat),
+            retention: retention(&self.snapshot.chat),
             chat_title: self.summary.title.clone(),
             sub_agent: native.map(str::to_owned),
-            harness_id: self.chat.harness.clone(),
-            harness_name: harness_name(&self.chat.harness).to_owned(),
+            harness_id: self.snapshot.chat.harness.clone(),
+            harness_name: harness_name(&self.snapshot.chat.harness).to_owned(),
             model: if unidentified {
                 None
             } else if let Some(sub_agent) = sub_agent {
-                sub_agent_model(sub_agent, &self.chat.harness, &self.live)
+                sub_agent_model(sub_agent, &self.snapshot.chat.harness, &self.live)
             } else {
                 main_agent_model(&self.live)
             },
@@ -231,17 +235,22 @@ impl Facts {
     /// What the main agent does now: its running Step, else that it waits for its
     /// sub-agents.
     fn doing(&self) -> Option<String> {
-        let turn = self.chat.active_turn.as_ref()?;
-        let step = self.items.iter().rev().find_map(|item| match item {
-            ChatItem::Tool(tool)
-                if tool.state == ChatToolState::Running
-                    && tool.owner == ChatOwner::Main
-                    && tool.turn_id.as_deref() == Some(turn.id.as_str()) =>
-            {
-                running_words(tool, &self.chat)
-            }
-            _ => None,
-        });
+        let turn = self.snapshot.chat.active_turn.as_ref()?;
+        let step = self
+            .snapshot
+            .items
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                ChatItem::Tool(tool)
+                    if tool.state == ChatToolState::Running
+                        && tool.owner == ChatOwner::Main
+                        && tool.turn_id.as_deref() == Some(turn.id.as_str()) =>
+                {
+                    running_words(tool, &self.snapshot.chat)
+                }
+                _ => None,
+            });
         step.or_else(|| match self.running_sub_agents() {
             0 => None,
             1 => Some("Waiting for 1 sub-agent".to_owned()),
@@ -251,6 +260,7 @@ impl Facts {
 }
 
 type Summarize<'a> = dyn Fn(&Chat, &ChatLive) -> Outcome<Summary> + 'a;
+type SnapshotLoader<'a> = dyn Fn(&str) -> Outcome<Arc<ChatSnapshot>> + 'a;
 
 /// Reads the agents of tickets from the Chats on this computer.
 pub struct Reader<'a> {
@@ -261,6 +271,8 @@ pub struct Reader<'a> {
     chats_by_ticket: HashMap<&'a str, Vec<&'a str>>,
     live: &'a HashMap<String, ChatLive>,
     summarize: &'a Summarize<'a>,
+    snapshot_loader: Option<&'a SnapshotLoader<'a>>,
+    ticket_references: HashMap<String, String>,
     facts: HashMap<String, Rc<Facts>>,
     work: Vec<TicketWorkAttempt>,
     owners: HashSet<Owner>,
@@ -319,12 +331,24 @@ impl<'a> Reader<'a> {
             chats_by_ticket,
             live,
             summarize,
+            snapshot_loader: None,
+            ticket_references: HashMap::new(),
             facts: HashMap::new(),
             work,
             owners,
             writers: HashMap::new(),
             has_running_linked_sub_agents: None,
         })
+    }
+
+    pub fn with_snapshot_loader(mut self, loader: &'a SnapshotLoader<'a>) -> Self {
+        self.snapshot_loader = Some(loader);
+        self
+    }
+
+    pub fn with_ticket_references(mut self, references: HashMap<String, String>) -> Self {
+        self.ticket_references = references;
+        self
     }
 
     fn facts(&mut self, chat: &Chat) -> Outcome<Rc<Facts>> {
@@ -336,24 +360,26 @@ impl<'a> Reader<'a> {
             .get(&chat.id)
             .cloned()
             .unwrap_or_else(ChatLive::idle);
-        let snapshot = self.workspace.chat_snapshot(&chat.id, SUMMARY_ITEMS)?;
+        let snapshot = match self.snapshot_loader {
+            Some(loader) => loader(&chat.id)?,
+            None => Arc::new(self.workspace.chat_snapshot(&chat.id, SUMMARY_ITEMS)?),
+        };
         let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents);
         // A request still waiting keeps its asker, however much history came after it.
         let outside = live_requests_outside(self.workspace, &chat.id, &live, &snapshot.items)?;
         for request in &outside {
             tracker.note(request);
         }
+        let pending = requests(
+            &snapshot.chat,
+            &live,
+            snapshot.items.iter().chain(&outside),
+            &tracker,
+        );
         let facts = Rc::new(Facts {
-            requests: requests(
-                &snapshot.chat,
-                &live,
-                snapshot.items.iter().chain(&outside),
-                &tracker,
-            ),
+            requests: pending,
             summary: (self.summarize)(chat, &live)?,
-            sub_agents: snapshot.sub_agents,
-            items: snapshot.items,
-            chat: snapshot.chat,
+            snapshot,
             live,
         });
         self.facts.insert(chat.id.clone(), facts.clone());
@@ -425,6 +451,7 @@ impl<'a> Reader<'a> {
             let view = match &native {
                 None => facts.main_runs().then(|| facts.view(None)).flatten(),
                 Some(native) => facts
+                    .snapshot
                     .sub_agents
                     .iter()
                     .find(|record| &record.native_id == native)
@@ -469,17 +496,34 @@ impl<'a> Reader<'a> {
                 .get(&chat.id)
                 .is_some_and(|live| !live.interactions.is_empty())
         };
+        let mut uncached_chats: Vec<Chat> = Vec::new();
         for chat in self
             .chats
             .iter()
             .filter(|chat| chat.active_turn.is_some() || asked(chat))
         {
+            let mut chat_has_uncached_ticket = false;
             for link in &chat.links {
                 if link.kind != ChatLinkKind::Ticket || tickets.contains_key(&link.id) {
                     continue;
                 }
-                if let Some(reference) = self.workspace.ticket_reference_of(&link.id)? {
-                    tickets.insert(link.id.clone(), reference);
+                if let Some(reference) = self.ticket_references.get(&link.id) {
+                    tickets.insert(link.id.clone(), reference.clone());
+                } else {
+                    chat_has_uncached_ticket = true;
+                }
+            }
+            if chat_has_uncached_ticket {
+                uncached_chats.push(chat.clone());
+            }
+        }
+        if !uncached_chats.is_empty() {
+            for chat_tickets in self.workspace.chat_list_tickets(&uncached_chats)? {
+                for ticket in chat_tickets {
+                    self.ticket_references
+                        .entry(ticket.id.clone())
+                        .or_insert_with(|| ticket.reference.clone());
+                    tickets.entry(ticket.id).or_insert(ticket.reference);
                 }
             }
         }
@@ -494,13 +538,21 @@ impl<'a> Reader<'a> {
         }
         self.has_running_linked_sub_agents = Some(has_running_linked);
         for attempt in &self.work {
-            if !tickets.contains_key(&attempt.ticket_id)
-                && let Some(reference) = self.workspace.ticket_reference_of(&attempt.ticket_id)?
-            {
-                tickets.insert(attempt.ticket_id.clone(), reference);
+            if !tickets.contains_key(&attempt.ticket_id) {
+                if let Some(reference) = self.ticket_references.get(&attempt.ticket_id) {
+                    tickets.insert(attempt.ticket_id.clone(), reference.clone());
+                } else if let Some(reference) =
+                    self.workspace.ticket_reference_of(&attempt.ticket_id)?
+                {
+                    tickets.insert(attempt.ticket_id.clone(), reference);
+                }
             }
         }
-        self.writers = self.workspace.writing_agents_at_work(&tickets)?;
+        self.writers = if tickets.is_empty() {
+            HashMap::new()
+        } else {
+            self.workspace.writing_agents_at_work(&tickets)?
+        };
         let mut all = Vec::new();
         for (id, reference) in tickets {
             let agents = self.agents(&id, &reference)?;

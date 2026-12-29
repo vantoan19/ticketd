@@ -1273,6 +1273,7 @@ struct SummaryHints<'a> {
     folder_available: Option<bool>,
     history: Option<Arc<RowHistory>>,
     tracked_main_turn: Option<bool>,
+    checked: Option<Option<String>>,
 }
 
 fn resolve_folder_availability(
@@ -1652,25 +1653,481 @@ fn join_response_text(first: &str, next: &str) -> String {
     format!("{first}{gap}{next}")
 }
 
-struct Sha256Writer(sha2::Sha256);
+struct DualHasher {
+    a: std::collections::hash_map::DefaultHasher,
+    b: std::collections::hash_map::DefaultHasher,
+}
 
-impl std::io::Write for Sha256Writer {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        use sha2::Digest;
-        self.0.update(buf);
-        Ok(buf.len())
+impl DualHasher {
+    fn new() -> Self {
+        use std::collections::hash_map::RandomState;
+        use std::hash::BuildHasher;
+        use std::sync::OnceLock;
+        static SEEDS: OnceLock<(RandomState, RandomState)> = OnceLock::new();
+        let (sa, sb) = SEEDS.get_or_init(|| (RandomState::new(), RandomState::new()));
+        Self {
+            a: sa.build_hasher(),
+            b: sb.build_hasher(),
+        }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn finish(self) -> (u64, u64) {
+        use std::hash::Hasher;
+        (self.a.finish(), self.b.finish())
+    }
+
+    fn tag(&mut self, tag: u8) {
+        use std::hash::Hasher;
+        self.a.write_u8(tag);
+        self.b.write_u8(tag);
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        use std::hash::Hasher;
+        self.a.write_usize(bytes.len());
+        self.a.write(bytes);
+        self.b.write_usize(bytes.len());
+        self.b.write(bytes);
+    }
+
+    fn write_str(&mut self, s: &str) {
+        self.write_bytes(s.as_bytes());
+    }
+
+    fn write_usize(&mut self, v: usize) {
+        use std::hash::Hasher;
+        self.a.write_usize(v);
+        self.b.write_usize(v);
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        use std::hash::Hasher;
+        self.a.write_u64(v);
+        self.b.write_u64(v);
+    }
+
+    fn write_i64(&mut self, v: i64) {
+        use std::hash::Hasher;
+        self.a.write_i64(v);
+        self.b.write_i64(v);
+    }
+
+    fn write_u128(&mut self, v: u128) {
+        use std::hash::Hasher;
+        self.a.write_u128(v);
+        self.b.write_u128(v);
+    }
+
+    fn write_i128(&mut self, v: i128) {
+        use std::hash::Hasher;
+        self.a.write_i128(v);
+        self.b.write_i128(v);
+    }
+}
+
+#[derive(Debug)]
+struct HashSerializeError;
+
+impl std::fmt::Display for HashSerializeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("hash serialization failed")
+    }
+}
+
+impl std::error::Error for HashSerializeError {}
+
+impl serde::ser::Error for HashSerializeError {
+    fn custom<T: std::fmt::Display>(_msg: T) -> Self {
+        Self
+    }
+}
+
+impl serde::Serializer for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+    type SerializeSeq = Self;
+    type SerializeTuple = Self;
+    type SerializeTupleStruct = Self;
+    type SerializeTupleVariant = Self;
+    type SerializeMap = Self;
+    type SerializeStruct = Self;
+    type SerializeStructVariant = Self;
+
+    fn serialize_bool(self, v: bool) -> Result<Self::Ok, Self::Error> {
+        self.tag(1);
+        self.tag(u8::from(v));
+        Ok(())
+    }
+
+    fn serialize_i8(self, v: i8) -> Result<Self::Ok, Self::Error> {
+        self.tag(2);
+        self.write_i64(i64::from(v));
+        Ok(())
+    }
+
+    fn serialize_i16(self, v: i16) -> Result<Self::Ok, Self::Error> {
+        self.tag(3);
+        self.write_i64(i64::from(v));
+        Ok(())
+    }
+
+    fn serialize_i32(self, v: i32) -> Result<Self::Ok, Self::Error> {
+        self.tag(4);
+        self.write_i64(i64::from(v));
+        Ok(())
+    }
+
+    fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
+        self.tag(5);
+        self.write_i64(v);
+        Ok(())
+    }
+
+    fn serialize_i128(self, v: i128) -> Result<Self::Ok, Self::Error> {
+        self.tag(6);
+        self.write_i128(v);
+        Ok(())
+    }
+
+    fn serialize_u8(self, v: u8) -> Result<Self::Ok, Self::Error> {
+        self.tag(7);
+        self.write_u64(u64::from(v));
+        Ok(())
+    }
+
+    fn serialize_u16(self, v: u16) -> Result<Self::Ok, Self::Error> {
+        self.tag(8);
+        self.write_u64(u64::from(v));
+        Ok(())
+    }
+
+    fn serialize_u32(self, v: u32) -> Result<Self::Ok, Self::Error> {
+        self.tag(9);
+        self.write_u64(u64::from(v));
+        Ok(())
+    }
+
+    fn serialize_u64(self, v: u64) -> Result<Self::Ok, Self::Error> {
+        self.tag(10);
+        self.write_u64(v);
+        Ok(())
+    }
+
+    fn serialize_u128(self, v: u128) -> Result<Self::Ok, Self::Error> {
+        self.tag(11);
+        self.write_u128(v);
+        Ok(())
+    }
+
+    fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
+        self.tag(12);
+        self.write_u64(u64::from(v.to_bits()));
+        Ok(())
+    }
+
+    fn serialize_f64(self, v: f64) -> Result<Self::Ok, Self::Error> {
+        self.tag(13);
+        self.write_u64(v.to_bits());
+        Ok(())
+    }
+
+    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
+        self.tag(14);
+        self.write_u64(u64::from(v as u32));
+        Ok(())
+    }
+
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        self.tag(15);
+        self.write_str(v);
+        Ok(())
+    }
+
+    fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        self.tag(16);
+        self.write_bytes(v);
+        Ok(())
+    }
+
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(17);
+        Ok(())
+    }
+
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<Self::Ok, Self::Error> {
+        self.tag(18);
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(19);
+        Ok(())
+    }
+
+    fn serialize_unit_struct(self, name: &'static str) -> Result<Self::Ok, Self::Error> {
+        self.tag(20);
+        self.write_str(name);
+        Ok(())
+    }
+
+    fn serialize_unit_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.tag(21);
+        self.write_str(name);
+        self.write_u64(u64::from(variant_index));
+        self.write_str(variant);
+        Ok(())
+    }
+
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.tag(22);
+        self.write_str(name);
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.tag(23);
+        self.write_str(name);
+        self.write_u64(u64::from(variant_index));
+        self.write_str(variant);
+        value.serialize(self)
+    }
+
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        self.tag(24);
+        Ok(self)
+    }
+
+    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        self.tag(25);
+        self.write_usize(len);
+        Ok(self)
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        self.tag(26);
+        self.write_str(name);
+        self.write_usize(len);
+        Ok(self)
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        self.tag(27);
+        self.write_str(name);
+        self.write_u64(u64::from(variant_index));
+        self.write_str(variant);
+        self.write_usize(len);
+        Ok(self)
+    }
+
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        self.tag(28);
+        Ok(self)
+    }
+
+    fn serialize_struct(
+        self,
+        name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        self.tag(29);
+        self.write_str(name);
+        Ok(self)
+    }
+
+    fn serialize_struct_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        self.tag(30);
+        self.write_str(name);
+        self.write_u64(u64::from(variant_index));
+        self.write_str(variant);
+        Ok(self)
+    }
+
+    fn collect_str<T: ?Sized + std::fmt::Display>(
+        self,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        use std::fmt::Write as _;
+        struct HashFmt<'a> {
+            hasher: &'a mut DualHasher,
+            len: usize,
+        }
+        impl std::fmt::Write for HashFmt<'_> {
+            fn write_str(&mut self, s: &str) -> std::fmt::Result {
+                use std::hash::Hasher;
+                self.len = self.len.saturating_add(s.len());
+                self.hasher.a.write(s.as_bytes());
+                self.hasher.b.write(s.as_bytes());
+                Ok(())
+            }
+        }
+        self.tag(31);
+        let mut fmt = HashFmt {
+            hasher: self,
+            len: 0,
+        };
+        write!(fmt, "{value}").map_err(|_| HashSerializeError)?;
+        let len = fmt.len;
+        self.write_usize(len);
+        self.tag(0xfe);
         Ok(())
     }
 }
 
-fn item_digest(item: &Item) -> Option<[u8; 32]> {
-    use sha2::Digest;
-    let mut writer = Sha256Writer(sha2::Sha256::new());
-    serde_json::to_writer(&mut writer, item).ok()?;
-    Some(writer.0.finalize().into())
+impl serde::ser::SerializeSeq for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.tag(0x80);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x81);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.tag(0x82);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x83);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.tag(0x84);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x85);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.tag(0x86);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x87);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeMap for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), Self::Error> {
+        self.tag(0x88);
+        key.serialize(&mut **self)
+    }
+
+    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.tag(0x89);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x8a);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStruct for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.tag(0x8b);
+        self.write_str(key);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x8c);
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStructVariant for &mut DualHasher {
+    type Ok = ();
+    type Error = HashSerializeError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.tag(0x8d);
+        self.write_str(key);
+        value.serialize(&mut **self)
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.tag(0x8e);
+        Ok(())
+    }
+}
+
+fn item_digest(item: &Item) -> Option<(u64, u64)> {
+    let mut hasher = DualHasher::new();
+    item.serialize(&mut hasher).ok()?;
+    Some(hasher.finish())
 }
 
 /// What a view's feed remembers between updates.
@@ -1688,9 +2145,9 @@ struct View {
     records: HashMap<String, ChatItem>,
     state: ChatState,
     sequence: u64,
-    /// SHA-256 digest of the JSON last sent under each item id, so unchanged items are skipped
-    /// without retaining cloned `serde_json::Value` trees.
-    sent: HashMap<String, [u8; 32]>,
+    /// 128-bit digest of the item last sent under each item id, so unchanged items are skipped
+    /// without retaining cloned `serde_json::Value` trees or formatting JSON.
+    sent: HashMap<String, (u64, u64)>,
     /// Last known Workspace data, also used to project live state during contention.
     around: Surroundings,
     around_stale: bool,
@@ -1749,7 +2206,7 @@ struct BuiltRows {
     sequence: i64,
     projects: Arc<Vec<Project>>,
     users: Arc<Vec<Chat>>,
-    rows: HashMap<String, BuiltRow>,
+    rows: HashMap<String, Arc<BuiltRow>>,
     row_ids: Vec<String>,
     trashed_ids: Vec<String>,
     overview: Overview,
@@ -1761,6 +2218,24 @@ struct BuiltRow {
     live: ChatLive,
     checked: Option<String>,
     summary: Summary,
+    ticket_references: Vec<(String, String)>,
+}
+
+/// Cached `all_sub_agent_link_pairs()` keyed by `(workspace generation, chat_change_sequence)`.
+#[derive(Default)]
+struct CachedSubAgentLinks {
+    valid: bool,
+    workspace: String,
+    sequence: i64,
+    pairs: SubAgentLinkDigest,
+}
+
+/// Cached bounded `ChatSnapshot`s for active Chats keyed by `(workspace generation, sequence)`.
+#[derive(Default)]
+struct CachedSnapshots {
+    workspace: String,
+    sequence: i64,
+    by_chat: HashMap<String, Arc<ticketd_core::ChatSnapshot>>,
 }
 
 /// What each Chat's latest history says for its row, kept until the Chat is written again.
@@ -1835,8 +2310,12 @@ pub struct Chats {
     live_profiles: Mutex<LiveProfiles>,
     /// Signals the desktop harness usage scheduler when focus or host state moves.
     usage_wake: watch::Sender<u64>,
+    /// Wakes the idle advice tending loop when host or advice state moves.
+    advice_wake: tokio::sync::Notify,
     built_rows: Mutex<BuiltRows>,
     row_histories: Mutex<RowHistories>,
+    sub_agent_links: Mutex<CachedSubAgentLinks>,
+    active_snapshots: Mutex<CachedSnapshots>,
     projects: watch::Sender<Arc<Vec<Project>>>,
     projects_loaded: AtomicBool,
     /// How often this service borrowed the workspace, for tests that bound it.
@@ -1872,10 +2351,17 @@ impl Drop for RestoreAdmission<'_> {
             host.monitor().resume_usage_after_invalidation();
         }
         self.0.wake_usage();
+        self.0.wake_advice();
     }
 }
 
-type OverviewDigestParts = (Overview, Vec<Summary>, Vec<Summary>, Option<Arc<Vec<Chat>>>);
+struct OverviewDigestResult {
+    overview: Overview,
+    rows: Vec<Summary>,
+    trashed: Vec<Summary>,
+    users: Arc<Vec<Chat>>,
+    cursor: (String, i64),
+}
 
 impl Chats {
     #[cfg(test)]
@@ -1922,8 +2408,11 @@ impl Chats {
             locator,
             live_profiles: Mutex::default(),
             usage_wake: watch::channel(0).0,
+            advice_wake: tokio::sync::Notify::new(),
             built_rows: Mutex::default(),
             row_histories: Mutex::default(),
+            sub_agent_links: Mutex::default(),
+            active_snapshots: Mutex::default(),
             projects: watch::channel(Arc::new(Vec::new())).0,
             projects_loaded: AtomicBool::new(false),
             #[cfg(test)]
@@ -2091,6 +2580,7 @@ impl Chats {
         *host = Some(started.clone());
         drop(host);
         self.wake_usage();
+        self.wake_advice();
         Ok((started, generation))
     }
 
@@ -2127,26 +2617,26 @@ impl Chats {
     }
 
     pub(crate) fn live(&self, chat_id: &str) -> ChatLive {
-        self.live_states()
-            .remove(chat_id)
+        self.started_host()
+            .map(|host| host.live_for(chat_id))
             .unwrap_or_else(ChatLive::idle)
     }
 
     /// Chats with work in progress or a request waiting, which Quit or closing would affect.
     pub fn working(&self) -> usize {
-        self.live_states()
-            .into_values()
-            .filter(|live| live.activity != Activity::Idle)
-            .count()
+        self.started_host()
+            .map(|host| host.working_count())
+            .unwrap_or(0)
     }
 
     /// What quitting would stop now.
     /// Runs are read from the Workspace, so one between agents counts too; when it
     /// cannot be read, every live Chat counts as a Chat rather than nothing at all.
     pub fn stopping(&self) -> Stopping {
-        let mut live = self.live_states();
-        // A background task keeps running with the Chat idle; Quit stops it, so it counts.
-        live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
+        let mut live = self
+            .started_host()
+            .map(|host| host.stopping_chat_ids())
+            .unwrap_or_default();
         let going = self
             .workspace()
             .ok()
@@ -2180,9 +2670,10 @@ impl Chats {
     /// Reads what closing the window needs in a single Workspace checkout:
     /// `(stopping, automations_on, continues_scheduled)`.
     pub fn close_check(&self) -> (Stopping, bool, bool) {
-        let mut live = self.live_states();
-        // A background task keeps running with the Chat idle; Quit stops it, so it counts.
-        live.retain(|_, live| live.activity != Activity::Idle || live.background_tasks > 0);
+        let mut live = self
+            .started_host()
+            .map(|host| host.stopping_chat_ids())
+            .unwrap_or_default();
         let (going, automations_on, continues_scheduled) = self
             .workspace()
             .ok()
@@ -2235,6 +2726,8 @@ impl Chats {
         // Views read a new snapshot: their cursors belong to the replaced records.
         lock(&self.feeds).clear();
         lock(&self.checked).clear();
+        *lock(&self.sub_agent_links) = CachedSubAgentLinks::default();
+        *lock(&self.active_snapshots) = CachedSnapshots::default();
         reconciled
     }
 
@@ -2644,26 +3137,29 @@ impl Chats {
         } else {
             workspace.main_turn_has_ticket_work_batch(&turn_pairs)?
         };
+        let checked_snapshot = lock(&self.checked).clone();
+        let idle = ChatLive::idle();
         for (((chat, tickets), available), history) in chats
             .iter()
             .zip(tickets)
             .zip(folder_available)
             .zip(histories)
         {
-            let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
+            let chat_live = live.get(&chat.id).unwrap_or(&idle);
             let tracked_main_turn =
                 history.latest_turn.is_some() && tracked_turns.contains(&chat.id);
             summaries.push(self.summary_with(
                 workspace,
                 chat,
                 projects,
-                &live,
+                chat_live,
                 SummaryHints {
                     tickets: Some(tickets),
                     cursor: Some((&generation, sequence)),
                     folder_available: Some(available),
                     history: Some(history),
                     tracked_main_turn: Some(tracked_main_turn),
+                    checked: Some(checked_snapshot.get(&chat.id).cloned()),
                 },
             )?);
         }
@@ -2777,6 +3273,10 @@ impl Chats {
                 None => false,
             },
         };
+        let checked_turn = match hints.checked {
+            Some(checked) => checked,
+            None => self.checked(&chat.id),
+        };
         let mut summary = chat_view::summary(
             chat,
             live,
@@ -2785,7 +3285,7 @@ impl Chats {
                 workspace,
                 chat,
                 projects,
-                self.checked(&chat.id),
+                checked_turn,
                 live,
                 &self.missing_folders,
                 RowInputs {
@@ -2805,6 +3305,79 @@ impl Chats {
         Ok(summary)
     }
 
+    fn sub_agent_link_pairs_in(
+        &self,
+        workspace: &Workspace,
+        generation: &str,
+        sequence: i64,
+    ) -> Result<SubAgentLinkDigest, ticketd_core::Error> {
+        {
+            let cached = lock(&self.sub_agent_links);
+            if cached.valid && cached.workspace == generation && cached.sequence == sequence {
+                return Ok(cached.pairs.clone());
+            }
+        }
+        let pairs = workspace.all_sub_agent_link_pairs()?;
+        let mut cached = lock(&self.sub_agent_links);
+        if !cached.valid || cached.workspace != generation || sequence >= cached.sequence {
+            *cached = CachedSubAgentLinks {
+                valid: true,
+                workspace: generation.to_owned(),
+                sequence,
+                pairs: pairs.clone(),
+            };
+        }
+        Ok(pairs)
+    }
+
+    fn active_snapshot_with_cursor(
+        &self,
+        workspace: &Workspace,
+        chat_id: &str,
+        generation: &str,
+        sequence: i64,
+    ) -> Outcome<Arc<ticketd_core::ChatSnapshot>> {
+        {
+            let cached = lock(&self.active_snapshots);
+            if cached.workspace == generation
+                && cached.sequence == sequence
+                && let Some(snapshot) = cached.by_chat.get(chat_id)
+            {
+                return Ok(Arc::clone(snapshot));
+            }
+        }
+        let snapshot = Arc::new(workspace.chat_snapshot(chat_id, SUMMARY_ITEMS)?);
+        let mut cached = lock(&self.active_snapshots);
+        if cached.workspace != generation || sequence > cached.sequence {
+            cached.workspace = generation.to_owned();
+            cached.sequence = sequence;
+            cached.by_chat.clear();
+        }
+        if cached.workspace == generation && cached.sequence == sequence {
+            cached
+                .by_chat
+                .insert(chat_id.to_owned(), Arc::clone(&snapshot));
+        }
+        Ok(snapshot)
+    }
+
+    fn ticket_references_for_cursor(
+        &self,
+        generation: &str,
+        sequence: i64,
+    ) -> HashMap<String, String> {
+        let built = lock(&self.built_rows);
+        if built.valid && built.workspace == generation && built.sequence == sequence {
+            built
+                .rows
+                .values()
+                .flat_map(|row| row.ticket_references.iter().cloned())
+                .collect()
+        } else {
+            HashMap::new()
+        }
+    }
+
     /// The counts, the rows outside the trash, and the trashed rows. Only the Chats
     /// written since the last call, or whose live state moved, are read again; the
     /// others keep the row built before. A list row may lag a change outside its Chat,
@@ -2812,8 +3385,8 @@ impl Chats {
     pub fn overview_digest(&self) -> Outcome<(Overview, Vec<Summary>, Vec<Summary>)> {
         let workspace = self.workspace()?;
         let live = self.live_states();
-        let (overview, rows, trashed, _) = self.overview_digest_in(&workspace, &live)?;
-        Ok((overview, rows, trashed))
+        let digest = self.overview_digest_in(&workspace, &live)?;
+        Ok((digest.overview, digest.rows, digest.trashed))
     }
 
     /// Reads the overview counts/rows, ticket labels, and (when requested) sub-agent link
@@ -2822,15 +3395,20 @@ impl Chats {
     pub fn overview_bundle(&self, include_sub_agent_links: bool) -> Outcome<OverviewBundle> {
         let workspace = self.workspace()?;
         let live = self.live_states();
-        let (overview, rows, trashed, maybe_users) = self.overview_digest_in(&workspace, &live)?;
+        let digest = self.overview_digest_in(&workspace, &live)?;
+        let (generation, sequence) = digest.cursor;
         let ticket_agents = (|| -> Outcome<TicketAgentDigest> {
-            let chats = match maybe_users {
-                Some(users) => users,
-                None => Arc::new(folder_users(&workspace)?),
-            };
-            let summary_by_id: HashMap<&str, &Summary> =
-                rows.iter().map(|row| (row.id.as_str(), row)).collect();
+            let chats = digest.users;
+            let summary_by_id: HashMap<&str, &Summary> = digest
+                .rows
+                .iter()
+                .map(|row| (row.id.as_str(), row))
+                .collect();
             let projects = self.projects_for(&workspace)?;
+            let ticket_references = self.ticket_references_for_cursor(&generation, sequence);
+            let load_snapshot = |chat_id: &str| {
+                self.active_snapshot_with_cursor(&workspace, chat_id, &generation, sequence)
+            };
             let summarize = |chat: &Chat, chat_live: &ChatLive| {
                 if let Some(existing) = summary_by_id.get(chat.id.as_str()) {
                     return Ok((*existing).clone());
@@ -2843,16 +3421,22 @@ impl Chats {
                     SummaryHints::default(),
                 )
             };
-            ticket_agents::Reader::new(&workspace, &chats, &live, &summarize)?.all()
+            ticket_agents::Reader::new(&workspace, &chats, &live, &summarize)?
+                .with_snapshot_loader(&load_snapshot)
+                .with_ticket_references(ticket_references)
+                .all()
         })()
         .ok();
         let sub_agent_links = include_sub_agent_links
-            .then(|| workspace.all_sub_agent_link_pairs().ok())
+            .then(|| {
+                self.sub_agent_link_pairs_in(&workspace, &generation, sequence)
+                    .ok()
+            })
             .flatten();
         Ok(OverviewBundle {
-            overview,
-            rows,
-            trashed,
+            overview: digest.overview,
+            rows: digest.rows,
+            trashed: digest.trashed,
             ticket_agents,
             sub_agent_links,
         })
@@ -2887,15 +3471,26 @@ impl Chats {
                 overview: None,
             };
         }
-        let labels = self
-            .with_ticket_agents(&workspace, |reader| reader.all())
-            .ok();
-        let sub_agent_links = workspace.all_sub_agent_link_pairs().ok();
+        let cursor = workspace.chat_change_cursor().ok();
+        let labels = match &cursor {
+            Some((generation, sequence)) => self
+                .with_ticket_agents_at(&workspace, generation, *sequence, |reader| reader.all())
+                .ok(),
+            None => self
+                .with_ticket_agents(&workspace, |reader| reader.all())
+                .ok(),
+        };
+        let sub_agent_links = match &cursor {
+            Some((generation, sequence)) => self
+                .sub_agent_link_pairs_in(&workspace, generation, *sequence)
+                .ok(),
+            None => workspace.all_sub_agent_link_pairs().ok(),
+        };
         let overview = if needs_overview(&labels, &sub_agent_links) {
             let live = self.live_states();
             self.overview_digest_in(&workspace, &live)
                 .ok()
-                .map(|(overview, _, _, _)| overview)
+                .map(|digest| digest.overview)
         } else {
             None
         };
@@ -2925,7 +3520,7 @@ impl Chats {
         &self,
         workspace: &Workspace,
         live: &HashMap<String, ChatLive>,
-    ) -> Outcome<OverviewDigestParts> {
+    ) -> Outcome<OverviewDigestResult> {
         let projects = self.projects.borrow().clone();
         // Read first: a write after it is caught by the next call.
         let (generation, sequence) = workspace.chat_change_cursor()?;
@@ -2956,12 +3551,13 @@ impl Chats {
                     .iter()
                     .filter_map(|id| built.rows.get(id).map(|row| row.summary.clone()))
                     .collect();
-                return Ok((
-                    built.overview.clone(),
+                return Ok(OverviewDigestResult {
+                    overview: built.overview.clone(),
                     rows,
                     trashed,
-                    Some(Arc::clone(&built.users)),
-                ));
+                    users: Arc::clone(&built.users),
+                    cursor: (generation, sequence),
+                });
             }
             let prev_rows = if built.workspace == generation {
                 built.rows.clone()
@@ -2981,10 +3577,12 @@ impl Chats {
         let trashed = workspace.list_chats(ChatListFilter::Trashed)?;
         let mut stale_chats = Vec::new();
         for chat in users.iter().chain(trashed.iter()) {
-            let chat_live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
-            let checked = self.checked(&chat.id);
+            let chat_live = live.get(&chat.id).unwrap_or(&idle);
+            let checked = checked_snapshot.get(&chat.id).map(String::as_str);
             let fresh = prev_rows.get(&chat.id).is_some_and(|row| {
-                !changed.contains(&chat.id) && row.live == chat_live && row.checked == checked
+                !changed.contains(&chat.id)
+                    && row.live == *chat_live
+                    && row.checked.as_deref() == checked
             });
             if !fresh {
                 stale_chats.push(chat.clone());
@@ -3009,46 +3607,86 @@ impl Chats {
                 .map(|(available, chat)| (chat.id.clone(), available))
                 .collect()
         };
-        let mut kept = HashMap::new();
+        let mut stale_histories: HashMap<String, Arc<RowHistory>> =
+            HashMap::with_capacity(stale_chats.len());
+        for chat in &stale_chats {
+            let history =
+                self.row_history_with_cursor(workspace, &chat.id, &generation, sequence)?;
+            stale_histories.insert(chat.id.clone(), history);
+        }
+        let turn_pairs: Vec<(&str, &str)> = stale_chats
+            .iter()
+            .filter_map(|chat| {
+                stale_histories
+                    .get(&chat.id)
+                    .and_then(|history| history.latest_turn.as_deref())
+                    .map(|turn| (chat.id.as_str(), turn))
+            })
+            .collect();
+        let tracked_turns = if turn_pairs.is_empty() {
+            HashSet::new()
+        } else {
+            workspace.main_turn_has_ticket_work_batch(&turn_pairs)?
+        };
+        let mut kept: HashMap<String, Arc<BuiltRow>> =
+            HashMap::with_capacity(users.len() + trashed.len());
         let mut row = |chat: &Chat| -> Outcome<Summary> {
-            let live = live.get(&chat.id).cloned().unwrap_or_else(ChatLive::idle);
-            let checked = self.checked(&chat.id);
-            let summary = match prev_rows.remove(&chat.id) {
-                Some(mut row)
+            let chat_live = live.get(&chat.id).unwrap_or(&idle);
+            let checked = checked_snapshot.get(&chat.id).map(String::as_str);
+            let built_row = match prev_rows.remove(&chat.id) {
+                Some(mut row_arc)
                     if !changed.contains(&chat.id)
-                        && row.live == live
-                        && row.checked == checked =>
+                        && row_arc.live == *chat_live
+                        && row_arc.checked.as_deref() == checked =>
                 {
                     if projects_changed {
-                        row.summary.project = chat_project(chat, &projects);
+                        let new_project = chat_project(chat, &projects);
+                        if row_arc.summary.project != new_project {
+                            Arc::make_mut(&mut row_arc).summary.project = new_project;
+                        }
                     }
-                    row.summary
+                    row_arc
                 }
                 _ => {
                     let tickets = stale_tickets.remove(&chat.id);
+                    let ticket_references = tickets
+                        .as_ref()
+                        .map(|list| {
+                            list.iter()
+                                .map(|ticket| (ticket.id.clone(), ticket.reference.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let folder_available = stale_folders.remove(&chat.id);
-                    self.summary_with(
+                    let history = stale_histories.remove(&chat.id);
+                    let tracked_main_turn = history.as_ref().map(|history| {
+                        history.latest_turn.is_some() && tracked_turns.contains(&chat.id)
+                    });
+                    let checked_owned = checked.map(str::to_owned);
+                    let summary = self.summary_with(
                         workspace,
                         chat,
                         &projects,
-                        &live,
+                        chat_live,
                         SummaryHints {
                             tickets,
                             cursor: Some((&generation, sequence)),
                             folder_available,
-                            ..SummaryHints::default()
+                            history,
+                            tracked_main_turn,
+                            checked: Some(checked_owned.clone()),
                         },
-                    )?
+                    )?;
+                    Arc::new(BuiltRow {
+                        live: chat_live.clone(),
+                        checked: checked_owned,
+                        summary,
+                        ticket_references,
+                    })
                 }
             };
-            kept.insert(
-                chat.id.clone(),
-                BuiltRow {
-                    live,
-                    checked,
-                    summary: summary.clone(),
-                },
-            );
+            let summary = built_row.summary.clone();
+            kept.insert(chat.id.clone(), built_row);
             Ok(summary)
         };
         let row_ids: Vec<String> = users.iter().map(|chat| chat.id.clone()).collect();
@@ -3061,7 +3699,7 @@ impl Chats {
         if built.workspace != generation || sequence >= built.sequence {
             *built = BuiltRows {
                 valid: true,
-                workspace: generation,
+                workspace: generation.clone(),
                 sequence,
                 projects,
                 users: Arc::clone(&users),
@@ -3071,7 +3709,13 @@ impl Chats {
                 overview: overview.clone(),
             };
         }
-        Ok((overview, rows, trashed, Some(users)))
+        Ok(OverviewDigestResult {
+            overview,
+            rows,
+            trashed,
+            users,
+            cursor: (generation, sequence),
+        })
     }
 
     /// The agents at work on one ticket (the ticket's label), in the order it reads them.
@@ -3104,20 +3748,42 @@ impl Chats {
         workspace: &Workspace,
         read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
     ) -> Outcome<T> {
-        let live = self.live_states();
         let (generation, sequence) = workspace.chat_change_cursor()?;
+        self.with_ticket_agents_at(workspace, &generation, sequence, read)
+    }
+
+    fn with_ticket_agents_at<T>(
+        &self,
+        workspace: &Workspace,
+        generation: &str,
+        sequence: i64,
+        read: impl FnOnce(&mut ticket_agents::Reader<'_>) -> Outcome<T>,
+    ) -> Outcome<T> {
+        let live = self.live_states();
         let projects = self.projects_for(workspace)?;
-        let cached_users = {
+        let (cached_users, ticket_references) = {
             let built = lock(&self.built_rows);
-            (built.valid && built.workspace == generation && built.sequence == sequence)
-                .then(|| Arc::clone(&built.users))
+            if built.valid && built.workspace == generation && built.sequence == sequence {
+                let refs = built
+                    .rows
+                    .values()
+                    .flat_map(|row| row.ticket_references.iter().cloned())
+                    .collect();
+                (Some(Arc::clone(&built.users)), refs)
+            } else {
+                (None, HashMap::new())
+            }
         };
         let chats = match cached_users {
             Some(users) => users,
             None => Arc::new(folder_users(workspace)?),
         };
+        let checked_snapshot = lock(&self.checked).clone();
+        let load_snapshot = |chat_id: &str| {
+            self.active_snapshot_with_cursor(workspace, chat_id, generation, sequence)
+        };
         let summarize = |chat: &Chat, chat_live: &ChatLive| {
-            let checked = self.checked(&chat.id);
+            let checked = checked_snapshot.get(&chat.id).map(String::as_str);
             let cached = {
                 let built = lock(&self.built_rows);
                 if built.valid
@@ -3126,7 +3792,7 @@ impl Chats {
                     && Arc::ptr_eq(&built.projects, &projects)
                 {
                     built.rows.get(&chat.id).and_then(|row| {
-                        (row.live == *chat_live && row.checked == checked)
+                        (row.live == *chat_live && row.checked.as_deref() == checked)
                             .then(|| row.summary.clone())
                     })
                 } else {
@@ -3147,15 +3813,17 @@ impl Chats {
                 chat_live,
                 SummaryHints {
                     tickets,
-                    cursor: Some((&generation, sequence)),
+                    cursor: Some((generation, sequence)),
                     folder_available: None,
+                    checked: Some(checked.map(str::to_owned)),
                     ..SummaryHints::default()
                 },
             )
         };
-        read(&mut ticket_agents::Reader::new(
-            workspace, &chats, &live, &summarize,
-        )?)
+        let mut reader = ticket_agents::Reader::new(workspace, &chats, &live, &summarize)?
+            .with_snapshot_loader(&load_snapshot)
+            .with_ticket_references(ticket_references);
+        read(&mut reader)
     }
 
     /// Fresh Active and Archived Chat lists from a single summary pass per distinct Chat.
@@ -3238,6 +3906,10 @@ impl Chats {
 
     fn wake_usage(&self) {
         self.usage_wake.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    pub(super) fn wake_advice(&self) {
+        self.advice_wake.notify_one();
     }
 
     fn catalog(&self) -> Vec<Harness> {
@@ -5114,7 +5786,7 @@ impl Chats {
         let problem = match &status {
             Some(ReviewHandoff::Queued { chat_id }) => self
                 .started_host()
-                .and_then(|host| host.live().remove(chat_id))
+                .map(|host| host.live_for(chat_id))
                 .and_then(|live| match live.problem? {
                     ChatProblem::OpenFailed { problem, .. } => Some(problem.message),
                     ChatProblem::DispatchRefused { detail }
@@ -5618,10 +6290,9 @@ impl Chats {
 
     pub async fn resume_queue(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         // Also brings back the advice and discussion requests a quit interrupted.
-        Ok(self
-            .advice(self.host_async().await?)
-            .resume(chat_id)
-            .await?)
+        let result = self.advice(self.host_async().await?).resume(chat_id).await;
+        self.wake_advice();
+        Ok(result?)
     }
 
     /// Sends one queued message now, alone; see `ChatHost::send_queued_now`.
@@ -5635,7 +6306,9 @@ impl Chats {
 
     pub async fn stop(self: &Arc<Self>, chat_id: &str) -> Outcome<()> {
         // A Stop wins over a late answer: nothing of this Chat publishes after it.
-        Ok(self.advice(self.host_async().await?).stop(chat_id).await?)
+        let result = self.advice(self.host_async().await?).stop(chat_id).await;
+        self.wake_advice();
+        Ok(result?)
     }
 
     /// Sends the person's text to one sub-agent in the live session.
@@ -5844,15 +6517,40 @@ impl Chats {
         let chats = Arc::clone(self);
         let changed = blocking(move || -> Outcome<_> {
             let mut workspace = chats.workspace()?;
-            let mut changed = Vec::new();
-            for chat in folder_users(&workspace)? {
-                let missing = !workspace.chat_execution_folder_available(&chat)?;
-                if note_folder(&chats.missing_folders, &chat.id, missing) {
-                    workspace.mark_chat_changed(&chat.id)?;
-                    changed.push(chat.id);
-                }
+            let (generation, sequence) = workspace.chat_change_cursor()?;
+            let cached_users = {
+                let built = lock(&chats.built_rows);
+                (built.valid && built.workspace == generation && built.sequence == sequence)
+                    .then(|| Arc::clone(&built.users))
+            };
+            let users = match cached_users {
+                Some(users) => users,
+                None => Arc::new(folder_users(&workspace)?),
+            };
+            if users.is_empty() {
+                return Ok(Vec::new());
             }
-            Ok(changed)
+            let available = resolve_folder_availability(&workspace, &users)?;
+            let flipped: Vec<String> = {
+                let mut missing_folders = lock(&chats.missing_folders);
+                users
+                    .iter()
+                    .zip(available)
+                    .filter_map(|(chat, is_available)| {
+                        let missing = !is_available;
+                        let flipped = if missing {
+                            missing_folders.insert(chat.id.clone())
+                        } else {
+                            missing_folders.remove(&chat.id)
+                        };
+                        flipped.then(|| chat.id.clone())
+                    })
+                    .collect()
+            };
+            for chat_id in &flipped {
+                workspace.mark_chat_changed(chat_id)?;
+            }
+            Ok(flipped)
         })
         .await
         .map_err(|error| failed(error.to_string()))??;

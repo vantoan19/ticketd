@@ -376,7 +376,7 @@ struct TerminalSession {
     /// Serializes IPC event delivery (replay in `attach`/`restart` vs. live reader/exit
     /// emits) without holding `inner` during base64 encoding or channel writes.
     /// Lock order when both are acquired: `emit_lock` -> (`sessions`) -> `inner`.
-    emit_lock: Mutex<()>,
+    emit_lock: tokio::sync::Mutex<()>,
 }
 
 impl TerminalSession {
@@ -768,7 +768,7 @@ impl TerminalRegistry {
                 sink_generation: 0,
                 live: Arc::clone(&live),
             }),
-            emit_lock: Mutex::new(()),
+            emit_lock: tokio::sync::Mutex::new(()),
         });
 
         let info = session.info();
@@ -807,10 +807,7 @@ impl TerminalRegistry {
     ) -> Result<TerminalInfo, BridgeFailure> {
         let session = self.get_session(id)?;
         crate::command_dispatch::blocking(move || -> Result<TerminalInfo, BridgeFailure> {
-            let _emit = session
-                .emit_lock
-                .lock()
-                .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+            let _emit = session.emit_lock.blocking_lock();
             let (info, replay) = {
                 let mut inner = session
                     .inner
@@ -952,10 +949,7 @@ impl TerminalRegistry {
         });
 
         let info = {
-            let _emit = session
-                .emit_lock
-                .lock()
-                .map_err(|_| BridgeFailure::plain("Terminal session state was poisoned"))?;
+            let _emit = session.emit_lock.lock().await;
             let swapped =
                 {
                     // Swap in the new shell only while the session is still registered: if it
@@ -1453,10 +1447,7 @@ fn emit_terminal_chunk(
     title_update: Option<String>,
 ) {
     let data_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let _emit = session
-        .emit_lock
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _emit = session.emit_lock.blocking_lock();
     let sent = sink(TerminalStreamEvent::Output {
         id: id.clone(),
         data_base64,
@@ -1606,7 +1597,11 @@ fn start_session_tasks(
                 }
             }
 
-            emit_terminal_chunk(&emitter_session, &sink, id, &bytes, title_update);
+            let session_for_emit = Arc::clone(&emitter_session);
+            let _ = tokio::task::spawn_blocking(move || {
+                emit_terminal_chunk(&session_for_emit, &sink, id, &bytes, title_update);
+            })
+            .await;
             last_emit = Some(tokio::time::Instant::now());
         }
         let _ = reader_done_tx.send(());
@@ -1617,10 +1612,7 @@ fn start_session_tasks(
         let _ = tokio::time::timeout(READER_DRAIN_TIMEOUT, reader_done_rx).await;
 
         {
-            let _emit = session
-                .emit_lock
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let _emit = session.emit_lock.lock().await;
             let exit_event = {
                 let mut inner = session.inner.lock().unwrap_or_else(PoisonError::into_inner);
                 if Arc::ptr_eq(&inner.live, &live) {

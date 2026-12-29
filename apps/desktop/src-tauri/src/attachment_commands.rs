@@ -471,7 +471,7 @@ pub fn set_attachment_upload_limit(bytes: u64) -> Result<(), BridgeFailure> {
 }
 
 #[tauri::command]
-pub async fn capture_attachment(
+pub fn capture_attachment(
     webview: tauri::Webview,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Attachment, BridgeFailure> {
@@ -495,7 +495,6 @@ pub async fn capture_attachment(
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Screenshot capture requires a binary payload".into());
     };
-    let bytes = bytes.clone();
     let Metadata {
         filename,
         request_id,
@@ -503,35 +502,30 @@ pub async fn capture_attachment(
         destination,
     } = metadata;
     let progress = Some(progress.channel_on(webview));
-    let (guard, canceled) = start_upload(&request_id)?;
-    blocking(move || {
-        let _guard = guard;
-        open_workspace()
-            .and_then(|mut w| {
-                if let Some(destination) = destination {
-                    let transport = crate::sync_commands::shared_google_transport();
-                    let provider = ticketd_core::drive::GoogleDrive::new(
-                        &destination.connection_id,
-                        &ticketd_core::drive::PlatformCredentialStore,
-                        transport,
-                    );
-                    return w.upload_drive_bytes(
-                        &request_id,
-                        &filename,
-                        &bytes,
-                        &destination,
-                        &provider,
-                        |copied, total| report_progress(&progress, &canceled, copied, total),
-                    );
-                }
-                w.import_attachment_bytes(&request_id, &filename, &bytes, |copied, total| {
-                    report_progress(&progress, &canceled, copied, total)
-                })
+    let (_guard, canceled) = start_upload(&request_id)?;
+    open_workspace()
+        .and_then(|mut w| {
+            if let Some(destination) = destination {
+                let transport = crate::sync_commands::shared_google_transport();
+                let provider = ticketd_core::drive::GoogleDrive::new(
+                    &destination.connection_id,
+                    &ticketd_core::drive::PlatformCredentialStore,
+                    transport,
+                );
+                return w.upload_drive_bytes(
+                    &request_id,
+                    &filename,
+                    bytes,
+                    &destination,
+                    &provider,
+                    |copied, total| report_progress(&progress, &canceled, copied, total),
+                );
+            }
+            w.import_attachment_bytes(&request_id, &filename, bytes, |copied, total| {
+                report_progress(&progress, &canceled, copied, total)
             })
-            .map_err(BridgeFailure::from)
-    })
-    .await
-    .map_err(BridgeFailure::from)?
+        })
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -1021,7 +1015,7 @@ pub fn resolve_attachment_uri(uri: String) -> Result<ResolvedAttachment, BridgeF
 command_family![
     upload_drive_file,
     import_attachment,
-    capture_attachment,
+    capture_attachment: blocking,
     cancel_attachment_upload,
     attachment_upload_limit: blocking,
     attachment_workspace_id: blocking,

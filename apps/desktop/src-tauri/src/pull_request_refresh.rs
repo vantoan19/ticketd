@@ -33,47 +33,59 @@ impl Default for ForegroundTicket {
 }
 
 pub(crate) fn start(app: AppHandle) {
-    let spawned = std::thread::Builder::new()
-        .name("pull-request-refresh".into())
-        .spawn(move || {
-            let state = app.state::<ForegroundTicket>();
-            let mut seen = 0;
-            let mut last_error = None;
-            loop {
-                let reference = state
-                    .reference
-                    .lock()
-                    .ok()
-                    .and_then(|current| current.clone());
-                match open_workspace().and_then(|workspace| {
+    tauri::async_runtime::spawn(async move {
+        let mut foreground_changed = app.state::<ForegroundTicket>().changed.subscribe();
+        let mut workspace_changed = wake::CHANGED.subscribe();
+        let mut last_error = None;
+        loop {
+            foreground_changed.borrow_and_update();
+            workspace_changed.borrow_and_update();
+            let reference = app
+                .state::<ForegroundTicket>()
+                .reference
+                .lock()
+                .ok()
+                .and_then(|current| current.clone());
+            let progress_app = app.clone();
+            let result = blocking(move || {
+                open_workspace().and_then(|workspace| {
                     workspace
                         .refresh_linked_pull_requests_with_progress(reference.as_deref(), || {
-                            notify(&app)
+                            notify(&progress_app)
                         })
-                }) {
-                    Ok(changed) => {
-                        last_error = None;
-                        if changed {
-                            notify(&app);
-                        }
-                    }
-                    Err(error) => {
-                        let kind = error.kind().code();
-                        if last_error != Some(kind) {
-                            tracing::debug!(
-                                error_kind = kind,
-                                "pull request refresh could not run"
-                            );
-                        }
-                        last_error = Some(kind);
+                })
+            })
+            .await;
+            let wait = match result {
+                Ok(Ok(changed)) => {
+                    last_error = None;
+                    if changed {
+                        notify(&app);
+                        POLL
+                    } else {
+                        wake::IDLE
                     }
                 }
-                state.changed.wait(&mut seen, POLL);
+                Ok(Err(error)) => {
+                    let kind = error.kind().code();
+                    if last_error != Some(kind) {
+                        tracing::debug!(error_kind = kind, "pull request refresh could not run");
+                    }
+                    last_error = Some(kind);
+                    wake::IDLE
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "pull request refresh task stopped unexpectedly");
+                    wake::IDLE
+                }
+            };
+            tokio::select! {
+                Ok(()) = foreground_changed.changed() => {}
+                Ok(()) = workspace_changed.changed() => {}
+                () = tokio::time::sleep(wait) => {}
             }
-        });
-    if let Err(error) = spawned {
-        tracing::warn!(%error, "could not start periodic pull request refresh");
-    }
+        }
+    });
 }
 
 fn notify(app: &AppHandle) {
