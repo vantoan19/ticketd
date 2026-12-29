@@ -468,6 +468,7 @@ export const ticketdCallSchema = z.object({
   ]),
   words: z.array(ticketdWordSchema),
   connector: z.string().optional(),
+  recovery: z.enum(["connect", "sign_in_again"]).optional(),
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
@@ -977,6 +978,25 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     folder: z.string().nullish(),
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
+    connector_approval: z
+      .object({
+        place: z.string(),
+        before: z.string().nullable(),
+        exact: z.string(),
+        preview: z
+          .discriminatedUnion("kind", [
+            z.object({
+              kind: z.literal("page"),
+              title: z.string(),
+              markdown: z.string(),
+            }),
+            z.object({ kind: z.literal("comment"), markdown: z.string() }),
+            z.object({ kind: z.literal("change"), replacement: z.string() }),
+            z.object({ kind: z.literal("delete") }),
+          ])
+          .optional(),
+      })
+      .optional(),
   }),
   z.object({
     ...item,

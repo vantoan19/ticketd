@@ -281,6 +281,41 @@ pub struct RequestPart {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectorApprovalView {
+    pub place: String,
+    pub before: Option<String>,
+    pub exact: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ConnectorApprovalPreviewView>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectorApprovalPreviewView {
+    Page { title: String, markdown: String },
+    Comment { markdown: String },
+    Change { replacement: String },
+    Delete,
+}
+
+impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
+    for ConnectorApprovalPreviewView
+{
+    fn from(preview: ticketd_core::connector_calls::ConnectorApprovalPreview) -> Self {
+        use ticketd_core::connector_calls::ConnectorApprovalPreview;
+        match preview {
+            ConnectorApprovalPreview::Page { title, markdown } => Self::Page { title, markdown },
+            ConnectorApprovalPreview::Comment { markdown } => Self::Comment { markdown },
+            ConnectorApprovalPreview::Change { replacement } => Self::Change { replacement },
+            ConnectorApprovalPreview::Delete => Self::Delete,
+        }
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Item {
     User {
@@ -406,6 +441,9 @@ pub enum Item {
         folder: Option<String>,
         /// A command that only calls ticketd, as sentences after the title.
         ticketd: Option<Vec<Call>>,
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connector_approval: Option<ConnectorApprovalView>,
     },
     Marker {
         id: String,
@@ -2170,8 +2208,10 @@ pub type Decided = HashMap<String, String>;
 
 /// An answered approval's decision as its step's tooltip says it.
 fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
-    if interaction.kind != ChatInteractionKind::Approval
-        || interaction.state != ChatInteractionState::Answered
+    if !matches!(
+        interaction.kind,
+        ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval
+    ) || interaction.state != ChatInteractionState::Answered
     {
         return None;
     }
@@ -2282,7 +2322,11 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         .iter()
         .find(|request| request.interaction_id == interaction.id)
         .filter(|_| interaction.state == ChatInteractionState::Pending);
-    let approval = interaction.kind == ChatInteractionKind::Approval;
+    let connector = ticketd_core::connector_calls::ConnectorApproval::stored(interaction);
+    let approval = matches!(
+        interaction.kind,
+        ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval
+    );
     let state = match (interaction.state, asked) {
         (ChatInteractionState::Answered, _) => "answered",
         (ChatInteractionState::Pending, Some(_)) => "pending",
@@ -2323,7 +2367,17 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         (false, _) if pending => (by("is asking you"), prompt),
         (false, _) => (by("asked you"), prompt),
     };
-    let (options, free_text) = match asked.map(|request| &request.kind) {
+    let (title, subject) = connector.as_ref().map_or((title, subject), |approval| {
+        let verb = if pending { "wants to" } else { "asked to" };
+        (
+            format!(
+                "{} {verb} {} in {}",
+                approval.asker, approval.action, approval.service
+            ),
+            None,
+        )
+    });
+    let (mut options, free_text) = match asked.map(|request| &request.kind) {
         Some(InteractionKind::Approval { decisions, .. }) => (
             decisions.iter().copied().map(approval_option).collect(),
             false,
@@ -2350,6 +2404,11 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         },
         None => (Vec::new(), false),
     };
+    if connector.is_some()
+        && let Some(decline) = options.iter_mut().find(|option| option.id == "deny")
+    {
+        decline.label = "Decline".into();
+    }
     let parts = match asked.map(|request| &request.kind) {
         Some(InteractionKind::Question { questions }) => match questions.as_slice() {
             [] => None,
@@ -2383,17 +2442,25 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         owner,
         request: if approval { "approval" } else { "question" },
         title,
-        reason: interaction
-            .reason
-            .clone()
-            .filter(|reason| !reason.is_empty()),
+        reason: match &connector {
+            Some(approval) => approval.prior_uncertain.then(|| {
+                "An earlier change here was not confirmed. Check the current content before allowing another change.".into()
+            }),
+            None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
+        },
+        connector_approval: connector.map(|approval| ConnectorApprovalView {
+            place: approval.place,
+            before: approval.before,
+            exact: approval.exact,
+            preview: approval.preview.map(Into::into),
+        }),
         options,
         free_text,
         parts,
         state,
         outcome,
         answer: response.filter(|_| !approval).map(str::to_owned),
-        folded: approval && state == "answered",
+        folded: interaction.kind == ChatInteractionKind::Approval && state == "answered",
         at: interaction.asked_at.clone().unwrap_or_default(),
         resolved_at: interaction.resolved_at.clone(),
         command: step
@@ -4171,7 +4238,7 @@ pub fn sub_agent_summary<'a>(
             _ => None,
         });
         match pending_kind {
-            Some(ChatInteractionKind::Approval) => {
+            Some(ChatInteractionKind::Approval | ChatInteractionKind::ConnectorApproval) => {
                 row.status.rank = Rank::Approval;
                 row.status.word = "Approval needed".to_owned();
                 row.status.label = "Approval needed".to_owned();
@@ -4642,6 +4709,7 @@ mod tests {
             tool: "read_note".into(),
             target: "Launch checklist".into(),
             why: None,
+            recovery: None,
         })
         .expect("the call record serializes");
         let mut observed = tool(STEP_RECORD, &input, ChatToolState::Completed, None);

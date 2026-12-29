@@ -1,5 +1,7 @@
 //! Durable ownership of a connector change, independent of the command awaiting it.
 
+use std::borrow::Cow;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -86,6 +88,49 @@ pub(super) const MIGRATION: Migration = Migration {
     ],
 };
 
+/// An adapter's offline rendering of the normalized input.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConnectorApprovalPreview {
+    Page { title: String, markdown: String },
+    Comment { markdown: String },
+    Change { replacement: String },
+    Delete,
+}
+
+/// What the person reviews for one exact invocation. The JSON is the normalized
+/// tool input after defaults, not an abbreviated preview or the original command.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorApproval {
+    pub call_id: Uuid,
+    pub asker: String,
+    pub service: String,
+    pub action: String,
+    pub place: String,
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ConnectorApprovalPreview>,
+    pub exact: String,
+    pub prior_uncertain: bool,
+}
+
+impl ConnectorApproval {
+    pub fn interaction_id(&self) -> String {
+        approval_id(&self.call_id.to_string())
+    }
+
+    pub fn stored(interaction: &crate::ChatInteraction) -> Option<Self> {
+        if interaction.kind != crate::ChatInteractionKind::ConnectorApproval {
+            return None;
+        }
+        serde_json::from_str(interaction.reason.as_deref()?).ok()
+    }
+}
+
+fn approval_id(call_id: &str) -> String {
+    format!("connector-approval:{call_id}")
+}
+
 #[derive(Clone)]
 pub struct ChangeOwner {
     pub chat_id: String,
@@ -109,7 +154,7 @@ pub struct NewChange {
 }
 
 pub enum ChangeStart {
-    Opened,
+    Opened { prior_uncertain: bool },
     Reused,
     Blocked,
     Unavailable,
@@ -122,11 +167,11 @@ pub enum ChangeEnd {
         truncated: bool,
     },
     NotMade {
-        why: &'static str,
+        why: Cow<'static, str>,
         next: &'static str,
     },
     NotConfirmed {
-        why: &'static str,
+        why: Cow<'static, str>,
     },
 }
 
@@ -205,11 +250,12 @@ impl Workspace {
                         call.participant_id, call.owner.run_id, call.agent_id, call.advice_lead_chat_id,
                         call.target, call.owner.generation, call.fingerprint, call.place],
             )?;
-            if blocked_at(db, &id, call.connector, &call.place, false)? {
+            let prior_uncertain = blocked_at(db, &id, call.connector, &call.place, false)?;
+            if prior_uncertain && call.owner.run_id.is_some() {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(ChangeStart::Blocked);
             }
-            Ok(ChangeStart::Opened)
+            Ok(ChangeStart::Opened { prior_uncertain })
         })
     }
 
@@ -217,6 +263,7 @@ impl Workspace {
     pub fn claim_connector_change(
         &mut self,
         call: &NewChange,
+        approval: &ConnectorApproval,
         still_current: impl FnOnce() -> bool,
     ) -> Result<bool, Error> {
         self.chat_write(|db| {
@@ -225,7 +272,17 @@ impl Workspace {
                 return Ok(false);
             }
             let id = call.id.to_string();
-            if blocked_at(db, &id, call.connector, &call.place, true)? {
+            let approved: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1
+                  AND chat_id = ?2 AND kind = 'connector_approval'
+                  AND state = 'answered' AND response = 'allow' AND reason = ?3)",
+                params![approval.interaction_id(), call.owner.chat_id, serde_json::to_string(approval)?],
+                |row| row.get(0),
+            )?;
+            if approval.call_id != call.id || !approved {
+                return Ok(false);
+            }
+            if !approval.prior_uncertain && blocked_at(db, &id, call.connector, &call.place, true)? {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(false);
             }
@@ -367,7 +424,7 @@ struct Terminal {
     answer: Option<String>,
     link: Option<String>,
     truncated: bool,
-    why: Option<&'static str>,
+    why: Option<Cow<'static, str>>,
     next: Option<&'static str>,
 }
 
@@ -378,7 +435,7 @@ impl Terminal {
             answer: None,
             link: None,
             truncated: false,
-            why: Some(APPROVAL_WHY),
+            why: Some(APPROVAL_WHY.into()),
             next: Some(UNKNOWN_NEXT),
         }
     }
@@ -456,7 +513,8 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         connector,
         tool,
         target,
-        why: end.why.map(str::to_owned),
+        why: end.why.as_ref().map(ToString::to_string),
+        recovery: None,
     };
     crate::chats::observe(
         db,
@@ -481,7 +539,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         "Connector change ({}) at {}: {label}. {}",
         step.connector,
         step.target,
-        end.why.unwrap_or_default()
+        end.why.as_deref().unwrap_or_default()
     );
     db.execute(
         "INSERT INTO chat_later_notes VALUES (?1, ?2, ?3)",
@@ -491,25 +549,49 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
 }
 
 fn recover(db: &Connection, restored: bool) -> Result<(), Error> {
-    let mut query =
-        db.prepare("SELECT id, state FROM connector_calls WHERE state IN ('waiting','sending')")?;
+    let mut query = db.prepare(
+        "SELECT id, state, chat_id FROM connector_calls WHERE state IN ('waiting','sending')",
+    )?;
     let open = query
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, state) in open {
+    for (id, state, chat_id) in open {
+        let interaction_id = approval_id(&id);
+        let pending: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1 AND chat_id = ?2
+                 AND kind = 'connector_approval' AND state = 'pending')",
+            params![interaction_id, chat_id],
+            |row| row.get(0),
+        )?;
+        if pending {
+            crate::chats::observe(
+                db,
+                &chat_id,
+                ChatObservation::InteractionResolved {
+                    interaction_id,
+                    state: crate::ChatInteractionState::Expired,
+                    response: None,
+                },
+                None,
+            )?;
+        }
         let end = if restored {
             ChangeEnd::NotConfirmed {
-                why: "The backup was saved before this change finished.",
+                why: "The backup was saved before this change finished.".into(),
             }
         } else if state == "sending" {
             ChangeEnd::NotConfirmed {
-                why: "ticketd closed before this change was confirmed.",
+                why: "ticketd closed before this change was confirmed.".into(),
             }
         } else {
             ChangeEnd::NotMade {
-                why: "ticketd closed before sending this change.",
+                why: "ticketd closed before sending this change.".into(),
                 next: "Open the Workspace and make a new call if needed.",
             }
         };

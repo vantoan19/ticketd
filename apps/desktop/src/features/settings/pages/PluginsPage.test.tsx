@@ -171,6 +171,24 @@ test.each([
   ).toBeTruthy();
 });
 
+test("an ended Linear sign-in can be renewed from the top of Plugins", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce([
+    github,
+    { ...linear, status: "sign_in_again" },
+  ]);
+  render(<PluginsPage onOpenSourceControl={vi.fn()} />);
+  const action = await screen.findByRole("button", { name: "Sign in again" });
+  const directory = screen.getByRole("list", { name: "Connectors" });
+  expect(
+    action.compareDocumentPosition(directory) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(action);
+  expect(
+    screen.getByRole("dialog", { name: "Sign in again to Linear" }),
+  ).toBeTruthy();
+});
+
 test("a saved keychain lock can be refreshed from Linear’s detail without disconnecting", async () => {
   const account = { name: "Sample Viewer", details: "Sample Studio" };
   vi.mocked(invoke)
@@ -269,7 +287,7 @@ test("browser sign-in discloses the discovered host, can open again, and ends in
   const success = within(
     await screen.findByRole("dialog", { name: "Connected to Linear" }),
   );
-  fireEvent.click(success.getByRole("button", { name: "Close", exact: true }));
+  fireEvent.click(success.getByRole("button", { name: "Close" }));
   expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Disconnect…" }));
   const confirm = within(

@@ -1,0 +1,516 @@
+use super::*;
+use ticketd_core::connector_calls::ConnectorApproval;
+
+pub(super) enum RequestSource {
+    Harness {
+        generation: RuntimeGeneration,
+        request: NativeRequestId,
+    },
+    Part {
+        admission: crate::CallerAdmission,
+        reply: Reply<ApprovalDecision>,
+    },
+}
+
+impl RequestSource {
+    pub(super) fn is_harness(&self) -> bool {
+        matches!(self, Self::Harness { .. })
+    }
+
+    pub(super) fn generation(&self) -> Option<RuntimeGeneration> {
+        match self {
+            Self::Harness { generation, .. } => Some(*generation),
+            Self::Part { .. } => None,
+        }
+    }
+}
+
+impl Supervisor {
+    pub(super) async fn ask_connector_approval(
+        &mut self,
+        admission: crate::CallerAdmission,
+        approval: ConnectorApproval,
+        reply: Reply<ApprovalDecision>,
+    ) {
+        if self.unattended.is_some()
+            || admission.identity().run_id.is_some()
+            || admission.identity().chat_id != self.chat_id
+            || admission.with_original_stops(|| ()).is_err()
+            || self.interactions.len() >= 8
+        {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        }
+        let id = approval.interaction_id();
+        if self.interactions.contains_key(&id) {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        }
+        let prompt = format!(
+            "{} wants to {} in {}",
+            approval.asker, approval.action, approval.service
+        );
+        let reason = match serde_json::to_string(&approval) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let _ = reply.send(Err(HostError::Core(error.into())));
+                return;
+            }
+        };
+        let chat = self.chat_id.clone();
+        let interaction_id = id.clone();
+        let written = self
+            .write_workspace_command(move |core| {
+                core.record_chat_observations(
+                    &chat,
+                    vec![ChatObservation::InteractionRequested {
+                        interaction_id,
+                        turn_id: None,
+                        owner: ChatOwner::Main,
+                        kind: ChatInteractionKind::ConnectorApproval,
+                        native_request_id: None,
+                        prompt,
+                        reason: Some(reason),
+                        tool_id: None,
+                    }],
+                )
+            })
+            .await;
+        if let Err(error) = written {
+            let _ = reply.send(Err(error));
+            return;
+        }
+        self.interactions.insert(
+            id,
+            LiveRequest {
+                from: RequestSource::Part { admission, reply },
+                turn_id: None,
+                owner: ChatOwner::Main,
+                kind: InteractionKind::approval(
+                    Some(&approval.action),
+                    None,
+                    "Connector change",
+                    vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+                ),
+                answering: None,
+            },
+        );
+        self.expire_stopped_questions();
+    }
+
+    async fn respond_to_part(&mut self, id: String, answer: InteractionAnswer, reply: Reply<()>) {
+        let InteractionAnswer::Approval(
+            decision @ (ApprovalDecision::Allow | ApprovalDecision::Deny),
+        ) = answer
+        else {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        };
+        self.expire_stopped_questions();
+        let Some(LiveRequest {
+            from: RequestSource::Part { admission, .. },
+            answering,
+            ..
+        }) = self.interactions.get_mut(&id)
+        else {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        };
+        let admission = admission.clone();
+        let chat = self.chat_id.clone();
+        let interaction_id = id.clone();
+        let response = match decision {
+            ApprovalDecision::Allow => "allow",
+            _ => "deny",
+        };
+        *answering = Some(response.into());
+        let saved = self
+            .write_workspace_command(move |core| {
+                if admission.with_original_stops(|| ()).is_err() {
+                    return Ok(false);
+                }
+                core.record_chat_observations(
+                    &chat,
+                    vec![ChatObservation::InteractionResolved {
+                        interaction_id,
+                        state: ChatInteractionState::Answered,
+                        response: Some(response.into()),
+                    }],
+                )?;
+                Ok(true)
+            })
+            .await;
+        if matches!(&saved, Ok(true)) {
+            if let Some(LiveRequest {
+                from: RequestSource::Part { reply: waiting, .. },
+                ..
+            }) = self.interactions.remove(&id)
+            {
+                let _ = waiting.send(Ok(decision));
+            }
+        } else if let Some(live) = self.interactions.get_mut(&id) {
+            live.answering = None;
+        }
+        self.expire_stopped_questions();
+        let _ = reply.send(saved.and_then(|yes| {
+            if yes {
+                Ok(())
+            } else {
+                Err(HostError::InteractionExpired)
+            }
+        }));
+    }
+
+    pub(super) fn expire_stopped_questions(&mut self) {
+        self.expire_questions_where(|admission| admission.with_original_stops(|| ()).is_err());
+    }
+
+    pub(super) fn expire_part_questions(&mut self) {
+        self.expire_questions_where(|_| true);
+    }
+
+    fn expire_questions_where(&mut self, should_expire: impl Fn(&crate::CallerAdmission) -> bool) {
+        let mut expired = Vec::new();
+        self.interactions.retain(|id, live| {
+            if let RequestSource::Part { admission, .. } = &live.from
+                && live.answering.is_none()
+                && should_expire(admission)
+            {
+                expired.push(ChatObservation::InteractionResolved {
+                    interaction_id: id.clone(),
+                    state: ChatInteractionState::Expired,
+                    response: None,
+                });
+                return false;
+            }
+            true
+        });
+        self.record_if_any(expired);
+    }
+
+    /// Only a request in the live registry, issued by the current runtime and not yet
+    /// answered, can receive an answer.
+    pub(super) async fn respond(
+        &mut self,
+        interaction_id: String,
+        answer: InteractionAnswer,
+        reply: Reply<()>,
+    ) {
+        if self
+            .interactions
+            .get(&interaction_id)
+            .is_some_and(|live| !live.from.is_harness())
+        {
+            self.respond_to_part(interaction_id, answer, reply).await;
+            return;
+        }
+        let current = self.runtime.as_ref().map(|runtime| runtime.generation);
+        let live = self.interactions.get_mut(&interaction_id).filter(|live| {
+            live.from.generation() == current && live.from.is_harness() && live.answering.is_none()
+        });
+        let (Some(live), Some(runtime)) = (live, &self.runtime) else {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        };
+        // The harness still holds the native request if it refuses a mismatched answer.
+        if matches!(live.kind, InteractionKind::NativeApproval { .. })
+            && !matches!(answer, InteractionAnswer::NativeApproval(_))
+        {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        }
+        let response = match &answer {
+            InteractionAnswer::Approval(ApprovalDecision::Allow) => "allow".to_owned(),
+            InteractionAnswer::Approval(ApprovalDecision::AllowForSession) => {
+                "allow for session".to_owned()
+            }
+            InteractionAnswer::Approval(ApprovalDecision::Deny) => "deny".to_owned(),
+            InteractionAnswer::NativeApproval(id) => {
+                let InteractionKind::NativeApproval { options, .. } = &live.kind else {
+                    let _ = reply.send(Err(HostError::InteractionExpired));
+                    return;
+                };
+                let Some(option) = options.iter().find(|option| option.id == *id) else {
+                    let _ = reply.send(Err(HostError::InteractionExpired));
+                    return;
+                };
+                format!("choice:{}", option.label)
+            }
+            InteractionAnswer::Answers(answers) => answers
+                .iter()
+                .map(|answer| answer.values.join(", "))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        live.answering = Some(response.clone());
+        let RequestSource::Harness {
+            generation,
+            request,
+        } = &live.from
+        else {
+            let _ = reply.send(Err(HostError::InteractionExpired));
+            return;
+        };
+        let request = InteractionResponse {
+            generation: *generation,
+            request: request.clone(),
+            answer,
+        };
+        let (handle, done) = (runtime.handle.clone(), self.done.clone());
+        tokio::spawn(async move {
+            let outcome = timeout(HARNESS_CALL_TIMEOUT, handle.respond(request))
+                .await
+                .unwrap_or(RespondOutcome::UnknownAfterLoss);
+            let _ = done.send(Done::Responded {
+                interaction_id,
+                response,
+                outcome,
+                reply,
+            });
+        });
+    }
+
+    pub(super) fn on_interaction(
+        &mut self,
+        run: &str,
+        generation: RuntimeGeneration,
+        request: InteractionRequest,
+        mut observations: Vec<ChatObservation>,
+    ) {
+        // A sub-agent's request belongs to the sub-agent, not to the turn that happens to
+        // be running: it needs no turn, and no turn's end takes it away.
+        let (turn_id, owner) = match request.owner {
+            Some(owner) => (None, ChatOwner::SubAgent { native_id: owner.0 }),
+            None => {
+                let native_turn = request
+                    .turn
+                    .or_else(|| self.active.as_ref().map(|active| active.native.clone()));
+                let Some(turn_id) =
+                    native_turn.and_then(|turn| self.turn(&turn, &mut observations))
+                else {
+                    // It cannot be recorded, so it cannot be offered; it stays unanswered.
+                    self.notice(
+                        "The harness asked something outside a turn; it was not answered."
+                            .to_owned(),
+                    );
+                    return;
+                };
+                (Some(turn_id), ChatOwner::Main)
+            }
+        };
+        let interaction_id = format!("{run}:request:{}", request.request.0);
+        let (kind, prompt, reason) = match &request.kind {
+            InteractionKind::Approval {
+                description,
+                reason,
+                ..
+            }
+            | InteractionKind::NativeApproval {
+                description,
+                reason,
+                ..
+            } => (
+                ChatInteractionKind::Approval,
+                description.clone(),
+                reason.clone(),
+            ),
+            InteractionKind::Question { questions } => (
+                ChatInteractionKind::Question,
+                questions
+                    .iter()
+                    .map(|question| question.prompt.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                None,
+            ),
+        };
+        observations.push(ChatObservation::InteractionRequested {
+            interaction_id: interaction_id.clone(),
+            turn_id: turn_id.clone(),
+            owner: owner.clone(),
+            kind,
+            native_request_id: Some(request.request.0.clone()),
+            prompt,
+            reason,
+            tool_id: request
+                .item
+                .as_ref()
+                .map(|item| format!("{run}:{}", item.0)),
+        });
+        self.record(observations);
+        self.interactions.insert(
+            interaction_id,
+            LiveRequest {
+                from: RequestSource::Harness {
+                    generation,
+                    request: request.request,
+                },
+                turn_id,
+                owner,
+                kind: request.kind,
+                answering: None,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticketd_core::Workspace;
+    use crate::testing::FakeAdapter;
+
+    async fn shown(host: &crate::ChatHost, chat: &str, id: &str) {
+        timeout(Duration::from_secs(5), async {
+            while !host.live().get(chat).is_some_and(|live| {
+                live.interactions
+                    .iter()
+                    .any(|item| item.interaction_id == id)
+            }) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn connector_approval_survives_harness_loss_and_only_a_person_can_answer_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(&path).unwrap();
+        let chat = workspace
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "claude-code".into(),
+                    execution_folder: folder.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        workspace
+            .set_chat_effective_settings(&chat.id, r#"{"permission":"full"}"#)
+            .unwrap();
+        drop(workspace);
+        let fake = FakeAdapter::claude();
+        let host = crate::ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(fake.clone())],
+        )
+        .unwrap();
+        host.continue_after_limit(&chat.id).await.unwrap();
+        timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
+            .await
+            .unwrap();
+        let proof = fake.opens()[0].secret.unwrap();
+        let admit = || {
+            host.admit_caller(
+                Some(proof),
+                &ticketd_core::app_channel::CallerClaims::default(),
+            )
+            .unwrap()
+        };
+        let ask = || ConnectorApproval {
+            call_id: uuid::Uuid::new_v4(),
+            asker: "An agent in this Chat".into(),
+            service: "Development Connector".into(),
+            action: "update a note".into(),
+            place: "Launch checklist (launch)".into(),
+            before: Some("Prior note".into()),
+            preview: None,
+            exact: r#"{"id":"launch","text":"New note"}"#.into(),
+            prior_uncertain: false,
+        };
+        let first = ask();
+        let stopped = ask();
+        let one = first.interaction_id();
+        let two = stopped.interaction_id();
+        let admission = admit();
+        let first_wait = tokio::spawn({
+            let host = host.clone();
+            let admission = admission.clone();
+            let approval = first.clone();
+            async move { host.ask_connector_approval(admission, approval).await }
+        });
+        let stopped_wait = tokio::spawn({
+            let host = host.clone();
+            let admission = admission.clone();
+            async move { host.ask_connector_approval(admission, stopped).await }
+        });
+        shown(&host, &chat.id, &one).await;
+        shown(&host, &chat.id, &two).await;
+        assert!(
+            host.respond(
+                &chat.id,
+                &one,
+                InteractionAnswer::Approval(ApprovalDecision::AllowForSession)
+            )
+            .await
+            .is_err()
+        );
+
+        fake.lose_process().await;
+        timeout(Duration::from_secs(5), async {
+            while admission.check().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let workspace = Workspace::open(&path).unwrap();
+        let pending = workspace.chat_pending_interactions(&chat.id).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert!(
+            pending
+                .iter()
+                .any(|item| matches!(item, ChatItem::Interaction(item)
+            if ConnectorApproval::stored(item).as_ref() == Some(&first)))
+        );
+        drop(workspace);
+
+        host.respond(
+            &chat.id,
+            &one,
+            InteractionAnswer::Approval(ApprovalDecision::Allow),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_wait.await.unwrap().unwrap(), ApprovalDecision::Allow);
+        assert_eq!(fake.respond_calls(), 0);
+        assert!(
+            host.respond(
+                &chat.id,
+                &one,
+                InteractionAnswer::Approval(ApprovalDecision::Allow)
+            )
+            .await
+            .is_err()
+        );
+        host.stop(&chat.id).await.unwrap();
+        assert!(stopped_wait.await.unwrap().is_err());
+        assert!(admission.with_original_stops(|| ()).is_err());
+        assert!(
+            host.respond(
+                &chat.id,
+                &two,
+                InteractionAnswer::Approval(ApprovalDecision::Allow)
+            )
+            .await
+            .is_err()
+        );
+        assert!(host.quit().await.is_empty());
+
+        let workspace = Workspace::open(&path).unwrap();
+        let snapshot = workspace.chat_snapshot(&chat.id, 30).unwrap();
+        assert!(
+            snapshot
+                .items
+                .iter()
+                .any(|item| matches!(item, ChatItem::Interaction(item)
+            if item.id == two && item.state == ChatInteractionState::Expired))
+        );
+    }
+}

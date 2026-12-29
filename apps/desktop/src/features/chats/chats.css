@@ -5361,3 +5361,81 @@ button.web-source-pill {
   .ui-button-primary {
   padding-inline: 12px;
 }
+
+.chat-connector-approval {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.chat-connector-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-place svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.chat-connector-preview {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.chat-connector-preview dt {
+  color: var(--muted-foreground);
+}
+
+.chat-connector-preview dd,
+.chat-connector-approval pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-paper,
+.chat-connector-exact {
+  min-inline-size: 0;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--recessed);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.chat-connector-paper {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-connector-page-title {
+  font-size: var(--text-reading-heading);
+  line-height: var(--text-reading-heading-line);
+  font-weight: 600;
+}
+
+.chat-connector-markdown {
+  min-inline-size: 0;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+
+.chat-connector-link {
+  text-decoration: underline;
+}
+
+.chat-connector-exact {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+  line-height: var(--text-code-line);
+}
+
+[data-connector-warnings][data-slot="alert"] {
+  padding-inline: 16px;
+  padding-block: 8px 0;
+}

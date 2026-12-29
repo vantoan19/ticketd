@@ -43,7 +43,7 @@ struct ChatStop {
 pub(crate) struct AdviceStops {
     pending: HashMap<String, u64>,
     chats: HashMap<String, ChatStop>,
-    changed: Arc<tokio::sync::Notify>,
+    pub(crate) changed: Arc<tokio::sync::Notify>,
 }
 
 impl AdviceStops {

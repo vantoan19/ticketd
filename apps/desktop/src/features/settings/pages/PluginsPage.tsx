@@ -17,6 +17,7 @@ import {
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import { ConnectorDetails } from "@/features/settings/plugins/ConnectorDetails";
+import { ConnectorRecoveryCard } from "@/features/settings/plugins/ConnectorRecoveryCard";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
 import {
   ConnectorMark,
@@ -120,6 +121,16 @@ export function PluginsPage({
   return (
     <>
       <SettingsPage {...sectionMeta("plugins")} hidden={Boolean(detail)}>
+        {connectors
+          ?.filter((connector) => connector.status === "sign_in_again")
+          .map((connector) => (
+            <ConnectorRecoveryCard
+              key={connector.id}
+              connector={connector}
+              recovery="sign_in_again"
+              onConnect={(button) => openDialog(connector, "connect", button)}
+            />
+          ))}
         {connectors && !connectors.some(hasSavedSignIn) && <PluginsPicture />}
         <SettingsSection
           title="Connectors"
@@ -274,7 +285,7 @@ function ConnectorActions({
   openLabel: string;
   openIcon: "ArrowUpRight" | "Plus";
   onOpen: () => void;
-  onDisconnect?: () => void;
+  onDisconnect: (() => void) | undefined;
 }) {
   const { Item, Separator } = useMenuParts();
   return (

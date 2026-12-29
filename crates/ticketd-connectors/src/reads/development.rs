@@ -85,7 +85,7 @@ impl ReadServer for Development {
                 if note.id != NOTE_ID {
                     return Err(ReadError {
                         code: "note_not_found",
-                        why: "The development note was not found.",
+                        why: "The development note was not found.".into(),
                         next: "Use development search_notes to find its ID.",
                     });
                 }
@@ -119,7 +119,7 @@ impl ReadServer for Development {
     fn read<'a>(
         &'a self,
         call: &'a PreparedRead,
-        permit: &'a ReadPermit<'_>,
+        permit: &'a ReadPermit,
     ) -> Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'a>> {
         Box::pin(async move {
             permit.check()?;
@@ -138,7 +138,11 @@ impl ReadServer for Development {
                 permit.check()?;
                 self.note()?.repeat(read.repeat)
             };
-            Ok(ReadAnswer { text, link: None })
+            Ok(ReadAnswer {
+                text,
+                link: None,
+                target: None,
+            })
         })
     }
 }
@@ -195,6 +199,13 @@ impl DevelopmentChanges for Development {
             return Err(bad());
         }
         Ok(PreparedChange {
+            action: "update a note".into(),
+            before: Some(self.note()?),
+            preview: Some(
+                ticketd_core::connector_calls::ConnectorApprovalPreview::Change {
+                    replacement: update.text,
+                },
+            ),
             place: NOTE_ID.into(),
             target: TITLE.into(),
             input,
@@ -213,6 +224,7 @@ impl DevelopmentChanges for Development {
             Ok(ReadAnswer {
                 text: "Updated the synthetic launch note.".into(),
                 link: None,
+                target: None,
             })
         }))
     }
