@@ -312,6 +312,7 @@ function TodayReviewTicket({
         fallback={fallback}
         onOpen={openTicket}
         onDismiss={undefined}
+        showEvidenceWithoutPicture
         blocked={blocked}
       />
       <div className="mt-2 flex flex-wrap gap-2">

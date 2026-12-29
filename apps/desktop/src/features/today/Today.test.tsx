@@ -22,6 +22,7 @@ import {
 import { inboxClient, type Entry } from "@/lib/api/inbox";
 import { BridgeFailure } from "@/lib/api/bridge-failure";
 import { client, type Ticket } from "@/lib/api/client";
+import { attachments } from "@/lib/api/attachments";
 import { automationsClient } from "@/features/automations/client";
 import {
   AutomationNavigation,
@@ -138,11 +139,34 @@ test("undo sends the original write ID and restores the deleted row", async () =
   ).toBeTruthy();
 });
 
-test("opening a review marks the Inbox entry read and its resolution elsewhere closes the row", async () => {
+test("opening a picture-free review shows its evidence and marks it read until resolved", async () => {
   const marks = vi.spyOn(inboxClient, "setRead").mockResolvedValue(undefined);
+  const files = vi.spyOn(attachments, "forTicket").mockResolvedValue([]);
+  const evidence = vi.spyOn(client, "evidence");
   try {
     const day = new Date().toISOString().slice(0, 10);
     bridge.list.mockResolvedValue({ day, rows: [] });
+    const timestamp = new Date().toISOString();
+    evidence.mockResolvedValue([
+      {
+        id: "receipt-evidence",
+        kind: "verification",
+        name: "Dispatch receipt checked",
+        value: "Passed",
+        editing_agent: "Codex",
+        created_at: timestamp,
+        updated_at: timestamp,
+      },
+      {
+        id: "other-evidence",
+        kind: "verification",
+        name: "Someone else's proof",
+        value: "Passed",
+        editing_agent: "Another agent",
+        created_at: timestamp,
+        updated_at: timestamp,
+      },
+    ]);
     const entry: Entry = {
       id: 81,
       reference: "T-AB1",
@@ -150,7 +174,7 @@ test("opening a review marks the Inbox entry read and its resolution elsewhere c
       kind: "status",
       to_value: "In review",
       from_value: "In progress",
-      timestamp: new Date().toISOString(),
+      timestamp,
       read: false,
       editing_agent: "Codex",
       review_cycle: {
@@ -163,6 +187,7 @@ test("opening a review marks the Inbox entry read and its resolution elsewhere c
     };
     const attention: Attention = {
       entries: [entry],
+      reviewHistoryNumbers: new Map([[entry.reference, 7]]),
       statuses: new Map(),
       reminders: new Map(),
       latestStatusChanges: new Map(),
@@ -185,8 +210,16 @@ test("opening a review marks the Inbox entry read and its resolution elsewhere c
     expect(
       screen.getByRole("heading", { name: "1 thing needs you" }),
     ).toBeTruthy();
+    expect(evidence).not.toHaveBeenCalled();
     fireEvent.click(review);
     await waitFor(() => expect(marks).toHaveBeenCalledWith([81], true));
+    const card = screen.getByRole("region", { name: entry.title });
+    expect(
+      await within(card).findByText("Dispatch receipt checked"),
+    ).toBeTruthy();
+    expect(within(card).getByText("Passed")).toBeTruthy();
+    expect(within(card).queryByText("Someone else's proof")).toBeNull();
+    expect(evidence).toHaveBeenCalledWith(entry.reference, 0);
     rerender(content({ ...attention, entries: [], needsCount: 0 }));
     expect(
       screen.queryByRole("button", { name: "Look at the new receipt" }),
@@ -194,6 +227,8 @@ test("opening a review marks the Inbox entry read and its resolution elsewhere c
     expect(screen.getByText("It was dealt with somewhere else.")).toBeTruthy();
   } finally {
     marks.mockRestore();
+    files.mockRestore();
+    evidence.mockRestore();
   }
 });
 
