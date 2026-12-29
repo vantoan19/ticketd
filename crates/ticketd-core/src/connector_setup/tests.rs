@@ -877,6 +877,7 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
         destination: Some(TEAM.into()),
         expected_fingerprint: None,
     };
+    let store = || Ok(open(&root.path().join("workspace.sqlite3"), &keychain));
     let caller = || PublicationCaller {
         participant_id: None,
         advice_lead_chat_id: None,
@@ -903,8 +904,9 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
 
     // A fabricated answer at the command seam cannot replace a saved person’s approval.
     assert!(
-        workspace
-            .publish_admitted_command(&engine, start.publication, |_| true)
+        start
+            .publication
+            .publish(store, &engine, || false, |_| true)
             .is_err()
     );
     let start = workspace
@@ -943,8 +945,9 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
         )
         .unwrap();
     assert!(
-        workspace
-            .publish_admitted_command(&engine, start.publication, |_| true)
+        start
+            .publication
+            .publish(store, &engine, || false, |_| true)
             .is_err()
     );
     assert!(
@@ -955,12 +958,12 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
     );
     // Even Allow cannot authorize a create after a different caller lost its
     // answer for this team. A change arriving during review invalidates it.
-    let review = approval.tool_review.unwrap();
+    let review = approval.tool_review.clone().unwrap();
     workspace
         .choose_connector_tools(std::slice::from_ref(&review), true, ToolChoice::Allow)
         .unwrap();
     let turn_id = workspace.chat(&chat.id).unwrap().active_turn.unwrap().id;
-    let generic = |workspace: &mut Workspace, place: &str| {
+    let ordinary_create = |workspace: &mut Workspace, place: &str| {
         let id = Uuid::new_v4();
         let call = NewChange {
             id,
@@ -987,28 +990,59 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
                 .unwrap(),
             ChangeStart::Opened { .. }
         ));
+        call
+    };
+    let other_team = "1f4ceaf6-1c23-4dff-9220-ad12da74f863";
+    let sending = ordinary_create(&mut workspace, other_team);
+    let other_approval = crate::connector_calls::ConnectorApproval {
+        call_id: sending.id,
+        tool_review: Some(review.clone()),
+        ..approval
+    };
+    assert!(
+        workspace
+            .claim_connector_change(&sending, &other_approval, false, || true)
+            .unwrap()
+    );
+    let pending = workspace
+        .prepare_command_publication(&engine, &registry, command(), caller())
+        .unwrap();
+    assert!(
+        pending
+            .publication
+            .publish(store, &engine, || false, |_| panic!("concurrent create"))
+            .is_err()
+    );
+    assert!(
+        workspace
+            .publication_attempts(&ticket.reference)
+            .unwrap()
+            .is_empty()
+    );
+    let uncertain = |workspace: &mut Workspace, call: &NewChange| {
         workspace
             .finish_connector_change(
-                id,
+                call.id,
                 &call.owner,
                 ChangeEnd::NotConfirmed {
                     why: "Lost answer".into(),
                 },
             )
             .unwrap();
-        id
     };
-    generic(&mut workspace, "unrelated team");
+    uncertain(&mut workspace, &sending);
+    // Another UUID is distinct. A team name could refer to either ID.
+    let by_name = ordinary_create(&mut workspace, "Core Engineering");
     let pending = workspace
         .prepare_command_publication(&engine, &registry, command(), caller())
         .unwrap();
     assert!(pending.approval.is_none());
-    let prior = generic(&mut workspace, TEAM);
+    uncertain(&mut workspace, &by_name);
+    let prior = by_name.id;
     assert!(
-        workspace
-            .publish_admitted_command(&engine, pending.publication, |_| panic!(
-                "stale authorization"
-            ))
+        pending
+            .publication
+            .publish(store, &engine, || false, |_| panic!("stale authorization"))
             .is_err()
     );
     assert!(
@@ -1023,9 +1057,7 @@ async fn linear_publication_needs_the_app_and_the_exact_create_issue_approval() 
     let prompt = pending.approval.unwrap();
     assert!(prompt.prior_uncertain);
     assert_eq!(prompt.prior_uncertain_call, Some(prior));
-    workspace
-        .decline_command_publication(pending.publication)
-        .unwrap();
+    pending.publication.decline(store, || false).unwrap();
     let receipt = workspace
         .connector_change_receipt(&chat.id, &turn_id, prompt.call_id)
         .unwrap()

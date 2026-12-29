@@ -356,10 +356,17 @@ impl Workspace {
             }
             let sending: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM connector_calls
-                 WHERE connector = ?1 AND place = ?2 AND id <> ?3 AND state = 'sending')",
-                params![call.connector, call.place, id],
+                 WHERE connector = ?1 AND id <> ?2 AND state = 'sending')",
+                params![call.connector, id],
                 |row| row.get(0),
             )?;
+            if sending {
+                finish(db, &id, &Terminal::from(ChangeEnd::Blocked {
+                    why: "Another change is being sent to this connector.".into(),
+                    next: "Wait for it to finish before making a new change.",
+                }))?;
+                return Ok(false);
+            }
             let prior = latest_uncertain(db, call)?;
             if approval.call_id != call.id || approval.tool_review.as_ref() != Some(&call.review) {
                 return Ok(false);
@@ -367,7 +374,7 @@ impl Workspace {
             let approved = if call.owner.run_id.is_some() {
                 let why = if !automation_allowed(db, call, &call.review)? {
                     Some("This tool is no longer allowed for this Automation agent.")
-                } else if prior.is_some() || sending {
+                } else if prior.is_some() {
                     Some(AUTOMATION_UNCERTAIN)
                 } else {
                     None
@@ -380,7 +387,7 @@ impl Workspace {
                 }
                 !asked_person && why.is_none()
             } else {
-                if sending || prior != approval.prior_uncertain_call {
+                if prior != approval.prior_uncertain_call {
                     finish(db, &id, &Terminal::blocked())?;
                     return Ok(false);
                 }
@@ -659,20 +666,72 @@ fn automation_allowed(
     automation::allowed(db, &call.owner.chat_id, run, agent, key)
 }
 
+/// Names and keys in Linear's MCP input are not stable team IDs. When either
+/// side is unresolved it could denote the same team as any earlier create.
+/// Read the original place too, including calls recorded before normalization.
 fn latest_uncertain(db: &Connection, call: &NewChange) -> Result<Option<Uuid>, Error> {
-    let prior = db
-        .query_row(
-            "SELECT id FROM connector_calls
-         WHERE connector = ?1 AND place = ?2 AND id <> ?3
+    use crate::connector_setup::{LINEAR_CREATE_ISSUE, PluginConnectorId};
+    let linear_create =
+        call.connector == PluginConnectorId::Linear.as_str() && call.tool == LINEAR_CREATE_ISSUE;
+    let mut query = db.prepare_cached(
+        "SELECT id, place FROM connector_calls
+         WHERE connector = ?1 AND (place = ?2 OR (?4 AND tool = ?5)) AND id <> ?3
            AND state = 'not_confirmed'
-         ORDER BY ended_at DESC, rowid DESC LIMIT 1",
-            params![call.connector, call.place, call.id.to_string()],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?;
-    prior
-        .map(|id| Uuid::parse_str(&id).map_err(|error| Error::Chat(error.to_string())))
-        .transpose()
+         ORDER BY ended_at DESC, rowid DESC",
+    )?;
+    let mut rows = query.query(params![
+        call.connector,
+        call.place,
+        call.id.to_string(),
+        linear_create,
+        LINEAR_CREATE_ISSUE
+    ])?;
+    while let Some(row) = rows.next()? {
+        let previous = row.get::<_, String>(1)?;
+        if previous != call.place
+            && let (Ok(left), Ok(right)) =
+                (Uuid::parse_str(&previous), Uuid::parse_str(&call.place))
+            && left != right
+            && !left.is_nil()
+            && !right.is_nil()
+        {
+            continue;
+        }
+        let id: String = row.get(0)?;
+        return Uuid::parse_str(&id)
+            .map(Some)
+            .map_err(|error| Error::Chat(error.to_string()));
+    }
+    Ok(None)
+}
+
+/// Retry only the terminal transaction after delivery. A fresh guard lets a
+/// restore proceed between tries. Each try checks the original generation.
+pub fn save_change_outcome<W: std::borrow::BorrowMut<Workspace>>(
+    mut open: impl FnMut() -> Result<W, Error>,
+    stopping: impl Fn() -> bool,
+    id: Uuid,
+    owner: &ChangeOwner,
+    end: ChangeEnd,
+) -> Result<(), Error> {
+    use std::time::{Duration, Instant};
+    loop {
+        let result = open().and_then(|mut guard| {
+            let wait = Duration::from_millis(100);
+            guard
+                .borrow_mut()
+                .try_chat_write_before(wait, Instant::now() + wait, |workspace| {
+                    workspace.finish_connector_change(id, owner, end.clone())
+                })
+        });
+        if !matches!(&result, Err(error @ Error::Database(_))
+            if error.kind() == crate::FailureKind::WorkspaceLocked)
+            || stopping()
+        {
+            return result;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }
 
 /// The final check is shared with publication. Recheck the exact earlier

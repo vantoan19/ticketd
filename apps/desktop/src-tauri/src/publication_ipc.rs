@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use ticketd_chat_host::{ApprovalDecision, CallerAdmission};
+use ticketd_connectors::reads::ReadBroker;
 use ticketd_core::{
     Error,
     app_channel::{AppCommand, AppReply},
@@ -14,12 +15,18 @@ use crate::{
     terminal::registry::OpenWorkspaceFn,
 };
 
-pub(crate) fn part(store: OpenWorkspaceFn, registry: SourceRegistry, chats: Arc<Chats>) -> AppPart {
+pub(crate) fn part(
+    store: OpenWorkspaceFn,
+    broker: Arc<ReadBroker>,
+    registry: SourceRegistry,
+    chats: Arc<Chats>,
+) -> AppPart {
     AppPart::new(PublicationCommand::PART, move |admission, command| {
+        let broker = broker.clone();
         let (store, registry, chats) = (store.clone(), registry.clone(), chats.clone());
         async move {
             // A disconnected CLI must not strand a waiting change or its receipt.
-            tokio::spawn(answer(store, registry, chats, admission, command))
+            tokio::spawn(answer(store, broker, registry, chats, admission, command))
                 .await
                 .unwrap_or_else(|_| {
                     AppReply::error(
@@ -33,6 +40,7 @@ pub(crate) fn part(store: OpenWorkspaceFn, registry: SourceRegistry, chats: Arc<
 
 async fn answer(
     store: OpenWorkspaceFn,
+    broker: Arc<ReadBroker>,
     registry: SourceRegistry,
     chats: Arc<Chats>,
     admission: CallerAdmission,
@@ -82,7 +90,7 @@ async fn answer(
         if answer != Some(ApprovalDecision::Allow) {
             if !matches!(
                 tokio::task::spawn_blocking(move || {
-                    store()?.decline_command_publication(start.publication)
+                    broker.decline_command_publication(start.publication)
                 })
                 .await,
                 Ok(Ok(()))
@@ -101,7 +109,7 @@ async fn answer(
     let asked = start.publication.approval_required();
     let dispatch = admission.clone();
     let result = tokio::task::spawn_blocking(move || {
-        store()?.publish_admitted_command(&engine, start.publication, move |write| {
+        broker.publish_admitted_command(&engine, start.publication, move |write| {
             if asked {
                 dispatch.with_original_stops(write).is_ok()
             } else {
