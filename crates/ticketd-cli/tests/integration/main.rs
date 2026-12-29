@@ -18,6 +18,8 @@ mod memory_command;
 mod output;
 mod path_errors;
 mod plan_records;
+#[cfg(debug_assertions)]
+mod plugin_command;
 mod proposal_command;
 mod pull_request_context;
 mod skills_command;

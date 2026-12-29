@@ -44,6 +44,11 @@ enum CliCommand {
         #[command(subcommand)]
         command: skills::Command,
     },
+    /// Inspect plugin folders
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
+    },
     /// Manage the current ticketd Chat
     Chat {
         #[command(subcommand)]
@@ -56,6 +61,16 @@ enum CliCommand {
     },
     #[command(flatten)]
     Workspace(Command),
+}
+
+#[derive(Subcommand)]
+enum PluginCommand {
+    /// Report what an Agent Plugins folder declares without running it
+    Check {
+        /// Folder containing plugin.json and mcp.json
+        #[arg(value_name = "FOLDER")]
+        folder: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2916,6 +2931,13 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         .unwrap_or_else(|error| error.exit());
     let command = match args.command {
         CliCommand::Skills { command } => return skills::run(command, output),
+        CliCommand::Plugin {
+            command: PluginCommand::Check { folder },
+        } => {
+            let report = ticketd_core::plugins::read(&folder, &ExtensionRegistry::device()?)?;
+            writeln!(output, "{}", serde_json::to_string(&report)?)?;
+            return Ok(());
+        }
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
         CliCommand::Workspace(command) => command,
