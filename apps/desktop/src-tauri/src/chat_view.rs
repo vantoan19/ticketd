@@ -282,6 +282,12 @@ pub struct RequestPart {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectorApprovalView {
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     pub place: String,
     pub before: Option<String>,
     pub exact: String,
@@ -296,6 +302,11 @@ pub struct ConnectorApprovalView {
 impl From<ticketd_core::connector_calls::ConnectorApproval> for ConnectorApprovalView {
     fn from(approval: ticketd_core::connector_calls::ConnectorApproval) -> Self {
         Self {
+            connector: approval
+                .tool_review
+                .as_ref()
+                .map(|key| key.connector.clone()),
+            service: Some(approval.service),
             place: approval.place,
             before: approval.before,
             exact: approval.exact,
@@ -4387,6 +4398,8 @@ mod tests {
             always_allow: false,
         });
         let view = serde_json::to_value(approval).unwrap();
+        assert_eq!(view["connector"], "fixture");
+        assert_eq!(view["service"], "Fixture Service");
         assert_eq!(view["irreversible"], true);
         assert_eq!(view["preview"]["kind"], "comparison");
         assert_eq!(view["preview"]["passages"][0]["before"], "Existing page");
