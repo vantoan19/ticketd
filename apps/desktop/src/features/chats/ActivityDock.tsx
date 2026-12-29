@@ -688,7 +688,15 @@ function Request({
             <ConnectorApprovalWarnings approval={request.connector_approval} />
           )}
           {indexedOptions.length > 0 && !useChoiceRows && (
-            <div className="chat-request-footer" data-slot="approval-footer">
+            <div
+              className="chat-request-footer"
+              data-slot="approval-footer"
+              data-connector-choices={
+                request.connector_approval && indexedOptions.length === 3
+                  ? ""
+                  : undefined
+              }
+            >
               {footerGroups.map(
                 ({ slot, options }) =>
                   options.length > 0 && (

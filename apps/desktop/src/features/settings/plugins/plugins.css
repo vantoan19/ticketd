@@ -1,3 +1,18 @@
+.connector-row-open {
+  display: block;
+  text-align: start;
+  cursor: inherit;
+}
+
+.connector-row-open:focus-visible {
+  outline: none;
+}
+
+.settings-list-row:has(.connector-row-open:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .plugins-picture-mark {
   width: 20px;
   height: 20px;
