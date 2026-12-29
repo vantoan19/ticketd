@@ -116,13 +116,7 @@ impl FolderRemote {
 
     pub(crate) async fn open_program(&self, given: Given<'_>) -> Result<Program, StartError> {
         self.registry
-            .program(
-                &self.plugin.folder.name,
-                &self.entry.name,
-                &self.plugin.revision,
-                Purpose::Tools,
-                given,
-            )
+            .program_at_approval(&self.plugin, &self.entry.name, Purpose::Tools, given)
             .await
     }
 
