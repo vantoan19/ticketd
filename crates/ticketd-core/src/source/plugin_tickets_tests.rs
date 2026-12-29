@@ -51,12 +51,17 @@ impl Fixture {
             .unwrap();
         }
         let plugins = registry.plugins();
-        let approved = plugins.add(plugins.prepare(&folder).unwrap()).unwrap();
+        let keys = crate::keys::Keys::memory();
+        let workspace =
+            Workspace::open_with_keys(&root.path().join("test.sqlite3"), keys.clone()).unwrap();
+        let approved = plugins
+            .add(plugins.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
         Self {
             root,
             registry,
             approved,
-            keys: crate::keys::Keys::memory(),
+            keys,
         }
     }
 
@@ -354,6 +359,57 @@ fn retry_of_saved_plugin_source_restarts_its_paused_program() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn disconnect_waits_for_only_the_removed_connection_to_exit() {
+    let fixture = Fixture::new(false);
+    let mut workspace = fixture.workspace();
+    let engine = fixture.engine();
+    let add = |workspace: &mut Workspace, address| {
+        workspace
+            .add_source_connection(&engine, PROVIDER, None, None, &config(address, &["docs"]))
+            .unwrap()
+            .source
+    };
+    let first = add(&mut workspace, ADDRESS);
+    let other = add(&mut workspace, "https://example.invalid/installation-b");
+    fs::write(fixture.flag("observe-source-processes"), "true").unwrap();
+    let refresh = |workspace: &mut Workspace, id| {
+        let report = workspace
+            .refresh_connection(&engine, id, &RefreshOptions::default())
+            .unwrap();
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+    };
+    refresh(&mut workspace, &first.id);
+    refresh(&mut workspace, &other.id);
+    let pid = |installation| fs::read_to_string(fixture.flag(installation)).unwrap();
+    let first_pid = pid("installation-a.pid");
+    let other_pid = pid("installation-b.pid");
+    assert_ne!(first_pid, other_pid);
+    let alive = |pid: &str| {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(alive(&first_pid));
+    assert!(alive(&other_pid));
+    let reference = crate::keys::Keys::source_references(&workspace.connection, &first.id).unwrap()
+        ["TRACKER_KEY"];
+
+    workspace
+        .remove_source_connection_with_registry(&fixture.registry, &first.id)
+        .unwrap();
+    assert!(!alive(&first_pid));
+    assert!(fixture.keys.read(reference).is_err());
+    assert_eq!(fixture.registry.plugins().list().unwrap().len(), 1);
+    assert!(alive(&other_pid));
+    refresh(&mut workspace, &other.id);
+    assert_eq!(pid("installation-b.pid"), other_pid);
+}
+
 #[test]
 fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() {
     let fixture = Fixture::new(false);
@@ -400,7 +456,7 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
             .await
             .unwrap();
         let account = ProgramAccount::check(trial.program()).await.unwrap();
-        trial.end().await;
+        trial.end().await.unwrap();
         account
     })
     .unwrap();
@@ -412,7 +468,9 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
             Some(trial),
         )
         .unwrap();
-    workspace.remove_source_connection(&source.id).unwrap();
+    workspace
+        .remove_source_connection_with_registry(&fixture.registry, &source.id)
+        .unwrap();
     assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
     let revision = engine.plugin_source_revision(PROVIDER).unwrap();
     let connector_choice = workspace
@@ -449,7 +507,7 @@ fn explicit_shared_sign_in_keeps_the_original_key_until_its_last_owner_leaves() 
     );
     assert_eq!(fixture.keys.read(reference).unwrap(), KEY);
     workspace
-        .remove_source_connection(&added.source.id)
+        .remove_source_connection_with_registry(&fixture.registry, &added.source.id)
         .unwrap();
     assert!(fixture.keys.read(reference).is_err());
 }
@@ -529,7 +587,10 @@ fn removal_revokes_the_installation_and_keeps_imported_tickets() {
     assert!(!fixture.flag("anything").parent().unwrap().exists());
 
     let fresh = registry
-        .add(registry.prepare(&fixture.approved.origin).unwrap())
+        .add(
+            registry.prepare(&fixture.approved.origin).unwrap(),
+            &workspace,
+        )
         .unwrap();
     let view = workspace
         .folder_connector_view(&fresh, &fresh.folder.servers[0])
@@ -571,12 +632,17 @@ fn public_examples_import_into_workspace() {
         let root = tempfile::tempdir().unwrap();
         let registry = ExtensionRegistry::new(root.path().join("extensions"));
         let plugins = registry.plugins();
-        let approved = plugins.add(plugins.prepare(&folder).unwrap()).unwrap();
-        let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
         let keys = crate::keys::Keys::memory();
-        let engine = registry.engine().unwrap().using_keys(keys.clone());
         let mut workspace =
             Workspace::open_with_keys(&root.path().join("test.sqlite3"), keys).unwrap();
+        let approved = plugins
+            .add(plugins.prepare(&folder).unwrap(), &workspace)
+            .unwrap();
+        let engine = registry
+            .engine()
+            .unwrap()
+            .using_keys(workspace.keys.clone());
+        let provider = &approved.folder.servers[0].tickets.as_ref().unwrap().id;
 
         let added = workspace
             .add_source_connection(

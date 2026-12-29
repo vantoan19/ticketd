@@ -57,11 +57,14 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
 
     let registry_root = fixture.path().join("extensions");
     let registry = ExtensionRegistry::new(registry_root.clone()).plugins();
-    let approved = registry.add(registry.prepare(&folder).unwrap()).unwrap();
+    let db = fixture.path().join("workspace.sqlite3");
+    let workspace = Workspace::open(&db).unwrap();
+    let approved = registry
+        .add(registry.prepare(&folder).unwrap(), &workspace)
+        .unwrap();
+    drop(workspace);
     let entry = approved.folder.servers[0].clone();
     let id = ConnectorId::from_plugin(&approved.folder, &entry.name).unwrap();
-    let db = fixture.path().join("workspace.sqlite3");
-    drop(Workspace::open(&db).unwrap());
     let session = WorkspaceSession::for_file_with_memory_keys(db).unwrap();
     let broker = crate::reads::ReadBroker::new(
         Arc::new({

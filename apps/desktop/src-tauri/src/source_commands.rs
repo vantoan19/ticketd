@@ -634,8 +634,8 @@ async fn remove_source_connection(
     connection: String,
     sources: tauri::State<'_, SourceRegistry>,
 ) -> Result<(), SourceFailure> {
-    source_task(sources, move |_| {
-        Ok(open_workspace()?.remove_source_connection(&connection)?)
+    source_task(sources, move |registry| {
+        Ok(open_workspace()?.remove_source_connection_with_registry(registry, &connection)?)
     })
     .await
 }

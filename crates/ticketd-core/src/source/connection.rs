@@ -88,6 +88,22 @@ impl SourceConnection {
         Arc::new(connection)
     }
 
+    pub(super) fn plugin_owner_matches(&self, plugin: &str) -> bool {
+        self.binding
+            .as_ref()
+            .is_none_or(|binding| binding.plugin_owner.as_deref() == Some(plugin))
+    }
+
+    pub(super) fn program_binding(&self) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
+        let binding = self.binding.clone()?;
+        let id = self.id.clone()?;
+        Some(Arc::new(move || {
+            binding
+                .replacement(&id)
+                .is_ok_and(|current| current.is_some())
+        }))
+    }
+
     pub(super) fn draft_settings(&self, raw: &ConfigValues) -> ConfigValues {
         let env = self.permitted_env.as_ref();
         let id = self

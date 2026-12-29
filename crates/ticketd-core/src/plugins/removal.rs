@@ -47,12 +47,17 @@ impl Workspace {
                 let prefix = ConnectorId::plugin_prefix(&confirmed.name);
                 self.keys.forget_with(&self.connection, |db| {
                     if automation::plugin_affected_agents(db, &prefix)? != confirmed.agents
-                        || source::plugin_retained_tickets(db, providers)? != confirmed.tickets
+                        || source::plugin_retained_tickets(db, &confirmed.name, providers)?
+                            != confirmed.tickets
                     {
                         return Err(changed());
                     }
                     let mut references = storage::remove_plugin_sign_ins(db, &prefix)?;
-                    references.extend(source::remove_plugin_sources(db, providers)?);
+                    references.extend(source::remove_plugin_sources(
+                        db,
+                        &confirmed.name,
+                        providers,
+                    )?);
                     automation::forget_plugin(db, &prefix)?;
                     Ok(((), references))
                 })
@@ -70,7 +75,7 @@ fn preview(
     Ok(PluginRemoval {
         approval: plugin.approval_id(),
         agents: automation::plugin_affected_agents(db, &ConnectorId::plugin_prefix(name))?,
-        tickets: source::plugin_retained_tickets(db, providers)?,
+        tickets: source::plugin_retained_tickets(db, name, providers)?,
         name: name.clone(),
     })
 }

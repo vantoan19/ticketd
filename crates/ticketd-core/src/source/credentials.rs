@@ -36,6 +36,7 @@ pub(super) use ticketd_source_sdk::{VALUE_LIMIT, env_part};
 pub(super) struct CredentialBinding {
     pub(super) path: PathBuf,
     pub(super) provider: String,
+    pub(super) plugin_owner: Option<String>,
     pub(super) site: String,
     pub(super) account_key: String,
     pub(super) configuration: String,
@@ -56,14 +57,16 @@ impl CredentialBinding {
                 .query_row(
                     "SELECT revision FROM source_connections WHERE id = ?1
                         AND provider = ?2 AND site = ?3 AND configuration = ?4
-                        AND credential_namespace IS ?5 AND account_key = ?6",
+                        AND credential_namespace IS ?5 AND account_key = ?6
+                        AND json_extract(derived_configuration, '$.ticketd_plugin_owner') IS ?7",
                     rusqlite::params![
                         id,
                         self.provider,
                         self.site,
                         self.configuration,
                         self.namespace,
-                        self.account_key
+                        self.account_key,
+                        self.plugin_owner
                     ],
                     |row| row.get(0),
                 )

@@ -112,7 +112,8 @@ impl ApprovalRejection<'_> {
 /// write, and never call an adapter while this guard is held.
 pub(in crate::source) struct ExtensionApprovals<'a> {
     approvals: Option<&'a RegistryApprovals>,
-    lock: Result<(Option<File>, Option<File>), SourceError>,
+    extensions: Result<Option<File>, SourceError>,
+    plugins: Result<Option<File>, SourceError>,
 }
 
 impl<'a> ExtensionApprovals<'a> {
@@ -129,19 +130,17 @@ impl<'a> ExtensionApprovals<'a> {
             }
         }
         let approvals = approvals.filter(|_| extensions || plugins);
-        let lock = (|| {
-            let Some(registry) = approvals else {
-                return Ok((None, None));
-            };
-            let extension_lock = extensions
-                .then(|| approval_lock(&registry.store, false))
-                .transpose()?;
-            let plugin_lock = plugins
-                .then(|| approval_lock(&registry.store.plugin_store(), false))
-                .transpose()?;
-            Ok((extension_lock, plugin_lock))
-        })();
-        Self { approvals, lock }
+        Self {
+            approvals,
+            extensions: approvals
+                .filter(|_| extensions)
+                .map(|registry| approval_lock(&registry.store, false))
+                .transpose(),
+            plugins: approvals
+                .filter(|_| plugins)
+                .map(|registry| approval_lock(&registry.store.plugin_store(), false))
+                .transpose(),
+        }
     }
 
     pub(in crate::source) fn require(
@@ -149,16 +148,34 @@ impl<'a> ExtensionApprovals<'a> {
         provider: &str,
         source_id: Option<&str>,
     ) -> Result<Self, SourceError> {
-        match self.accept(provider, source_id) {
-            Ok(()) => Ok(self),
-            Err(ApprovalRejection::Retired(error) | ApprovalRejection::Unreadable(error)) => {
-                Err(error)
+        let Self {
+            approvals,
+            extensions,
+            plugins,
+        } = self;
+        let guard = if approvals.is_some_and(|registry| registry.plugins.contains_key(provider)) {
+            Self {
+                approvals,
+                extensions,
+                plugins: Ok(plugins?),
             }
-            Err(ApprovalRejection::LockFailed(_)) => self.lock.map(|lock| Self {
-                approvals: self.approvals,
-                lock: Ok(lock),
-            }),
-        }
+        } else if approvals.is_some_and(|registry| registry.entries.contains_key(provider)) {
+            Self {
+                approvals,
+                extensions: Ok(extensions?),
+                plugins,
+            }
+        } else {
+            return Ok(Self {
+                approvals,
+                extensions,
+                plugins,
+            });
+        };
+        guard
+            .check_current(provider, source_id)
+            .map_err(|(_, error)| error)?;
+        Ok(guard)
     }
 
     pub(in crate::source) fn accept(
@@ -166,29 +183,65 @@ impl<'a> ExtensionApprovals<'a> {
         provider: &str,
         source_id: Option<&str>,
     ) -> Result<(), ApprovalRejection<'_>> {
+        if let Some(registry) = self.approvals {
+            if registry.plugins.contains_key(provider) {
+                self.plugins
+                    .as_ref()
+                    .map_err(ApprovalRejection::LockFailed)?;
+            } else if registry.entries.contains_key(provider) {
+                self.extensions
+                    .as_ref()
+                    .map_err(ApprovalRejection::LockFailed)?;
+            }
+        }
+        self.check_current(provider, source_id)
+            .map_err(|(retired, error)| {
+                if retired {
+                    ApprovalRejection::Retired(error)
+                } else {
+                    ApprovalRejection::Unreadable(error)
+                }
+            })
+    }
+
+    fn check_current(
+        &self,
+        provider: &str,
+        source_id: Option<&str>,
+    ) -> Result<(), (bool, SourceError)> {
         let Some(registry) = self.approvals else {
             return Ok(());
         };
         if let Some(plugin) = registry.plugins.get(provider) {
-            self.lock.as_ref().map_err(ApprovalRejection::LockFailed)?;
             let plugins = crate::plugins::PluginRegistry::new(registry.store.clone());
-            return if plugins.program_approval_current(
-                &plugin.plugin,
-                &plugin.revision,
-                plugin.generation,
-            ) {
+            let current = plugins
+                .current_program_while_locked(&plugin.plugin, &plugin.revision, plugin.generation)
+                .map_err(|error| {
+                    let reason = if error.kind() == io::ErrorKind::InvalidData {
+                        "the approval record is invalid".to_owned()
+                    } else {
+                        error.to_string()
+                    };
+                    (
+                        false,
+                        SourceError::Protocol(format!(
+                            "could not read the plugin approval for '{provider}': {reason}"
+                        )),
+                    )
+                })?;
+            return if current {
                 Ok(())
             } else {
-                Err(ApprovalRejection::Retired(retired_approval_error(provider)))
+                Err((true, retired_approval_error(provider)))
             };
         }
         let Some(approval) = registry.entries.get(provider) else {
             return Ok(());
         };
-        self.lock.as_ref().map_err(ApprovalRejection::LockFailed)?;
-        match approval.status().map_err(ApprovalRejection::Unreadable)? {
+        match approval.status().map_err(|error| (false, error))? {
             ApprovalStatus::Current => Ok(()),
-            ApprovalStatus::Retired => Err(ApprovalRejection::Retired(
+            ApprovalStatus::Retired => Err((
+                true,
                 registry
                     .host
                     .recorded_shutdown_error(approval, source_id)

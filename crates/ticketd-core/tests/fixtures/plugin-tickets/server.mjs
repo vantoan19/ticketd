@@ -94,6 +94,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       break;
     case "tickets_list":
+      if (flag("observe-source-processes")) {
+        const installation = new URL(address).pathname.split("/").at(-1);
+        writeFileSync(join(data, `${installation}.pid`), String(process.pid));
+      }
       if (flag("hang")) {
         writeFileSync(join(data, "entered"), "true");
         break;

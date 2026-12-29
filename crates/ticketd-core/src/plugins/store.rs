@@ -43,6 +43,10 @@ impl Store {
         self.folder.canonicalize()
     }
 
+    pub(super) fn exists(&self) -> io::Result<bool> {
+        self.folder.try_exists()
+    }
+
     pub(crate) fn registration_exists(&self, id: &str) -> io::Result<bool> {
         match self.record_path(id).symlink_metadata() {
             Ok(_) => Ok(true),
@@ -127,6 +131,30 @@ impl Store {
         lock_file(&self.program_lock_path(id), exclusive)
     }
 
+    // The gate blocks new launches while a connection is being removed.
+    // The separate lease proves every running program for that connection exited.
+    pub(super) fn ticket_program_gate(&self, id: &str, exclusive: bool) -> io::Result<File> {
+        let path = self
+            .folder
+            .join(format!(".source-gate-{:x}.lock", Sha256::digest(id)));
+        if exclusive {
+            lock_file(&path, true)
+        } else {
+            let file = open_lock(&path)?;
+            FileExt::try_lock_shared(&file)?;
+            Ok(file)
+        }
+    }
+
+    pub(super) fn ticket_program_lease(&self, id: &str, exclusive: bool) -> io::Result<File> {
+        lock_file(
+            &self
+                .folder
+                .join(format!(".source-running-{:x}.lock", Sha256::digest(id))),
+            exclusive,
+        )
+    }
+
     pub(super) fn program_lock_path(&self, id: &str) -> PathBuf {
         self.folder.join(format!(".running-{id}.lock"))
     }
@@ -189,13 +217,17 @@ impl Store {
     }
 }
 
-fn lock_file(path: &Path, exclusive: bool) -> io::Result<File> {
-    let file = OpenOptions::new()
+fn open_lock(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(path)?;
+        .open(path)
+}
+
+fn lock_file(path: &Path, exclusive: bool) -> io::Result<File> {
+    let file = open_lock(path)?;
     let deadline = Instant::now() + APPROVAL_LOCK_LIMIT;
     loop {
         let result = if exclusive {

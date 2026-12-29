@@ -238,7 +238,9 @@ async fn plugin_folder_approve(
             .map_err(failure)?
             .into_iter()
             .find(|plugin| plugin.folder.name == prepared.folder().name);
-        let approved = write.add(prepared).map_err(failure)?;
+        let approved = write
+            .add(prepared, &crate::open_workspace()?)
+            .map_err(failure)?;
         Ok::<_, BridgeFailure>((previous, approved))
     })
     .await??;

@@ -314,9 +314,31 @@ impl SourceError {
 
     /// Desktop presentation distinguishes host lifecycle outcomes from transport failures.
     pub fn desktop_code(&self) -> &'static str {
+        self.lifecycle_failure()
+            .map_or_else(|| self.code(), ExtensionLifecycleFailure::desktop_code)
+    }
+
+    pub(crate) fn lifecycle_failure(&self) -> Option<ExtensionLifecycleFailure> {
         match self {
-            Self::ExtensionLifecycle { failure, .. } => failure.desktop_code(),
-            _ => self.code(),
+            Self::ExtensionLifecycle { failure, .. } => Some(*failure),
+            Self::Unauthenticated(_)
+            | Self::SignIn { .. }
+            | Self::Forbidden(_)
+            | Self::NotFound(_)
+            | Self::RateLimited { .. }
+            | Self::Unavailable(_)
+            | Self::PublicationUnconfirmed(_)
+            | Self::ExtensionCrashLimit
+            | Self::ExtensionTimeoutLimit
+            | Self::RefreshCanceled
+            | Self::NotSent(_)
+            | Self::ExtensionStart { .. }
+            | Self::Rejected(_)
+            | Self::Protocol(_)
+            | Self::Unsupported(_)
+            | Self::InvalidConfiguration(_)
+            | Self::UnknownProvider(_)
+            | Self::IncompatibleContract { .. } => None,
         }
     }
 
