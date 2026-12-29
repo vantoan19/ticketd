@@ -371,8 +371,14 @@ The item and the fact can arrive in either order.
 | `from_status_id` | GUID of the Project status the ticket left                                                        |
 | `to_status_id`   | GUID of the Project status it moved to                                                            |
 | `today_day`      | Effective Today calendar date on the originating device for a transition into or out of Done      |
+| `today_order`    | Optional order within the ticket's effective Today day                                            |
+| `today_wall_day` | The originating device's wall-clock Today date, present only when it is earlier than `today_day`  |
 
 A status origin uses format 22 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
+
+Past reads a ticket's numbered transitions in their recorded order on each effective day, even when the clock moved back and the intermediate ticket states never synced. Concurrent transitions with the same number use the origin GUID to settle ties. A transition without a number is compared by its wall-clock time.
+
+A completion recorded after the clock moved back across the Today boundary can tick a to-do even if the to-do's wall time looks newer. The to-do can carry its effective `added_day` and the `seen_completion` origin of a Done status already visible when it was added. An addition on a later effective day or after seeing that completion stays open. On the same effective day, an addition made independently of the rolled-back completion can be ticked when the two sync. Personal ticks and unticks still take precedence.
 
 These files have no body. Labels have at most 80 characters, with no path separators or
 control characters. Older versions skip the separate record kind and ignore the status

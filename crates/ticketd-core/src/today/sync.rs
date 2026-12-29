@@ -143,6 +143,13 @@ fn validate_todo(todo: &TodayTodo) -> Result<(), Error> {
     if !is_guid(&todo.id) || !is_guid(&todo.revision) || !is_guid(&todo.origin.id) {
         return Err(invalid("the to-do has an invalid identity or revision"));
     }
+    if todo
+        .seen_completion
+        .as_deref()
+        .is_some_and(|id| !is_guid(id))
+    {
+        return Err(invalid("the to-do names an invalid completion"));
+    }
     Ok(())
 }
 
