@@ -643,6 +643,8 @@ export type FindFilter = {
   query: string;
   project: string | null;
   unlinked: boolean;
+  /** Only tickets that use the Workspace's statuses, including unlinked tickets. */
+  workspace_status_scope?: boolean;
   plan: string | null;
   status: string | null;
   /** Project statuses by ID; a ticket passes with `status` or one of these. */

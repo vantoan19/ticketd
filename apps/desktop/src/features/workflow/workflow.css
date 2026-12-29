@@ -37,16 +37,42 @@
 .wf-canvas > .wf-scope-note {
   margin-inline: 24px;
 }
-.wf-workspace-statuses {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
-  gap: 24px;
+.wf-workspace-reach {
   margin: 0;
-  padding: 0;
-  list-style: none;
+  overflow-wrap: anywhere;
+  text-align: end;
 }
-.wf-workspace-statuses .wf-card {
-  cursor: default;
+.wf-settings
+  .settings-shell
+  .settings-page-column:has(> .wf-settings-status-flow) {
+  padding: 0;
+}
+.wf-settings-status-flow {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 66vh;
+}
+@container cfg-column (width < 680px) {
+  .wf-settings-status-flow > .flow-body:not([data-panel="none"]) {
+    flex: none;
+    block-size: 66vh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .wf-settings-status-flow > .flow-body > .flow-panel {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+}
+@media (max-width: 767px) {
+  .wf-settings .settings-panel-bar-end:has(.wf-workspace-reach) {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+  .wf-workspace-reach {
+    text-align: start;
+  }
 }
 .wf-canvas {
   position: relative;

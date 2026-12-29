@@ -1,65 +1,13 @@
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import type { Project } from "@/lib/api/client";
-import { projectStatusesClient } from "@/lib/api/project-statuses";
-import { read, useRead } from "@/lib/workspace-reads";
 import { FieldsStudio } from "./FieldsStudio";
 import { StatusFlow } from "./StatusFlow";
-import { ColorIcon } from "./StepPanels";
 import { WorkflowScopePicker } from "./WorkflowScopePicker";
 import type { WorkflowTab } from "./navigation";
 import "./workflow.css";
-
-const workspaceStatusesRead = read({
-  key: "workspace-statuses",
-  call: () => projectStatusesClient.workspaceStatuses(),
-  failure: "load the Workspace statuses",
-});
-
-function WorkspaceStatuses() {
-  const statuses = useRead(workspaceStatusesRead, null);
-  if (statuses.failure)
-    return (
-      <p className="wf-scope-note" role="alert">
-        {statuses.failure.title}.{" "}
-        <Button variant="ghost" size="sm" onClick={() => void statuses.retry()}>
-          Retry
-        </Button>
-      </p>
-    );
-  if (!statuses.value)
-    return (
-      <p role="status" className="wf-scope-note">
-        Loading Workspace statuses…
-      </p>
-    );
-  const { own, statuses: steps } = statuses.value;
-  return (
-    <>
-      <p className="wf-scope-note">
-        {own
-          ? "Tickets without a Project use these Workspace statuses."
-          : "The Workspace uses the built-in statuses."}
-      </p>
-      <ol aria-label="Workspace statuses" className="wf-workspace-statuses">
-        {steps.map((step) => (
-          <li className="wf-card" key={step.id ?? step.kind}>
-            <span className="wf-card-kind">
-              <ColorIcon item={step} />
-              <span className="wf-count" aria-label={`${step.tickets} tickets`}>
-                {step.tickets}
-              </span>
-            </span>
-            <span className="wf-card-name">{step.name}</span>
-          </li>
-        ))}
-      </ol>
-    </>
-  );
-}
 
 export function SettingsWorkflow({
   projects,
@@ -75,12 +23,25 @@ export function SettingsWorkflow({
   const [workspaceField, setWorkspaceField] = useState(initialField);
   const active = projects.filter(({ archived }) => !archived);
   const project = active.find(({ id }) => id === projectId);
+  const sharing = projects.filter(
+    ({ status_source }) => status_source === "workspace",
+  );
   return (
     <div className="wf-settings">
       <SettingsPage
         {...sectionMeta("workflow")}
         group="Settings"
         compactHeader
+        endSlot={
+          tab === "statuses" &&
+          !project && (
+            <p className="wf-workspace-reach" aria-live="polite">
+              {sharing.length
+                ? `Used by ${new Intl.ListFormat().format([...sharing.map(({ name, archived }) => (archived ? `${name} (archived)` : name)), "tickets without a Project"])}.`
+                : "Only tickets without a Project use these statuses."}
+            </p>
+          )
+        }
         titleAccessory={
           <WorkflowScopePicker
             projects={active}
@@ -104,16 +65,14 @@ export function SettingsWorkflow({
         }
       >
         {tab === "statuses" ? (
-          project ? (
+          <div className="auto-editor wf-settings-status-flow">
             <StatusFlow
-              key={project.id}
-              project={project}
+              key={project?.id ?? "workspace"}
+              {...(project ? { project } : { projects })}
               showOwnership
               onWorkspaceStatuses={() => setProjectId(undefined)}
             />
-          ) : (
-            <WorkspaceStatuses />
-          )
+          </div>
         ) : (
           <>
             <p className="wf-scope-note">

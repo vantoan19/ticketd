@@ -33,7 +33,7 @@ export function useStarts() {
 }
 
 /** Makes one, off, with its trigger filled in; and switches them on and off. */
-export function useStartActions(place: { projectId: string }) {
+export function useStartActions(place: { projectId: string | null }) {
   const line = useStatusLine();
   const wrote = useWrote();
   const fail = (reason: unknown) =>
@@ -44,6 +44,7 @@ export function useStartActions(place: { projectId: string }) {
     });
 
   async function add(at: Place, does: Does) {
+    if (!at.id && place.projectId === null) return;
     const trigger: AutomationTrigger = {
       kind: "status_changed",
       to: at.kind,
@@ -79,9 +80,10 @@ export function useStartActions(place: { projectId: string }) {
                 : WORDS[does.kind].label,
             trigger,
             // A status ID belongs to one Project; a kind alone needs naming it.
-            conditions: at.id
-              ? []
-              : [{ kind: "project", any_of: [place.projectId] }],
+            conditions:
+              at.id || place.projectId === null
+                ? []
+                : [{ kind: "project", any_of: [place.projectId] }],
             steps: [step],
           },
           false,

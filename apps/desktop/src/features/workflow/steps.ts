@@ -9,7 +9,8 @@ import { read } from "@/lib/workspace-reads";
 
 export const statusesRead = read({
   key: "project-statuses",
-  call: client.list,
+  call: (projectId: string | null) =>
+    projectId === null ? client.workspaceStatuses() : client.list(projectId),
   failure: "load the statuses",
 });
 

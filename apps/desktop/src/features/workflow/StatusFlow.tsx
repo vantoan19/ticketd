@@ -25,7 +25,9 @@ import type { FindFilter, Project } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import {
   projectStatusesClient as client,
+  workspaceStatusesClient,
   type ProjectStatuses,
+  type RemovedProjectStatus,
   type StatusEdit,
 } from "@/lib/api/project-statuses";
 import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
@@ -45,6 +47,10 @@ import { PanelStarts, StatusStarts } from "./Starts";
 import { useStartActions, useStarts, type Does } from "./use-starts";
 import { startsAt } from "./starts-at";
 import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
+import {
+  WorkspaceStatusReview,
+  type StatusReview,
+} from "./WorkspaceStatusReview";
 
 /** Colors a new status takes, calm ones first. */
 const NEXT: TicketTagColor[] = ["teal", "orange", "purple", "green", "yellow"];
@@ -74,11 +80,13 @@ type Drag = {
 
 export function StatusFlow({
   project,
+  projects,
   opened,
   showOwnership = false,
   onWorkspaceStatuses,
 }: {
-  project: Project;
+  project?: Project;
+  projects?: readonly Project[];
   /** The status to show open, asked for from its Board column. */
   opened?: string | undefined;
   showOwnership?: boolean;
@@ -87,7 +95,9 @@ export function StatusFlow({
   const line = useStatusLine();
   const wrote = useWrote();
   const navigate = useContext(WorkflowNavigation);
-  const statuses = useRead(statusesRead, project.id);
+  const projectId = project?.id ?? null;
+  const scopeName = project?.name ?? "Workspace";
+  const statuses = useRead(statusesRead, projectId);
   const [claims, setClaims] = useState<Record<string, string>>({});
   const saved = useSteps(statuses.value, claims);
   /** A move or deletion on show before the core has answered. */
@@ -95,7 +105,12 @@ export function StatusFlow({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selected, setSelected] = useState<string | null>(opened ?? null);
   const { automations, agents } = useStarts();
-  const { add, setOn } = useStartActions({ projectId: project.id });
+  const { add, setOn } = useStartActions({ projectId });
+  const [review, setReview] = useState<{
+    item: Step;
+    status: string;
+    action: StatusReview;
+  } | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   /** The name being typed, on the card or in the panel. A refresh leaves it alone. */
   const [typing, setTyping] = useState<{ key: string; text: string } | null>(
@@ -141,10 +156,10 @@ export function StatusFlow({
   });
 
   const sharesWorkspace =
-    project.status_source === "workspace" && !statuses.value?.own;
+    project?.status_source === "workspace" && !statuses.value?.own;
   const sharesNamedStatuses =
     sharesWorkspace && statuses.value?.statuses.some(({ id }) => id !== null);
-  const readOnly = project.archived === true || sharesNamedStatuses === true;
+  const readOnly = project?.archived === true || sharesNamedStatuses === true;
   const openWorkspace =
     onWorkspaceStatuses ??
     (navigate ? () => navigate({ tab: "statuses" }) : undefined);
@@ -185,16 +200,24 @@ export function StatusFlow({
   const nameOf = (item: Step) =>
     typing?.key === item.key ? typing.text : item.name;
   const placeOf = (item: Step) => ({
-    projectId: project.id,
+    projectId,
     id: item.id,
     kind: item.kind,
   });
   /** Nothing starts at a status that is not saved. */
   const startsOf = (item: Step) =>
-    item.key === draft?.key ? [] : startsAt(automations, placeOf(item));
+    item.key === draft?.key || (projectId === null && !item.id)
+      ? []
+      : startsAt(automations, placeOf(item));
   /** A status as the core knows it: by ID, or by name while it is built in. */
   const refOf = (item: Step) =>
     ids.current.get(item.key) ?? item.id ?? item.name;
+  async function editStatus(status: string, edit: StatusEdit) {
+    if (projectId !== null) return client.edit(projectId, status, edit);
+    const result = await workspaceStatusesClient.edit(status, edit);
+    if (result.result === "applied") return result.value;
+    throw new Error("Review the impact before changing the status kind.");
+  }
 
   function change(
     work: () => Promise<ProjectStatuses | void>,
@@ -205,7 +228,7 @@ export function StatusFlow({
         const result = await work();
         await wrote(
           result
-            ? { fills: [fillRead(statusesRead, project.id, result)] }
+            ? { fills: [fillRead(statusesRead, projectId, result)] }
             : undefined,
         );
         return true;
@@ -253,8 +276,16 @@ export function StatusFlow({
       });
       return;
     }
+    if (projectId === null && edit.kind && edit.kind !== item.kind) {
+      setReview({
+        item,
+        status: refOf(item),
+        action: { mode: "edit", edit: { ...edit, kind: edit.kind } },
+      });
+      return;
+    }
     void change(async () => {
-      const result = await client.edit(project.id, refOf(item), edit);
+      const result = await editStatus(refOf(item), edit);
       say(
         edit.kind
           ? `${item.name} is now ${edit.kind}.`
@@ -306,13 +337,13 @@ export function StatusFlow({
     saving.current.add(key);
     void change(
       async () => {
+        const added = { name: text, kind: item.kind, color: item.color };
+        const place = before ? { after: refOf(before) } : {};
         let result = isNew
-          ? await client.add(
-              project.id,
-              { name: text, kind: item.kind, color: item.color },
-              before ? { after: refOf(before) } : {},
-            )
-          : await client.edit(project.id, refOf(item), { name: text });
+          ? projectId === null
+            ? await workspaceStatusesClient.add(added, place)
+            : await client.add(projectId, added, place)
+          : await editStatus(refOf(item), { name: text });
         const id = result.statuses.find(
           (one) =>
             one.id &&
@@ -323,7 +354,7 @@ export function StatusFlow({
           ids.current.set(key, id);
           setClaims((old) => ({ ...old, [id]: key }));
           if (isNew && item.default && same(item.kind).length)
-            result = await client.edit(project.id, id, { default: true });
+            result = await editStatus(id, { default: true });
         }
         return result;
       },
@@ -347,7 +378,7 @@ export function StatusFlow({
         const box = document.activeElement;
         if (box instanceof HTMLInputElement && box.value === later) return;
         void change(
-          () => client.edit(project.id, id, { name: newer }),
+          () => editStatus(id, { name: newer }),
           (reason) => setRefused({ key, why: toFailure(reason).message }),
         ).then((saved) => {
           if (!saved) return;
@@ -418,20 +449,25 @@ export function StatusFlow({
     const next = order[to + 1];
     setOverride(order);
     say(`Moved ${item.name} to step ${to + 1} of ${order.length}.`);
+    const placement = next
+      ? { before: refOf(next) }
+      : { after: refOf(order[to - 1]!) };
     void change(() =>
-      client.move(
-        project.id,
-        refOf(item),
-        next ? { before: refOf(next) } : { after: refOf(order[to - 1]!) },
-      ),
+      projectId === null
+        ? workspaceStatusesClient.move(refOf(item), placement)
+        : client.move(projectId, refOf(item), placement),
     );
   }
 
   function askDelete(item: Step) {
     if (readOnly || needed(item)) return;
     if (item.key === draft?.key) return dropDraft();
+    if (projectId === null) {
+      setReview({ item, status: refOf(item), action: { mode: "delete" } });
+      return;
+    }
     void change(async () => {
-      const preview = await client.removal(project.id, refOf(item));
+      const preview = await client.removal(projectId, refOf(item));
       // Without a suggestion there is nothing to ask: the last Canceled status's
       // tickets show the built-in one.
       if (!preview.tickets || !preview.suggested) {
@@ -451,8 +487,7 @@ export function StatusFlow({
       });
     });
   }
-  /** Runs inside a queued change. */
-  async function remove(item: Step, to: Step | null) {
+  function hideRemovedStep(item: Step) {
     setGlide((n) => n + 1);
     setOverride(base.filter(({ key }) => key !== item.key));
     // Focus goes to the step that takes this one's place.
@@ -461,11 +496,23 @@ export function StatusFlow({
     if (neighbor) focusAfter.current = `[data-card="${neighbor.key}"]`;
     setSelected(null);
     setLeaving(null);
+  }
+  /** Runs inside a queued change. */
+  async function remove(item: Step, to: Step | null) {
+    if (projectId === null) return;
+    hideRemovedStep(item);
     const removal = await client.remove(
-      project.id,
+      projectId,
       refOf(item),
       to && refOf(to),
     );
+    showRemoval(item, removal, to !== null);
+  }
+  function showRemoval(
+    item: Step,
+    removal: RemovedProjectStatus,
+    pickedTarget: boolean,
+  ) {
     // The first change may just have given the built-in statuses their IDs.
     const count = removal.tickets.length;
     ids.current.set(item.key, removal.status.id);
@@ -478,14 +525,17 @@ export function StatusFlow({
     // Without a target there was no panel to say what pauses. That then takes the
     // place of the tickets: the line has no room for both beside Undo.
     const off = removal.switched_off?.length;
-    const paused = !to && off ? ` ${plural(off, "Automation")} paused.` : "";
+    const paused =
+      !pickedTarget && off ? ` ${plural(off, "Automation")} paused.` : "";
     line.show({
       message:
         moved || paused
           ? `Deleted ${item.name}.${paused || moved}`
           : `Deleted ${item.name}`,
       undo: async () => {
-        const left = await client.undoRemoval(removal);
+        const left = await (
+          projectId === null ? workspaceStatusesClient : client
+        ).undoRemoval(removal);
         setGlide((n) => n + 1);
         await wrote();
         if (!left.length) return;
@@ -596,6 +646,11 @@ export function StatusFlow({
             </Button>
           </p>
         )}
+        {!statuses.failure && !project && (
+          <p className="wf-scope-note" role="status">
+            Loading Workspace statuses…
+          </p>
+        )}
       </div>
     );
 
@@ -632,7 +687,12 @@ export function StatusFlow({
             select(null);
         }}
       >
-        {(showOwnership || project.status_source !== undefined) && (
+        {!project && !statuses.value.own && (
+          <p className="wf-scope-note">
+            The Workspace uses the built-in statuses.
+          </p>
+        )}
+        {project && (showOwnership || project.status_source !== undefined) && (
           <p className="wf-scope-note">
             <span>
               {project.name}{" "}
@@ -657,7 +717,11 @@ export function StatusFlow({
             className="wf-flow"
             style={{ "--wf-steps": steps.length } as CSSProperties}
             data-dragging={drag ? "" : undefined}
-            aria-label={`Statuses of ${project.name}, in order`}
+            aria-label={
+              project
+                ? `Statuses of ${project.name}, in order`
+                : "Workspace statuses"
+            }
           >
             <Presence mode="popLayout" initial={false}>
               {steps.map((item, index) => {
@@ -769,12 +833,14 @@ export function StatusFlow({
                         name={name}
                         automations={startsOf(item)}
                         agents={agents}
-                        {...(!readOnly && {
-                          onAdd: (does) => start(item, does),
-                        })}
+                        {...(!readOnly &&
+                          (projectId !== null || item.id) && {
+                            onAdd: (does) => start(item, does),
+                          })}
                       />
                       <Column
-                        project={project.id}
+                        project={projectId}
+                        projects={projects}
                         step={item.key === draft?.key ? null : item}
                         arriving={
                           isTarget
@@ -821,13 +887,14 @@ export function StatusFlow({
         {!sharesNamedStatuses && (
           <p className="wf-foot">
             {readOnly ? (
-              `${project.name} is archived. Reactivate it to change its statuses.`
+              `${scopeName} is archived. Reactivate it to change its statuses.`
             ) : (
               <>
-                {!statuses.value.own &&
-                  `${project.name} uses the standard statuses. Change one and it gets its own. `}
-                Drag a step to move it. Tickets can go to any step. Canceled and
-                Duplicate are always there.
+                {project &&
+                  !statuses.value.own &&
+                  `${scopeName} uses the standard statuses. Change one and it gets its own. `}
+                Drag a step or press Alt and an arrow key to move it. Tickets
+                can go to any step. Canceled and Duplicate are always there.
               </>
             )}
           </p>
@@ -877,7 +944,7 @@ export function StatusFlow({
             onDelete={() => askDelete(step)}
           >
             <StepSettings
-              project={project.name}
+              project={project?.name ?? "The Workspace"}
               item={step}
               name={nameOf(step)}
               refused={refused?.key === step.key ? refused.why : null}
@@ -901,7 +968,8 @@ export function StatusFlow({
               onChange={(edit) => patch(step, edit)}
               onDelete={() => askDelete(step)}
               starts={
-                nameOf(step) && (
+                nameOf(step) &&
+                (projectId !== null || step.id) && (
                   <PanelStarts
                     name={nameOf(step)}
                     automations={startsOf(step)}
@@ -914,6 +982,31 @@ export function StatusFlow({
             />
           </StepPanel>
         ))}
+      {review && (
+        <WorkspaceStatusReview
+          item={review.item}
+          status={review.status}
+          action={review.action}
+          others={saved.filter(({ key }) => key !== review.item.key)}
+          onClose={() => setReview(null)}
+          onEdited={(value) => {
+            if (review.action.mode !== "edit") return;
+            const { kind } = review.action.edit;
+            setReview(null);
+            void change(async () => {
+              say(`${review.item.name} is now ${kind}.`);
+              return value;
+            });
+          }}
+          onRemoved={(removal) => {
+            setReview(null);
+            void change(async () => {
+              hideRemovedStep(review.item);
+              showRemoval(review.item, removal, removal.target !== null);
+            });
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -947,12 +1040,14 @@ const KindLine = ({
 /** A step's first tickets, read as its Board column reads them. */
 function Column({
   project,
+  projects,
   step,
   arriving,
   gone,
   glide,
 }: {
-  project: string;
+  project: string | null;
+  projects: readonly Project[] | undefined;
   step: Step | null;
   /** A status about to be deleted whose tickets would come here. */
   arriving: Step | null;
@@ -987,6 +1082,11 @@ function Column({
               decorative
             />
             {ticket.reference}
+            {project === null && ticket.project_id && (
+              <span className="truncate">
+                {projects?.find(({ id }) => id === ticket.project_id)?.name}
+              </span>
+            )}
           </span>
           {ticket.title}
         </m.div>
@@ -996,7 +1096,7 @@ function Column({
   );
 }
 
-function useColumnTickets(project: string, step: Step | null) {
+function useColumnTickets(project: string | null, step: Step | null) {
   const board: FindFilter = {
     query: "",
     project,
@@ -1018,7 +1118,11 @@ function useColumnTickets(project: string, step: Step | null) {
             name: step.name,
             filter: step.id
               ? { ...board, project_statuses: [step.id] }
-              : { ...board, status: step.kind },
+              : {
+                  ...board,
+                  status: step.kind,
+                  ...(project === null && { workspace_status_scope: true }),
+                },
             board,
           }
         : skip,

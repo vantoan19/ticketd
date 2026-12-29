@@ -8,7 +8,7 @@ import type { TicketStatus } from "@/lib/statuses";
 
 /** One status of a Project. A built-in one has no ID and is named by its kind. */
 export type Place = {
-  projectId: string;
+  projectId: string | null;
   id: string | null;
   kind: TicketStatus;
 };
@@ -27,13 +27,13 @@ export function startsAt(
       if (trigger?.kind !== "status_changed") return false;
       const reached = trigger.to_project_status
         ? trigger.to_project_status === id
-        : trigger.to === kind;
+        : projectId !== null && trigger.to === kind;
       return (
         reached &&
         conditions.every(
           (condition) =>
             condition.kind !== "project" ||
-            condition.any_of.includes(projectId),
+            (projectId !== null && condition.any_of.includes(projectId)),
         )
       );
     })
