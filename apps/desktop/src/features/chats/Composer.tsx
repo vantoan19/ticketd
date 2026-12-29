@@ -233,7 +233,7 @@ export function Composer({
   const answeredBy = answeringQuestion
     ? null
     : (recipient ?? context?.answering ?? null);
-  // A Home Chat's own Agent needs no naming.
+  // The fixed Home identity stands in for the picker when it owns the draft.
   const shownRecipient =
     answeredBy && answeredBy.id !== homeAgent?.id ? answeredBy : null;
   const load = context?.load;
@@ -659,7 +659,7 @@ export function Composer({
                   </>
                 )}
                 {/* A discussion's box attaches from its Agent menu, and an
-                  Agent's Home from the plus that leads the row. */}
+                  Agent's Home from the plus beside Send. */}
                 {!homeAgent && !(discussion && shownRecipient) && (
                   <IconButton
                     type="button"

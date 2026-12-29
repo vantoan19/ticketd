@@ -341,7 +341,7 @@ function MemoryRow({
           {memory.alternatives.map(
             ({ text, scope }, index) =>
               scope && (
-                <div key={index} className="agent-home-suggestion">
+                <div key={index} className="agent-home-actions">
                   <Button
                     size="control"
                     variant="outline"
@@ -392,7 +392,7 @@ function SuggestedMemories({
           <h3>Suggested memory</h3>
         </header>
         <p>{only.text}</p>
-        <div className="agent-home-suggestion">
+        <div className="agent-home-actions">
           <Button
             variant="edge"
             size="control"
