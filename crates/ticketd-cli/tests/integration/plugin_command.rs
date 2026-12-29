@@ -2,6 +2,39 @@ use serde_json::Value;
 use std::{fs, process::Command};
 
 #[test]
+fn plugin_check_does_not_quote_a_malformed_server_list() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("plugin.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json","name":"example"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("mcp.json"),
+        r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":"PRIVATE_SENTINEL"}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ticketd"))
+        .args(["plugin", "check", "."])
+        .current_dir(dir.path())
+        .env(
+            "TICKETD_TEST_WORKSPACE",
+            dir.path().join("workspace.sqlite3"),
+        )
+        .env(
+            "TICKETD_SOURCE_EXTENSIONS_DIR",
+            dir.path().join("extensions"),
+        )
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("mcpServers"));
+    for stream in [output.stderr, output.stdout] {
+        assert!(!String::from_utf8_lossy(&stream).contains("PRIVATE_SENTINEL"));
+    }
+}
+
+#[test]
 fn plugin_check_reports_usable_servers_without_opening_the_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("workspace.sqlite3");

@@ -59,16 +59,17 @@ pub(super) fn omissions(root: &Path) -> io::Result<Vec<String>> {
         for entry in fs::read_dir(root.join(&parent))? {
             let entry = entry?;
             let relative = parent.join(entry.file_name());
+            let ignored = relative == Path::new("skills") || relative == Path::new("hooks.json");
+            if ignored {
+                warnings.push(format!("Skipped {relative:?}. ticketd does not use it."));
+            }
             let meta = entry.metadata()?;
             if link(&meta) {
                 if let Err(reason) = inside(root, &relative) {
                     warnings.push(format!("Skipped link {relative:?}. {reason}."));
                 }
-            } else if meta.is_dir() {
-                pending.push(relative.clone());
-            }
-            if relative == Path::new("skills") || relative == Path::new("hooks.json") {
-                warnings.push(format!("Skipped {relative:?}. ticketd does not use it."));
+            } else if meta.is_dir() && !ignored {
+                pending.push(relative);
             }
         }
     }

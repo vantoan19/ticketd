@@ -16,11 +16,18 @@ pub struct Folder {
 pub struct ServerEntry {
     pub name: String,
     #[serde(rename = "type")]
-    pub transport: String,
+    pub transport: Transport,
     pub hosts: Vec<String>,
     pub sign_in: Vec<String>,
     pub tools: std::collections::BTreeMap<String, Tool>,
     pub tickets: Option<Tickets>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Transport {
+    Stdio,
+    StreamableHttp,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,16 +106,17 @@ pub fn read(folder: &Path, registry: &ExtensionRegistry) -> Result<Folder, Folde
         match super::server::entry(folder, &name, &server, &id) {
             Ok(mut server) => {
                 if server.tickets.is_some() {
-                    let reason = if server.transport != "stdio" {
-                        Some("only a stdio program can bring tickets")
-                    } else if !crate::source::valid_id(&id) || id.contains("--") {
-                        Some(
-                            "start the plugin name with a letter and use single separators for a ticket source ID",
-                        )
-                    } else if has_tickets {
-                        Some("only the first ticket source is used")
-                    } else {
-                        None
+                    let reason = match server.transport {
+                        Transport::StreamableHttp => Some("only a stdio program can bring tickets"),
+                        Transport::Stdio if !crate::source::valid_id(&id) || id.contains("--") => {
+                            Some(
+                                "start the plugin name with a letter and use single separators for a ticket source ID",
+                            )
+                        }
+                        Transport::Stdio if has_tickets => {
+                            Some("only the first ticket source is used")
+                        }
+                        Transport::Stdio => None,
                     };
                     if let Some(reason) = reason {
                         report
@@ -234,28 +242,37 @@ fn ordered_servers<'de, D: serde::Deserializer<'de>>(
             mut map: A,
         ) -> Result<Self::Value, A::Error> {
             let mut entries = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            while let Some((name, server)) = map.next_entry::<String, Value>()? {
-                if !seen.insert(name.clone()) {
-                    return Err(serde::de::Error::custom(format!(
-                        "duplicate server {name:?}"
-                    )));
-                }
-                entries.push((name, server));
+            while let Some(entry) = map.next_entry()? {
+                entries.push(entry);
             }
             Ok(entries)
         }
     }
-    deserializer.deserialize_map(Servers)
+    // A duplicate mcpServers can hide a malformed first value from the shape check.
+    deserializer
+        .deserialize_map(Servers)
+        .map_err(|_| serde::de::Error::custom("mcpServers must be an object"))
 }
 
 fn mcp(folder: &Path) -> Result<Vec<(String, Value)>, String> {
     let bytes = super::paths::document(folder, "mcp.json").map_err(|e| e.to_string())?;
-    // Check syntax first so malformed JSON cannot echo a partial field as a diagnostic.
-    serde_json::from_slice::<serde::de::IgnoredAny>(&bytes).map_err(|e| e.to_string())?;
+    // Serde accepts positional arrays for structs and can quote credentials in type errors.
+    let shape: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if !shape.is_object() {
+        return Err("mcp.json must be an object".into());
+    }
+    if !shape["mcpServers"].is_object() {
+        return Err("mcpServers must be an object".into());
+    }
     let config: Mcp = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if config.schema != MCP_SCHEMA {
         return Err(format!("set $schema to {MCP_SCHEMA}"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (name, _) in &config.servers {
+        if !seen.insert(name) {
+            return Err(format!("duplicate server {name:?}"));
+        }
     }
     Ok(config.servers)
 }

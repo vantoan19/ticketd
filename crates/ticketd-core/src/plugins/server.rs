@@ -1,5 +1,6 @@
-use super::folder::{ServerEntry, Tickets, Tool, extensions};
+use super::folder::{ServerEntry, Tickets, Tool, Transport, extensions};
 use serde_json::{Map, Value};
+use ureq::http::header::{HeaderName, HeaderValue};
 
 fn only(value: &Value, field: &str, keys: &[&str]) -> Result<(), String> {
     let object = value
@@ -69,6 +70,10 @@ fn program(root: &std::path::Path, server: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn valid_header(name: &str, value: &str) -> bool {
+    HeaderName::from_bytes(name.as_bytes()).is_ok() && HeaderValue::from_str(value).is_ok()
+}
+
 fn endpoint(server: &Value) -> Result<String, String> {
     only(
         server,
@@ -91,11 +96,10 @@ fn endpoint(server: &Value) -> Result<String, String> {
         .ok_or("Provide an https:// URL without credentials, whitespace or fragments")?;
     if let Some(headers) = strings(server.get("headers"), "headers")?
         && headers
-            .values()
-            .filter_map(Value::as_str)
-            .any(|v| v.contains(['\r', '\n']))
+            .iter()
+            .any(|(name, value)| !value.as_str().is_some_and(|v| valid_header(name, v)))
     {
-        return Err("Remove line breaks from headers".into());
+        return Err("Use valid HTTP field names and values in headers".into());
     }
     url.host_str()
         .map(str::to_owned)
@@ -111,13 +115,12 @@ pub(super) fn entry(
     if name.trim().is_empty() || name.chars().any(char::is_control) {
         return Err("Use a nonempty server name without control characters".into());
     }
-    let transport = server["type"].as_str().unwrap_or_default();
-    let hosts = match transport {
+    let (transport, hosts) = match server["type"].as_str().unwrap_or_default() {
         "stdio" => {
             program(root, server)?;
-            Vec::new()
+            (Transport::Stdio, Vec::new())
         }
-        "streamable-http" => vec![endpoint(server)?],
+        "streamable-http" => (Transport::StreamableHttp, vec![endpoint(server)?]),
         "sse" => return Err("Replace legacy sse with streamable-http".into()),
         _ => return Err("Set type to stdio or streamable-http".into()),
     };
@@ -126,7 +129,7 @@ pub(super) fn entry(
     }
     let mut entry = ServerEntry {
         name: name.into(),
-        transport: transport.into(),
+        transport,
         hosts,
         sign_in: Vec::new(),
         tools: Default::default(),
@@ -208,7 +211,7 @@ fn label(text: &str) -> bool {
     !text.trim().is_empty() && !text.chars().any(char::is_control)
 }
 
-fn sign_in(key: &str, field: &Value, transport: &str) -> Result<(), String> {
+fn sign_in(key: &str, field: &Value, transport: Transport) -> Result<(), String> {
     if !key.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
         || !key
             .bytes()
@@ -250,15 +253,18 @@ fn sign_in(key: &str, field: &Value, transport: &str) -> Result<(), String> {
             "signIn.{key} needs a title, optional help text and a boolean secret flag"
         ));
     }
-    if let Some(header) = field.get("header")
-        && (transport == "stdio"
-            || !header.as_str().is_some_and(|text| {
-                label(text)
-                    && text
-                        .split_once(':')
-                        .is_some_and(|(name, value)| label(name) && value.contains("{value}"))
-            }))
-    {
+    let Some(header) = field.get("header") else {
+        return Ok(());
+    };
+    let valid = match transport {
+        Transport::Stdio => false,
+        Transport::StreamableHttp => header.as_str().is_some_and(|text| {
+            text.split_once(':').is_some_and(|(name, value)| {
+                value.contains("{value}") && valid_header(name, &value.replace("{value}", "sample"))
+            })
+        }),
+    };
+    if !valid {
         return Err(format!(
             "Use signIn.{key}.header only with streamable-http, e.g. Authorization: Bearer {{value}}"
         ));

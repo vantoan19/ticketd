@@ -43,6 +43,9 @@ fn reads_a_standard_folder_without_ticketd_fields_or_a_program_start() {
     assert_eq!(report.servers.len(), 2);
     assert_eq!(report.servers[0].hosts, ["docs.example"]);
     assert_eq!(report.servers[1].name, "local");
+    let servers = serde_json::to_value(&report.servers).unwrap();
+    assert_eq!(servers[0]["type"], "streamable-http");
+    assert_eq!(servers[1]["type"], "stdio");
     assert!(report.warnings.is_empty());
     assert!(!folder.path().join("started").exists());
 }
@@ -99,6 +102,10 @@ fn keeps_usable_servers_and_explains_each_invalid_entry_without_echoing_values()
         "insecure":{"type":"streamable-http","url":"http://wrong.example/PRIVATE"},
         "credentials":{"type":"streamable-http","url":"https://me:PRIVATE@host.com/"},
         "headers":{"type":"streamable-http","url":"https://host.test/","headers":{"Authorization":["PRIVATE"]}},
+        "bad-name":{"type":"streamable-http","url":"https://host.test/","headers":{"X API Key":"PRIVATE"}},
+        "bad-value":{"type":"streamable-http","url":"https://host.test/","headers":{"X-Key":"PRIVATE\u0001"}},
+        "bad-template":{"type":"streamable-http","url":"https://host.test/","extensions":{"dev.ticketd":{
+            "signIn":{"ACME_KEY":{"title":"Key","header":"X API Key: PRIVATE {value}"}}}}},
         "typo":{"type":"stdio","command":"x","extensions":{"dev.ticketd":{"ticket":{}}}},
         "good":{"type":"stdio","command":"node"}
     "#,
@@ -122,6 +129,9 @@ fn keeps_usable_servers_and_explains_each_invalid_entry_without_echoing_values()
         "https",
         "credentials",
         "headers",
+        "bad-name",
+        "bad-value",
+        "bad-template",
         "typo",
         "ticket",
     ] {
@@ -137,6 +147,23 @@ fn distinguishes_a_broken_or_empty_mcp_file_from_a_refused_manifest() {
     let file = folder.path().join("mcp.json");
     for (raw, hint) in [
         ("{", "line"),
+        (
+            r#"["https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",{"ok":{"type":"stdio","command":"node"}}]"#,
+            "object",
+        ),
+        (r#""PRIVATE""#, "object"),
+        (
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{"twice":{},"twice":{}}}"#,
+            "twice",
+        ),
+        (
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":"PRIVATE"}"#,
+            "mcpServers",
+        ),
+        (
+            r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":"PRIVATE","mcpServers":{}}"#,
+            "mcpServers",
+        ),
         (r#"{"$schema":"1.0","mcpServers":{}}"#, "$schema"),
         (
             r#"{"$schema":"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json","mcpServers":{},"oops":true}"#,
@@ -153,6 +180,7 @@ fn distinguishes_a_broken_or_empty_mcp_file_from_a_refused_manifest() {
     ] {
         fs::write(&file, raw).unwrap();
         let err = read(folder.path(), &registry).unwrap_err();
+        assert!(!err.to_string().contains("PRIVATE"));
         assert!(
             matches!(err, super::FolderError::NothingToUse(_)) && err.to_string().contains(hint),
             "{err}"
@@ -272,9 +300,11 @@ fn reports_ignored_content_and_rejects_commands_or_working_directories_outside_t
         let outside = tempfile::tempdir().unwrap();
         fs::create_dir(path.join("bin")).unwrap();
         symlink(outside.path(), path.join("bin/out")).unwrap();
+        symlink(outside.path(), path.join("skills/ignored")).unwrap();
         symlink("serve", path.join("inside")).unwrap();
         let report = read(path, &registry).unwrap();
         assert!(report.warnings.iter().any(|w| w.contains("bin/out")));
+        assert!(!report.warnings.iter().any(|w| w.contains("skills/ignored")));
         assert!(!report.warnings.iter().any(|w| w.contains("\"inside\"")));
         fs::rename(path.join("mcp.json"), outside.path().join("mcp.json")).unwrap();
         symlink(outside.path().join("mcp.json"), path.join("mcp.json")).unwrap();
