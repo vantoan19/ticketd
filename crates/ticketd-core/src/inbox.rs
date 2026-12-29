@@ -1,7 +1,9 @@
 #[path = "inbox_review_cycles.rs"]
 mod review_cycles;
 pub use review_cycles::ReviewCycle;
-pub(crate) use review_cycles::resume as resume_review;
+pub(crate) use review_cycles::{
+    dismissed_review_references, report_author, resume as resume_review,
+};
 
 use crate::format::{ChangeToken::Moves, Storage, Table};
 

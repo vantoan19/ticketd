@@ -6,6 +6,7 @@ import { attachments } from "@/lib/api/attachments";
 import { latestReviewReport } from "@/lib/api/progress";
 import { read, skip, useRead } from "@/lib/workspace-reads";
 import type { Entry } from "@/lib/api/inbox";
+import { progressBrief } from "./progress-brief";
 
 const reportRead = read({
   key: "inbox-review-report",
@@ -54,7 +55,6 @@ export function InboxReviewPreview({
         file.link_origin?.created_at &&
         file.link_origin.created_at >=
           (entry.review_cycle?.started_at ?? entry.timestamp) &&
-        file.link_origin.created_at <= entry.timestamp &&
         fileType(file.original_filename).family === "image",
     )
     .sort((a, b) =>
@@ -72,7 +72,9 @@ export function InboxReviewPreview({
           <Reference>{entry.reference}</Reference> {entry.title}
         </div>
         {brief && (
-          <p className="inbox-review-brief text-muted-foreground">{brief}</p>
+          <p className="inbox-review-brief text-muted-foreground">
+            {progressBrief(brief)}
+          </p>
         )}
       </div>
       <div className="inbox-review-actions">

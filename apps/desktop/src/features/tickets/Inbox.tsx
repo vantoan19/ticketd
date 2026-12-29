@@ -1690,41 +1690,65 @@ function InboxContent({
                   if (members[0]?.id !== e.id) return null;
                   return (
                     <li className="inbox-plan-review" key={groupKey}>
-                      <div className="inbox-review-heading">
-                        <Layers aria-hidden="true" size={16} />
-                        <div>
-                          <div>{e.review_cycle?.plan_name}</div>
-                          <span className="text-muted-foreground">
-                            {plural(members.length, "ticket")} waiting for your
-                            review
-                          </span>
-                        </div>
-                        {old && (
-                          <Button
-                            variant="ghost"
-                            size="compact"
-                            disabled={!!blocked || pending}
-                            onClick={() => dismissReviews(members)}
-                          >
-                            Dismiss
-                          </Button>
+                      <ContextMenuTarget
+                        label={`${e.review_cycle?.plan_name} review actions`}
+                        menu={() => (
+                          <InboxRowMenu
+                            reference={null}
+                            read={members.every(isRead)}
+                            opens={false}
+                            disabledReason={blocked}
+                            onOpen={() => {}}
+                            onMark={() =>
+                              void mark(
+                                members.map(({ id }) => id),
+                                !members.every(isRead),
+                              )
+                            }
+                            onSnooze={undefined}
+                            onDismiss={() => dismissReviews(members)}
+                          />
                         )}
-                        <Button
-                          variant="secondary"
-                          size="compact"
-                          aria-expanded={expanded}
-                          onClick={() =>
-                            setExpandedPlans((previous) => {
-                              const next = new Set(previous);
-                              if (next.has(groupKey)) next.delete(groupKey);
-                              else next.add(groupKey);
-                              return next;
-                            })
-                          }
-                        >
-                          {expanded ? "Close reviews" : "Review"}
-                        </Button>
-                      </div>
+                      >
+                        <div className="inbox-review-heading">
+                          <span className="inbox-dot">
+                            <UnreadDot read={members.every(isRead)} />
+                          </span>
+                          <Layers aria-hidden="true" size={16} />
+                          <div>
+                            <div>{e.review_cycle?.plan_name}</div>
+                            <span className="text-muted-foreground">
+                              {plural(members.length, "ticket")} waiting for
+                              your review
+                            </span>
+                          </div>
+                          {old && (
+                            <Button
+                              variant="ghost"
+                              size="compact"
+                              disabled={!!blocked || pending}
+                              onClick={() => dismissReviews(members)}
+                            >
+                              Dismiss
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setExpandedPlans((previous) => {
+                                const next = new Set(previous);
+                                if (next.has(groupKey)) next.delete(groupKey);
+                                else next.add(groupKey);
+                                return next;
+                              })
+                            }
+                          >
+                            {expanded ? "Close reviews" : "Review"}
+                          </Button>
+                        </div>
+                      </ContextMenuTarget>
                       {expanded && (
                         <>
                           <ul

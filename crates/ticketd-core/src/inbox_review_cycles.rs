@@ -224,6 +224,31 @@ pub(super) fn overlay(
     Ok(())
 }
 
+pub(crate) fn report_author(
+    connection: &Connection,
+    ticket: &str,
+) -> Result<Option<String>, Error> {
+    Ok(connection
+        .prepare_cached(&format!(
+            "SELECT COALESCE(o.actor, h.editing_agent) {CURRENT} AND t.id = ?1"
+        ))?
+        .query_row([ticket], |row| row.get(0))
+        .optional()?
+        .flatten())
+}
+
+pub(crate) fn dismissed_review_references(
+    connection: &Connection,
+) -> Result<std::collections::HashSet<String>, Error> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT t.reference {CURRENT} AND EXISTS (
+            SELECT 1 FROM inbox_review_decisions WHERE id = {ID} AND dismissed = 1)"
+    ))?;
+    Ok(statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 pub(super) fn set_read(connection: &Connection, id: i64, read: bool) -> Result<(), Error> {
     let cycle: Option<String> = connection
         .prepare_cached(&format!("SELECT {ID} {CURRENT} AND {ENTRY_NUMBER} = ?1"))?

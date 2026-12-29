@@ -236,6 +236,13 @@ impl Workspace {
     fn read_today(&self, bucket: TodayBucket, carry: bool) -> Result<Vec<TodayRow>, Error> {
         let connection = &self.connection;
         let mut todos = read_todos(connection, bucket, carry)?;
+        let dismissed = crate::inbox::dismissed_review_references(connection)?;
+        if !dismissed.is_empty() {
+            todos.retain(|todo| !matches!(
+                &todo.target,
+                TodayTarget::Record { kind: TodayRecordKind::Ticket, id } if dismissed.contains(id)
+            ));
+        }
         let TodayBucket::Date(day) = bucket else {
             return todos
                 .into_iter()
