@@ -925,7 +925,7 @@ impl ReadBroker {
             started_at,
             step: CallStep {
                 blocked: outcome.state == CallState::Blocked,
-                connector: shape.connector.into_owned(),
+                connector: shape.connector.to_string(),
                 tool: prepared.tool.into(),
                 target,
                 why: outcome.error.as_ref().map(|error| error.why.to_string()),
@@ -1026,7 +1026,7 @@ impl ReadBroker {
                     asker,
                     service: match connector_name.as_ref() {
                         linear::CONNECTOR => "Linear",
-                        _ => connector,
+                        _ => connector_name.as_ref(),
                     }
                     .into(),
                     action: format!("read with {}", name.replace('_', " ")),

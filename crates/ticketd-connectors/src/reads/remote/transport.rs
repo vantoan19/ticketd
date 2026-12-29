@@ -182,6 +182,7 @@ impl StreamableHttpClient for GuardedClient {
                 Ok(response)
             }
             StreamableHttpPostResponse::Accepted => Ok(response),
+            _ => Err(std::io::Error::other(changed_tool()).into()),
         }
     }
 
