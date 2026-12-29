@@ -1341,7 +1341,7 @@ fn an_unfollowed_command_line_review_reaches_the_inbox_and_dismissal_is_per_cycl
     assert!(!entry.read);
     let first = entry.review_cycle.as_ref().unwrap().id.clone();
     workspace
-        .set_reviews_dismissed(&[first.clone()], true)
+        .set_reviews_dismissed(std::slice::from_ref(&first), true)
         .unwrap();
     assert!(
         !workspace
