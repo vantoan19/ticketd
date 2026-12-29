@@ -11,6 +11,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { PluginConnector } from "@/lib/api/plugins";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { ConnectorDetails } from "./ConnectorDetails";
 import { ConnectorDialog } from "./ConnectorDialog";
 
@@ -266,6 +267,7 @@ test("hosted browser details show the saved sign-in without a fabricated account
       onReconnect={vi.fn()}
       onDisconnect={vi.fn()}
     />,
+    { wrapper: TestReads },
   );
 
   expect(screen.getByText("Sign-in method")).toBeTruthy();
