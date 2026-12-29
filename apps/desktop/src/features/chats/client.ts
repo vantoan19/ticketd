@@ -207,6 +207,8 @@ export const chatStatusSchema = z.object({
   /** The word naming the rank, for one-line summaries: Idle after a reply says "Done". */
   label: z.string().nullish(),
   detail: z.string().nullish(),
+  attention_turn: z.string().optional(),
+  can_continue: z.boolean().optional(),
 });
 export type ChatStatus = z.infer<typeof chatStatusSchema>;
 
@@ -1967,6 +1969,8 @@ export interface ChatClient {
   suggestions(folder: string | null, linked: string[]): Promise<Suggestion[]>;
   /** Mark as read clears an unseen outcome, never a live request. */
   markRead(id: string): Promise<void>;
+  dismissTurnAttention?(id: string, turnId: string): Promise<void>;
+  continueInterrupted?(id: string, turnId: string): Promise<void>;
   /** The last turn reads as unseen until the Chat is next opened. */
   markUnread(id: string): Promise<void>;
   /** The person had the transcript in view through `itemId`; kept with the Chat. */

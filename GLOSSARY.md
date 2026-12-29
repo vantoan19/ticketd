@@ -244,7 +244,7 @@ A **tick** records completion of a to-do on a particular day.
 
 **Progress note / Stretch / Turn report**: Mid-turn harness text before more work (`Progress note`), collapsed Steps between notes (`Stretch`), and optional harness-supplied reasoning/plan/changed-files summary (`Turn report`).
 
-**Seen and unseen / Muted Chat / Needs you**: Per-Chat read cursor (`Seen and unseen`); silencing OS notifications/badges (`Muted Chat`); Chat host's single attention rule (`Needs you`: approval, question, or unseen failure).
+**Seen and unseen / Muted Chat / Needs you**: Per-Chat read cursor (`Seen and unseen`); silencing OS notifications/badges (`Muted Chat`); unresolved requests, failures, interrupted Chat turns, and unfinished Automation runs (`Needs you`). Reading clears the unread marker. Dealing with the request clears attention.
 
 **Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`).
 

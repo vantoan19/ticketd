@@ -22,6 +22,7 @@ const entrySchema = lazySchema(() =>
     timestamp: z.string(),
     read: z.boolean(),
     deleted: z.boolean().optional(),
+    run_needs_you: z.boolean().optional(),
     editing_agent: z
       .string()
       .nullish()

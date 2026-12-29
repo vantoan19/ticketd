@@ -106,6 +106,15 @@
   text-overflow: ellipsis;
 }
 /* Unread: weight 500 and the dot (list I-02). */
+.inbox-entry:has(> [data-inbox-primary]) .inbox-summary {
+  margin-inline-end: 0;
+}
+
+.inbox-entry > [data-inbox-primary] {
+  flex: none;
+  align-self: center;
+}
+
 .inbox-summary {
   display: block;
   padding-left: 28px;

@@ -3899,7 +3899,7 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     );
     f.chats.close(opened.subscription);
 
-    // A sign-in failure that stopped a turn counts too, until seen.
+    // A sign-in failure that stopped a turn keeps asking after it is seen.
     f.chats.send(&id, "again", SendMode::Auto).await.unwrap();
     settle().await;
     f.emit(EventKind::TurnEnded {
@@ -3913,6 +3913,16 @@ async fn a_typed_failure_notices_and_reported_settings_reach_a_view_opened_after
     let shown = opened.snapshot.chat.problem.unwrap();
     assert_eq!(shown.kind, ChatProblemKind::NotSignedIn);
     assert_eq!(shown.command.as_deref(), Some("codex login"));
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    assert_eq!(f.chats.overview().unwrap().app_icon, 1);
+    f.chats.set_muted(&id, true).await.unwrap();
+    assert_eq!(f.chats.overview().unwrap().app_icon, 0);
+    assert_eq!(f.chats.overview().unwrap().needs_you, 1);
+    let latest = f.core().chat_latest_turn(&id).unwrap().unwrap();
+    f.chats
+        .dismiss_turn_attention(&id, latest.id)
+        .await
+        .unwrap();
     assert_eq!(f.chats.overview().unwrap().needs_you, 0);
 }
 
@@ -5314,7 +5324,7 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
         row(&f).problem_past,
         "the row says it as the last turn's too"
     );
-    assert!(!row(&f).needs_you, "a sign-in step is shown, not counted");
+    assert!(row(&f).needs_you, "the failed turn still needs action");
 
     // Still signed out: the check says so and the notice stays.
     let installed = |login| Inspection::Installed {
@@ -5339,8 +5349,7 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
         Some(ChatProblemKind::NotSignedIn)
     );
 
-    // Signed in now: the notice about the past turn is cleared, and what is left is
-    // a Chat whose last turn Failed, already seen, so it no longer counts.
+    // Signing in fixes the condition. The failed turn still needs a decision.
     f.fake.set_inspection(installed(LoginState::SignedIn));
     f.chats.check_again(&id).await.unwrap();
     settle().await;
@@ -5349,7 +5358,10 @@ async fn checking_again_after_a_past_sign_in_failure_reports_what_the_probe_find
     assert_eq!(opened.snapshot.chat.problem, None);
     assert_eq!(opened.snapshot.chat.activity, "failed");
     assert_eq!(row(&f).problem, None);
-    assert!(!row(&f).needs_you, "a seen failure is Idle");
+    assert!(
+        row(&f).needs_you,
+        "looking at the failed turn leaves it waiting"
+    );
     assert_eq!(row(&f).status.word, "Failed");
     assert_eq!(f.submitted(), ["first"], "checking sent nothing");
 
@@ -10132,38 +10144,25 @@ async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived
     let mixed = f.chats.list_attention().unwrap();
     let built_mixed = f.chats.rows_built.load(Ordering::SeqCst) - before_mixed;
     assert_eq!(built_mixed, 100);
-    assert_eq!(mixed.active.len(), 12);
+    assert_eq!(mixed.active.len(), 10);
     assert_eq!(mixed.archived.len(), 90);
     assert_eq!(mixed.active, f.chats.list(ChatListFilter::Active).unwrap());
     assert_eq!(
         mixed.archived,
         f.chats.list(ChatListFilter::Archived).unwrap()
     );
-    assert!(
-        mixed.active[10..]
-            .iter()
-            .map(|row| (&row.id, row.status.rank))
-            .collect::<Vec<_>>()
-            .contains(&(&arch_approval, Rank::Approval))
-    );
-    assert!(
-        mixed.active[10..]
-            .iter()
-            .map(|row| (&row.id, row.status.rank))
-            .collect::<Vec<_>>()
-            .contains(&(&arch_question, Rank::Question))
-    );
-    assert!(!mixed.active.iter().any(|row| row.id == arch_failed));
-    assert!(
-        mixed
-            .archived
-            .iter()
-            .any(|row| row.id == arch_failed && row.status.rank == Rank::Failed)
-    );
+    for id in [arch_approval, arch_question, arch_failed] {
+        assert!(
+            mixed
+                .archived
+                .iter()
+                .any(|row| row.id == id && !row.needs_you)
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn list_attention_keeps_archived_approval_in_both_lists_without_double_building() {
+async fn list_attention_does_not_count_an_archived_approval_or_build_it_twice() {
     // 0 active, 30 archived including 1 archived Approval.
     let many = Fixture::new().await;
     let many_folder = many.dir.path().to_string_lossy().into_owned();
@@ -10171,7 +10170,7 @@ async fn list_attention_keeps_archived_approval_in_both_lists_without_double_bui
         let mut many_ws = many.core();
         seed_archived_idle_chats(&mut many_ws, &many_folder, "Many archived", 29);
     }
-    let many_approval = seed_archived_approval(&many, "many-approval-req", "Deploy").await;
+    let _many_approval = seed_archived_approval(&many, "many-approval-req", "Deploy").await;
 
     let before_many = many.chats.rows_built.load(Ordering::SeqCst);
     let many_attention = many.chats.list_attention().unwrap();
@@ -10179,8 +10178,7 @@ async fn list_attention_keeps_archived_approval_in_both_lists_without_double_bui
         many.chats.rows_built.load(Ordering::SeqCst) - before_many,
         30
     );
-    assert_eq!(many_attention.active.len(), 1);
-    assert_eq!(many_attention.active[0].id, many_approval);
+    assert!(many_attention.active.is_empty());
     assert_eq!(many_attention.archived.len(), 30);
     assert_eq!(
         many_attention.active,
@@ -10331,17 +10329,17 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         ]
     );
 
-    let arch_in_active = before
-        .active
+    let archived_row = before
+        .archived
         .iter()
         .find(|row| row.id == archived_chat)
         .unwrap();
     assert_eq!(
-        arch_in_active.project.as_ref().map(|p| p.title.as_str()),
+        archived_row.project.as_ref().map(|p| p.title.as_str()),
         Some("Web App")
     );
     assert_eq!(
-        arch_in_active
+        archived_row
             .tickets
             .iter()
             .map(|t| (t.reference.as_str(), t.status.as_str()))
@@ -10390,16 +10388,6 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
     );
     assert_eq!(
         after
-            .active
-            .iter()
-            .find(|row| row.id == archived_chat)
-            .unwrap()
-            .tickets[0]
-            .status,
-        "In review"
-    );
-    assert_eq!(
-        after
             .archived
             .iter()
             .find(|row| row.id == archived_chat)
@@ -10435,14 +10423,13 @@ async fn list_attention_preserves_missing_folder_note_folder_and_sub_agent_detai
     f.core().set_chat_archived(&chat_id, true).unwrap();
 
     let initial = f.chats.list_attention().unwrap();
-    assert_eq!(initial.active.len(), 1);
+    assert!(initial.active.is_empty());
     assert_eq!(initial.archived.len(), 1);
-    for row in [&initial.active[0], &initial.archived[0]] {
-        assert_eq!(row.folder_name.as_deref(), Some("work"));
-        assert_eq!(row.problem, None);
-        assert_eq!(row.status.rank, Rank::Approval);
-        assert_eq!(row.status.detail.as_deref(), Some("Verify rate limiter"));
-    }
+    let row = &initial.archived[0];
+    assert_eq!(row.folder_name.as_deref(), Some("work"));
+    assert_eq!(row.problem, None);
+    assert_eq!(row.status.rank, Rank::Idle);
+    assert_eq!(row.status.detail.as_deref(), Some("Verify rate limiter"));
 
     let linked = f
         .chats
@@ -10467,20 +10454,19 @@ async fn list_attention_preserves_missing_folder_note_folder_and_sub_agent_detai
     std::fs::rename(&folder, &moved).unwrap();
     let digest_before = f.chats.digest();
     let missing = f.chats.list_attention().unwrap();
-    for row in [&missing.active[0], &missing.archived[0]] {
-        assert_eq!(row.folder_name, None);
-        assert_eq!(row.problem, Some(ChatProblemKind::FolderMissing));
-    }
+    assert_eq!(missing.archived[0].folder_name, None);
+    assert_eq!(
+        missing.archived[0].problem,
+        Some(ChatProblemKind::FolderMissing)
+    );
     f.chats.recheck_folders().await.unwrap();
     assert_eq!(f.chats.digest(), digest_before);
 
     // Restoring the folder clears FolderMissing in list_attention and note_folder clears missing_folders.
     std::fs::rename(&moved, &folder).unwrap();
     let restored = f.chats.list_attention().unwrap();
-    for row in [&restored.active[0], &restored.archived[0]] {
-        assert_eq!(row.folder_name.as_deref(), Some("work"));
-        assert_eq!(row.problem, None);
-    }
+    assert_eq!(restored.archived[0].folder_name.as_deref(), Some("work"));
+    assert_eq!(restored.archived[0].problem, None);
     f.chats.recheck_folders().await.unwrap();
     assert_eq!(f.chats.digest(), digest_before);
 }

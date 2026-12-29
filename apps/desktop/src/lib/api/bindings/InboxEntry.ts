@@ -5,4 +5,8 @@ export type InboxEntry = { id: number, reference: string, title: string, kind: s
 /**
  * True when the update this entry announces has since been deleted.
  */
-deleted?: boolean, };
+deleted?: boolean,
+/**
+ * An unfinished Automation run still needs action even after being read.
+ */
+run_needs_you?: boolean, };
