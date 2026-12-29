@@ -348,10 +348,12 @@ export function TicketBoard({
   const needsReview = new Set(
     conflicts.filter((item) => item.kind === "ticket").map((item) => item.id),
   );
-  // Who starts where is said on one Project's Board only.
+  // A Board spanning scopes can have different Automation coverage on each card.
   const oneProject = workspace.projects.find(
     (item) => item.id === workspace.navigation.project,
   );
+  const singleStartScope =
+    Boolean(oneProject) || workspace.navigation.project === "unlinked";
   const source = workspace.board.source ?? builtInBoardColumns;
   const ownColumns = Boolean(source.defaultColumn);
   // A kind without a status of the Project has a column only while it has tickets.
@@ -1013,9 +1015,9 @@ export function TicketBoard({
                         >
                           {total ?? "…"}
                         </Count>
-                        {oneProject && (
+                        {singleStartScope && (
                           <ColumnStarts
-                            projectId={oneProject.id}
+                            projectId={oneProject?.id ?? null}
                             column={{ id: status, kind }}
                           />
                         )}
