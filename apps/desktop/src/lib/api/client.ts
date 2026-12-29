@@ -463,7 +463,8 @@ export const projectSchema = lazySchema(() =>
     paths: z.array(z.string()),
     remote: z.string().nullish(),
     archived: z.boolean().optional(),
-    /** Its own statuses in order; absent while it uses the built-in ones. */
+    status_source: z.enum(["workspace", "private", "builtin"]).optional(),
+    /** Its private statuses in order. Workspace statuses are read once. */
     statuses: z.array(projectStatusSchema).optional(),
     /** Its fields in order; absent while it has none. */
     fields: z.array(projectFieldSchema).optional(),

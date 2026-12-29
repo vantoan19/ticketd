@@ -29,6 +29,7 @@ import {
   columnById,
   columnSpec,
   projectBoardColumns,
+  statusColumnsFor,
 } from "./board-columns";
 import { workspaceStatusColumnsRead } from "./workspace-statuses";
 import { WorkspaceFieldColumns } from "./workspace-fields";
@@ -257,9 +258,15 @@ export function useTicketWorkspace(
   const plansFailure = plansState.failure;
   const refreshPlans = plansState.retry;
   const [filter, setProjectFilter] = useState("all");
+  const unlinked = filter === "unlinked";
+  const usesWorkspaceStatuses =
+    unlinked ||
+    projects.some(
+      ({ id, status_source }) => id === filter && status_source === "workspace",
+    );
   const workspaceStatusCatalog = useRead(
     workspaceStatusColumnsRead,
-    filter === "unlinked" ? undefined : skip,
+    usesWorkspaceStatuses ? undefined : skip,
   );
   const [navigation, setNavigation] = useState<{
     kind: "all" | "ready" | "progress" | "trash";
@@ -868,11 +875,13 @@ export function useTicketWorkspace(
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
-  const ownStatuses = filterArgs.unlinked
-    ? workspaceStatusCatalog.value
-    : projects.find((project) => project.id === filterArgs.project)?.statuses;
+  const ownStatuses = statusColumnsFor(
+    unlinked ? null : filter,
+    projects,
+    workspaceStatusCatalog.value,
+  );
   const workspaceStatusCatalogKnown =
-    !filterArgs.unlinked || workspaceStatusCatalog.value !== undefined;
+    !usesWorkspaceStatuses || workspaceStatusCatalog.value !== undefined;
   const columnSource = useMemo(
     () =>
       ownStatuses?.length
@@ -1782,7 +1791,9 @@ export function useTicketWorkspace(
   }
   return {
     columnSource,
-    workspaceStatusCatalog: filterArgs.unlinked ? workspaceStatusCatalog : null,
+    workspaceStatusCatalog: usesWorkspaceStatuses
+      ? workspaceStatusCatalog
+      : null,
     layout,
     board,
     statusAction,

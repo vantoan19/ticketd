@@ -1,6 +1,7 @@
 /** The statuses as steps on a line, their tickets under them, and every rule of the line. */
 import { LayoutGroup, m } from "motion/react";
 import {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -38,6 +39,7 @@ import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved } from "./drag";
 import "./workflow.css";
 import { NameInput } from "./NameInput";
+import { WorkflowNavigation } from "./navigation";
 import { statusesRead, useSteps, type Step } from "./steps";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { useStartActions, useStarts, type Does } from "./use-starts";
@@ -74,14 +76,17 @@ export function StatusFlow({
   project,
   opened,
   showOwnership = false,
+  onWorkspaceStatuses,
 }: {
   project: Project;
   /** The status to show open, asked for from its Board column. */
   opened?: string | undefined;
   showOwnership?: boolean;
+  onWorkspaceStatuses?: () => void;
 }) {
   const line = useStatusLine();
   const wrote = useWrote();
+  const navigate = useContext(WorkflowNavigation);
   const statuses = useRead(statusesRead, project.id);
   const [claims, setClaims] = useState<Record<string, string>>({});
   const saved = useSteps(statuses.value, claims);
@@ -135,8 +140,15 @@ export function StatusFlow({
     focusAfter.current = null;
   });
 
-  const readOnly = project.archived === true;
-  const base = override ?? saved;
+  const sharesWorkspace =
+    project.status_source === "workspace" && !statuses.value?.own;
+  const sharesNamedStatuses =
+    sharesWorkspace && statuses.value?.statuses.some(({ id }) => id !== null);
+  const readOnly = project.archived === true || sharesNamedStatuses === true;
+  const openWorkspace =
+    onWorkspaceStatuses ??
+    (navigate ? () => navigate({ tab: "statuses" }) : undefined);
+  const base = readOnly ? saved : (override ?? saved);
   const draftStep: Step | null = draft && {
     key: draft.key,
     id: null,
@@ -148,12 +160,12 @@ export function StatusFlow({
   };
   // The draft gives way to its saved status, which takes its key.
   let withDraft = base;
-  if (draft && !base.some(({ key }) => key === draft.key)) {
+  if (!readOnly && draft && !base.some(({ key }) => key === draft.key)) {
     withDraft = [...base];
     const at = base.findIndex((step) => step.key === draft.after) + 1;
     withDraft.splice(at || base.length, 0, draftStep!);
   }
-  const steps = drag?.steps ?? withDraft;
+  const steps = readOnly ? saved : (drag?.steps ?? withDraft);
   const step = steps.find(({ key }) => key === selected);
   // Another writer can take away a status that is open or about to be deleted.
   const going =
@@ -612,16 +624,31 @@ export function StatusFlow({
         className="wf-canvas"
         onClick={(event) => {
           const on = event.target as HTMLElement;
-          if (event.currentTarget.contains(on) && !on.closest("button, input"))
+          if (
+            !readOnly &&
+            event.currentTarget.contains(on) &&
+            !on.closest("button, input")
+          )
             select(null);
         }}
       >
-        {showOwnership && (
+        {(showOwnership || project.status_source !== undefined) && (
           <p className="wf-scope-note">
-            {project.name} uses{" "}
-            {statuses.value.own
-              ? "its own statuses."
-              : "the built-in statuses."}
+            <span>
+              {project.name}{" "}
+              {sharesNamedStatuses
+                ? "uses Workspace statuses."
+                : sharesWorkspace
+                  ? "follows the Workspace, which uses the built-in statuses."
+                  : statuses.value.own
+                    ? "uses its own statuses."
+                    : "uses the built-in statuses."}
+            </span>{" "}
+            {sharesWorkspace && openWorkspace && (
+              <Button variant="link" size="sm" onClick={openWorkspace}>
+                Open Workspace statuses
+              </Button>
+            )}
           </p>
         )}
         <LayoutGroup>
@@ -686,7 +713,7 @@ export function StatusFlow({
                           </Tooltip>
                         </span>
                       )}
-                      {naming === item.key ? (
+                      {!readOnly && naming === item.key ? (
                         <div className="wf-card" data-naming="">
                           <KindLine item={item} count={item.tickets} />
                           <NameInput
@@ -791,18 +818,20 @@ export function StatusFlow({
             )}
           </ol>
         </LayoutGroup>
-        <p className="wf-foot">
-          {readOnly ? (
-            `${project.name} is archived. Reactivate it to change its statuses.`
-          ) : (
-            <>
-              {!statuses.value.own &&
-                `${project.name} uses the standard statuses. Change one and it gets its own. `}
-              Drag a step to move it. Tickets can go to any step. Canceled and
-              Duplicate are always there.
-            </>
-          )}
-        </p>
+        {!sharesNamedStatuses && (
+          <p className="wf-foot">
+            {readOnly ? (
+              `${project.name} is archived. Reactivate it to change its statuses.`
+            ) : (
+              <>
+                {!statuses.value.own &&
+                  `${project.name} uses the standard statuses. Change one and it gets its own. `}
+                Drag a step to move it. Tickets can go to any step. Canceled and
+                Duplicate are always there.
+              </>
+            )}
+          </p>
+        )}
         <p className="sr-only" role="status">
           {said}
         </p>

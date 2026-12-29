@@ -700,9 +700,15 @@ function RecoveredCreateTicketDialog({
               selected={draft.project}
               disabled={fieldsLocked}
               shortcut="ticket-project"
-              // A status belongs to one Project.
               onSelect={(project) =>
-                update({ project, projectStatus: undefined })
+                update({
+                  project,
+                  projectStatus: statusColumnsFor(
+                    project || null,
+                    projects,
+                    workspaceStatuses,
+                  )?.find(({ id }) => id === draft.projectStatus)?.id,
+                })
               }
               options={[
                 ...projects

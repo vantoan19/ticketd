@@ -99,7 +99,12 @@ export function SettingsWorkflow({
       >
         {tab === "statuses" ? (
           project ? (
-            <StatusFlow key={project.id} project={project} showOwnership />
+            <StatusFlow
+              key={project.id}
+              project={project}
+              showOwnership
+              onWorkspaceStatuses={() => setProjectId(undefined)}
+            />
           ) : (
             <WorkspaceStatuses />
           )

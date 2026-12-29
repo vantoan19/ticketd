@@ -56,6 +56,7 @@ const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 
 let saved: Ticket[];
 let workspaceConfigured: boolean;
+let sharingProject: boolean;
 let readWorkspaceStatuses: () => typeof statuses | Promise<typeof statuses>;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
@@ -71,7 +72,7 @@ function ticket(n: number, kind: string, own?: string): Ticket {
     }),
     trashed: false,
     tags: [],
-    project_id: workspaceConfigured ? null : "press",
+    project_id: workspaceConfigured && !sharingProject ? null : "press",
     plan_id: null,
     availability: null,
     parent: null,
@@ -114,6 +115,7 @@ function counts(filter: FindFilter) {
 beforeEach(() => {
   vi.useFakeTimers();
   workspaceConfigured = false;
+  sharingProject = false;
   readWorkspaceStatuses = () => (workspaceConfigured ? statuses : []);
   saved = [ticket(1, "In progress", "Drafting"), ticket(2, "In review")];
   bridge.invoke.mockReset();
@@ -132,7 +134,16 @@ beforeEach(() => {
         return readWorkspaceStatuses();
       if (command === "list_projects")
         return [
-          workspaceConfigured ? { ...project, statuses: [] } : project,
+          sharingProject
+            ? {
+                ...project,
+                name: "Sharing Project",
+                statuses: [],
+                status_source: "workspace",
+              }
+            : workspaceConfigured
+              ? { ...project, statuses: [] }
+              : project,
           vault,
         ];
       if (command === "list_plans") return [];
@@ -213,11 +224,14 @@ function hold(name: string) {
   };
 }
 
-const scopes = ["Press kit", "No project"];
+const scopes = ["Press kit", "No project", "Sharing Project"];
 test.each(scopes)("the %s Board uses named statuses", async (scope) => {
-  if (scope === "No project") {
+  if (scope !== "Press kit") {
+    sharingProject = scope === "Sharing Project";
     workspaceConfigured = true;
     saved = [ticket(1, "In progress", "Drafting"), ticket(2, "In review")];
+    if (sharingProject)
+      saved.push({ ...ticket(3, "In progress", "Drafting"), project_id: null });
   }
   await openBoard();
   fireEvent.click(
@@ -238,6 +252,11 @@ test.each(scopes)("the %s Board uses named statuses", async (scope) => {
   expect(
     within(column("Drafting")).getByLabelText("1 matching tickets"),
   ).toBeTruthy();
+  expect(
+    bridge.invoke.mock.calls.filter(
+      ([command]) => command === "workspace_status_columns",
+    ),
+  ).toHaveLength(1);
   // The column names say the status, so the cards don't.
   expect(document.querySelector(".board-card-own")).toBeNull();
 

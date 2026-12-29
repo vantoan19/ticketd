@@ -102,11 +102,12 @@ export function statusChoices(
 export function statusColumnsFor(
   projectId: string | null,
   projects: readonly Project[],
-  workspaceStatuses: readonly ProjectStatusColumn[],
+  workspaceStatuses: readonly ProjectStatusColumn[] | undefined,
 ) {
-  return projectId === null
-    ? workspaceStatuses
-    : projects.find((project) => project.id === projectId)?.statuses;
+  if (projectId === null) return workspaceStatuses;
+  const project = projects.find(({ id }) => id === projectId);
+  if (project?.status_source === "workspace") return workspaceStatuses;
+  return project?.status_source === "builtin" ? undefined : project?.statuses;
 }
 
 /** The Project status a choice names; a built-in one names only its kind. */

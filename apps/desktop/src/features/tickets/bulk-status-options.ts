@@ -12,8 +12,8 @@ import {
 import type { BulkEdit } from "./useBulkEdit";
 
 /**
- * Named statuses for tickets in one scope. Across scopes a kind uses each
- * ticket's default for that kind.
+ * Named statuses for tickets using one catalog. Across catalogs a kind uses
+ * each ticket's default for that kind.
  */
 export function bulkStatusOptions(
   selected: readonly Pick<
@@ -25,11 +25,19 @@ export function bulkStatusOptions(
   workspaceStatuses: readonly ProjectStatusColumn[],
 ) {
   const [first] = selected;
+  const sharing = new Set(
+    projects
+      .filter(({ status_source }) => status_source === "workspace")
+      .map(({ id }) => id),
+  );
+  const scope = (id: string | null) =>
+    id !== null && sharing.has(id) ? null : id;
+  const firstScope = scope(first?.project_id ?? null);
   const shared =
     first &&
     selected.length === count &&
-    selected.every((ticket) => ticket.project_id === first.project_id)
-      ? statusColumnsFor(first.project_id, projects, workspaceStatuses)
+    selected.every((ticket) => scope(ticket.project_id) === firstScope)
+      ? statusColumnsFor(firstScope, projects, workspaceStatuses)
       : undefined;
   const choices = statusChoices(shared).filter(
     (choice) => choice.id !== "Duplicate",

@@ -131,6 +131,52 @@ test("Settings opens Workflow on Workspace and selecting a Project reads its own
   ).toBe(true);
 });
 
+test("a sharing Project shows scoped counts and sends status edits to Workspace", async () => {
+  const user = userEvent.setup();
+  bridge.answer = (command, args) =>
+    command === "workspace_statuses"
+      ? {
+          own: true,
+          statuses: [status("Scheduled", "In progress", { tickets: 6 })],
+        }
+      : command === "project_statuses" && args.projectId === "p1"
+        ? {
+            own: false,
+            statuses: [status("Scheduled", "In progress", { tickets: 1 })],
+          }
+        : undefined;
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow
+          projects={[{ ...project, status_source: "workspace" }]}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    screen.getByRole("combobox", { name: "Workflow settings for Workspace" }),
+  );
+  await user.click(await screen.findByRole("option", { name: "Marketing" }));
+
+  const step = await card("Scheduled");
+  expect(step.getAttribute("aria-label")).toContain("1 ticket");
+  expect(screen.getByText("Marketing uses Workspace statuses.")).toBeTruthy();
+  await user.dblClick(step);
+  fireEvent.keyDown(step, { key: "F2" });
+  expect(screen.queryByRole("button", { name: /^Add a status/ })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  await user.click(
+    screen.getByRole("button", { name: "Open Workspace statuses" }),
+  );
+  expect(
+    await screen.findByRole("list", { name: "Workspace statuses" }),
+  ).toBeTruthy();
+  expect(
+    bridge.calls.some(([command]) => /^(add|edit|move|delete)_/.test(command)),
+  ).toBe(false);
+});
+
 test("searching a long Project list keeps Fields open and restores focus after selection or Escape", async () => {
   const user = userEvent.setup();
   const name = "North American Studio with a long Project name";
@@ -341,19 +387,29 @@ const plusBetween = (left: string, right: string) =>
     name: `Add a status between ${left} and ${right}`,
   });
 
-test("a Project nobody changed shows four built-in steps and opening it changes nothing", async () => {
-  statuses = { own: false, statuses: builtIn };
-  open({ ...project, name: "Mori" });
+test.each([undefined, "workspace"] as const)(
+  "a fresh Project (%s) shows four editable built-in steps",
+  async (source) => {
+    statuses = { own: false, statuses: builtIn };
+    open({
+      ...project,
+      name: "Mori",
+      ...(source && { status_source: source }),
+    });
 
-  await card("Todo");
-  expect(
-    screen.getAllByRole("button", { name: /, step \d of 4$/ }),
-  ).toHaveLength(4);
-  expect(
-    screen.getByText(/Mori uses the standard statuses\. Change one/),
-  ).toBeTruthy();
-  expect(writes()).toEqual([]);
-});
+    await card("Todo");
+    expect(
+      screen.getAllByRole("button", { name: /, step \d of 4$/ }),
+    ).toHaveLength(4);
+    expect(
+      screen.getByText(/Mori uses the standard statuses\. Change one/),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Add a status at the end" }),
+    ).toBeTruthy();
+    expect(writes()).toEqual([]);
+  },
+);
 
 test("Enter adds the step after its neighbor; a refused name says why and keeps the text", async () => {
   open();

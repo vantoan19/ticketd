@@ -61,6 +61,7 @@ const vault = { id: "vault", name: "Vault", path: "/vault", paths: ["/vault"] };
 
 let saved: Ticket[];
 let workspaceStatuses: typeof statuses;
+let sharingProject: boolean;
 let token = 0;
 function ticket(n: number, kind: string, own?: string): Ticket {
   const named = statuses.find((item) => item.name === own);
@@ -120,6 +121,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   project.statuses = statuses;
   workspaceStatuses = [];
+  sharingProject = false;
   saved = [
     ticket(1, "In progress", "Drafting"),
     ticket(2, "In review"),
@@ -137,11 +139,18 @@ beforeEach(() => {
         patch?: { status: string; project_status?: string };
         references?: string[];
         status?: string;
+        projectId?: string | null;
       },
     ) => {
       if (command === "workspace_change_token") return token;
       if (command === "workspace_status_columns") return workspaceStatuses;
-      if (command === "list_projects") return [project, vault];
+      if (command === "list_projects")
+        return [
+          sharingProject
+            ? { ...project, statuses: [], status_source: "workspace" }
+            : project,
+          vault,
+        ];
       if (command === "list_plans") return [];
       const filter = args?.filter;
       if (command === "find_ticket_rows" && filter) {
@@ -177,7 +186,7 @@ beforeEach(() => {
       if (command === "create_ticket")
         return {
           ...ticket(6, "In progress", "Scheduled"),
-          project_id: workspaceStatuses.length ? null : project.id,
+          project_id: args?.projectId ?? null,
         };
       if (command === "find_tickets_with_updates") return [];
       if (command === "bulk_status")
@@ -209,14 +218,16 @@ const open = async (project?: RegExp) => {
   if (project) fireEvent.click(screen.getByRole("button", { name: project }));
   await settle(20);
 };
-const scopes = ["Press kit", "No project"];
+const scopes = ["Press kit", "No project", "Sharing Project"];
 function statusScope(scope: string) {
-  if (scope === "No project") {
+  if (scope !== "Press kit") {
     project.statuses = [];
     workspaceStatuses = statuses;
-    saved = saved.map((item) => ({ ...item, project_id: null }));
+    sharingProject = scope === "Sharing Project";
+    if (!sharingProject)
+      saved = saved.map((item) => ({ ...item, project_id: null }));
   }
-  return new RegExp(`^${scope}`);
+  return sharingProject ? /^Press kit/ : new RegExp(`^${scope}`);
 }
 const groups = () =>
   [...document.querySelectorAll(".ticket-group-header")].map((element) =>
@@ -320,6 +331,46 @@ test("tickets of several Projects are offered the kinds", async () => {
   expect(args).not.toHaveProperty("projectStatus");
 });
 
+test("bulk edit offers exact Workspace statuses across sharing scopes", async () => {
+  sharingProject = true;
+  workspaceStatuses = statuses;
+  saved[3] = { ...saved[3]!, project_id: null };
+  await open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ4" }));
+  openMenu("Status of selected tickets");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Scheduled" }));
+  await settle(20);
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "bulk_status",
+    expect.objectContaining({
+      references: ["T-KQ1", "T-KQ4"],
+      status: "In progress",
+      projectStatus: "scheduled",
+      expected: { "T-KQ1": "drafting", "T-KQ4": "idea" },
+    }),
+  );
+});
+
+test("a draft keeps its exact Workspace status when given a sharing Project", async () => {
+  sharingProject = true;
+  workspaceStatuses = statuses;
+  await open();
+  await openNewTicket();
+  const dialog = within(screen.getByRole("dialog", { name: "New ticket" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Status: Idea" }));
+  await settle(20);
+  fireEvent.click(screen.getByRole("option", { name: "Scheduled" }));
+  await settle(20);
+  fireEvent.click(dialog.getByRole("button", { name: "Project: No project" }));
+  await settle(20);
+  fireEvent.click(screen.getByRole("option", { name: "Press kit" }));
+  await settle(20);
+  expect(
+    dialog.getByRole("button", { name: "Status: Scheduled" }),
+  ).toBeTruthy();
+});
+
 test.each([
   ["Press kit", false],
   ["No project", false],
@@ -410,7 +461,7 @@ test.each(scopes)("the %s filter drops a deleted status", async (scope) => {
   await user.keyboard("{Escape}{Escape}");
   await user.click(screen.getByRole("button", { name: /^Vault/ }));
   const remaining = statuses.filter((item) => item.name !== "Scheduled");
-  if (scope === "No project") workspaceStatuses = remaining;
+  if (scope !== "Press kit") workspaceStatuses = remaining;
   else project.statuses = remaining;
   // The core moves its tickets to the kind's default.
   saved[2] = {
