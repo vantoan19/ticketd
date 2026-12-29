@@ -737,7 +737,7 @@
 .chat-dock-slot-content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 /* Your message: right-aligned on a recessed fill. Copy shows
    beside it on hover or focus. */
@@ -2213,10 +2213,7 @@ button.web-source-pill {
   flex-direction: column;
 }
 
-/* The composed tray (CH-22): the problem notice, the activity dock (request,
-   plan pill, queue) and the message box inside one ring and one radius.
-   Sections are split by group hairlines and share one 16px inner edge; none
-   has a ring, fill or radius of its own. */
+/* Request, plan, queue and composer surfaces in the same column. */
 .chat-tray {
   position: relative;
   z-index: 1;
@@ -2247,8 +2244,8 @@ button.web-source-pill {
 .chat-wait-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 16px;
+  gap: 2px;
+  padding: 14px 16px 16px;
 }
 .chat-wait-card-body {
   max-width: 64ch;
@@ -2256,19 +2253,9 @@ button.web-source-pill {
 .chat-wait-card-body p {
   margin: 0;
 }
-.chat-wait-card:has(> .chat-request-footer) {
-  padding-bottom: 0;
-}
 .chat-wait-card > .chat-request-footer {
-  margin-top: 8px;
-  margin-inline: -16px;
-  padding: 10px 16px;
-}
-.chat-wait-card > .chat-request-footer > :first-child {
-  margin-inline-start: -6px;
-}
-.chat-wait-card > .chat-request-footer > .ui-button-ghost:last-child {
-  margin-inline-end: -10px;
+  margin: 0;
+  padding: 12px 0 0;
 }
 .chat-continue-line {
   display: flex;
@@ -2277,45 +2264,20 @@ button.web-source-pill {
   min-height: 44px;
   padding: 8px 8px 8px 16px;
 }
-.chat-tray-top .chat-dock-slot-content > [data-slot="alert"],
-.floating-composer-pill > [data-slot="alert"] {
-  gap: 4px;
-  padding: 12px 16px;
+[data-wait-card].ui-notice {
+  display: block;
+  padding: 14px 16px 16px;
 }
-.chat-tray-top
-  .chat-dock-slot-content
-  > [data-slot="alert"]:has(
-    > [data-slot="alert-actions"][data-layout="footer"]
-  ),
-.floating-composer-pill
-  > [data-slot="alert"]:has(
-    > [data-slot="alert-actions"][data-layout="footer"]
-  ) {
-  padding-bottom: 0;
+[data-wait-card].ui-notice > .ui-notice-description {
+  margin-top: 2px;
 }
-.chat-tray-top
-  .chat-dock-slot-content
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"],
-.floating-composer-pill
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"] {
-  margin-top: 8px;
-  margin-inline: -16px;
-  padding: 10px 16px;
+[data-wait-card].ui-notice > [data-slot="alert-actions"][data-layout="footer"] {
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
 }
-.chat-tray-top
-  .chat-dock-slot-content
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"]
-  > .ui-footer-leading
-  > .ui-button-ghost:first-child,
-.floating-composer-pill
-  > [data-slot="alert"]
-  > [data-slot="alert-actions"][data-layout="footer"]
-  > .ui-footer-leading
-  > .ui-button-ghost:first-child {
-  margin-inline-start: -10px;
+[data-wait-card].ui-notice [data-slot="alert-actions"] .ui-button {
+  margin-inline: 0;
 }
 .chat-tray-whisper {
   display: flex;
@@ -2426,6 +2388,9 @@ button.web-source-pill {
 .chat-dock .chat-activity:has(> [data-request]) {
   max-height: min(62vh, 640px);
 }
+.chat-activity:has(> [data-request="approval"]) {
+  overflow: visible;
+}
 .chat-activity > :is(section, [data-request]) {
   padding: 12px 16px;
 }
@@ -2440,61 +2405,50 @@ button.web-source-pill {
 }
 .chat-approval-content {
   min-height: 0;
-  padding: 12px 16px;
+  padding: 14px 16px 8px;
   overflow-y: auto;
 }
-[data-request="approval"] .chat-request-body {
-  padding-left: 0;
+.chat-approval-content:has(+ .chat-request-footer) {
+  padding-bottom: 12px;
+  scroll-padding-block: 14px;
 }
 .chat-approval-command {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
   min-width: 0;
-  margin: 8px 0 0;
-  padding: 6px 6px 6px 12px;
+  margin-top: 10px;
 }
 .chat-approval-command > .chat-out {
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 2px 0;
+  padding: 9px 12px;
   max-height: clamp(84px, min(22vh, 32cqw), 210px);
-  overflow: auto;
-  white-space: pre-wrap;
+  overflow: hidden;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
 }
-/* With rows of choices the command gives way first, so Decline stays in view. */
+/* With rows of choices the command gives way first, so the choices stay in view. */
 [data-request]:has(.chat-option)
   .chat-approval-command:not([data-open])
   > .chat-out {
   max-height: clamp(84px, min(62vh - 400px, 32cqw), 210px);
 }
+.chat-approval-command[data-cut]:not([data-open]) > .chat-out {
+  -webkit-mask-image: linear-gradient(
+    currentColor calc(100% - 10px),
+    transparent
+  );
+  mask-image: linear-gradient(currentColor calc(100% - 10px), transparent);
+}
 .chat-approval-command[data-open] > .chat-out {
   max-height: none;
 }
-.chat-command-more {
-  min-height: 28px;
-  margin: 4px 0 0 4px;
-  padding: 0 8px;
-  border-radius: var(--radius);
-  color: var(--muted-foreground);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
-}
-.chat-command-more:hover {
-  background: var(--recessed);
-  color: var(--foreground);
-}
 .chat-approval-copy {
-  position: static;
   flex: none;
+  padding: 5px 5px 5px 0;
 }
 [data-request="approval"] .chat-request-reason {
   max-width: 64ch;
-  margin-top: 8px;
 }
 .chat-approval-feedback {
   margin-top: 8px;
@@ -2502,44 +2456,50 @@ button.web-source-pill {
 .chat-request-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
 }
 .chat-request-head > svg {
   flex: none;
   margin-top: 2px;
 }
-.chat-request-head > .chat-request-age {
-  margin-top: 1px;
-}
 .chat-request-head > [data-slot="status-dot"] {
-  --status-dot-size: 8px;
-  margin-top: 6px;
+  --status-dot-size: 6px;
+  order: 1;
+  margin: 8px -4px 0 auto;
+}
+.chat-request-head:not(:has(> .chat-request-age)) > [data-slot="status-dot"] {
+  display: none;
+}
+.chat-request-head > .chat-request-age {
+  order: 2;
+  margin-top: 2px;
 }
 .chat-request-title {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 360px) {
+@container (max-width: 340px) {
   .chat-request-head {
     flex-wrap: wrap;
     row-gap: 4px;
   }
 
   .chat-request-head .chat-request-title {
-    flex-basis: calc(100% - 24px);
+    flex-basis: 100%;
   }
 
-  .chat-request-age {
-    margin-inline-start: 14px;
+  .chat-request-head > [data-slot="status-dot"] {
+    margin-inline-start: 0;
   }
 }
 .chat-request-pager {
   display: inline-flex;
   align-items: center;
   flex: none;
-  height: 20px;
-  margin-inline: 4px -4px;
+  order: 3;
+  height: 24px;
+  margin: -1px -5px 0 4px;
 }
 @media (pointer: coarse) {
   .chat-request-pager [data-slot="button"] {
@@ -2549,119 +2509,92 @@ button.web-source-pill {
 }
 .chat-request-count {
   flex: none;
-  margin-inline-end: 4px;
-  padding-inline-start: 12px;
-}
-.chat-request-body {
-  padding-left: 0;
+  margin-inline-end: 2px;
 }
 .chat-request-reason {
-  margin-top: 4px;
+  margin-top: 2px;
 }
-/* Put Deny left and the primary Allow right while the DOM keeps shortcut order. */
 .chat-request-footer {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 2px 16px 16px;
 }
-@media (max-width: 400px) {
-  .chat-request-footer {
-    gap: 4px;
-    padding: 8px 12px;
-  }
-
-  .chat-request-footer > .ui-footer-trailing {
-    max-width: 100%;
-    min-width: 0;
-  }
-
-  .chat-request-footer [data-choice] {
-    max-width: 100%;
-    min-height: 28px;
-    height: auto;
-    padding-block: 4px;
-    white-space: normal;
-  }
-}
-.chat-request-footer {
-  align-items: center;
-}
-.chat-request-footer [data-choice] {
-  gap: 8px;
-}
-.chat-request-footer [data-choice]:not([data-approval-primary]) {
-  padding-inline: 8px;
-}
-.chat-request-footer > .ui-footer-leading {
+.chat-approval-deny {
   order: -1;
+  max-width: 100%;
 }
-.chat-request-footer
-  > .ui-footer-leading
-  > [data-choice]:first-child:not([data-approval-primary]) {
-  margin-inline-start: -8px;
+.chat-approval-grants {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: stretch;
+  margin-inline-start: auto;
 }
-.chat-request-footer .ui-footer-trailing > [data-approval-primary] {
-  order: 1;
+.chat-approval-grants[data-split] > [data-approval-primary] {
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.chat-option-deny {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.chat-approval-grants[data-split] > [data-approval-menu-trigger] {
+  position: relative;
+  width: 26px;
+  height: auto;
+  min-height: 28px;
+}
+.chat-approval-grants > [data-slot="button"]:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 .chat-request-options {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 8px -8px 0;
+  margin: 6px -8px 0;
+  padding-bottom: 8px;
 }
 .chat-option {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
   width: 100%;
-  min-height: 40px;
-  row-gap: 2px;
   padding: 8px;
   overflow-wrap: anywhere;
 }
-.chat-option > span:first-of-type {
-  flex: 1;
-  min-width: 0;
+.chat-option > span:first-child:not(.ui-spin) {
+  grid-area: 1 / 2;
 }
-.chat-option > [data-slot="button-key-hint"] {
-  flex: none;
-  margin-inline-start: auto;
+.chat-option
+  > :is(
+    [data-slot="button-key-hint"],
+    [data-slot="spinner"],
+    .chat-option-marker
+  ) {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  min-height: 20px;
+  margin: 0;
 }
 .chat-option small {
-  flex-basis: 100%;
+  grid-column: 2;
   white-space: pre-wrap;
 }
 .chat-option-warning {
   display: flex;
-  gap: 8px;
-  color: var(--foreground);
+  gap: 6px;
 }
 .chat-option-warning > svg {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   margin-top: 2px;
 }
-[data-request="approval"] .chat-request-options {
-  margin-block-start: 4px;
-}
-[data-request="approval"] .chat-request-options .chat-option {
-  align-items: center;
-  min-height: 32px;
-  padding: 6px 8px;
-}
 .chat-request-command {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 .chat-request-command .ui-disclosure-body {
   padding-inline-start: 0;
