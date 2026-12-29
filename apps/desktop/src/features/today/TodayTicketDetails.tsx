@@ -1,11 +1,7 @@
-import { createContext, use } from "react";
+import { use } from "react";
 import { useRead, ticketRead } from "@/lib/workspace-reads";
 
-export type TodayPlace = { id: string; name: string };
-export const TodayPlaces = createContext<{
-  projects: readonly TodayPlace[] | undefined;
-  plans: readonly TodayPlace[] | undefined;
-}>({ projects: undefined, plans: undefined });
+import { TodayPlaces } from "./today-context";
 
 export function TodayTicketDetails({ reference }: { reference: string }) {
   const { projects, plans } = use(TodayPlaces);
