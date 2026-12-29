@@ -454,6 +454,7 @@ const connectorApprovalSchema = z.object({
   place: z.string(),
   before: z.string().nullable(),
   exact: z.string(),
+  irreversible: z.boolean().optional(),
   preview: z
     .discriminatedUnion("kind", [
       z.object({
