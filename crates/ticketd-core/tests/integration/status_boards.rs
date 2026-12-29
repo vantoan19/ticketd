@@ -851,6 +851,13 @@ fn returning_to_the_workspace_previews_trash_and_undo_preserves_later_status_edi
     let ProjectStatusSourceOutcome::Applied(change) = outcome else {
         panic!("the reviewed choice should apply");
     };
+    let catalog = world.workspace.project_status_catalog().unwrap();
+    assert!(!catalog.project_statuses.contains_key(&world.project));
+    assert!(
+        catalog.retained_status_names[&world.project]
+            .values()
+            .any(|name| name == "Waiting")
+    );
 
     let mut forged = serde_json::to_value(&change).unwrap();
     let mut receipt: serde_json::Value =

@@ -37,6 +37,8 @@ pub enum ProjectStatusSource {
 pub struct ProjectStatusCatalog {
     pub project_sources: BTreeMap<String, ProjectStatusSource>,
     pub project_statuses: BTreeMap<String, Vec<ProjectStatusColumn>>,
+    /// Inactive private definitions can still be named by existing Automations.
+    pub retained_status_names: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Which workflow provides the groups and columns for a ticket view.
@@ -310,6 +312,7 @@ impl Workspace {
             let mut definitions = columns(connection, ColumnScope::Projects)?;
             let mut project_sources = BTreeMap::new();
             let mut project_statuses = BTreeMap::new();
+            let mut retained_status_names = BTreeMap::new();
             let mut statement = connection.prepare("SELECT id, status_source FROM projects")?;
             for project in statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
@@ -319,12 +322,18 @@ impl Workspace {
                 let source = source_mode(mode.as_deref(), !statuses.is_empty())?;
                 if source == ProjectStatusSource::Private && !statuses.is_empty() {
                     project_statuses.insert(id.clone(), statuses);
+                } else if !statuses.is_empty() {
+                    retained_status_names.insert(
+                        id.clone(),
+                        statuses.into_iter().map(|s| (s.id, s.name)).collect(),
+                    );
                 }
                 project_sources.insert(id, source);
             }
             Ok(ProjectStatusCatalog {
                 project_sources,
                 project_statuses,
+                retained_status_names,
             })
         })
     }

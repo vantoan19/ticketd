@@ -12,6 +12,8 @@ struct ListedProject {
     status_source: ProjectStatusSource,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     statuses: Vec<ProjectStatusColumn>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    retained_status_names: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fields: Vec<ProjectFieldColumn>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -35,6 +37,10 @@ fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
                             .unwrap_or(ProjectStatusSource::Workspace),
                         statuses: statuses
                             .project_statuses
+                            .remove(&project.id)
+                            .unwrap_or_default(),
+                        retained_status_names: statuses
+                            .retained_status_names
                             .remove(&project.id)
                             .unwrap_or_default(),
                         fields: fields.remove(&project.id).unwrap_or_default(),
