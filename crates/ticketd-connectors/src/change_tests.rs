@@ -9,17 +9,18 @@ use serde_json::{Map, Value, json};
 use ticketd_core::app_channel::{AppCommand, AppReply};
 use ticketd_core::connector_calls::{
     CHANGE_STEP_RECORD, CallPage, CallState, ChangeOwner, ChangeStart, ConnectorAction,
-    DEVELOPMENT_CONNECTOR, NewChange,
+    ConnectorApproval, DEVELOPMENT_CONNECTOR, NewChange,
 };
 use ticketd_core::{
-    ChatItem, ChatObservation, ChatToolState, ChatTurnState, NewChat, Workspace, WorkspaceSession,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatObservation, ChatOwner, ChatToolState,
+    ChatTurnState, NewChat, Workspace, WorkspaceSession,
 };
 use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 
 use crate::reads::{
-    ChangeReply, DevelopmentChanges, PreparedChange, ReadAdmission, ReadAnswer, ReadBroker,
-    ReadCaller, ReadError, ReadTool,
+    ChangeApproval, ChangeReply, DevelopmentChanges, PreparedChange, ReadAdmission, ReadAnswer,
+    ReadBroker, ReadCaller, ReadError, ReadTool,
 };
 
 struct Service {
@@ -62,6 +63,9 @@ impl DevelopmentChanges for Service {
 
     fn prepare(&self, _: &str, input: Map<String, Value>) -> Result<PreparedChange, ReadError> {
         Ok(PreparedChange {
+            action: "update a note".into(),
+            before: None,
+            preview: None,
             place: input["id"].as_str().unwrap().to_ascii_lowercase(),
             target: "Fixture note".into(),
             input,
@@ -146,6 +150,28 @@ impl Fixture {
         }
     }
 
+    fn caller(&self, chat: &str) -> ReadAdmission {
+        let mut admission = caller(chat);
+        let path = self.path.clone();
+        let chat = chat.to_owned();
+        admission.change_approval = Some(ChangeApproval {
+            while_current: admission.while_current.clone(),
+            ask: Arc::new(move |approval| {
+                let chat = chat.clone();
+                let path = path.clone();
+                Box::pin(async move {
+                    tokio::task::spawn_blocking(move || {
+                        approve(&mut Workspace::open(path).unwrap(), &chat, &approval);
+                    })
+                    .await
+                    .unwrap();
+                    Some(true)
+                })
+            }),
+        });
+        admission
+    }
+
     fn workspace(&self) -> Workspace {
         Workspace::open(&self.path).unwrap()
     }
@@ -203,6 +229,7 @@ fn advance_turn(workspace: &mut Workspace, chat: &str) {
 
 fn caller(chat: &str) -> ReadAdmission {
     ReadAdmission {
+        change_approval: None,
         caller: ReadCaller {
             chat_id: chat.into(),
             participant_id: None,
@@ -244,7 +271,7 @@ fn page(reply: AppReply) -> CallPage {
 async fn eight_commands_and_a_lost_waiter_share_one_durable_answer() {
     let fixture = Fixture::new();
     let broker = fixture.broker();
-    let caller = caller(&fixture.chat);
+    let caller = fixture.caller(&fixture.chat);
     let first = request("development", "one", "hold reply", false);
     let id = first.id;
     let first_waiter = tokio::spawn(broker.clone().answers(caller.clone(), first));
@@ -314,11 +341,11 @@ async fn eight_commands_and_a_lost_waiter_share_one_durable_answer() {
 }
 
 #[tokio::test]
-async fn only_proven_non_delivery_permits_a_fresh_call_without_approval() {
+async fn uncertain_delivery_requires_its_own_disclosed_approval() {
     let fixture = Fixture::new();
     let broker = fixture.broker();
     let chat = &fixture.chat;
-    let call = caller(chat);
+    let call = fixture.caller(chat);
     let request_refused = request("development", "clean", "refused locally", false);
     let refused = page(
         broker
@@ -375,9 +402,9 @@ async fn only_proven_non_delivery_permits_a_fresh_call_without_approval() {
             )
             .await,
     );
-    assert_eq!(later.state, CallState::Blocked);
+    assert_eq!(later.state, CallState::Made);
     let adviser = new_chat(&fixture.path);
-    let mut advising = caller(&adviser);
+    let mut advising = fixture.caller(&adviser);
     advising.caller.advice_lead_chat_id = Some(chat.clone());
     let retry = page(
         broker
@@ -387,8 +414,16 @@ async fn only_proven_non_delivery_permits_a_fresh_call_without_approval() {
             )
             .await,
     );
-    assert_eq!(retry.state, CallState::Blocked);
-    assert_eq!(fixture.sends(), 4);
+    assert_eq!(retry.state, CallState::Made);
+    assert_eq!(fixture.sends(), 6);
+    let history = fixture.workspace().chat_snapshot(&adviser, 20).unwrap();
+    assert!(
+        history
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Interaction(item)
+        if ConnectorApproval::stored(item).is_some_and(|approval| approval.prior_uncertain)))
+    );
     assert_eq!(
         fixture
             .workspace()
@@ -405,7 +440,7 @@ async fn lead_stop_refuses_a_queued_adviser_but_records_the_send_that_left() {
     let broker = fixture.broker();
     let advice = new_chat(&fixture.path);
     let live = Arc::new(Mutex::new(true));
-    let mut advising = caller(&advice);
+    let mut advising = fixture.caller(&advice);
     advising.caller.advice_lead_chat_id = Some(fixture.chat.clone());
     advising.while_current = Arc::new({
         let live = live.clone();
@@ -417,6 +452,7 @@ async fn lead_stop_refuses_a_queued_adviser_but_records_the_send_that_left() {
             *active
         }
     });
+    advising.change_approval.as_mut().unwrap().while_current = advising.while_current.clone();
     let first = request("development", "one", "hold reply", false);
     let first_id = first.id;
     let first_call = tokio::spawn(broker.clone().answers(advising.clone(), first));
@@ -474,6 +510,77 @@ async fn lead_stop_refuses_a_queued_adviser_but_records_the_send_that_left() {
     );
 }
 
+fn approve(workspace: &mut Workspace, chat: &str, approval: &ConnectorApproval) {
+    let id = approval.interaction_id();
+    workspace
+        .record_chat_observations(
+            chat,
+            vec![
+                ChatObservation::InteractionRequested {
+                    interaction_id: id.clone(),
+                    turn_id: None,
+                    owner: ChatOwner::Main,
+                    kind: ChatInteractionKind::ConnectorApproval,
+                    native_request_id: None,
+                    prompt: "Update the fixture note".into(),
+                    reason: Some(serde_json::to_string(approval).unwrap()),
+                    tool_id: None,
+                },
+                ChatObservation::InteractionResolved {
+                    interaction_id: id,
+                    state: ChatInteractionState::Answered,
+                    response: Some("allow".into()),
+                },
+            ],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn decline_and_a_lost_waiter_never_dispatch_a_change_without_approval() {
+    let fixture = Fixture::new();
+    let broker = fixture.broker();
+    let mut caller = fixture.caller(&fixture.chat);
+    let (shown, mut questions) = tokio::sync::mpsc::unbounded_channel();
+    caller.change_approval.as_mut().unwrap().ask = Arc::new(move |approval| {
+        let (answer, wait) = tokio::sync::oneshot::channel();
+        shown.send((approval, answer)).unwrap();
+        Box::pin(async move { wait.await.ok() })
+    });
+    let refused = request(
+        "development",
+        "one",
+        r#"Don't simplify "quoted text""#,
+        false,
+    );
+    let wait = tokio::spawn(broker.clone().answers(caller.clone(), refused));
+    let (approval, answer) = questions.recv().await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&approval.exact).unwrap(),
+        json!({
+            "id": "one",
+            "text": r#"Don't simplify "quoted text""#
+        })
+    );
+    assert_eq!(fixture.sends(), 0);
+    answer.send(false).unwrap();
+    let declined = page(wait.await.unwrap());
+    assert_eq!(declined.state, CallState::NotMade);
+    assert!(declined.why.unwrap().contains("declined"));
+
+    let command = request("development", "two", "Exact replacement", false);
+    let id = command.id;
+    let wait = tokio::spawn(broker.clone().answers(caller.clone(), command));
+    let (approval, answer) = questions.recv().await.unwrap();
+    wait.abort();
+    assert_eq!(fixture.sends(), 0);
+    approve(&mut fixture.workspace(), &fixture.chat, &approval);
+    answer.send(true).unwrap();
+    let result = page(broker.answers(caller, result(id)).await);
+    assert_eq!(result.state, CallState::Made);
+    assert_eq!(fixture.sends(), 1);
+}
+
 #[test]
 fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     let fixture = Fixture::new();
@@ -504,11 +611,47 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
     for call in [&waiting, &sending] {
         assert!(matches!(
             workspace.open_connector_change(call, || true).unwrap(),
-            ChangeStart::Opened
+            ChangeStart::Opened {
+                prior_uncertain: false
+            }
         ));
     }
-    assert!(workspace.claim_connector_change(&sending, || true).unwrap());
-    assert!(!workspace.claim_connector_change(&sending, || true).unwrap());
+    let approval = ConnectorApproval {
+        call_id: sending.id,
+        asker: "Test agent".into(),
+        service: "Development Connector".into(),
+        action: "update a note".into(),
+        place: sending.place.clone(),
+        before: None,
+        preview: None,
+        exact: "{}".into(),
+        prior_uncertain: false,
+    };
+    assert!(
+        !workspace
+            .claim_connector_change(&sending, &approval, || true)
+            .unwrap()
+    );
+    approve(&mut workspace, &fixture.chat, &approval);
+    let changed = ConnectorApproval {
+        exact: "{\"different\": true}".into(),
+        ..approval.clone()
+    };
+    assert!(
+        !workspace
+            .claim_connector_change(&sending, &changed, || true)
+            .unwrap()
+    );
+    assert!(
+        workspace
+            .claim_connector_change(&sending, &approval, || true)
+            .unwrap()
+    );
+    assert!(
+        !workspace
+            .claim_connector_change(&sending, &approval, || true)
+            .unwrap()
+    );
 
     let backup = fixture._folder.path().join("open.backup");
     workspace.backup(&backup).unwrap();
@@ -526,7 +669,11 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
                 .state,
             state
         );
-        assert!(!workspace.claim_connector_change(call, || true).unwrap());
+        assert!(
+            !workspace
+                .claim_connector_change(call, &approval, || true)
+                .unwrap()
+        );
     }
     assert_eq!(
         workspace

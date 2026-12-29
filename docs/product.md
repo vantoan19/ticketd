@@ -121,6 +121,17 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   and live tool before each read. A missing or ended sign-in offers recovery
   in the Chat, and an ended sign-in also appears at the top of Settings › Plugins.
   Service replies are data and cannot authorize a call or change a choice.
+- **Changes from a Chat:** Development builds can ask for approval before
+  changing a synthetic note. The Chat request names the Agent when known, the
+  connector and the note. Exact text shows every value ticketd will send.
+  **Allow once** applies to that invocation. **Decline** and Stop close the
+  request. It stays open if the Harness closes or changes permissions, and
+  expires if ticketd exits. An Automation cannot open a person’s request.
+  The Harness’s permissions apply separately.
+- **Approval preview:** A page or comment request shows its destination and a
+  formatted preview. **Exact text** shows the full input. Preview links and
+  images are inert. The card points out hidden characters and omitted content
+  next to the decision buttons, and warns when a delete can’t be undone.
 - **Result pickup:** If a command ends before its read does, an Agent in the
   same Chat can retrieve the result by ID and page through long answers. The
   desktop records what was read in the Chat. Its result cache lives in memory

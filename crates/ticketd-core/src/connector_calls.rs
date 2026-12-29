@@ -1,7 +1,10 @@
 //! Connector command and call records. Service answers stay in the desktop.
 
 mod changes;
-pub use changes::{ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, NewChange};
+pub use changes::{
+    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
+    NewChange,
+};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};

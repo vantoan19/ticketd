@@ -1636,6 +1636,7 @@ export function isPlainApproval(request: PendingRequest) {
   return (
     request.request === "approval" &&
     !request.ticketd?.length &&
+    !request.connector_approval &&
     !request.owner &&
     request.options.length > 0 &&
     request.options.length <= 3 &&
