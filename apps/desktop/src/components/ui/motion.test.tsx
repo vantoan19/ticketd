@@ -380,7 +380,10 @@ it("turning icons and Shimmer step on transforms only, and stop under reduced mo
     /\.ui-shimmer-window\s*\{[^}]*animation:\s*ui-shimmer var\(--dur-shimmer\) steps\(45\) infinite;/,
   );
   expect(motionCss).toMatch(
-    /\.ui-shimmer-window::before\s*\{[^}]*animation:\s*ui-shimmer var\(--dur-shimmer\) steps\(45\) infinite reverse;/,
+    /\.ui-shimmer-window::before\s*\{[^}]*animation:\s*ui-shimmer-counter var\(--dur-shimmer\) steps\(45\) infinite;/,
+  );
+  expect(motionCss).toMatch(
+    /@keyframes ui-shimmer-counter\s*\{\s*from\s*\{\s*transform: translateX\(150%\);\s*\}\s*to\s*\{\s*transform: translateX\(-150%\);/,
   );
   expect(motionCss).not.toContain("background-position");
 
