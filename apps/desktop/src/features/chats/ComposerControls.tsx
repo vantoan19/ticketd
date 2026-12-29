@@ -716,9 +716,12 @@ export function HarnessPicker({
         align={compact ? "center" : "start"}
         side={compact ? "bottom" : side}
         sideOffset={compact ? 8 : 6}
-        {...(compact && { collisionBoundary: [], collisionPadding: 8 })}
+        {...((compact || (homeAgent && !locked)) && {
+          collisionBoundary: [],
+          collisionPadding: 8,
+        })}
         variant="form-footer"
-        className={locked && !homeAgent && !discussion ? "w-80" : "w-[380px]"}
+        className={locked ? "w-80" : "w-95"}
         data-agent-picker={homeAgent || discussion ? "" : undefined}
         data-chat-harness-picker={locked ? undefined : ""}
         data-compact-harness-picker={compact ? "" : undefined}
