@@ -502,6 +502,7 @@ function Request({
       titleRef={title}
       titleTabIndex={-1}
       titleDescribedBy={command ? commandId : undefined}
+      maxTitleLines={request.connector_approval ? 2 : undefined}
       meta={
         parts && parts.length > 1 ? (
           <span className="chat-request-age shrink-0">
@@ -522,6 +523,7 @@ function Request({
       role="group"
       tabIndex={-1}
       data-request={request.request}
+      data-connector-request={request.connector_approval ? "" : undefined}
       data-wait-card={request.request}
       data-parts={parts ? "" : undefined}
       aria-labelledby={
@@ -670,6 +672,7 @@ function Request({
               {request.connector_approval && (
                 <ConnectorApprovalDetails
                   approval={request.connector_approval}
+                  focusable
                 />
               )}
               {command && (
