@@ -10,9 +10,17 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChatRequestsContext } from "@/features/chats/use-chats";
 import { PluginsPage } from "./PluginsPage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock(import("@/lib/api/plugins"), async (load) => {
+  const api = await load();
+  return {
+    ...api,
+    pluginsClient: { ...api.pluginsClient, tools: async () => [] },
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -435,3 +443,61 @@ test.each(["finish first", "cancel first"])(
     expect(await screen.findByText("Browser", { exact: true })).toBeTruthy();
   },
 );
+
+test("recent connector activity shows the last use and opens the recorded Chat", async () => {
+  const lastUse = new Date().toISOString();
+  const requestChat = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors") {
+      return [
+        github,
+        {
+          ...linear,
+          status: "connected",
+          account: { name: "Synthetic account", details: null },
+          last_used_at: lastUse,
+        },
+      ];
+    }
+    if (command === "list_recent_connector_calls") {
+      return [
+        {
+          id: "55dad3a6-1924-4a1f-a160-96b5764c3e97",
+          tool: "get_issue",
+          started_at: lastUse,
+          chat_id: "synthetic-chat",
+          chat_title: "Check the retry fix",
+          archived: true,
+          summary: {
+            connector: "linear",
+            target: "Fixture issue",
+            outcome: "made",
+            link: null,
+            why: null,
+          },
+        },
+      ];
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+
+  render(
+    <ChatRequestsContext.Provider
+      value={{ requestChat, openRequest: null, chatRequest: null }}
+    >
+      <PluginsPage onOpenSourceControl={vi.fn()} />
+    </ChatRequestsContext.Provider>,
+  );
+  expect(await screen.findByText("Last used just now")).toBeTruthy();
+  fireEvent.click(screen.getByText("Synthetic account"));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Open Chat Check the retry fix",
+    }),
+  );
+  expect(requestChat).toHaveBeenCalledWith({
+    kind: "open",
+    chatId: "synthetic-chat",
+    retention: "archived",
+  });
+});

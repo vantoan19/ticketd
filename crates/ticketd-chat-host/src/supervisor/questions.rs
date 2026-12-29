@@ -86,12 +86,31 @@ impl Supervisor {
                 from: RequestSource::Part { admission, reply },
                 turn_id: None,
                 owner: ChatOwner::Main,
-                kind: InteractionKind::approval(
-                    Some(&approval.action),
-                    None,
-                    "Connector change",
-                    vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
-                ),
+                kind: if approval.always_allow {
+                    InteractionKind::NativeApproval {
+                        description: approval.action,
+                        reason: None,
+                        options: [
+                            ("allow", "Allow once"),
+                            ("always_allow", "Always allow"),
+                            ("deny", "Decline"),
+                        ]
+                        .into_iter()
+                        .map(|(id, label)| crate::ApprovalOption {
+                            id: id.into(),
+                            label: label.into(),
+                            warning: None,
+                        })
+                        .collect(),
+                    }
+                } else {
+                    InteractionKind::approval(
+                        Some(&approval.action),
+                        None,
+                        "Connector change",
+                        vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
+                    )
+                },
                 answering: None,
             },
         );
@@ -99,30 +118,45 @@ impl Supervisor {
     }
 
     async fn respond_to_part(&mut self, id: String, answer: InteractionAnswer, reply: Reply<()>) {
-        let InteractionAnswer::Approval(
-            decision @ (ApprovalDecision::Allow | ApprovalDecision::Deny),
-        ) = answer
+        self.expire_stopped_questions();
+        let Some(LiveRequest {
+            from: RequestSource::Part { admission, .. },
+            kind,
+            answering,
+            ..
+        }) = self
+            .interactions
+            .get_mut(&id)
+            .filter(|live| live.answering.is_none())
         else {
             let _ = reply.send(Err(HostError::InteractionExpired));
             return;
         };
-        self.expire_stopped_questions();
-        let Some(LiveRequest {
-            from: RequestSource::Part { admission, .. },
-            answering,
-            ..
-        }) = self.interactions.get_mut(&id)
-        else {
-            let _ = reply.send(Err(HostError::InteractionExpired));
-            return;
+        let (decision, response) = match answer {
+            InteractionAnswer::Approval(ApprovalDecision::Allow) => {
+                (ApprovalDecision::Allow, "allow")
+            }
+            InteractionAnswer::Approval(ApprovalDecision::Deny) => (ApprovalDecision::Deny, "deny"),
+            InteractionAnswer::NativeApproval(option)
+                if matches!(kind,
+                    InteractionKind::NativeApproval { options, .. }
+                        if options.iter().any(|item| item.id == option)
+                ) =>
+            {
+                match option.as_str() {
+                    "always_allow" => (ApprovalDecision::Allow, "always_allow"),
+                    "allow" => (ApprovalDecision::Allow, "allow"),
+                    _ => (ApprovalDecision::Deny, "deny"),
+                }
+            }
+            _ => {
+                let _ = reply.send(Err(HostError::InteractionExpired));
+                return;
+            }
         };
         let admission = admission.clone();
         let chat = self.chat_id.clone();
         let interaction_id = id.clone();
-        let response = match decision {
-            ApprovalDecision::Allow => "allow",
-            _ => "deny",
-        };
         *answering = Some(response.into());
         let saved = self
             .write_workspace_command(move |core| {
@@ -423,6 +457,9 @@ mod tests {
             preview: None,
             exact: r#"{"id":"launch","text":"New note"}"#.into(),
             prior_uncertain: false,
+            prior_uncertain_call: None,
+            tool_review: None,
+            always_allow: false,
         };
         let first = ask();
         let stopped = ask();

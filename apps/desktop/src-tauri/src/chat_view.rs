@@ -290,14 +290,42 @@ pub struct ConnectorApprovalView {
     pub preview: Option<ConnectorApprovalPreviewView>,
 }
 
+impl From<ticketd_core::connector_calls::ConnectorApproval> for ConnectorApprovalView {
+    fn from(approval: ticketd_core::connector_calls::ConnectorApproval) -> Self {
+        Self {
+            place: approval.place,
+            before: approval.before,
+            exact: approval.exact,
+            preview: approval.preview.map(Into::into),
+        }
+    }
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConnectorApprovalPreviewView {
-    Page { title: String, markdown: String },
-    Comment { markdown: String },
-    Change { replacement: String },
+    Page {
+        title: String,
+        markdown: String,
+    },
+    Comment {
+        markdown: String,
+    },
+    Change {
+        replacement: String,
+    },
+    Comparison {
+        passages: Vec<ConnectorChangePassageView>,
+    },
     Delete,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectorChangePassageView {
+    pub before: String,
+    pub after: String,
 }
 
 impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
@@ -309,6 +337,15 @@ impl From<ticketd_core::connector_calls::ConnectorApprovalPreview>
             ConnectorApprovalPreview::Page { title, markdown } => Self::Page { title, markdown },
             ConnectorApprovalPreview::Comment { markdown } => Self::Comment { markdown },
             ConnectorApprovalPreview::Change { replacement } => Self::Change { replacement },
+            ConnectorApprovalPreview::Comparison { passages } => Self::Comparison {
+                passages: passages
+                    .into_iter()
+                    .map(|passage| ConnectorChangePassageView {
+                        before: passage.before,
+                        after: passage.after,
+                    })
+                    .collect(),
+            },
             ConnectorApprovalPreview::Delete => Self::Delete,
         }
     }
@@ -2218,6 +2255,7 @@ fn approval_outcome(interaction: &ChatInteraction) -> Option<String> {
     Some(
         match interaction.response.as_deref()? {
             "allow" => "You allowed this once",
+            "always_allow" => "You chose Always allow",
             "allow for session" => "You allowed this for this session",
             "deny" => "You declined this",
             choice if let Some(label) = choice.strip_prefix("choice:") => {
@@ -2448,12 +2486,7 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             }),
             None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
         },
-        connector_approval: connector.map(|approval| ConnectorApprovalView {
-            place: approval.place,
-            before: approval.before,
-            exact: approval.exact,
-            preview: approval.preview.map(Into::into),
-        }),
+        connector_approval: connector.map(Into::into),
         options,
         free_text,
         parts,
@@ -2753,6 +2786,11 @@ fn steps_while(
     {
         return vec![Step {
             kind: "run",
+            state: if record.blocked {
+                "blocked"
+            } else {
+                base.state
+            },
             target: record.target.clone(),
             targets: Vec::new(),
             result: record.why.clone(),
@@ -4705,6 +4743,7 @@ mod tests {
         use ticketd_core::connector_calls::{CallStep, DEVELOPMENT_CONNECTOR, STEP_RECORD};
 
         let input = serde_json::to_string(&CallStep {
+            blocked: false,
             connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "read_note".into(),
             target: "Launch checklist".into(),

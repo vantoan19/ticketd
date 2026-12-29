@@ -4,11 +4,13 @@ use std::{future::Future, pin::Pin, sync::Mutex, time::Duration};
 
 use serde::Deserialize;
 use serde_json::json;
-use ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR;
+use ticketd_core::connector_calls::{
+    ConnectorApprovalPreview, ConnectorChangePassage, DEVELOPMENT_CONNECTOR,
+};
 
 use super::{
-    ChangeReply, DevelopmentChanges, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError,
-    ReadPermit, ReadServer, ReadTool,
+    ChangeReply, ComparisonSource, DevelopmentChanges, Input, PreparedChange, PreparedRead,
+    ReadAnswer, ReadError, ReadPermit, ReadServer, ReadTool,
 };
 
 #[derive(Debug, Default)]
@@ -127,7 +129,11 @@ impl ReadServer for Development {
             let text = if call.tool == "search_notes" {
                 let search: SearchNotes = serde_json::from_value(json!(call.input))
                     .map_err(|_| ReadError::invalid("Give a search query."))?;
-                if self.note()?.to_ascii_lowercase().contains(&search.query) {
+                if permit
+                    .while_current(|| self.note())??
+                    .to_ascii_lowercase()
+                    .contains(&search.query)
+                {
                     json!([{"id": NOTE_ID, "title": TITLE}]).to_string()
                 } else {
                     "[]".into()
@@ -220,16 +226,31 @@ impl DevelopmentChanges for Development {
         }
         Ok(PreparedChange {
             action: "update a note".into(),
-            before: Some(self.note()?),
-            preview: Some(
-                ticketd_core::connector_calls::ConnectorApprovalPreview::Change {
-                    replacement: update.text,
-                },
-            ),
+            comparison: Some(ComparisonSource {
+                tool: "read_note",
+                input: Input::from_iter([("id".into(), json!(NOTE_ID))]),
+            }),
+            preview: Some(ConnectorApprovalPreview::Change {
+                replacement: update.text,
+            }),
             place: NOTE_ID.into(),
             target: TITLE.into(),
             input,
         })
+    }
+
+    fn compare(
+        &self,
+        change: &PreparedChange,
+        current: ReadAnswer,
+    ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        let after = change.input["text"]
+            .as_str()
+            .ok_or_else(|| ReadError::invalid("The synthetic note needs replacement text."))?;
+        Ok(vec![ConnectorChangePassage {
+            before: current.text,
+            after: after.to_owned(),
+        }])
     }
 
     fn send_once(&self, mut call: PreparedChange) -> Result<ChangeReply, ReadError> {
@@ -279,6 +300,7 @@ mod tests {
         let permit = ReadPermit {
             admission,
             shutdown: watch::channel(false).0,
+            policy: None,
         };
         let server = Development::default();
         let input = json!({"id": NOTE_ID, "text": "€".repeat(4096)});

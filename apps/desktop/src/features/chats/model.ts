@@ -232,6 +232,7 @@ export const partsText = (parts: StepWords["parts"]) =>
 
 const OUTCOME_WORDS = {
   failed: "Failed",
+  blocked: "Blocked",
   declined: "Declined",
   not_finished: "Not finished",
   unknown: "Not confirmed",
@@ -746,6 +747,7 @@ export type SubAgentWords =
 
 const PROBLEM_COUNTS = [
   ["failed", "failed"],
+  ["blocked", "blocked"],
   ["declined", "declined"],
   ["not_finished", "not finished"],
   ["unknown", "not confirmed"],
@@ -967,6 +969,13 @@ export function workedFor(
   return Math.max(0, now - from - waitedIn(items, from, now));
 }
 
+function savedConnectorStep(item: TranscriptItem): boolean {
+  return (
+    item.kind === "steps" &&
+    item.steps.some((step) => step.ticketd?.[0]?.receipt)
+  );
+}
+
 /**
  * The transcript as turns: each runs from your message through the turn's end, and
  * a steer starts a new segment of the same turn. Messages, session dividers and
@@ -988,12 +997,14 @@ export function turns(
     if (item.kind === "turn") timings.set(item.turn_id, item);
   const parts: (TranscriptPart | Segment)[] = [];
   let open: Segment | undefined;
+  const segmentsByTurn = new Map<string, Segment>();
   for (const item of items) {
     if (item.kind === "turn") {
       // A turn the person did not start has no message to open it: it opens its own segment, even before its first row.
       if (item.origin && open?.turnId !== item.turn_id) {
         open = { steer: false, members: [], turnId: item.turn_id };
         parts.push(open);
+        segmentsByTurn.set(item.turn_id, open);
       }
       continue;
     }
@@ -1013,17 +1024,28 @@ export function turns(
           ...(turnId && { turnId }),
         };
         parts.push(open);
+        if (turnId) segmentsByTurn.set(turnId, open);
       }
       continue;
     }
     const turnId = item.turn_id ?? undefined;
+    // A broker completion can arrive after another Turn starts. The saved
+    // receipt still belongs to the Turn that made the call.
+    const callingSegment = turnId ? segmentsByTurn.get(turnId) : undefined;
+    if (callingSegment && callingSegment !== open && savedConnectorStep(item)) {
+      callingSegment.members.push(item);
+      continue;
+    }
     if (open && turnId && open.turnId && open.turnId !== turnId)
       open = undefined;
     if (!open) {
       open = { steer: false, members: [], ...(turnId && { turnId }) };
       parts.push(open);
     }
-    if (turnId && !open.turnId) open.turnId = turnId;
+    if (turnId) {
+      open.turnId ??= turnId;
+      segmentsByTurn.set(turnId, open);
+    }
     open.members.push(item);
   }
   const last = lastOf(parts, (part) => !("kind" in part));
@@ -1111,10 +1133,13 @@ export function turns(
           step.kind === "create" ||
           step.kind === "delete"),
     );
-    // The final response is the last one, unless steps follow it.
+    // A broker result may finish after the harness has sent its final response.
+    // That result still goes in the Steps and receipt for the same reply.
     const lastWork = lastOf(
       rows,
-      (row) => row.kind === "step" || row.kind === "response",
+      (row) =>
+        row.kind === "response" ||
+        (row.kind === "step" && !row.step.ticketd?.[0]?.receipt),
     );
     const final =
       !ongoing && lastWork?.kind === "response" ? lastWork.item : undefined;

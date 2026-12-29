@@ -108,14 +108,21 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   Check the item in the service before proposing a further change there.
   Stop prevents new sends, and an already sent change retains its outcome.
   Development builds include a synthetic change for testing.
+- **Receipts and recent activity:** The Chat shows which external changes
+  were made, declined, blocked or could not be confirmed. Open a confirmed
+  item at its service or expand its Step to see the reviewed input and how it
+  was allowed. The connector's page links recent calls to their Chats. Both
+  views use ticketd's call history, which stays with the Chat in Workspace
+  backups. Service replies are kept in memory. A reply printed by a command
+  can still appear in the Chat like any other command output.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and portable backups. Local safety snapshots may retain references
   and sign-in details. The key stays in the credential store. Restoring a
   backup preserves the sign-ins already on this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).
 - **Reads from a Chat:** Agents discover reviewed tools with
   `ticketd connector tools` and call them through the running desktop. The
-  command follows the Harness's existing permission rules and a read needs
-  no approval in ticketd. Development builds include a synthetic connector
+  command follows the Harness's existing permission rules. Reads run without
+  asking by default. Development builds include a synthetic connector
   for testing this path. The Linear connector offers reviewed tools for
   issues, comments, projects and teams. ticketd checks the saved connection
   and live tool before each read. A missing or ended sign-in offers recovery
@@ -128,10 +135,21 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   request. It stays open if the Harness closes or changes permissions, and
   expires if ticketd exits. An Automation cannot open a person’s request.
   The Harness’s permissions apply separately.
+- **Tool settings:** Settings › Plugins lets you allow, ask or block a kind of
+  tool or one tool. New and changed tools stay blocked until you choose.
+  **Always allow** from a Chat records the tool and date. Change its setting
+  to take that choice back. Deletes always ask when enabled. After an
+  unconfirmed change, another change by the same tool at the same place needs
+  fresh approval. Choices stay on this computer, survive signing in again,
+  and are cleared by Disconnect.
 - **Approval preview:** A page or comment request shows its destination and a
   formatted preview. **Exact text** shows the full input. Preview links and
   images are inert. The card points out hidden characters and omitted content
   next to the decision buttons, and warns when a delete can’t be undone.
+  A change shows the current and replacement text for each affected passage.
+  ticketd reads the affected passages again before sending and stops if they
+  changed. For tools without read-back, the request shows the new values
+  and explains that ticketd cannot check the current ones.
 - **Late change outcomes:** A change can finish after its command stops waiting.
   The original recipient hears the stored outcome with their next Chat input.
   An outcome waits for a person's input, survives a restart, and is removed
