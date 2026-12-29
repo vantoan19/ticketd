@@ -53,6 +53,13 @@ export const TASK_PILL = "background-tasks";
 const readsAsCommand = (task: BackgroundTask) =>
   !!task.command && task.title === task.command;
 
+type BackgroundTaskPillProps = {
+  chat: Pick<ChatState, "background_tasks" | "sub_agents" | "harness">;
+  onOpen: (task: BackgroundTask, opener?: HTMLElement) => void;
+  onStop: (task: BackgroundTask) => void;
+  heldRef: RefObject<CompactPopoverFocus>;
+};
+
 /**
  * Running background tasks in the tray, in the plan pill's recipe. Shown only
  * while Chat details is hidden or the window is narrow, and only while a task
@@ -61,20 +68,14 @@ const readsAsCommand = (task: BackgroundTask) =>
  * and, where the harness can, Stop. The count is a polite live region: the
  * clocks are not read out.
  */
-type BackgroundTaskPillProps = {
-  chat: Pick<ChatState, "background_tasks" | "sub_agents" | "harness">;
-  onOpen: (task: BackgroundTask, opener?: HTMLElement) => void;
-  onStop: (task: BackgroundTask) => void;
-  heldRef: RefObject<CompactPopoverFocus>;
-};
-
 export function BackgroundTaskPill({
   chat,
   onOpen,
   onStop,
   heldRef,
 }: BackgroundTaskPillProps) {
-  const focus = useCompactPopoverFocus(heldRef);
+  const { attachTrigger, attachContent, getTrigger, noteLeaving } =
+    useCompactPopoverFocus(heldRef);
   const live = liveTasks(chat);
   const now = useNow(live.length > 0);
   const [first] = live;
@@ -94,7 +95,7 @@ export function BackgroundTaskPill({
     const time = isQuiet(first) ? "Monitoring" : taskClock(first, now);
     return (
       <button
-        ref={focus.attachTrigger}
+        ref={attachTrigger}
         type="button"
         className="chat-plan-pill chat-subagent-pill chat-task-pill"
         data-sub-agent={TASK_PILL}
@@ -136,7 +137,10 @@ export function BackgroundTaskPill({
       live={live}
       now={now}
       mark={renderMark()}
-      focus={focus}
+      attachTrigger={attachTrigger}
+      attachContent={attachContent}
+      getTrigger={getTrigger}
+      noteLeaving={noteLeaving}
     />
   );
 }
@@ -148,13 +152,15 @@ function BackgroundTaskList({
   live,
   now,
   mark,
-  focus,
+  attachTrigger,
+  attachContent,
+  getTrigger,
+  noteLeaving,
 }: Omit<BackgroundTaskPillProps, "heldRef"> & {
   live: BackgroundTask[];
   now: number;
   mark: ReactNode;
-  focus: ReturnType<typeof useCompactPopoverFocus>;
-}) {
+} & ReturnType<typeof useCompactPopoverFocus>) {
   const [open, setOpen] = useState(false);
   const titles = new Map(
     chat.sub_agents.map((agent) => [agent.id, agent.title]),
@@ -177,7 +183,7 @@ function BackgroundTaskList({
     <CompactPopover open={open} onOpenChange={setOpen}>
       <CompactPopoverTrigger asChild>
         <button
-          ref={focus.attachTrigger}
+          ref={attachTrigger}
           type="button"
           className="chat-plan-pill chat-subagent-pill chat-task-pill"
           data-sub-agent={TASK_PILL}
@@ -198,7 +204,7 @@ function BackgroundTaskList({
         </button>
       </CompactPopoverTrigger>
       <CompactPopoverContent
-        ref={focus.attachContent}
+        ref={attachContent}
         aria-label="Running background tasks"
       >
         {groups.map(({ owner, tasks }) => {
@@ -220,7 +226,7 @@ function BackgroundTaskList({
                 return (
                   <CompactPopoverRow
                     key={task.id}
-                    ref={focus.noteLeaving}
+                    ref={noteLeaving}
                     icon={
                       quietTask ? (
                         <Icon size={12} aria-hidden />
@@ -234,7 +240,7 @@ function BackgroundTaskList({
                     label={`Open ${kindWord(task.kind)} ${title}, ${quietTask ? "monitoring" : "running"}`}
                     onOpen={() => {
                       setOpen(false);
-                      onOpen(task, focus.getTrigger() ?? undefined);
+                      onOpen(task, getTrigger() ?? undefined);
                     }}
                     trailing={
                       task.stoppable && (

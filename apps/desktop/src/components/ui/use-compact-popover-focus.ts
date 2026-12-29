@@ -16,7 +16,6 @@ export function useCompactPopoverFocus(
   heldRef?: RefObject<CompactPopoverFocus>,
 ) {
   const localRef = useRef<CompactPopoverFocus>(null);
-  const heldIndexRef = heldRef ?? localRef;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const noteLeaving = useCallback(
@@ -27,7 +26,7 @@ export function useCompactPopoverFocus(
         const primary = element.querySelector<HTMLElement>(
           compactPopoverRowControl,
         );
-        heldIndexRef.current = primary
+        const index = primary
           ? Math.max(
               0,
               compactPopoverRows(
@@ -35,9 +34,11 @@ export function useCompactPopoverFocus(
               ).indexOf(primary),
             )
           : 0;
+        if (heldRef) heldRef.current = index;
+        else localRef.current = index;
       };
     },
-    [heldIndexRef],
+    [heldRef],
   );
   const attachTrigger = useCallback(
     (element: HTMLButtonElement | null) => {
@@ -52,9 +53,10 @@ export function useCompactPopoverFocus(
   );
 
   useLayoutEffect(() => {
-    const index = heldIndexRef.current;
+    const index = heldRef ? heldRef.current : localRef.current;
     if (index === null) return;
-    heldIndexRef.current = null;
+    if (heldRef) heldRef.current = null;
+    else localRef.current = null;
     if (document.activeElement && document.activeElement !== document.body)
       return;
     const rows = compactPopoverRows(contentRef.current);
