@@ -281,6 +281,8 @@ struct Binding {
     sign_in: Option<SignIn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     browser_tools: Option<Vec<ToolShape>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    key_refused: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -372,6 +374,7 @@ impl PendingBrowserSignIn {
                 revision: Uuid::new_v4(),
                 sign_in: None,
                 browser_tools: Some(tools),
+                key_refused: false,
             },
             key: Key::new(key),
         })
@@ -384,6 +387,7 @@ impl Binding {
             revision: Uuid::new_v4(),
             sign_in: Some(sign_in),
             browser_tools: None,
+            key_refused: false,
         }
     }
 }
@@ -426,6 +430,25 @@ impl Workspace {
         use PluginConnectorStatus::*;
         let Some(reference) = saved.reference else {
             return Disconnected;
+        };
+        if saved
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.key_refused)
+        {
+            return SignInAgain;
+        }
+        // Status reads must not observe a partially replaced browser grant.
+        let _entry = if saved.browser {
+            let Ok(workspace) = connector_workspace_path(&self.connection) else {
+                return Unavailable;
+            };
+            let Ok(entry) = keys::lock_entry(&workspace, reference, Duration::ZERO) else {
+                return Unavailable;
+            };
+            Some(entry)
+        } else {
+            None
         };
         match self.keys.read(reference) {
             Ok(value) if saved.browser => match StoredBrowserGrant::parse(&value) {
@@ -575,6 +598,7 @@ impl Workspace {
                     revision: Uuid::new_v4(),
                     sign_in: None,
                     browser_tools: None,
+                    key_refused: false,
                 },
                 None,
             )?;

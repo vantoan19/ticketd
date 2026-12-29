@@ -21,11 +21,25 @@ impl OAuthServer {
     fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap()).leak();
+        listener.set_nonblocking(true).unwrap();
         Self { address, listener }
     }
 
     fn reply(&self, status: u16, body: &str) -> (String, HashMap<String, String>) {
-        let (mut stream, _) = self.listener.accept().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let accepted = loop {
+            match self.listener.accept() {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                accepted => break accepted,
+            }
+        };
+        let (mut stream, _) = accepted.unwrap();
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -65,21 +79,28 @@ fn expires_in(seconds: u64) -> u64 {
 }
 
 fn install(workspace: &Workspace, server: &OAuthServer, expires_at: Option<u64>) {
-    let grant = BrowserGrant {
-        resource: server.address.into(),
-        token_endpoint: format!("{}/token", server.address),
-        revocation_endpoint: Some(format!("{}/revoke", server.address)),
-        client_id: "isolated-registration".into(),
-        client_secret: None,
-        auth_method: BrowserClientAuth::None,
-        access_token: OLD_ACCESS.into(),
-        refresh_token: Some(OLD_REFRESH.into()),
-        expires_at,
-    };
+    install_grant(
+        workspace,
+        server.address,
+        BrowserGrant {
+            resource: server.address.into(),
+            token_endpoint: format!("{}/token", server.address),
+            revocation_endpoint: Some(format!("{}/revoke", server.address)),
+            client_id: "isolated-registration".into(),
+            client_secret: None,
+            auth_method: BrowserClientAuth::None,
+            access_token: OLD_ACCESS.into(),
+            refresh_token: Some(OLD_REFRESH.into()),
+            expires_at,
+        },
+    );
+}
+
+fn install_grant(workspace: &Workspace, address: &'static str, grant: BrowserGrant) {
     let checked = workspace
         .begin_plugin_connector_browser_sign_in(PluginConnectorId::Linear)
         .unwrap()
-        .check(server.address, grant, sign_in("Synthetic").tools)
+        .check(address, grant, sign_in("Synthetic").tools)
         .unwrap();
     workspace
         .complete_plugin_connector_sign_in(checked)
@@ -117,7 +138,6 @@ fn simultaneous_callers_use_the_same_saved_rotation() {
                     ("refresh_token".into(), OLD_REFRESH.into()),
                 ])
             );
-            server.listener.set_nonblocking(true).unwrap();
         });
         let first = scope.spawn(|| {
             barrier.wait();
@@ -146,4 +166,229 @@ fn simultaneous_callers_use_the_same_saved_rotation() {
         .unwrap();
     assert_eq!(saved.access_token(), NEW_ACCESS);
     assert!(saved.secrets().any(|value| value == NEW_REFRESH));
+}
+
+#[test]
+fn a_late_refusal_uses_the_rotation_without_retiring_the_original_call() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    let server = OAuthServer::new();
+    install(&workspace, &server, None);
+    let active = workspace.linear_credentials(server.address).unwrap();
+    let other_chat = workspace.linear_credentials(server.address).unwrap();
+    drop(workspace);
+    let in_flight = active.read().unwrap();
+    let refused = other_chat.read().unwrap();
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| {
+            server.reply(
+                200,
+                &format!(r#"{{"access_token":"{NEW_ACCESS}","token_type":"bearer"}}"#),
+            )
+        });
+        let rotated = other_chat.refused(&refused).unwrap();
+        assert_eq!(rotated.access_token(), NEW_ACCESS);
+        assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+    });
+    let rotated = active.refused(&in_flight).unwrap();
+    assert_eq!(rotated.access_token(), NEW_ACCESS);
+    assert!(rotated.secrets().any(|secret| secret == OLD_REFRESH));
+    assert_eq!(in_flight.access_token(), OLD_ACCESS);
+    assert_eq!(active.check_current(), Ok(()));
+    assert!(matches!(
+        server.listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+}
+
+#[test]
+fn oauth_refusal_ends_the_sign_in_but_service_and_network_failures_preserve_it() {
+    let cases = [
+        (400, r#"{"error":"invalid_grant"}"#, true),
+        (401, r#"{"error":"invalid_client"}"#, true),
+        (400, r#"{"error":"unauthorized_client"}"#, true),
+        (400, "<html>sign in</html>", false),
+        (429, r#"{"error":"invalid_grant"}"#, false),
+        (503, r#"{"error":"invalid_grant"}"#, false),
+    ];
+    for (status, body, ended) in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.ticketd");
+        let keychain = Arc::new(MemoryKeychain::default());
+        let workspace = open(&path, &keychain);
+        let server = OAuthServer::new();
+        install(&workspace, &server, Some(1));
+        let saved = workspace.linear_credentials(server.address).unwrap();
+        drop(workspace);
+        let failure = std::thread::scope(|scope| {
+            scope.spawn(|| server.reply(status, body));
+            saved.read().err().unwrap()
+        });
+        let expected = if ended {
+            assert_eq!(failure, ConnectorCredentialError::SignInAgain);
+            PluginConnectorStatus::SignInAgain
+        } else {
+            assert!(matches!(failure, ConnectorCredentialError::NotNow(_)));
+            drop(server);
+            assert!(matches!(
+                saved.read(),
+                Err(ConnectorCredentialError::NotNow(_))
+            ));
+            PluginConnectorStatus::Connected
+        };
+        let reopened = open(&path, &keychain);
+        assert_eq!(reopened.linear_connector().unwrap().status, expected);
+    }
+}
+
+#[test]
+fn a_temporary_renewal_failure_only_falls_back_to_an_unrefused_token_with_time_left() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    let server = OAuthServer::new();
+    install(&workspace, &server, Some(expires_in(55)));
+    let saved = workspace.linear_credentials(server.address).unwrap();
+    drop(workspace);
+    drop(server);
+    let usable = saved.read().unwrap();
+    assert_eq!(usable.access_token(), OLD_ACCESS);
+    assert!(matches!(
+        saved.refused(&usable),
+        Err(ConnectorCredentialError::NotNow(_))
+    ));
+}
+
+#[test]
+fn disconnect_removes_the_sign_in_before_revoking_its_registered_client_token() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    let server = OAuthServer::new();
+    install(&workspace, &server, None);
+    let saved = workspace.linear_credentials(server.address).unwrap();
+    let (status, revoke) = workspace
+        .disconnect_plugin_connector_with_grant(PluginConnectorId::Linear)
+        .unwrap();
+    assert_eq!(status.status, PluginConnectorStatus::Disconnected);
+    drop(workspace);
+    assert_eq!(
+        saved.check_current(),
+        Err(ConnectorCredentialError::SignInAgain)
+    );
+    assert!(matches!(
+        saved.read(),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert!(keychain.entries.lock().unwrap().is_empty());
+    assert!(matches!(
+        server.listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+
+    std::thread::scope(|scope| {
+        let provider = scope.spawn(|| server.reply(503, r#"{"error":"try_again_later"}"#));
+        revoke.unwrap().revoke();
+        let (line, form) = provider.join().unwrap();
+        assert_eq!(line, "POST /revoke HTTP/1.1\r\n");
+        assert_eq!(
+            form,
+            HashMap::from([
+                ("client_id".into(), "isolated-registration".into()),
+                ("token".into(), OLD_REFRESH.into()),
+                ("token_type_hint".into(), "refresh_token".into()),
+            ])
+        );
+    });
+    let reopened = open(&path, &keychain);
+    assert_eq!(
+        reopened.linear_connector().unwrap().status,
+        PluginConnectorStatus::Disconnected
+    );
+}
+
+#[test]
+fn disconnecting_a_client_without_revocation_only_unlinks_locally() {
+    let directory = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
+    let mut grant = browser_grant();
+    grant.revocation_endpoint = None;
+    install_grant(&workspace, ADDRESS, grant);
+    let (status, revoke) = workspace
+        .disconnect_plugin_connector_with_grant(PluginConnectorId::Linear)
+        .unwrap();
+    assert_eq!(status.status, PluginConnectorStatus::Disconnected);
+    assert!(revoke.is_none());
+    assert!(keychain.entries.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_pasted_key_does_not_retire_a_replacement_connection() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let workspace = open(&path, &Arc::new(MemoryKeychain::default()));
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+    let original = workspace.linear_credentials(ADDRESS).unwrap();
+    let original_key = original.read().unwrap();
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, REPLACEMENT), "Robin").await)
+        .unwrap();
+    assert!(matches!(
+        original.refused(&original_key),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::Connected
+    );
+
+    let current = workspace.linear_credentials(ADDRESS).unwrap();
+    let current_key = current.read().unwrap();
+    assert_eq!(current_key.access_token(), REPLACEMENT);
+    assert!(matches!(
+        current.refused(&current_key),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+    assert_eq!(
+        workspace.linear_connector().unwrap().status,
+        PluginConnectorStatus::SignInAgain
+    );
+    assert!(matches!(
+        workspace.linear_credentials(ADDRESS),
+        Err(ConnectorCredentialError::SignInAgain)
+    ));
+}
+
+#[test]
+fn a_rotation_that_could_not_be_saved_does_not_escape_the_keeper() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    let server = OAuthServer::new();
+    install(&workspace, &server, Some(1));
+    let saved = workspace.linear_credentials(server.address).unwrap();
+    drop(workspace);
+
+    let rotation = format!(
+        r#"{{"access_token":"{NEW_ACCESS}","token_type":"Bearer","refresh_token":"{NEW_REFRESH}","expires_in":3600}}"#
+    );
+    for fail_put in [true, false] {
+        *keychain.fail_put.lock().unwrap() = fail_put;
+        std::thread::scope(|scope| {
+            let provider = scope.spawn(|| server.reply(200, &rotation));
+            let call = saved.read();
+            assert_eq!(provider.join().unwrap().1["refresh_token"], OLD_REFRESH);
+            if fail_put {
+                assert!(matches!(call, Err(ConnectorCredentialError::NotNow(_))));
+            } else {
+                assert_eq!(call.unwrap().access_token(), NEW_ACCESS);
+            }
+        });
+    }
 }

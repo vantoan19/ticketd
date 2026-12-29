@@ -104,6 +104,9 @@ impl Workspace {
             return Err(ConnectorCredentialError::SignInAgain);
         }
         let binding = saved.binding.ok_or(BINDING_UNAVAILABLE)?;
+        if binding.key_refused {
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
         let tools = binding
             .browser_tools
             .or_else(|| binding.sign_in.map(|sign_in| sign_in.tools))
@@ -132,17 +135,15 @@ impl LinearCredentials {
 
     /// Recheck the revision and destination before dispatch or retry.
     pub fn check_current(&self) -> Result<(), ConnectorCredentialError> {
+        let lock =
+            crate::workspace_lock::lock_file(&self.workspace).map_err(|_| BINDING_UNAVAILABLE)?;
+        fs2::FileExt::try_lock_shared(&lock).map_err(|_| BINDING_UNAVAILABLE)?;
         let db = Connection::open_with_flags(&self.workspace, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| BINDING_UNAVAILABLE)?;
         db.busy_timeout(Duration::ZERO)
             .map_err(|_| BINDING_UNAVAILABLE)?;
         let current = storage::linear(&db).map_err(|_| BINDING_UNAVAILABLE)?;
-        if current.reference == Some(self.reference)
-            && current.address.as_deref() == Some(&self.address)
-            && current
-                .binding
-                .is_some_and(|binding| binding.revision == self.revision)
-        {
+        if self.matches(&current) {
             Ok(())
         } else {
             Err(ConnectorCredentialError::SignInAgain)
@@ -163,7 +164,53 @@ impl LinearCredentials {
         if previous.reference != self.reference {
             return Err(ConnectorCredentialError::SignInAgain);
         }
+        if !self.browser {
+            self.refuse_pasted_key()?;
+            return Err(ConnectorCredentialError::SignInAgain);
+        }
         self.read_after(Some(previous.access_token()))
+    }
+
+    fn matches(&self, current: &super::Snapshot) -> bool {
+        current.reference == Some(self.reference)
+            && current.address.as_deref() == Some(&self.address)
+            && current
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.revision == self.revision && !binding.key_refused)
+    }
+
+    fn refuse_pasted_key(&self) -> Result<(), ConnectorCredentialError> {
+        let guard = crate::MigrationGuard::from_environment();
+        let workspace = Workspace::open_within(
+            &self.workspace,
+            crate::OpenOptions {
+                create: false,
+                keys: self.keys.clone(),
+                ..crate::OpenOptions::new(&guard)
+            },
+        )
+        .map_err(|_| BINDING_UNAVAILABLE)?;
+        let db = &workspace.connection;
+        let _writer = keys::lock_writer(db).map_err(|_| BINDING_UNAVAILABLE)?;
+        crate::write_scope::run(db, |tx| {
+            let current = storage::linear(tx)?;
+            if self.matches(&current) {
+                let mut binding = current.binding.ok_or(super::ConnectorFailure::Damaged)?;
+                binding.key_refused = true;
+                binding.revision = Uuid::new_v4();
+                // The same pasted credential may belong to a ticket source.
+                // Refusal retires the connector's approval, not the entry.
+                storage::replace_linear(
+                    tx,
+                    &self.address,
+                    &binding,
+                    Some((super::API_KEY, self.reference)),
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(|_| BINDING_UNAVAILABLE)
     }
 
     fn read_after(
@@ -173,8 +220,6 @@ impl LinearCredentials {
         self.check_current()?;
         let result = if self.browser {
             self.read_browser(refused).map(CredentialValue::Browser)
-        } else if refused.is_some() {
-            Err(ConnectorCredentialError::SignInAgain)
         } else {
             self.keys
                 .read(self.reference)
@@ -220,7 +265,9 @@ impl LinearCredentials {
             if refused.is_none() && still_valid(unix_now()) {
                 return Ok(grant);
             }
-            self.end_grant(grant)?;
+            if refused.is_some() {
+                self.end_grant(grant)?;
+            }
             return Err(ConnectorCredentialError::SignInAgain);
         }
         match oauth::refresh(&self.address, &grant) {
