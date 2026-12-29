@@ -82,13 +82,17 @@ pub(crate) fn register_approved(
     for plugin in registry.list().map_err(failure)? {
         for entry in &plugin.folder.servers {
             if entry.remote().is_some() {
-                register(
+                if register(
                     broker,
                     registry,
                     plugin.clone(),
                     entry.clone(),
                     changes_recovered,
-                )?;
+                )
+                .is_err()
+                {
+                    tracing::warn!("could not load an approved plugin connector");
+                }
             }
         }
     }
@@ -167,22 +171,13 @@ fn plugin_folder_approve(
     id: Uuid,
     sources: State<'_, SourceRegistry>,
     operations: State<'_, PluginFolderOperations>,
-    broker: State<'_, Arc<ReadBroker>>,
-    changes: State<'_, FolderChanges>,
 ) -> Result<ApprovedPlugin, BridgeFailure> {
     let mut pending = operations.prepared.lock()?;
     if pending.as_ref().map(|(id, _)| *id) != Some(id) {
         return Err(BridgeFailure::rejected("Choose the plugin folder again."));
     }
     let (_, prepared) = pending.take().ok_or("Choose the plugin folder again.")?;
-    let registry = sources.plugins();
-    let result = registry.add(prepared).map_err(failure)?;
-    for entry in &result.folder.servers {
-        if entry.remote().is_some() {
-            register(&broker, &registry, result.clone(), entry.clone(), changes.0)?;
-        }
-    }
-    Ok(result)
+    sources.plugins().add(prepared).map_err(failure)
 }
 
 #[tauri::command]
