@@ -268,6 +268,7 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
     );
     assert_ne!(profiles[0].id, profiles[1].id);
     let request = |account: &ticketd_core::CodexAccount, session| OpenRequest {
+        secret: None,
         generation: RuntimeGeneration(1),
         chat_id: account.id.to_string(),
         codex_account: Some(account.clone()),
@@ -630,6 +631,7 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
 
     let mut runtime = adapter
         .open(OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(1),
             chat_id: "release-fixture".to_owned(),
             working_directory: temp.path().to_owned(),
@@ -901,6 +903,7 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
     let mut adapter = CodexAdapter::with_executable(temp.path().join("missing"));
     adapter.managed = Some(managed.clone());
     let request = || OpenRequest {
+        secret: None,
         generation: RuntimeGeneration(1),
         chat_id: "update-fixture".to_owned(),
         codex_account: None,
@@ -1020,6 +1023,7 @@ async fn version_probe_is_reused_across_installations_sign_in_and_open() {
     );
     let mut opened = adapter
         .open(crate::OpenRequest {
+            secret: None,
             generation: RuntimeGeneration(1),
             chat_id: "version-cache-chat".to_owned(),
             codex_account: None,

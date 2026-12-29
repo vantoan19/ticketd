@@ -252,6 +252,18 @@ impl Workspace {
         participant(&self.connection, chat_id)
     }
 
+    /// The saved Agent this Harness session serves, if it serves one.
+    pub fn chat_session_agent(
+        &self,
+        chat_id: &str,
+        participant: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        match participant {
+            Some(key) => Ok(Some(ParticipantKey::parse(key).agent_id.to_owned())),
+            None => self.home_chat_agent(chat_id),
+        }
+    }
+
     /// Choose whose native session the Chat opens next. The other sessions are kept.
     /// Returns whether the choice changed. Never starts anything.
     pub fn set_chat_participant(

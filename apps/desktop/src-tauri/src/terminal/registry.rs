@@ -1305,10 +1305,17 @@ fn spawn_claimed_pty(
         command: PtyCommand::LoginShell,
         cwd: admitted_folder.clone(),
         size: PtySize { cols, rows },
-        env_overrides: shell_env.to_vec(),
+        env_overrides: shell_env
+            .iter()
+            .filter(|(name, _)| {
+                !name.eq_ignore_ascii_case(ticketd_core::app_channel::SESSION_VARIABLE)
+            })
+            .cloned()
+            .collect(),
         env_remove: vec![
             ticketd_core::CHAT_ID_VARIABLE.into(),
-            "TICKETD_AUTOMATION_RUN_ID".into(),
+            ticketd_core::AUTOMATION_RUN_ID_VARIABLE.into(),
+            ticketd_core::app_channel::SESSION_VARIABLE.into(),
         ],
     }) {
         Ok(pty) => Arc::new(pty),

@@ -291,6 +291,8 @@ pub struct OpenRequest {
     /// The Chat the runtime serves, given to the harness process as
     /// `ticketd_core::CHAT_ID_VARIABLE` so the ticketd CLI it runs credits that Chat.
     pub chat_id: String,
+    /// Per-process proof, omitted for probes or opens without a saved Chat.
+    pub secret: Option<ticketd_core::app_channel::SessionSecret>,
     pub codex_account: Option<ticketd_core::CodexAccount>,
     pub working_directory: PathBuf,
     pub session: SessionStart,
@@ -325,6 +327,8 @@ pub struct Unattended {
     /// `ticketd_core::AUTOMATION_RUN_ID_VARIABLE` so the ticketd CLI it runs logs its
     /// writes as an Automation's.
     pub run_id: String,
+    /// The saved Automation Agent this run executes.
+    pub agent: String,
     /// `None` is the harness's default model.
     pub model: Option<String>,
     /// The agent's switches as saved. Codex reads through its shell, which needs
@@ -390,6 +394,7 @@ pub struct AutomationPromptAdmission {
     pub(crate) workspace_generation: u64,
     pub(crate) chat_id: String,
     pub(crate) run_id: String,
+    pub(crate) chat: Option<Arc<crate::advice::ChatPromptAdmission>>,
 }
 
 /// The last check, under the transport writer lock, before handing a Prompt to a Harness.
@@ -429,6 +434,11 @@ impl PromptAdmission {
 impl AutomationPromptAdmission {
     /// Rechecks independently ended runs immediately before attempting the write.
     pub fn check(&self) -> Result<(), Refusal> {
+        self.check_owner()?;
+        self.chat.as_ref().map_or(Ok(()), |chat| chat.check())
+    }
+
+    pub(crate) fn check_owner(&self) -> Result<(), Refusal> {
         if !self
             .lifecycle
             .serves_workspace_generation(self.workspace_generation)

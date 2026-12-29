@@ -128,7 +128,7 @@ impl Fixture {
                 steps: vec![Step {
                     id: "triage".into(),
                     action: StepAction::RunAgent {
-                        agent_id: Some(agent.id),
+                        agent_id: Some(agent.id.clone()),
                         execution_folder: Some(folder.to_string_lossy().into_owned()),
                         on_failure: None,
                     },
@@ -143,6 +143,7 @@ impl Fixture {
         (
             step.chat_id,
             Unattended {
+                agent: agent.id,
                 run_id: run.id,
                 model: None,
                 tools,
@@ -2955,6 +2956,122 @@ async fn detaching_a_view_does_not_stop_the_turn_and_reattaching_starts_nothing(
     assert_eq!(view.live.activity, Activity::Working);
     assert_eq!(f.fake.opens().len(), 1);
     assert_eq!(f.fake.written().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn app_commands_identify_a_live_chat_and_expire_at_stop_and_process_exit() {
+    use ticketd_chat_host::CallerError;
+    use ticketd_core::app_channel::CallerClaims;
+
+    for fake in [
+        FakeAdapter::codex(),
+        FakeAdapter::claude(),
+        FakeAdapter::new(
+            &ticketd_core::harnesses::ANTIGRAVITY,
+            Capabilities {
+                steering: Capability::Unsupported {
+                    reason: "scripted harness".into(),
+                },
+            },
+        ),
+    ] {
+        let fixture = Fixture::new(fake);
+        let claims = CallerClaims {
+            chat_id: Some(fixture.chat.id.clone()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            fixture.host.admit_caller(None, &claims),
+            Err(CallerError::MissingProof)
+        ));
+        fixture.send("First turn").await;
+        let proof = fixture.fake.opens()[0].secret.unwrap();
+        let admission = fixture.host.admit_caller(Some(proof), &claims).unwrap();
+        assert_eq!(admission.identity().chat_id, fixture.chat.id);
+        assert!(matches!(
+            fixture.host.admit_caller(
+                Some(proof),
+                &CallerClaims {
+                    chat_id: Some("another-chat".into()),
+                    ..Default::default()
+                }
+            ),
+            Err(CallerError::IdentityMismatch)
+        ));
+
+        fixture.host.stop(&fixture.chat.id).await.unwrap();
+        assert_eq!(admission.check(), Err(CallerError::Inactive));
+        assert!(matches!(
+            fixture.host.admit_caller(Some(proof), &claims),
+            Err(CallerError::Inactive)
+        ));
+        fixture.fake.lose_process().await;
+        settle(&fixture.host).await;
+        fixture
+            .host
+            .resume(
+                &fixture.chat.id,
+                ResumeMode::FreshSession {
+                    history: String::new(),
+                },
+            )
+            .await
+            .unwrap();
+        let replacement = fixture.fake.opens().last().unwrap().secret.unwrap();
+        assert_ne!(proof, replacement);
+        fixture.send("New turn after Stop").await;
+        assert!(
+            fixture
+                .host
+                .admit_caller(Some(replacement), &claims)
+                .is_ok()
+        );
+        assert_eq!(admission.check(), Err(CallerError::Inactive));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_automation_command_identifies_the_saved_agent_and_run() {
+    use ticketd_chat_host::CallerError;
+    use ticketd_core::app_channel::CallerClaims;
+
+    let fixture = Fixture::new(FakeAdapter::codex());
+    let (chat_id, unattended) = fixture.automation_chat();
+    let claims = CallerClaims {
+        chat_id: Some(chat_id.clone()),
+        run_id: Some(unattended.run_id.clone()),
+        agent_id: Some(unattended.agent.clone()),
+        ..Default::default()
+    };
+    let run = tokio::spawn({
+        let host = fixture.host.clone();
+        let chat_id = chat_id.clone();
+        async move {
+            host.run_unattended(&chat_id, "Use a tool", unattended, Duration::from_secs(60))
+                .await
+        }
+    });
+    settle(&fixture.host).await;
+    let proof = fixture.fake.opens()[0].secret;
+    let caller = fixture.host.admit_caller(proof, &claims).unwrap();
+    assert_eq!(caller.identity().chat_id, chat_id);
+    assert_eq!(caller.identity().run_id, claims.run_id);
+    assert_eq!(caller.identity().agent_id, claims.agent_id);
+    assert!(matches!(
+        fixture.host.admit_caller(
+            proof,
+            &CallerClaims {
+                run_id: Some("other-run".into()),
+                ..claims
+            }
+        ),
+        Err(CallerError::IdentityMismatch)
+    ));
+    fixture
+        .emit(turn_ended(turn_1(), TurnOutcome::Completed))
+        .await;
+    assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
+    assert_eq!(caller.check(), Err(CallerError::Inactive));
 }
 
 #[tokio::test(start_paused = true)]

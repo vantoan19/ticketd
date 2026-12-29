@@ -7,6 +7,7 @@ mod advice_commands;
 mod agent_commands;
 mod agent_memory_commands;
 mod agent_skills;
+mod app_channel;
 mod artifact_attempt_commands;
 mod artifact_commands;
 mod artifact_organize_commands;
@@ -778,10 +779,6 @@ pub fn run() -> Result<(), tauri::Error> {
                 std::sync::Arc::new(open_workspace),
                 automation_runner::notifier(app.handle().clone()),
             );
-            automation_runner::start(runner.clone(), app.handle().clone());
-            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
-            tauri::Manager::manage(app, runner);
-            tauri::Manager::manage(app, chat);
             tauri::Manager::manage(app, chat_drop::DroppedFiles::default());
             terminal::settings::start(app.handle());
             let terminal_app = app.handle().clone();
@@ -797,25 +794,40 @@ pub fn run() -> Result<(), tauri::Error> {
                 Ok(workspace_path) => {
                     let tauri::async_runtime::RuntimeHandle::Tokio(runtime_handle) =
                         tauri::async_runtime::handle();
-                    match terminal::TerminalIpcServer::start(
+                    let chats = chat.chats();
+                    match app_channel::AppChannelServer::start(
                         &runtime_handle,
                         &workspace_path,
-                        std::sync::Arc::clone(&terminal_registry),
+                        terminal_registry.open_workspace_fn(),
                         extension_requests::ExtensionDialogs::new(app.handle()),
+                        std::sync::Arc::new(move |proof, claims| {
+                            if proof.is_none() {
+                                return Err(ticketd_chat_host::CallerError::MissingProof);
+                            }
+                            chats
+                                .started_host()
+                                .ok_or(ticketd_chat_host::CallerError::Inactive)?
+                                .admit_caller(proof, claims)
+                        }),
+                        vec![terminal::ipc::part(terminal_registry.clone())],
                     ) {
                         Ok(server) => {
                             tauri::Manager::manage(app, server);
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "could not start terminal IPC server");
+                            tracing::warn!(%error, "could not start app channel");
                         }
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "could not resolve workspace path for terminal IPC server");
+                    tracing::warn!(%error, "could not resolve workspace path for app channel");
                 }
             }
             tauri::Manager::manage(app, terminal_registry);
+            automation_runner::start(runner.clone(), app.handle().clone());
+            tauri::async_runtime::spawn(chats::tend_advice(chat.chats()));
+            tauri::Manager::manage(app, runner);
+            tauri::Manager::manage(app, chat);
             quick_capture_prefs::start(app.handle());
             screen_capture::start(app.handle());
             quick_capture::start(app.handle());

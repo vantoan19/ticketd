@@ -1809,7 +1809,7 @@ impl Chats {
         Some((sequence, live))
     }
 
-    fn started_host(&self) -> Option<ChatHost> {
+    pub(crate) fn started_host(&self) -> Option<ChatHost> {
         lock(&self.host).clone()
     }
 

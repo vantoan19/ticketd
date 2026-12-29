@@ -849,6 +849,7 @@ async fn what_would_be_stopped_counts_runs_that_are_going_apart_from_working_cha
     let run_id = queued.id.clone();
     tokio::spawn(async move {
         let unattended = ticketd_chat_host::Unattended {
+            agent: "fixture-agent".into(),
             run_id,
             model: None,
             tools: ticketd_core::AutomationAgentTools::default(),

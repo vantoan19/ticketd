@@ -1,5 +1,6 @@
 //! Shared ticket workflows for the desktop and CLI.
 pub mod agent_skills;
+pub mod app_channel;
 pub mod harnesses;
 mod office;
 mod ordered_names;

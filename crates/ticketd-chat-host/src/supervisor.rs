@@ -262,6 +262,7 @@ enum Done {
 
 /// A late open needs an answer even while other completions wait for Chat On.
 struct FinishedOpen {
+    session: Option<crate::caller::SessionGuard>,
     generation: RuntimeGeneration,
     result: Result<OpenedRuntime, Problem>,
     accepted: oneshot::Sender<()>,
@@ -274,6 +275,7 @@ struct FinishedOpen {
 }
 
 struct Runtime {
+    session: Option<crate::caller::SessionGuard>,
     generation: RuntimeGeneration,
     /// Whose native session this process holds; `None` for the Chat's own.
     participant: Option<String>,
@@ -2878,6 +2880,7 @@ impl Supervisor {
             SessionStart::New | SessionStart::Branch { .. } => None,
         };
         let mut request = OpenRequest {
+            secret: None,
             generation,
             chat_id: chat.id.clone(),
             codex_account: chat.codex_account.clone(),
@@ -2938,6 +2941,7 @@ impl Supervisor {
                         let (accepted, _) = oneshot::channel();
                         let _ = open_done.send(FinishedOpen {
                             generation,
+                            session: None,
                             result: Err(Problem {
                                 kind: crate::ProblemKind::Other,
                                 message,
@@ -2970,12 +2974,17 @@ impl Supervisor {
                     .ok()
                     .flatten();
                 let read_chat = request.chat_id.clone();
-                let (previous_context, participant, task_runs) =
+                let (previous_context, participant, task_runs, saved_agent) =
                     tokio::task::spawn_blocking(move || {
                         let Ok(workspace) = open_workspace() else {
                             return Default::default();
                         };
-                        let participant = workspace.chat_participant(&read_chat).ok().flatten();
+                        let Ok(participant) = workspace.chat_participant(&read_chat) else {
+                            return Default::default();
+                        };
+                        let saved_agent = workspace
+                            .chat_session_agent(&read_chat, participant.as_deref())
+                            .ok();
                         // A participant's session is told the records again: the latest
                         // context record may belong to another session of this Chat.
                         let previous = (origin == ChatSessionOrigin::NativeResume
@@ -2990,7 +2999,7 @@ impl Supervisor {
                         let tasks = workspace
                             .chat_background_task_runs(&read_chat)
                             .unwrap_or_default();
-                        (previous, participant, tasks)
+                        (previous, participant, tasks, saved_agent)
                     })
                     .await
                     .unwrap_or_default();
@@ -3003,6 +3012,20 @@ impl Supervisor {
                     return;
                 }
                 let chat_id = request.chat_id.clone();
+                let session = saved_agent.and_then(|agent_id| {
+                    let unattended = request.unattended.as_ref();
+                    lifecycle.sessions.register(
+                        &lifecycle,
+                        workspace_generation,
+                        crate::CallerIdentity {
+                            chat_id: chat_id.clone(),
+                            participant_id: participant.clone(),
+                            run_id: unattended.map(|run| run.run_id.clone()),
+                            agent_id: unattended.map(|run| run.agent.clone()).or(agent_id),
+                        },
+                    )
+                });
+                request.secret = session.as_ref().map(|session| session.secret);
                 let result = crate::stdio::OPENING_WORKTREE
                     .scope(worker_use.clone(), adapter.open(request))
                     .await;
@@ -3010,6 +3033,7 @@ impl Supervisor {
                 let runtime = result.as_ref().ok().map(|opened| opened.runtime.clone());
                 let _ = open_done.send(FinishedOpen {
                     generation,
+                    session,
                     result,
                     accepted,
                     context,
@@ -3150,10 +3174,11 @@ impl Supervisor {
             self.runtime_gone(TurnEnding::StoppedByTicketd(why), false);
             return Some("the harness was still starting".to_owned());
         }
-        let Some(runtime) = &self.runtime else {
+        let Some(runtime) = &mut self.runtime else {
             let _ = self.settle_runtime_loss();
             return None;
         };
+        drop(runtime.session.take());
         let (handle, generation, worktree_use) = (
             runtime.handle.clone(),
             runtime.generation,
@@ -3920,6 +3945,7 @@ impl Supervisor {
         let needs_guide = starts_turn && (carries_context || !runtime.links.guide_given());
         let native_session = runtime.native_session.clone();
         let runtime_participant = runtime.participant.clone();
+        let session = runtime.session.as_ref().map(|session| session.secret);
         let attempt = Uuid::new_v4().to_string();
         let chat = self.chat_id.clone();
         let unattended = self.unattended.clone();
@@ -3964,21 +3990,32 @@ impl Supervisor {
                     return Ok(PreparedDispatch::NeedsNewTurn);
                 }
                 let mut address = None;
-                let mut chat_admission = None;
+                // Capture the Stop marks for the exact Advice input before asking the
+                // addressing source, which can wait while the lead is stopped and restarted.
+                let lead = core.advice_lead_of(chat, message_id)?;
+                let advice_input = lead.is_some();
+                if advice_input && addressing.is_none() {
+                    return Ok(PreparedDispatch::Held(
+                        "this advice input has no addressing source".into(),
+                    ));
+                }
+                let chat_admission = crate::advice::ChatPromptAdmission::register(
+                    &lifecycle,
+                    chat,
+                    lead,
+                    starts_turn,
+                    session,
+                );
+                if chat_admission.is_none() {
+                    return Ok(PreparedDispatch::Held("you stopped this request".into()));
+                }
                 if let Some(source) = addressing {
-                    // Register before asking the source. Stop can withdraw this question
-                    // while addressing reads the Workspace or while the writer waits.
-                    let lead = core.advice_lead_of(chat, message_id)?;
-                    chat_admission = crate::advice::ChatPromptAdmission::register(
-                        &lifecycle,
-                        chat,
-                        lead,
-                        starts_turn,
-                    );
-                    if chat_admission.is_none() {
-                        return Ok(PreparedDispatch::Held("you stopped this request".into()));
-                    }
                     address = match source(core, chat, message_id) {
+                        Ok(Addressing::Ordinary) if advice_input => {
+                            return Ok(PreparedDispatch::Held(
+                                "this advice input has no current recipient".into(),
+                            ));
+                        }
                         Ok(Addressing::Ordinary) => None,
                         Ok(Addressing::Addressed(address)) => Some(address),
                         Ok(Addressing::Held { reason }) | Err(reason) => {
@@ -4291,6 +4328,7 @@ impl Supervisor {
                     workspace_generation,
                     chat_id: chat.clone(),
                     run_id: agent.settings.run_id.clone(),
+                    chat: self.chat_admission.clone(),
                 })
             })
             .or_else(|| self.chat_admission.clone().map(PromptAdmission::Chat));
@@ -4516,6 +4554,7 @@ impl Supervisor {
     async fn on_opened(&mut self, opened: FinishedOpen) {
         let FinishedOpen {
             generation,
+            session,
             result,
             accepted,
             context,
@@ -4545,6 +4584,7 @@ impl Supervisor {
                     _ => false,
                 };
                 self.runtime = Some(Runtime {
+                    session: if self.closing { None } else { session },
                     generation,
                     participant,
                     execution_folder: opening.execution_folder,
@@ -7288,6 +7328,7 @@ mod tests {
         let (mut supervisor, _) = supervisor(dir.path().join("workspace.sqlite3"));
         supervisor.unattended = Some(UnattendedChat::new(
             crate::Unattended {
+                agent: "fixture-agent".into(),
                 run_id: "run-1".to_owned(),
                 model: None,
                 tools: ticketd_core::AutomationAgentTools::default(),
@@ -7917,6 +7958,7 @@ mod tests {
         let (mut automation, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         automation.unattended = Some(UnattendedChat::new(
             crate::Unattended {
+                agent: "fixture-agent".into(),
                 run_id: "run-1".to_owned(),
                 model: None,
                 tools: ticketd_core::AutomationAgentTools {
@@ -9211,6 +9253,7 @@ mod tests {
         )
         .unwrap();
         let settings = crate::Unattended {
+            agent: "fixture-agent".into(),
             run_id: run.id.clone(),
             model: None,
             tools: agent.settings.tools,
