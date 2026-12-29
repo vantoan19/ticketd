@@ -1,6 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use serde_json::{Map, json};
 use ticketd_core::{
@@ -62,6 +68,7 @@ const WRITE_PENDING: usize = 14;
 const WRITE_INVENTORY_CHANGED: usize = 15;
 const WRITE_DONE: usize = 16;
 const WRITE_PAUSE_BEFORE_SEND: usize = 17;
+const LINEAR_SAVES: usize = 18;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -126,8 +133,10 @@ impl Fixture {
             "development",
             Arc::new(crate::reads::development::Development::default()),
         );
-        let broker = Arc::new(ReadBroker::new(store, servers)
-            .with_remote_connector(Arc::new(LinearTools { address }), true));
+        let broker = Arc::new(
+            ReadBroker::new(store, servers)
+                .with_remote_connector(Arc::new(LinearTools { address }), true),
+        );
         let caller = ReadAdmission {
             change_approval: None,
             unattended_refusal: None,
@@ -213,7 +222,7 @@ impl Fixture {
                             workspace_id: "sample-workspace".into(),
                             workspace: "Sample Workspace".into(),
                         },
-                        tools: vec![shape()],
+                        tools: vec![shape(), linear_save_shape()],
                     })
                 })
             })
@@ -564,6 +573,14 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             };
             ("200 OK", "", rpc(result))
         }
+        "tools/list" if mode == LINEAR_SAVES => (
+            "200 OK",
+            "",
+            rpc(json!({"tools": [
+                {"name": "get_issue", "inputSchema": shape().input},
+                {"name": "save_issue", "inputSchema": linear_save_shape().input},
+            ]})),
+        ),
         "tools/list" if mode >= WRITE_AUTH => {
             if mode == WRITE_PAUSE_BEFORE_SEND {
                 service.entered.notify_one();
@@ -580,6 +597,24 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
                     {"name": write.name, "inputSchema": write.input},
                     {"name": status_shape().name, "inputSchema": status_shape().input},
                 ]})),
+            )
+        }
+        "tools/call" if request["params"]["name"] == "save_issue" => {
+            service.writes.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(
+                request["params"]["arguments"],
+                json!({
+                    "title": "Approved issue", "team": "Engineering"
+                })
+            );
+            (
+                "200 OK",
+                "",
+                rpc(json!({"content": [], "structuredContent": {
+                    "id": "550e8400-e29b-41d4-a716-446655440000",
+                    "identifier": "PROJ-12",
+                    "url": "https://linear.app/sample/issue/PROJ-12"
+                }})),
             )
         }
         "tools/call" if request["params"]["name"] == WRITE_TOOL => {
@@ -642,6 +677,14 @@ async fn handle(mut socket: TcpStream, service: Arc<Service>) {
             let issue = request["params"]["arguments"]["id"].as_str().unwrap();
             assert!(matches!(issue, "PROJ-12" | "PROJ-13"));
             match mode {
+                LINEAR_SAVES => (
+                    "200 OK",
+                    "",
+                    rpc(json!({"content": [], "structuredContent": {
+                        "id": "550e8400-e29b-41d4-a716-446655440000",
+                        "identifier": "PROJ-12", "title": "Saved issue"
+                    }})),
+                ),
                 EXPIRED => ("401 Unauthorized", "", KEY.into()),
                 RENEW if issue == "PROJ-12" => {
                     assert_eq!(authorization, key);
@@ -914,4 +957,69 @@ async fn a_remote_change_rechecks_current_permission_after_opening_the_line() {
         Some("blocked" | "not_made")
     ));
     assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
+}
+
+fn linear_save_shape() -> ToolShape {
+    ToolShape {
+        name: "save_issue".into(),
+        kind: ToolKind::Change,
+        input: json!({"type":"object", "properties":{
+            "id":{"type":"string"}, "team":{"type":"string"}, "title":{"type":"string"},
+            "description":{"type":"string"}, "state":{"type":"string"}
+        }}),
+        output: None,
+    }
+}
+
+#[tokio::test]
+async fn linear_create_approval_cannot_authorize_an_edit_on_the_shared_wire_tool() {
+    let fixture = Fixture::new().await;
+    fixture.connect_key().await;
+    fixture.service.mode.store(LINEAR_SAVES, Ordering::SeqCst);
+    let choices = fixture.broker.tool_settings(CONNECTOR).unwrap();
+    let create = choices
+        .iter()
+        .find(|choice| choice.key.tool == LINEAR_CREATE_ISSUE)
+        .unwrap();
+    let update = choices
+        .iter()
+        .find(|choice| choice.key.tool == UPDATE)
+        .unwrap();
+    assert_eq!(create.choice, ToolChoice::Ask);
+    assert_eq!(update.choice, ToolChoice::Ask);
+    fixture
+        .broker
+        .choose_tools(
+            CONNECTOR,
+            ToolKind::Change,
+            Some(create.key.clone()),
+            ToolChoice::Allow,
+        )
+        .unwrap();
+    let call = |tool: &str, set: Vec<String>| {
+        ConnectorAction::Call {
+            connector: CONNECTOR.into(),
+            tool: tool.into(),
+            input: Input::new(),
+            set,
+            again: false,
+        }
+        .command()
+        .unwrap()
+    };
+    let created = fixture
+        .answer(call(
+            LINEAR_CREATE_ISSUE,
+            vec!["title=Approved issue".into(), "team=Engineering".into()],
+        ))
+        .await;
+    assert_eq!(created["state"], "made");
+    let update = fixture
+        .answer(call(
+            UPDATE,
+            vec!["id=PROJ-12".into(), "title=Unapproved edit".into()],
+        ))
+        .await;
+    assert_ne!(update["state"], "made");
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 1);
 }

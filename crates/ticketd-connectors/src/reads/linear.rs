@@ -13,7 +13,10 @@ use uuid::Uuid;
 
 use super::{
     ComparisonSource, Input, PreparedChange, PreparedRead, ReadAnswer, ReadError, ReadTool,
-    remote::{RemoteConnector, mcp::{changed, unexpected}},
+    remote::{
+        RemoteConnector,
+        mcp::{changed, unexpected},
+    },
 };
 
 pub const CONNECTOR: &str = "linear";
@@ -91,7 +94,9 @@ pub struct LinearTools {
 
 impl Default for LinearTools {
     fn default() -> Self {
-        Self { address: LINEAR_MCP_ADDRESS }
+        Self {
+            address: LINEAR_MCP_ADDRESS,
+        }
     }
 }
 
@@ -109,37 +114,46 @@ impl RemoteConnector for LinearTools {
     }
 
     fn read_tools(&self) -> Vec<ReadTool> {
-        READS.iter().map(|tool| tool.offered(json!({
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"}, "issueId": {"type": "string"},
-                "query": {"type": "string"}, "team": {"type": "string"},
-                "project": {"type": "string"}, "state": {"type": "string"},
-                "assignee": {"type": "string"}, "label": {"type": "string"},
-                "cursor": {"type": "string"}
-            }
-        }))).collect()
+        READS
+            .iter()
+            .map(|tool| {
+                tool.offered(json!({
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"}, "issueId": {"type": "string"},
+                        "query": {"type": "string"}, "team": {"type": "string"},
+                        "project": {"type": "string"}, "state": {"type": "string"},
+                        "assignee": {"type": "string"}, "label": {"type": "string"},
+                        "cursor": {"type": "string"}
+                    }
+                }))
+            })
+            .collect()
     }
 
     fn change_tools(&self) -> Vec<ReadTool> {
-        LINEAR_CHANGES.iter().map(|tool| {
-            let (fields, required): (&[&str], &[&str]) = match tool.name {
-                LINEAR_CREATE_ISSUE => (&["team", "title", "description"], &["team", "title"]),
-                UPDATE => (&["id", "title", "description", "state"], &["id"]),
-                COMMENT => (&["issueId", "body"], &["issueId", "body"]),
-                _ => (&[], &[]),
-            };
-            let properties: Input = fields.iter().map(|field| {
-                ((*field).into(), json!({"type": "string"}))
-            }).collect();
-            ReadTool {
-                connector: CONNECTOR.into(),
-                tool: tool.name,
-                description: tool.description,
-                input: json!({"type":"object", "properties": properties,
+        LINEAR_CHANGES
+            .iter()
+            .map(|tool| {
+                let (fields, required): (&[&str], &[&str]) = match tool.name {
+                    LINEAR_CREATE_ISSUE => (&["team", "title", "description"], &["team", "title"]),
+                    UPDATE => (&["id", "title", "description", "state"], &["id"]),
+                    COMMENT => (&["issueId", "body"], &["issueId", "body"]),
+                    _ => (&[], &[]),
+                };
+                let properties: Input = fields
+                    .iter()
+                    .map(|field| ((*field).into(), json!({"type": "string"})))
+                    .collect();
+                ReadTool {
+                    connector: CONNECTOR.into(),
+                    tool: tool.name,
+                    description: tool.description,
+                    input: json!({"type":"object", "properties": properties,
                     "required": required, "additionalProperties": false}),
-            }
-        }).collect()
+                }
+            })
+            .collect()
     }
 
     fn kind(&self, tool: &str) -> ToolKind {
@@ -181,7 +195,10 @@ impl RemoteConnector for LinearTools {
     }
 
     fn prepare_read(&self, tool: &str, input: Input) -> Result<PreparedRead, ReadError> {
-        let tool = READS.iter().find(|entry| entry.name == tool).ok_or_else(changed)?;
+        let tool = READS
+            .iter()
+            .find(|entry| entry.name == tool)
+            .ok_or_else(changed)?;
         Ok(PreparedRead {
             tool: tool.name,
             target: tool.target.into(),
@@ -196,84 +213,156 @@ impl RemoteConnector for LinearTools {
                 allowed(&input, &["team", "title", "description"])?;
                 let team = required(&input, "team")?;
                 let title = required(&input, "title")?;
-                let description = input.get("description").and_then(Value::as_str).unwrap_or_default();
-                (team.into(), team.into(), None, Some(ConnectorApprovalPreview::Page {
-                    title: title.into(), markdown: description.into(),
-                }))
+                let description = input
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                (
+                    team.into(),
+                    team.into(),
+                    None,
+                    Some(ConnectorApprovalPreview::Page {
+                        title: title.into(),
+                        markdown: description.into(),
+                    }),
+                )
             }
             UPDATE => {
                 allowed(&input, &["id", "title", "description", "state"])?;
                 let id = issue_id(&input, "id")?;
                 if input.len() <= 1 {
-                    return Err(ReadError::invalid("Give a new title, description, or state."));
+                    return Err(ReadError::invalid(
+                        "Give a new title, description, or state.",
+                    ));
                 }
-                if input.contains_key("title") { required(&input, "title")?; }
-                if input.contains_key("state") { required(&input, "state")?; }
-                (id.into(), "Linear issues".into(), Some(ComparisonSource {
-                    tool: ISSUE,
-                    input: Input::from_iter([("id".into(), Value::String(id.into()))]),
-                }), None)
+                if input.contains_key("title") {
+                    required(&input, "title")?;
+                }
+                if input.contains_key("state") {
+                    required(&input, "state")?;
+                }
+                (
+                    id.into(),
+                    "Linear issues".into(),
+                    Some(ComparisonSource {
+                        tool: ISSUE,
+                        input: Input::from_iter([("id".into(), Value::String(id.into()))]),
+                    }),
+                    None,
+                )
             }
             COMMENT => {
                 allowed(&input, &["issueId", "body"])?;
                 let issue = issue_id(&input, "issueId")?;
                 let body = required(&input, "body")?;
-                (issue.into(), "Linear issue comments".into(), None, Some(ConnectorApprovalPreview::Comment {
-                    markdown: body.into(),
-                }))
+                (
+                    issue.into(),
+                    "Linear issue comments".into(),
+                    None,
+                    Some(ConnectorApprovalPreview::Comment {
+                        markdown: body.into(),
+                    }),
+                )
             }
             _ => return Err(changed()),
         };
         Ok(PreparedChange {
-            action: tool.description.into(), comparison, preview, place, target, input,
+            action: tool.description.into(),
+            comparison,
+            preview,
+            place,
+            target,
+            input,
         })
     }
 
-    fn compare(&self, change: &PreparedChange, current: ReadAnswer) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+    fn compare(
+        &self,
+        change: &PreparedChange,
+        current: ReadAnswer,
+    ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
         let issue: Value = serde_json::from_str(&current.text).map_err(|_| unexpected())?;
         let id = issue_id(&change.input, "id")?;
         if !matches_issue(&issue, id) {
             return Err(unexpected());
         }
-        ["title", "description", "state"].into_iter().filter_map(|field| {
-            let after = change.input.get(field)?.as_str()?;
-            let before = match field {
-                "description" if issue.get(field) == Some(&Value::Null) => Some(""),
-                "state" => issue.get("status").and_then(Value::as_str)
-                    .or_else(|| issue.pointer("/state/name").and_then(Value::as_str)),
-                _ => issue.get(field).and_then(Value::as_str),
-            };
-            Some(before.map(|before| ConnectorChangePassage {
-                before: before.into(), after: after.into(),
-            }).ok_or_else(unexpected))
-        }).collect()
+        ["title", "description", "state"]
+            .into_iter()
+            .filter_map(|field| {
+                let after = change.input.get(field)?.as_str()?;
+                let before = match field {
+                    "description" if issue.get(field) == Some(&Value::Null) => Some(""),
+                    "state" => issue
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .or_else(|| issue.pointer("/state/name").and_then(Value::as_str)),
+                    _ => issue.get(field).and_then(Value::as_str),
+                };
+                Some(
+                    before
+                        .map(|before| ConnectorChangePassage {
+                            before: before.into(),
+                            after: after.into(),
+                        })
+                        .ok_or_else(unexpected),
+                )
+            })
+            .collect()
     }
 
     fn project_read(&self, call: &PreparedRead, result: Value) -> Result<ReadAnswer, ReadError> {
         let text = text_content(&result);
         let text = if text.is_empty() {
-            result.get("structuredContent").map(Value::to_string).ok_or_else(unexpected)?
+            result
+                .get("structuredContent")
+                .map(Value::to_string)
+                .ok_or_else(unexpected)?
         } else {
             text
         };
-        Ok(ReadAnswer { text, link: None, target: issue_reference(call) })
+        Ok(ReadAnswer {
+            text,
+            link: None,
+            target: issue_reference(call),
+        })
     }
 
-    fn project_change(&self, call: &PreparedChange, result: Value) -> Result<ReadAnswer, ReadError> {
-        let body = result.get("structuredContent").cloned()
+    fn project_change(
+        &self,
+        call: &PreparedChange,
+        result: Value,
+    ) -> Result<ReadAnswer, ReadError> {
+        let body = result
+            .get("structuredContent")
+            .cloned()
             .or_else(|| serde_json::from_str(&text_content(&result)).ok())
             .ok_or_else(unexpected)?;
-        let id = body.get("id").and_then(Value::as_str)
-            .filter(|id| Uuid::parse_str(id).is_ok()).ok_or_else(unexpected)?;
+        let id = body
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| Uuid::parse_str(id).is_ok())
+            .ok_or_else(unexpected)?;
         let comment = call.input.contains_key("issueId");
-        if !comment && call.input.get("id").and_then(Value::as_str).is_some_and(|id| !matches_issue(&body, id)) {
+        if !comment
+            && call
+                .input
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !matches_issue(&body, id))
+        {
             return Err(unexpected());
         }
-        let identifier = body.get("identifier").and_then(Value::as_str).filter(|id| reference(id));
+        let identifier = body
+            .get("identifier")
+            .and_then(Value::as_str)
+            .filter(|id| reference(id));
         if !comment && identifier.is_none() {
             return Err(unexpected());
         }
-        let link = body.get("url").and_then(Value::as_str).and_then(linear_link);
+        let link = body
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(linear_link);
         Ok(ReadAnswer {
             text: json!({"id": id, "identifier": identifier, "url": link}).to_string(),
             link,
@@ -283,21 +372,33 @@ impl RemoteConnector for LinearTools {
 }
 
 fn text_content(result: &Value) -> String {
-    result.get("content").and_then(Value::as_array).into_iter().flatten()
+    result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect::<Vec<_>>().join("\n\n")
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn allowed(input: &Input, fields: &[&str]) -> Result<(), ReadError> {
-    if input.iter().any(|(name, value)| !fields.contains(&name.as_str()) || !value.is_string()) {
-        return Err(ReadError::invalid("Use only the fields shown for this Linear tool."));
+    if input
+        .iter()
+        .any(|(name, value)| !fields.contains(&name.as_str()) || !value.is_string())
+    {
+        return Err(ReadError::invalid(
+            "Use only the fields shown for this Linear tool.",
+        ));
     }
     Ok(())
 }
 
 fn required<'a>(input: &'a Input, field: &str) -> Result<&'a str, ReadError> {
-    input.get(field).and_then(Value::as_str)
+    input
+        .get(field)
+        .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| ReadError::invalid("Fill in the required fields for this Linear tool."))
 }
@@ -305,25 +406,34 @@ fn required<'a>(input: &'a Input, field: &str) -> Result<&'a str, ReadError> {
 fn issue_id<'a>(input: &'a Input, field: &str) -> Result<&'a str, ReadError> {
     let id = required(input, field)?;
     if Uuid::parse_str(id).is_err() && !reference(id) {
-        return Err(ReadError::invalid("Give a Linear issue identifier or UUID."));
+        return Err(ReadError::invalid(
+            "Give a Linear issue identifier or UUID.",
+        ));
     }
     Ok(id)
 }
 
 fn matches_issue(body: &Value, target: &str) -> bool {
     match Uuid::parse_str(target) {
-        Ok(target) => body.get("id").and_then(Value::as_str)
-            .and_then(|id| Uuid::parse_str(id).ok()) == Some(target),
+        Ok(target) => {
+            body.get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| Uuid::parse_str(id).ok())
+                == Some(target)
+        }
         Err(_) => body.get("identifier").and_then(Value::as_str) == Some(target),
     }
 }
 
 fn linear_link(value: &str) -> Option<String> {
     let url = Url::parse(value).ok()?;
-    (url.scheme() == "https" && url.host_str() == Some("linear.app")
-        && url.username().is_empty() && url.password().is_none()
-        && url.port().is_none() && url.path().contains("/issue/"))
-        .then(|| url.to_string())
+    (url.scheme() == "https"
+        && url.host_str() == Some("linear.app")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.path().contains("/issue/"))
+    .then(|| url.to_string())
 }
 
 // Only a credential-checked issue reference becomes a persisted Step label.
@@ -335,13 +445,18 @@ fn issue_reference(call: &PreparedRead) -> Option<String> {
     };
     let id = call.input.get(field)?.as_str()?;
     reference(id).then(|| {
-        if call.tool == "list_comments" { format!("comments on {id}") } else { id.into() }
+        if call.tool == "list_comments" {
+            format!("comments on {id}")
+        } else {
+            id.into()
+        }
     })
 }
 
 fn reference(id: &str) -> bool {
     id.split_once('-').is_some_and(|(prefix, number)| {
-        (1..=16).contains(&prefix.len()) && (1..=12).contains(&number.len())
+        (1..=16).contains(&prefix.len())
+            && (1..=12).contains(&number.len())
             && prefix.bytes().all(|byte| byte.is_ascii_uppercase())
             && number.bytes().all(|byte| byte.is_ascii_digit())
     })

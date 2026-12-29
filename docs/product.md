@@ -93,6 +93,13 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   how Agents can use its tools. GitHub displays its existing `gh` sign-in.
   ticketd checks a pasted Linear key with the service before saving it. A
   refused check leaves the current sign-in intact.
+- **Linear tickets and tools:** In Settings › Plugins, choose a saved Linear
+  ticket source and select **Let agents use it** to share its API key. ticketd
+  verifies the account, workspace, and available tools first. Each connection
+  can be removed independently. Linear browser sign-in serves agent tools.
+  Agents start with permission to read issues, comments, projects and teams.
+  Creating an issue, changing its title, description or state, and adding an
+  issue comment ask by default.
 - **Browser sign-in:** Notion connects through the system browser. Linear
   also offers browser sign-in. ticketd discovers and displays the sign-in
   host before opening the page. You can open it again or cancel while

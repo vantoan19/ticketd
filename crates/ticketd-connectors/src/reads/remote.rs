@@ -339,7 +339,8 @@ impl RemoteRead {
         }
         let deadline = tokio::time::Instant::now() + super::READ_DEADLINE;
         let result =
-            tokio::time::timeout_at(deadline, call_once(&line, wire_tool, call.input.clone())).await;
+            tokio::time::timeout_at(deadline, call_once(&line, wire_tool, call.input.clone()))
+                .await;
         let (started, rejected) = write.finish();
         if !started {
             return Delivery::Unsent(rejected.unwrap_or_else(unavailable));
@@ -525,8 +526,10 @@ async fn watch_binding(binding: &Arc<ConnectorCredentials>, permit: &ReadPermit)
         }
         let binding = binding.clone();
         match tokio::task::spawn_blocking(move || binding.check_current()).await {
-            Ok(Err(ticketd_core::connector_setup::ConnectorCredentialError::SignInAgain
-                | ticketd_core::connector_setup::ConnectorCredentialError::Disconnected)) => {
+            Ok(Err(
+                ticketd_core::connector_setup::ConnectorCredentialError::SignInAgain
+                | ticketd_core::connector_setup::ConnectorCredentialError::Disconnected,
+            )) => {
                 return connection_changed();
             }
             Ok(_) => {}
@@ -635,9 +638,7 @@ impl ReadServer for RemoteRead {
         Box::pin(async move {
             match self.run_read(permit, None).await {
                 Ok(ResultOfRead::Tools(tools)) => Ok(tools),
-                Err(error) if error.code == "disconnected" => {
-                    Ok(self.adapter.disconnected_reads())
-                }
+                Err(error) if error.code == "disconnected" => Ok(self.adapter.disconnected_reads()),
                 Err(error) => Err(error),
                 Ok(ResultOfRead::Answer(_)) => Err(unexpected()),
             }

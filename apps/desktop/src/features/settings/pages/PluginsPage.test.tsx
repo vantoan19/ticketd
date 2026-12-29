@@ -13,6 +13,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChatRequestsContext } from "@/features/chats/use-chats";
 import { PluginsPage } from "./PluginsPage";
 
+Element.prototype.scrollIntoView ??= () => {};
+
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock(import("@/lib/api/plugins"), async (load) => {
   const api = await load();
@@ -563,4 +565,60 @@ test("recent connector activity shows the last use and opens the recorded Chat",
     chatId: "synthetic-chat",
     retention: "archived",
   });
+});
+
+test("sharing a saved Linear sign-in requires an explicit choice and confirmation", async () => {
+  const sources = [
+    {
+      id: "linear-1",
+      name: "Engineering",
+      account: "Riley",
+      revision: "first",
+    },
+    { id: "linear-2", name: "Design", account: "Sam", revision: "second" },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "list_plugin_connectors")
+      return [{ ...linear, linear_sources: sources }];
+    if (command === "share_linear_source_sign_in")
+      return {
+        ...linear,
+        status: "connected",
+        account: { name: "Sam", details: "Design" },
+      };
+    return [];
+  });
+  const openTicketSources = vi.fn();
+  render(
+    <PluginsPage
+      onOpenSourceControl={vi.fn()}
+      onOpenTicketSources={openTicketSources}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Linear" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Ticket sources" }));
+  expect(openTicketSources).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Let agents use it" }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Let agents use Linear" }),
+  );
+  const share = dialog.getByRole("button", { name: "Let agents use it" });
+  fireEvent.click(share);
+  expect(
+    vi.mocked(invoke).mock.calls.map(([command]) => command),
+  ).not.toContain("share_linear_source_sign_in");
+  fireEvent.keyDown(dialog.getByRole("combobox", { name: "Ticket source" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: "Design · Sam" }));
+  fireEvent.click(share);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("share_linear_source_sign_in", {
+      sourceId: "linear-2",
+      revision: "second",
+    }),
+  );
+  expect(await screen.findByText("Connected", { exact: true })).toBeTruthy();
 });
