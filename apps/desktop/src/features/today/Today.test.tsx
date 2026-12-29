@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
@@ -408,4 +409,97 @@ test("Past opens three completed days and shows seven additional days", async ()
   expect(
     await screen.findByRole("button", { name: "Finished 10" }),
   ).toBeTruthy();
+});
+
+test("puts delegated and linked work in Working now without duplicate to-dos or remote Chat controls", async () => {
+  const day = "2026-12-29";
+  const time = "2026-12-29T09:30:00Z";
+  const rows = [
+    {
+      todo: {
+        id: "local",
+        target: { type: "text", words: "Print samples" },
+        bucket: { date: day },
+        origin: { actor: null },
+      },
+      source: { title: "Print samples" },
+      tick: null,
+    },
+    {
+      todo: {
+        id: "remote",
+        target: { type: "text", words: "Check receipts" },
+        bucket: { date: day },
+        origin: { actor: null },
+        delegation: {
+          agent_label: "Reviewer",
+          device_id: "studio",
+          device_label: "Studio Mac",
+          since: time,
+        },
+      },
+      source: { title: "Check receipts" },
+      tick: null,
+    },
+  ];
+  bridge.list.mockResolvedValue({ day, rows, device_id: "laptop" });
+  const running = {
+    id: "chat",
+    title: "Sample run",
+    today_todo_id: "local",
+    harness_name: "Codex",
+    retention: "active",
+    activity: "working",
+    needs_you: false,
+    muted: false,
+    created_at: time,
+    updated_at: time,
+    tickets: [],
+    status: { rank: "working", unseen: false, word: "Working" },
+    current_step: "Checking the samples",
+  } as const;
+  const model: Attention = {
+    chats: [{ ...running, tickets: [] }],
+    waitingChats: [],
+    entries: [],
+    loading: false,
+    error: null,
+    needsCount: 0,
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    reload() {},
+  };
+  render(
+    <InboxAttentionContext value={model}>
+      <Today />
+    </InboxAttentionContext>,
+    { wrapper: TestReads },
+  );
+  expect(await screen.findByText("Nothing to do right now")).toBeTruthy();
+  const working = within(screen.getByRole("list", { name: "Working now" }));
+  expect(working.getByRole("button", { name: "Print samples" })).toBeTruthy();
+  expect(working.getByText("Check receipts")).toBeTruthy();
+  expect(working.getByText(/Reviewer.*Studio Mac/)).toBeTruthy();
+  expect(working.getAllByRole("button", { name: /^Stop/ })).toHaveLength(1);
+  expect(
+    within(screen.getByRole("list", { name: "To-dos" })).queryAllByRole(
+      "listitem",
+    ),
+  ).toHaveLength(0);
+});
+
+test("counts and opens an unlisted ticket completed today", async () => {
+  bridge.list.mockResolvedValue({
+    day: "2026-12-29",
+    rows: [],
+    completed_tickets: [{ reference: "T-AB42", title: "Print labels" }],
+  });
+  const open = vi.fn();
+  render(<Today onOpenTicket={open} />, { wrapper: TestReads });
+  expect(await screen.findByText("All done for today")).toBeTruthy();
+  expect(screen.getByText(/1 of 1 done/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Print labels" }));
+  expect(open).toHaveBeenCalledWith("T-AB42");
 });

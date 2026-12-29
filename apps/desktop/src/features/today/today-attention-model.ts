@@ -20,9 +20,15 @@ export const asking = (chat: ChatSummary) =>
   (chat.status.rank === "question" && chat.problem !== "uncertain_delivery");
 
 export const activeWork = (chat: ChatSummary, now: number) =>
-  chat.status.rank === "working" ||
-  chat.status.rank === "monitoring" ||
-  (chat.problem === "usage_limit" && (chat.limit_resets_at ?? 0) * 1_000 > now);
+  chat.retention === "active" &&
+  !chat.sub_agent &&
+  !chat.planning &&
+  !asking(chat) &&
+  (chat.status.rank === "working" ||
+    chat.status.rank === "monitoring" ||
+    (chat.problem === "usage_limit" &&
+      (Boolean(chat.continue_at) ||
+        (chat.limit_resets_at ?? 0) * 1_000 > now)));
 
 export function chatTickets(chat: ChatSummary) {
   return new Set([
@@ -38,7 +44,7 @@ export function attentionTickets(row: TodayAttentionRow) {
     case "review":
       return new Set(row.entries.map(({ reference }) => reference));
     case "run":
-      return new Set([row.entry.reference]);
+      return new Set(row.entry.reference ? [row.entry.reference] : []);
   }
 }
 
@@ -61,10 +67,14 @@ export function attentionRows(
   day: string,
   now: number,
   deferred: (row: TodayAttentionRow) => boolean,
+  workingTickets?: ReadonlySet<string>,
 ) {
   if (!attention) return [];
   const working = attention.chats.filter((chat) => activeWork(chat, now));
-  const occupied = new Set(working.flatMap((chat) => [...chatTickets(chat)]));
+  const activeTickets =
+    workingTickets ??
+    new Set(working.flatMap((chat) => [...chatTickets(chat)]));
+  const occupied = new Set(activeTickets);
   const waiting: TodayAttentionRow[] = [];
   const problems: ChatSummary[] = [];
   const runs: TodayAttentionRow[] = [];
@@ -73,7 +83,12 @@ export function attentionRows(
     Extract<TodayAttentionRow, { kind: "review" }>
   >();
   for (const chat of attention.waitingChats) {
-    if (chat.retention !== "active" || activeWork(chat, now)) continue;
+    if (
+      chat.retention !== "active" ||
+      (chat.planning && chat.status.rank !== "approval") ||
+      activeWork(chat, now)
+    )
+      continue;
     if (chat.problem && excludedProblems.has(chat.problem)) continue;
     if (!chatNeedsYou(chat.status)) continue;
     if (asking(chat)) {
@@ -121,6 +136,10 @@ export function attentionRows(
       waitingSince: chat.updated_at,
     } as const;
     if (deferred(row)) continue;
+    if (
+      [...chatTickets(chat)].some((reference) => activeTickets.has(reference))
+    )
+      continue;
     const tiedReview = [...chatTickets(chat)]
       .map((ticket) => reviewed.get(ticket))
       .find(Boolean);
