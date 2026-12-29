@@ -1,6 +1,6 @@
 /** The request choices in keyboard and numbered-shortcut order. */
 export const requestChoices = (root: HTMLElement) => [
-  ...root.querySelectorAll<HTMLButtonElement>("[data-choice]"),
+  ...root.querySelectorAll<HTMLElement>("[data-choice]"),
 ];
 
 /**

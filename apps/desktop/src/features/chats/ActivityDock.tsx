@@ -60,10 +60,11 @@ import type {
 } from "@/features/chats/question-drafts";
 import { requestChoices as choices } from "@/features/chats/dock-focus";
 import { QuestionParts } from "@/features/chats/QuestionParts";
-import { answeredCount } from "@/features/chats/question-parts";
+import { openPart } from "@/features/chats/question-parts";
 import {
   approvalTitleParts,
   askerOf,
+  cutTitle,
   isDenyOption,
   recordNamer,
   requestAskerTitle,
@@ -94,7 +95,30 @@ export type RequestAsker = {
   open?: (agent: SubAgent, opener: string) => void;
 };
 
-/** The sub-agent can open its view directly from a request heading. */
+/** The sub-agent can open its view directly from the request. */
+function RequestAskerName({
+  request,
+  asker,
+  name,
+}: {
+  request: PendingRequest;
+  asker: RequestAsker | undefined;
+  name: string;
+}) {
+  const agent = asker && askerOf(request, asker.agents);
+  return agent && asker?.open ? (
+    <RecordLink
+      data-sub-agent={`request:${request.id}`}
+      title={name === agent.title ? undefined : agent.title}
+      onClick={() => asker.open?.(agent, `request:${request.id}`)}
+    >
+      {name}
+    </RecordLink>
+  ) : (
+    <span>{name}</span>
+  );
+}
+
 function ApprovalTitle({
   request,
   asker,
@@ -102,30 +126,14 @@ function ApprovalTitle({
   request: PendingRequest;
   asker: RequestAsker | undefined;
 }) {
-  const agent = asker && askerOf(request, asker.agents);
-  const label =
-    request.request === "question" ? requestLabel(request) : request.title;
   const [name, title] = approvalTitleParts(
-    label,
+    request.title,
     requestAskerTitle(request, asker?.agents ?? []),
   );
-  const separator =
-    request.request === "question" && name && title ? " · " : " ";
   return (
     <>
-      {name &&
-        (agent && asker?.open ? (
-          <RecordLink
-            data-sub-agent={`request:${request.id}`}
-            title={name === agent.title ? undefined : agent.title}
-            onClick={() => asker.open?.(agent, `request:${request.id}`)}
-          >
-            {name}
-          </RecordLink>
-        ) : (
-          <span>{name}</span>
-        ))}
-      {name && title && separator}
+      {name && <RequestAskerName request={request} asker={asker} name={name} />}
+      {name && title && " "}
       {title}
     </>
   );
@@ -241,6 +249,7 @@ function Request({
   const reasonId = useId();
   const commandId = useId();
   const subjectId = useId();
+  const askerId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const prevButton = useRef<HTMLButtonElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
@@ -277,8 +286,9 @@ function Request({
     ? undefined
     : (request.command ?? (structured ? request.subject : undefined));
   const parts = question ? request.parts : undefined;
-  const answeredParts = parts
-    ? answeredCount(parts, answerDraft?.parts)
+  const currentQuestion = parts && openPart(parts, answerDraft?.parts);
+  const questionAsker = question
+    ? requestAskerTitle(request, asker?.agents ?? [])
     : undefined;
   const {
     submit,
@@ -379,11 +389,7 @@ function Request({
     </div>
   );
   const titleContent = question ? (
-    request.owner && asker?.open ? (
-      <ApprovalTitle request={request} asker={asker} />
-    ) : (
-      requestLabel(request)
-    )
+    currentQuestion?.prompt || requestLabel(request)
   ) : (
     <>
       <ApprovalTitle request={request} asker={asker} />
@@ -445,16 +451,20 @@ function Request({
       titleTabIndex={-1}
       titleDescribedBy={command ? commandId : undefined}
       meta={
-        parts && parts.length > 1 ? (
-          <span className="chat-request-age shrink-0">
-            {answeredParts} of {parts.length} answered
+        questionAsker ? (
+          <span className="chat-question-asker" id={askerId}>
+            <RequestAskerName
+              request={request}
+              asker={asker}
+              name={cutTitle(questionAsker)}
+            />
           </span>
         ) : undefined
       }
       time={
         <>
-          {question ? "Asked " : <span className="sr-only">Asked </span>}
-          <Time value={request.at} format={question ? "sentence" : "compact"} />
+          <span className="sr-only">Asked </span>
+          <Time value={request.at} format="compact" />
         </>
       }
       aside={pager}
@@ -470,7 +480,9 @@ function Request({
       aria-labelledby={
         command && request.subject
           ? `${titleId} ${subject ? subjectId : commandId}`
-          : titleId
+          : questionAsker
+            ? `${askerId} ${titleId}`
+            : titleId
       }
       aria-describedby={request.reason ? reasonId : undefined}
       onKeyDown={(event) => {
@@ -500,6 +512,7 @@ function Request({
         // A question in parts moves through its own rows; from its title or
         // card frame the keys still reach the open part.
         if (parts) {
+          if (event.shiftKey || event.repeat) return;
           const digit = /^[1-9]$/.test(event.key);
           const choice =
             list[
@@ -893,7 +906,7 @@ export function ActivityDock({
   tasks?: ReactNode;
   /** Above everything else in the dock: a line saying another agent needs the person. */
   lead?: ReactNode;
-  /** Names the sub-agent a request is for, in its title; absent: the host's words stand. */
+  /** Names the sub-agent a request is for. */
   asker?: RequestAsker;
   dockRef?: Ref<HTMLDivElement>;
   /** Returns false when the caller already reported a refused answer. */

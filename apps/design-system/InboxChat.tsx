@@ -5,10 +5,14 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
 import type { PendingRequest } from "@/features/chats/model";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Inbox } from "@/features/tickets/Inbox";
 import { InboxAttentionContext } from "@/features/tickets/use-inbox-attention";
-import { ChatClientContext, chatSummarySchema } from "@/features/chats/client";
+import {
+  ChatClientContext,
+  chatSummarySchema,
+  type RequestPart,
+} from "@/features/chats/client";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import {
   ChatFeatureContext,
@@ -36,7 +40,30 @@ const questions = [
   },
 ];
 type Topic = (typeof questions)[number];
-type RequestExample = "question" | "split approval" | "described approval";
+type RequestExample =
+  | "question"
+  | "multiple questions"
+  | "choose several"
+  | "split approval"
+  | "described approval";
+
+const isApprovalExample = (example: RequestExample) =>
+  example === "split approval" || example === "described approval";
+
+const noteChanges: RequestPart = {
+  id: "changes",
+  prompt: "Which changes should the notes cover?",
+  multi_select: true,
+  options: [
+    {
+      id: "Keyboard shortcuts",
+      label: "Keyboard shortcuts",
+      description:
+        "Explain the new shortcuts for moving between the workspace, Inbox and Chats. Include how to get back to the list after reading a result.",
+    },
+    { id: "Search", label: "Search" },
+  ],
+};
 type AnswerMode = "immediate" | "pending" | "fail once";
 const approvalOptions = [
   { id: "once", label: "Allow once" },
@@ -62,8 +89,10 @@ export function InboxChat({
   example?: RequestExample;
   answerMode?: AnswerMode;
 }) {
-  const topics =
-    example === "question" ? questions : [approvalTopic, ...questions];
+  const topics = isApprovalExample(example)
+    ? [approvalTopic, ...questions]
+    : questions;
+  const [drafts] = useState(() => new QuestionDrafts());
   const [client] = useState(() => createMockChatClient());
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [unread, setUnread] = useState<Record<string, boolean>>({});
@@ -178,8 +207,9 @@ export function InboxChat({
               <Conversation
                 key={active.id}
                 topic={active}
-                example={active.id === approvalTopic.id ? example : "question"}
+                example={active.id === topics[0]?.id ? example : "question"}
                 answerMode={answerMode}
+                drafts={drafts}
                 back={() => {
                   returning.current = active.title;
                   setActive(null);
@@ -201,6 +231,7 @@ type ConversationProps = {
   topic: Topic;
   example: RequestExample;
   answerMode: AnswerMode;
+  drafts: QuestionDrafts;
   back: () => void;
   reply: string | undefined;
   onReply: (response: string) => void;
@@ -209,18 +240,34 @@ function Conversation({
   topic,
   example,
   answerMode,
+  drafts,
   back,
   reply,
   onReply,
 }: ConversationProps) {
-  const [drafts] = useState(() => new QuestionDrafts());
+  const answerDrafts = useSyncExternalStore(drafts.subscribe, drafts.snapshot);
   const crumb = useRef<HTMLSpanElement>(null);
   const attempted = useRef(false);
   const focusBack = () => crumb.current?.querySelector("button")?.focus();
   useLayoutEffect(() => {
     if (reply) focusBack();
   }, [reply]);
-  const approval = example !== "question";
+  const approval = isApprovalExample(example);
+  const audience = topic.choices.map((label) => ({ id: label, label }));
+  const parts =
+    example === "multiple questions"
+      ? [
+          {
+            id: "audience",
+            prompt: topic.subject,
+            multi_select: false,
+            options: audience,
+          },
+          noteChanges,
+        ]
+      : example === "choose several"
+        ? [noteChanges]
+        : undefined;
   const request: PendingRequest = {
     id: topic.id,
     at,
@@ -245,7 +292,10 @@ function Conversation({
           ]
         : approval
           ? approvalOptions
-          : topic.choices.map((label) => ({ id: label, label })),
+          : parts
+            ? []
+            : audience,
+    ...(parts && { parts }),
     free_text: false,
     state: "pending",
   };
@@ -301,6 +351,7 @@ function Conversation({
               })}
               requests={[request]}
               questionDrafts={drafts}
+              answerDrafts={answerDrafts}
               focusFirst
               focusTarget={{ id: topic.id }}
               onLeave={focusBack}
