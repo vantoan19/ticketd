@@ -456,7 +456,7 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
     }
     drop(workspace);
 
-    let safety = Workspace::restore(&fixture.path(), &portable)
+    let safety = Workspace::restore(fixture.path(), &portable)
         .unwrap()
         .unwrap();
     {
@@ -489,7 +489,7 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
         .unwrap();
     assert_eq!(fixture.vault.references().len(), 1);
     drop(workspace);
-    Workspace::restore(&fixture.path(), &safety).unwrap();
+    Workspace::restore(fixture.path(), &safety).unwrap();
     let mut workspace = fixture.open();
     assert_eq!(
         workspace
@@ -506,7 +506,7 @@ fn restoring_a_safety_copy_keeps_the_current_key_and_pending_cleanup() {
         .execute("DELETE FROM connector_sign_ins", [])
         .unwrap();
     drop(workspace);
-    Workspace::restore(&fixture.path(), &safety).unwrap();
+    Workspace::restore(fixture.path(), &safety).unwrap();
     fixture.vault.set_fault(Fault::None);
     let restored = fixture.open();
     assert!(restored.saved_sources().unwrap().is_empty());
