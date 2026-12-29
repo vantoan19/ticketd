@@ -14,6 +14,11 @@ From the inside out under `crates/ticketd-core/src/source/`:
 - **Configured storage (`configured_storage.rs`):** Refresh and publication resolve their connection, public ID, refresh observations, and recovery bindings here. Saved connections and the repository integration retain their existing tables and credentials.
 - **Workflows (`tracking.rs`, `publication.rs`, `takeover.rs`, `conversation.rs`, `freshness.rs`, `connect_source.rs`):** `Workspace` methods that always finish network I/O through the engine first, then apply results in one short write transaction that re-reads ownership and connection rules under the write lock.
 
+The shared folder store owns package copies, hashing, approval record I/O and
+registry locks. The extension registry interprets those records and validates
+their Contract 2 metadata. Listings skip an unreadable approval while dispatch
+refuses that approval and cleanup keeps its copy available for recovery.
+
 Registration changes take effect when the device registry atomically replaces
 or removes the approved record. The host keys sessions by connection and
 approval, so an older Engine cannot start the previous program or interrupt

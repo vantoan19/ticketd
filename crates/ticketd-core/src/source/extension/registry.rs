@@ -2,15 +2,13 @@ use crate::keys::Redactions;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::{OsStr, OsString},
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    ffi::OsStr,
+    fs::{self, File},
+    io,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
 };
 
-use fs2::FileExt;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,6 +18,11 @@ use super::{
     Capability, Definition, ExtensionSource, Host, SourceError, host::validate_handshake,
     process::ShutdownError, wire::Description,
 };
+pub(crate) use crate::plugins::store::valid_id;
+use crate::plugins::store::{
+    PackageCopy, RECORD_LIMIT, Store, package_destination, remove_package,
+};
+pub(super) use crate::plugins::store::{folder_digest, read_limited};
 use crate::source::{
     CONTRACT_VERSION, ConfigValues, ConformanceOptions, ConformanceReport, Engine,
     ExtensionLifecycleFailure, conformance,
@@ -27,18 +30,11 @@ use crate::source::{
 
 pub(super) const MANIFEST: &str = "ticketd-source.json";
 pub(super) const MANIFEST_LIMIT: u64 = 16 * 1024;
-const RECORD_LIMIT: u64 = 1024 * 1024;
-const PACKAGE_PREFIX: &str = ".source-package-";
-const STAGING_PREFIX: &str = ".source-stage-";
-const PACKAGE_DIR: &str = "package";
-const OWNERSHIP_MARKER: &str = ".ticketd-source-install";
-const APPROVAL_LOCK_LIMIT: Duration = Duration::from_secs(5);
-
 /// The same approval survives metadata reloads. New installed copies have unique
 /// package paths, and links have a generation, including when relinking the same folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Approval {
-    folder: Arc<Path>,
+    store: Store,
     pub(super) launch: Arc<Launch>,
 }
 
@@ -51,7 +47,7 @@ pub(super) enum ApprovalStatus {
 impl Approval {
     // Record readers can observe an atomic cutover without waiting on a writer.
     pub(super) fn status(&self) -> Result<ApprovalStatus, SourceError> {
-        match read_record(&self.folder, &self.launch.manifest.id) {
+        match read_record(&self.store, &self.launch.manifest.id) {
             Ok(record) if record.launch == *self.launch => Ok(ApprovalStatus::Current),
             Ok(_) | Err(SourceError::UnknownProvider(_)) => Ok(ApprovalStatus::Retired),
             Err(error) => Err(error),
@@ -59,7 +55,7 @@ impl Approval {
     }
 
     pub(super) fn lock_current(&self) -> Result<Option<File>, SourceError> {
-        let lock = approval_lock(&self.folder, false)?;
+        let lock = approval_lock(&self.store, false)?;
         Ok((self.status()? == ApprovalStatus::Current).then_some(lock))
     }
 
@@ -91,7 +87,7 @@ impl Approval {
 }
 
 pub(in crate::source) struct RegistryApprovals {
-    folder: Arc<Path>,
+    store: Store,
     host: Arc<Host>,
     entries: BTreeMap<String, Approval>,
 }
@@ -131,7 +127,7 @@ impl<'a> ExtensionApprovals<'a> {
         Self {
             approvals,
             lock: approvals
-                .map(|a| approval_lock(&a.folder, false))
+                .map(|a| approval_lock(&a.store, false))
                 .transpose(),
         }
     }
@@ -220,7 +216,7 @@ pub struct ExtensionConsent {
 pub struct PreparedExtension {
     consent: ExtensionConsent,
     launch: Launch,
-    staging: tempfile::TempDir,
+    copy: PackageCopy,
 }
 
 impl PreparedExtension {
@@ -566,7 +562,7 @@ struct Cache {
 /// Holds adapter registrations and subprocess sessions for one ticketd
 /// process. Construct one on desktop and one for the duration of a CLI command.
 pub struct ExtensionRegistry {
-    folder: Arc<Path>,
+    store: Store,
     host: Arc<Host>,
     cache: Mutex<Cache>,
 }
@@ -584,11 +580,7 @@ impl Engine {
 impl ExtensionRegistry {
     /// Check only the shared record name. A static check must not load or start a source.
     pub(crate) fn registration_exists(&self, id: &str) -> io::Result<bool> {
-        match self.folder.join(format!("{id}.json")).symlink_metadata() {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+        self.store.registration_exists(id)
     }
 
     /// The device's registry sits beside its default Workspace file.
@@ -636,7 +628,7 @@ impl ExtensionRegistry {
     /// An explicit registry path is also useful for isolated development fixtures.
     pub fn new(folder: PathBuf) -> Self {
         Self {
-            folder: folder.into(),
+            store: Store::new(folder),
             host: Arc::new(Host::default()),
             cache: Mutex::new(Cache {
                 files: BTreeMap::new(),
@@ -654,7 +646,7 @@ impl ExtensionRegistry {
     #[cfg(test)]
     pub(super) fn test_approval(&self, provider: &str) -> Result<Approval, SourceError> {
         Ok(Approval {
-            folder: self.folder.clone(),
+            store: self.store.clone(),
             launch: Arc::new(self.read_record(provider)?.launch),
         })
     }
@@ -663,7 +655,7 @@ impl ExtensionRegistry {
     /// by a CLI while the desktop is open is visible on the next list.
     pub fn engine(&self) -> Result<Engine, SourceError> {
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
-        let files = registry_files(&self.folder)?;
+        let files = self.store.record_files().map_err(storage_error)?;
         if files != cache.files {
             self.host.observe_retirements();
             let mut engine = Engine::builtin();
@@ -691,7 +683,7 @@ impl ExtensionRegistry {
             }
             if !approvals.is_empty() {
                 engine.set_extension_approvals(RegistryApprovals {
-                    folder: self.folder.clone(),
+                    store: self.store.clone(),
                     host: self.host.clone(),
                     entries: approvals,
                 });
@@ -750,7 +742,7 @@ impl ExtensionRegistry {
         let probe = Host::default();
         let launch = Arc::new(record.launch);
         let approval = Approval {
-            folder: self.folder.clone(),
+            store: self.store.clone(),
             launch: launch.clone(),
         };
         let refusal = probe.probe_registered(launch, approval, &[0]).and_then(|hello| {
@@ -824,35 +816,22 @@ impl ExtensionRegistry {
         path: &Path,
         bundled: bool,
     ) -> Result<PreparedExtension, SourceError> {
-        let source = path.canonicalize().map_err(storage_error)?;
-        let staging = tempfile::tempdir().map_err(storage_error)?;
-        let staging_path = staging.path().canonicalize().map_err(storage_error)?;
-        let package = staging_path.join(PACKAGE_DIR);
-        if staging_path.starts_with(&source) {
-            return Err(SourceError::Protocol("cannot install this extension folder because it contains the system temporary directory".into()));
-        }
-        copy_package(&source, &package).map_err(storage_error)?;
-        let manifest = Manifest::read_package(&package, bundled)?;
-        fs::create_dir_all(&self.folder).map_err(storage_error)?;
-        let registry = self.folder.canonicalize().map_err(storage_error)?;
-        let folder = registry
-            .join(format!(
-                "{PACKAGE_PREFIX}{}.{}",
-                manifest.id,
-                uuid::Uuid::new_v4()
-            ))
-            .join(PACKAGE_DIR);
-        let executable = installed_executable(&manifest, &source, &package, &registry, &folder)?;
+        let copy = PackageCopy::prepare(path).map_err(storage_error)?;
+        let manifest = Manifest::read_package(copy.path(), bundled)?;
+        let registry = self.store.registry_dir().map_err(storage_error)?;
+        let folder = package_destination(&registry, &manifest.id);
+        let executable =
+            installed_executable(&manifest, copy.source(), copy.path(), &registry, &folder)?;
         let launch = Launch {
             manifest,
             folder,
             development_generation: None,
             linked_executable: None,
             mode: LaunchMode::Installed {
-                hash: folder_digest(&package).map_err(storage_error)?,
+                hash: folder_digest(copy.path()).map_err(storage_error)?,
                 executable: executable.clone(),
                 bundled,
-                origin: (!bundled).then_some(source),
+                origin: (!bundled).then(|| copy.source().to_owned()),
             },
         };
         let consent = ExtensionConsent {
@@ -863,7 +842,7 @@ impl ExtensionRegistry {
         Ok(PreparedExtension {
             consent,
             launch,
-            staging,
+            copy,
         })
     }
 
@@ -939,11 +918,11 @@ impl ExtensionRegistry {
         prepared: PreparedExtension,
         cached: Option<Description>,
     ) -> Result<RegisteredExtension, SourceError> {
-        let registry = self.folder.canonicalize().map_err(storage_error)?;
+        let registry = self.store.registry_dir().map_err(storage_error)?;
         let PreparedExtension {
             consent,
             launch,
-            staging,
+            copy,
         } = prepared;
         let Some(destination) = launch
             .folder
@@ -961,26 +940,13 @@ impl ExtensionRegistry {
             Err(SourceError::UnknownProvider(_)) => None,
             Err(error) => return Err(error),
         };
-        match destination.symlink_metadata() {
-            Ok(_) => {
-                return Err(SourceError::NotSent(
-                    "the source extension install path is already occupied".into(),
-                ));
+        copy.install(&registry, &destination).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                SourceError::NotSent("the source extension install path is already occupied".into())
+            } else {
+                storage_error(error)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(storage_error(error)),
-        }
-        // Move ownership and the approved copy into place together. The
-        // marker stays outside the package whose digest the person approved.
-        let transaction = tempfile::Builder::new()
-            .prefix(STAGING_PREFIX)
-            .tempdir_in(&registry)
-            .map_err(storage_error)?;
-        File::create_new(transaction.path().join(OWNERSHIP_MARKER)).map_err(storage_error)?;
-        let package = transaction.path().join(PACKAGE_DIR);
-        copy_package(&staging.path().join(PACKAGE_DIR), &package).map_err(storage_error)?;
-        fs::rename(transaction.path(), &destination).map_err(storage_error)?;
-        let _ = transaction.keep();
+        })?;
         let install = match cached {
             Some(hello) => self.write_record(launch, hello, previous.as_ref()),
             None => self.probe_and_record(launch, previous.as_ref()),
@@ -994,29 +960,41 @@ impl ExtensionRegistry {
     }
 
     pub fn list(&self) -> Result<Vec<RegisteredExtension>, SourceError> {
-        registry_files(&self.folder)?
+        Ok(self
+            .records()?
             .into_iter()
-            .map(|(path, bytes)| {
-                Ok(
-                    decode_record(path.file_stem().and_then(OsStr::to_str), &bytes)?
-                        .launch
-                        .registration(),
-                )
-            })
-            .collect()
+            .map(|record| record.launch.registration())
+            .collect())
     }
 
     /// Every registered extension and whether it still matches what was approved.
     /// An installed folder is hashed, so this reads its files.
     pub fn states(&self) -> Result<Vec<ExtensionState>, SourceError> {
-        registry_files(&self.folder)?
+        self.records()?
             .into_iter()
-            .map(|(path, bytes)| {
-                let launch =
-                    decode_record(path.file_stem().and_then(OsStr::to_str), &bytes)?.launch;
-                launch.state()
-            })
+            .map(|record| record.launch.state())
             .collect()
+    }
+
+    fn records(&self) -> Result<Vec<Record>, SourceError> {
+        Ok(self
+            .store
+            .record_files()
+            .map_err(storage_error)?
+            .into_iter()
+            .filter_map(|(path, bytes)| {
+                match decode_record(path.file_stem().and_then(OsStr::to_str), &bytes) {
+                    Ok(record) => Some(record),
+                    Err(error) => {
+                        tracing::warn!(
+                            error_kind = error.code(),
+                            "could not load source extension"
+                        );
+                        None
+                    }
+                }
+            })
+            .collect())
     }
 
     pub fn remove(&self, id: &str) -> Result<(), SourceError> {
@@ -1028,7 +1006,7 @@ impl ExtensionRegistry {
     pub fn remove_if_current(&self, id: &str, approval_revision: &str) -> Result<(), SourceError> {
         // Lock before checking the approval so a concurrent add or link cannot
         // replace it between the check and the registry update.
-        let _lock = registry_lock(&self.folder)?;
+        let _lock = self.store.lock_registry().map_err(storage_error)?;
         let record = self.read_record(id).map_err(|error| match error {
             SourceError::UnknownProvider(_) => retired_approval_error(id),
             other => other,
@@ -1045,7 +1023,7 @@ impl ExtensionRegistry {
         // The atomic record update is authoritative. Deleting its package first
         // would let an interrupted removal strand a registered extension.
         self.commit_registration_change(Some(&record), || {
-            fs::remove_file(self.folder.join(format!("{id}.json"))).map_err(storage_error)
+            self.store.remove_record(id).map_err(storage_error)
         })?;
         self.finish_retirement(Some(record), RegistrationChange::Removed)
     }
@@ -1081,67 +1059,28 @@ impl ExtensionRegistry {
     }
 
     fn lock(&self) -> Result<File, SourceError> {
-        let lock = registry_lock(&self.folder)?;
+        let lock = self.store.lock_registry().map_err(storage_error)?;
         self.reap_packages();
         Ok(lock)
     }
 
-    /// Only called while holding the registry lock. A damaged or unreadable
-    /// registration leaves its package in place for a later recovery.
     fn reap_packages(&self) {
-        let Ok(folder) = self.folder.canonicalize() else {
-            return;
-        };
-        let Ok(entries) = fs::read_dir(&folder) else {
-            return;
-        };
-        let mut registered = Vec::new();
-        let mut owned = Vec::new();
-        for entry in entries {
-            let Ok(entry) = entry else {
-                return;
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if let Some(id) = name.strip_suffix(".json").filter(|id| valid_id(id)) {
-                match self.read_record(id) {
-                    Ok(record) => registered.push(record.launch.folder),
-                    Err(SourceError::UnknownProvider(_)) => (),
-                    Err(_) => return,
-                }
-            } else if (name.starts_with(STAGING_PREFIX) || package_provider(name).is_some())
-                && entry
-                    .path()
-                    .join(OWNERSHIP_MARKER)
-                    .symlink_metadata()
-                    .is_ok_and(|metadata| metadata.is_file())
-            {
-                owned.push(entry.path());
-            }
-        }
-        for path in owned {
-            if !registered
-                .iter()
-                .any(|registered| registered.starts_with(&path))
-            {
-                remove_package(&path);
-            }
-        }
+        self.store.reap_packages(|id| match self.read_record(id) {
+            Ok(record) => Ok(Some(record.launch.folder)),
+            Err(SourceError::UnknownProvider(_)) => Ok(None),
+            Err(error) => Err(error),
+        });
     }
 
     fn remove_legacy_package(&self, record: &Record) {
-        if let Ok(folder) = self.folder.canonicalize() {
-            let legacy = folder.join(&record.launch.manifest.id);
-            if record.launch.is_installed() && record.launch.folder == legacy {
-                remove_package(&legacy);
-            }
+        if record.launch.is_installed() {
+            self.store
+                .remove_legacy_package(&record.launch.manifest.id, &record.launch.folder);
         }
     }
 
     fn read_record(&self, id: &str) -> Result<Record, SourceError> {
-        read_record(&self.folder, id)
+        read_record(&self.store, id)
     }
 
     fn probe_and_record(
@@ -1162,7 +1101,7 @@ impl ExtensionRegistry {
         previous: Option<&Record>,
     ) -> Result<(), SourceError> {
         launch.verify_trust()?;
-        let record_path = self.folder.join(format!("{}.json", launch.manifest.id));
+        let id = launch.manifest.id.clone();
         let mut validation = Engine::builtin();
         let record = Record { launch, hello };
         let bytes = serde_json::to_vec(&record).map_err(|error| {
@@ -1176,15 +1115,11 @@ impl ExtensionRegistry {
             ));
         }
         validation.register_source(Box::new(self.adapter(record)?.0))?;
-        fs::create_dir_all(&self.folder).map_err(storage_error)?;
-        let mut file = tempfile::NamedTempFile::new_in(&self.folder).map_err(storage_error)?;
-        file.write_all(&bytes).map_err(storage_error)?;
-        file.as_file().sync_all().map_err(storage_error)?;
-        self.commit_registration_change(previous, || {
-            file.persist(&record_path)
-                .map_err(|error| storage_error(error.error))?;
-            Ok(())
-        })
+        let staged = self
+            .store
+            .stage_record(&id, &bytes)
+            .map_err(storage_error)?;
+        self.commit_registration_change(previous, || staged.commit().map_err(storage_error))
     }
 
     fn commit_registration_change(
@@ -1192,7 +1127,7 @@ impl ExtensionRegistry {
         previous: Option<&Record>,
         commit: impl FnOnce() -> Result<(), SourceError>,
     ) -> Result<(), SourceError> {
-        let _approval_lock = approval_lock(&self.folder, true)?;
+        let _approval_lock = approval_lock(&self.store, true)?;
         let previous = previous.map(|record| self.approval_for(record));
         self.host
             .commit_registration_change(previous.as_ref(), commit)
@@ -1200,7 +1135,7 @@ impl ExtensionRegistry {
 
     fn approval_for(&self, record: &Record) -> Approval {
         Approval {
-            folder: self.folder.clone(),
+            store: self.store.clone(),
             launch: Arc::new(record.launch.clone()),
         }
     }
@@ -1236,7 +1171,7 @@ impl ExtensionRegistry {
             .clone_from(&record.launch.manifest.hosts);
         let launch = Arc::new(record.launch);
         let approval = Approval {
-            folder: self.folder.clone(),
+            store: self.store.clone(),
             launch: launch.clone(),
         };
         Ok((
@@ -1281,48 +1216,11 @@ fn retired_approval_error(id: &str) -> SourceError {
     }
 }
 
-pub(super) fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Err(io::Error::other(
-            "source extension file exceeds the size limit",
-        ));
-    }
-    Ok(bytes)
-}
-
-fn registry_files(folder: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, SourceError> {
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(error) => return Err(storage_error(error)),
-    };
-    let mut files = BTreeMap::new();
-    for entry in entries {
-        let entry = entry.map_err(storage_error)?;
-        let path = entry.path();
-        if path.extension() == Some(OsStr::new("json"))
-            && entry.file_type().map_err(storage_error)?.is_file()
-        {
-            match read_limited(&path, RECORD_LIMIT) {
-                Ok(bytes) => {
-                    files.insert(path, bytes);
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => tracing::warn!(%error, "could not read linked source extension"),
-            }
-        }
-    }
-    Ok(files)
-}
-
-fn read_record(folder: &Path, id: &str) -> Result<Record, SourceError> {
+fn read_record(store: &Store, id: &str) -> Result<Record, SourceError> {
     if !valid_id(id) {
         return Err(SourceError::UnknownProvider(id.to_owned()));
     }
-    let path = folder.join(format!("{id}.json"));
-    let bytes = read_limited(&path, RECORD_LIMIT).map_err(|error| {
+    let bytes = store.read_record(id).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             SourceError::UnknownProvider(id.to_owned())
         } else {
@@ -1355,75 +1253,14 @@ pub(crate) const RESERVED_IDS: &[&str] = &[
     "conformance",
 ];
 
-pub(crate) fn valid_id(id: &str) -> bool {
-    id.len() <= 64
-        && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && !id.ends_with('-')
-}
-
-fn registry_lock(folder: &Path) -> Result<File, SourceError> {
-    fs::create_dir_all(folder).map_err(storage_error)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(folder.join(".registry.lock"))
-        .map_err(storage_error)?;
-    FileExt::lock_exclusive(&file).map_err(storage_error)?;
-    Ok(file)
-}
-
-// Writers already serialize package changes with the registry lock. Keep
-// approval locking separate so no reader waits on a probe or package cleanup.
-fn approval_lock(folder: &Path, exclusive: bool) -> Result<File, SourceError> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(folder.join(".approvals.lock"))
-        .map_err(storage_error)?;
-    let deadline = Instant::now() + APPROVAL_LOCK_LIMIT;
-    loop {
-        let result = if exclusive {
-            FileExt::try_lock_exclusive(&file)
+fn approval_lock(store: &Store, exclusive: bool) -> Result<File, SourceError> {
+    store.lock_approvals(exclusive).map_err(|error| {
+        if error.kind() == io::ErrorKind::TimedOut {
+            SourceError::Unavailable("the source extension registry is busy. Try again".into())
         } else {
-            FileExt::try_lock_shared(&file)
-        };
-        match result {
-            Ok(()) => return Ok(file),
-            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-                if Instant::now() >= deadline {
-                    return Err(SourceError::Unavailable(
-                        "the source extension registry is busy. Try again".into(),
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(storage_error(error)),
+            storage_error(error)
         }
-    }
-}
-
-fn package_provider(name: &str) -> Option<&str> {
-    let (provider, generation) = name.strip_prefix(PACKAGE_PREFIX)?.split_once('.')?;
-    (valid_id(provider) && uuid::Uuid::parse_str(generation).is_ok()).then_some(provider)
-}
-
-fn remove_package(path: &Path) {
-    // Never follow a link or remove anything outside the registry. In-use
-    // folders on Windows can be reclaimed by the next registry mutation.
-    if let Ok(metadata) = path.symlink_metadata()
-        && metadata.is_dir()
-        && !metadata.is_symlink()
-        && let Err(error) = fs::remove_dir_all(path)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        tracing::debug!("could not remove an unused source extension package");
-    }
+    })
 }
 
 fn installed_executable(
@@ -1506,89 +1343,20 @@ fn executable_file(path: &Path) -> Option<PathBuf> {
         .flatten()
 }
 
-fn package_entry(metadata: &fs::Metadata) -> io::Result<()> {
-    let kind = metadata.file_type();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & REPARSE_POINT != 0 {
-            return Err(io::Error::other(
-                "extension folders cannot contain reparse points",
-            ));
-        }
-    }
-    if kind.is_file() || kind.is_dir() {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "extension folders cannot contain symlinks or special files",
-        ))
-    }
-}
-
-fn copy_package(from: &Path, to: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(from)?;
-    package_entry(&metadata)?;
-    if metadata.is_dir() {
-        fs::create_dir(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            copy_package(&entry.path(), &to.join(entry.file_name()))?;
-        }
-    } else {
-        fs::copy(from, to)?;
-    }
-    Ok(())
-}
-
-pub(super) fn folder_digest(folder: &Path) -> io::Result<String> {
-    fn visit(path: &Path, digest: &mut Sha256) -> io::Result<()> {
-        let metadata = fs::symlink_metadata(path)?;
-        package_entry(&metadata)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            digest.update(metadata.permissions().mode().to_le_bytes());
-        }
-        if metadata.is_dir() {
-            digest.update(b"d");
-            let mut entries = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
-            entries.sort_unstable_by_key(fs::DirEntry::file_name);
-            for entry in entries {
-                let name: OsString = entry.file_name();
-                let name = name.as_encoded_bytes();
-                digest.update((name.len() as u64).to_le_bytes());
-                digest.update(name);
-                visit(&entry.path(), digest)?;
-            }
-            digest.update(b"e");
-        } else {
-            digest.update(b"f");
-            // Hash the bytes independently so the following path cannot
-            // be mistaken for part of this file.
-            let mut content = Sha256::new();
-            io::copy(&mut File::open(path)?, &mut content)?;
-            digest.update(content.finalize());
-        }
-        Ok(())
-    }
-
-    let mut digest = Sha256::new();
-    visit(folder, &mut digest)?;
-    Ok(format!("{:x}", digest.finalize()))
-}
-
 #[cfg(test)]
 mod bundled_tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::plugins::store::{
+        OWNERSHIP_MARKER, PACKAGE_DIR, PACKAGE_PREFIX, STAGING_PREFIX, copy_package,
+    };
 
     #[test]
     fn unused_package_generations_do_not_replace_the_installed_copy() {
         let root = tempfile::tempdir().unwrap();
-        let registry = ExtensionRegistry::new(root.path().join("registry"));
+        let folder = root.path().join("registry");
+        let registry = ExtensionRegistry::new(folder.clone());
         let sidecar = root
             .path()
             .join(format!("fixture-source{}", std::env::consts::EXE_SUFFIX));
@@ -1603,15 +1371,15 @@ mod bundled_tests {
             .install_bundled(&sidecar, "1.0.0", description.clone())
             .unwrap();
         let installed = registry.list().unwrap().remove(0);
-        let abandoned = registry.folder.join(format!(
+        let abandoned = folder.join(format!(
             "{PACKAGE_PREFIX}fixture-source.{}",
             uuid::Uuid::new_v4()
         ));
-        let unowned = registry.folder.join(format!(
+        let unowned = folder.join(format!(
             "{PACKAGE_PREFIX}fixture-source.{}",
             uuid::Uuid::new_v4()
         ));
-        let abandoned_copy = registry.folder.join(format!("{STAGING_PREFIX}interrupted"));
+        let abandoned_copy = folder.join(format!("{STAGING_PREFIX}interrupted"));
         fs::create_dir_all(&abandoned_copy).unwrap();
         File::create_new(abandoned_copy.join(OWNERSHIP_MARKER)).unwrap();
         fs::create_dir(&abandoned).unwrap();
