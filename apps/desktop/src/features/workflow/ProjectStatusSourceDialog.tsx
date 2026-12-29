@@ -125,7 +125,8 @@ export function ProjectStatusSourceDialog({
           <>
             <Button
               variant="outline"
-              className="h-auto min-w-0 justify-start py-2 whitespace-normal wrap-anywhere"
+              size="compact-wrap"
+              className="min-w-0 justify-start"
               onClick={onWorkspace}
             >
               <span className="grid gap-1 text-start">
@@ -135,7 +136,8 @@ export function ProjectStatusSourceDialog({
             </Button>
             <Button
               variant="outline"
-              className="h-auto min-w-0 justify-start py-2 whitespace-normal wrap-anywhere"
+              size="compact-wrap"
+              className="min-w-0 justify-start"
               onClick={() => setSource("private")}
             >
               <span className="grid gap-1 text-start">
