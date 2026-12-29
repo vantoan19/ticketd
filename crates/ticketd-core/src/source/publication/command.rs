@@ -426,6 +426,7 @@ impl Workspace {
             asker,
             service: preview.provider_name,
             action: format!("publish {} as an issue", preview.reference),
+            tool_label: None,
             place: target,
             before: None,
             preview: Some(ConnectorApprovalPreview::Page {

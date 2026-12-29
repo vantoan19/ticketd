@@ -30,7 +30,8 @@ use super::*;
 use crate::{
     ToolShape,
     reads::{
-        OpenWorkspace, PreparedChange, ReadAdmission, ReadBroker, ReadCaller, ReadServer,
+        ChangeApproval, OpenWorkspace, PreparedChange, ReadAdmission, ReadBroker, ReadCaller,
+        ReadServer,
         remote::{ChangePoll, RemoteConnector},
     },
 };
@@ -838,7 +839,7 @@ impl RemoteConnector for RemoteFixture {
 
     fn prepare_change(&self, _: &str, input: Input) -> Result<PreparedChange, ReadError> {
         Ok(PreparedChange {
-            action: "Add a comment".into(),
+            action: "post a comment".into(),
             comparison: None,
             preview: None,
             place: input["page_id"].as_str().unwrap().into(),
@@ -898,6 +899,34 @@ fn write_comment(page: &str, connector: &str) -> AppCommand {
     }
     .command()
     .unwrap()
+}
+
+#[tokio::test]
+async fn change_approval_uses_the_reviewed_tool_name_for_its_grant() {
+    let mut fixture = Fixture::new().await;
+    fixture.register_remote_fixture();
+    fixture.service.mode.store(WRITE_DONE, Ordering::SeqCst);
+    fixture
+        .broker
+        .choose_tools("notion", ToolKind::Send, None, ToolChoice::Ask)
+        .unwrap();
+    let observed = Arc::new(std::sync::Mutex::new(None));
+    fixture.caller.change_approval = Some(ChangeApproval {
+        while_current: fixture.caller.while_current.clone(),
+        ask: Arc::new({
+            let observed = observed.clone();
+            move |approval| {
+                *observed.lock().unwrap() = Some(approval);
+                Box::pin(async { Some(false) })
+            }
+        }),
+    });
+    fixture.answer(write_comment("sample-page", "notion")).await;
+    let approval = observed.lock().unwrap().take().unwrap();
+    assert_eq!(approval.tool_label.as_deref(), Some("Add a comment"));
+    assert_eq!(approval.action, "post a comment");
+    assert_eq!(approval.tool_review.unwrap().tool, WRITE_TOOL);
+    assert_eq!(fixture.service.writes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

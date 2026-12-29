@@ -1110,6 +1110,7 @@ impl ReadBroker {
                             .to_owned()
                     },
                     action: format!("read with {}", name.replace('_', " ")),
+                    tool_label: policy::approval_tool_label(&setting),
                     place: call.target.clone(),
                     before: None,
                     preview: None,

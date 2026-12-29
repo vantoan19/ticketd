@@ -165,8 +165,9 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   before proposing another change.
 - **Tool settings:** Settings › Plugins lets you allow, ask or block a kind of
   tool or one tool. New and changed tools stay blocked until you choose.
-  **Always allow** from a Chat records the tool and date. Change its setting
-  to take that choice back. Deletes always ask when enabled. After an
+  **Always allow** names the tool and applies to that tool in Chats. Settings
+  records the date and lets you take that choice back. Deletes always ask
+  when enabled. After an
   unconfirmed change, another change by the same tool at the same place needs
   fresh approval. Choices stay on this computer, survive signing in again,
   and are cleared by Disconnect.

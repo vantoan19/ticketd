@@ -147,6 +147,9 @@ pub struct ConnectorApproval {
     pub asker: String,
     pub service: String,
     pub action: String,
+    /// Display name from the reviewed inventory, when ticketd defines one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_label: Option<String>,
     pub place: String,
     pub before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

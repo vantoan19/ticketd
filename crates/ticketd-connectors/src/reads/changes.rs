@@ -441,7 +441,7 @@ impl ReadBroker {
             };
             let connector = shape.connector.to_string();
             let tool = shape.tool.clone();
-            let (start, call, asker) = tokio::task::spawn_blocking(move || {
+            let (start, call, asker, tool_label) = tokio::task::spawn_blocking(move || {
                 let mut workspace = store()?;
                 let chat = workspace.chat(&caller.chat_id)?;
                 let Some(turn) = chat.active_turn.filter(|_| !chat.trashed) else {
@@ -457,6 +457,7 @@ impl ReadBroker {
                 else {
                     return Ok(None);
                 };
+                let tool_label = super::policy::approval_tool_label(&setting);
                 let call = NewChange {
                     id,
                     owner: owner(&caller, workspace.chat_change_cursor()?.0),
@@ -486,7 +487,7 @@ impl ReadBroker {
                         .is_ok()
                     },
                 )?;
-                Ok(Some((start, call, asker)))
+                Ok(Some((start, call, asker, tool_label)))
             })
             .await
             .map_err(|_| workspace_error())?
@@ -515,6 +516,7 @@ impl ReadBroker {
                         asker,
                         service: lane.server.name().into(),
                         action: prepared.action.clone(),
+                        tool_label,
                         place: format!("{} ({})", prepared.target, prepared.place),
                         before: None,
                         preview: prepared.preview.clone(),
