@@ -288,6 +288,7 @@ pub struct ProjectFieldRemoval {
 }
 
 /// Outcome of deleting a Workspace field against a previous impact preview.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", content = "preview", rename_all = "snake_case")]
 pub enum WorkspaceFieldDelete {
