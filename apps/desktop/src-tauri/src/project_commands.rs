@@ -1,7 +1,7 @@
 use crate::{BridgeFailure, folder_probe, open_workspace};
 use ticketd_core::{
-    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectRemoteChange,
-    ProjectStatusColumn, ProjectStatusSource,
+    Project, ProjectArchiveOutcome, ProjectFieldColumn, ProjectFieldEdit, ProjectFieldOverride,
+    ProjectRemoteChange, ProjectStatusColumn, ProjectStatusSource,
 };
 
 /// Shared columns are read once for the Workspace. Each Project carries only its own.
@@ -14,6 +14,8 @@ struct ListedProject {
     statuses: Vec<ProjectStatusColumn>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fields: Vec<ProjectFieldColumn>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    field_overrides: Vec<ProjectFieldOverride>,
 }
 
 #[tauri::command]
@@ -23,6 +25,7 @@ fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
             w.read(|w| {
                 let mut statuses = w.project_status_catalog()?;
                 let mut fields = w.project_field_columns()?;
+                let mut overrides = w.project_field_overrides()?;
                 Ok(w.list_projects()?
                     .into_iter()
                     .map(|project| ListedProject {
@@ -35,6 +38,7 @@ fn list_projects() -> Result<Vec<ListedProject>, BridgeFailure> {
                             .remove(&project.id)
                             .unwrap_or_default(),
                         fields: fields.remove(&project.id).unwrap_or_default(),
+                        field_overrides: overrides.remove(&project.id).unwrap_or_default(),
                         project,
                     })
                     .collect())

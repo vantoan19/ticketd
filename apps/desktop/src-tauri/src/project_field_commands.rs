@@ -21,6 +21,13 @@ fn project_fields(project_id: String) -> Result<Vec<ProjectField>, BridgeFailure
 }
 
 #[tauri::command]
+fn excluded_project_fields(project_id: String) -> Result<Vec<ProjectField>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.excluded_project_fields(&project_id))
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
 fn add_project_field(
     project_id: String,
     name: String,
@@ -305,6 +312,7 @@ command_family![
     delete_workspace_field_option: blocking,
     restore_workspace_field_option: blocking,
     project_fields: blocking,
+    excluded_project_fields: blocking,
     add_project_field: blocking,
     add_existing_project_field: blocking,
     edit_project_field: blocking,
