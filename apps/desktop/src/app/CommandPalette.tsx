@@ -60,6 +60,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -501,39 +502,42 @@ export function CommandPalette({
             : []),
         ]
       : [];
-  const ticketResults = [
-    ...new Map(
-      [
-        ...search.results,
-        ...memoryTickets.filter(
-          (item) =>
-            !item.trashed &&
-            !search.results.some((result) => result.id === item.id) &&
-            (referencesOnly
-              ? item.reference
-                  .toLowerCase()
-                  .includes(query.trim().toLowerCase())
-              : searchMatch(`${item.reference} ${item.title}`, query) !== null),
-        ),
-      ]
-        .filter(
-          (item) =>
-            !referencesOnly ||
-            item.reference.toLowerCase().includes(query.trim().toLowerCase()),
+  const ticketResults = useMemo(() => {
+    const lowered = query.trim().toLowerCase();
+    const seen = new Set(search.results.map((result) => result.id));
+    const combined = [
+      ...search.results,
+      ...memoryTickets.filter(
+        (item) =>
+          !item.trashed &&
+          !seen.has(item.id) &&
+          (referencesOnly
+            ? item.reference.toLowerCase().includes(lowered)
+            : searchMatch(`${item.reference} ${item.title}`, query) !== null),
+      ),
+    ];
+    const filtered = referencesOnly
+      ? combined.filter((item) =>
+          item.reference.toLowerCase().includes(lowered),
         )
-        .map((item) => [item.id, item]),
-    ).values(),
-  ].slice(0, 8);
-  const matchedDocuments =
-    foundDocuments.query === query ? foundDocuments.items : [];
-  const documentResults = [
-    ...matchedDocuments,
-    ...recentDocuments.filter(
-      (item) =>
-        !matchedDocuments.some((document) => document.id === item.id) &&
-        searchMatch(item.heading, query) !== null,
-    ),
-  ].slice(0, 8);
+      : combined;
+    return [...new Map(filtered.map((item) => [item.id, item])).values()].slice(
+      0,
+      8,
+    );
+  }, [search.results, memoryTickets, referencesOnly, query]);
+  const documentResults = useMemo(() => {
+    const matchedDocuments =
+      foundDocuments.query === query ? foundDocuments.items : [];
+    const seen = new Set(matchedDocuments.map((document) => document.id));
+    return [
+      ...matchedDocuments,
+      ...recentDocuments.filter(
+        (item) =>
+          !seen.has(item.id) && searchMatch(item.heading, query) !== null,
+      ),
+    ].slice(0, 8);
+  }, [foundDocuments, query, recentDocuments]);
   const run = useCallback(
     (action: () => void, focus: "main" | "new-chat" = "main") => {
       navigated.current = focus;

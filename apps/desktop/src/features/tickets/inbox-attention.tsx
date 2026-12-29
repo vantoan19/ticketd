@@ -29,7 +29,7 @@ import {
 } from "@/features/chats/use-chats";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import { keepUnchanged, useVisible } from "@/lib/workspace-reads";
-import { useNow } from "@/lib/use-now";
+import { useNowSelector } from "@/lib/use-now";
 import {
   describeFailure,
   type FailureDescription,
@@ -226,6 +226,21 @@ function failedChat(previous: ChatRead, reason: unknown): ChatRead {
   };
 }
 
+function mapsEqual(
+  before: ReadonlyMap<unknown, unknown>,
+  next: ReadonlyMap<unknown, unknown>,
+): boolean {
+  if (before.size !== next.size) return false;
+  for (const [key, value] of before) {
+    if (!next.has(key)) return false;
+    const nextValue = next.get(key);
+    if (value !== nextValue && keepUnchanged(value, nextValue) !== value) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * What reads the same keeps its object, so nothing that shows it is drawn again.
  * `keepUnchanged` takes every Map for a new one, so a Map is compared by its entries.
@@ -235,11 +250,7 @@ function keepRead<TRead extends object>(last: TRead, next: TRead): TRead {
     const before = last[name as keyof TRead];
     if (!(before instanceof Map) || !(value instanceof Map))
       return [name, value];
-    const entries = [...before];
-    return [
-      name,
-      keepUnchanged(entries, [...value]) === entries ? before : value,
-    ];
+    return [name, mapsEqual(before, value) ? before : value];
   });
   return keepUnchanged(last, Object.fromEntries(parts)) as TRead;
 }
@@ -348,7 +359,6 @@ export function InboxAttentionProvider({
   const visible = useVisible();
   const { revision: chatRevision, workspaceGeneration } = useChatFeature();
   const chats = useChatClient();
-  const now = useNow();
   const [attempt, setAttempt] = useState(0);
   const [chatAttempt, setChatAttempt] = useState(0);
   const scope = useMemo(
@@ -389,10 +399,15 @@ export function InboxAttentionProvider({
     [summaries, listError, retryChat],
   );
 
-  const needsCount =
-    state.waitingChats.length +
-    state.entries.filter((entry) => needsYou(entry, state, new Date(now)))
-      .length;
+  const hasReminders = state.reminders.size > 0;
+  const now = useNowSelector((tick) => (hasReminders ? tick : 0));
+  const needsCount = useMemo(() => {
+    const at = new Date(now);
+    return (
+      state.waitingChats.length +
+      state.entries.filter((entry) => needsYou(entry, state, at)).length
+    );
+  }, [state, now]);
   const reload = useSteady(() => setAttempt((value) => value + 1));
   const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
     const [ticket, chat] = await Promise.all([

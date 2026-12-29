@@ -124,7 +124,11 @@ import {
 } from "react";
 import { workspaceGraphEnabled } from "@/lib/feature-availability";
 import { matchesShortcut } from "@/lib/shortcuts";
-import { WorkspaceReads, useReplaced } from "@/lib/workspace-reads";
+import {
+  WorkspaceReads,
+  keepUnchanged,
+  useReplaced,
+} from "@/lib/workspace-reads";
 import { useTicket, useTicketChanged } from "@/features/tickets/open-ticket";
 import {
   openAgentPicker,
@@ -666,11 +670,11 @@ function AppContent() {
     // Agents in the sidebar is always the directory, as Projects is its list.
     nav.goTo(next, next === "agents" ? { key: "directory" } : {});
   };
-  const openAgents = (route: AgentRoute) => {
+  const openAgents = useSteady((route: AgentRoute) => {
     // The sidebar lists the Agents opened here most recently first.
     if ("agentId" in route && route.agentId) rememberOpened(route.agentId);
     nav.openRecord("agents", { key: agentRouteKey(route) });
-  };
+  });
   /** The status a Board column asked the workflow page to show open. */
   const [workflowStep, setWorkflowStep] = useState<{
     projectId: string;
@@ -749,7 +753,7 @@ function AppContent() {
       void countsClient
         .sidebar()
         .then((value) => {
-          if (active) setCounts(value);
+          if (active) setCounts((previous) => keepUnchanged(previous, value));
         })
         .catch(() => {});
     loadCounts.current();
@@ -969,7 +973,12 @@ function AppContent() {
   // Whether the info has been read yet, whatever it said: until then nobody
   // knows if this Workspace is new.
   const [infoRead, setInfoRead] = useState(false);
+  const nonEmptyInfoGen = useRef<number | null>(null);
+  const hasTicketsCount = (counts?.total ?? 0) > 0;
   useEffect(() => {
+    if (nonEmptyInfoGen.current === recoveryGeneration && hasTicketsCount) {
+      return;
+    }
     let live = true;
     void workspaceClient
       .info()
@@ -981,11 +990,14 @@ function AppContent() {
       .then(
         (info) => {
           if (!live) return;
-          setWorkspaceInfo(info);
+          nonEmptyInfoGen.current =
+            info !== null && info.tickets > 0 ? recoveryGeneration : null;
+          setWorkspaceInfo((previous) => keepUnchanged(previous, info));
           setInfoRead(true);
         },
         () => {
           if (!live) return;
+          nonEmptyInfoGen.current = null;
           setWorkspaceInfo(null);
           setInfoRead(true);
         },
@@ -993,7 +1005,7 @@ function AppContent() {
     return () => {
       live = false;
     };
-  }, [revision]);
+  }, [revision, hasTicketsCount, recoveryGeneration]);
   // Nothing but tickets could be missing: no other content, no failed read, no
   // filter that would hide one.
   const nothingElse =
@@ -1250,6 +1262,10 @@ function AppContent() {
     if (value) setCreateStatus(undefined);
     setCreating(value);
   }, []);
+  const sidebarAgentRoute = useMemo(
+    () => (view === "agents" ? agentRouteOf(nav.place.key) : null),
+    [view, nav.place.key],
+  );
   const openSourceSettings = useSteady((connection?: string) => {
     openView("settings");
     setSettingsSection(
@@ -2045,11 +2061,7 @@ function AppContent() {
                                           ? nav.place.key
                                           : null
                                       }
-                                      agentRoute={
-                                        view === "agents"
-                                          ? agentRouteOf(nav.place.key)
-                                          : null
-                                      }
+                                      agentRoute={sidebarAgentRoute}
                                       onOpenAgents={openAgents}
                                       workspaceGraphOpen={
                                         graphOrigin === WORKSPACE_GRAPH

@@ -52,6 +52,7 @@ import {
   memo,
   useContext,
   useId,
+  useMemo,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -459,9 +460,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     undefined,
     true,
   );
-  const unreadEntries = attention?.entries.filter((entry) => !entry.read) ?? [];
+  const hasUnread = attention?.entries.some((entry) => !entry.read) ?? false;
   const markAllRead = () => {
-    const ids = unreadEntries.map((entry) => entry.id);
+    const ids =
+      attention?.entries
+        .filter((entry) => !entry.read)
+        .map((entry) => entry.id) ?? [];
     if (!ids.length) return;
     void performInbox(
       "Marked Inbox entries read",
@@ -505,28 +509,35 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const chatsName = ["Chats", ...chatCounts].join(", ");
   const projectRowTokens = rowTokens();
   const recentFirst = useRecentFirst();
-  const projectEntries: GroupEntry[] = [
-    ...recentFirst(projects)
-      .filter((project) => !project.archived)
-      .map((p) => ({
-        key: p.id,
-        label: p.name,
-        active:
-          (navigation.project === p.id && view === "tickets") ||
-          workflowProject === p.id,
-        icon: projectIcon(),
-        onSelect: () => scope("all", p.id),
-      })),
-    {
-      key: "unlinked",
-      label: "No project",
-      active: navigation.project === "unlinked" && view === "tickets",
-      icon: projectIcon(true),
-      onSelect: () => scope("all", "unlinked"),
-    },
-  ];
+  const projectsById = useMemo(
+    () => new Map(projects.map((project) => [project.id, project])),
+    [projects],
+  );
+  const projectEntries = useMemo<GroupEntry[]>(
+    () => [
+      ...recentFirst(projects)
+        .filter((project) => !project.archived)
+        .map((p) => ({
+          key: p.id,
+          label: p.name,
+          active:
+            (navigation.project === p.id && view === "tickets") ||
+            workflowProject === p.id,
+          icon: projectIcon(),
+          onSelect: () => scope("all", p.id),
+        })),
+      {
+        key: "unlinked",
+        label: "No project",
+        active: navigation.project === "unlinked" && view === "tickets",
+        icon: projectIcon(true),
+        onSelect: () => scope("all", "unlinked"),
+      },
+    ],
+    [projects, recentFirst, navigation.project, view, workflowProject, scope],
+  );
   const withProjectMenu = (entry: GroupEntry, button: ReactElement) => {
-    const project = projects.find(({ id }) => id === entry.key);
+    const project = projectsById.get(entry.key);
     return project ? (
       <ProjectSidebarMenu
         project={project}
@@ -543,26 +554,30 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     );
   };
   const planScopeDescription = useId();
-  const planEntries: GroupEntry[] = recentFirst(plans)
-    .filter((plan) => !plan.archived)
-    .map((plan) => {
-      const progress = planProgress(plan.id);
-      return {
-        key: plan.id,
-        label: plan.name,
-        active: navigation.plan === plan.id && view === "tickets",
-        icon: progress ? (
-          <PlanRing name={plan.name} counts={progress} decorative />
-        ) : (
-          <DesktopIcon name="Layers" />
-        ),
-        count: progress
-          ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
-          : "",
-        reviewCount: progress?.in_review ?? 0,
-        onSelect: () => scope("all", "all", plan.id),
-      };
-    });
+  const planEntries = useMemo<GroupEntry[]>(
+    () =>
+      recentFirst(plans)
+        .filter((plan) => !plan.archived)
+        .map((plan) => {
+          const progress = planProgress(plan.id);
+          return {
+            key: plan.id,
+            label: plan.name,
+            active: navigation.plan === plan.id && view === "tickets",
+            icon: progress ? (
+              <PlanRing name={plan.name} counts={progress} decorative />
+            ) : (
+              <DesktopIcon name="Layers" />
+            ),
+            count: progress
+              ? `${progress.done}/${progress.todo + progress.in_progress + progress.in_review + progress.done}`
+              : "",
+            reviewCount: progress?.in_review ?? 0,
+            onSelect: () => scope("all", "all", plan.id),
+          };
+        }),
+    [plans, recentFirst, planProgress, navigation.plan, view, scope],
+  );
   const { setBody, more: moreBelow } = useMoreBelow();
   const projectFold = useFoldedRows("projects");
   const planFold = useFoldedRows("plans");
@@ -691,8 +706,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                     label: "Mark all as read",
                     icon: <DesktopIcon name="CheckCheck" />,
                     run: markAllRead,
-                    disabled: unreadEntries.length === 0,
-                    ...(unreadEntries.length === 0 && {
+                    disabled: !hasUnread,
+                    ...(!hasUnread && {
                       reason: "Nothing unread.",
                     }),
                   }}

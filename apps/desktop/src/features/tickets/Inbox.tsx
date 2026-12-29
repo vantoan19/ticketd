@@ -18,12 +18,15 @@ import { matchesShortcut, shortcutLabel } from "@/lib/shortcuts";
 import { emptyCopy } from "@/lib/empty-copy";
 import { GROUPED_CONFLICTS } from "@/features/sync/sync-status";
 import {
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { useSteady } from "@/lib/steady";
 import {
   ArrowUpRight,
   Check,
@@ -56,8 +59,8 @@ import { RunNavigation } from "@/features/automations/navigation";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { AttachmentPreview } from "@/features/attachments/AttachmentPreview";
 import { Time } from "@/components/ui/time";
-import { formatTime, plural } from "@/lib/format";
-import { useNow } from "@/lib/use-now";
+import { formatTime, plural, startOfLocalDay } from "@/lib/format";
+import { useNowSelector } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StatusIcon } from "./StatusIcon";
@@ -260,7 +263,7 @@ function InboxCopyItem({ reference }: { reference: string }) {
  * the end, with the exact time in its tooltip. Actions overlay the time on
  * hover or focus. E marks the focused row read or unread; H snoozes it.
  */
-function InboxRow({
+const InboxRow = memo(function InboxRow({
   reference,
   title,
   summary,
@@ -424,7 +427,105 @@ function InboxRow({
       </ContextMenuTarget>
     </EntrySlot>
   );
-}
+});
+
+const InboxEntryRow = memo(function InboxEntryRow({
+  entry,
+  row,
+  currentRead,
+  reviewStatus,
+  reviewOwn,
+  isNeedsYou,
+  sourceEntries,
+  arriving,
+  current,
+  blocked,
+  pending,
+  onOpenEntry,
+  onMarkIds,
+  onSnoozeEntry,
+}: {
+  entry: Entry;
+  row: Entry[];
+  currentRead: boolean;
+  reviewStatus: string | undefined;
+  reviewOwn: { id: string; name: string; color: string } | undefined;
+  isNeedsYou: boolean;
+  sourceEntries: Parameters<typeof summarize>[1];
+  arriving: boolean;
+  current: boolean;
+  blocked: string | null;
+  pending: boolean;
+  onOpenEntry: (entry: Entry) => void;
+  onMarkIds: (ids: number[], read: boolean) => void;
+  onSnoozeEntry: (entry: Entry, choice: SnoozeChoice) => Promise<void>;
+}) {
+  const noun = entryNoun(entry);
+  return (
+    <InboxRow
+      arriving={arriving}
+      reference={entry.reference}
+      title={entry.title}
+      summary={
+        reviewStatus && reviewStatus !== "In review" ? (
+          <>Review resolved · {reviewOwn?.name ?? reviewStatus}</>
+        ) : isNeedsYou && entry.kind === "status" ? (
+          <>
+            <span className="inbox-agent-name">{entry.editing_agent}</span>{" "}
+            moved it to {entry.to_project_status?.name ?? "In review"}, waiting
+            for you
+          </>
+        ) : entry.kind === "activity" &&
+          !entry.deleted &&
+          entry.editing_agent ? (
+          <>
+            <span className="inbox-agent-name">{entry.editing_agent}</span>:{" "}
+            {progressBrief(entry.to_value)}
+          </>
+        ) : (
+          summarize(entry, sourceEntries)
+        )
+      }
+      icon={
+        <EntryIcon
+          entry={
+            reviewStatus
+              ? {
+                  ...entry,
+                  to_value: reviewStatus,
+                  to_project_status: reviewOwn,
+                }
+              : entry
+          }
+        />
+      }
+      read={currentRead}
+      more={row.length - 1}
+      timestamp={entry.timestamp}
+      current={current}
+      markLabel={`Mark ${entry.reference} ${noun} ${currentRead ? "unread" : "read"}`}
+      onOpen={() => onOpenEntry(entry)}
+      disabledReason={blocked}
+      onMark={() =>
+        onMarkIds(
+          row.map(({ id }) => id),
+          !currentRead,
+        )
+      }
+      {...(entry.kind === "reminder" && {
+        onSnooze: (choice: SnoozeChoice) => void onSnoozeEntry(entry, choice),
+        snooze: (request: number) => (
+          <Snooze
+            entry={entry}
+            openRequest={request}
+            disabled={!!blocked || pending}
+            snooze={(choice) => onSnoozeEntry(entry, choice)}
+          />
+        ),
+      })}
+    />
+  );
+});
 
 /** A conflict or a notice from sync, drawn as any other Inbox row. */
 function SyncRow({
@@ -524,45 +625,80 @@ function InboxContent({
   const arrivalHold = useHeldArrivals();
   const known = arrivalHold.held;
   const snapshot = held ?? attention;
-  const projection = known
-    ? {
-        ...snapshot,
-        entries: snapshot.entries.filter(({ id }) => known.has(`entry:${id}`)),
-        waitingChats: snapshot.waitingChats.filter(({ id }) =>
-          known.has(`chat:${id}`),
-        ),
-      }
-    : snapshot;
+  const projection = useMemo(
+    () =>
+      known
+        ? {
+            ...snapshot,
+            entries: snapshot.entries.filter(({ id }) =>
+              known.has(`entry:${id}`),
+            ),
+            waitingChats: snapshot.waitingChats.filter(({ id }) =>
+              known.has(`chat:${id}`),
+            ),
+          }
+        : snapshot,
+    [snapshot, known],
+  );
   const chats = useChatClient();
   const chatFeature = useChatRequests();
-  const liveNow = useNow();
+  const hasReminders =
+    projection.reminders.size > 0 || attention.reminders.size > 0;
+  const liveNow = useNowSelector((tick) =>
+    heldTime === null && hasReminders ? tick : startOfLocalDay(new Date(tick)),
+  );
   const now = heldTime ?? liveNow;
   const [pages, setPages] = useState(1);
   // Attention never disappears behind update paging, even when its event is old.
-  const urgent = projection.entries.filter((entry) =>
-    needsYou(entry, projection, new Date(now)),
-  );
-  const updates = projection.entries.filter(
-    (entry) => !needsYou(entry, projection, new Date(now)),
-  );
-  // Folded before paged, so a page is fifty rows and a row holds every update.
-  const updateRows = foldRows(updates, new Date(now));
-  const shownRows = updateRows.slice(0, pages * PAGE_SIZE);
-  const hiddenRows = updateRows.slice(pages * PAGE_SIZE);
-  const folded = new Map(updateRows.map((row) => [row[0]!.id, row]));
+  const {
+    urgent,
+    updateRows,
+    shownRows,
+    hiddenRows,
+    folded,
+    entries,
+    hiddenCounts,
+    nowDate,
+  } = useMemo(() => {
+    const at = new Date(now);
+    const urgentItems: Entry[] = [];
+    const updateItems: Entry[] = [];
+    for (const entry of projection.entries) {
+      if (needsYou(entry, projection, at)) urgentItems.push(entry);
+      else updateItems.push(entry);
+    }
+    // Folded before paged, so a page is fifty rows and a row holds every update.
+    const allUpdateRows = foldRows(updateItems, at);
+    const visibleRows = allUpdateRows.slice(0, pages * PAGE_SIZE);
+    const pagedOutRows = allUpdateRows.slice(pages * PAGE_SIZE);
+    const foldedMap = new Map(allUpdateRows.map((row) => [row[0]!.id, row]));
+    const visibleEntries = [
+      ...urgentItems,
+      ...visibleRows.flatMap((row) => row),
+    ];
+    // Everything is loaded; only the rows are paged. Headings count them all.
+    const hidden = new Map<string, number>();
+    for (const entry of pagedOutRows.flat()) {
+      const group = attentionGroup(entry, at);
+      hidden.set(group, (hidden.get(group) ?? 0) + 1);
+    }
+    return {
+      urgent: urgentItems,
+      updateRows: allUpdateRows,
+      shownRows: visibleRows,
+      hiddenRows: pagedOutRows,
+      folded: foldedMap,
+      entries: visibleEntries,
+      hiddenCounts: hidden,
+      nowDate: at,
+    };
+  }, [projection, now, pages]);
   const rowEntries = (entry: Entry) => folded.get(entry.id) ?? [entry];
   /** Whether this selection is the row's: any of its updates counts. */
   const inRow = (row: TriageSelection, id: string) =>
     row.kind === "entry"
       ? rowEntries(row.entry).some((one) => id === `entry:${one.id}`)
       : triageId(row) === id;
-  const entries = [...urgent, ...shownRows.flatMap((row) => row)];
-  // Everything is loaded; only the rows are paged. Headings count them all.
-  const hiddenCounts = new Map<string, number>();
-  for (const entry of hiddenRows.flat()) {
-    const group = attentionGroup(entry, new Date(now));
-    hiddenCounts.set(group, (hiddenCounts.get(group) ?? 0) + 1);
-  }
   const more = hiddenRows.length > 0;
   const [navigationError, setNavigationError] =
     useState<FailureDescription | null>(null);
@@ -678,31 +814,38 @@ function InboxContent({
     }
     sync.reload();
   }
-  const syncShown = (heldSync ?? sync.entries).filter(
-    ({ id }) => !known || known.has(`sync:${id}`),
+  const syncShown = useMemo(
+    () =>
+      (heldSync ?? sync.entries).filter(
+        ({ id }) => !known || known.has(`sync:${id}`),
+      ),
+    [heldSync, sync.entries, known],
   );
   // What is waiting behind "N new": live, and not in the list as shown.
-  const listed = new Set([
-    ...projection.entries.map(({ id }) => `entry:${id}`),
-    ...projection.waitingChats.map(({ id }) => `chat:${id}`),
-    ...syncShown.map(({ id }) => `sync:${id}`),
-  ]);
-  const newEntries = attention.entries.filter(
-    ({ id }) => !listed.has(`entry:${id}`),
-  );
-  const newChats = attention.waitingChats.filter(
-    ({ id }) => !listed.has(`chat:${id}`),
-  );
-  const newCount =
-    held || known
-      ? newEntries.length +
+  const { newCount, newNeedsYou } = useMemo(() => {
+    if (!held && !known) return { newCount: 0, newNeedsYou: 0 };
+    const listed = new Set([
+      ...projection.entries.map(({ id }) => `entry:${id}`),
+      ...projection.waitingChats.map(({ id }) => `chat:${id}`),
+      ...syncShown.map(({ id }) => `sync:${id}`),
+    ]);
+    const newEntries = attention.entries.filter(
+      ({ id }) => !listed.has(`entry:${id}`),
+    );
+    const newChats = attention.waitingChats.filter(
+      ({ id }) => !listed.has(`chat:${id}`),
+    );
+    const liveAt = new Date(liveNow);
+    return {
+      newCount:
+        newEntries.length +
         newChats.length +
-        sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length
-      : 0;
-  const newNeedsYou =
-    newChats.length +
-    newEntries.filter((entry) => needsYou(entry, attention, new Date(liveNow)))
-      .length;
+        sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length,
+      newNeedsYou:
+        newChats.length +
+        newEntries.filter((entry) => needsYou(entry, attention, liveAt)).length,
+    };
+  }, [held, known, projection, syncShown, attention, sync.entries, liveNow]);
   // Holding waits for both reads: an unread list would hold nothing at all.
   arrivalHold.settle(
     {
@@ -741,65 +884,86 @@ function InboxContent({
     }
     focusFirst.current = true;
   }
-  const unreadShown = entries.filter(
-    (e) =>
-      !(attention.entries.find((entry) => entry.id === e.id)?.read ?? e.read),
+  const attentionReadById = useMemo(
+    () => new Map(attention.entries.map((entry) => [entry.id, entry.read])),
+    [attention.entries],
   );
-  const unreadSync = syncShown
-    .filter(
-      (e) =>
-        !(sync.entries.find((current) => current.id === e.id)?.read ?? e.read),
-    )
-    .map((e) => e.id);
+  const syncReadById = useMemo(
+    () => new Map(sync.entries.map((entry) => [entry.id, entry.read])),
+    [sync.entries],
+  );
+  const waitingChatById = useMemo(
+    () => new Map(attention.waitingChats.map((chat) => [chat.id, chat])),
+    [attention.waitingChats],
+  );
+  const activeChatById = useMemo(
+    () => new Map(attention.chats.map((chat) => [chat.id, chat])),
+    [attention.chats],
+  );
+  const unreadShown = useMemo(
+    () => entries.filter((e) => !(attentionReadById.get(e.id) ?? e.read)),
+    [entries, attentionReadById],
+  );
+  const unreadSync = useMemo(
+    () =>
+      syncShown
+        .filter((e) => !(syncReadById.get(e.id) ?? e.read))
+        .map((e) => e.id),
+    [syncShown, syncReadById],
+  );
   // A conflict still waiting for review needs you as much as an approval does,
   // even though it is listed under Updates.
-  const unreadConflicts = syncShown.some(
-    (e) => e.conflict && unreadSync.includes(e.id),
-  );
+  const unreadConflicts = useMemo(() => {
+    const unreadSyncSet = new Set(unreadSync);
+    return syncShown.some((e) => e.conflict && unreadSyncSet.has(e.id));
+  }, [syncShown, unreadSync]);
   // A held row shows what the Chat is now, not what it was when held: the
   // live waiting list, then the live active list (a Chat that resumed has left
   // the first), and the held value only for one in neither (an archived Chat).
   const chatUnseen = (chat: ChatSummary) =>
-    (
-      attention.waitingChats.find((current) => current.id === chat.id) ??
-      attention.chats.find((current) => current.id === chat.id) ??
-      chat
-    ).status.unseen;
+    (waitingChatById.get(chat.id) ?? activeChatById.get(chat.id) ?? chat).status
+      .unseen;
   const unreadWaiting = projection.waitingChats.filter(chatUnseen);
   const unreadCount =
     unreadShown.length + unreadSync.length + unreadWaiting.length;
   // Many records from one sync share a group, so they do not bury the rest.
-  const conflicts = syncShown.filter((entry) => entry.conflict);
+  const conflicts = useMemo(
+    () => syncShown.filter((entry) => entry.conflict),
+    [syncShown],
+  );
   const together = conflicts.length > GROUPED_CONFLICTS;
   const [allConflicts, setAllConflicts] = useState(false);
-  const grouped = new Map<string, (Entry | SyncEntry)[]>([
-    ["Needs you", []],
-    [CONFLICT_GROUP, []],
-    ["Updates", []],
-    ["Earlier", []],
-  ]);
-  for (const entry of [
-    ...urgent,
-    ...shownRows.map((row) => row[0]!),
-    ...syncShown,
-  ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
-    const group =
-      together && "summary" in entry && entry.conflict
-        ? CONFLICT_GROUP
-        : "summary" in entry
-          ? attentionGroup(entry, new Date(now))
-          : needsYou(entry, projection, new Date(now))
-            ? "Needs you"
-            : attentionGroup(entry, new Date(now));
-    grouped.get(group)?.push(entry);
-  }
-  grouped.get("Needs you")?.sort((a, b) => {
-    const priority = (entry: Entry | SyncEntry) =>
-      "kind" in entry && entry.kind === "status" ? 0 : 1;
-    return priority(a) - priority(b);
-  });
+  const grouped = useMemo(() => {
+    const map = new Map<string, (Entry | SyncEntry)[]>([
+      ["Needs you", []],
+      [CONFLICT_GROUP, []],
+      ["Updates", []],
+      ["Earlier", []],
+    ]);
+    for (const entry of [
+      ...urgent,
+      ...shownRows.map((row) => row[0]!),
+      ...syncShown,
+    ].sort((a, b) => b.timestamp.localeCompare(a.timestamp))) {
+      const group =
+        together && "summary" in entry && entry.conflict
+          ? CONFLICT_GROUP
+          : "summary" in entry
+            ? attentionGroup(entry, nowDate)
+            : needsYou(entry, projection, nowDate)
+              ? "Needs you"
+              : attentionGroup(entry, nowDate);
+      map.get(group)?.push(entry);
+    }
+    map.get("Needs you")?.sort((a, b) => {
+      const priority = (entry: Entry | SyncEntry) =>
+        "kind" in entry && entry.kind === "status" ? 0 : 1;
+      return priority(a) - priority(b);
+    });
+    return map;
+  }, [urgent, shownRows, syncShown, together, nowDate, projection]);
   const isRead = (entry: Entry) =>
-    attention.entries.find(({ id }) => id === entry.id)?.read ?? entry.read;
+    attentionReadById.get(entry.id) ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
       items.length || (group === "Needs you" && projection.waitingChats.length),
@@ -908,6 +1072,15 @@ function InboxContent({
       else select(entry.reference);
     }
   }
+  const onOpenEntry = useSteady((entry: Entry) =>
+    openSelection({ kind: "entry", entry }),
+  );
+  const onMarkIds = useSteady((ids: number[], read: boolean) => {
+    void mark(ids, read);
+  });
+  const onSnoozeEntry = useSteady((entry: Entry, choice: SnoozeChoice) =>
+    snooze(entry, choice),
+  );
   const hiddenQueue: TriageSelection[] = hiddenRows.map((row) => ({
     kind: "entry",
     entry: row[0]!,
@@ -1321,9 +1494,7 @@ function InboxContent({
                         ...(group === CONFLICT_GROUP && {
                           summary: `${e.fields} · also changed on another computer`,
                         }),
-                        read:
-                          sync.entries.find((entry) => entry.id === e.id)
-                            ?.read ?? e.read,
+                        read: syncReadById.get(e.id) ?? e.read,
                       }}
                       disabledReason={blocked}
                       mark={(read) => void markSync([e.id], read)}
@@ -1343,7 +1514,6 @@ function InboxContent({
                       }}
                     />
                   );
-                const noun = entryNoun(e);
                 const row = rowEntries(e);
                 const currentRead = row.every(isRead);
                 const reviewStatus =
@@ -1355,78 +1525,26 @@ function InboxContent({
                   ? attention.projectStatuses?.get(e.reference)
                   : undefined;
                 return (
-                  <InboxRow
+                  <InboxEntryRow
                     key={e.id}
+                    entry={e}
+                    row={row}
+                    currentRead={currentRead}
+                    reviewStatus={reviewStatus}
+                    reviewOwn={reviewOwn}
+                    isNeedsYou={needsYou(e, projection, nowDate)}
+                    sourceEntries={sourceEntries}
                     arriving={arrivals.has(String(e.id))}
-                    reference={e.reference}
-                    title={e.title}
-                    summary={
-                      reviewStatus && reviewStatus !== "In review" ? (
-                        <>Review resolved · {reviewOwn?.name ?? reviewStatus}</>
-                      ) : needsYou(e, projection, new Date(now)) &&
-                        e.kind === "status" ? (
-                        <>
-                          <span className="inbox-agent-name">
-                            {e.editing_agent}
-                          </span>{" "}
-                          moved it to {e.to_project_status?.name ?? "In review"}
-                          , waiting for you
-                        </>
-                      ) : e.kind === "activity" &&
-                        !e.deleted &&
-                        e.editing_agent ? (
-                        <>
-                          <span className="inbox-agent-name">
-                            {e.editing_agent}
-                          </span>
-                          : {progressBrief(e.to_value)}
-                        </>
-                      ) : (
-                        summarize(e, sourceEntries)
-                      )
-                    }
-                    icon={
-                      <EntryIcon
-                        entry={
-                          reviewStatus
-                            ? {
-                                ...e,
-                                to_value: reviewStatus,
-                                to_project_status: reviewOwn,
-                              }
-                            : e
-                        }
-                      />
-                    }
-                    read={currentRead}
-                    more={row.length - 1}
-                    timestamp={e.timestamp}
                     current={
                       triage
                         ? row.some((one) => selectedId === `entry:${one.id}`)
                         : selected === e.reference
                     }
-                    markLabel={`Mark ${e.reference} ${noun} ${currentRead ? "unread" : "read"}`}
-                    onOpen={() => openSelection({ kind: "entry", entry: e })}
-                    disabledReason={blocked}
-                    onMark={() =>
-                      void mark(
-                        row.map(({ id }) => id),
-                        !currentRead,
-                      )
-                    }
-                    {...(e.kind === "reminder" && {
-                      onSnooze: (choice: SnoozeChoice) =>
-                        void snooze(e, choice),
-                      snooze: (request: number) => (
-                        <Snooze
-                          entry={e}
-                          openRequest={request}
-                          disabled={!!blocked || pending}
-                          snooze={(choice) => snooze(e, choice)}
-                        />
-                      ),
-                    })}
+                    blocked={blocked}
+                    pending={pending}
+                    onOpenEntry={onOpenEntry}
+                    onMarkIds={onMarkIds}
+                    onSnoozeEntry={onSnoozeEntry}
                   />
                 );
               })}
