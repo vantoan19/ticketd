@@ -65,6 +65,7 @@ import {
   sourcesClient,
   toSourceFailure,
   type DiscoveryPreview,
+  type PluginSignInChoice,
   type SavedSource,
   type SourceEntry,
   SourceFailure,
@@ -147,7 +148,7 @@ function CredentialDialog({
           credentials,
           saved.provider,
           entry.connection_revision,
-          entry.extension?.approval_revision,
+          entry.plugin_approval_revision ?? entry.extension?.approval_revision,
         ),
       );
     } catch (reason) {
@@ -266,7 +267,7 @@ export function SourceCard({
   const { source } = entry;
   const { presentation, provider } = source;
   const programMissing = missingProgramRecovery !== undefined;
-  const approvalRevision = entry.extension?.approval_revision;
+  const approvalRevision = entry.plugin_approval_revision ?? entry.extension?.approval_revision;
   // The card retains its saved configuration across catalog refreshes. Keep
   // the corresponding approval and connection revisions with that snapshot.
   const [savedEntry, setSavedEntry] = useState(entry);
@@ -356,12 +357,27 @@ export function SourceCard({
     [],
   );
 
-  const storedSecrets = saved?.secret_fields ?? NO_SECRETS;
+  const [pluginChoice, setPluginChoice] = useState<PluginSignInChoice | null>(null);
+  const [sharedSignIn, setSharedSignIn] = useState<PluginSignInChoice | null>(null);
+  const pluginApproval = entry.plugin_approval_revision;
+  useEffect(() => {
+    if (hidden || programMissing || saved || !pluginApproval) return;
+    let current = true;
+    void sourcesClient.pluginSignIn(provider, pluginApproval).then(
+      (choice) => { if (current) setPluginChoice(choice); },
+      () => { if (current) setPluginChoice(null); },
+    );
+    return () => { current = false; };
+  }, [hidden, pluginApproval, programMissing, provider, saved]);
+
+  const storedSecrets = sharedSignIn?.secret_fields ?? saved?.secret_fields ?? NO_SECRETS;
   const config = useMemo(
     () => configFromDraft(fields, draft, storedSecrets),
     [fields, draft, storedSecrets],
   );
-  const key = configKey(config);
+  const key = sharedSignIn
+    ? `${configKey(config)}@${sharedSignIn.revision}`
+    : configKey(config);
   const publicConfig = useMemo(
     () =>
       Object.fromEntries(
@@ -417,7 +433,13 @@ export function SourceCard({
   const working = busy !== null;
   const targetField = presentation?.target;
   const target = targetField ? config[targetField.field] : undefined;
-  const visible = activeFields(fields, draft, storedSecrets);
+  const formFields = sharedSignIn
+    ? fields.filter((field) =>
+        !Object.hasOwn(sharedSignIn.settings, field.key) &&
+        !sharedSignIn.secret_fields.includes(field.key),
+      )
+    : fields;
+  const visible = activeFields(formFields, draft, storedSecrets);
   const hasTarget =
     !visible.some((field) => field.key === targetField?.field) ||
     ((Array.isArray(target) || typeof target === "string") &&
@@ -455,9 +477,21 @@ export function SourceCard({
           field,
           query,
           config,
-          connectionId,
+          sharedSignIn ? undefined : connectionId,
           approvalRevision,
+          sharedSignIn?.revision,
         );
+
+  function choosePluginSignIn(choice: PluginSignInChoice | null) {
+    setSharedSignIn(choice);
+    setDraft(draftFromConfig(fields, choice?.settings));
+    setPreviewed(null);
+    setFailure(null);
+    setNotice("");
+    checks.current += 1;
+    if (choice) setAccount({ status: "signed_in", account: choice.account });
+    else recordCheck(null);
+  }
 
   function edit(fieldKey: string, value: string | string[]) {
     setDraft((current) => ({ ...current, [fieldKey]: value }));
@@ -520,8 +554,8 @@ export function SourceCard({
           matches.length !== 1 ||
           !current?.connection_revision ||
           current.unavailable ||
-          current.extension?.approval_revision !==
-            displayed.extension?.approval_revision ||
+          (current.plugin_approval_revision ?? current.extension?.approval_revision) !==
+            (displayed.plugin_approval_revision ?? displayed.extension?.approval_revision) ||
           !matchesSaved(current)
         ) {
           throw new SourceFailure(
@@ -544,8 +578,9 @@ export function SourceCard({
       const info = await sourcesClient.checkConnection(
         source.provider,
         config,
-        connectionId,
+        sharedSignIn ? undefined : connectionId,
         approvalRevision,
+        sharedSignIn?.revision,
       );
       next = { status: "signed_in", account: info.account };
     } catch (reason) {
@@ -638,8 +673,9 @@ export function SourceCard({
         sourcesClient.preview(
           source.provider,
           config,
-          connectionId,
+          sharedSignIn ? undefined : connectionId,
           approvalRevision,
+          sharedSignIn?.revision,
         ),
       (result) => {
         setPreviewed({ key, approvalRevision, preview: result });
@@ -661,6 +697,7 @@ export function SourceCard({
               name,
               config,
               approvalRevision,
+              sharedSignIn?.revision,
             )
           : firstConnectionId
             ? sourcesClient.add(
@@ -669,6 +706,7 @@ export function SourceCard({
                 source.name,
                 config,
                 approvalRevision,
+                sharedSignIn?.revision,
               )
             : sourcesClient.save(
                 source.provider,
@@ -678,6 +716,7 @@ export function SourceCard({
               ),
       (outcome) => {
         setSavedEntry(afterSourceWrite(entry, outcome.source));
+        setSharedSignIn(null);
         if (adding) adding.onAdded(outcome.source);
         else if (firstConnectionId) onCreated?.(outcome.source);
         setDraft(draftFromConfig(fields, outcome.source.config));
@@ -890,7 +929,9 @@ export function SourceCard({
           tag
         )
       }
-      lede={`Bring matching ${source.name} issues into this workspace. Their ${syncedFields} sync inward; ${source.name} stays the place to edit them.`}
+      lede={entry.plugin_name
+        ? `From ${entry.plugin_name}. Bring matching issues into this workspace as tickets.`
+        : `Bring matching ${source.name} issues into this workspace. Their ${syncedFields} sync inward; ${source.name} stays the place to edit them.`}
       endSlot={
         <StatusLabel tone={short.tone} size="caption">
           {short.text}
@@ -1041,8 +1082,26 @@ export function SourceCard({
       >
         <SettingsList>
           <SettingsRow variant="stacked">
+            {!saved && pluginChoice && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm text-muted-foreground">
+                  {sharedSignIn
+                    ? `Using ${sharedSignIn.account} from Plugins.`
+                    : `Use ${pluginChoice.account} from Plugins or enter a sign-in below.`}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={working}
+                  onClick={() => choosePluginSignIn(sharedSignIn ? null : pluginChoice)}
+                >
+                  {sharedSignIn ? "Enter a new sign-in" : "Use this sign-in"}
+                </Button>
+              </div>
+            )}
             <SchemaForm
-              fields={fields}
+              fields={formFields}
               presentation={presentation?.fields}
               targetField={targetField?.field}
               draft={draft}
