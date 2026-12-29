@@ -841,6 +841,8 @@ pub struct ChatJournal {
     workspace: JournalWorkspace,
     key: String,
     max_bytes: usize,
+    pending: Option<(usize, usize)>,
+    generation_ensured: bool,
 }
 
 impl ChatJournal {
@@ -921,6 +923,8 @@ impl ChatJournal {
             workspace,
             key: key.value,
             max_bytes,
+            pending: None,
+            generation_ensured: false,
         };
         journal.verify_files_at_path()?;
         Ok(journal)
@@ -1036,7 +1040,13 @@ impl ChatJournal {
         key.verify_legacy(&self.connection, STATE_TABLE)?;
         self.key = key.value;
         self.workspace = next;
+        self.invalidate_cache();
         Ok(())
+    }
+
+    fn invalidate_cache(&mut self) {
+        self.pending = None;
+        self.generation_ensured = false;
     }
 
     /// Requires a new local SQLite write before the host can recover admission.
@@ -1046,24 +1056,45 @@ impl ChatJournal {
 
     fn check_admission(&mut self) -> Result<(), Error> {
         self.verify_admission_target()?;
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
-        Self::ensure_room(&transaction, &self.key, self.max_bytes, 1)?;
-        Self::ensure_generation(&transaction, &self.key)?;
-        // Touch a page on every probe without advancing the cutoff.
-        transaction.execute_batch(
-            "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                bit INTEGER NOT NULL CHECK (bit IN (0, 1))
-            );
-            INSERT INTO chat_pending_write_probe VALUES (1, 0)
-            ON CONFLICT (id) DO UPDATE SET bit = 1 - bit;",
-        )?;
-        transaction.commit()?;
-        self.verify_admission_target()?;
-        Ok(())
+        let pending = self.pending;
+        let generation_ensured = self.generation_ensured;
+        let result = (|| -> Result<(usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
+            let (count, bytes) = match pending {
+                Some(cached) => cached,
+                None => Self::query_pending(&transaction, &self.key)?,
+            };
+            Self::check_room(count, bytes, self.max_bytes, 1)?;
+            if !generation_ensured {
+                Self::ensure_generation(&transaction, &self.key)?;
+            }
+            // Touch a page on every probe without advancing the cutoff.
+            transaction.execute_batch(
+                "CREATE TABLE IF NOT EXISTS chat_pending_write_probe (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    bit INTEGER NOT NULL CHECK (bit IN (0, 1))
+                );
+                INSERT INTO chat_pending_write_probe VALUES (1, 0)
+                ON CONFLICT (id) DO UPDATE SET bit = 1 - bit;",
+            )?;
+            transaction.commit()?;
+            Ok((count, bytes))
+        })();
+        match result {
+            Ok((count, bytes)) => {
+                self.pending = Some((count, bytes));
+                self.generation_ensured = true;
+                self.verify_admission_target()?;
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
     }
 
     pub fn accept(&mut self, batch: impl Borrow<ChatObservationBatch>) -> Result<u64, Error> {
@@ -1078,42 +1109,68 @@ impl ChatJournal {
 
     fn append_encoded(&mut self, payload: &[u8]) -> Result<u64, Error> {
         self.verify_admission_target()?;
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
-        Self::ensure_room(&transaction, &self.key, self.max_bytes, payload.len())?;
-        Self::ensure_generation(&transaction, &self.key)?;
-        let position: u64 = transaction
-            .prepare_cached(
-                "INSERT INTO chat_pending_observations (generation, batch_id, payload)
-                 VALUES (?1, ?2, ?3) RETURNING position",
-            )?
-            .query_row(
-                params![self.key, Uuid::new_v4().to_string(), payload],
-                |row| row.get(0),
-            )?;
-        transaction
-            .prepare_cached("UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1")?
-            .execute(params![self.key, position])?;
-        transaction.commit()?;
-        self.verify_admission_target()?;
-        Ok(position)
+        let pending = self.pending;
+        let generation_ensured = self.generation_ensured;
+        let result = (|| -> Result<(u64, usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            Self::verify_target(&self.workspace, &self.owner_file, &self.sidecar_file)?;
+            let (count, bytes) = match pending {
+                Some(cached) => cached,
+                None => Self::query_pending(&transaction, &self.key)?,
+            };
+            Self::check_room(count, bytes, self.max_bytes, payload.len())?;
+            if !generation_ensured {
+                Self::ensure_generation(&transaction, &self.key)?;
+            }
+            let position: u64 = transaction
+                .prepare_cached(
+                    "INSERT INTO chat_pending_observations (generation, batch_id, payload)
+                     VALUES (?1, ?2, ?3) RETURNING position",
+                )?
+                .query_row(
+                    params![self.key, Uuid::new_v4().to_string(), payload],
+                    |row| row.get(0),
+                )?;
+            transaction
+                .prepare_cached(
+                    "UPDATE chat_pending_journals SET accepted = ?2 WHERE generation = ?1",
+                )?
+                .execute(params![self.key, position])?;
+            transaction.commit()?;
+            Ok((position, count, bytes))
+        })();
+        match result {
+            Ok((position, count, bytes)) => {
+                self.pending = Some((count.saturating_add(1), bytes.saturating_add(payload.len())));
+                self.generation_ensured = true;
+                self.verify_admission_target()?;
+                Ok(position)
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
+        }
     }
 
-    fn ensure_room(
-        connection: &Connection,
-        key: &str,
-        max_bytes: usize,
-        incoming: usize,
-    ) -> Result<(), Error> {
+    fn query_pending(connection: &Connection, key: &str) -> Result<(usize, usize), Error> {
         // Older generations retain their accepted tails independently of the current budget.
-        let (count, bytes): (usize, usize) = connection
+        Ok(connection
             .prepare_cached(
                 "SELECT count(*), coalesce(sum(length(payload)), 0) FROM chat_pending_observations
                  WHERE generation = ?1",
             )?
-            .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))?)
+    }
+
+    fn check_room(
+        count: usize,
+        bytes: usize,
+        max_bytes: usize,
+        incoming: usize,
+    ) -> Result<(), Error> {
         if count >= MAX_PENDING_BATCHES || incoming > max_bytes.saturating_sub(bytes) {
             return Err(journal_error(LIMIT_REACHED));
         }
@@ -1293,54 +1350,101 @@ impl ChatJournal {
     }
 
     fn retire(&mut self, position: u64) -> Result<(), Error> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let removed = transaction
-            .prepare_cached(
-                "DELETE FROM chat_pending_observations WHERE generation = ?1 AND position = ?2
-                 AND position = (SELECT min(position) FROM chat_pending_observations WHERE generation = ?1)",
-            )?
-            .execute(params![self.key, position])?;
-        if removed != 1 {
-            return Err(journal_error("Chat history was confirmed out of order."));
+        let result = (|| -> Result<usize, Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let retired_bytes: Option<usize> = transaction
+                .prepare_cached(
+                    "DELETE FROM chat_pending_observations WHERE generation = ?1 AND position = ?2
+                     AND position = (SELECT min(position) FROM chat_pending_observations WHERE generation = ?1)
+                     RETURNING length(payload)",
+                )?
+                .query_row(params![self.key, position], |row| row.get(0))
+                .optional()?;
+            let Some(retired_bytes) = retired_bytes else {
+                return Err(journal_error("Chat history was confirmed out of order."));
+            };
+            transaction
+                .prepare_cached(
+                    "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
+                )?
+                .execute(params![self.key, position])?;
+            transaction.commit()?;
+            Ok(retired_bytes)
+        })();
+        match result {
+            Ok(retired_bytes) => {
+                if let Some((count, bytes)) = self.pending {
+                    self.pending =
+                        Some((count.saturating_sub(1), bytes.saturating_sub(retired_bytes)));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
         }
-        transaction
-            .prepare_cached("UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1")?
-            .execute(params![self.key, position])?;
-        transaction.commit()?;
-        Ok(())
     }
 
     fn retire_batch(&mut self, first: u64, last: u64, expected_count: usize) -> Result<(), Error> {
         if expected_count == 0 || first > last {
             return Err(journal_error("Chat history was confirmed out of order."));
         }
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let min_pos: Option<u64> = transaction
-            .prepare_cached(
-                "SELECT min(position) FROM chat_pending_observations WHERE generation = ?1",
-            )?
-            .query_row([&self.key], |row| row.get(0))?;
-        if min_pos != Some(first) {
-            return Err(journal_error("Chat history was confirmed out of order."));
+        let result = (|| -> Result<(usize, usize), Error> {
+            let transaction = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let min_pos: Option<u64> = transaction
+                .prepare_cached(
+                    "SELECT min(position) FROM chat_pending_observations WHERE generation = ?1",
+                )?
+                .query_row([&self.key], |row| row.get(0))?;
+            if min_pos != Some(first) {
+                return Err(journal_error("Chat history was confirmed out of order."));
+            }
+            let (removed, retired_bytes) = {
+                let mut statement = transaction.prepare_cached(
+                    "DELETE FROM chat_pending_observations
+                     WHERE generation = ?1 AND position >= ?2 AND position <= ?3
+                     RETURNING length(payload)",
+                )?;
+                let mut rows = statement.query(params![self.key, first, last])?;
+                let mut removed = 0usize;
+                let mut retired_bytes = 0usize;
+                while let Some(row) = rows.next()? {
+                    removed += 1;
+                    retired_bytes = retired_bytes.saturating_add(row.get::<_, usize>(0)?);
+                }
+                (removed, retired_bytes)
+            };
+            if removed != expected_count {
+                return Err(journal_error("Chat history was confirmed out of order."));
+            }
+            transaction
+                .prepare_cached(
+                    "UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1",
+                )?
+                .execute(params![self.key, last])?;
+            transaction.commit()?;
+            Ok((removed, retired_bytes))
+        })();
+        match result {
+            Ok((removed, retired_bytes)) => {
+                if let Some((count, bytes)) = self.pending {
+                    self.pending = Some((
+                        count.saturating_sub(removed),
+                        bytes.saturating_sub(retired_bytes),
+                    ));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.invalidate_cache();
+                Err(error)
+            }
         }
-        let removed = transaction
-            .prepare_cached(
-                "DELETE FROM chat_pending_observations
-                 WHERE generation = ?1 AND position >= ?2 AND position <= ?3",
-            )?
-            .execute(params![self.key, first, last])?;
-        if removed != expected_count {
-            return Err(journal_error("Chat history was confirmed out of order."));
-        }
-        transaction
-            .prepare_cached("UPDATE chat_pending_journals SET settled = ?2 WHERE generation = ?1")?
-            .execute(params![self.key, last])?;
-        transaction.commit()?;
-        Ok(())
     }
 }
 

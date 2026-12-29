@@ -921,6 +921,36 @@ impl ChatHost {
         self.inner.board.snapshot()
     }
 
+    /// Live state of one Chat, without cloning the rest of the board.
+    pub fn live_for(&self, chat_id: &str) -> ChatLive {
+        self.inner
+            .board
+            .live()
+            .get(chat_id)
+            .map_or_else(ChatLive::idle, |(_, live)| live.clone())
+    }
+
+    /// Number of Chats with work in progress or a request waiting, without cloning live state.
+    pub fn working_count(&self) -> usize {
+        self.inner
+            .board
+            .live()
+            .values()
+            .filter(|(_, live)| live.activity != Activity::Idle)
+            .count()
+    }
+
+    /// IDs of Chats with active work or running background tasks, without cloning live state.
+    pub fn stopping_chat_ids(&self) -> HashSet<String> {
+        self.inner
+            .board
+            .live()
+            .iter()
+            .filter(|(_, (_, live))| live.activity != Activity::Idle || live.background_tasks > 0)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// IDs whose harness process is still in use, without cloning live Chat state.
     pub fn running_chat_ids(&self) -> std::collections::HashSet<String> {
         self.inner

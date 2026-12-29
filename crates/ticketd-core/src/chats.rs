@@ -1754,14 +1754,16 @@ pub(crate) fn log(
 }
 
 fn trim(connection: &Connection, chat_id: &str) -> Result<(), Error> {
-    let (trimmed_through, latest): (i64, i64) = connection
+    let (min_seq, max_seq): (Option<i64>, Option<i64>) = connection
         .prepare_cached(
-            "SELECT changes_trimmed_through,
-                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_changes'), 0)
-             FROM chats WHERE id = ?1",
+            "SELECT (SELECT sequence FROM chat_changes WHERE chat_id = ?1 ORDER BY sequence ASC LIMIT 1),
+                    (SELECT sequence FROM chat_changes WHERE chat_id = ?1 ORDER BY sequence DESC LIMIT 1)",
         )?
         .query_row([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    if latest - trimmed_through <= CHAT_CHANGE_TAIL as i64 {
+    let (Some(min_seq), Some(max_seq)) = (min_seq, max_seq) else {
+        return Ok(());
+    };
+    if max_seq.saturating_sub(min_seq) < CHAT_CHANGE_TAIL as i64 {
         return Ok(());
     }
     let cut: Option<i64> = connection

@@ -486,6 +486,8 @@ pub(crate) struct BrainObserver {
     evicted_spawn_watermark: HashMap<String, u64>,
     /// Persistent round-robin directory offset per parent for bounded `subagents/` discovery.
     subagent_scan_offsets: HashMap<String, usize>,
+    /// Cached `subagents/` directory stat per parent to skip `read_dir` when unchanged.
+    subagent_dir_stats: HashMap<String, FileStat>,
     pending_reactivations: VecDeque<String>,
     pending_kills: HashSet<String>,
     pending_kill_all_parents: HashSet<String>,
@@ -520,6 +522,7 @@ impl BrainObserver {
             evicted_unstepped_parents: HashSet::new(),
             evicted_spawn_watermark: HashMap::new(),
             subagent_scan_offsets: HashMap::new(),
+            subagent_dir_stats: HashMap::new(),
             pending_reactivations: VecDeque::new(),
             pending_kills: HashSet::new(),
             pending_kill_all_parents: HashSet::new(),
@@ -542,21 +545,25 @@ impl BrainObserver {
         // Bound startup seeding to `MAX_RETIRED_CURSORS` so session resume never opens an
         // unbounded historical directory; if more entries exist on disk, mark the root parent as
         // having unstepped historical entries so stale completed metadata cannot replay later.
-        let (seeded_ids, next_offset) = list_subagent_ids_bounded(
+        let scan = list_subagent_ids_bounded(
             &root,
             &self.root_session_id,
             0,
             MAX_RETIRED_CURSORS,
             MAX_RETIRED_CURSORS,
+            None,
             |_| false,
         );
-        for child_id in seeded_ids {
+        for child_id in scan.ids {
             self.seed_retired_child(&root, &child_id, None, false);
         }
-        if next_offset != 0 {
+        if scan.next_offset != 0 {
             self.evicted_parents.insert(self.root_session_id.clone());
             self.evicted_unstepped_parents
                 .insert(self.root_session_id.clone());
+        } else if let Some(stat) = scan.stat {
+            self.subagent_dir_stats
+                .insert(self.root_session_id.clone(), stat);
         }
         if let Some(members_path) = swarm_members_path(&self.brain_root, &self.root_session_id)
             && let Some(raw) =
@@ -1232,12 +1239,18 @@ impl BrainObserver {
                 .get(&parent_conv_id)
                 .copied()
                 .unwrap_or(0);
-            let (child_ids, next_offset) = list_subagent_ids_bounded(
+            let cached_dir_stat = if skip_offset == 0 {
+                self.subagent_dir_stats.get(&parent_conv_id).copied()
+            } else {
+                None
+            };
+            let scan = list_subagent_ids_bounded(
                 root,
                 &parent_conv_id,
                 skip_offset,
                 MAX_SUBAGENT_DIR_ENTRIES_PER_POLL,
                 MAX_SUBAGENT_CANDIDATES_PER_POLL,
+                cached_dir_stat,
                 |id| {
                     id == self.root_session_id
                         || id == parent_conv_id
@@ -1245,15 +1258,18 @@ impl BrainObserver {
                         || self.retired.contains_key(id)
                 },
             );
-            if next_offset == 0 {
+            if scan.next_offset == 0 {
                 self.subagent_scan_offsets.remove(&parent_conv_id);
             } else {
                 self.subagent_scan_offsets
-                    .insert(parent_conv_id.clone(), next_offset);
+                    .insert(parent_conv_id.clone(), scan.next_offset);
+                self.subagent_dir_stats.remove(&parent_conv_id);
             }
 
-            for child_id in child_ids {
+            let mut can_cache_dir = skip_offset == 0 && scan.next_offset == 0;
+            for child_id in scan.ids {
                 if deltas.len() >= max_deltas {
+                    can_cache_dir = false;
                     break;
                 }
                 let Some(meta_path) =
@@ -1266,10 +1282,12 @@ impl BrainObserver {
                     stat: meta_stat,
                 } = read_bounded_file_if_changed(root, &meta_path, MAX_SUBAGENT_META_BYTES, None)
                 else {
+                    can_cache_dir = false;
                     continue;
                 };
                 let fp = metadata_fingerprint(&raw);
                 let Some(meta) = parse_subagent_metadata(&raw) else {
+                    can_cache_dir = false;
                     continue;
                 };
                 if meta.conversation_id != child_id {
@@ -1333,13 +1351,28 @@ impl BrainObserver {
                         apply_metadata_state(child, meta.state, fp);
                     }
                     queue.push_back((child_id, false));
+                } else {
+                    can_cache_dir = false;
                 }
+            }
+            if can_cache_dir {
+                if scan.stat != cached_dir_stat {
+                    if let Some(stat) = scan.stat {
+                        self.subagent_dir_stats.insert(parent_conv_id.clone(), stat);
+                    } else {
+                        self.subagent_dir_stats.remove(&parent_conv_id);
+                    }
+                }
+            } else {
+                self.subagent_dir_stats.remove(&parent_conv_id);
             }
         }
 
         let root_id = &self.root_session_id;
         let active = &self.active_children;
         self.subagent_scan_offsets
+            .retain(|parent_id, _| parent_id == root_id || active.contains_key(parent_id));
+        self.subagent_dir_stats
             .retain(|parent_id, _| parent_id == root_id || active.contains_key(parent_id));
     }
 

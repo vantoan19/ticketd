@@ -22,6 +22,7 @@ pub(crate) const MAX_PENDING_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CACHED_BATCHES: usize = 64;
 const MAX_CACHED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DRAIN_BATCH_ENTRIES: usize = 16;
+const MAX_REPLAY_BATCH_ENTRIES: usize = 64;
 const MAX_DRAIN_BATCH_BYTES: usize = 1024 * 1024;
 const WORKSPACE_RETRY: Duration = Duration::from_millis(125);
 const WORKSPACE_CHANGED: &str = "The Workspace changed while this Chat was running.";
@@ -310,9 +311,17 @@ pub(crate) fn replay_before_reconciliation(
     lifecycle: &HostLifecycle,
 ) -> Result<(), Error> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while let Some(entry) = replay_with_retry(deadline, || store.first())? {
-        replay_with_retry(deadline, || entry.apply(workspace, lifecycle))?;
-        replay_with_retry(deadline, || store.committed(&entry))?;
+    loop {
+        let entries = replay_with_retry(deadline, || {
+            store.peek_batch(MAX_REPLAY_BATCH_ENTRIES, MAX_DRAIN_BATCH_BYTES)
+        })?;
+        if entries.is_empty() {
+            break;
+        }
+        replay_with_retry(deadline, || {
+            PendingObservation::apply_batch(&entries, workspace, lifecycle)
+        })?;
+        replay_with_retry(deadline, || store.committed_batch(&entries))?;
     }
     replay_with_retry(deadline, || store.check_writable())?;
     let restarted = TurnEnding::ContactLost(Some("ticketd was restarted".to_owned()));
