@@ -411,6 +411,7 @@ fn section(record: &SyncRecord, field: &str) -> Option<Section> {
 fn tag_group_labels(
     workspace: &Workspace,
     fields: &[ticketd_core::sync::SyncConflictField],
+    vocabulary: &mut Option<ticketd_core::TicketTagVocabulary>,
 ) -> Result<std::collections::BTreeMap<String, String>, Error> {
     if !fields
         .iter()
@@ -418,7 +419,10 @@ fn tag_group_labels(
     {
         return Ok(std::collections::BTreeMap::new());
     }
-    let vocabulary = workspace.ticket_tag_vocabulary()?;
+    let vocabulary = match vocabulary {
+        Some(vocabulary) => vocabulary,
+        None => vocabulary.insert(workspace.ticket_tag_vocabulary()?),
+    };
     Ok(fields
         .iter()
         .filter_map(|field| {
@@ -448,16 +452,28 @@ fn conflict_title(
 }
 
 fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
+    let mut vocabulary = None;
     workspace
         .sync_conflicts()?
         .into_iter()
         .map(|conflict| {
-            let record = workspace.export_sync_record(conflict.kind, &conflict.id)?;
+            let needs_record = conflict.kind == SyncKind::Document
+                || conflict
+                    .fields
+                    .iter()
+                    .any(|field| field.field.contains(':'));
+            let record = needs_record
+                .then(|| workspace.export_sync_record(conflict.kind, &conflict.id))
+                .transpose()?;
             // The list names what changed: a section is named by its kind, once.
             let mut fields: Vec<String> = Vec::new();
-            let field_labels = tag_group_labels(workspace, &conflict.fields)?;
+            let field_labels = tag_group_labels(workspace, &conflict.fields, &mut vocabulary)?;
             for field in conflict.fields {
-                let name = match section(&record, &field.field).map(|section| section.kind) {
+                let kind = record
+                    .as_ref()
+                    .and_then(|record| section(record, &field.field))
+                    .map(|section| section.kind);
+                let name = match kind {
                     Some(SyncPartKind::Activity) => "activity".to_owned(),
                     Some(SyncPartKind::Evidence) => "implementation_evidence".to_owned(),
                     Some(SyncPartKind::PlanEvent) => "plan_event".to_owned(),
@@ -474,11 +490,15 @@ fn conflicts(workspace: &Workspace) -> Result<Vec<ConflictSummary>, Error> {
                     fields.push(name);
                 }
             }
+            let title = match record.as_ref() {
+                Some(record) => conflict_title(workspace, record, conflict.title)?,
+                None => conflict.title,
+            };
             Ok(ConflictSummary {
                 kind: conflict.kind,
                 id: conflict.id,
                 reference: conflict.reference,
-                title: conflict_title(workspace, &record, conflict.title)?,
+                title,
                 fields,
                 field_labels,
                 detected_at: conflict.detected_at,
@@ -504,7 +524,8 @@ fn conflict(
         fields,
     } = workspace.sync_conflict(kind, id)?;
     let record = workspace.export_sync_record(kind, &id)?;
-    let labels = tag_group_labels(workspace, &fields)?;
+    let mut vocabulary = None;
+    let labels = tag_group_labels(workspace, &fields, &mut vocabulary)?;
     Ok(Conflict {
         kind,
         id,
@@ -1274,6 +1295,32 @@ fn read_desktop_status(scheduler: &Scheduler) -> Outcome<DesktopSyncStatus> {
     })
 }
 
+fn read_desktop_status_and_fingerprint(
+    scheduler: &Scheduler,
+) -> Outcome<(
+    DesktopSyncStatus,
+    Option<ticketd_core::sync::SyncStatusFingerprint>,
+)> {
+    let workspace = open_workspace()?;
+    let status = workspace.sync_status()?;
+    let fingerprint = workspace.sync_status_fingerprint()?;
+    let pass = scheduler.pass_status();
+    Ok((
+        DesktopSyncStatus {
+            status,
+            syncing: pass.running,
+            upload_progress: pass.upload_progress,
+        },
+        fingerprint,
+    ))
+}
+
+fn status_fingerprint() -> Outcome<Option<ticketd_core::sync::SyncStatusFingerprint>> {
+    open_workspace()?
+        .sync_status_fingerprint()
+        .map_err(Into::into)
+}
+
 /// Tells the interface the sync status each time it changes, so no view polls it.
 /// It is read when something may have changed it (a local change, a sync command,
 /// a run), every two seconds while connected, and otherwise at the idle fallback.
@@ -1284,15 +1331,34 @@ pub fn publish_status(app: tauri::AppHandle, scheduler: Arc<Scheduler>) {
         .spawn(move || {
             let mut seen = 0;
             let mut shown: Option<DesktopSyncStatus> = None;
+            let mut shown_fp: Option<ticketd_core::sync::SyncStatusFingerprint> = None;
             loop {
-                // A failed read keeps what is shown; the next one tries again.
-                if let Ok(status) = read_desktop_status(&scheduler)
-                    && shown.as_ref() != Some(&status)
-                {
-                    if let Err(error) = app.emit(STATUS_EVENT, &status) {
-                        tracing::warn!(%error, "could not send the sync status");
+                let pass = scheduler.pass_status();
+                let idle_and_quiet = shown.as_ref().is_some_and(|current| {
+                    !pass.running
+                        && pass.upload_progress.is_none()
+                        && !current.syncing
+                        && current.upload_progress.is_none()
+                        && current.status.attachment_downloads.count == 0
+                        && current.status.first_sync.is_none()
+                });
+                let next_fp = if idle_and_quiet {
+                    status_fingerprint().ok().flatten()
+                } else {
+                    None
+                };
+                let unchanged = idle_and_quiet && next_fp.is_some() && next_fp == shown_fp;
+                if !unchanged {
+                    // A failed read keeps what is shown; the next one tries again.
+                    if let Ok((status, fp)) = read_desktop_status_and_fingerprint(&scheduler) {
+                        shown_fp = fp;
+                        if shown.as_ref() != Some(&status) {
+                            if let Err(error) = app.emit(STATUS_EVENT, &status) {
+                                tracing::warn!(%error, "could not send the sync status");
+                            }
+                            shown = Some(status);
+                        }
                     }
-                    shown = Some(status);
                 }
                 let connected = shown
                     .as_ref()
