@@ -8,8 +8,8 @@ pub use automation::{
 };
 pub(crate) mod policy;
 pub use changes::{
-    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
-    ConnectorChangePassage, NewChange, save_change_outcome,
+    ChangeEnd, ChangeOwner, ChangeRecord, ChangeSignInRefusal, ChangeStart, ConnectorApproval,
+    ConnectorApprovalPreview, ConnectorChangePassage, NewChange, save_change_outcome,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
 pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};

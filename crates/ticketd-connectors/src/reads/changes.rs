@@ -3,8 +3,8 @@
 use std::sync::Condvar;
 
 use ticketd_core::connector_calls::{
-    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, ConnectorApprovalPreview,
-    ConnectorChangePassage, NewChange,
+    ChangeEnd, ChangeOwner, ChangeRecord, ChangeSignInRefusal, ChangeStart, ConnectorApproval,
+    ConnectorApprovalPreview, ConnectorChangePassage, NewChange,
 };
 use ticketd_core::connector_setup::ConnectorId;
 
@@ -455,7 +455,11 @@ impl ReadBroker {
                 ChangeServer::Development(adapter) => adapter.kind(&tool),
                 ChangeServer::Remote(server) => server.adapter.kind(&tool),
             };
-            let early_refusal = pin.as_ref().err().cloned().map(unsent);
+            let early_refusal = pin.as_ref().err().map(|error| ChangeSignInRefusal {
+                why: error.why.clone(),
+                next: error.next,
+                recovery: error.recovery(),
+            });
 
             let (start, call, asker, tool_label) = tokio::task::spawn_blocking(move || {
                 let mut workspace = store()?;

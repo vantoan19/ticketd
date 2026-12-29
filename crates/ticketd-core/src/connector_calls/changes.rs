@@ -218,6 +218,13 @@ pub enum ChangeStart {
     Unavailable,
 }
 
+/// A known service could not use its saved sign-in when admitting a change.
+pub struct ChangeSignInRefusal {
+    pub why: Cow<'static, str>,
+    pub next: &'static str,
+    pub recovery: Option<ReadRecovery>,
+}
+
 #[derive(Clone)]
 pub enum ChangeEnd {
     Made {
@@ -284,7 +291,7 @@ impl Workspace {
         &mut self,
         call: &NewChange,
         shape_changed: bool,
-        refusal: Option<ChangeEnd>,
+        refusal: Option<ChangeSignInRefusal>,
         still_current: impl FnOnce() -> bool,
     ) -> Result<ChangeStart, Error> {
         self.chat_write(|db| {
@@ -341,7 +348,7 @@ impl Workspace {
                         call.target, call.owner.generation, call.fingerprint, call.place, call.review.kind.name()],
             )?;
             if call.review.revision.is_empty() && let Some(refusal) = &refusal {
-                finish(db, &id, &Terminal::from(refusal.clone()))?;
+                finish(db, &id, &Terminal::sign_in_refusal(refusal))?;
                 return Ok(ChangeStart::Refused);
             }
             let choice = policy::current_choice(db, &call.review)?;
@@ -366,8 +373,8 @@ impl Workspace {
                 }))?;
                 return Ok(ChangeStart::Blocked { why });
             }
-            if let Some(refusal) = refusal {
-                finish(db, &id, &Terminal::from(refusal))?;
+            if let Some(refusal) = &refusal {
+                finish(db, &id, &Terminal::sign_in_refusal(refusal))?;
                 return Ok(ChangeStart::Refused);
             }
             let choice = if automation { ToolChoice::Allow } else { choice };
@@ -896,6 +903,16 @@ struct Terminal {
 }
 
 impl Terminal {
+    fn sign_in_refusal(refusal: &ChangeSignInRefusal) -> Self {
+        Self {
+            state: CallState::NotMade,
+            link: None,
+            why: Some(refusal.why.clone()),
+            next: Some(refusal.next),
+            recovery: refusal.recovery,
+        }
+    }
+
     fn blocked() -> Self {
         Self {
             state: CallState::Blocked,
