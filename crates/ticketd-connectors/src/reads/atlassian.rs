@@ -479,16 +479,15 @@ fn compare_issue(
             .map(|(field, proposed)| {
                 let old = issue.get(field).ok_or_else(incomplete)?;
                 let display = |value: &Value| -> Result<String, ReadError> {
-                    let text = if field == "description" {
-                        // Keep a missing description distinct from every literal string.
-                        match value {
-                            Value::Null => "Empty".into(),
-                            Value::String(_) => value.to_string(),
-                            _ => return Err(incomplete()),
-                        }
-                    } else {
-                        value.as_str().ok_or_else(incomplete)?.into()
-                    };
+                    if field == "description" {
+                        // The line break separates description text from the absence label.
+                        return match value {
+                            Value::Null => Ok(format!("{field}: Empty")),
+                            Value::String(text) => Ok(format!("{field}:\n{text}")),
+                            _ => Err(incomplete()),
+                        };
+                    }
+                    let text = value.as_str().ok_or_else(incomplete)?;
                     Ok(format!("{field}: {text}"))
                 };
                 Ok(ConnectorChangePassage {

@@ -1975,3 +1975,97 @@ async fn automation_changes_use_only_the_step_agents_choices_and_review_reruns()
         assert!(workspace.start_automation_runs(2).unwrap().is_empty());
     }
 }
+
+#[test]
+fn an_uncertain_linear_reply_requires_approval_for_the_same_issue_and_tool() {
+    use ticketd_core::connector_calls::ReviewedConnectorTool;
+
+    const COMMENT: &str = "create_comment";
+    const UPDATE: &str = "update_issue";
+    const ISSUE: &str = "d28a49a7-acdd-49f3-924f-2a8a49644403";
+    const UNRELATED: &str = "d28a49a7-acdd-49f3-924f-2a8a49644404";
+
+    let fixture = Fixture::new();
+    let mut workspace = fixture.workspace();
+    let turn = workspace
+        .chat(&fixture.chat)
+        .unwrap()
+        .active_turn
+        .unwrap()
+        .id;
+    let owner = fixture.owner(&fixture.chat);
+    let directory = workspace
+        .review_connector_tools(
+            "linear",
+            &[
+                ReviewedConnectorTool::new(
+                    "linear",
+                    COMMENT,
+                    "Comment",
+                    ToolKind::Send,
+                    &json!({}),
+                ),
+                ReviewedConnectorTool::new(
+                    "linear",
+                    UPDATE,
+                    "Update",
+                    ToolKind::Change,
+                    &json!({}),
+                ),
+            ],
+        )
+        .unwrap();
+    let invocation = |tool: &str, place: &str, fingerprint| NewChange {
+        id: Uuid::new_v4(),
+        owner: owner.clone(),
+        turn_id: turn.clone(),
+        participant_id: None,
+        agent_id: None,
+        advice_lead_chat_id: None,
+        connector: "linear".into(),
+        tool: tool.into(),
+        review: directory
+            .iter()
+            .find(|setting| setting.key.tool == tool)
+            .unwrap()
+            .key
+            .clone(),
+        fingerprint: [fingerprint; 32],
+        place: place.into(),
+        target: place.into(),
+        again: false,
+    };
+    let comment = invocation(COMMENT, ISSUE, 1);
+    assert!(matches!(
+        workspace
+            .open_connector_change(&comment, false, || true)
+            .unwrap(),
+        ChangeStart::Opened {
+            prior_uncertain: None,
+            ..
+        }
+    ));
+    workspace
+        .finish_connector_change(
+            comment.id,
+            &owner,
+            ChangeEnd::NotConfirmed {
+                why: "service did not confirm".into(),
+            },
+        )
+        .unwrap();
+
+    for (tool, place, expected, index) in [
+        (COMMENT, ISSUE, Some(comment.id), 2),
+        (COMMENT, UNRELATED, None, 3),
+        (UPDATE, ISSUE, None, 4),
+        (COMMENT, "APP-21", Some(comment.id), 5),
+    ] {
+        let start = workspace
+            .open_connector_change(&invocation(tool, place, index), false, || true)
+            .unwrap();
+        assert!(
+            matches!(start, ChangeStart::Opened { prior_uncertain, .. } if prior_uncertain == expected)
+        );
+    }
+}
