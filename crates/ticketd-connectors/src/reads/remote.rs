@@ -211,8 +211,16 @@ impl RemoteRead {
             .collect()
     }
 
+    pub(super) fn change_tools(&self) -> Vec<ReadTool> {
+        self.adapter
+            .change_tools()
+            .into_iter()
+            .filter(|tool| self.adapter.kind(tool.tool) != ToolKind::Read)
+            .collect()
+    }
+
     pub(super) fn change_policy(&self, workspace: &Workspace) -> Vec<ReviewedConnectorTool> {
-        self.policy(workspace, self.adapter.change_tools())
+        self.policy(workspace, self.change_tools())
     }
 
     async fn credentials(&self) -> Result<Arc<ConnectorCredentials>, ReadError> {
@@ -239,21 +247,7 @@ impl RemoteRead {
     ) -> Vec<(ReadTool, ToolShape)> {
         self.selected(tools, binding.tools())
             .into_iter()
-            .filter(|(tool, saved)| {
-                let mut matching = inventory.iter().filter(|actual| actual.name == tool.tool);
-                let Some(actual) = matching.next() else {
-                    return false;
-                };
-                let read_only = actual
-                    .annotations
-                    .as_ref()
-                    .and_then(|hints| hints.read_only_hint);
-                matching.next().is_none()
-                    && !(saved.kind == ToolKind::Read && read_only == Some(false))
-                    && saved.input.as_object() == Some(actual.input_schema.as_ref())
-                    && saved.output.as_ref().and_then(Value::as_object)
-                        == actual.output_schema.as_deref()
-            })
+            .filter(|(tool, saved)| verified_tool(tool.tool, saved, inventory))
             .collect()
     }
 
@@ -278,7 +272,7 @@ impl RemoteRead {
             return Err(withheld());
         }
         let schema = self
-            .selected(self.adapter.change_tools(), binding.tools())
+            .selected(self.change_tools(), binding.tools())
             .into_iter()
             .find(|(entry, _)| entry.tool == tool)
             .ok_or_else(changed_tool)?
@@ -313,7 +307,7 @@ impl RemoteRead {
             Err(error) => return Delivery::Unsent(error.guidance()),
         };
         if !self
-            .live(self.adapter.change_tools(), &pin.binding, &inventory)
+            .live(self.change_tools(), &pin.binding, &inventory)
             .iter()
             .any(|(candidate, _)| candidate.tool == tool)
         {
@@ -333,7 +327,12 @@ impl RemoteRead {
         while safe_value(&value, &pin.secret, None)
             && let Some(poll) = self.adapter.poll_change(&value)
         {
-            if remaining_polls == 0 || poll.tool == tool {
+            if remaining_polls == 0
+                || self
+                    .searchable_tools()
+                    .iter()
+                    .any(|entry| entry.tool == poll.tool)
+            {
                 return Delivery::Unconfirmed;
             }
             remaining_polls -= 1;
@@ -342,22 +341,10 @@ impl RemoteRead {
                 .tools()
                 .iter()
                 .find(|saved| saved.name == poll.tool && saved.kind == ToolKind::Read);
-            let live = inventory.iter().find(|actual| actual.name == poll.tool);
-            let (Some(saved), Some(live)) = (saved, live) else {
+            let Some(saved) = saved else {
                 return Delivery::Unconfirmed;
             };
-            if saved.input.as_object() != Some(live.input_schema.as_ref())
-                || saved.output.as_ref().and_then(Value::as_object) != live.output_schema.as_deref()
-                || live
-                    .annotations
-                    .as_ref()
-                    .and_then(|hints| hints.read_only_hint)
-                    == Some(false)
-                || inventory
-                    .iter()
-                    .filter(|actual| actual.name == poll.tool)
-                    .count()
-                    != 1
+            if !verified_tool(poll.tool, saved, &inventory)
                 || !safe_value(&poll.input, &pin.secret, None)
                 || !self.adapter.supports(poll.tool, &saved.input)
             {
@@ -518,6 +505,21 @@ enum ResultOfRead {
     Tools(Vec<ReadTool>),
 }
 
+fn verified_tool(tool: &str, saved: &ToolShape, live: &[Tool]) -> bool {
+    let mut matches = live.iter().filter(|actual| actual.name == tool);
+    let Some(actual) = matches.next() else {
+        return false;
+    };
+    let read_only = actual
+        .annotations
+        .as_ref()
+        .and_then(|hints| hints.read_only_hint);
+    matches.next().is_none()
+        && !(saved.kind == ToolKind::Read && read_only == Some(false))
+        && saved.input.as_object() == Some(actual.input_schema.as_ref())
+        && saved.output.as_ref().and_then(Value::as_object) == actual.output_schema.as_deref()
+}
+
 fn validate_input(schema: &Value, input: &Input) -> Result<(), ReadError> {
     if jsonschema::validator_for(schema)
         .map_err(|_| changed_tool())?
@@ -545,13 +547,17 @@ fn safe_answer(
 
 impl ReadServer for RemoteRead {
     fn tools(&self) -> Vec<ReadTool> {
-        self.adapter.read_tools()
+        self.adapter
+            .read_tools()
+            .into_iter()
+            .filter(|tool| self.adapter.kind(tool.tool) == ToolKind::Read)
+            .collect()
     }
 
     fn searchable_tools(&self) -> Vec<ReadTool> {
         let mut tools = self.tools();
         if self.changes_recovered {
-            tools.extend(self.adapter.change_tools());
+            tools.extend(self.change_tools());
         }
         tools
     }
