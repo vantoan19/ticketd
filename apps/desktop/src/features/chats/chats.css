@@ -3617,8 +3617,8 @@ button.web-source-pill {
   }
 }
 
-/* Give ticket controls the full second-line width when the text and controls
-   cannot share it. A third line is preferable to clipping a focusable link. */
+/* When the detail and ticket controls cannot share a line, let the controls
+   take the full row below the detail so each link stays visible. */
 @container sub-agent-card (max-width: 340px) {
   .chat-subagent-refs {
     grid-area: 3 / 1 / 4 / 3;
@@ -4346,7 +4346,7 @@ button.web-source-pill {
 }
 
 .chat-details-popover [data-chat-rail] > .rail-section + .rail-section::before {
-  margin-block-end: 8px;
+  margin-block-end: 4px;
 }
 
 [data-chat-rail] .rail-section-head {

@@ -2026,7 +2026,7 @@ button.chat-steps:hover .chat-step-command {
   color: var(--foreground);
   font-size: var(--text-row);
   line-height: var(--text-row-line);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .inspect-back-crumb {
