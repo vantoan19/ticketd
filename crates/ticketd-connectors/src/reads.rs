@@ -1249,11 +1249,20 @@ impl ReadBroker {
         permit: &ReadPermit,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<ReadAnswer, ReadError> {
-        if !server.tools().iter().any(|current| {
+        let matches_shape = |current: &ReadTool| {
             current.connector == shape.connector
                 && current.tool == shape.tool
                 && current.input == shape.input
-        }) {
+        };
+        let reviewed = if policy.for_comparison {
+            server
+                .comparison_tool(&shape.connector, &shape.tool)
+                .as_ref()
+                .is_some_and(matches_shape)
+        } else {
+            server.tools().iter().any(matches_shape)
+        };
+        if !reviewed {
             return Err(changed_tool());
         }
         let mut permit = permit.clone();
