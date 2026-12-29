@@ -212,16 +212,22 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
       )
       .flatMap((chat) => [...chatTicketReferences(chat)]),
   );
-  const reviews = new Set(
-    attention.entries
-      .filter(
-        (entry) =>
-          entry.review_cycle &&
-          !questions.has(entry.reference) &&
-          !busy.has(entry.reference) &&
-          !olderReview(entry, new Date(now)),
-      )
-      .map(({ reference }) => reference),
+  const instant = new Date(now);
+  const reviews = new Map(
+    attention.entries.flatMap((entry) => {
+      const cycle = entry.review_cycle;
+      return cycle &&
+        !questions.has(entry.reference) &&
+        !busy.has(entry.reference) &&
+        !olderReview(entry, instant)
+        ? [
+            [
+              entry.reference,
+              cycle.plan_id ? `plan:${cycle.plan_id}` : `review:${cycle.id}`,
+            ] as const,
+          ]
+        : [];
+    }),
   );
   const entries = attention.entries.filter((entry) => {
     if (
@@ -240,14 +246,14 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
     if (askingChat(chat)) return true;
     const tickets = [...chatTicketReferences(chat)];
     if (tickets.some((reference) => busy.has(reference))) return false;
-    const review = tickets.find(
-      (reference) => reviews.has(reference) && !mergedProblems.has(reference),
-    );
+    const review = tickets
+      .map((reference) => reviews.get(reference))
+      .find((group) => group && !mergedProblems.has(group));
     if (!review) return true;
     mergedProblems.add(review);
     return false;
   });
-  const occupied = new Set([...questions, ...busy, ...reviews]);
+  const occupied = new Set([...questions, ...busy, ...reviews.keys()]);
   const waitingIds = new Set(waitingChats.map(({ id }) => id));
   for (const chat of attention.chats) {
     if (!delegatedAnswer(chat, now) || waitingIds.has(chat.id)) continue;
@@ -255,7 +261,6 @@ export function projectInboxAttention(attention: InboxProjection, now: number) {
     if (references.some((reference) => occupied.has(reference))) continue;
     waitingChats.push(chat);
     waitingIds.add(chat.id);
-    for (const reference of references) occupied.add(reference);
   }
   return {
     entries,

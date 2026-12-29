@@ -996,7 +996,22 @@ fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
         .unwrap();
     assert_eq!(rows[0].todo.id, row.todo.id);
     assert!(rows[1].reminder.as_ref().unwrap().due);
-
+    let added = change(
+        &mut workspace,
+        "new at end",
+        TodayAction::Add {
+            target: TodayTarget::Text {
+                words: "Read the letter".into(),
+            },
+            note: None,
+            day: Some(TodayBucket::Date(day)),
+            tomorrow: false,
+        },
+    );
+    let rows = workspace
+        .today_desktop_rows(TodayBucket::Date(day), true, at(13))
+        .unwrap();
+    assert_eq!(rows.last().unwrap().todo.id, added.todo.id);
     change(
         &mut workspace,
         "restore reminder place",
@@ -1026,7 +1041,7 @@ fn a_due_reminder_moves_once_and_can_be_reordered_and_undone() {
             .today_desktop_rows(TodayBucket::Date(day), true, at(15))
             .unwrap()
             .len(),
-        1
+        2
     );
 }
 

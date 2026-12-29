@@ -1073,10 +1073,7 @@ pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Resul
     let day = today_date(instant.with_timezone(&Local).naive_local())?;
     let done = status == Status::Done.to_string();
     let previous = load_tick(connection, &todo_id, day)?;
-    if previous
-        .as_ref()
-        .is_some_and(|tick| !tick.automatic || tick.done == done)
-    {
+    if previous.as_ref().is_some_and(|tick| !tick.automatic) {
         return Ok(());
     }
     if previous.is_none()
@@ -1091,7 +1088,14 @@ pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Resul
     let revision = Uuid::new_v5(
         &namespace,
         format!("{todo_id}:{origin}:{status}").as_bytes(),
-    );
+    )
+    .to_string();
+    if previous
+        .as_ref()
+        .is_some_and(|tick| tick.revision == revision)
+    {
+        return Ok(());
+    }
     save_tick(
         connection,
         &TodayTick {
@@ -1100,7 +1104,7 @@ pub(crate) fn reconcile_today_ticket(connection: &Connection, id: &str) -> Resul
             done,
             automatic: true,
             updated_at: time,
-            revision: revision.to_string(),
+            revision,
             snapshot: previous.map_or(todo, |tick| tick.snapshot),
         },
     )
@@ -1610,7 +1614,8 @@ impl Workspace {
             let automations = self.automations()?;
             let mut upcoming = days
                 .into_iter()
-                .map(|(day, rows)| {
+                .map(|(day, mut rows)| {
+                    rows.sort_by_key(|row| (row.reminder.is_none(), row.todo.rank));
                     use crate::automations::{Schedule, Trigger};
                     use chrono::Datelike;
                     let mut runs: Vec<_> = automations
@@ -1782,7 +1787,30 @@ fn position(
     after: Option<&str>,
 ) -> Result<i64, Error> {
     let mut rows = match (bucket, before.or(after)) {
-        (TodayBucket::Date(day), None) => open_today_todos(connection, day)?,
+        (TodayBucket::Date(day), None) => {
+            let rows = open_today_todos(connection, day)?;
+            let ranked_reminder = connection.query_row(
+                "SELECT MAX(o.rank) FROM today_reminder_order o
+                 JOIN ticket_reminders r ON r.ticket_id = o.ticket_id AND r.due_at = o.due_at
+                 JOIN tickets t ON t.id = r.ticket_id
+                 WHERE r.person = ?1 AND t.trashed = 0
+                   AND date(r.due_at, 'localtime', '-4 hours') <= ?2",
+                params![crate::inbox::LOCAL_PERSON, day.to_string()],
+                |row| row.get::<_, Option<i64>>(0),
+            )?;
+            let tail = rows
+                .iter()
+                .filter(|todo| todo.id != id)
+                .map(|todo| todo.rank)
+                .max();
+            if let Some(rank) = ranked_reminder.filter(|rank| tail.is_none_or(|tail| *rank > tail))
+            {
+                return rank
+                    .checked_add(RANK_STEP)
+                    .ok_or_else(|| invalid("the to-do cannot be moved to the end"));
+            }
+            rows
+        }
         _ => read_todos(connection, bucket, false)?,
     };
     rows.retain(|todo| todo.id != id);

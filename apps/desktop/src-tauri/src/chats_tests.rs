@@ -11553,12 +11553,18 @@ async fn today_settles_a_delegated_answer_and_releases_it_when_the_chat_goes_to_
     let started = f.chats.give_today(input).await.unwrap();
     settle().await;
     f.end_turn().await;
-    let (_, rows, trashed) = f.chats.overview_digest().unwrap();
+    let (overview, rows, trashed) = f.chats.overview_digest().unwrap();
     assert!(
         rows.iter()
             .any(|chat| chat.id == started.chat_id && chat.today_answer.is_some())
     );
+    assert_eq!(overview.tray_attention, Some(1));
+    assert_eq!(overview.app_icon, 1);
     f.chats.settle_today_delegations(&rows, &trashed);
+    f.chats.set_muted(&started.chat_id, true).await.unwrap();
+    let overview = f.chats.overview().unwrap();
+    assert_eq!(overview.tray_attention, Some(1));
+    assert_eq!(overview.app_icon, 0);
     let row = f.core().today_todo_for_start(&started.row).unwrap();
     assert!(row.delegation.unwrap().answered);
     f.chats.settle_today_delegations(&rows, &trashed);
@@ -11579,6 +11585,123 @@ async fn today_settles_a_delegated_answer_and_releases_it_when_the_chat_goes_to_
             .delegation
             .is_none()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let mut workspace = f.core();
+    workspace.act_from_command_line().unwrap();
+    let ticket = workspace.create_ticket("Review the proof").unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                status: Some(ticketd_core::Status::InReview),
+                editing_agent: Some("Proofreader".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(today::inbox_badges(&workspace, &[]).unwrap(), (1, 1));
+
+    let (_, rows, _) = f.chats.overview_digest().unwrap();
+    let mut question = rows.into_iter().find(|row| row.id == id).unwrap();
+    question.status.rank = Rank::Question;
+    question.first_ticket = Some(ticket.reference);
+    question.muted = true;
+    let mut approval = question.clone();
+    approval.id = "other-agent".into();
+    approval.status.rank = Rank::Approval;
+    approval.muted = false;
+    assert_eq!(
+        today::inbox_badges(&workspace, &[question, approval]).unwrap(),
+        (2, 1)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn upcoming_delegation_moves_only_after_a_chat_reply() {
+    use ticketd_core::today::{TodayAction, TodayBucket, TodayTarget};
+    let f = Fixture::new().await;
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Prepare the gallery".into(),
+        },
+        None,
+        today::Recipient::App { id: "codex".into() },
+    );
+    let row = input.row.clone().unwrap();
+    let day = f.core().today_day(chrono::Local::now()).unwrap();
+    let tomorrow = TodayBucket::Date(day.succ_opt().unwrap());
+    f.core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Change {
+                    row: row.clone(),
+                    words: None,
+                    note: None,
+                    day: Some(tomorrow),
+                    tomorrow: false,
+                    before: None,
+                    after: None,
+                },
+            },
+        )
+        .unwrap();
+    let started = f.chats.give_today(input).await.unwrap();
+    settle().await;
+    assert_eq!(
+        f.core().today_todo_for_start(&row).unwrap().bucket,
+        tomorrow
+    );
+    f.end_turn().await;
+    assert!(matches!(
+        f.chats.today_start_status(&started.chat_id).unwrap(),
+        today::TodayStartStatus::Started
+    ));
+    assert_eq!(
+        f.core().today_todo_for_start(&row).unwrap().bucket,
+        TodayBucket::Date(day)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn today_does_not_retry_a_saved_start_with_an_outdated_note() {
+    use ticketd_core::today::{TodayAction, TodayTarget};
+    let f = Fixture::new().await;
+    let input = today_start(
+        &f,
+        TodayTarget::Text {
+            words: "Check the receipts".into(),
+        },
+        Some("Old details"),
+        today::Recipient::App { id: "codex".into() },
+    );
+    f.fake.fail_next_open(failure(ProblemKind::QuotaExhausted));
+    assert!(f.chats.give_today(input.clone()).await.is_err());
+    f.core()
+        .write(
+            None,
+            ticketd_core::WriteRequest::Today {
+                action: TodayAction::Change {
+                    row: input.row.clone().unwrap(),
+                    words: None,
+                    note: Some("New details".into()),
+                    day: None,
+                    tomorrow: false,
+                    before: None,
+                    after: None,
+                },
+            },
+        )
+        .unwrap();
+    let refused = f.chats.give_today(input).await.unwrap_err();
+    assert!(refused.message.contains("changed"), "{refused:?}");
+    assert!(f.submitted().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

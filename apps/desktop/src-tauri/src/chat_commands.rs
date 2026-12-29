@@ -369,9 +369,9 @@ pub fn watch_overview(app: &AppHandle) {
             // Lists are fetched again on this event, so it fires only when a row or the
             // counts would read differently; a text checkpoint alone changes neither.
             let mut sent = None;
+            publish_native_attention(&app, &mut native_overview, &overview);
             if shown.as_ref() != Some(&digest) || announced {
                 shown = Some(digest);
-                publish_native_attention(&app, &mut native_overview, &overview);
                 sent = Some(emit_overview(&app, overview, current.as_ref()));
             }
             labels.after_overview(current, sent);
@@ -401,7 +401,11 @@ pub struct ChatOverview<T> {
 }
 
 fn publish_native_attention(app: &AppHandle, previous: &mut Option<Overview>, overview: &Overview) {
-    if previous.as_ref() == Some(overview) {
+    if previous.as_ref().is_some_and(|saved| {
+        saved.app_icon == overview.app_icon
+            && saved.tray_attention == overview.tray_attention
+            && saved.working == overview.working
+    }) {
         return;
     }
     tray::update_chat_overview(app, overview);

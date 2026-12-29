@@ -19,7 +19,7 @@ pub const TRAY_ID: &str = "ticketd-tray";
 
 /// Emitted when the tray asks to open or toggle Quick Capture (consumed by Slice 3).
 pub const QUICK_CAPTURE_EVENT: &str = "ticketd://quick-capture-requested";
-/// Emitted to `"main"` when the tray navigates to Chats or a Settings section.
+/// Emitted to `"main"` when the tray navigates to Inbox, Chats, or Settings.
 pub const OPEN_DESTINATION_EVENT: &str = "ticketd://open-destination";
 
 const MENU_QUICK_CAPTURE: &str = "tray-quick-capture";

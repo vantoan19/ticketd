@@ -298,7 +298,7 @@ export function TodayTodo({
               ref={titleEditor}
               form={editId}
               aria-label={`Edit ${title}`}
-              className="min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+              className="field-sizing-content min-w-0 resize-none rounded-sm bg-transparent py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring"
               rows={Math.min(4, draft.words.split("\n").length)}
               value={draft.words}
               readOnly={!canEdit}

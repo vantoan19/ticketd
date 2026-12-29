@@ -160,7 +160,6 @@ export function attentionRows(
     } as const;
     if (deferred(row)) continue;
     completed.push(row);
-    for (const reference of chatTickets(chat)) occupied.add(reference);
   }
   waiting.push(
     ...runs.filter(

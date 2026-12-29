@@ -99,7 +99,9 @@ impl Workspace {
             return Err(invalid("the ticket is no longer available to start"));
         }
         if let super::TodayBucket::Date(day) = todo.bucket
-            && super::load_tick(&self.connection, &todo.id, day)?.is_some_and(|tick| tick.done)
+            && self
+                .latest_tick(&todo)?
+                .is_some_and(|tick_day| tick_day >= day)
         {
             return Err(invalid("the to-do is already done"));
         }
