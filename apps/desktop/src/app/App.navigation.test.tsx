@@ -2597,7 +2597,10 @@ test("Open Chat on a Today planning reply opens the planning transcript", async 
     name: "Planning conversation",
   });
   fireEvent.click(within(planning).getByRole("button", { name: "Open Chat" }));
-  expect(await screen.findByText(reply)).toBeTruthy();
+  const transcript = await screen.findByRole("region", {
+    name: "Plan for Saturday",
+  });
+  expect(await within(transcript).findByText(reply)).toBeTruthy();
   expect(bridge.invoke).not.toHaveBeenCalledWith("show_ticket", {
     reference: chatId,
   });

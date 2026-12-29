@@ -2931,6 +2931,11 @@ function AppContent() {
                                                             record: null,
                                                           },
                                                         );
+                                                        chat.requestChat({
+                                                          kind: "open",
+                                                          chatId: id,
+                                                          retention: "active",
+                                                        });
                                                         break;
                                                       case "document":
                                                         setDocumentTarget({

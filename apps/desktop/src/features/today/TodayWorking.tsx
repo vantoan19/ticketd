@@ -32,7 +32,12 @@ export function TodayWorking({
   disabled: boolean;
   onOpenTicket?: ((reference: string) => void) | undefined;
 }) {
-  const [folded, setFolded] = useState(true);
+  const [hidden, setHidden] = useState<Set<string> | null>(null);
+  if (hidden === null && rows.length) {
+    setHidden(
+      new Set(rows.length > 7 ? rows.slice(5).map(({ key }) => key) : []),
+    );
+  }
   const [expanded, setExpanded] = useState<string>();
   const [focusOrder, setFocusOrder] = useState<string[]>();
   const [pending, setPending] = useState<string>();
@@ -53,7 +58,7 @@ export function TodayWorking({
   useEffect(() => {
     if (!focusWork || !requestedKey || handled.current === focusWork) return;
     handled.current = focusWork;
-    setFolded(false);
+    setHidden(new Set());
     const frame = requestAnimationFrame(() => {
       const row = [
         ...(list.current?.querySelectorAll<HTMLElement>("[data-work-key]") ??
@@ -71,7 +76,7 @@ export function TodayWorking({
         ...rows.filter(({ key }) => !focusOrder.includes(key)),
       ]
     : rows;
-  const visible = folded && rows.length > 7 ? ordered.slice(0, 5) : ordered;
+  const visible = ordered.filter(({ key }) => !hidden?.has(key));
   if (!rows.length) return null;
 
   async function perform(
@@ -121,11 +126,8 @@ export function TodayWorking({
         aria-label="Working now"
         ref={list}
         onFocus={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
+          if (!event.currentTarget.contains(event.relatedTarget))
             setFocusOrder(ordered.map(({ key }) => key));
-            // Keep the row being read visible if a new arrival crosses the fold threshold.
-            if (visible.length > 5) setFolded(false);
-          }
         }}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget))
@@ -404,7 +406,7 @@ export function TodayWorking({
         })}
       </ul>
       {visible.length < rows.length && (
-        <Button variant="ghost" size="sm" onClick={() => setFolded(false)}>
+        <Button variant="ghost" size="sm" onClick={() => setHidden(new Set())}>
           Show {rows.length - visible.length} more at work
         </Button>
       )}
