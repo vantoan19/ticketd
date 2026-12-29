@@ -74,8 +74,13 @@ pub(crate) async fn inspect_folder(
 ) -> Result<Vec<Tool>, SignInError> {
     tokio::time::timeout(
         Duration::from_secs(30),
-        inspect_inner(client, endpoint, None, |_, tools| async move { Ok(tools) })
-            .with_subscriber(NoSubscriber::default()),
+        inspect_inner(
+            client,
+            endpoint,
+            None,
+            async |_: &Peer<RoleClient>, tools| Ok(tools),
+        )
+        .with_subscriber(NoSubscriber::default()),
     )
     .await
     .map_err(|_| SignInError::Timeout)?
