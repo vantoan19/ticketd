@@ -36,6 +36,7 @@ function ApprovalButton({
   onPick: PickOption;
 }) {
   const key = shortcut(index);
+  const answering = selected === option.id;
   return (
     <Tooltip content={option.label} {...(key && { shortcut: key })}>
       <Button
@@ -48,8 +49,14 @@ function ApprovalButton({
         aria-keyshortcuts={key}
         onClick={() => onPick(option.id)}
       >
-        {option.label}
-        {selected === option.id && <Spinner size={12} aria-hidden />}
+        {answering ? (
+          <>
+            <span className="sr-only">{option.label}</span>
+            <Spinner size={12} aria-hidden />
+          </>
+        ) : (
+          option.label
+        )}
       </Button>
     </Tooltip>
   );
