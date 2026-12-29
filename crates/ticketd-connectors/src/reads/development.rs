@@ -159,7 +159,7 @@ impl Development {
 fn unavailable() -> ReadError {
     ReadError {
         code: "development_note_unavailable",
-        why: "The synthetic note is busy.",
+        why: "The synthetic note is busy.".into(),
         next: "Try a new call.",
     }
 }
