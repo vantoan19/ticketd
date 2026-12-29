@@ -230,7 +230,7 @@ impl PluginRegistry {
         Ok(approval)
     }
 
-    pub(super) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
+    pub(crate) fn program_approval_current(&self, plugin: &str, revision: &str) -> bool {
         let id = plugin.replace('.', "-");
         super::store::valid_id(&id)
             && self.approved.read_record(&id).is_ok_and(|bytes| {
