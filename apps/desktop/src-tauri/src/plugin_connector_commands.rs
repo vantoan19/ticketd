@@ -8,7 +8,9 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use ticketd_connectors::{BrowserSignIn, Linear, check_sign_in, reads::ReadBroker};
-use ticketd_core::connector_calls::{ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice};
+use ticketd_core::connector_calls::{
+    ConnectorToolKey, ConnectorToolSetting, RecentConnectorCall, ToolChoice,
+};
 use ticketd_core::connector_setup::{
     BrowserSignInError, PendingBrowserSignIn, PluginConnector, PluginConnectorId, ToolKind,
 };
@@ -38,7 +40,8 @@ fn list_plugin_connectors(
     let connectors = {
         let mut connectors = connectors;
         let mut development = PluginConnector::development();
-        development.last_used_at = open_workspace()?.connector_last_used_at(policy_connector(development.id))?;
+        development.last_used_at =
+            open_workspace()?.connector_last_used_at(policy_connector(development.id))?;
         connectors.push(development);
         connectors
     };
