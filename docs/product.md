@@ -102,6 +102,12 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   Secret Service. For a pasted Linear key, the connector shows the verified
   account and workspace. Disconnect removes the local sign-in. A locked
   keychain can delay deletion of the unlinked key until startup.
+- **Change outcomes:** The desktop owns a change after the command exits.
+  An equivalent call in the same turn can pick up the first outcome. A
+  missing or ambiguous service reply leaves a change **not confirmed**.
+  Check the item in the service before proposing a further change there.
+  Stop prevents new sends, and an already sent change retains its outcome.
+  Development builds include a synthetic change for testing.
 - **Portability:** Connector credentials and sign-in details stay out of sync,
   exports and backups. Restoring a backup preserves the sign-ins already on
   this computer. See [ADR 0074](adr/0074-keep-connector-sign-ins-on-this-computer.md).
