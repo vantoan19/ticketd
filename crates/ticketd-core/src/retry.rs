@@ -575,7 +575,7 @@ write_requests! {
         reference: String,
         due_at: Option<String>,
     } => {
-        workspace.set_reminder(&reference, due_at.as_deref())?;
+        workspace.set_desktop_reminder(&reference, due_at.as_deref(), chrono::Local)?;
         WriteResult::Reminder(workspace.reminder(&reference)?)
     },
     SetFollowing {

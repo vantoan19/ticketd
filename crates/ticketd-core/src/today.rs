@@ -1110,6 +1110,47 @@ impl Workspace {
             .collect()
     }
 
+    /// When the desktop changes an existing reminder's date, a joined to-do
+    /// follows it. Removing the reminder leaves the to-do in place.
+    pub(crate) fn set_desktop_reminder(
+        &mut self,
+        reference: &str,
+        due_at: Option<&str>,
+        zone: impl TimeZone,
+    ) -> Result<(), Error> {
+        let previous = self.reminder(reference)?;
+        self.set_reminder(reference, due_at)?;
+        let (Some(previous), Some(next)) = (previous, self.reminder(reference)?) else {
+            return Ok(());
+        };
+        let reminder_day = |instant: &str| {
+            let instant = DateTime::parse_from_rfc3339(instant)
+                .map_err(|_| invalid("the reminder time is invalid"))?;
+            today_date(instant.with_timezone(&zone).naive_local())
+        };
+        let before = reminder_day(&previous)?;
+        let after = reminder_day(&next)?;
+        if before == after {
+            return Ok(());
+        }
+        let id = TodayTarget::ticket(self.today_ticket_id(reference)?).todo_id()?;
+        let joined = load_todo(&self.connection, &id)?.is_some_and(|todo| {
+            todo.bucket == TodayBucket::Date(before) && todo.deleted_at.is_none()
+        }) && !load_tick(&self.connection, &id, before)?.is_some_and(|tick| tick.done);
+        if joined {
+            self.apply_today(TodayAction::Change {
+                row: id,
+                words: None,
+                note: None,
+                day: Some(TodayBucket::Date(after)),
+                tomorrow: false,
+                before: None,
+                after: None,
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn change_today_reminder(
         &mut self,
         change: TodayReminderChange,
