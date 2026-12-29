@@ -977,3 +977,211 @@ fn a_project_keeping_built_in_statuses_copies_those_names() {
     assert_eq!(status.name, "Todo");
     assert_eq!(status.color, TicketTagColor::Neutral);
 }
+
+#[test]
+fn a_multi_project_board_uses_the_shared_statuses_until_a_project_chooses_its_own() {
+    use ticketd_core::{BoardStatusScope, ProjectStatusSource, ProjectStatusSourceOutcome};
+
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    let another_path = world._dir.path().join("Another checkout");
+    std::fs::create_dir(&another_path).unwrap();
+    let another = world
+        .workspace
+        .create_project("Another", another_path.to_str().unwrap())
+        .unwrap()
+        .id;
+    let first = world.create("Shared first", true);
+    let second = world
+        .workspace
+        .create_ticket_in_project("Shared second", Some(&another))
+        .unwrap()
+        .reference;
+    for reference in [&first, &second] {
+        world.set(
+            reference,
+            TicketPatch {
+                project_status: Some("Next".into()),
+                ..Default::default()
+            },
+        );
+    }
+    let all = TicketFilter {
+        limit: 1,
+        ..Default::default()
+    };
+    let layout = world.workspace.board_status_layout(&all).unwrap();
+    assert_eq!(layout.scope, BoardStatusScope::Workspace);
+    let next = layout
+        .columns
+        .iter()
+        .find(|status| status.name == "Next")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(world.workspace.count_board(&all).unwrap().1[&next], 2);
+    let page = world.workspace.find_ticket_row_page(&all).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.next_offset, Some(1));
+
+    let project = TicketFilter {
+        project: Some(world.project.clone()),
+        ..all.clone()
+    };
+    let source = ProjectStatusSource::BuiltIn;
+    let preview = world
+        .workspace
+        .preview_project_status_source(&another, source)
+        .unwrap();
+    assert!(matches!(
+        world
+            .workspace
+            .change_project_status_source(&another, source, &preview)
+            .unwrap(),
+        ProjectStatusSourceOutcome::Applied(_)
+    ));
+    assert_eq!(
+        world.workspace.board_status_layout(&all).unwrap().scope,
+        BoardStatusScope::Kinds
+    );
+    assert!(world.workspace.count_board(&all).unwrap().1.is_empty());
+    assert_eq!(
+        world.workspace.board_status_layout(&project).unwrap().scope,
+        BoardStatusScope::Workspace
+    );
+    assert_eq!(world.workspace.count_board(&project).unwrap().1[&next], 1);
+}
+
+#[test]
+fn archived_private_tickets_keep_their_cards_and_their_own_fallback_totals() {
+    use ticketd_core::BoardStatusScope;
+
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    let shared = world.create("Shared", false);
+    world.set(
+        &shared,
+        TicketPatch {
+            project_status: Some("Next".into()),
+            ..Default::default()
+        },
+    );
+    world.add("Local", Status::Todo);
+    let archived = world.create("Archived", true);
+    world.set(
+        &archived,
+        TicketPatch {
+            project_status: Some("Local".into()),
+            ..Default::default()
+        },
+    );
+    world
+        .workspace
+        .set_project_archived(&world.project, true)
+        .unwrap();
+
+    let all = TicketFilter {
+        order: TicketOrder::Workflow,
+        limit: 1,
+        ..Default::default()
+    };
+    let summary = world.workspace.count_board_with_layout(&all).unwrap();
+    assert_eq!(summary.layout.scope, BoardStatusScope::Workspace);
+    assert_eq!(summary.counts.todo, 2);
+    assert_eq!(summary.unmapped_statuses.todo, 1);
+    let next = summary
+        .layout
+        .columns
+        .iter()
+        .find(|status| status.name == "Next")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(summary.project_statuses[&next], 1);
+    let head = world.workspace.find_ticket_row_page(&all).unwrap();
+    assert_eq!(head.rows[0].reference, shared);
+    assert_eq!(head.next_offset, Some(1));
+
+    let fallback = TicketFilter {
+        status: Some(Status::Todo),
+        board_unmapped_status: true,
+        ..all.clone()
+    };
+    let page = world.workspace.find_ticket_row_page(&fallback).unwrap();
+    assert_eq!(page.rows[0].reference, archived);
+    assert_eq!(page.rows[0].project_status.as_ref().unwrap().name, "Local");
+    assert_eq!(page.next_offset, None);
+    assert_eq!(
+        world
+            .workspace
+            .count_board_with_layout(&fallback)
+            .unwrap()
+            .counts
+            .todo,
+        1
+    );
+    let exact = TicketFilter {
+        project_statuses: vec![next],
+        ..all
+    };
+    assert_eq!(
+        world.workspace.find_ticket_rows(&exact).unwrap()[0].reference,
+        shared
+    );
+}
+
+#[test]
+fn a_plan_chooses_its_layout_from_every_non_trashed_member_even_off_the_page() {
+    use ticketd_core::BoardStatusScope;
+
+    let mut world = world();
+    world
+        .workspace
+        .add_workspace_status("Next", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap();
+    world.add("Local", Status::Todo);
+    let private = world.create("Private Plan member", true);
+    let shared = world.create("Visible member", false);
+    world.set(
+        &shared,
+        TicketPatch {
+            project_status: Some("Next".into()),
+            ..Default::default()
+        },
+    );
+    let plan = world.workspace.create_plan("Delivery").unwrap();
+    world
+        .workspace
+        .set_plan(&private, Some(&plan.id), None)
+        .unwrap();
+    world
+        .workspace
+        .set_plan(&shared, Some(&plan.id), None)
+        .unwrap();
+
+    let filter = TicketFilter {
+        plan: Some(plan.id),
+        query: "Visible".into(),
+        limit: 1,
+        ..Default::default()
+    };
+    let summary = world.workspace.count_board_with_layout(&filter).unwrap();
+    assert_eq!(summary.layout.scope, BoardStatusScope::Kinds);
+    assert_eq!(summary.counts.total(), 1);
+    assert!(summary.project_statuses.is_empty());
+    world.workspace.set_trashed(&private, true, None).unwrap();
+    let summary = world.workspace.count_board_with_layout(&filter).unwrap();
+    assert_eq!(summary.layout.scope, BoardStatusScope::Workspace);
+    assert_eq!(summary.counts.total(), 1);
+    assert_eq!(summary.project_statuses.values().sum::<u64>(), 1);
+    assert_eq!(
+        world.workspace.find_ticket_rows(&filter).unwrap()[0].reference,
+        shared
+    );
+}

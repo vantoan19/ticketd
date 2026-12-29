@@ -220,7 +220,10 @@ mod projects;
 mod relationships;
 pub use relationships::RelationshipKind;
 mod status_columns;
-pub use status_columns::{ProjectStatusCatalog, ProjectStatusColumn, ProjectStatusSource};
+pub use status_columns::{
+    BoardStatusLayout, BoardStatusScope, BoardStatusSummary, ProjectStatusCatalog,
+    ProjectStatusColumn, ProjectStatusSource,
+};
 mod statuses;
 pub use statuses::{
     ProjectStatus, ProjectStatusEdit, ProjectStatusRef, ProjectStatusRemovalPreview,

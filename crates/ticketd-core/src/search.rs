@@ -80,6 +80,9 @@ pub struct TicketFilter {
     pub workspace_status_scope: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
+    /// Keep only tickets of the selected kind outside the Board's named status groups.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub board_unmapped_status: bool,
     /// Project statuses by ID; a ticket passes with the kind above or one of these.
     pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
@@ -107,6 +110,7 @@ impl Default for TicketFilter {
             workspace_status_scope: false,
             plan: None,
             status: None,
+            board_unmapped_status: false,
             project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
@@ -397,12 +401,9 @@ fn order_by(
 ) -> Result<String, Error> {
     Ok(match filter.order {
         TicketOrder::Newest => format!(" ORDER BY {}", sorted.order),
-        TicketOrder::Workflow => crate::statuses::workflow_order_sql(
-            connection,
-            filter.project.as_deref(),
-            filter.unlinked,
-            &sorted.order,
-        )?,
+        TicketOrder::Workflow => {
+            crate::status_columns::workflow_order_sql(connection, filter, &sorted.order)?
+        }
     })
 }
 
@@ -487,11 +488,7 @@ impl Workspace {
             values.push(plan.clone().into());
         }
         if filter.status.is_some() || !filter.project_statuses.is_empty() {
-            let (any, more) = crate::status_columns::condition(
-                &self.connection,
-                filter.status,
-                &filter.project_statuses,
-            )?;
+            let (any, more) = crate::status_columns::condition(&self.connection, filter)?;
             sql.push_str(&any);
             values.extend(more);
         }

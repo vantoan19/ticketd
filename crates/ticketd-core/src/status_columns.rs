@@ -39,17 +39,180 @@ pub struct ProjectStatusCatalog {
     pub project_statuses: BTreeMap<String, Vec<ProjectStatusColumn>>,
 }
 
+/// Which workflow provides the groups and columns for a ticket view.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardStatusScope {
+    Workspace,
+    Project,
+    Kinds,
+}
+
+/// The effective status definitions of a Board or grouped list.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardStatusLayout {
+    pub scope: BoardStatusScope,
+    pub columns: Vec<ProjectStatusColumn>,
+}
+
+/// Counts and the layout they describe, read in a single snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BoardStatusSummary {
+    pub counts: StatusCounts,
+    pub project_statuses: BTreeMap<String, u64>,
+    pub unmapped_statuses: StatusCounts,
+    pub layout: BoardStatusLayout,
+}
+
+fn board_scope(connection: &Connection, filter: &TicketFilter) -> Result<BoardStatusScope, Error> {
+    if filter.unlinked || filter.workspace_status_scope {
+        return Ok(BoardStatusScope::Workspace);
+    }
+    if let Some(project) = &filter.project {
+        return Ok(match project_source(connection, project)? {
+            ProjectStatusSource::Workspace => BoardStatusScope::Workspace,
+            ProjectStatusSource::Private => BoardStatusScope::Project,
+            ProjectStatusSource::BuiltIn => BoardStatusScope::Kinds,
+        });
+    }
+    let owner = owner_sql("p.project_id");
+    let mixed: bool =
+        if let Some(plan) = &filter.plan {
+            crate::plans::get(connection, plan)?;
+            connection
+                .prepare_cached(&format!(
+                    "SELECT EXISTS (SELECT 1 FROM (
+                SELECT DISTINCT project_id FROM tickets
+                   WHERE plan_id = ?1 AND trashed = 0 AND project_id IS NOT NULL
+            ) p WHERE {owner} IS NOT NULL)"
+                ))?
+                .query_row([plan], |row| row.get(0))?
+        } else {
+            connection.prepare_cached(&format!(
+            "SELECT EXISTS (SELECT 1 FROM projects p WHERE p.archived = 0 AND {} IS NOT NULL)",
+            owner_sql("p.id")
+        ))?.query_row([], |row| row.get(0))?
+        };
+    Ok(if mixed {
+        BoardStatusScope::Kinds
+    } else {
+        BoardStatusScope::Workspace
+    })
+}
+
+fn board_layout(
+    connection: &Connection,
+    filter: &TicketFilter,
+) -> Result<BoardStatusLayout, Error> {
+    let scope = board_scope(connection, filter)?;
+    let owner = match scope {
+        BoardStatusScope::Workspace => None,
+        BoardStatusScope::Project => filter.project.as_deref(),
+        BoardStatusScope::Kinds => {
+            return Ok(BoardStatusLayout {
+                scope,
+                columns: Vec::new(),
+            });
+        }
+    };
+    let columns = columns(connection, ColumnScope::Owner(owner))?
+        .remove(&owner.map(str::to_owned))
+        .unwrap_or_default();
+    Ok(BoardStatusLayout { scope, columns })
+}
+
+// Evaluate non-Workspace owners once per query. All tickets can still show
+// archived Project tickets outside the workflow given to the view's active Projects.
+fn outside_workspace_sql() -> String {
+    format!(
+        "COALESCE(t.project_id IN (SELECT p.id FROM projects p WHERE {} IS NOT NULL), 0)",
+        owner_sql("p.id")
+    )
+}
+
+fn unmapped_condition(
+    connection: &Connection,
+    filter: &TicketFilter,
+    kind: Status,
+) -> Result<String, Error> {
+    let scope = board_scope(connection, filter)?;
+    let applies = match scope {
+        BoardStatusScope::Workspace => outside_workspace_sql(),
+        BoardStatusScope::Project => "0".to_owned(),
+        BoardStatusScope::Kinds => return Ok(String::new()),
+    };
+    let owner = if scope == BoardStatusScope::Project {
+        filter.project.as_deref()
+    } else {
+        None
+    };
+    let named: bool = connection
+        .prepare_cached(&format!("SELECT {} IS NOT NULL", default_sql("?1", "?2")))?
+        .query_row((owner, kind.to_string()), |row| row.get(0))?;
+    Ok(if named {
+        format!(" AND {applies}")
+    } else {
+        String::new()
+    })
+}
+
+/// Order named groups inside a kind using the layout loaded for this read.
+pub(crate) fn workflow_order_sql(
+    connection: &Connection,
+    filter: &TicketFilter,
+    inside_kind: &str,
+) -> Result<String, Error> {
+    let layout = board_layout(connection, filter)?;
+    let kind_order = Status::workflow_order_sql("t.status");
+    if layout.columns.is_empty() {
+        return Ok(format!(" ORDER BY {kind_order}, {inside_kind}"));
+    }
+    let mut explicit = String::from("CASE t.project_status_id");
+    let mut implicit = String::from("CASE t.status");
+    for (position, column) in layout.columns.iter().enumerate() {
+        let id = column.id.replace('\'', "''");
+        explicit.push_str(&format!(" WHEN '{id}' THEN {position}"));
+        if column.default {
+            implicit.push_str(&format!(" WHEN '{}' THEN {position}", column.kind));
+        }
+    }
+    let fallback = layout.columns.len();
+    explicit.push_str(&format!(" ELSE {fallback} END"));
+    implicit.push_str(&format!(" ELSE {fallback} END"));
+    let implicit = if layout.scope == BoardStatusScope::Workspace
+        && filter.project.is_none()
+        && !filter.unlinked
+        && filter.plan.is_none()
+    {
+        format!(
+            "CASE WHEN {} THEN {fallback} ELSE {implicit} END",
+            outside_workspace_sql()
+        )
+    } else {
+        implicit
+    };
+    Ok(format!(
+        " ORDER BY {kind_order}, CASE WHEN t.project_status_id IS NULL THEN {implicit} ELSE {explicit} END, {inside_kind}"
+    ))
+}
+
 /// The condition "has this kind, or shows one of these statuses", over `tickets t`. Each
 /// status is read once here, so no ticket is looked up to find what it shows.
 pub(crate) fn condition(
     connection: &Connection,
-    status: Option<Status>,
-    project_statuses: &[String],
+    filter: &TicketFilter,
 ) -> Result<(String, Vec<Value>), Error> {
     let mut any = Vec::new();
     let mut values: Vec<Value> = Vec::new();
-    if let Some(status) = status {
-        any.push("t.status = ?".to_owned());
+    if let Some(status) = filter.status {
+        let unmapped = if filter.board_unmapped_status {
+            unmapped_condition(connection, filter, status)?
+        } else {
+            String::new()
+        };
+        any.push(format!("(t.status = ?{unmapped})"));
         values.push(status.to_string().into());
     }
     let mut read = connection.prepare_cached(&format!(
@@ -57,7 +220,7 @@ pub(crate) fn condition(
           WHERE s.id = ?1 AND s.trashed = 0",
         default_sql("s.project_id", "s.kind")
     ))?;
-    for id in project_statuses {
+    for id in &filter.project_statuses {
         let found = read
             .query_row([id], |row| {
                 Ok((
@@ -189,52 +352,98 @@ impl Workspace {
         })
     }
 
-    /// [`Workspace::count_tickets`], and when the filter names one Project that has its
-    /// own statuses, how many of those tickets show each.
+    /// Status groups for an entire view, independent of its page and non-scope filters.
+    pub fn board_status_layout(&self, filter: &TicketFilter) -> Result<BoardStatusLayout, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            board_layout(connection, filter)
+        })
+    }
+
+    /// The kind counts and exact named counts for the entire filtered result.
     pub fn count_board(
         &self,
         filter: &TicketFilter,
     ) -> Result<(StatusCounts, BTreeMap<String, u64>), Error> {
+        let summary = self.count_board_with_layout(filter)?;
+        Ok((summary.counts, summary.project_statuses))
+    }
+
+    /// Read the counts and their effective status layout together.
+    pub fn count_board_with_layout(
+        &self,
+        filter: &TicketFilter,
+    ) -> Result<BoardStatusSummary, Error> {
         self.read(|workspace| {
-            let mut shown = BTreeMap::new();
-            let own = if filter.project.is_some() || filter.unlinked {
-                let owner = owner_of(&workspace.connection, filter.project.as_deref())?;
-                columns(&workspace.connection, ColumnScope::Owner(owner.as_deref()))?.remove(&owner)
-            } else {
-                None
-            };
-            let Some(own) = own else {
-                return Ok((workspace.count_tickets(filter)?, shown));
-            };
-            // One pass gives both the kinds' counts and the statuses'.
+            let layout = board_layout(&workspace.connection, filter)?;
+            let mut project_statuses = BTreeMap::new();
+            if layout.columns.is_empty() {
+                let counts = workspace.count_tickets(filter)?;
+                return Ok(BoardStatusSummary {
+                    counts,
+                    project_statuses,
+                    unmapped_statuses: counts,
+                    layout,
+                });
+            }
             let mut counts = StatusCounts::default();
+            let mut unmapped_statuses = StatusCounts::default();
             let (conditions, values) = workspace.filter_conditions(filter)?;
+            let no_default = if layout.scope == BoardStatusScope::Workspace
+                && filter.project.is_none()
+                && !filter.unlinked
+                && filter.plan.is_none()
+            {
+                format!(
+                    "t.project_status_id IS NULL AND {}",
+                    outside_workspace_sql()
+                )
+            } else {
+                "0".to_owned()
+            };
+            // Group stored pairs before turning implicit statuses into their defaults.
             let mut statement = workspace.connection.prepare_cached(&format!(
-                "SELECT t.project_status_id, t.status, COUNT(*) FROM tickets t
-                  WHERE t.trashed = 0{conditions} GROUP BY t.status, t.project_status_id"
+                "SELECT t.project_status_id, t.status, COUNT(*), ({no_default}) AS no_default
+                   FROM tickets t WHERE t.trashed = 0{conditions}
+                   GROUP BY t.status, t.project_status_id, no_default"
             ))?;
-            let rows = statement
-                .query_map(params_from_iter(values), |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, u64>(2)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            for (id, kind, count) in rows {
+            let rows = statement.query_map(params_from_iter(values), |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, u64>(2)?,
+                    row.get::<_, bool>(3)?,
+                ))
+            })?;
+            let by_id: BTreeMap<_, _> = layout
+                .columns
+                .iter()
+                .map(|column| (column.id.as_str(), column.kind))
+                .collect();
+            for row in rows {
+                let (id, kind, count, no_default) = row?;
                 let kind: Status = kind.parse()?;
                 counts.add(kind, count);
-                let id = id.or_else(|| {
-                    own.iter()
+                let status = match id.as_deref() {
+                    Some(id) => (by_id.get(id) == Some(&kind)).then_some(id),
+                    None if !no_default => layout
+                        .columns
+                        .iter()
                         .find(|status| status.default && status.kind == kind)
-                        .map(|status| status.id.clone())
-                });
-                if let Some(id) = id {
-                    *shown.entry(id).or_default() += count;
+                        .map(|status| status.id.as_str()),
+                    None => None,
+                };
+                if let Some(id) = status {
+                    *project_statuses.entry(id.to_owned()).or_default() += count;
+                } else {
+                    unmapped_statuses.add(kind, count);
                 }
             }
-            Ok((counts, shown))
+            Ok(BoardStatusSummary {
+                counts,
+                project_statuses,
+                unmapped_statuses,
+                layout,
+            })
         })
     }
 

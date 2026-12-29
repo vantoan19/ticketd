@@ -185,34 +185,6 @@ pub(crate) fn ref_sql(row: &str) -> String {
     )
 }
 
-/// The `ORDER BY` of a ticket list in workflow order, over the ticket row `t`: the kinds in
-/// their order, then `inside_kind`. A list of one Project that has its own statuses also keeps
-/// their order inside each kind.
-pub(crate) fn workflow_order_sql(
-    connection: &Connection,
-    project: Option<&str>,
-    unlinked: bool,
-    inside_kind: &str,
-) -> Result<String, Error> {
-    let own = (project.is_some() || unlinked)
-        && connection.prepare_cached(&format!(
-            "SELECT EXISTS(SELECT 1 FROM project_statuses WHERE project_id IS {} AND trashed = 0)",
-            owner_sql("?1")
-        ))?.query_row([project], |row| row.get(0))?;
-    let inside = if own {
-        let shown = shown_sql("t");
-        format!(
-            ", (SELECT ps_o.position FROM project_statuses ps_o WHERE ps_o.id = {shown}), {shown}"
-        )
-    } else {
-        String::new()
-    };
-    Ok(format!(
-        " ORDER BY {}{inside}, {inside_kind}",
-        Status::workflow_order_sql("t.status")
-    ))
-}
-
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS project_statuses (
