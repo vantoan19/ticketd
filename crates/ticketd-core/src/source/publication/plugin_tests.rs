@@ -374,14 +374,23 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
     let authorized = start(&mut workspace).unwrap();
     assert!(authorized.approval.is_none());
     fs::write(tracker.data.join("mode"), "lost").unwrap();
-    let forward = |write: &mut dyn FnMut()| {
+    let contender =
+        rusqlite::Connection::open(tracker.root.path().join("workspace.sqlite3")).unwrap();
+    contender.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let contender = std::sync::Arc::new(std::sync::Mutex::new(contender));
+    let forward = move |write: &mut dyn FnMut()| {
+        let contender = contender.lock().unwrap();
+        crate::write_scope::begin_immediate(&contender)
+            .unwrap()
+            .rollback()
+            .unwrap();
         write();
         true
     };
     assert!(matches!(
         authorized
             .publication
-            .publish(store, &engine, || false, forward),
+            .publish(store, &engine, || false, forward.clone()),
         Err(crate::Error::Publication(
             super::PublicationError::Unresolved { .. }
         ))
