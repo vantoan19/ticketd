@@ -25,7 +25,7 @@ use crate::plugins::store::{
 pub(super) use crate::plugins::store::{folder_digest, read_limited};
 use crate::source::{
     CONTRACT_VERSION, ConfigValues, ConformanceOptions, ConformanceReport, Engine,
-    ExtensionLifecycleFailure, conformance,
+    ExtensionLifecycleFailure, conformance, plugin_tickets::PluginSource,
 };
 
 pub(super) const MANIFEST: &str = "ticketd-source.json";
@@ -90,6 +90,7 @@ pub(in crate::source) struct RegistryApprovals {
     store: Store,
     host: Arc<Host>,
     entries: BTreeMap<String, Approval>,
+    plugins: BTreeMap<String, PluginSource>,
 }
 
 pub(in crate::source) enum ApprovalRejection<'a> {
@@ -111,7 +112,7 @@ impl ApprovalRejection<'_> {
 /// write, and never call an adapter while this guard is held.
 pub(in crate::source) struct ExtensionApprovals<'a> {
     approvals: Option<&'a RegistryApprovals>,
-    lock: Result<Option<File>, SourceError>,
+    lock: Result<(Option<File>, Option<File>), SourceError>,
 }
 
 impl<'a> ExtensionApprovals<'a> {
@@ -119,17 +120,28 @@ impl<'a> ExtensionApprovals<'a> {
         approvals: Option<&'a RegistryApprovals>,
         providers: impl IntoIterator<Item = &'p str>,
     ) -> Self {
-        let approvals = approvals.filter(|approvals| {
-            providers
-                .into_iter()
-                .any(|provider| approvals.entries.contains_key(provider))
-        });
-        Self {
-            approvals,
-            lock: approvals
-                .map(|a| approval_lock(&a.store, false))
-                .transpose(),
+        let mut extensions = false;
+        let mut plugins = false;
+        if let Some(registry) = approvals {
+            for provider in providers {
+                extensions |= registry.entries.contains_key(provider);
+                plugins |= registry.plugins.contains_key(provider);
+            }
         }
+        let approvals = approvals.filter(|_| extensions || plugins);
+        let lock = (|| {
+            let Some(registry) = approvals else {
+                return Ok((None, None));
+            };
+            let extension_lock = extensions
+                .then(|| approval_lock(&registry.store, false))
+                .transpose()?;
+            let plugin_lock = plugins
+                .then(|| approval_lock(&registry.store.plugin_store(), false))
+                .transpose()?;
+            Ok((extension_lock, plugin_lock))
+        })();
+        Self { approvals, lock }
     }
 
     pub(in crate::source) fn require(
@@ -157,6 +169,19 @@ impl<'a> ExtensionApprovals<'a> {
         let Some(registry) = self.approvals else {
             return Ok(());
         };
+        if let Some(plugin) = registry.plugins.get(provider) {
+            self.lock.as_ref().map_err(ApprovalRejection::LockFailed)?;
+            let plugins = crate::plugins::PluginRegistry::new(registry.store.clone());
+            return if plugins.program_approval_current(
+                &plugin.plugin,
+                &plugin.revision,
+                plugin.generation,
+            ) {
+                Ok(())
+            } else {
+                Err(ApprovalRejection::Retired(retired_approval_error(provider)))
+            };
+        }
         let Some(approval) = registry.entries.get(provider) else {
             return Ok(());
         };
@@ -556,6 +581,7 @@ struct Record {
 
 struct Cache {
     files: BTreeMap<PathBuf, Vec<u8>>,
+    plugin_files: BTreeMap<PathBuf, Vec<u8>>,
     engine: Engine,
     development: BTreeSet<String>,
 }
@@ -569,6 +595,20 @@ pub struct ExtensionRegistry {
 }
 
 impl Engine {
+    pub(in crate::source) fn plugin_source(&self, provider: &str) -> Option<&PluginSource> {
+        self.extension_approvals()?.plugins.get(provider)
+    }
+
+    /// Name of the plugin that brings this ticket source.
+    pub fn plugin_source_name(&self, provider: &str) -> Option<&str> {
+        Some(&self.plugin_source(provider)?.name)
+    }
+
+    /// Exact plugin approval shown when opening a ticket source.
+    pub fn plugin_source_revision(&self, provider: &str) -> Option<&str> {
+        Some(&self.plugin_source(provider)?.revision)
+    }
+
     /// Return the approval that supplied this Engine's source description.
     pub fn extension_state(&self, provider: &str) -> Result<Option<ExtensionState>, SourceError> {
         self.extension_approvals()
@@ -652,6 +692,7 @@ impl ExtensionRegistry {
             host: Arc::new(Host::default()),
             cache: Mutex::new(Cache {
                 files: BTreeMap::new(),
+                plugin_files: BTreeMap::new(),
                 engine: Engine::builtin(),
                 development: BTreeSet::new(),
             }),
@@ -676,7 +717,12 @@ impl ExtensionRegistry {
     pub fn engine(&self) -> Result<Engine, SourceError> {
         let mut cache = self.cache.lock().unwrap_or_else(|error| error.into_inner());
         let files = self.store.record_files().map_err(storage_error)?;
-        if files != cache.files {
+        let plugin_files = self
+            .store
+            .plugin_store()
+            .record_files()
+            .map_err(storage_error)?;
+        if files != cache.files || plugin_files != cache.plugin_files {
             self.host.observe_retirements();
             let mut engine = Engine::builtin();
             let mut approvals = BTreeMap::new();
@@ -701,15 +747,36 @@ impl ExtensionRegistry {
                     }
                 }
             }
-            if !approvals.is_empty() {
+            let mut plugin_sources = BTreeMap::new();
+            let plugins = self.plugins();
+            for plugin in plugins
+                .list()
+                .map_err(|_| SourceError::Unavailable("Could not load plugin approvals.".into()))?
+            {
+                let Some(source) = PluginSource::new(plugins.clone(), &plugin) else {
+                    continue;
+                };
+                match engine.register_source(Box::new(source.clone())) {
+                    Ok(()) => {
+                        plugin_sources.insert(source.provider.clone(), source);
+                    }
+                    Err(error) => tracing::warn!(
+                        error_kind = error.code(),
+                        "could not load plugin ticket source"
+                    ),
+                }
+            }
+            if !approvals.is_empty() || !plugin_sources.is_empty() {
                 engine.set_extension_approvals(RegistryApprovals {
                     store: self.store.clone(),
                     host: self.host.clone(),
                     entries: approvals,
+                    plugins: plugin_sources,
                 });
             }
             *cache = Cache {
                 files,
+                plugin_files,
                 engine,
                 development,
             };
@@ -730,7 +797,7 @@ impl ExtensionRegistry {
             .map(|approval| &approval.launch);
         let expected = match launch {
             Some(launch) if !launch.is_bundled() => Some(launch.approval_revision()?),
-            _ => None,
+            _ => engine.plugin_source_revision(provider).map(str::to_owned),
         };
         if approval_revision != expected.as_deref() {
             return Err(retired_approval_error(provider));

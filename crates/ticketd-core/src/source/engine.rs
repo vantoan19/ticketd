@@ -554,7 +554,11 @@ impl Engine {
                 }
             }
             Err(SourceError::Protocol(
-                "discovery returned too many pages".into(),
+                if self.plugin_source_name(provider).is_some() {
+                    "Discovery reached 200 pages. Choose fewer places or narrow the scope in the plugin's settings."
+                } else {
+                    "discovery returned too many pages"
+                }.into(),
             ))
         })
     }

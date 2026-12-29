@@ -178,6 +178,14 @@ impl Keys {
         rows::source_references(db, id)
     }
 
+    pub(crate) fn link_source_references(
+        db: &Connection,
+        id: &str,
+        references: &References,
+    ) -> Result<(), Error> {
+        rows::save_source_references(db, id, references)
+    }
+
     // The revision check and the reference switch share a transaction. Staging
     // uses a separate committed write, so recovery can see every attempted put.
     pub(crate) fn save(

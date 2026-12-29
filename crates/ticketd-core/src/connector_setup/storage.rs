@@ -5,6 +5,8 @@ use crate::Error;
 
 use super::{API_KEY, BROWSER_GRANT, Binding, ConnectorFailure, ConnectorId, Snapshot};
 
+const PROGRAM_KEY: &str = "program-key:";
+
 pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error> {
     // Read the revision, account, tool inventory, destination and reference in
     // a single SQLite snapshot without opening a transaction across service I/O.
@@ -38,6 +40,16 @@ pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error>
                 snapshot.binding =
                     Some(serde_json::from_str(&binding).map_err(|_| ConnectorFailure::Damaged)?);
             }
+            ("program", None, Some(program)) => {
+                snapshot.program =
+                    Some(serde_json::from_str(&program).map_err(|_| ConnectorFailure::Damaged)?);
+            }
+            (field, Some(reference), None) if field.starts_with(PROGRAM_KEY) => {
+                snapshot.program_keys.insert(
+                    field[PROGRAM_KEY.len()..].to_owned(),
+                    Uuid::parse_str(&reference).map_err(|_| ConnectorFailure::Damaged)?,
+                );
+            }
             _ => return Err(ConnectorFailure::Damaged.into()),
         }
     }
@@ -61,6 +73,18 @@ pub(super) fn read(db: &Connection, id: &ConnectorId) -> Result<Snapshot, Error>
             return Err(ConnectorFailure::Damaged.into());
         }
     } else if snapshot.address.is_some() {
+        return Err(ConnectorFailure::Damaged.into());
+    }
+    if snapshot.program.is_some() {
+        if snapshot.reference.is_some()
+            || snapshot
+                .binding
+                .as_ref()
+                .is_none_or(|binding| binding.folder.is_none())
+        {
+            return Err(ConnectorFailure::Damaged.into());
+        }
+    } else if !snapshot.program_keys.is_empty() {
         return Err(ConnectorFailure::Damaged.into());
     }
     Ok(snapshot)
@@ -90,4 +114,40 @@ pub(super) fn replace(
         )?;
     }
     Ok(())
+}
+
+pub(super) fn replace_program(
+    db: &Connection,
+    id: &ConnectorId,
+    address: &str,
+    binding: &Binding,
+    program: &super::program::ProgramBinding,
+    references: &crate::keys::References,
+) -> Result<(), Error> {
+    replace(db, id, address, binding, None)?;
+    db.execute(
+        "INSERT INTO connector_sign_ins (connector, address, field, plain) VALUES (?1, ?2, 'program', ?3)",
+        params![id.as_str(), address, serde_json::to_string(program)?],
+    )?;
+    let mut insert = db.prepare_cached(
+        "INSERT INTO connector_sign_ins (connector, address, field, reference) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (field, reference) in references {
+        insert.execute(params![
+            id.as_str(),
+            address,
+            format!("{PROGRAM_KEY}{field}"),
+            reference.to_string()
+        ])?;
+    }
+    Ok(())
+}
+
+impl Snapshot {
+    pub(super) fn into_references(self) -> Vec<Uuid> {
+        self.reference
+            .into_iter()
+            .chain(self.program_keys.into_values())
+            .collect()
+    }
 }
