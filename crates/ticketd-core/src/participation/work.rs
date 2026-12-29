@@ -1,14 +1,18 @@
 //! What saved Agents were asked on this computer, and what went with each message.
 //! Reads only: listing work never starts, resumes or marks anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::OnceLock;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::types::Type;
 use serde::Serialize;
+use uuid::Uuid;
 
-use super::{AgentRequest, MEMORY_SECTION, stored_row};
+use super::{AgentRequest, MEMORY_SECTION, ViewHints, stored_row};
 use crate::chats::addressing::ParticipantKey;
-use crate::{ContextSectionKind, DiscussionSource, DiscussionSourceKind, Error, Workspace};
+use crate::{
+    ContextSectionKind, DiscussionSource, DiscussionSourceKind, Error, MemoryScope, Workspace,
+};
 
 /// A person's question to a saved Agent, with the place it was asked from.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -44,34 +48,150 @@ pub struct MessageReference {
     pub memory: Option<String>,
 }
 
+fn memory_revision(text: &str, project_id: Option<String>, all_projects: bool) -> String {
+    let scope = match (project_id, all_projects) {
+        (Some(project_id), false) => Some(MemoryScope::Project { project_id }),
+        (None, true) => Some(MemoryScope::AllProjects),
+        _ => None,
+    };
+    let content = serde_json::json!([text, scope]).to_string();
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, content.as_bytes()).to_string()
+}
+
 impl Workspace {
     /// The latest questions to saved Agents from discussions on this computer, newest first.
     pub fn agent_work(&self, limit: u32) -> Result<Vec<AgentWork>, Error> {
+        static SQL: OnceLock<String> = OnceLock::new();
+        let sql = SQL.get_or_init(|| {
+            format!(
+                "SELECT {cols},
+                        r.created_at,
+                        r.resume_command IS NOT NULL,
+                        r.resumed_turn_id,
+                        ro.outcome,
+                        c.queue_paused,
+                        disc.source_kind,
+                        disc.source_id,
+                        disc.quote,
+                        CASE disc.source_kind
+                            WHEN 'document' THEN CASE WHEN d.id IS NOT NULL THEN COALESCE(d.title, {heading}) END
+                            WHEN 'ticket' THEN t.title
+                            WHEN 'ticket_update' THEN t.title
+                            WHEN 'attachment' THEN att.display_name
+                            WHEN 'plan' THEN p.name
+                            WHEN 'artifact' THEN art.title
+                        END,
+                        t.reference
+                 FROM (
+                     SELECT rowid AS ord, id, discussion_id, agent_id, agent_name, chat_id,
+                            question, excluded, approved, question_entry_id, answer_entry_id,
+                            stopped, generation, given_entry_id, created_at, resume_command,
+                            resumed_turn_id
+                     FROM agent_requests
+                     ORDER BY rowid DESC
+                     LIMIT ?1
+                 ) r
+                 LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 LEFT JOIN chats c ON c.id = r.chat_id
+                 LEFT JOIN discussions disc ON disc.id = r.discussion_id
+                 LEFT JOIN documents d ON disc.source_kind = 'document' AND d.id = disc.source_id
+                 LEFT JOIN tickets t ON t.id = CASE disc.source_kind
+                     WHEN 'ticket' THEN disc.source_id
+                     WHEN 'ticket_update' THEN CASE WHEN instr(disc.source_id, '/') > 0
+                                                    THEN substr(disc.source_id, 1, instr(disc.source_id, '/') - 1) END
+                 END
+                 LEFT JOIN attachments att ON disc.source_kind = 'attachment' AND att.id = disc.source_id
+                 LEFT JOIN plans p ON disc.source_kind = 'plan' AND p.id = disc.source_id
+                 LEFT JOIN artifacts art ON disc.source_kind = 'artifact' AND art.id = disc.source_id
+                 ORDER BY r.ord DESC",
+                cols = super::COLUMNS_R,
+                heading = crate::documents::HEADING,
+            )
+        });
+        struct WorkRow {
+            request: super::Stored,
+            asked_at: String,
+            was_resumed: bool,
+            resumed_turn_id: Option<String>,
+            outcome: Option<String>,
+            chat_queue_paused: Option<bool>,
+            source: Option<DiscussionSource>,
+            passage: Option<String>,
+            title: Option<String>,
+            ticket_reference: Option<String>,
+        }
         self.read(|workspace| {
-            let mut statement = workspace.connection.prepare(&format!(
-                "SELECT {}, created_at FROM agent_requests ORDER BY rowid DESC LIMIT ?1",
-                super::COLUMNS
-            ))?;
-            let requests = statement
-                .query_map([limit], |row| {
-                    Ok((stored_row(row)?, row.get("created_at")?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut work = Vec::with_capacity(requests.len());
-            for (request, asked_at) in requests {
-                let Some((source, passage)) =
-                    crate::discussions::asked_place(&workspace.connection, &request.discussion_id)?
-                else {
+            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
+            let rows = {
+                let mut statement = workspace.connection.prepare_cached(sql)?;
+                statement
+                    .query_map([limit], |row| {
+                        let source = match row.get::<_, Option<String>>(18)? {
+                            Some(kind_str) => {
+                                let kind = match kind_str.as_str() {
+                                    "document" => DiscussionSourceKind::Document,
+                                    "ticket" => DiscussionSourceKind::Ticket,
+                                    "ticket_update" => DiscussionSourceKind::TicketUpdate,
+                                    "attachment" => DiscussionSourceKind::Attachment,
+                                    "plan" => DiscussionSourceKind::Plan,
+                                    "artifact" => DiscussionSourceKind::Artifact,
+                                    _ => {
+                                        return Err(rusqlite::Error::InvalidColumnType(
+                                            18,
+                                            kind_str,
+                                            Type::Text,
+                                        ));
+                                    }
+                                };
+                                Some(DiscussionSource {
+                                    kind,
+                                    id: row.get(19)?,
+                                })
+                            }
+                            None => None,
+                        };
+                        Ok(WorkRow {
+                            request: stored_row(row)?,
+                            asked_at: row.get(13)?,
+                            was_resumed: row.get(14)?,
+                            resumed_turn_id: row.get(15)?,
+                            outcome: row.get(16)?,
+                            chat_queue_paused: row.get(17)?,
+                            source,
+                            passage: row.get(20)?,
+                            title: row.get(21)?,
+                            ticket_reference: row.get(22)?,
+                        })
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            let mut work = Vec::with_capacity(rows.len());
+            for row in rows {
+                let Some(source) = row.source else {
                     continue;
                 };
+                let message_id = row
+                    .outcome
+                    .and_then(|json| serde_json::from_str::<String>(&json).ok());
+                let question = row.request.question.clone();
+                let request = workspace.view_with(
+                    row.request,
+                    ViewHints {
+                        generation: &generation,
+                        message_id,
+                        was_resumed: row.was_resumed,
+                        resumed_turn_id: row.resumed_turn_id,
+                        chat_queue_paused: row.chat_queue_paused,
+                    },
+                )?;
                 work.push(AgentWork {
-                    question: request.question.clone(),
-                    asked_at,
-                    title: workspace.source_title(&source)?,
-                    ticket_reference: workspace.discussion_ticket_reference(&source)?,
+                    question,
+                    asked_at: row.asked_at,
+                    title: row.title,
+                    ticket_reference: row.ticket_reference,
                     source,
-                    passage,
-                    request: workspace.view(request)?,
+                    passage: row.passage,
+                    request,
                 });
             }
             Ok(work)
@@ -82,83 +202,101 @@ impl Workspace {
     /// that sent it. A message that never left has none.
     pub fn chat_message_references(&self, chat_id: &str) -> Result<Vec<MessageReferences>, Error> {
         self.read(|workspace| {
-            let mut statement = workspace.connection.prepare(
-                "SELECT a.message_id, r.participant, r.section_id, r.version, r.kind
-                 FROM chat_context_receipts r
-                 JOIN chat_submission_attempts a ON a.id = r.attempt_id
-                 WHERE r.chat_id = ?1 AND a.delivery <> 'not_delivered' ORDER BY r.rowid",
-            )?;
-            let mut rows = statement.query(params![chat_id])?;
             let mut order: BTreeMap<String, usize> = BTreeMap::new();
             let mut messages: Vec<MessageReferences> = Vec::new();
-            while let Some(row) = rows.next()? {
-                let (message_id, participant): (String, String) = (row.get(0)?, row.get(1)?);
-                let (section_id, version): (String, String) = (row.get(2)?, row.get(3)?);
-                let kind = ContextSectionKind::parse(&row.get::<_, String>(4)?)?;
-                let at = *order.entry(message_id.clone()).or_insert_with(|| {
-                    messages.push(MessageReferences {
-                        message_id,
-                        agent_id: ParticipantKey::parse(&participant).agent_id.to_owned(),
-                        items: Vec::new(),
+            let mut memory_slots: Vec<(usize, usize, String, String)> = Vec::new();
+            let mut memory_ids: BTreeSet<String> = BTreeSet::new();
+            {
+                let mut statement = workspace.connection.prepare_cached(
+                    "SELECT a.message_id, r.participant, r.section_id, r.version, r.kind
+                     FROM chat_context_receipts r
+                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
+                     WHERE r.chat_id = ?1 AND a.delivery <> 'not_delivered' ORDER BY r.rowid",
+                )?;
+                let mut rows = statement.query([chat_id])?;
+                while let Some(row) = rows.next()? {
+                    let (message_id, participant): (String, String) = (row.get(0)?, row.get(1)?);
+                    let (section_id, version): (String, String) = (row.get(2)?, row.get(3)?);
+                    let kind = ContextSectionKind::parse(&row.get::<_, String>(4)?)?;
+                    let at = *order.entry(message_id.clone()).or_insert_with(|| {
+                        messages.push(MessageReferences {
+                            message_id,
+                            agent_id: ParticipantKey::parse(&participant).agent_id.to_owned(),
+                            items: Vec::new(),
+                        });
+                        messages.len() - 1
                     });
-                    messages.len() - 1
-                });
-                // A message sent again supplies the same sections once more.
-                if messages[at]
-                    .items
-                    .iter()
-                    .any(|item| item.section_id == section_id)
-                {
-                    continue;
+                    // A message sent again supplies the same sections once more.
+                    if messages[at]
+                        .items
+                        .iter()
+                        .any(|item| item.section_id == section_id)
+                    {
+                        continue;
+                    }
+                    let item_index = messages[at].items.len();
+                    if let Some(id) = section_id.strip_prefix(MEMORY_SECTION) {
+                        memory_ids.insert(id.to_owned());
+                        memory_slots.push((at, item_index, id.to_owned(), version));
+                    }
+                    messages[at].items.push(MessageReference {
+                        section_id,
+                        kind,
+                        memory: None,
+                    });
                 }
-                let memory = match section_id.strip_prefix(MEMORY_SECTION) {
-                    Some(id) => match workspace.agent_memory(id) {
-                        Ok(memory) if memory.revision == version => Some(memory.text),
-                        Ok(_) | Err(Error::AgentMemoryNotFound(_)) => None,
-                        Err(error) => return Err(error),
-                    },
-                    None => None,
-                };
-                messages[at].items.push(MessageReference {
-                    section_id,
-                    kind,
-                    memory,
-                });
+            }
+            if !memory_ids.is_empty() {
+                let ids_json = serde_json::to_string(&memory_ids)?;
+                let mut loaded: HashMap<String, (String, String)> =
+                    HashMap::with_capacity(memory_ids.len());
+                {
+                    let mut stmt = workspace.connection.prepare_cached(
+                        "SELECT id, project_id, all_projects, text
+                         FROM agent_memories
+                         WHERE forgotten = 0 AND id IN (SELECT value FROM json_each(?1))",
+                    )?;
+                    let mut rows = stmt.query([&ids_json])?;
+                    while let Some(row) = rows.next()? {
+                        let id: String = row.get(0)?;
+                        let project_id: Option<String> = row.get(1)?;
+                        let all_projects: bool = row.get(2)?;
+                        let text: String = row.get(3)?;
+                        let rev = memory_revision(&text, project_id, all_projects);
+                        loaded.insert(id, (rev, text));
+                    }
+                }
+                let missing: Vec<&str> = memory_ids
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| !loaded.contains_key(*id))
+                    .collect();
+                if !missing.is_empty() {
+                    let missing_json = serde_json::to_string(&missing)?;
+                    let mut stmt = workspace.connection.prepare_cached(
+                        "SELECT id, project_id, all_projects, text
+                         FROM agent_memory_suggestions
+                         WHERE id IN (SELECT value FROM json_each(?1))",
+                    )?;
+                    let mut rows = stmt.query([&missing_json])?;
+                    while let Some(row) = rows.next()? {
+                        let id: String = row.get(0)?;
+                        let project_id: Option<String> = row.get(1)?;
+                        let all_projects: bool = row.get(2)?;
+                        let text: String = row.get(3)?;
+                        let rev = memory_revision(&text, project_id, all_projects);
+                        loaded.insert(id, (rev, text));
+                    }
+                }
+                for (msg_idx, item_idx, mem_id, version) in memory_slots {
+                    if let Some((rev, text)) = loaded.get(&mem_id)
+                        && rev == &version
+                    {
+                        messages[msg_idx].items[item_idx].memory = Some(text.clone());
+                    }
+                }
             }
             Ok(messages)
         })
-    }
-
-    fn source_title(&self, source: &DiscussionSource) -> Result<Option<String>, Error> {
-        let (query, id) = match source.kind {
-            DiscussionSourceKind::Document => return self.document_name(&source.id),
-            DiscussionSourceKind::Ticket | DiscussionSourceKind::TicketUpdate => (
-                "SELECT title FROM tickets WHERE id = ?1",
-                source.ticket_id().unwrap_or(&source.id),
-            ),
-            DiscussionSourceKind::Attachment => (
-                "SELECT display_name FROM attachments WHERE id = ?1",
-                source.id.as_str(),
-            ),
-            DiscussionSourceKind::Plan => {
-                ("SELECT name FROM plans WHERE id = ?1", source.id.as_str())
-            }
-            DiscussionSourceKind::Artifact => (
-                "SELECT title FROM artifacts WHERE id = ?1",
-                source.id.as_str(),
-            ),
-        };
-        Ok(self
-            .connection
-            .query_row(query, [id], |row| row.get(0))
-            .optional()?)
-    }
-
-    fn document_name(&self, id: &str) -> Result<Option<String>, Error> {
-        match self.show_document(id) {
-            Ok(document) => Ok(Some(document.title.unwrap_or(document.heading))),
-            Err(Error::DocumentNotFound(_)) => Ok(None),
-            Err(error) => Err(error),
-        }
     }
 }

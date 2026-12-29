@@ -18,8 +18,8 @@ use uuid::Uuid;
 use crate::format::{ChangeToken::Unchanged, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
 use crate::{
-    AddressedInput, Addressing, Agent, AgentHarness, ChatDelivery, ChatSettledResult,
-    ChatTurnState, ContextSection, ContextSectionKind, Error, NewChat, SessionModel, Workspace,
+    AddressedInput, Addressing, Agent, AgentHarness, ChatSettledResult, ChatTurnState,
+    ContextSection, ContextSectionKind, Error, NewChat, SessionModel, Workspace,
 };
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -427,17 +427,20 @@ impl Workspace {
 
     /// Whether the lead was already handed this answer with one of its inputs.
     fn advice_supplied(&self, advice: &Advice) -> Result<bool, Error> {
-        let id = format!("advice:{}", advice.id);
+        let section_id = format!("advice:{}", advice.id);
         Ok(self
-            .chat_context_receipts(&advice.lead_chat_id)?
-            .iter()
-            .any(|receipt| {
-                receipt.section_id == id
-                    && !matches!(
-                        receipt.delivery,
-                        ChatDelivery::NotDelivered | ChatDelivery::Rejected
-                    )
-            }))
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                     SELECT 1
+                     FROM chat_context_receipts r
+                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
+                     WHERE r.chat_id = ?1
+                       AND r.section_id = ?2
+                       AND a.delivery NOT IN ('not_delivered', 'rejected')
+                 )",
+            )?
+            .query_row(params![advice.lead_chat_id, section_id], |row| row.get(0))?)
     }
 
     fn set_advice_state(&self, id: &str, state: AdviceState) -> Result<(), Error> {
@@ -819,16 +822,57 @@ impl Workspace {
         chat_id: &str,
         lead: &Agent,
     ) -> Result<Option<String>, Error> {
-        let agents = self.agents()?;
-        let (direct, askable): (Vec<&Agent>, Vec<&Agent>) = agents
-            .iter()
-            .filter(|agent| lead.advisers.contains(&agent.id))
-            .partition(|agent| person_driven(&agent.runs_with.harness));
+        if lead.advisers.is_empty() {
+            return Ok(None);
+        }
+        let ids_json = serde_json::to_string(&lead.advisers)?;
+        let rows = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT id, name, handle, COALESCE(chat_harness, harness)
+                 FROM automation_agents
+                 WHERE id IN (SELECT value FROM json_each(?1)) AND trashed = 0
+                 ORDER BY name COLLATE NOCASE, id",
+            )?;
+            statement
+                .query_map([&ids_json], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let derived = if rows.iter().any(|(_, _, handle, _)| handle.is_empty()) {
+            Some(crate::agents::handles(&self.connection)?)
+        } else {
+            None
+        };
+        let mut askable: Vec<(String, String)> = Vec::new();
+        let mut direct: Vec<String> = Vec::new();
+        for (id, name, handle, harness_key) in rows {
+            let handle = if handle.is_empty() {
+                derived
+                    .as_ref()
+                    .and_then(|handles| handles.get(&id))
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                handle
+            };
+            let harness = crate::agents::parse_harness(harness_key)?;
+            if person_driven(&harness) {
+                direct.push(handle);
+            } else {
+                askable.push((handle, name));
+            }
+        }
         let mut text = String::new();
         if !askable.is_empty() {
             let names: Vec<String> = askable
                 .iter()
-                .map(|agent| format!("@{} ({})", agent.handle, agent.name))
+                .map(|(handle, name)| format!("@{handle} ({name})"))
                 .collect();
             // Writing to a String cannot fail.
             let _ = write!(
@@ -840,12 +884,11 @@ impl Workspace {
                 names.join(", ")
             );
         }
-        for agent in direct {
+        for handle in direct {
             let _ = write!(
                 text,
-                "\nDo not ask @{0} yourself. If its view would help, offer the person a direct \
-                 question to @{0}.",
-                agent.handle
+                "\nDo not ask @{handle} yourself. If its view would help, offer the person a \
+                 direct question to @{handle}.",
             );
         }
         Ok((!text.is_empty()).then(|| text.trim().to_owned()))
@@ -876,10 +919,17 @@ impl Workspace {
                     guide,
                 ));
             }
-            for request in stored(&workspace.connection, "r.lead_chat_id = ?1", chat_id)? {
+            let resumed = {
+                let mut statement = workspace.connection.prepare_cached(&format!(
+                    "{SELECT} WHERE r.lead_chat_id = ?1 AND r.resumed > 0 AND r.lead_agent_id = ?2 ORDER BY r.rowid"
+                ))?;
+                statement
+                    .query_map(params![chat_id, lead.id], stored_row)?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for request in resumed {
                 let id = format!("advice:{}", request.advice.id);
-                let supplied = workspace.advice_supplied(&request.advice)?;
-                if !request.resumed || supplied || request.advice.lead_agent_id != lead.id {
+                if workspace.advice_supplied(&request.advice)? {
                     continue;
                 }
                 let (name, asked) = (&request.advice.adviser_name, &request.advice.id);

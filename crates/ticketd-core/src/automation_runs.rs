@@ -246,18 +246,24 @@ pub(crate) fn migrate_attention(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Adds an Attention inbox entry, on its ticket, for each run that needs the person
-/// and has none yet. Called wherever a run ends as Needs attention.
-pub(crate) fn announce(connection: &Connection) -> Result<(), Error> {
-    connection.execute(
-        &format!(
+/// Adds an Attention inbox entry, on its ticket, for each run in `run_ids` that needs
+/// the person and has none yet. Called wherever runs end as Needs attention.
+pub(crate) fn announce_runs(connection: &Connection, run_ids: &[String]) -> Result<(), Error> {
+    if run_ids.is_empty() {
+        return Ok(());
+    }
+    let ids_json = serde_json::to_string(run_ids)?;
+    connection
+        .prepare_cached(&format!(
             "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, editing_agent)
              SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), NULLIF(TRIM(json_extract(r.definition, '$.name')), '')
-             FROM automation_runs r WHERE r.{NEEDS_YOU} AND r.ticket_id IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
-        ),
-        [crate::inbox::LOCAL_PERSON],
-    )?;
+             FROM automation_runs r
+             WHERE r.id IN (SELECT value FROM json_each(?2))
+               AND r.{NEEDS_YOU}
+               AND r.ticket_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
+        ))?
+        .execute(params![crate::inbox::LOCAL_PERSON, ids_json])?;
     Ok(())
 }
 
@@ -560,7 +566,10 @@ fn next_schedule_update(
         let Some(name) = row.get(2)? else {
             return Err(Error::AutomationNotFound(automation_id));
         };
-        let definition = match crate::automations::decode(name, &row.get::<_, String>(3)?) {
+        let Some(stored) = row.get::<_, Option<String>>(3)? else {
+            continue;
+        };
+        let definition = match crate::automations::decode(name, &stored) {
             Ok(definition) => definition,
             // A definition this build cannot read keeps its place in the schedule.
             Err(Error::InvalidAutomation(_)) => continue,
@@ -826,7 +835,8 @@ impl Workspace {
         };
         // Keep switch-on order, including a missing or trashed Automation so its error surfaces.
         let mut schedules = self.connection.prepare_cached(
-            "SELECT d.automation_id, d.schedule_from, a.name, a.definition
+            "SELECT d.automation_id, d.schedule_from, a.name,
+                    CASE WHEN instr(a.definition, '\"schedule\"') > 0 THEN a.definition END
              FROM automation_device_state d
              LEFT JOIN automations a ON a.id = d.automation_id AND a.trashed = 0
              ORDER BY d.rowid",

@@ -120,6 +120,77 @@ fn entries_sql(connection: &Connection) -> Result<&'static str, Error> {
     })
 }
 
+fn inbox_attention_reviews_sql() -> String {
+    let origin = crate::provenance::projection(
+        crate::provenance::Kind::Status,
+        "h.origin_id",
+        "h.ticket_id",
+    );
+    format!(
+        "WITH review_tickets AS MATERIALIZED (
+             SELECT t.id, t.reference, t.status, t.number, t.project_id, t.project_status_id
+               FROM json_each(?1) j
+               JOIN tickets t ON t.id = j.value
+         ),
+         latest_status AS (
+             SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id,
+                    from_status_id, to_status_id
+               FROM (
+                 SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id,
+                        from_status_id, to_status_id,
+                        ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY timestamp DESC, number DESC) AS rn
+                   FROM (
+                     SELECT h.ticket_id, h.number, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent,
+                            CASE WHEN h.sync_snapshot = 0 THEN h.origin_id END AS origin_id,
+                            h.from_status_id, h.to_status_id
+                       FROM review_tickets t
+                       JOIN ticket_history h ON h.number = (
+                            SELECT h2.number
+                              FROM ticket_history h2
+                             WHERE h2.ticket_id = t.id
+                               AND h2.kind = 'status'
+                               AND h2.from_value <> h2.to_value
+                               AND (h2.sync_snapshot = 0 OR NOT EXISTS (
+                                    SELECT 1 FROM record_origins o
+                                     WHERE o.id = h2.origin_id AND o.kind = 'status'
+                                       AND o.ticket_id = h2.ticket_id AND o.to_status = h2.to_value))
+                             ORDER BY h2.timestamp DESC, h2.number DESC
+                             LIMIT 1
+                       )
+                     UNION ALL
+                     SELECT o.ticket_id, -o.rowid AS number, 'status' AS kind,
+                            o.from_status AS from_value, o.to_status AS to_value, o.created_at AS timestamp,
+                            NULL AS editing_agent, o.id AS origin_id, NULL AS from_status_id, NULL AS to_status_id
+                       FROM review_tickets t
+                       JOIN record_origins o ON o.rowid = (
+                            SELECT o2.rowid
+                              FROM record_origins o2
+                             WHERE o2.ticket_id = t.id
+                               AND o2.kind = 'status'
+                               AND o2.from_status <> o2.to_status
+                               AND NOT EXISTS (
+                                   SELECT 1 FROM ticket_history h
+                                    WHERE h.origin_id = o2.id
+                                      AND h.origin_id IS NOT NULL
+                                      AND h.sync_snapshot = 0)
+                             ORDER BY o2.created_at DESC, o2.rowid ASC
+                             LIMIT 1
+                       )
+                   )
+               )
+              WHERE rn = 1
+         )
+         SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin},
+                (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
+                (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
+                {}
+           FROM review_tickets t
+           LEFT JOIN latest_status h ON h.ticket_id = t.id
+          ORDER BY t.number DESC",
+        crate::statuses::ref_sql("t")
+    )
+}
+
 fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
     Ok(InboxEntry {
         id: row.get(0)?,
@@ -690,40 +761,7 @@ impl Workspace {
             } else {
                 let review_ids_json = serde_json::to_string(&review_ticket_ids)?;
                 let identities = review_identities(connection, &entries, &review_ids_json)?;
-                let origin = crate::provenance::projection(
-                    crate::provenance::Kind::Status,
-                    "h.origin_id",
-                    "h.ticket_id",
-                );
-                let mut statement = connection.prepare_cached(&format!(
-                    "WITH review_tickets AS MATERIALIZED (
-                         SELECT t.id, t.reference, t.status, t.number, t.project_id, t.project_status_id
-                           FROM json_each(?1) j
-                           JOIN tickets t ON t.id = j.value
-                     ),
-                     latest_status AS (
-                         SELECT ticket_id, number, kind, from_value, to_value, timestamp, editing_agent, origin_id,
-                                from_status_id, to_status_id
-                           FROM (
-                             SELECT h.ticket_id, h.number, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, h.origin_id,
-                                    h.from_status_id, h.to_status_id,
-                                    ROW_NUMBER() OVER (PARTITION BY h.ticket_id ORDER BY h.timestamp DESC, h.number DESC) AS rn
-                               FROM visible_ticket_history h
-                              WHERE h.ticket_id IN (SELECT id FROM review_tickets)
-                                AND h.kind = 'status'
-                                AND h.from_value <> h.to_value
-                           )
-                          WHERE rn = 1
-                     )
-                     SELECT t.reference, t.status, h.kind, h.from_value, h.to_value, h.timestamp, h.editing_agent, {origin},
-                            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
-                            (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
-                            {}
-                       FROM review_tickets t
-                       LEFT JOIN latest_status h ON h.ticket_id = t.id
-                      ORDER BY t.number DESC",
-                    crate::statuses::ref_sql("t")
-                ))?;
+                let mut statement = connection.prepare_cached(&inbox_attention_reviews_sql())?;
                 statement
                     .query_map([review_ids_json], |row| {
                         let latest_status_change = match row.get::<_, Option<String>>(2)? {
@@ -841,5 +879,33 @@ impl Workspace {
                 .execute(params![read, LOCAL_PERSON, ids_json])?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inbox_attention_reviews_query_uses_indexes_without_scanning_history_or_origins() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let sql = format!("EXPLAIN QUERY PLAN {}", inbox_attention_reviews_sql());
+        let mut stmt = workspace.connection.prepare(&sql).unwrap();
+        let plans: Vec<String> = stmt
+            .query_map(["[\"ticket-1\"]"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for detail in &plans {
+            assert!(
+                !detail.contains("SCAN ticket_history") && !detail.contains("SCAN h2"),
+                "unexpected ticket_history scan in plan: {plans:#?}"
+            );
+            assert!(
+                !detail.contains("SCAN record_origins") && !detail.contains("SCAN o2"),
+                "unexpected record_origins scan in plan: {plans:#?}"
+            );
+        }
     }
 }

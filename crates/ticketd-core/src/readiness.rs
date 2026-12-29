@@ -123,13 +123,8 @@ fn has_unresolved_blocker_sql(alias: &str) -> String {
     )
 }
 
-/// SQL that is true for a Ready ticket named by its table `alias`.
-pub(crate) fn ready_sql(alias: &str) -> String {
-    ready_sql_with(alias, true, true)
-}
-
-/// Like [`ready_sql`], omitting empty-table subqueries when the caller already proved
-/// `external_ownership` or `dependencies` has no rows.
+/// SQL that is true for a Ready ticket named by its table `alias`, omitting empty-table
+/// subqueries when the caller already proved `external_ownership` or `dependencies` has no rows.
 pub(crate) fn ready_sql_with(
     alias: &str,
     has_external_ownership: bool,

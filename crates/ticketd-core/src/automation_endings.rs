@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 
 use crate::Error;
 use crate::automation_run_machine::RunEnd;
-use crate::automation_runs::{AutomationRunStatus, DISMISSED, NOW, announce, named};
+use crate::automation_runs::{AutomationRunStatus, DISMISSED, NOW, announce_runs, named};
 
 /// Why a run the person stopped needs attention, and why its step did not finish.
 const STOPPED: &str = "You stopped this run.";
@@ -123,8 +123,8 @@ pub(crate) struct Ended {
 /// once per run, and the answered runs are updated together.
 #[derive(Default)]
 struct Reactions {
-    /// Some run that ended needs the person, so the inbox says so.
-    announce: bool,
+    /// Runs that ended needing the person, so their ticket's inbox says so.
+    announce: Vec<String>,
     /// Runs that ended already answered.
     answered: Vec<String>,
 }
@@ -132,15 +132,15 @@ struct Reactions {
 impl Reactions {
     fn add(&mut self, run_id: &str, reaction: Reaction) {
         match reaction {
-            Reaction::Announce => self.announce = true,
+            Reaction::Announce => self.announce.push(run_id.to_owned()),
             Reaction::Answered => self.answered.push(run_id.to_owned()),
             Reaction::Quiet => {}
         }
     }
 
     fn apply(self, connection: &Connection) -> Result<(), Error> {
-        if self.announce {
-            announce(connection)?;
+        if !self.announce.is_empty() {
+            announce_runs(connection, &self.announce)?;
         }
         if !self.answered.is_empty() {
             let ids = serde_json::to_string(&self.answered)?;

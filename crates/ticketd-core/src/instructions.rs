@@ -1253,17 +1253,35 @@ impl Workspace {
         self.read(|workspace| {
             let (guide_id, source, workspace_id) =
                 selected_guide_on(&workspace.connection, project_id)?;
-            let load = |id: &str| workspace.show_document(id);
-            let workspace_guide = workspace_id.as_deref().map(load).transpose()?;
-            let workspace_guide_title = workspace_guide
-                .as_ref()
-                .map(|guide| guide_display_title(guide.title.as_deref()));
-            let guide = if guide_id == workspace_id {
-                workspace_guide
+            let (guide, workspace_guide_title) = if guide_id == workspace_id {
+                let workspace_guide = workspace_id
+                    .as_deref()
+                    .map(|id| workspace.show_document(id))
+                    .transpose()?;
+                let workspace_guide_title = workspace_guide
+                    .as_ref()
+                    .map(|guide| guide_display_title(guide.title.as_deref()));
+                (workspace_guide, workspace_guide_title)
             } else {
-                guide_id.as_deref().map(load).transpose()?
-            }
-            .filter(|document| {
+                let workspace_guide_title = match workspace_id.as_deref() {
+                    Some(id) => {
+                        let title = workspace
+                            .connection
+                            .prepare_cached("SELECT title FROM documents WHERE id = ?1")?
+                            .query_row([id], |row| row.get::<_, Option<String>>(0))
+                            .optional()?
+                            .ok_or_else(|| Error::DocumentNotFound(id.to_owned()))?;
+                        Some(guide_display_title(title.as_deref()))
+                    }
+                    None => None,
+                };
+                let guide = guide_id
+                    .as_deref()
+                    .map(|id| workspace.show_document(id))
+                    .transpose()?;
+                (guide, workspace_guide_title)
+            };
+            let guide = guide.filter(|document| {
                 !document.trashed && document.role == Some(DocumentRole::WorkflowGuide)
             });
             Ok(EffectiveWorkflowGuide {

@@ -227,6 +227,18 @@ const COLUMNS: &str = "id, discussion_id, agent_id, agent_name, chat_id, questio
     approved, question_entry_id, answer_entry_id, stopped, generation, \
     given_entry_id";
 
+pub(super) const COLUMNS_R: &str = "r.id, r.discussion_id, r.agent_id, r.agent_name, r.chat_id, \
+    r.question, r.excluded, r.approved, r.question_entry_id, r.answer_entry_id, r.stopped, \
+    r.generation, r.given_entry_id";
+
+pub(super) struct ViewHints<'a> {
+    pub(super) generation: &'a str,
+    pub(super) message_id: Option<String>,
+    pub(super) was_resumed: bool,
+    pub(super) resumed_turn_id: Option<String>,
+    pub(super) chat_queue_paused: Option<bool>,
+}
+
 fn stored_row(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         id: row.get(0)?,
@@ -1333,25 +1345,94 @@ impl Workspace {
     /// Every request made from a discussion on this desktop, oldest first.
     pub fn agent_requests(&self, discussion_id: &str) -> Result<Vec<AgentRequest>, Error> {
         self.read(|workspace| {
-            stored(&workspace.connection, "discussion_id = ?1", discussion_id)?
-                .into_iter()
-                .map(|request| workspace.view(request))
+            let generation = crate::chats::journal::workspace_generation(&workspace.connection)?;
+            let rows = {
+                let mut statement = workspace.connection.prepare_cached(&format!(
+                    "SELECT {COLUMNS_R}, r.resume_command IS NOT NULL, r.resumed_turn_id,
+                            ro.outcome, c.queue_paused
+                     FROM agent_requests r
+                     LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                     LEFT JOIN chats c ON c.id = r.chat_id
+                     WHERE r.discussion_id = ?1
+                     ORDER BY r.rowid"
+                ))?;
+                statement
+                    .query_map([discussion_id], |row| {
+                        Ok((
+                            stored_row(row)?,
+                            row.get::<_, bool>(13)?,
+                            row.get::<_, Option<String>>(14)?,
+                            row.get::<_, Option<String>>(15)?,
+                            row.get::<_, Option<bool>>(16)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            rows.into_iter()
+                .map(
+                    |(request, was_resumed, resumed_turn_id, outcome, chat_queue_paused)| {
+                        let message_id =
+                            outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
+                        workspace.view_with(
+                            request,
+                            ViewHints {
+                                generation: &generation,
+                                message_id,
+                                was_resumed,
+                                resumed_turn_id,
+                                chat_queue_paused,
+                            },
+                        )
+                    },
+                )
                 .collect()
         })
     }
 
     fn view(&self, request: Stored) -> Result<AgentRequest, Error> {
-        let message_id = input_of(&self.connection, &request.id)?;
-        let restored =
-            request.generation != crate::chats::journal::workspace_generation(&self.connection)?;
+        let (was_resumed, resumed_turn_id, outcome, chat_queue_paused): (
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+        ) = self
+            .connection
+            .prepare_cached(
+                "SELECT r.resume_command IS NOT NULL, r.resumed_turn_id, ro.outcome, c.queue_paused
+                 FROM agent_requests r
+                 LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 LEFT JOIN chats c ON c.id = r.chat_id
+                 WHERE r.id = ?1",
+            )?
+            .query_row([&request.id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?;
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        let message_id = outcome.and_then(|json| serde_json::from_str::<String>(&json).ok());
+        self.view_with(
+            request,
+            ViewHints {
+                generation: &generation,
+                message_id,
+                was_resumed,
+                resumed_turn_id,
+                chat_queue_paused,
+            },
+        )
+    }
+
+    fn view_with(&self, request: Stored, hints: ViewHints<'_>) -> Result<AgentRequest, Error> {
+        let restored = request.generation != hints.generation;
+        let open = request.answer_entry_id.is_none() && !request.stopped && !restored;
+        let mut interrupted_turn_id: Option<String> = None;
         let state = if request.answer_entry_id.is_some() {
             AgentRequestState::Answered
         } else if request.stopped || restored {
             AgentRequestState::Stopped
         } else {
-            match &message_id {
+            match &hints.message_id {
                 // A resume that never left is not on its way: the person decides again.
-                None if self.was_resumed(&request.id)? => AgentRequestState::Unanswered,
+                None if hints.was_resumed => AgentRequestState::Unanswered,
                 None => AgentRequestState::Waiting,
                 Some(message) => match self.chat_settled_result(&request.chat_id, message) {
                     Ok(ChatSettledResult::Waiting) => {
@@ -1364,7 +1445,12 @@ impl Workspace {
                     Ok(ChatSettledResult::Unconfirmed) => AgentRequestState::Unconfirmed,
                     // Settled but not yet written to the discussion.
                     Ok(ChatSettledResult::Answered { .. }) => AgentRequestState::Working,
-                    Ok(ChatSettledResult::Unanswered { .. }) => AgentRequestState::Unanswered,
+                    Ok(ChatSettledResult::Unanswered { turn_id, state }) => {
+                        if matches!(state, ChatTurnState::Interrupted | ChatTurnState::Unknown) {
+                            interrupted_turn_id = Some(turn_id);
+                        }
+                        AgentRequestState::Unanswered
+                    }
                     Ok(ChatSettledResult::SetAside) | Err(Error::Chat(_)) => {
                         AgentRequestState::Stopped
                     }
@@ -1372,15 +1458,46 @@ impl Workspace {
                 },
             }
         };
-        let resumable =
-            self.interrupted_input(&request)?.is_some() || self.unsent_resume(&request)?.is_some();
+        let interrupted = match interrupted_turn_id {
+            Some(turn_id) => self
+                .connection
+                .prepare_cached(
+                    "SELECT id = ?2 FROM chat_turns WHERE chat_id = ?1
+                     ORDER BY position DESC LIMIT 1",
+                )?
+                .query_row([&request.chat_id, &turn_id], |row| row.get::<_, bool>(0))?,
+            None => false,
+        };
+        let unsent_resume = if !interrupted
+            && open
+            && hints.was_resumed
+            && hints.message_id.is_none()
+            && let Some(resumed_turn_id) = &hints.resumed_turn_id
+        {
+            let latest_turn: Option<String> = self
+                .connection
+                .prepare_cached(
+                    "SELECT id FROM chat_turns WHERE chat_id = ?1
+                     ORDER BY position DESC LIMIT 1",
+                )?
+                .query_row([&request.chat_id], |row| row.get(0))
+                .optional()?;
+            latest_turn.as_deref() == Some(resumed_turn_id.as_str())
+        } else {
+            false
+        };
+        let resumable = interrupted || unsent_resume;
         let paused = state == AgentRequestState::Waiting
-            && message_id.is_some()
-            && self.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND queue_paused = 1)",
-                [&request.chat_id],
-                |row| row.get(0),
-            )?;
+            && hints.message_id.is_some()
+            && match hints.chat_queue_paused {
+                Some(paused) => paused,
+                None => self
+                    .connection
+                    .prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM chats WHERE id = ?1 AND queue_paused = 1)",
+                    )?
+                    .query_row([&request.chat_id], |row| row.get(0))?,
+            };
         Ok(AgentRequest {
             id: request.id,
             discussion_id: request.discussion_id,
@@ -1391,26 +1508,19 @@ impl Workspace {
             answer_entry_id: request.answer_entry_id,
             resumable,
             paused,
-            message_id,
+            message_id: hints.message_id,
             state,
         })
     }
 
-    fn was_resumed(&self, request_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT resume_command IS NOT NULL FROM agent_requests WHERE id = ?1",
-            [request_id],
-            |row| row.get(0),
-        )?)
-    }
-
     fn input_was_handed_over(&self, message_id: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
-             WHERE message_id = ?1 AND delivery IN ('possible', 'acknowledged', 'uncertain'))",
-            [message_id],
-            |row| row.get(0),
-        )?)
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
+                 WHERE message_id = ?1 AND delivery IN ('possible', 'acknowledged', 'uncertain'))",
+            )?
+            .query_row([message_id], |row| row.get(0))?)
     }
 
     /// The saved facts for one question, each its own section so that it can be left
@@ -1520,19 +1630,27 @@ impl Workspace {
                     None => workspace.address_home_input(chat_id, message_id),
                 };
             };
-            let requests = stored(&workspace.connection, "chat_id = ?1", chat_id)?;
-            let mut own = None;
-            for request in &requests {
-                if input_of(&workspace.connection, &request.id)?.as_deref() == Some(message_id) {
-                    own = Some(request);
-                }
-            }
+            let outcome = serde_json::to_string(message_id)?;
+            let found: Option<(Stored, bool)> = workspace
+                .connection
+                .prepare_cached(&format!(
+                    "SELECT {COLUMNS_R}, CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END AS is_own
+                     FROM agent_requests r
+                     LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                     WHERE r.chat_id = ?1
+                     ORDER BY CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END DESC, r.rowid DESC
+                     LIMIT 1"
+                ))?
+                .query_row(params![chat_id, outcome], |row| {
+                    Ok((stored_row(row)?, row.get(13)?))
+                })
+                .optional()?;
             // Words typed in the Chat go to whoever was asked last. They publish
             // nothing: only a send from the discussion carries that right.
-            let Some(request) = own.or_else(|| requests.last()) else {
+            let Some((request, is_own)) = found else {
                 return Ok(Addressing::Ordinary);
             };
-            if own.is_some() && request.stopped {
+            if is_own && request.stopped {
                 return Ok(held("you stopped this request"));
             }
             if request.generation
@@ -1544,13 +1662,13 @@ impl Workspace {
             }
             let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
             // A fact is left out of the one message the person removed it from.
-            if own.is_none() {
+            if !is_own {
                 excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
             }
             let question = workspace.chat_input_text(message_id)?;
             let harness = workspace.chat(chat_id)?.harness;
             // The Agent may have been set to another app since it was asked here.
-            match workspace.agent(&request.agent_id) {
+            let agent_model = match workspace.agent(&request.agent_id) {
                 Ok(agent) if agent.runs_with.harness.as_str() != harness => {
                     return Ok(held(&chat::other_app(
                         &harness,
@@ -1558,22 +1676,25 @@ impl Workspace {
                         agent.runs_with.harness.as_str(),
                     )));
                 }
-                Ok(_) | Err(Error::AutomationAgentNotFound(_)) => {}
+                Ok(agent) => Some(agent.runs_with.model),
+                Err(Error::AutomationAgentNotFound(_)) => None,
                 Err(error) => return Err(error),
-            }
-            let change = match own {
-                Some(request) => workspace.change_instruction(&request.id)?,
-                None => None,
             };
-            let thread = match own {
-                Some(own) => workspace.unseen_thread(
-                    &own.discussion_id,
-                    &own.agent_id,
+            let change = if is_own {
+                workspace.change_instruction(&request.id)?
+            } else {
+                None
+            };
+            let thread = if is_own {
+                workspace.unseen_thread(
+                    &request.discussion_id,
+                    &request.agent_id,
                     Some(chat_id),
-                    own.given_entry_id.as_deref(),
-                    Some(&own.question_entry_id),
-                )?,
-                None => None,
+                    request.given_entry_id.as_deref(),
+                    Some(&request.question_entry_id),
+                )?
+            } else {
+                None
             };
             let asked = Asked {
                 question: &question,
@@ -1582,16 +1703,15 @@ impl Workspace {
                 change: change.as_deref(),
                 thread: thread.as_deref(),
             };
-            let sections = match own {
-                None => workspace.context_for_words(&discussion_id, &request.agent_id, asked),
-                Some(_) => {
-                    match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
-                        Err(error) => match unreadable_source(&error) {
-                            Some(reason) => return Ok(held(reason)),
-                            None => Err(error),
-                        },
-                        sections => sections,
-                    }
+            let sections = if !is_own {
+                workspace.context_for_words(&discussion_id, &request.agent_id, asked)
+            } else {
+                match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
+                    Err(error) => match unreadable_source(&error) {
+                        Some(reason) => return Ok(held(reason)),
+                        None => Err(error),
+                    },
+                    sections => sections,
                 }
             };
             let sections = match sections {
@@ -1601,7 +1721,7 @@ impl Workspace {
                 }
                 Err(error) => return Err(error),
             };
-            if own.is_some() && approved(&sections)? != request.approved {
+            if is_own && approved(&sections)? != request.approved {
                 return Ok(held(
                     "what you asked about changed since you sent this; review it and send again",
                 ));
@@ -1613,11 +1733,15 @@ impl Workspace {
                 project.as_deref(),
                 &excluded,
             )?;
+            let model = match agent_model {
+                Some(model) => model,
+                None => workspace.agent(&request.agent_id)?.runs_with.model,
+            };
             Ok(Addressing::Addressed(AddressedInput {
-                participant: request.agent_id.clone(),
+                participant: request.agent_id,
                 sections,
                 retire_session,
-                model: SessionModel::Own(workspace.agent(&request.agent_id)?.runs_with.model),
+                model: SessionModel::Own(model),
             }))
         })
     }
@@ -1629,12 +1753,19 @@ impl Workspace {
 
     /// The request whose current input is `message_id`.
     fn request_of_input(&self, chat_id: &str, message_id: &str) -> Result<Option<Stored>, Error> {
-        for request in stored(&self.connection, "chat_id = ?1", chat_id)? {
-            if input_of(&self.connection, &request.id)?.as_deref() == Some(message_id) {
-                return Ok(Some(request));
-            }
-        }
-        Ok(None)
+        let outcome = serde_json::to_string(message_id)?;
+        Ok(self
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS_R}
+                 FROM agent_requests r
+                 JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 WHERE r.chat_id = ?1 AND ro.outcome = ?2
+                 ORDER BY r.rowid
+                 LIMIT 1"
+            ))?
+            .query_row(params![chat_id, outcome], stored_row)
+            .optional()?)
     }
 
     /// The source material the person approved for the lead's input, which is all an
@@ -1827,19 +1958,50 @@ impl Workspace {
     /// restart or missed notification; it never runs a Harness. Returns the requests
     /// it answered.
     pub fn publish_agent_answers(&mut self) -> Result<Vec<AgentRequest>, Error> {
-        let open: Vec<String> = {
-            let mut statement = self.connection.prepare(
-                "SELECT id FROM agent_requests
-                 WHERE answer_entry_id IS NULL AND stopped = 0 ORDER BY rowid",
+        let generation = crate::chats::journal::workspace_generation(&self.connection)?;
+        let open: Vec<(String, String, String, String)> = {
+            let mut statement = self.connection.prepare_cached(
+                "SELECT r.id, r.chat_id, r.agent_id, ro.outcome
+                 FROM agent_requests r
+                 JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
+                 WHERE r.answer_entry_id IS NULL
+                   AND r.stopped = 0
+                   AND r.generation = ?1
+                   AND json_valid(ro.outcome)
+                   AND json_type(ro.outcome) = 'text'
+                   AND EXISTS (
+                       SELECT 1 FROM chat_submission_attempts a
+                       WHERE a.message_id = json_extract(ro.outcome, '$')
+                         AND a.delivery IN ('possible', 'acknowledged', 'uncertain')
+                   )
+                 ORDER BY r.rowid",
             )?;
             statement
-                .query_map([], |row| row.get(0))?
+                .query_map([&generation], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
                 .collect::<Result<_, _>>()?
         };
         let mut published = Vec::new();
-        for id in open {
+        for (id, chat_id, agent_id, outcome) in open {
+            let Ok(message) = serde_json::from_str::<String>(&outcome) else {
+                continue;
+            };
             // Most still wait. Only a settled one is worth the write lock.
-            if self.publishable(&id)?.is_none() {
+            let ChatSettledResult::Answered { turn_id, .. } =
+                self.chat_settled_result(&chat_id, &message)?
+            else {
+                continue;
+            };
+            let answered_by_it: bool = self
+                .connection
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM chat_context_receipts r
+                     JOIN chat_submission_attempts a ON a.id = r.attempt_id
+                     WHERE a.turn_id = ?1 AND r.participant = ?2)",
+                )?
+                .query_row([&turn_id, &agent_id], |row| row.get(0))?;
+            if !answered_by_it {
                 continue;
             }
             match self.publish_answer(&id) {

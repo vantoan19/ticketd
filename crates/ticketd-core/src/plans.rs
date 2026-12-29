@@ -690,7 +690,7 @@ impl Workspace {
             let plan = get(tx, id)?;
             let counts = plan_counts(tx, id)?;
             let mut tickets = {
-                let mut stmt = tx.prepare(&format!("SELECT reference, substr(title, 1, 256), status, length(title) > 256, {} FROM tickets t WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT 21", crate::statuses::ref_sql("t")))?;
+                let mut stmt = tx.prepare_cached(&format!("SELECT reference, substr(title, 1, 256), status, length(title) > 256, {} FROM tickets t WHERE plan_id = ?1 AND trashed = 0 ORDER BY number LIMIT 21", crate::statuses::ref_sql("t")))?;
                 stmt.query_map([id], |r| {
                     Ok(PlanContextTicket {
                         reference: r.get(0)?,
@@ -703,7 +703,29 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?
             };
             let mut dependencies = {
-                let mut stmt = tx.prepare("SELECT b.reference, d.reference FROM dependencies x JOIN tickets b ON b.id = x.blocker_id JOIN tickets d ON d.id = x.dependent_id WHERE (b.plan_id = ?1 OR d.plan_id = ?1) AND (b.trashed = 0 OR d.trashed = 0) ORDER BY b.number, d.number LIMIT 21")?;
+                let mut stmt = tx.prepare_cached(
+                    "SELECT blocker_ref, dependent_ref
+                     FROM (
+                         SELECT b.reference AS blocker_ref, d.reference AS dependent_ref,
+                                b.number AS b_num, d.number AS d_num
+                         FROM tickets b
+                         JOIN dependencies x ON x.blocker_id = b.id
+                         JOIN tickets d ON d.id = x.dependent_id
+                         WHERE b.plan_id = ?1
+                           AND (b.trashed = 0 OR d.trashed = 0)
+                         UNION ALL
+                         SELECT b.reference AS blocker_ref, d.reference AS dependent_ref,
+                                b.number AS b_num, d.number AS d_num
+                         FROM tickets d
+                         JOIN dependencies x ON x.dependent_id = d.id
+                         JOIN tickets b ON b.id = x.blocker_id
+                         WHERE d.plan_id = ?1
+                           AND b.plan_id IS NOT ?1
+                           AND (b.trashed = 0 OR d.trashed = 0)
+                     )
+                     ORDER BY b_num, d_num
+                     LIMIT 21",
+                )?;
                 stmt.query_map([id], |r| {
                     Ok(PlanContextDependency {
                         blocker: r.get(0)?,
@@ -713,7 +735,7 @@ impl Workspace {
                 .collect::<Result<Vec<_>, _>>()?
             };
             let mut documents = {
-                let mut stmt = tx.prepare(&format!("SELECT d.id, {}, d.trashed, CASE WHEN ?2 AND d.trashed = 0 THEN substr(d.body, 1, 4096) ELSE NULL END, ?2 AND d.trashed = 0 AND length(d.body) > 4096 FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY d.id LIMIT 21", crate::documents::HEADING))?;
+                let mut stmt = tx.prepare_cached(&format!("SELECT d.id, {}, d.trashed, CASE WHEN ?2 AND d.trashed = 0 THEN substr(d.body, 1, 4096) ELSE NULL END, ?2 AND d.trashed = 0 AND length(d.body) > 4096 FROM plan_documents pd JOIN documents d ON d.id = pd.document_id WHERE pd.plan_id = ?1 ORDER BY d.id LIMIT 21", crate::documents::HEADING))?;
                 stmt.query_map(params![id, bodies], |r| {
                     let doc_id: String = r.get(0)?;
                     Ok(PlanContextDocument {
