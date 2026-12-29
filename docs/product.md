@@ -138,6 +138,15 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
   request. It stays open if the Harness closes or changes permissions, and
   expires if ticketd exits. An Automation cannot open a person’s request.
   The Harness’s permissions apply separately.
+- **Notion from a Chat:** Connect a Notion workspace in Settings › Plugins.
+  Agents can search for Notion pages, read a page and its comments from its
+  link, and read database rows or a saved view. Creating a page, changing
+  passages, and adding a comment ask by default. A page starts private when
+  no destination is named. A passage change preserves the rest of the page
+  and its subpages. ticketd reports when Notion's hourly database allowance
+  resets if the service provides a wait time. If Notion applied only part
+  of a change or a queued change could not be confirmed, inspect the page
+  before proposing another change.
 - **Tool settings:** Settings › Plugins lets you allow, ask or block a kind of
   tool or one tool. New and changed tools stay blocked until you choose.
   **Always allow** from a Chat records the tool and date. Change its setting

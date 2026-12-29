@@ -59,7 +59,7 @@ fn error(why: &'static str) -> ReadError {
 impl DevelopmentChanges for Service {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
-            connector: DEVELOPMENT_CONNECTOR,
+            connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "update_note",
             description: "Change a fixture note",
             input: json!({"type": "object", "properties": {
@@ -884,7 +884,7 @@ fn startup_and_restore_end_each_crash_cut_without_claiming_again() {
         participant_id: None,
         agent_id: None,
         advice_lead_chat_id: None,
-        connector: DEVELOPMENT_CONNECTOR,
+        connector: DEVELOPMENT_CONNECTOR.into(),
         tool: "update_note",
         review: review.clone(),
         fingerprint: [fingerprint; 32],
@@ -1111,7 +1111,7 @@ async fn a_busy_workspace_does_not_lose_a_received_change_confirmation() {
             participant_id: None,
             agent_id: None,
             advice_lead_chat_id: None,
-            connector: DEVELOPMENT_CONNECTOR,
+            connector: DEVELOPMENT_CONNECTOR.into(),
             tool: "update_note",
             review,
             fingerprint: [0; 32],
@@ -1367,7 +1367,7 @@ fn approving_an_earlier_uncertain_result_does_not_cover_a_newer_one() {
         participant_id: None,
         agent_id: None,
         advice_lead_chat_id: None,
-        connector: DEVELOPMENT_CONNECTOR,
+        connector: DEVELOPMENT_CONNECTOR.into(),
         tool: "update_note",
         review: review.clone(),
         fingerprint: [fingerprint; 32],

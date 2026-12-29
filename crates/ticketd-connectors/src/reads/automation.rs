@@ -36,7 +36,7 @@ impl ReadBroker {
         let ids: BTreeSet<_> = self
             .servers
             .keys()
-            .copied()
+            .map(String::as_str)
             .chain(choices.iter().map(|choice| choice.connector.as_str()))
             .collect();
         ids.into_iter()
@@ -126,6 +126,11 @@ impl ReadBroker {
         match id {
             linear::CONNECTOR => {
                 let connector = workspace.linear_connector()?;
+                Ok((connector.name.to_owned(), connector.status))
+            }
+            "notion" => {
+                let connector = workspace
+                    .plugin_connector(ticketd_core::connector_setup::PluginConnectorId::Notion)?;
                 Ok((connector.name.to_owned(), connector.status))
             }
             ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR => Ok((

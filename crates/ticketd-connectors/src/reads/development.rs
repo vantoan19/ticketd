@@ -47,7 +47,7 @@ impl ReadServer for Development {
     fn tools(&self) -> Vec<ReadTool> {
         vec![
             ReadTool {
-                connector: DEVELOPMENT_CONNECTOR,
+                connector: DEVELOPMENT_CONNECTOR.into(),
                 tool: "search_notes",
                 description: "Search the development connector's synthetic notes.",
                 input: json!({
@@ -57,7 +57,7 @@ impl ReadServer for Development {
                 }),
             },
             ReadTool {
-                connector: DEVELOPMENT_CONNECTOR,
+                connector: DEVELOPMENT_CONNECTOR.into(),
                 tool: "read_note",
                 description: "Read a synthetic note by id. Use delay_ms or repeat to exercise result pickup and paging.",
                 input: json!({
@@ -200,7 +200,7 @@ struct UpdateNote {
 impl DevelopmentChanges for Development {
     fn tools(&self) -> Vec<ReadTool> {
         vec![ReadTool {
-            connector: DEVELOPMENT_CONNECTOR,
+            connector: DEVELOPMENT_CONNECTOR.into(),
             tool: CHANGE_TOOL,
             description: "Replace the contents of a synthetic note in this development app.",
             input: json!({

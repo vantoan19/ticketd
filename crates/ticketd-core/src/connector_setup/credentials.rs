@@ -184,7 +184,12 @@ impl ConnectorCredentials {
             .map_err(|_| BINDING_UNAVAILABLE)?;
         db.busy_timeout(Duration::ZERO)
             .map_err(|_| BINDING_UNAVAILABLE)?;
-        let current = storage::read(&db, &self.connector).map_err(|_| BINDING_UNAVAILABLE)?;
+        self.check_on(&db)
+    }
+
+    /// Validate inside an existing database fence without opening a second connection.
+    pub(crate) fn check_on(&self, db: &Connection) -> Result<(), ConnectorCredentialError> {
+        let current = storage::read(db, &self.connector).map_err(|_| BINDING_UNAVAILABLE)?;
         if self.matches(&current) {
             Ok(())
         } else {

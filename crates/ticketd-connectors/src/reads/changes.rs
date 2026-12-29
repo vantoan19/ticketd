@@ -9,6 +9,7 @@ use ticketd_core::connector_calls::{
 };
 
 use super::*;
+use remote::{CredentialPin, Delivery, RemoteConnector, RemoteRead};
 
 const REUSED: &str = "Reused the original change. Nothing was sent by this command.";
 
@@ -62,12 +63,13 @@ pub trait DevelopmentChanges: Send + Sync {
 
 #[derive(Clone)]
 struct Lane {
-    server: Arc<dyn DevelopmentChanges>,
+    server: ChangeServer,
     dispatch: Arc<Semaphore>,
 }
 
+#[derive(Clone)]
 pub(super) struct Changes {
-    lane: Option<Lane>,
+    lanes: HashMap<String, Lane>,
     completed: watch::Sender<()>,
     active: Arc<Active>,
 }
@@ -93,7 +95,7 @@ impl Drop for ActiveChange {
 impl Default for Changes {
     fn default() -> Self {
         Self {
-            lane: None,
+            lanes: HashMap::new(),
             completed: watch::channel(()).0,
             active: Arc::default(),
         }
@@ -122,31 +124,95 @@ impl Changes {
             .wait_timeout_while(count, grace, |count| *count != 0);
     }
 
-    pub(super) fn tools(&self) -> Vec<ReadTool> {
-        self.lane
-            .as_ref()
+    pub(super) fn shape(&self, connector: &str, tool: &str) -> Option<ReadTool> {
+        self.lanes
+            .get(connector)?
+            .server
+            .tools()
             .into_iter()
-            .flat_map(|lane| lane.server.tools())
-            .filter(|tool| tool.connector == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR)
-            .collect()
+            .find(|entry| entry.connector == connector && entry.tool == tool)
+    }
+
+    pub(super) fn development_tools(&self) -> Vec<ReadTool> {
+        self.lanes
+            .get(ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR)
+            .map(|lane| lane.server.tools())
+            .unwrap_or_default()
     }
 
     pub(super) fn can_read_back(&self, connector: &str, tool: &str) -> bool {
-        connector == ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR
-            && self
-                .lane
-                .as_ref()
-                .is_some_and(|lane| lane.server.can_read_back(tool))
+        match self.lanes.get(connector).map(|lane| &lane.server) {
+            Some(ChangeServer::Development(adapter)) => adapter.can_read_back(tool),
+            Some(ChangeServer::Remote(adapter)) => adapter.adapter.can_read_back(tool),
+            None => false,
+        }
     }
 
-    pub(super) fn reviewed_tools(&self) -> Vec<ReviewedConnectorTool> {
-        let Some(lane) = &self.lane else {
-            return Vec::new();
-        };
-        self.tools()
-            .iter()
-            .map(|tool| tool.reviewed(lane.server.kind(tool.tool)))
-            .collect()
+    pub(super) fn reviewed_tools(
+        &self,
+        workspace: &ticketd_core::Workspace,
+        connector: &str,
+    ) -> Vec<ReviewedConnectorTool> {
+        match self.lanes.get(connector).map(|lane| &lane.server) {
+            Some(ChangeServer::Development(adapter)) => adapter
+                .tools()
+                .iter()
+                .filter(|tool| tool.connector == connector)
+                .map(|tool| tool.reviewed(adapter.kind(tool.tool)))
+                .collect(),
+            Some(ChangeServer::Remote(adapter)) => adapter.change_policy(workspace),
+            None => Vec::new(),
+        }
+    }
+
+    fn register(&mut self, id: String, server: ChangeServer) {
+        self.lanes.insert(
+            id,
+            Lane {
+                server,
+                dispatch: Arc::new(Semaphore::new(1)),
+            },
+        );
+    }
+}
+
+#[derive(Clone)]
+enum ChangeServer {
+    Development(Arc<dyn DevelopmentChanges>),
+    Remote(Arc<RemoteRead>),
+}
+
+impl ChangeServer {
+    fn tools(&self) -> Vec<ReadTool> {
+        match self {
+            Self::Development(adapter) => adapter.tools(),
+            Self::Remote(adapter) => adapter.adapter.change_tools(),
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Development(_) => "Development Connector",
+            Self::Remote(adapter) => adapter.adapter.service(),
+        }
+    }
+
+    fn prepare(&self, tool: &str, input: Input) -> Result<PreparedChange, ReadError> {
+        match self {
+            Self::Development(adapter) => adapter.prepare(tool, input),
+            Self::Remote(adapter) => adapter.adapter.prepare_change(tool, input),
+        }
+    }
+
+    fn compare(
+        &self,
+        change: &PreparedChange,
+        current: ReadAnswer,
+    ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
+        match self {
+            Self::Development(adapter) => adapter.compare(change, current),
+            Self::Remote(adapter) => adapter.adapter.compare(change, current),
+        }
     }
 }
 
@@ -193,7 +259,7 @@ fn target_changed() -> ReadError {
 }
 
 fn affected_passages(
-    adapter: &dyn DevelopmentChanges,
+    adapter: &ChangeServer,
     change: &PreparedChange,
     current: ReadAnswer,
 ) -> Result<Vec<ConnectorChangePassage>, ReadError> {
@@ -215,10 +281,36 @@ fn owner(caller: &ReadCaller, generation: String) -> ChangeOwner {
 impl ReadBroker {
     #[cfg(debug_assertions)]
     pub fn with_development_changes(mut self, server: Arc<dyn DevelopmentChanges>) -> Self {
-        self.changes.lane = Some(Lane {
-            server,
-            dispatch: Arc::new(Semaphore::new(1)),
+        self.changes.register(
+            ticketd_core::connector_calls::DEVELOPMENT_CONNECTOR.to_owned(),
+            ChangeServer::Development(server),
+        );
+        self
+    }
+
+    /// Register one reviewed remote Connector and its own read and change lanes.
+    /// Durable recovery must finish before any change tool can be admitted.
+    pub fn with_remote_connector(
+        mut self,
+        adapter: Arc<dyn RemoteConnector>,
+        changes_recovered: bool,
+    ) -> Self {
+        let id = adapter.id();
+        let id = id.as_str().to_owned();
+        if self.servers.contains_key(&id) {
+            return self;
+        }
+        let server = Arc::new(RemoteRead {
+            adapter,
+            workspace: self.open_workspace.clone(),
+            changes_recovered,
         });
+        if changes_recovered {
+            self.changes
+                .register(id.clone(), ChangeServer::Remote(server.clone()));
+        }
+        self.lanes.insert(id.clone(), Arc::new(Semaphore::new(4)));
+        self.servers.insert(id, server);
         self
     }
 
@@ -231,7 +323,7 @@ impl ReadBroker {
         set: Vec<String>,
         again: bool,
     ) -> AppReply {
-        let Some(lane) = self.changes.lane.clone() else {
+        let Some(lane) = self.changes.lanes.get(shape.connector.as_ref()).cloned() else {
             return unavailable();
         };
         let prepared = match fill_input(&shape.input, input, set)
@@ -250,11 +342,32 @@ impl ReadBroker {
             let caller = worker_admission.caller.clone();
             let permit_admission = worker_admission.clone();
             let shutdown = broker.shutdown.clone();
-            let fingerprint = fingerprint(shape.connector, shape.tool, &prepared.input);
+            let fingerprint = fingerprint(&shape.connector, shape.tool, &prepared.input);
+            let pin = match &lane.server {
+                ChangeServer::Development(_) => None,
+                ChangeServer::Remote(adapter) => Some(
+                    adapter
+                        .pin_change(shape.tool, &prepared)
+                        .await
+                        .map_err(|error| {
+                            if error.denies_automation() {
+                                worker_admission.refuse(&shape.connector, shape.tool, &error.why);
+                            }
+                            app_error(error)
+                        })?,
+                ),
+            };
             let place = prepared.place.clone();
             let target = prepared.target.clone();
             let selection = broker.clone();
-            let prepared_shape = shape.reviewed(lane.server.kind(shape.tool));
+            let prepared_shape = match &lane.server {
+                ChangeServer::Development(adapter) => {
+                    Some(shape.reviewed(adapter.kind(shape.tool)))
+                }
+                ChangeServer::Remote(_) => None,
+            };
+            let connector = shape.connector.to_string();
+            let tool = shape.tool;
             let (start, call, asker) = tokio::task::spawn_blocking(move || {
                 let mut workspace = store()?;
                 let chat = workspace.chat(&caller.chat_id)?;
@@ -267,7 +380,7 @@ impl ReadBroker {
                     .and_then(|id| workspace.agent(id).ok())
                     .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
                 let Some((setting, reviewed)) =
-                    selection.review_selection(&mut workspace, shape.connector, shape.tool)?
+                    selection.review_selection(&mut workspace, &connector, tool)?
                 else {
                     return Ok(None);
                 };
@@ -278,8 +391,8 @@ impl ReadBroker {
                     participant_id: caller.participant_id,
                     agent_id: caller.agent_id,
                     advice_lead_chat_id: caller.advice_lead_chat_id,
-                    connector: shape.connector,
-                    tool: shape.tool,
+                    connector,
+                    tool,
                     review: setting.key,
                     fingerprint,
                     place,
@@ -288,7 +401,8 @@ impl ReadBroker {
                 };
                 let start = workspace.open_connector_change(
                     &call,
-                    prepared_shape != reviewed || setting.review.is_some(),
+                    prepared_shape.is_some_and(|prepared| prepared != reviewed)
+                        || setting.review.is_some(),
                     || {
                         ReadPermit {
                             admission: permit_admission,
@@ -315,7 +429,7 @@ impl ReadBroker {
                 ChangeStart::Unavailable => return Err(unavailable()),
                 ChangeStart::Reused => true,
                 ChangeStart::Blocked { why } => {
-                    worker_admission.refuse(shape.connector, shape.tool, why);
+                    worker_admission.refuse(&shape.connector, shape.tool, why);
                     false
                 }
                 ChangeStart::Opened {
@@ -326,7 +440,7 @@ impl ReadBroker {
                     let approval = ConnectorApproval {
                         call_id: call.id,
                         asker,
-                        service: "Development Connector".into(),
+                        service: lane.server.name().into(),
                         action: prepared.action.clone(),
                         place: format!("{} ({})", prepared.target, prepared.place),
                         before: None,
@@ -348,7 +462,7 @@ impl ReadBroker {
                                 shape,
                                 call,
                                 prepared,
-                                (approval, asked_person),
+                                (approval, asked_person, pin),
                             )
                             .await;
                     });
@@ -375,17 +489,17 @@ impl ReadBroker {
         shape: ReadTool,
         call: NewChange,
         prepared: PreparedChange,
-        (mut approval, asked_person): (ConnectorApproval, bool),
+        (mut approval, asked_person, pin): (ConnectorApproval, bool, Option<CredentialPin>),
     ) {
         let id = call.id;
         let automation = admission.clone();
-        let (connector, tool) = (shape.connector, shape.tool);
+        let (connector, tool) = (shape.connector.clone(), shape.tool);
         let owner = call.owner.clone();
         let store = self.open_workspace.clone();
         let shutdown = self.shutdown.clone();
         let mut quitting = shutdown.subscribe();
         let comparison = self
-            .prepare_comparison(&admission, &call, &prepared, lane.server.as_ref())
+            .prepare_comparison(&admission, &call, &prepared, &lane.server)
             .await;
         let decision = match &comparison {
             Err(_) => None,
@@ -411,14 +525,20 @@ impl ReadBroker {
         } else {
             None
         };
-        let result = match (comparison, &lane_permit) {
-            (Err(error), _) => Ok(Ok(Err(error))),
+        let mut refusal = None;
+        let mut unsent = |error: ReadError| {
+            if error.denies_automation() {
+                refusal = Some(error.why.to_string());
+            }
+            unsent(error)
+        };
+        let end = match (comparison, &lane_permit) {
+            (Err(error), _) => unsent(error),
             (Ok(comparison), Some(_)) => {
                 let mut admission = admission;
                 if asked_person && let Some(capability) = &admission.change_approval {
                     admission.while_current = capability.while_current.clone();
                 }
-                let store = store.clone();
                 let permit = ReadPermit {
                     admission,
                     shutdown,
@@ -427,119 +547,110 @@ impl ReadBroker {
                 let comparison_key = comparison
                     .as_ref()
                     .map(|comparison| comparison.policy.key.clone());
-                if let Err(error) = self
-                    .verify_comparison(
-                        comparison,
-                        &permit,
-                        &prepared,
-                        lane.server.as_ref(),
-                        &mut quitting,
-                    )
+                match self
+                    .verify_comparison(comparison, &permit, &prepared, &lane.server, &mut quitting)
                     .await
                 {
-                    Ok(Ok(Err(error)))
-                } else {
-                    tokio::task::spawn_blocking(move || {
-                        let reviewed = lane.server.tools().iter().any(|current| {
-                            current.connector == shape.connector
-                                && current.tool == shape.tool
-                                && current.input == shape.input
-                        }) && lane.server.kind(shape.tool) == call.review.kind;
-                        if !reviewed {
-                            return Ok(Err(changed_tool()));
-                        }
-                        let mut workspace = store()?;
-                        if let Err(error) = permit.check() {
-                            return Ok(Err(error));
-                        }
-                        let refreshed =
-                            match lane.server.prepare(shape.tool, prepared.input.clone()) {
-                                Ok(refreshed) => refreshed,
-                                Err(error) => return Ok(Err(error)),
-                            };
-                        if refreshed != prepared {
-                            return Ok(Err(target_changed()));
-                        }
-                        if !workspace.claim_connector_change(
-                            &call,
-                            &approval,
-                            asked_person,
-                            || permit.check().is_ok(),
-                        )? {
-                            let refusal = workspace
-                                .connector_change_result(&call.owner, call.id)?
-                                .filter(|record| record.state == CallState::Blocked)
-                                .and_then(|record| record.why);
-                            return Ok(Err(refusal.map_or_else(ReadError::stopped, |why| {
-                                ReadError {
-                                    code: "blocked",
-                                    why: why.into(),
-                                    next: "Review the Automation agent’s connector choices.",
-                                }
-                            })));
-                        }
-                        // Keep the Workspace guard through the first effect so restore cannot
-                        // replace its generation between claim and dispatch.
-                        let sent = workspace
-                            .dispatch_connector_change(
-                                &call,
-                                asked_person.then_some(&approval),
-                                comparison_key.as_ref(),
-                                || {
-                                    permit
-                                        .while_current(|| lane.server.send_once(prepared))
-                                        .and_then(|result| result)
-                                },
-                            )?
-                            .unwrap_or_else(|| {
-                                Err(ReadError {
-                                    code: "dispatch_access_revoked",
-                                    ..if call.owner.run_id.is_some() {
-                                        automation_blocked()
-                                    } else {
-                                        blocked_tool()
-                                    }
+                    Err(error) => unsent(error),
+                    Ok(()) => {
+                        let binding = pin.as_ref().map(|pin| pin.binding.clone());
+                        let first_permit = permit.clone();
+                        let store = store.clone();
+                        let first_effect = move |effect: &mut dyn FnMut()| {
+                            let mut workspace = store().map_err(|_| claim_error())?;
+                            first_permit.check()?;
+                            if !workspace
+                                .claim_connector_change(&call, &approval, asked_person, || {
+                                    first_permit.check().is_ok()
                                 })
-                            });
-                        drop(workspace);
-                        Ok::<_, ticketd_core::Error>(sent)
-                    })
-                    .await
+                                .map_err(|_| claim_error())?
+                            {
+                                let refusal = workspace
+                                    .connector_change_result(&call.owner, call.id)
+                                    .map_err(|_| claim_error())?
+                                    .filter(|record| record.state == CallState::Blocked)
+                                    .and_then(|record| record.why);
+                                return Err(refusal.map_or_else(ReadError::stopped, |why| {
+                                    ReadError {
+                                        code: "blocked",
+                                        why: why.into(),
+                                        next: "Review the Automation agent’s connector choices.",
+                                    }
+                                }));
+                            }
+                            let approval = asked_person.then_some(&approval);
+                            let comparison = comparison_key.as_ref();
+                            let effect = || first_permit.while_current(effect);
+                            let sent = match &binding {
+                                Some(binding) => workspace.dispatch_connected_change(
+                                    &call, approval, comparison, binding, effect,
+                                ),
+                                None => workspace
+                                    .dispatch_connector_change(&call, approval, comparison, effect),
+                            };
+                            sent.map_err(|_| claim_error())?.ok_or_else(|| ReadError {
+                                code: "dispatch_access_revoked",
+                                ..if call.owner.run_id.is_some() {
+                                    automation_blocked()
+                                } else {
+                                    blocked_tool()
+                                }
+                            })?
+                        };
+                        match (lane.server, pin) {
+                            (ChangeServer::Remote(adapter), Some(pin)) => {
+                                let delivery = adapter
+                                    .write(
+                                        shape.tool,
+                                        prepared,
+                                        permit,
+                                        pin,
+                                        Box::new(first_effect),
+                                    )
+                                    .await;
+                                match delivery {
+                                    Delivery::Unsent(error) => unsent(error),
+                                    confirmed => self.finish_delivery(id, &owner, confirmed),
+                                }
+                            }
+                            (ChangeServer::Development(adapter), None) => {
+                                let sent = tokio::task::spawn_blocking(move || {
+                                    let reviewed = adapter.tools().iter().any(|current| {
+                                        current.connector == shape.connector
+                                            && current.tool == shape.tool
+                                            && current.input == shape.input
+                                    });
+                                    if !reviewed {
+                                        return Err(changed_tool());
+                                    }
+                                    if adapter.prepare(shape.tool, prepared.input.clone())?
+                                        != prepared
+                                    {
+                                        return Err(target_changed());
+                                    }
+                                    let mut reply = None;
+                                    let mut prepared = Some(prepared);
+                                    first_effect(&mut || {
+                                        if let Some(prepared) = prepared.take() {
+                                            reply = Some(adapter.send_once(prepared));
+                                        }
+                                    })?;
+                                    reply.ok_or_else(ReadError::stopped)?
+                                })
+                                .await;
+                                match sent {
+                                    Ok(Ok(reply)) => self.reply_outcome(id, &owner, reply).await,
+                                    Ok(Err(error)) => unsent(error),
+                                    Err(_) => unconfirmed(),
+                                }
+                            }
+                            _ => unsent(claim_error()),
+                        }
+                    }
                 }
             }
-            (Ok(_), None) => {
-                let error = if decision == Some(true) {
-                    ReadError::stopped()
-                } else {
-                    unanswered(decision)
-                };
-                Ok(Ok(Err(error)))
-            }
-        };
-
-        let refusal = match &result {
-            Ok(Ok(Err(error))) if error.denies_automation() => Some(error.why.to_string()),
-            _ => None,
-        };
-        let end = match result {
-            Ok(Ok(Ok(reply))) => self.reply_outcome(id, &owner, reply).await,
-            Ok(Ok(Err(error))) if error.code == "blocked" => ChangeEnd::Blocked {
-                why: error.why,
-                next: error.next,
-            },
-            Ok(Ok(Err(error))) => ChangeEnd::NotMade {
-                why: error.why,
-                next: error.next,
-            },
-            // A blocking task can panic after the synchronous effect. Treat loss
-            // of its completion as uncertain, just like a lost service reply.
-            Err(_) => ChangeEnd::NotConfirmed {
-                why: "The dispatch ended without confirming this change.".into(),
-            },
-            Ok(Err(_)) => ChangeEnd::NotMade {
-                why: "The Workspace could not claim this connector change.".into(),
-                next: "Check the Workspace before making a new call.",
-            },
+            (Ok(_), None) if decision == Some(true) => unsent(ReadError::stopped()),
+            (Ok(_), None) => unsent(unanswered(decision)),
         };
         // The transport is finished. Only retry the terminal transaction. Each
         // attempt takes a fresh guard and rechecks the original generation inside it.
@@ -576,25 +687,25 @@ impl ReadBroker {
             self.cache_change_reply(id, owner, Err(()));
         }
         if let Some(why) = refusal {
-            automation.refuse(connector, tool, &why);
+            automation.refuse(&connector, tool, &why);
         }
         drop(lane_permit);
         self.changes.completed.send_replace(());
     }
 
     async fn prepare_comparison(
-        &self,
+        self: &Arc<Self>,
         admission: &ReadAdmission,
         call: &NewChange,
         prepared: &PreparedChange,
-        adapter: &dyn DevelopmentChanges,
+        adapter: &ChangeServer,
     ) -> Result<Option<ChangeComparison>, ReadError> {
         let Some(source) = &prepared.comparison else {
             return Ok(None);
         };
         let server = self
             .servers
-            .get(call.connector)
+            .get(&call.connector)
             .ok_or_else(comparison_missing)?;
         let tool = server
             .tools()
@@ -650,7 +761,7 @@ impl ReadBroker {
         comparison: Option<ChangeComparison>,
         permit: &ReadPermit,
         prepared: &PreparedChange,
-        adapter: &dyn DevelopmentChanges,
+        adapter: &ChangeServer,
         quitting: &mut watch::Receiver<bool>,
     ) -> Result<(), ReadError> {
         let Some(comparison) = comparison else {
@@ -747,6 +858,26 @@ impl ReadBroker {
         }
     }
 
+    fn finish_delivery(&self, id: Uuid, owner: &ChangeOwner, delivery: Delivery) -> ChangeEnd {
+        match delivery {
+            Delivery::Unsent(error) => unsent(error),
+            Delivery::Unconfirmed => unconfirmed(),
+            Delivery::Confirmed(None) => ChangeEnd::Made { link: None },
+            Delivery::Confirmed(Some(answer)) => {
+                let (answer_text, truncated) = bound_answer(answer.text);
+                self.cache_change_reply(
+                    id,
+                    owner.clone(),
+                    Ok(ChangeBody {
+                        answer: answer_text,
+                        truncated,
+                    }),
+                );
+                ChangeEnd::Made { link: answer.link }
+            }
+        }
+    }
+
     async fn reply_outcome(&self, id: Uuid, owner: &ChangeOwner, reply: ChangeReply) -> ChangeEnd {
         match tokio::time::timeout(READ_DEADLINE, reply).await {
             Ok(Ok(ReadAnswer { text, link, .. })) => {
@@ -774,6 +905,34 @@ impl ReadBroker {
             },
         );
         calls.prune(0);
+    }
+}
+
+fn claim_error() -> ReadError {
+    ReadError {
+        code: "workspace_error",
+        why: "The Workspace could not claim this connector change.".into(),
+        next: "Check the Workspace before making a new call.",
+    }
+}
+
+fn unsent(error: ReadError) -> ChangeEnd {
+    if error.code == "blocked" {
+        ChangeEnd::Blocked {
+            why: error.why,
+            next: error.next,
+        }
+    } else {
+        ChangeEnd::NotMade {
+            why: error.why,
+            next: error.next,
+        }
+    }
+}
+
+fn unconfirmed() -> ChangeEnd {
+    ChangeEnd::NotConfirmed {
+        why: "The service did not confirm this change.".into(),
     }
 }
 

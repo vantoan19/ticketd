@@ -2105,7 +2105,7 @@ async fn a_late_connector_outcome_rides_the_next_person_input_once() {
         participant_id: None,
         agent_id: None,
         advice_lead_chat_id: None,
-        connector: DEVELOPMENT_CONNECTOR,
+        connector: DEVELOPMENT_CONNECTOR.into(),
         tool: "update_note",
         review,
         fingerprint: [1; 32],

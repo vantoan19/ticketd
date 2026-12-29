@@ -11,6 +11,7 @@ use super::{
 use crate::{
     ChatObservation, ChatOwner, ChatToolState, Error, Workspace,
     chats::journal::workspace_generation,
+    connector_setup::ConnectorCredentials,
     format::{ChangeToken::Unchanged, Table, named::Migration},
 };
 
@@ -191,7 +192,7 @@ pub struct NewChange {
     pub participant_id: Option<String>,
     pub agent_id: Option<String>,
     pub advice_lead_chat_id: Option<String>,
-    pub connector: &'static str,
+    pub connector: String,
     pub tool: &'static str,
     pub review: ConnectorToolKey,
     pub fingerprint: [u8; 32],
@@ -414,6 +415,29 @@ impl Workspace {
         comparison: Option<&ConnectorToolKey>,
         effect: impl FnOnce() -> T,
     ) -> Result<Option<T>, Error> {
+        self.dispatch_change_with_binding(call, approval, comparison, None, effect)
+    }
+
+    /// Keep the tested connection current through the first synchronous HTTP effect.
+    pub fn dispatch_connected_change<T>(
+        &mut self,
+        call: &NewChange,
+        approval: Option<&ConnectorApproval>,
+        comparison: Option<&ConnectorToolKey>,
+        binding: &ConnectorCredentials,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, Error> {
+        self.dispatch_change_with_binding(call, approval, comparison, Some(binding), effect)
+    }
+
+    fn dispatch_change_with_binding<T>(
+        &mut self,
+        call: &NewChange,
+        approval: Option<&ConnectorApproval>,
+        comparison: Option<&ConnectorToolKey>,
+        binding: Option<&ConnectorCredentials>,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, Error> {
         let mut dispatched = None;
         let checked = self.chat_write(|db| {
             ensure_generation(db, &call.owner)?;
@@ -444,7 +468,10 @@ impl Workspace {
                 Some(key) => policy::current_choice(db, key)? == ToolChoice::Allow,
                 None => true,
             };
-            if allowed && sending && comparison_allowed {
+            let bound = binding.is_none_or(|binding| {
+                binding.connector().as_str() == call.connector && binding.check_on(db).is_ok()
+            });
+            if allowed && sending && comparison_allowed && bound {
                 dispatched = Some(effect());
             }
             Ok(())
