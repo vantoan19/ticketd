@@ -1229,6 +1229,7 @@ pub struct ChatContextRecord {
 #[serde(rename_all = "snake_case")]
 pub enum ChatInteractionKind {
     Approval,
+    ConnectorApproval,
     Question,
 }
 
@@ -2836,12 +2837,15 @@ fn expire_interactions(
     connection: &Connection,
     chat_id: &str,
     turn_id: Option<&str>,
+    include_parts: bool,
 ) -> Result<(), Error> {
     let mut statement = connection.prepare(
-        "SELECT id FROM chat_interactions WHERE chat_id = ?1 AND state = 'pending' AND (?2 IS NULL OR turn_id = ?2)",
+        "SELECT id FROM chat_interactions WHERE chat_id = ?1 AND state = 'pending' AND (?2 IS NULL OR turn_id = ?2) AND (?3 OR kind <> 'connector_approval')",
     )?;
     let pending = statement
-        .query_map(params![chat_id, turn_id], |row| row.get::<_, String>(0))?
+        .query_map(params![chat_id, turn_id, include_parts], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     for id in pending {
         connection.execute(
@@ -3106,7 +3110,7 @@ pub(crate) fn observe(
                 ],
             )?;
             sub_agents::end_turn(connection, chat_id, &turn_id, state, ending.as_deref())?;
-            expire_interactions(connection, chat_id, Some(&turn_id))
+            expire_interactions(connection, chat_id, Some(&turn_id), false)
         }
         ChatObservation::TurnBranchPoint {
             turn_id,
@@ -3295,8 +3299,11 @@ pub(crate) fn observe(
                 return Ok(());
             }
             let position = log(connection, chat_id, "interaction", &interaction_id)?;
-            let reason: Option<String> =
-                reason.map(|reason| reason.chars().take(CHAT_NOTICE_LIMIT).collect());
+            let reason: Option<String> = if kind == ChatInteractionKind::ConnectorApproval {
+                reason
+            } else {
+                reason.map(|reason| reason.chars().take(CHAT_NOTICE_LIMIT).collect())
+            };
             connection.execute(
                 &format!("INSERT INTO chat_interactions (id, chat_id, position, turn_id, sub_agent_id, kind, native_request_id, prompt, reason, state, tool_id, asked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, {NOW})"),
                 params![interaction_id, chat_id, position, turn_id, owner.column(), name(kind)?, native_request_id, prompt, reason, tool_id],
@@ -3675,6 +3682,7 @@ fn lose_contact(
     detail: &str,
     ending: &str,
     receipt: Option<&mut ChatTurnReceipt>,
+    include_parts: bool,
 ) -> Result<(), Error> {
     let ids = |sql: &str| -> Result<Vec<String>, Error> {
         let mut statement = connection.prepare(sql)?;
@@ -3716,7 +3724,7 @@ fn lose_contact(
         log(connection, chat_id, "tool", &id)?;
     }
     credit::close_windows(connection, chat_id)?;
-    expire_interactions(connection, chat_id, None)?;
+    expire_interactions(connection, chat_id, None, include_parts)?;
     sub_agents::lose_contact(connection, chat_id)?;
     background_tasks::lose_contact(connection, chat_id)?;
     for id in ids(
@@ -6052,7 +6060,7 @@ impl Workspace {
         detail: &str,
         ending: &str,
     ) -> Result<Vec<String>, Error> {
-        self.reconcile_chat_contact_loss(chat_id, detail, ending, None)
+        self.reconcile_chat_contact_loss(chat_id, detail, ending, None, true)
     }
 
     /// Settle a live runtime's loss and capture the observed active Turn's agent
@@ -6064,7 +6072,7 @@ impl Workspace {
         detail: &str,
         ending: &str,
     ) -> Result<(), Error> {
-        self.reconcile_chat_contact_loss(Some(chat_id), detail, ending, receipt)?;
+        self.reconcile_chat_contact_loss(Some(chat_id), detail, ending, receipt, false)?;
         Ok(())
     }
 
@@ -6074,6 +6082,7 @@ impl Workspace {
         detail: &str,
         ending: &str,
         mut receipt: Option<&mut ChatTurnReceipt>,
+        include_parts: bool,
     ) -> Result<Vec<String>, Error> {
         self.chat_write(|connection| {
             if let Some(id) = chat_id {
@@ -6093,7 +6102,7 @@ impl Workspace {
                 .query_map([chat_id], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             for id in &affected {
-                lose_contact(connection, id, detail, ending, receipt.as_deref_mut())?;
+                lose_contact(connection, id, detail, ending, receipt.as_deref_mut(), include_parts)?;
             }
             Ok(affected)
         })

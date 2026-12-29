@@ -164,6 +164,21 @@ impl CallerAdmission {
         self.with_admission(|| ())
     }
 
+    /// Once admitted to a connector change, the original Stop marks outlive the
+    /// process. A later session cannot start another command with the old proof.
+    pub fn with_original_stops<T>(&self, effect: impl FnOnce() -> T) -> Result<T, CallerError> {
+        let stops = self.lifecycle.advice_stops();
+        if self
+            .lifecycle
+            .serves_workspace_generation(self.workspace_generation)
+            && self.marks.allow_command(&stops, &self.identity.chat_id)
+        {
+            Ok(effect())
+        } else {
+            Err(CallerError::Inactive)
+        }
+    }
+
     /// Serialize an immediate effect (such as a nonblocking transport write) with Stop.
     /// The effect must not block, await, or call back into the host.
     pub fn with_admission<T>(&self, effect: impl FnOnce() -> T) -> Result<T, CallerError> {

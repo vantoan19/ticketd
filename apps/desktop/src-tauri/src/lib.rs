@@ -825,7 +825,7 @@ pub fn run() -> Result<(), tauri::Error> {
                         }),
                         vec![
                             terminal::ipc::part(terminal_registry.clone()),
-                            connector_ipc::part(connectors.clone()),
+                            connector_ipc::part(connectors.clone(), chat.chats()),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
                         ],
                     ) {

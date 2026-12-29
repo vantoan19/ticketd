@@ -1,3 +1,4 @@
+import { ConnectorApprovalDetails } from "./ConnectorApprovalDetails";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import { useChatClient } from "@/features/chats/client";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -209,6 +210,7 @@ function Request({
   answerInComposer,
   answerDraft,
   questionDrafts,
+  canChoose,
   focusTitle = false,
 }: {
   request: PendingRequest;
@@ -226,6 +228,7 @@ function Request({
   answerInComposer: boolean;
   answerDraft?: AnswerDraft | undefined;
   questionDrafts: QuestionDrafts;
+  canChoose: () => boolean;
   /** Successful answers can return to the view that opened the Chat. */
   onAnswered?: (requestId: string, origin: Element | null) => void;
   /** ↓ from the last choice, Esc, or an answer: focus goes back to the message box. */
@@ -304,7 +307,9 @@ function Request({
           sentence: `${refused.failure.sentence} Pick again to retry.`,
         }
       : (refused?.failure ?? null);
-  const pick = (option_id: string) => submit({ option_id });
+  const pick = (option_id: string) => {
+    if (canChoose()) submit({ option_id });
+  };
   const selected = sending && "option_id" in sending ? sending.option_id : null;
   const commandDisclosure = exact ? (
     <div className="chat-request-command">
@@ -358,7 +363,9 @@ function Request({
       data-approval-primary={role === "primary" ? "" : undefined}
       busy={sending !== null}
       aria-keyshortcuts={String(index + 1)}
-      onClick={() => pick(option.id)}
+      onClick={(event) => {
+        if (!request.connector_approval || event.detail < 2) pick(option.id);
+      }}
     >
       {role === "deny" ? (
         <X aria-hidden />
@@ -390,7 +397,9 @@ function Request({
             aria-pressed={question ? selected === option.id : undefined}
             aria-describedby={described ? descriptionId : undefined}
             aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
-            onClick={() => pick(option.id)}
+            onClick={(event) => {
+        if (!request.connector_approval || event.detail < 2) pick(option.id);
+      }}
           >
             {!question && isDenyOption(option) && (
               <X className="chat-option-deny" aria-hidden />
@@ -537,7 +546,7 @@ function Request({
           if (!onCardHead || !choice) return;
           event.preventDefault();
           choice.focus();
-          if (digit) choice.click();
+          if (digit && !event.repeat) choice.click();
           return;
         }
         const at = list.indexOf(event.target as HTMLButtonElement);
@@ -560,7 +569,7 @@ function Request({
           const option = request.options[Number(event.key) - 1];
           if (!option) return;
           event.preventDefault();
-          pick(option.id);
+          if (!event.repeat) pick(option.id);
         }
       }}
     >
@@ -648,6 +657,9 @@ function Request({
                     <CodeSpans text={request.reason} />
                   </p>
                 )
+              )}
+              {request.connector_approval && (
+                <ConnectorApprovalDetails approval={request.connector_approval} />
               )}
               {command && (
                 <CommandWell
@@ -988,6 +1000,18 @@ export function ActivityDock({
     setPagerFocus(byKeyboard ? { id: next.id, dir: direction } : null);
     setSelection({ selectedId: next.id, targetKey });
   };
+  const lastChoice = useRef<{ id: string; at: number; connector: boolean } | null>(null);
+  const canChoose = () => {
+    if (!request) return false;
+    const connector = Boolean(request.connector_approval);
+    const now = performance.now();
+    const previous = lastChoice.current;
+    if (previous && previous.id !== request.id && (connector || previous.connector) && now - previous.at < 350) {
+      return false;
+    }
+    lastChoice.current = { id: request.id, at: now, connector };
+    return true;
+  };
   const clearPagerFocus = useCallback((id: string) => {
     setPagerFocus((current) => (current?.id === id ? null : current));
   }, []);
@@ -1034,6 +1058,7 @@ export function ActivityDock({
             answerInComposer={composerQuestion === request.id}
             answerDraft={activeDraft}
             questionDrafts={questionDrafts}
+            canChoose={canChoose}
             onLeave={onLeave}
             {...(onAnswered && { onAnswered })}
             name={recordNamer(chat.links)}

@@ -51,7 +51,20 @@ type WhileCurrent = dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync;
 pub struct ReadAdmission {
     pub caller: ReadCaller,
     pub while_current: Arc<WhileCurrent>,
+    pub change_approval: Option<ChangeApproval>,
 }
+
+/// The authenticated Chat supplies this capability. No AppPart command accepts
+/// an answer, and reads never acquire this capability on their own.
+#[derive(Clone)]
+pub struct ChangeApproval {
+    pub ask: Arc<AskChange>,
+    pub while_current: Arc<WhileCurrent>,
+}
+
+type AskChange =
+    dyn Fn(ticketd_core::connector_calls::ConnectorApproval) -> ApprovalReply + Send + Sync;
+pub type ApprovalReply = Pin<Box<dyn Future<Output = Option<bool>> + Send>>;
 
 impl ReadAdmission {
     fn is_current(&self) -> bool {

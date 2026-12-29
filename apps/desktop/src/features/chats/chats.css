@@ -5361,3 +5361,39 @@ button.web-source-pill {
   .ui-button-primary {
   padding-inline: 12px;
 }
+
+.chat-connector-approval {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.chat-connector-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.chat-connector-place svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.chat-connector-preview {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.chat-connector-preview dt {
+  color: var(--muted-foreground);
+}
+
+.chat-connector-preview dd,
+.chat-connector-approval pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

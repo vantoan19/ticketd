@@ -977,6 +977,9 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     folder: z.string().nullish(),
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
+    connector_approval: z
+      .object({ place: z.string(), before: z.string().nullable(), exact: z.string() })
+      .optional(),
   }),
   z.object({
     ...item,

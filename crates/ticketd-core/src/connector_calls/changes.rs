@@ -85,6 +85,33 @@ pub(super) const MIGRATION: Migration = Migration {
     ],
 };
 
+/// What the person reviews for one exact invocation. The JSON is the normalized
+/// tool input after defaults, not an abbreviated preview or the original command.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorApproval {
+    pub call_id: Uuid,
+    pub asker: String,
+    pub service: String,
+    pub action: String,
+    pub place: String,
+    pub before: Option<String>,
+    pub exact: String,
+    pub prior_uncertain: bool,
+}
+
+impl ConnectorApproval {
+    pub fn interaction_id(&self) -> String {
+        format!("connector-approval:{}", self.call_id)
+    }
+
+    pub fn stored(interaction: &crate::ChatInteraction) -> Option<Self> {
+        if interaction.kind != crate::ChatInteractionKind::ConnectorApproval {
+            return None;
+        }
+        serde_json::from_str(interaction.reason.as_deref()?).ok()
+    }
+}
+
 #[derive(Clone)]
 pub struct ChangeOwner {
     pub chat_id: String,
@@ -108,7 +135,7 @@ pub struct NewChange {
 }
 
 pub enum ChangeStart {
-    Opened,
+    Opened { prior_uncertain: bool },
     Reused,
     Blocked,
     Unavailable,
@@ -194,11 +221,12 @@ impl Workspace {
                         call.participant_id, call.owner.run_id, call.agent_id, call.advice_lead_chat_id,
                         call.target, call.owner.generation, call.fingerprint, call.place],
             )?;
-            if blocked_at(db, &id, call.connector, &call.place, false)? {
+            let prior_uncertain = blocked_at(db, &id, call.connector, &call.place, false)?;
+            if prior_uncertain && call.owner.run_id.is_some() {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(ChangeStart::Blocked);
             }
-            Ok(ChangeStart::Opened)
+            Ok(ChangeStart::Opened { prior_uncertain })
         })
     }
 
@@ -206,6 +234,7 @@ impl Workspace {
     pub fn claim_connector_change(
         &mut self,
         call: &NewChange,
+        approval: &ConnectorApproval,
         still_current: impl FnOnce() -> bool,
     ) -> Result<bool, Error> {
         self.chat_write(|db| {
@@ -214,7 +243,17 @@ impl Workspace {
                 return Ok(false);
             }
             let id = call.id.to_string();
-            if blocked_at(db, &id, call.connector, &call.place, true)? {
+            let approved: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM chat_interactions WHERE id = ?1
+                  AND chat_id = ?2 AND kind = 'connector_approval'
+                  AND state = 'answered' AND response = 'allow' AND reason = ?3)",
+                params![approval.interaction_id(), call.owner.chat_id, serde_json::to_string(approval)?],
+                |row| row.get(0),
+            )?;
+            if approval.call_id != call.id || !approved {
+                return Ok(false);
+            }
+            if !approval.prior_uncertain && blocked_at(db, &id, call.connector, &call.place, true)? {
                 finish(db, &id, &Terminal::blocked())?;
                 return Ok(false);
             }

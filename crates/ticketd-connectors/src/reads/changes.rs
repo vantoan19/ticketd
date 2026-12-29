@@ -2,7 +2,9 @@
 
 use std::sync::Condvar;
 
-use ticketd_core::connector_calls::{ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, NewChange};
+use ticketd_core::connector_calls::{
+    ChangeEnd, ChangeOwner, ChangeRecord, ChangeStart, ConnectorApproval, NewChange,
+};
 
 use super::*;
 
@@ -11,7 +13,10 @@ const REUSED: &str = "Reused the original change. Nothing was sent by this comma
 pub type ChangeReply =
     Pin<Box<dyn Future<Output = Result<ReadAnswer, ReadError>> + Send + 'static>>;
 
+#[derive(PartialEq, Eq)]
 pub struct PreparedChange {
+    pub action: String,
+    pub before: Option<String>,
     pub place: String,
     pub target: String,
     pub input: Input,
@@ -147,12 +152,17 @@ impl ReadBroker {
             let fingerprint = fingerprint(shape.connector, shape.tool, &prepared.input);
             let place = prepared.place.clone();
             let target = prepared.target.clone();
-            let (start, call) = tokio::task::spawn_blocking(move || {
+            let (start, call, asker) = tokio::task::spawn_blocking(move || {
                 let mut workspace = store()?;
                 let chat = workspace.chat(&caller.chat_id)?;
                 let Some(turn) = chat.active_turn.filter(|_| !chat.trashed) else {
                     return Ok::<_, ticketd_core::Error>(None);
                 };
+                let asker = caller
+                    .agent_id
+                    .as_deref()
+                    .and_then(|id| workspace.agent(id).ok())
+                    .map_or_else(|| "An agent in this Chat".into(), |agent| agent.name);
                 let call = NewChange {
                     id,
                     owner: owner(&caller, workspace.chat_change_cursor()?.0),
@@ -175,7 +185,7 @@ impl ReadBroker {
                     .check()
                     .is_ok()
                 })?;
-                Ok(Some((start, call)))
+                Ok(Some((start, call, asker)))
             })
             .await
             .map_err(|_| workspace_error())?
@@ -191,11 +201,22 @@ impl ReadBroker {
                 ChangeStart::Unavailable => return Err(unavailable()),
                 ChangeStart::Reused => true,
                 ChangeStart::Blocked => false,
-                ChangeStart::Opened => {
+                ChangeStart::Opened { prior_uncertain } => {
+                    let approval = ConnectorApproval {
+                        call_id: call.id,
+                        asker,
+                        service: "Development Connector".into(),
+                        action: prepared.action.clone(),
+                        place: format!("{} ({})", prepared.target, prepared.place),
+                        before: prepared.before.clone(),
+                        exact: serde_json::to_string_pretty(&prepared.input)
+                            .unwrap_or_else(|_| Value::Object(prepared.input.clone()).to_string()),
+                        prior_uncertain,
+                    };
                     tokio::spawn(async move {
                         let _active = active;
                         broker
-                            .run_change(worker_admission, lane, shape, call, prepared)
+                            .run_change(worker_admission, lane, shape, call, prepared, approval)
                             .await;
                     });
                     false
@@ -220,53 +241,104 @@ impl ReadBroker {
         shape: ReadTool,
         call: NewChange,
         prepared: PreparedChange,
+        approval: ConnectorApproval,
     ) {
         let id = call.id;
         let owner = call.owner.clone();
         let store = self.open_workspace.clone();
         let shutdown = self.shutdown.clone();
         let mut quitting = shutdown.subscribe();
-        let lane_permit = tokio::select! {
-            biased;
-            _ = quitting.wait_for(|ended| *ended) => None,
-            permit = lane.dispatch.acquire_owned() => permit.ok(),
+        let decision = match &admission.change_approval {
+            Some(capability) if call.owner.run_id.is_none() => tokio::select! {
+                biased;
+                _ = quitting.wait_for(|ended| *ended) => None,
+                answer = (capability.ask)(approval.clone()) => answer,
+            },
+            _ => None,
         };
-        let result = if lane_permit.is_some() {
-            let store = store.clone();
-            tokio::task::spawn_blocking(move || {
-                let permit = ReadPermit {
-                    admission: &admission,
-                    shutdown: &shutdown,
-                };
-                let reviewed = lane.server.tools().iter().any(|current| {
-                    current.connector == shape.connector
-                        && current.tool == shape.tool
-                        && current.input == shape.input
-                });
-                if !reviewed {
-                    return Ok(Err(ReadError {
-                        code: "tool_changed",
-                        why: "The connector's reviewed tool changed before dispatch.",
-                        next: "Review the connector's tool settings before calling it again.",
-                    }));
-                }
-                let mut workspace = store()?;
-                if !workspace.claim_connector_change(&call, || permit.check().is_ok())? {
-                    return Ok(Err(ReadError::stopped()));
-                }
-                // The claim committed. Keep the Workspace guard through the first effect
-                // so a restore cannot replace its generation between claim and dispatch.
-                // Stop's admission lock is held only while this nonblocking effect runs.
-                let sent = permit
-                    .while_current(|| lane.server.send_once(prepared))
-                    .and_then(|result| result);
-                drop(workspace);
-                Ok::<_, ticketd_core::Error>(sent)
-            })
-            .await
+        let lane_permit = if decision == Some(true) {
+            tokio::select! {
+                biased;
+                _ = quitting.wait_for(|ended| *ended) => None,
+                permit = lane.dispatch.acquire_owned() => permit.ok(),
+            }
         } else {
-            Ok(Ok(Err(ReadError::stopped())))
+            None
         };
+        let result =
+            if let Some(capability) = admission.change_approval.filter(|_| lane_permit.is_some()) {
+                let admission = ReadAdmission {
+                    caller: admission.caller,
+                    while_current: capability.while_current,
+                    change_approval: None,
+                };
+                let store = store.clone();
+                tokio::task::spawn_blocking(move || {
+                    let permit = ReadPermit {
+                        admission: &admission,
+                        shutdown: &shutdown,
+                    };
+                    let reviewed = lane.server.tools().iter().any(|current| {
+                        current.connector == shape.connector
+                            && current.tool == shape.tool
+                            && current.input == shape.input
+                    });
+                    if !reviewed {
+                        return Ok(Err(ReadError {
+                            code: "tool_changed",
+                            why: "The connector's reviewed tool changed before dispatch.",
+                            next: "Review the connector's tool settings before calling it again.",
+                        }));
+                    }
+                    let mut workspace = store()?;
+                    permit.check().map_or_else(
+                        |error| Ok(Err(error)),
+                        |()| {
+                            let refreshed =
+                                match lane.server.prepare(shape.tool, prepared.input.clone()) {
+                                    Ok(refreshed) => refreshed,
+                                    Err(error) => return Ok(Err(error)),
+                                };
+                            if refreshed != prepared {
+                                return Ok(Err(ReadError {
+                                    code: "target_changed",
+                                    why: "The item changed since the approval was shown.",
+                                    next: "Read the item before asking for another change.",
+                                }));
+                            }
+                            if !workspace.claim_connector_change(&call, &approval, || {
+                                permit.check().is_ok()
+                            })? {
+                                return Ok(Err(ReadError::stopped()));
+                            }
+                            // The claim committed. Keep the Workspace guard through the first effect
+                            // so a restore cannot replace its generation between claim and dispatch.
+                            // Stop's admission lock is held only while this nonblocking effect runs.
+                            let sent = permit
+                                .while_current(|| lane.server.send_once(prepared))
+                                .and_then(|result| result);
+                            drop(workspace);
+                            Ok::<_, ticketd_core::Error>(sent)
+                        },
+                    )
+                })
+                .await
+            } else {
+                let error = match decision {
+                    Some(false) => ReadError {
+                        code: "declined",
+                        why: "The person declined this connector change.",
+                        next: "Continue without making the change.",
+                    },
+                    None => ReadError {
+                        code: "approval_closed",
+                        why: "The connector change did not receive approval.",
+                        next: "Check the Chat before asking for another change.",
+                    },
+                    Some(true) => ReadError::stopped(),
+                };
+                Ok(Ok(Err(error)))
+            };
 
         let end = match result {
             Ok(Ok(Ok(reply))) => reply_outcome(reply).await,
