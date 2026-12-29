@@ -219,16 +219,17 @@ test("a reviewed run from a ticket replays its save even when checking saved run
     },
     steps: [],
   };
-  let requestId: unknown;
+  let requestId: string | undefined;
   let readFailed = false;
   let workspaceLocked = true;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const input = (args ?? {}) as { requestId?: string; reviewed?: unknown };
     switch (command) {
       case "automation_run_list_for_ticket":
         if (readFailed) throw new Error("synthetic saved runs read failure");
         return runs;
       case "automation_run_again":
-        if (!args?.reviewed) return { connector_effects: [receipt] };
+        if (!input.reviewed) return { connector_effects: [receipt] };
         if (workspaceLocked) {
           workspaceLocked = false;
           throw {
@@ -236,12 +237,12 @@ test("a reviewed run from a ticket replays its save even when checking saved run
             message: "synthetic bridge diagnostic",
           };
         }
-        if (requestId === args.requestId) {
+        if (requestId === input.requestId) {
           readFailed = false;
           return again;
         }
         runs = [again, ...runs.map((item) => ({ ...item, needs_you: false }))];
-        requestId = args.requestId;
+        requestId = input.requestId;
         readFailed = true;
         throw { code: "failed", message: "synthetic lost reply" };
       default:

@@ -163,7 +163,10 @@ beforeEach(() => {
   nextRunRead = undefined;
   vi.mocked(invoke).mockClear();
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    const { id } = (args ?? {}) as { id?: string };
+    const { id, requestId } = (args ?? {}) as {
+      id?: string;
+      requestId?: string;
+    };
     const found = runs.find((item) => item.id === id);
     switch (command) {
       case "automation_list":
@@ -200,14 +203,14 @@ beforeEach(() => {
         if (reviewConnectorEffects && !("reviewed" in (args ?? {}))) {
           return { connector_effects: connectorEffects };
         }
-        if (savedConfirmation && savedConfirmation.id === args?.requestId) {
+        if (savedConfirmation && savedConfirmation.id === requestId) {
           runReadFailure = undefined;
           return savedConfirmation.run;
         }
         const again = run({ id: "run-2", status: "queued", started_at: null });
         if (loseConfirmation) {
           loseConfirmation = false;
-          savedConfirmation = { id: args?.requestId, run: again };
+          savedConfirmation = { id: requestId, run: again };
           runs = [{ ...again, status: "completed" }, ...runs];
           runReadFailure = "synthetic saved run read failure";
           throw { code: "failed", message: "synthetic bridge diagnostic" };

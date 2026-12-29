@@ -55,8 +55,8 @@ async fn desktop_shutdown_gives_a_dispatched_program_change_time_to_reply() {
         let path = fixture.path().join("workspace.sqlite3");
         let session = WorkspaceSession::for_file_with_memory_keys(path.clone()).unwrap();
         let prepared = registry.prepare(&folder).unwrap();
-        let plugin = session
-            .read(|workspace| registry.add(prepared, workspace))
+        let plugin = registry
+            .add(prepared, &session.workspace().unwrap())
             .unwrap();
         let entry = plugin.folder.servers[0].clone();
         let connector = ConnectorId::from_plugin(&plugin.folder, &entry.name).unwrap();
