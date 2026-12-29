@@ -1,3 +1,4 @@
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -206,6 +207,7 @@ export function RunCanvas({
   onSelect: (id: string) => void;
 }) {
   const catalog = useHarnessCatalog();
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const canvas = useRef<HTMLDivElement>(null);
   const size = useCardSize(canvas, run.definition.steps);
   const focus = useGroupedListFocus(
@@ -218,9 +220,13 @@ export function RunCanvas({
     const { trigger, steps } = run.definition;
     const states = stepStates(run);
     const cards = new Map([
-      [TRIGGER_ID, triggerCard(trigger, only, projects)],
+      [TRIGGER_ID, triggerCard(trigger, only, projects, workspaceStatuses)],
       ...everyStep(steps).map(
-        (step) => [step.id, stepCard(step, agents, projects, catalog)] as const,
+        (step) =>
+          [
+            step.id,
+            stepCard(step, agents, projects, catalog, workspaceStatuses),
+          ] as const,
       ),
     ]);
     const layout = layoutFlow(flowSteps(steps), size.card, size.gap);

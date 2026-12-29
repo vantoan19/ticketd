@@ -132,8 +132,17 @@ import { matchesShortcut } from "@/lib/shortcuts";
 import {
   WorkspaceReads,
   keepUnchanged,
+  useRead,
   useReplaced,
 } from "@/lib/workspace-reads";
+import {
+  WorkspaceFieldColumns,
+  workspaceFieldColumnsRead,
+} from "@/features/tickets/workspace-fields";
+import {
+  WorkspaceStatusColumns,
+  workspaceStatusColumnsRead,
+} from "@/features/tickets/workspace-statuses";
 import { useTicketChanged } from "@/features/tickets/open-ticket/changed";
 import { useTicketRecord } from "@/features/tickets/open-ticket/use-ticket-record";
 import {
@@ -201,7 +210,12 @@ import {
   AutomationNavigation,
   RunNavigation,
 } from "@/features/automations/navigation";
-import { WorkflowNavigation } from "@/features/workflow/navigation";
+import {
+  WorkflowNavigation,
+  type NavigateWorkflow,
+  type StatusFlowIntent,
+  type WorkflowTab,
+} from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/chat-contexts";
 import { lazyView, type PreloadableView } from "./lazy-view";
@@ -434,6 +448,8 @@ export function App() {
 }
 
 function UpdateShell() {
+  const columns = useRead(workspaceStatusColumnsRead, undefined);
+  const fields = useRead(workspaceFieldColumnsRead, null);
   const recovery = useDraftRecovery();
   return (
     <UpdatesProvider
@@ -443,7 +459,11 @@ function UpdateShell() {
         window.dispatchEvent(new Event(windowQuittingEvent));
       }}
     >
-      <AppContent />
+      <WorkspaceStatusColumns value={columns.value}>
+        <WorkspaceFieldColumns value={fields.value}>
+          <AppContent />
+        </WorkspaceFieldColumns>
+      </WorkspaceStatusColumns>
     </UpdatesProvider>
   );
 }
@@ -562,11 +582,19 @@ function AppContent() {
   const [sourceControlTarget, setSourceControlTarget] =
     useState<SourceControlTarget>();
   const [instructionProjectId, setInstructionProjectId] = useState<string>();
+  const [workflowTab, setWorkflowTab] = useState<WorkflowTab>();
+  const [workflowField, setWorkflowField] = useState<string>();
+  const [workflowStatusEdit, setWorkflowStatusEdit] =
+    useState<StatusFlowIntent>();
+  const [workflowStatusVisit, setWorkflowStatusVisit] = useState(0);
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
     (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
       const nextPage = resolveSettingsPage(page);
       setSettingsPage(nextPage);
+      setWorkflowTab(undefined);
+      setWorkflowField(undefined);
+      setWorkflowStatusEdit(undefined);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
         nextPage === "source-control" && target && "githubHost" in target
@@ -699,7 +727,17 @@ function AppContent() {
     projectId: string;
     step: string;
   } | null>(null);
-  const openWorkflow = (projectId: string, step?: string) => {
+  const openWorkflow: NavigateWorkflow = (target, step) => {
+    if (typeof target !== "string") {
+      openView("settings");
+      setSettingsSection("workflow");
+      setWorkflowTab(target.tab);
+      setWorkflowField(target.field);
+      setWorkflowStatusEdit(target.statusEdit);
+      if (target.statusEdit) setWorkflowStatusVisit((visit) => visit + 1);
+      return;
+    }
+    const projectId = target;
     setWorkflowStep(step ? { projectId, step } : null);
     nav.openRecord("workflow", { key: projectId });
   };
@@ -2323,6 +2361,20 @@ function AppContent() {
                                                   instructionProjectId={
                                                     instructionProjectId
                                                   }
+                                                  workflowProjects={projects}
+                                                  workflowTab={workflowTab}
+                                                  workflowField={workflowField}
+                                                  workflowStatusEdit={
+                                                    workflowStatusEdit
+                                                  }
+                                                  workflowStatusVisit={
+                                                    workflowStatusVisit
+                                                  }
+                                                  onWorkflowStatusEditConsumed={() =>
+                                                    setWorkflowStatusEdit(
+                                                      undefined,
+                                                    )
+                                                  }
                                                   syncSetupProvider={
                                                     syncSetupProvider
                                                   }
@@ -3167,7 +3219,7 @@ function PageNavigation({
 }: {
   run: (runId: string) => void;
   automation: (automationId: string) => void;
-  workflow: (projectId: string, step?: string) => void;
+  workflow: NavigateWorkflow;
   children: ReactNode;
 }) {
   return (

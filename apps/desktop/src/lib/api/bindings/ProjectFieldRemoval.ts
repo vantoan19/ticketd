@@ -5,6 +5,6 @@
  */
 export type ProjectFieldRemoval = { id: string, name: string,
 /**
- * Tickets of the Project holding a value, those in Trash excluded.
+ * Tickets holding a value. A Workspace deletion includes Trash.
  */
 tickets: number, };

@@ -76,8 +76,14 @@ pub struct TicketFilter {
     pub query: String,
     pub project: Option<String>,
     pub unlinked: bool,
+    /// Limit Workflow samples to tickets using the Workspace statuses.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_status_scope: bool,
     pub plan: Option<String>,
     pub status: Option<Status>,
+    /// Keep only tickets of the selected kind outside the Board's named status groups.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub board_unmapped_status: bool,
     /// Project statuses by ID; a ticket passes with the kind above or one of these.
     pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
@@ -102,8 +108,10 @@ impl Default for TicketFilter {
             query: String::new(),
             project: None,
             unlinked: false,
+            workspace_status_scope: false,
             plan: None,
             status: None,
+            board_unmapped_status: false,
             project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
@@ -391,10 +399,12 @@ pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
 }
 
 fn has_non_status_filters(filter: &TicketFilter) -> bool {
-    !filter.query.trim().is_empty()
+    !filter.query.is_empty()
         || filter.project.is_some()
         || filter.unlinked
+        || filter.workspace_status_scope
         || filter.plan.is_some()
+        || filter.board_unmapped_status
         || !filter.project_statuses.is_empty()
         || !filter.tags.is_empty()
         || !filter.tag_ids.is_empty()
@@ -406,8 +416,9 @@ fn has_non_status_filters(filter: &TicketFilter) -> bool {
         || filter.sort.is_some()
 }
 
-fn effective_order(filter: &TicketFilter) -> TicketOrder {
-    if filter.status.is_some()
+fn effective_order(filter: &TicketFilter, has_project_statuses: bool) -> TicketOrder {
+    if !has_project_statuses
+        && filter.status.is_some()
         && filter.project_statuses.is_empty()
         && filter.sort.is_none()
         && filter.fields.is_empty()
@@ -426,26 +437,76 @@ fn trashed_column_for(filter: &TicketFilter, order: TicketOrder) -> &'static str
     }
 }
 
-/// The `(join_sql, order_sql, key_columns, outer_order)` of a page.
-fn order_clauses(
-    connection: &Connection,
+/// The `(order_sql, outer_order)` of a page when no custom status columns affect workflow rank.
+fn simple_order_clauses(
+    order: TicketOrder,
+    sorted: &crate::field_views::Sorted,
+) -> (String, String) {
+    match order {
+        TicketOrder::Newest => (
+            format!(" ORDER BY {}", sorted.order),
+            format!(" ORDER BY {}", rewrite_outer_order(&sorted.outer_order)),
+        ),
+        TicketOrder::Workflow => {
+            let status_order = Status::workflow_order_sql("t.status");
+            (
+                format!(" ORDER BY {status_order}, {}", sorted.order),
+                format!(
+                    " ORDER BY {status_order}, {}",
+                    rewrite_outer_order(&sorted.outer_order)
+                ),
+            )
+        }
+    }
+}
+
+/// Builds the `WITH page AS MATERIALIZED (...)` prefix and the outer `ORDER BY ...` suffix,
+/// appending any workflow-order bind parameters to `values` (before `LIMIT ? OFFSET ?`).
+fn page_cte_sql(
     filter: &TicketFilter,
     sorted: &crate::field_views::Sorted,
-) -> Result<(String, String, String, String), Error> {
-    Ok(match effective_order(filter) {
-        TicketOrder::Newest => (
-            String::new(),
-            format!(" ORDER BY {}", sorted.order),
-            String::new(),
-            format!(" ORDER BY {}", sorted.outer_order),
-        ),
-        TicketOrder::Workflow => crate::statuses::workflow_order_clauses(
-            connection,
-            filter.project.as_deref(),
-            &sorted.order,
-            &sorted.outer_order,
-        )?,
-    })
+    presence: crate::hydrate::TablePresence,
+    conditions: &str,
+    include_sort_value: bool,
+    values: &mut Vec<Value>,
+) -> (String, String) {
+    let order = effective_order(filter, presence.project_statuses);
+    let trashed = trashed_column_for(filter, order);
+    let sort_value_inner = if include_sort_value {
+        format!(", {} AS _sort_value", sorted.value)
+    } else {
+        String::new()
+    };
+    if order == TicketOrder::Workflow && presence.project_statuses {
+        let sort_value_outer = if include_sort_value {
+            ", _sort_value"
+        } else {
+            ""
+        };
+        let order_sql = crate::status_columns::workflow_order_sql(filter, &sorted.order, values);
+        let cte = format!(
+            "WITH page AS MATERIALIZED ( \
+                 SELECT _rowid{sort_value_outer}, ROW_NUMBER() OVER () AS _pos FROM ( \
+                     SELECT t.rowid AS _rowid{sort_value_inner}{} \
+                       FROM tickets t{} \
+                      WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
+                 ) \
+             )",
+            sorted.key_columns, sorted.join,
+        );
+        (cte, " ORDER BY p._pos".to_owned())
+    } else {
+        let (order_sql, outer_order) = simple_order_clauses(order, sorted);
+        let cte = format!(
+            "WITH page AS MATERIALIZED ( \
+                 SELECT t.rowid AS _rowid{sort_value_inner}{} \
+                   FROM tickets t{} \
+                  WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
+             )",
+            sorted.key_columns, sorted.join,
+        );
+        (cte, outer_order)
+    }
 }
 
 fn workflow_bucketed_inlined_sql(outer_columns: &str, activity_join: &str) -> String {
@@ -511,8 +572,6 @@ fn rewrite_outer_order(outer_order: &str) -> String {
     outer_order
         .replace("t._sk0", "p._sk0")
         .replace("t._sk1", "p._sk1")
-        .replace("t._wp", "p._wp")
-        .replace("t._wi", "p._wi")
 }
 
 /// Five-table presence snapshot for filter conditions so empty auxiliary tables skip
@@ -838,16 +897,17 @@ impl Workspace {
         if filter.unlinked {
             sql.push_str(" AND t.project_id IS NULL");
         }
+        if filter.workspace_status_scope {
+            sql.push_str(&crate::status_columns::workspace_scope_condition(
+                &self.connection,
+            )?);
+        }
         if let Some(plan) = &filter.plan {
             sql.push_str(" AND t.plan_id = ?");
             values.push(plan.clone().into());
         }
         if filter.status.is_some() || !filter.project_statuses.is_empty() {
-            let (any, more) = crate::status_columns::condition(
-                &self.connection,
-                filter.status,
-                &filter.project_statuses,
-            )?;
+            let (any, more) = crate::status_columns::condition(&self.connection, filter)?;
             sql.push_str(&any);
             values.extend(more);
         }
@@ -1035,6 +1095,7 @@ impl Workspace {
         let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
             && filter.status.is_none()
             && !has_non_status_filters(filter)
+            && !presence.project_statuses
         {
             (
                 workflow_bucketed_inlined_sql(&outer_columns, &activity_join),
@@ -1042,6 +1103,7 @@ impl Workspace {
             )
         } else if let Some(status) = filter.status
             && !has_non_status_filters(filter)
+            && (filter.order == TicketOrder::Newest || !presence.project_statuses)
         {
             (
                 fixed_status_inlined_sql(&outer_columns, &activity_join),
@@ -1050,23 +1112,15 @@ impl Workspace {
         } else {
             let (conditions, mut values) =
                 self.filter_conditions_with(filter, Some(presence.into()))?;
-            let order = effective_order(filter);
-            let trashed = trashed_column_for(filter, order);
             let sorted = crate::field_views::sorted(connection, filter)?;
-            let (order_join, order_sql, order_keys, outer_order) =
-                order_clauses(connection, filter, &sorted)?;
-            let outer_order = rewrite_outer_order(&outer_order);
+            let (page_cte, outer_order) =
+                page_cte_sql(filter, &sorted, presence, &conditions, false, &mut values);
             let sql = format!(
-                "WITH page AS MATERIALIZED ( \
-                     SELECT t.rowid AS _rowid{}{order_keys} \
-                       FROM tickets t{order_join}{} \
-                      WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
-                 ) \
+                "{page_cte} \
                  SELECT {outer_columns} \
                    FROM page p \
                    JOIN tickets t ON t.rowid = p._rowid \
-                   {activity_join}{outer_order}",
-                sorted.key_columns, sorted.join,
+                   {activity_join}{outer_order}"
             );
             values.splice(0..0, sorted.join_values);
             values.push(limit.into());
@@ -1141,6 +1195,7 @@ impl Workspace {
             let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
                 && filter.status.is_none()
                 && !has_non_status_filters(filter)
+                && !presence.project_statuses
             {
                 let columns = format!("{base_columns}, NULL");
                 (
@@ -1149,6 +1204,7 @@ impl Workspace {
                 )
             } else if let Some(status) = filter.status
                 && !has_non_status_filters(filter)
+                && (filter.order == TicketOrder::Newest || !presence.project_statuses)
             {
                 let columns = format!("{base_columns}, NULL");
                 (
@@ -1158,22 +1214,14 @@ impl Workspace {
             } else {
                 let (conditions, mut values) =
                     self.filter_conditions_with(filter, Some(presence.into()))?;
-                let order = effective_order(filter);
-                let trashed = trashed_column_for(filter, order);
                 let sorted = crate::field_views::sorted(connection, filter)?;
-                let (order_join, order_sql, order_keys, outer_order) =
-                    order_clauses(connection, filter, &sorted)?;
-                let outer_order = rewrite_outer_order(&outer_order);
+                let (page_cte, outer_order) =
+                    page_cte_sql(filter, &sorted, presence, &conditions, true, &mut values);
                 let sql = format!(
-                    "WITH page AS MATERIALIZED ( \
-                         SELECT t.rowid AS _rowid, {} AS _sort_value{}{order_keys} \
-                           FROM tickets t{order_join}{} \
-                          WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
-                     ) \
+                    "{page_cte} \
                      SELECT {base_columns}, p._sort_value \
                        FROM page p \
-                       JOIN tickets t ON t.rowid = p._rowid{outer_order}",
-                    sorted.value, sorted.key_columns, sorted.join,
+                       JOIN tickets t ON t.rowid = p._rowid{outer_order}"
                 );
                 values.splice(0..0, sorted.join_values);
                 values.push(fetch_limit.into());
@@ -1255,6 +1303,7 @@ impl Workspace {
                 && filter.order == TicketOrder::Workflow
                 && filter.status.is_none()
                 && !has_non_status_filters(filter)
+                && !presence.project_statuses
             {
                 (
                     workflow_bucketed_inlined_sql(&columns, ""),
@@ -1263,17 +1312,16 @@ impl Workspace {
             } else if selection.is_none()
                 && let Some(status) = filter.status
                 && !has_non_status_filters(filter)
+                && (filter.order == TicketOrder::Newest || !presence.project_statuses)
             {
                 (
                     fixed_status_inlined_sql(&columns, ""),
                     vec![status.to_string().into(), limit.into(), offset.into()],
                 )
             } else {
-                let (conditions, mut values) =
+                let (mut conditions, mut values) =
                     self.filter_conditions_with(filter, Some(presence.into()))?;
-                let order = effective_order(filter);
-                let trashed = trashed_column_for(filter, order);
-                let selection_clause = if let Some(selection) = selection {
+                if let Some(selection) = selection {
                     let (column, named) = match selection {
                         MetadataSelection::Ids(ids) => ("id", ids),
                         MetadataSelection::References(references) => ("reference", references),
@@ -1284,24 +1332,18 @@ impl Workspace {
                         ));
                     }
                     values.push(serde_json::to_string(named)?.into());
-                    format!(" AND t.{column} IN (SELECT value FROM json_each(?))")
-                } else {
-                    String::new()
-                };
+                    conditions.push_str(&format!(
+                        " AND t.{column} IN (SELECT value FROM json_each(?))"
+                    ));
+                }
                 let sorted = crate::field_views::sorted(tx, filter)?;
-                let (order_join, order_sql, order_keys, outer_order) =
-                    order_clauses(tx, filter, &sorted)?;
-                let outer_order = rewrite_outer_order(&outer_order);
+                let (page_cte, outer_order) =
+                    page_cte_sql(filter, &sorted, presence, &conditions, false, &mut values);
                 let sql = format!(
-                    "WITH page AS MATERIALIZED ( \
-                         SELECT t.rowid AS _rowid{}{order_keys} \
-                           FROM tickets t{order_join}{} \
-                          WHERE {trashed} = 0{conditions}{selection_clause}{order_sql} LIMIT ? OFFSET ? \
-                     ) \
+                    "{page_cte} \
                      SELECT {columns} \
                        FROM page p \
-                       JOIN tickets t ON t.rowid = p._rowid{outer_order}",
-                    sorted.key_columns, sorted.join,
+                       JOIN tickets t ON t.rowid = p._rowid{outer_order}"
                 );
                 values.splice(0..0, sorted.join_values);
                 values.push(limit.into());
@@ -1467,6 +1509,94 @@ impl Workspace {
 mod tests {
     use super::*;
     use crate::document_links::query_plan_tests::inspect_query_plans;
+
+    #[test]
+    fn workspace_workflow_counts_use_the_kind_index_when_every_project_follows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("counts.sqlite3")).unwrap();
+        let project = workspace
+            .create_project("Press kit", dir.path().to_str().unwrap())
+            .unwrap();
+        workspace.create_ticket("A Workspace ticket").unwrap();
+        workspace
+            .create_ticket_in_project("A Project ticket", Some(&project.id))
+            .unwrap();
+        let filter = TicketFilter {
+            workspace_status_scope: true,
+            ..Default::default()
+        };
+
+        let (summary, trace) =
+            inspect_query_plans(&workspace, |w| w.count_board_with_layout(&filter)).unwrap();
+        assert_eq!(summary.counts.total(), 2);
+        trace.assert_matching_statements(
+            "Workspace workflow counts",
+            |sql| sql.contains("GROUP BY t.status"),
+            &["COVERING INDEX tickets_trashed_status"],
+            &["CORRELATED SCALAR SUBQUERY"],
+            &[],
+        );
+
+        workspace
+            .add_project_status(
+                &project.id,
+                "Drafting",
+                Status::InProgress,
+                crate::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            workspace
+                .count_board_with_layout(&filter)
+                .unwrap()
+                .counts
+                .total(),
+            1
+        );
+    }
+
+    #[test]
+    fn ordinary_ticket_pages_use_less_database_work_without_statuses_or_fields() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
+        for index in 0..50 {
+            workspace.create_ticket(&format!("Ticket {index}")).unwrap();
+        }
+
+        let instructions = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&instructions);
+        workspace.connection.progress_handler(
+            100,
+            Some(move || {
+                counter.fetch_add(100, Ordering::Relaxed);
+                false
+            }),
+        );
+        let page = workspace
+            .find_ticket_row_page(&TicketFilter::default())
+            .unwrap();
+        workspace
+            .connection
+            .progress_handler(0, None::<fn() -> bool>);
+
+        assert_eq!(page.rows.len(), 50);
+        assert!(
+            page.rows
+                .iter()
+                .all(|row| row.project_status.is_none() && row.fields.is_empty())
+        );
+        let instructions = instructions.load(Ordering::Relaxed);
+        assert!(
+            instructions < 9_000,
+            "empty status and field projections brought the page to {instructions} SQLite instructions"
+        );
+    }
 
     #[test]
     fn compact_source_reads_do_not_grow_with_duplicate_rows() {

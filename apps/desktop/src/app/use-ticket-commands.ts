@@ -23,6 +23,7 @@ import {
   externalSource,
   ticketStatusOptions,
 } from "@/features/tickets/ticket-source";
+import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import {
   namedStatus,
   type BoardColumnSpec,
@@ -73,6 +74,7 @@ export function useTicketCommands({
   /** The write report, with the Ticket the write returned. */
   refresh: (returned?: Ticket) => Promise<void>;
 }) {
+  const workspaceStatuses = useWorkspaceStatusColumns();
   const [target, setTarget] = useState<Ticket | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const tagRead = useTicketTagVocabulary(open && scope === "Tags");
@@ -188,18 +190,20 @@ export function useTicketCommands({
   let options: Option[] = [];
   if (ticket) {
     if (scope === "Status")
-      options = ticketStatusOptions(ticket, projects).map((status) => ({
-        value: status.id,
-        label:
-          status.id === "Duplicate"
-            ? ticket.status === "Duplicate"
-              ? "Change canonical ticket…"
-              : "Mark as duplicate…"
-            : status.name,
-        selected: (ticket.project_status?.id ?? ticket.status) === status.id,
-        color: status.color,
-        status,
-      }));
+      options = ticketStatusOptions(ticket, projects, workspaceStatuses).map(
+        (status) => ({
+          value: status.id,
+          label:
+            status.id === "Duplicate"
+              ? ticket.status === "Duplicate"
+                ? "Change canonical ticket…"
+                : "Mark as duplicate…"
+              : status.name,
+          selected: (ticket.project_status?.id ?? ticket.status) === status.id,
+          color: status.color,
+          status,
+        }),
+      );
     if (scope === "Project")
       options = [
         ...projectAssignmentChoices(projects, ticket.project_id).map(
@@ -324,9 +328,11 @@ export function useTicketCommands({
     let failureAction = `change ${scope.toLowerCase()}`;
     switch (scope) {
       case "Status": {
-        const chosen = ticketStatusOptions(subject, projects).find(
-          (status) => status.id === value,
-        );
+        const chosen = ticketStatusOptions(
+          subject,
+          projects,
+          workspaceStatuses,
+        ).find((status) => status.id === value);
         const own = chosen && namedStatus(chosen);
         let saved: Ticket | undefined;
         const guard = (from: BrowseTicket | undefined) =>
@@ -533,8 +539,9 @@ export function useTicketCommands({
     // `leaving` is what a choice saves; the question says its name.
     leavingName:
       flowTicket &&
-      ticketStatusOptions(flowTicket, projects).find(({ id }) => id === leaving)
-        ?.name,
+      ticketStatusOptions(flowTicket, projects, workspaceStatuses).find(
+        ({ id }) => id === leaving,
+      )?.name,
     setLeaving,
   };
 }

@@ -35,6 +35,7 @@ import {
 import {
   builtInBoardColumns,
   columnById,
+  layoutBoardColumns,
   type BoardColumnSource,
   type BoardColumnSpec,
 } from "./board-columns";
@@ -49,6 +50,7 @@ export type BoardColumn = {
   name?: string;
   color?: TicketTagColor | undefined;
   hideWhenEmpty?: boolean | undefined;
+  unmapped?: boolean | undefined;
   tickets: BrowseTicket[];
   total: number | null;
   hasNextPage: boolean;
@@ -136,9 +138,14 @@ function createBoardCounts() {
       if (!counts.counted) return counts;
       // The column each pending card was counted in.
       const observed: Record<string, string | null> = {};
-      for (const [token, id] of moves)
+      for (const [token, id] of moves) {
+        const named = counts.counted_statuses?.[id];
+        const hasColumn =
+          !counts.layout ||
+          counts.layout.columns.some((column) => column.id === named);
         observed[token] =
-          counts.counted_statuses?.[id] ?? counts.counted[id] ?? null;
+          (hasColumn ? named : undefined) ?? counts.counted[id] ?? null;
+      }
       return { ...counts, counted: observed };
     },
   };
@@ -269,13 +276,18 @@ function useBoardColumnReads(
   active: boolean,
   desiredLimits?: () => Record<string, number> | undefined,
 ): ColumnRead[] {
+  const skipsColumn = (column: BoardColumnSpec) =>
+    skips(column, filter) ||
+    (column.unmapped === true &&
+      !countsState.failure &&
+      (!countsState.value || source.total(countsState.value, column) === 0));
   const cards = usePagedReads(
     boardColumnCardsRead,
     source.columns.map(
       (column) =>
         [
           column.id,
-          skips(column, filter) ? skip : columnArgs(source, column, filter),
+          skipsColumn(column) ? skip : columnArgs(source, column, filter),
         ] as const,
     ),
     { active, keepPreviousData: true },
@@ -297,7 +309,7 @@ function useBoardColumnReads(
         const done =
           !column ||
           !state ||
-          skips(column, filter) ||
+          skipsColumn(column) ||
           !active ||
           state.failure !== null ||
           !state.more ||
@@ -348,7 +360,7 @@ function useBoardColumnReads(
     const read = readColumn(
       column,
       state,
-      skips(column, filter),
+      skipsColumn(column),
       countsState.value ? source.total(countsState.value, column) : null,
       active,
       desiredLimits?.()?.[column.id] ?? 0,
@@ -376,6 +388,7 @@ function readColumn(
     name: column.name,
     color: column.color,
     hideWhenEmpty: column.hideWhenEmpty,
+    unmapped: column.unmapped,
   };
   const loadedTickets = cardsState.value?.tickets ?? EMPTY_TICKETS;
   const pageCount = cardsState.value?.pageCount ?? 0;
@@ -463,6 +476,7 @@ function sameBoardColumn(a: BoardColumn, b: BoardColumn): boolean {
     a.name === b.name &&
     a.color === b.color &&
     a.hideWhenEmpty === b.hideWhenEmpty &&
+    a.unmapped === b.unmapped &&
     a.total === b.total &&
     a.hasNextPage === b.hasNextPage &&
     a.paging === b.paging &&
@@ -484,6 +498,7 @@ function shownColumn(column: ColumnRead): BoardColumn {
     name: column.name,
     color: column.color,
     hideWhenEmpty: column.hideWhenEmpty,
+    unmapped: column.unmapped,
     tickets: column.tickets,
     total: column.total,
     hasNextPage: column.hasNextPage,
@@ -548,7 +563,8 @@ export function useTicketBoard(
   filter: FindFilter,
   active: boolean,
   desiredLimits?: () => Record<string, number> | undefined,
-  source: BoardColumnSource = builtInBoardColumns,
+  viewSource: BoardColumnSource = builtInBoardColumns,
+  useCountLayout = false,
 ) {
   // List pagination is deliberately absent: each column owns its own extent.
   const key = JSON.stringify({ ...filter, offset: 0, limit: PAGE_SIZE });
@@ -560,8 +576,14 @@ export function useTicketBoard(
   const [boardCounts] = useState(createBoardCounts);
   const countsState = useRead(boardCounts.read, requestFilter, {
     active,
-    keepPreviousData: true,
+    keepPreviousData: !useCountLayout,
   });
+  const countLayout =
+    useCountLayout && active ? countsState.value?.layout : undefined;
+  const source = useMemo(
+    () => (countLayout ? layoutBoardColumns(countLayout) : viewSource),
+    [countLayout, viewSource],
+  );
   const retryCounts = countsState.retry;
 
   const rawColumns = useBoardColumnReads(

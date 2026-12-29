@@ -2,6 +2,21 @@
 .wf-studio {
   position: relative;
 }
+@container cfg-column (width < 680px) {
+  .flow-body.wf-studio {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 0;
+  }
+  .wf-studio > .wf-canvas {
+    overflow: visible;
+  }
+  .wf-studio > .flow-panel {
+    width: 100%;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--hairline);
+  }
+}
 .wf-sheets {
   display: grid;
   flex: none;
@@ -132,8 +147,20 @@
   color: var(--disabled-foreground);
   opacity: 0;
 }
+.wf-row[data-inherited] .wf-grip,
 .wf-row:is(:hover, :focus-within) .wf-grip {
   opacity: 1;
+}
+.wf-row[data-inherited] .wf-grip {
+  inset-inline-start: -3px;
+  color: var(--muted-foreground);
+}
+.wf-row[data-left-out] .wf-row-main:not([aria-disabled="true"]) {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.wf-kept {
+  padding: 8px 16px;
 }
 .wf-row-name {
   overflow: hidden;
@@ -141,6 +168,15 @@
   color: var(--muted-foreground);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.wf-row-name:has(> small) {
+  line-height: 16px;
+}
+.wf-row-name > small {
+  display: block;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
 }
 .wf-row[data-selected] .wf-row-name {
   color: var(--foreground);
@@ -233,6 +269,7 @@
   content-visibility: visible;
 }
 .wf-board .ui-button-card {
+  height: auto;
   cursor: default;
 }
 .board-card-status.wf-card-status {

@@ -339,6 +339,311 @@ fn a_project_status_is_managed_and_taken_by_name_from_the_command_line() {
 }
 
 #[test]
+fn workspace_status_commands_preview_and_update_unlinked_tickets() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    assert_eq!(json(&["workspace", "statuses"])["owner"], "workspace");
+    json(&[
+        "workspace",
+        "status",
+        "add",
+        "Drafting",
+        "--kind",
+        "in-progress",
+    ]);
+    let listed = json(&[
+        "workspace",
+        "status",
+        "move",
+        "Drafting",
+        "--before",
+        "Todo",
+    ]);
+    assert_eq!(listed["statuses"][0]["name"], "Drafting");
+    let created = json(&["create", "Film the reel"]);
+    let reference = created["reference"].as_str().unwrap();
+    assert_eq!(created["project_status"]["name"], "Todo");
+    let changed = json(&["change", reference, "--status", "DRAFTING"]);
+    assert_eq!(changed["project_status"]["name"], "Drafting");
+    assert_eq!(
+        json(&["list", "--unlinked", "--status", "Drafting"])[0]["reference"],
+        reference
+    );
+
+    let edit = [
+        "workspace",
+        "status",
+        "edit",
+        "Drafting",
+        "--kind",
+        "in-review",
+    ];
+    let preview = json(&[edit.as_slice(), &["--preview"]].concat());
+    assert_eq!(preview["tickets"], 1);
+    assert_eq!(json(&["show", reference])["status"], "In progress");
+    json(&edit);
+    assert_eq!(json(&["show", reference])["status"], "In review");
+
+    let delete = ["workspace", "status", "delete", "Drafting", "--to", "Done"];
+    let preview = json(&[delete.as_slice(), &["--preview"]].concat());
+    assert_eq!(preview["tickets"], 1);
+    assert_eq!(preview["target"]["name"], "Done");
+    assert_eq!(
+        json(&["show", reference])["project_status"]["name"],
+        "Drafting"
+    );
+    assert_eq!(json(&delete)["tickets"][0]["reference"], reference);
+    assert_eq!(json(&["show", reference])["project_status"]["name"], "Done");
+}
+
+#[test]
+fn workspace_field_promote_keeps_the_id_and_a_project_ticket_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let project = json(&[
+        "project",
+        "create",
+        "Campaign",
+        dir.path().to_str().unwrap(),
+    ]);
+    let project = project["id"].as_str().unwrap();
+    let original = json(&[
+        "project",
+        "field",
+        "add",
+        project,
+        "Budget",
+        "--type",
+        "number",
+        "--on-cards",
+    ]);
+    let ticket = json(&[
+        "create",
+        "Budget the campaign",
+        "--project",
+        project,
+        "--field",
+        "Budget=200",
+    ]);
+    let reference = ticket["reference"].as_str().unwrap();
+    let promoted = json(&["workspace", "field", "promote", project, "Budget"]);
+    assert_eq!(promoted["id"], original[0]["id"]);
+    assert_eq!(promoted["workspace"], true);
+    assert_eq!(promoted["on_cards"], true);
+    assert_eq!(json(&["show", reference])["fields"], ticket["fields"]);
+    assert_eq!(
+        json(&["create", "Budget the next project", "--field", "Budget=300"])["fields"][0]["value"],
+        300
+    );
+}
+
+#[test]
+fn project_field_commands_exclude_and_restore_an_inherited_field_without_losing_its_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let project = json(&[
+        "project",
+        "create",
+        "Campaign",
+        dir.path().to_str().unwrap(),
+    ]);
+    let project = project["id"].as_str().unwrap();
+    json(&[
+        "workspace",
+        "field",
+        "add",
+        "Budget",
+        "--type",
+        "number",
+        "--on-cards",
+    ]);
+    let ticket = json(&[
+        "create",
+        "Design the campaign",
+        "--project",
+        project,
+        "--field",
+        "Budget=200",
+    ]);
+    let ticket = ticket["reference"].as_str().unwrap();
+    let fields = json(&[
+        "project",
+        "field",
+        "edit",
+        project,
+        "Budget",
+        "--on-cards",
+        "false",
+    ]);
+    assert_eq!(fields[0]["on_cards"], false);
+    assert_eq!(json(&["workspace", "fields"])[0]["on_cards"], true);
+    json(&["project", "field", "delete", project, "Budget"]);
+    assert_eq!(json(&["project", "fields", project]), serde_json::json!([]));
+    assert_eq!(
+        json(&["project", "fields", project, "--excluded"])[0]["name"],
+        "Budget"
+    );
+    assert_eq!(json(&["show", ticket])["fields"][0]["value"], 200);
+    assert_eq!(
+        json(&["list", "--field", "Budget=200", "--sort", "Budget"])[0]["reference"],
+        ticket
+    );
+    let fields = json(&["project", "field", "restore", project, "Budget"]);
+    assert_eq!(fields[0]["on_cards"], false);
+    assert_eq!(json(&["show", ticket])["fields"][0]["value"], 200);
+}
+
+#[test]
+fn a_project_can_copy_shared_statuses_and_undo_choosing_built_in_statuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let project = json(&[
+        "project",
+        "create",
+        "Press kit",
+        dir.path().to_str().unwrap(),
+    ]);
+    let project = project["id"].as_str().unwrap();
+    let statuses = json(&[
+        "workspace",
+        "status",
+        "add",
+        "Drafting",
+        "--kind",
+        "in-progress",
+    ]);
+    let shared = statuses["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|status| status["name"] == "Drafting")
+        .unwrap();
+    assert_eq!(
+        json(&["workspace", "statuses"])["inheriting_projects"][0]["id"],
+        project
+    );
+    let listed = json(&["project", "statuses", project]);
+    assert_eq!(listed["source"], "workspace");
+    assert_eq!(listed["statuses"], statuses["statuses"]);
+    let ticket = json(&["create", "Film the reel", "--project", project]);
+    let reference = ticket["reference"].as_str().unwrap();
+    assert_eq!(
+        json(&["change", reference, "--status", "Drafting"])["project_status"]["id"],
+        shared["id"]
+    );
+    assert_eq!(
+        json(&["list", "--project", project, "--status", "Drafting"])[0]["reference"],
+        reference
+    );
+    let edited = json(&[
+        "project",
+        "status",
+        "edit",
+        project,
+        shared["id"].as_str().unwrap(),
+        "--name",
+        "Working",
+    ]);
+    assert_eq!(edited["source"], "private");
+    assert_eq!(
+        json(&["workspace", "statuses"])["statuses"],
+        statuses["statuses"]
+    );
+    assert_eq!(
+        json(&["show", reference])["project_status"]["name"],
+        "Working"
+    );
+
+    let preview = json(&["project", "status", "use", project, "built-in", "--preview"]);
+    assert_eq!(preview["to"], "built_in");
+    assert_eq!(preview["affected_tickets"], 1);
+    assert_eq!(json(&["project", "statuses", project])["source"], "private");
+
+    let change = json(&["project", "status", "use", project, "built-in"]);
+    assert_eq!(change["result"], "applied");
+    assert_eq!(
+        json(&["project", "statuses", project])["source"],
+        "built_in"
+    );
+    assert!(json(&["show", reference])["project_status"].is_null());
+
+    let receipt = dir.path().join("receipt.json");
+    std::fs::write(&receipt, change.to_string()).unwrap();
+    let restored = json(&["project", "status", "undo-use", receipt.to_str().unwrap()]);
+    assert_eq!(restored["source"], "private");
+    assert_eq!(
+        json(&["show", reference])["project_status"]["name"],
+        "Working"
+    );
+}
+
+#[test]
+fn workspace_fields_are_managed_and_named_from_the_command_line_without_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("w.sqlite3");
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = run(&workspace, args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    json(&["workspace", "field", "add", "Area", "--type", "single"]);
+    json(&["workspace", "field", "option", "add", "Area", "Studio"]);
+    assert_eq!(
+        json(&["workspace", "fields"])[0]["options"][0]["name"],
+        "Studio"
+    );
+    let ticket = json(&["create", "Book a space", "--field", "Area=Studio"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    assert_eq!(ticket["fields"][0]["value"]["name"], "Studio");
+    assert_eq!(
+        json(&[
+            "list",
+            "--unlinked",
+            "--field",
+            "Area=Studio",
+            "--sort",
+            "Area"
+        ])[0]["reference"],
+        reference
+    );
+    assert_eq!(
+        json(&["workspace", "field", "delete", "Area", "--preview"])["tickets"],
+        1
+    );
+    assert_eq!(
+        json(&["show", reference])["fields"][0]["value"]["name"],
+        "Studio"
+    );
+    json(&["workspace", "field", "delete", "Area"]);
+    assert!(json(&["show", reference]).get("fields").is_none());
+    json(&["workspace", "field", "restore", "Area"]);
+    assert_eq!(
+        json(&["show", reference])["fields"][0]["value"]["name"],
+        "Studio"
+    );
+}
+
+#[test]
 fn an_agent_is_assigned_and_cleared_from_the_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("w.sqlite3");

@@ -23,6 +23,7 @@ import {
   type HarnessSnapshot,
 } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
+import type { ProjectStatusColumn } from "@/lib/api/client";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";
 import { selectAutomationView } from "@/test/automation-navigation";
 
@@ -58,6 +59,7 @@ const DEFAULTS = {
 let stored: AutomationAgent[] = [];
 let automations: Automation[] = [];
 let runs: ListedRun[] = [];
+let workspaceStatuses: ProjectStatusColumn[] = [];
 /** While set, the fake Workspace refuses to read a run with it. */
 let runUnreadable: string | null = null;
 /** While set, the fake Workspace refuses to save an agent with it. */
@@ -70,6 +72,7 @@ beforeEach(() => {
   stored = [];
   automations = [];
   runs = [];
+  workspaceStatuses = [];
   runUnreadable = null;
   agentUnsavable = null;
   agentSaveHeld = null;
@@ -85,6 +88,8 @@ beforeEach(() => {
       return created;
     };
     switch (command) {
+      case "workspace_status_columns":
+        return workspaceStatuses;
       case "list_projects":
         return [];
       case "automation_list":
@@ -1350,4 +1355,37 @@ test("a status renamed elsewhere is named again in the list", async () => {
   name = "Shipped";
   await changed();
   expect(await screen.findByText("Status → Shipped")).toBeTruthy();
+});
+
+test("the Automation library follows Workspace status names without any Projects", async () => {
+  automations = [
+    {
+      ...TRIAGE,
+      trigger: {
+        kind: "status_changed",
+        to: "In progress",
+        from: null,
+        to_project_status: "shared-review",
+      },
+    },
+  ];
+  workspaceStatuses = [
+    {
+      id: "shared-review",
+      name: "Ready for review",
+      kind: "In progress",
+      color: "teal",
+      default: true,
+    },
+  ];
+  const changed = showChanging();
+  const rows = await screen.findByRole("list", { name: "Automations" });
+  await within(rows).findByText("Status → Ready for review");
+
+  workspaceStatuses = workspaceStatuses.map((status) => ({
+    ...status,
+    name: "Needs review",
+  }));
+  changed();
+  await within(rows).findByText("Status → Needs review");
 });

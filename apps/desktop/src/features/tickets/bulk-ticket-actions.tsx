@@ -23,6 +23,7 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { bulkStatusOptions } from "./bulk-status-options";
+import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
 import { TagChoiceIcon } from "./TagChoiceIcon";
@@ -172,7 +173,12 @@ export function BulkActions({
   ]
     .filter((name) => !groupedNames.has(name))
     .sort();
-  const statuses = bulkStatusOptions(details, count, projects);
+  const statuses = bulkStatusOptions(
+    details,
+    count,
+    projects,
+    useWorkspaceStatusColumns(),
+  );
   const selectedStatus =
     statuses.choices.find((choice) => statuses.having(choice) === count)?.id ??
     "";

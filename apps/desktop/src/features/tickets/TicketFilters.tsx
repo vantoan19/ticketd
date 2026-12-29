@@ -7,7 +7,10 @@ import { FilterChip } from "@/components/ui/badge";
 import { Expand } from "@/components/ui/motion";
 import { useHeldExpand } from "@/components/ui/use-held-expand";
 import { PaneHeaderButton } from "@/components/ui/list-header";
-import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useVisited } from "@/hooks/use-visited";
 import type {
   StatusCounts,
@@ -21,6 +24,7 @@ import {
   builtInBoardColumns,
   columnById,
   type BoardColumnSource,
+  type BoardColumnSpec,
 } from "./board-columns";
 import {
   useFiltersMenu,
@@ -43,6 +47,7 @@ export type TicketFiltersProps = {
   plan: string;
   setPlan: (value: string) => void;
   status: string;
+  statusMissing?: { name: string; reason: string } | undefined;
   setStatus: (value: string) => void;
   tags: string;
   setTags: (value: string) => void;
@@ -102,6 +107,10 @@ function formatTagFilterValues(values: string[], conjunction: "and" | "or") {
 }
 const groupDimension = (id: string): Dimension => `tag-group:${id}`;
 
+function statusFilterLabel(column: BoardColumnSpec) {
+  return column.unmapped ? `${column.name} (all statuses)` : column.name;
+}
+
 /** Which dimensions apply in this view, and the value each has now. */
 function dimensions(
   p: TicketFiltersProps,
@@ -135,7 +144,12 @@ function dimensions(
   if (shown.Status && p.status)
     chips.push({
       dimension: "Status",
-      value: columnById(p.columns ?? builtInBoardColumns, p.status).name,
+      ...(p.statusMissing && { label: p.statusMissing.name }),
+      value:
+        p.statusMissing?.reason ??
+        statusFilterLabel(
+          columnById(p.columns ?? builtInBoardColumns, p.status),
+        ),
       clear: () => update(p.setStatus, ""),
     });
   if (shown.Availability && p.availability)

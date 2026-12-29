@@ -883,14 +883,22 @@ struct Content {
     body: String,
 }
 
-/// The default status of each kind in a record's Project, as (kind, ID): what a
+/// The default status of each kind in a ticket's workflow, as (kind, ID): what a
 /// version that names only its kind shows.
 type Defaults = Vec<(String, String)>;
 
 fn defaults(workspace: &Workspace, record: &SyncRecord) -> Defaults {
-    Some(text(record, "project"))
-        .filter(|project| !project.is_empty())
-        .and_then(|project| workspace.project_statuses(&project).ok())
+    if record.kind != SyncKind::Ticket {
+        return Vec::new();
+    }
+    let project = text(record, "project");
+    let statuses = if project.is_empty() {
+        workspace.workspace_statuses()
+    } else {
+        workspace.project_statuses(&project)
+    };
+    statuses
+        .ok()
         .map(|listed| {
             listed
                 .statuses
@@ -2640,12 +2648,21 @@ mod tests {
 
     #[test]
     fn a_version_from_before_the_project_had_statuses_means_the_default_of_its_kind() {
+        check_earlier_default(true);
+    }
+
+    #[test]
+    fn a_version_without_a_project_uses_the_workspace_default() {
+        check_earlier_default(false);
+    }
+
+    fn check_earlier_default(in_project: bool) {
         let mut desks = desks();
         let folder = desks._directory.path().to_str().unwrap().to_owned();
-        let project = desks.there.create_project("Web", &folder).unwrap().id;
+        let project = in_project.then(|| desks.there.create_project("Web", &folder).unwrap().id);
         let ticket = desks
             .there
-            .create_ticket_in_project("Fix login", Some(&project))
+            .create_ticket_in_project("Fix login", project.as_deref())
             .unwrap();
         let reference = ticket.reference.as_str();
         let started = TicketPatch {
@@ -2655,16 +2672,35 @@ mod tests {
         desks.there.change_ticket(reference, started).unwrap();
         desks.remote.set_now("2026-03-01T09:00:00Z");
         desks.sync_there();
-        desks
-            .there
-            .add_project_status(
+        let color = ticketd_core::TicketTagColor::Teal;
+        match project {
+            Some(project) => desks.there.add_project_status(
                 &project,
                 "Drafting",
                 Status::InProgress,
-                ticketd_core::TicketTagColor::Teal,
+                color,
                 None,
-            )
-            .unwrap();
+            ),
+            None => desks
+                .there
+                .add_workspace_status("Drafting", Status::InProgress, color, None),
+        }
+        .unwrap();
+        let expected = if in_project {
+            "In progress"
+        } else {
+            desks
+                .there
+                .edit_workspace_status(
+                    "In progress",
+                    ticketd_core::ProjectStatusEdit {
+                        name: Some("Working".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            "Working"
+        };
         let named = TicketPatch {
             project_status: Some("Drafting".into()),
             ..Default::default()
@@ -2682,7 +2718,7 @@ mod tests {
             detail.fields,
             [VersionField {
                 field: "status",
-                value: "In progress".into(),
+                value: expected.into(),
                 current: "Drafting".into()
             }]
         );
@@ -2697,7 +2733,7 @@ mod tests {
         )
         .unwrap();
         let restored = desks.here.show_ticket(reference).unwrap();
-        assert_eq!(restored.project_status.unwrap().name, "In progress");
+        assert_eq!(restored.project_status.unwrap().name, expected);
     }
 
     #[test]

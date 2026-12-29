@@ -855,6 +855,11 @@ test("palette jump while All tickets uses Board pages the target column and scro
   }
 });
 
+const todoBoardBody = () =>
+  document.querySelector<HTMLElement>(
+    '[data-board-status="Todo"] .board-column-body',
+  );
+
 test("Board scope restores its loaded column extent before applying saved scroll offsets", async () => {
   const many = Array.from({ length: 120 }, (_, index) => ({
     ...ticket,
@@ -916,6 +921,7 @@ test("Board scope restores its loaded column extent before applying saved scroll
       return base(command, args);
     },
   );
+  const scrollWrites = vi.spyOn(Element.prototype, "scrollTop", "set");
   setPreference("ticketLayout", "board");
   try {
     const places = store();
@@ -945,9 +951,7 @@ test("Board scope restores its loaded column extent before applying saved scroll
       }),
     );
 
-    const todoBody = document.querySelector<HTMLElement>(
-      '[data-board-status="Todo"] .board-column-body',
-    )!;
+    const todoBody = todoBoardBody()!;
     todoBody.scrollTop = 640;
     fireEvent.scroll(todoBody);
     expect(places.recall("tickets", "all:all:")?.board).toEqual({
@@ -968,20 +972,11 @@ test("Board scope restores its loaded column extent before applying saved scroll
     await act(async () => {
       await handle.replaced!();
     });
-    const writes: number[] = [];
-    let currentTop = 0;
-    Object.defineProperty(todoBody, "scrollTop", {
-      configurable: true,
-      get: () => currentTop,
-      set: (value: number) => {
-        writes.push(value);
-        currentTop = value;
-      },
-    });
+    scrollWrites.mockClear();
     holdSecondPage = true;
     act(() => handle.workspace!.scope("all"));
     await waitFor(() => expect(secondPageRequested).toBe(true));
-    expect(writes).not.toContain(640);
+    expect(scrollWrites).not.toHaveBeenCalledWith(640);
     expect(
       handle.workspace?.board.columns.find((c) => c.status === "Todo")?.tickets
         .length,
@@ -993,10 +988,11 @@ test("Board scope restores its loaded column extent before applying saved scroll
         handle.workspace?.board.columns.find((c) => c.status === "Todo")
           ?.tickets.length,
       ).toBe(100);
-      expect(todoBody.scrollTop).toBe(640);
+      expect(todoBoardBody()?.scrollTop).toBe(640);
     });
-    expect(writes).toContain(640);
+    expect(scrollWrites).toHaveBeenCalledWith(640);
   } finally {
+    scrollWrites.mockRestore();
     setPreference("ticketLayout", "list");
   }
 });
@@ -1256,9 +1252,7 @@ test("Board keeps saved column extent and delays scroll restore when a column re
     await act(async () => {
       await handle.workspace!.board.loadMore("Todo");
     });
-    const todoBody = document.querySelector<HTMLElement>(
-      '[data-board-status="Todo"] .board-column-body',
-    )!;
+    const todoBody = todoBoardBody()!;
     todoBody.scrollTop = 640;
     fireEvent.scroll(todoBody);
 
@@ -1272,7 +1266,6 @@ test("Board keeps saved column extent and delays scroll restore when a column re
     await act(async () => {
       await handle.replaced!();
     });
-    todoBody.scrollTop = 0;
     failTodoPage2 = true;
     act(() => handle.workspace!.scope("all"));
     await screen.findByText(/Couldn’t load Todo\./i);
@@ -1280,7 +1273,7 @@ test("Board keeps saved column extent and delays scroll restore when a column re
     expect(places.recall("tickets", "all:all:")?.board?.limits).toEqual({
       Todo: 100,
     });
-    expect(todoBody.scrollTop).toBe(0);
+    expect(todoBoardBody()?.scrollTop).toBe(0);
 
     // Retry fetches all 100 cards and restores 640 once loaded.
     failTodoPage2 = false;
@@ -1290,7 +1283,7 @@ test("Board keeps saved column extent and delays scroll restore when a column re
         handle.workspace?.board.columns.find((c) => c.status === "Todo")
           ?.tickets.length,
       ).toBe(100);
-      expect(todoBody.scrollTop).toBe(640);
+      expect(todoBoardBody()?.scrollTop).toBe(640);
     });
   } finally {
     setPreference("ticketLayout", "list");

@@ -1,7 +1,5 @@
-import { lazy } from "react";
+import { lazyView } from "@/app/lazy-view";
 
-export const LazyRecordTabStage = lazy(() =>
-  import("./RecordTabStage").then((module) => ({
-    default: module.RecordTabStage,
-  })),
+export const LazyRecordTabStage = lazyView(() =>
+  import("./RecordTabStage").then((module) => module.RecordTabStage),
 );

@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
@@ -188,4 +189,54 @@ test("a column shows who starts there while that is on, and leads to the status 
   );
   await settle(500);
   expect(screen.getByRole("heading", { name: "Draft it" })).toBeTruthy();
+});
+
+test("No project shows exact Workspace starts and opens the Workspace Workflow step", async () => {
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "workspace_status_columns") return statuses;
+    if (command === "workspace_statuses")
+      return {
+        own: true,
+        statuses: statuses.map((item) => ({ ...item, tickets: 1 })),
+      };
+    if (command === "find_ticket_rows" && args?.filter?.unlinked) {
+      const rows = args.filter.project_statuses?.includes("drafting")
+        ? [
+            {
+              ...compactFixture({ ...ticket, project_id: null }),
+              project_status: ticket.project_status,
+            },
+          ]
+        : [];
+      return args.withContinuation ? { rows, next_offset: null } : rows;
+    }
+    return answer(command, args);
+  });
+  render(<App />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Display/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Board" }));
+  await settle(500);
+  expect(
+    screen.queryByRole("button", { name: /starts when a ticket gets here$/ }),
+  ).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "No project" }));
+  await settle(500);
+  const column = within(
+    screen.getByRole("region", { name: "Drafting column" }),
+  );
+  fireEvent.click(
+    column.getByRole("button", {
+      name: "Folio starts when a ticket gets here",
+    }),
+  );
+  await settle(500);
+  expect(screen.getByRole("heading", { name: /Workflow$/ })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: /^Drafting, / })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });

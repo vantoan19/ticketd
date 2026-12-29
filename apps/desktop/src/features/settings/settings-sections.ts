@@ -126,6 +126,13 @@ export const SETTINGS_SECTIONS = [
     job: "Manage tags and group scope for Tickets, Documents, and Files.",
   },
   {
+    id: "workflow",
+    label: "Workflow",
+    group: "Workspace",
+    icon: Workflow,
+    job: "See statuses and fields for this Workspace or a Project.",
+  },
+  {
     id: "command-line",
     label: "Command line",
     group: "AI",

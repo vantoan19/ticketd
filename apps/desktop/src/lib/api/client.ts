@@ -249,19 +249,41 @@ const projectStatusSchema = lazySchema(() =>
   }),
 );
 export type ProjectStatusColumn = Infer<typeof projectStatusSchema>;
+const boardStatusLayoutSchema = lazySchema(() =>
+  g.object({
+    scope: g.enum(["workspace", "project", "kinds"]),
+    columns: g.array(projectStatusSchema),
+  }),
+);
+export type BoardStatusLayout = Infer<typeof boardStatusLayoutSchema>;
 /** One of a Project's fields, without the values tickets hold. */
-const projectFieldSchema = lazySchema(() =>
+export const projectFieldSchema = lazySchema(() =>
   g.object({
     id: g.string(),
     name: g.string(),
     type: fieldTypeSchema,
     on_cards: g.boolean(),
+    workspace: g.boolean().optional(),
+    position: g.number().int().optional(),
     /** The ticket types it shows on; empty means all. */
     types: g.array(g.string()),
     options: g.array(fieldOptionSchema),
   }),
 );
 export type ProjectField = Infer<typeof projectFieldSchema>;
+const projectStatusSourceSchema = lazySchema(() =>
+  g.enum(["workspace", "private", "built_in"]),
+);
+const projectFieldOverrideSchema = lazySchema(() =>
+  g.object({
+    id: g.string(),
+    position: g.number().int().nullish(),
+    on_cards: g.boolean().nullish(),
+    types: g.array(g.string()).nullish(),
+    excluded: g.boolean(),
+  }),
+);
+export type ProjectFieldOverride = Infer<typeof projectFieldOverrideSchema>;
 export const projectSchema = lazySchema(() =>
   g.object({
     id: g.string(),
@@ -270,10 +292,14 @@ export const projectSchema = lazySchema(() =>
     paths: g.array(g.string()),
     remote: g.string().nullish(),
     archived: g.boolean().optional(),
-    /** Its own statuses in order; absent while it uses the built-in ones. */
+    status_source: projectStatusSourceSchema.optional(),
+    /** Private status names kept for saved references after a source change. */
+    retained_status_names: g.record(g.string(), g.string()).optional(),
+    /** Its private statuses in order. Workspace statuses are read once. */
     statuses: g.array(projectStatusSchema).optional(),
     /** Its fields in order; absent while it has none. */
     fields: g.array(projectFieldSchema).optional(),
+    field_overrides: g.array(projectFieldOverrideSchema).optional(),
   }),
 );
 export type Project = Infer<typeof projectSchema>;
@@ -366,6 +392,10 @@ export type FindFilter = {
   query: string;
   project: string | null;
   unlinked: boolean;
+  /** Only tickets that use the Workspace's statuses, including unlinked tickets. */
+  workspace_status_scope?: boolean;
+  /** In a Board with named columns, only tickets in the fallback kind column. */
+  board_unmapped_status?: boolean;
   plan: string | null;
   status: string | null;
   /** Project statuses by ID; a ticket passes with `status` or one of these. */
@@ -386,20 +416,27 @@ export type FindFilter = {
   limit: number;
   offset: number;
 };
-export const statusCountsSchema = lazySchema(() =>
+const kindCountsSchema = lazySchema(() =>
   g.object({
-    /** The column each pending card was counted in: its status on kind columns. */
-    counted: g.record(g.string(), g.string().nullable()).optional(),
-    /** The Project status each `counted` ticket shows, on a Board of them. */
-    counted_statuses: g.record(g.string(), g.string()).optional(),
-    /** How many tickets show each status of the one filtered Project. */
-    project_statuses: g.record(g.string(), g.number()).optional(),
     todo: g.number().int().nonnegative(),
     in_progress: g.number().int().nonnegative(),
     in_review: g.number().int().nonnegative(),
     done: g.number().int().nonnegative(),
     canceled: g.number().int().nonnegative(),
     duplicate: g.number().int().nonnegative(),
+  }),
+);
+export const statusCountsSchema = lazySchema(() =>
+  g.object({
+    /** The column each pending card was counted in: its status on kind columns. */
+    counted: g.record(g.string(), g.string().nullable()).optional(),
+    /** The Project status each `counted` ticket shows, on a Board of them. */
+    counted_statuses: g.record(g.string(), g.string()).optional(),
+    /** How many tickets are in each exact named column. */
+    project_statuses: g.record(g.string(), g.number()).optional(),
+    unmapped_statuses: kindCountsSchema.optional(),
+    layout: boardStatusLayoutSchema.optional(),
+    ...kindCountsSchema.shape,
     /** Every ticket of the result, summed by the core. */
     total: g.number().int().nonnegative(),
   }),
@@ -558,6 +595,16 @@ const bootClient = {
           ? invoke("list_plans")
           : invoke("list_plans", { limit, offset })),
       );
+  },
+  async boardStatusLayout(filter: FindFilter) {
+    return boardStatusLayoutSchema.parse(
+      await invoke("board_status_layout", { filter }),
+    );
+  },
+  async workspaceStatusColumns() {
+    return g
+      .array(projectStatusSchema)
+      .parse(await invoke("workspace_status_columns"));
   },
   async listProjects() {
     return g.array(projectSchema).parse(await invoke("list_projects"));

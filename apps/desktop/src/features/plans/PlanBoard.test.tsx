@@ -74,6 +74,8 @@ function matching(filter: FindFilter) {
       (!filter.status || item.status === filter.status) &&
       (!filter.query || item.title.includes(filter.query)) &&
       (!filter.project || item.project_id === filter.project) &&
+      (!filter.project_statuses?.length ||
+        filter.project_statuses.includes(item.project_status?.id ?? "")) &&
       (!filter.unlinked || item.project_id === null) &&
       (!filter.availability || item.availability === filter.availability) &&
       (!filter.family || item.parent?.reference === filter.family) &&
@@ -213,6 +215,86 @@ beforeEach(() => {
       return bridgeDefault(command, args);
     },
   );
+});
+
+test("a Plan uses Workspace columns and counts independently of other Projects", async () => {
+  const columns = [
+    { id: "next", name: "Next", kind: "Todo", color: "teal", default: true },
+    { id: "done", name: "Shipped", kind: "Done", color: "teal", default: true },
+  ];
+  saved = [
+    ...Array.from({ length: 55 }, (_, index) => ({
+      ...ticket(index + 1),
+      project_status: columns[0]!,
+    })),
+    { ...ticket(201, "Done"), project_status: columns[1]! },
+    ticket(202, "In review", "beta-plan"),
+  ];
+  const answer = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command, args) => {
+    if (command === "workspace_status_columns") return columns;
+    const filter: FindFilter | undefined = args?.filter;
+    const shares = filter?.plan === "launch";
+    const layout = shares
+      ? { scope: "workspace", columns }
+      : { scope: "kinds", columns: [] };
+    if (command === "board_status_layout") return layout;
+    if (command === "count_tickets" && filter && shares) {
+      const found = matching(filter);
+      return {
+        ...counts(found),
+        layout,
+        project_statuses: Object.fromEntries(
+          columns.map(({ id }) => [
+            id,
+            found.filter(({ project_status }) => project_status?.id === id)
+              .length,
+          ]),
+        ),
+        unmapped_statuses: counts([]),
+      };
+    }
+    if (
+      command === "find_ticket_rows" &&
+      filter &&
+      shares &&
+      filter.board_unmapped_status
+    )
+      return args.withContinuation ? { rows: [], next_offset: null } : [];
+    return answer(command, args);
+  });
+  render(<App />);
+  await settle();
+  await openPlan();
+  await chooseView("Board");
+  await settle();
+  const next = within(screen.getByRole("region", { name: "Next column" }));
+  expect(next.getAllByRole("button", { name: /^T-KQ\d+\D/ })).toHaveLength(50);
+  fireEvent.click(next.getByRole("button", { name: "Show 5 more Next" }));
+  await settle();
+  expect(next.getAllByRole("button", { name: /^T-KQ\d+\D/ })).toHaveLength(55);
+  expect(screen.queryByRole("region", { name: "Todo column" })).toBeNull();
+  await chooseFilter("Status", "Shipped");
+  await settle();
+  expect(
+    within(screen.getByRole("region", { name: "Shipped column" })).getByRole(
+      "button",
+      { name: /^T-KQ201/ },
+    ),
+  ).toBeTruthy();
+  expect(next.queryByRole("button", { name: /^T-KQ1\D/ })).toBeNull();
+  expect(await progressText("1 of 56 done")).toBeTruthy();
+
+  await openPlan("Next release");
+  await chooseView("Board");
+  await settle();
+  expect(screen.queryByRole("region", { name: "Next column" })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "In review column" })).getByRole(
+      "button",
+      { name: /^T-KQ202/ },
+    ),
+  ).toBeTruthy();
 });
 
 test("workspace changes refresh Plan membership, status, counts, and readiness without replacing a selected ticket draft", async () => {
