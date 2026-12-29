@@ -1347,13 +1347,12 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   await screen.findByRole("heading", { name: "Git Commit Card Chat" });
 
   const card = await screen.findByRole("article", { name: "Commit a4f2c91" });
-  expect(within(card).getByText("a4f2c91").className).toContain("git-sha-pill");
-  expect(within(card).getByText("perf: enable WAL checkpoint")).toBeTruthy();
+  const commit = within(card).getByRole("button", {
+    name: /perf: enable WAL checkpoint.*a4f2c91.*\+42.*−8/,
+    expanded: false,
+  });
+  fireEvent.click(commit);
   expect(within(card).getByText("↑1")).toBeTruthy();
-  expect(card.querySelector(".git-commit-meta")?.textContent).toBe(
-    "1 file +42 \u22128",
-  );
-  expect(card.querySelector('[data-slot="status-dot"]')).toBeTruthy();
   expect(within(card).getByText(/passed/)).toBeTruthy();
 
   fireEvent.click(within(card).getByRole("button", { name: "Open PR ↗" }));
@@ -1741,7 +1740,9 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     ).toBeTruthy();
 
     // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
-    const filesEl = screen.getByRole("button", { name: /1 file changed/ });
+    const filesEl = screen.getByRole("button", {
+      name: /Preview Edited src\/retry\.ts/,
+    });
     const recordsEl = document.querySelector(".chat-records")!;
     const actionsEl = document.querySelector(".turn-actions-bar")!;
     const follows = (a: Element, b: Element) =>

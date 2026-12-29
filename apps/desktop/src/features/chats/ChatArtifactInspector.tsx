@@ -199,10 +199,15 @@ export function ReviewBatchBar({
         </span>
       </span>
       <div className="review-batch-actions">
-        <Button type="button" variant="ghost" size="sm" onClick={onClear}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="control"
+          onClick={onClear}
+        >
           Clear
         </Button>
-        <Button type="button" variant="default" size="sm" onClick={onSend}>
+        <Button type="button" variant="default" size="control" onClick={onSend}>
           Send review
         </Button>
       </div>

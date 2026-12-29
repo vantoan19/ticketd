@@ -220,6 +220,48 @@ test("extractTurnGitCommits ignores failed commits, dry-runs, and unrelated git 
   expect(extractTurnGitCommits(turn)).toEqual([]);
 });
 
+test("a later benchmark or unrelated command cannot overwrite the reported failed check", () => {
+  const turn = baseTurn({
+    rows: [
+      {
+        kind: "step",
+        key: "commit",
+        step: {
+          kind: "run",
+          target: 'git commit -m "Finish migration"',
+          output: "[main 012abcd] Finish migration",
+          state: "done",
+        },
+      },
+      {
+        kind: "step",
+        key: "check",
+        step: {
+          kind: "run",
+          target: "npm run test:all",
+          state: "failed",
+          exit_code: 1,
+        },
+      },
+      {
+        kind: "step",
+        key: "bench",
+        step: {
+          kind: "run",
+          target: "npm run benchmark",
+          state: "done",
+          exit_code: 0,
+        },
+      },
+    ],
+  });
+
+  expect(extractTurnGitCommits(turn)[0]?.check).toEqual({
+    status: "failed",
+    label: "npm run test:all · failed",
+  });
+});
+
 test("formatDiffStat uses typographic minus U+2212 and formatGitInspectMeta formats telemetry cleanly", () => {
   expect(formatDiffStat(84, 19)).toBe("+84 \u221219");
   expect(formatDiffStat(84, 19)).not.toContain("-");

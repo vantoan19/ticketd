@@ -1,0 +1,117 @@
+@import "../../components/ui/surface-roles/chats-results.css";
+
+.chat-results-card:empty {
+  display: none;
+}
+
+.chat-results-card > * + *,
+.chat-results-card .chat-records-group > * + *,
+.chat-results-card .chat-result-row + .chat-result-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.chat-results-card .chat-artifact-card {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.chat-results-card .chat-artifact-cover {
+  justify-content: flex-start;
+  padding: 14px 14px 6px;
+}
+
+.chat-results-card .chat-artifact-cover.is-screens {
+  height: auto;
+}
+
+.chat-results-card .chat-artifact-line {
+  min-height: 39px;
+  height: auto;
+  gap: 10px;
+  padding: 8px 14px;
+}
+
+.chat-results-card .chat-artifact-line > svg:last-child {
+  display: none;
+}
+
+.chat-results-card .chat-artifact-facts {
+  max-width: 55%;
+  margin-inline-start: auto;
+}
+
+.chat-results-card .chat-records-group,
+.chat-results-card .rich-entity-list {
+  gap: 0;
+}
+
+.chat-turn-unit[data-agent] > .chat-results-card {
+  padding-inline-start: 0;
+}
+
+.chat-results-card .chat-records {
+  min-height: 39px;
+  padding-inline: 14px;
+}
+
+.chat-results-card .chat-files-summary.chat-steps,
+.chat-result-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 14px;
+  text-align: start;
+}
+
+.chat-result-title,
+.chat-result-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-result-title {
+  flex: 1;
+}
+
+.chat-result-status {
+  max-width: 35%;
+}
+
+.chat-result-row > svg {
+  flex: none;
+}
+
+.chat-results-card .chat-files-summary .chat-row-icon {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.chat-results-card .chat-files-summary .chat-step-words {
+  flex: none;
+}
+
+.chat-results-card .chat-files-summary .chat-file-counts {
+  margin-inline-start: auto;
+}
+
+.chat-results-card .chat-files .chat-file-list {
+  margin: 0;
+  padding: 0;
+}
+
+.chat-results-card .chat-files[data-single] .chat-file-main {
+  min-height: 39px;
+  padding-inline-start: 14px;
+}
+
+.chat-results-card .chat-files .chat-file-main:focus-visible {
+  outline-offset: -2px;
+}

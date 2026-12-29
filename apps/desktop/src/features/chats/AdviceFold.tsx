@@ -196,7 +196,7 @@ export function AdviceFold({
           {RETRY.has(each.state) && (
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="control"
               aria-label={`Ask ${each.adviser_name} again`}
               onClick={() =>

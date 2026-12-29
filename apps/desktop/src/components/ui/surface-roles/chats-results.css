@@ -1,0 +1,72 @@
+.chat-results-card.ui-card {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+}
+
+.chat-results-card .chat-artifact-cover {
+  background: transparent;
+}
+
+.chat-results-card .chat-artifact-name,
+.chat-results-card .chat-files-summary-label,
+.chat-result-row {
+  color: var(--foreground);
+  font-size: var(--text-conversation);
+  line-height: var(--text-conversation-line);
+  font-weight: 400;
+}
+
+.chat-results-card .chat-artifact-facts,
+.chat-result-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-result-row.ui-record-link {
+  text-decoration: none;
+}
+
+button.chat-result-row:hover,
+.chat-results-card .chat-artifact-card:hover {
+  color: var(--foreground);
+  background: var(--hover);
+}
+
+.chat-results-card
+  :is(
+    .chat-files-summary,
+    .chat-artifact-card,
+    .chat-result-row
+  ):focus-visible {
+  outline-offset: -2px;
+}
+
+.chat-results-card .chat-files :is(.chat-files-summary.chat-steps, .chat-file) {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.chat-results-card
+  .chat-files
+  :is(.chat-files-summary.chat-steps, .chat-file-main):hover {
+  background: var(--hover);
+}
+
+.chat-results-card .chat-files .chat-files-summary .chat-file-counts,
+.chat-results-card .chat-files .chat-file-kind {
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.chat-results-card .chat-files .chat-file-path,
+.chat-results-card .chat-files .chat-file-path * {
+  font-family: inherit;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}

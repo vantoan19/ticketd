@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { SentNotes } from "@/features/chats/shared-notes";
@@ -104,6 +105,7 @@ import {
   ChatWorkspaceImages,
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
+import "./chat-results.css";
 import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
 import { type TabTarget } from "@/features/tabs/owner-tabs";
@@ -2114,10 +2116,10 @@ const TurnView = memo(function TurnView({
       (row) => row.kind === "step" && row.step.state === "running",
     );
   const liveResults = liveResultsBeforeWork ? (
-    <>
+    <Card className="chat-results-card" role="group" aria-label="Turn results">
       {artifactCards}
       {commitCards}
-    </>
+    </Card>
   ) : null;
   const blockView = (block: (typeof turn.blocks)[number]) =>
     block.kind === "stretch" ? (
@@ -2427,9 +2429,15 @@ const TurnView = memo(function TurnView({
       {discussion && turn.final && turn.marker?.reason === "failed" && (
         <p className="agent-cut-line">The answer stops here.</p>
       )}
-      {!liveResultsBeforeWork && artifactCards}
-      {/* Below the response, in order: the stop marker, then #367's changed
-          files row, then #364's records row. */}
+      {turn.marker && !liveResultsBeforeWork && (
+        <Card
+          className="chat-results-card"
+          role="group"
+          aria-label="Turn artifacts"
+        >
+          {artifactCards}
+        </Card>
+      )}
       {turn.marker && (
         <div data-anchor={turn.marker.id}>
           <StopMarker
@@ -2439,37 +2447,47 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
-      {!turn.live && turn.files && (
-        <div className="chat-changed" data-anchor={turn.files.id}>
-          <FilesSummary
-            item={turn.files}
-            commandEdits={turn.commandEdits ?? false}
-            onOpen={actions.openFile}
-            onPreview={actions.openPreview}
-          />
-        </div>
-      )}
-      {!turn.live && turn.changes.length > 0 && (
-        <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
-          {/* Never folded; "N more" opens the fold, where each is a step row. */}
-          <ReceiptRow
-            changes={turn.changes}
-            turnKey={turn.key}
-            onMore={() => {
-              // Each change is a step row, inside the stretch that holds it: open those too.
-              for (const block of turn.blocks)
-                if (
-                  block.kind === "stretch" &&
-                  block.rows.some((each) => each.kind === "record")
-                )
-                  toggles.set(`${chatId}:stretch:${block.key}`, true);
-              setRevealed((count) => count + 1);
-              if (!open) toggle();
-            }}
-          />
-        </div>
-      )}
-      {!liveResultsBeforeWork && commitCards}
+      <Card
+        className="chat-results-card"
+        role="group"
+        aria-label="Turn results"
+      >
+        {!turn.marker && !liveResultsBeforeWork && artifactCards}
+        {!turn.live &&
+          turn.files &&
+          turn.files.state !== "running" &&
+          turn.files.files.length > 0 && (
+            <div className="chat-changed" data-anchor={turn.files.id}>
+              <FilesSummary
+                item={turn.files}
+                commandEdits={turn.commandEdits ?? false}
+                onOpen={actions.openFile}
+                onPreview={actions.openPreview}
+              />
+            </div>
+          )}
+        {!turn.live && turn.changes.length > 0 && (
+          <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
+            {/* Never folded; "N more" opens the fold, where each is a step row. */}
+            <ReceiptRow
+              changes={turn.changes}
+              turnKey={turn.key}
+              onMore={() => {
+                // Each change is a step row, inside the stretch that holds it: open those too.
+                for (const block of turn.blocks)
+                  if (
+                    block.kind === "stretch" &&
+                    block.rows.some((each) => each.kind === "record")
+                  )
+                    toggles.set(`${chatId}:stretch:${block.key}`, true);
+                setRevealed((count) => count + 1);
+                if (!open) toggle();
+              }}
+            />
+          </div>
+        )}
+        {!liveResultsBeforeWork && commitCards}
+      </Card>
       {replyTime && !answering ? (
         <div className="chat-turn-end">
           {turn.final && (

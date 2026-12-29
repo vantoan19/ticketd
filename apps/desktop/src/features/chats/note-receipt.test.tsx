@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import { WhiteboardNavigation } from "@/features/documents/navigation";
+import {
+  DocumentNavigation,
+  WhiteboardNavigation,
+} from "@/features/documents/navigation";
 import { renderWithReads } from "@/test/render-with-reads";
 import { RESTORED_NOTES } from "./board-chat";
 import type { RecordChange } from "./client";
@@ -70,6 +73,33 @@ const show = () =>
     </StatusLineRegion>,
   );
 const written = () => calls.filter(([command]) => command === "change_notes");
+
+it("opens the exact created Document from its row and leaves a deleted result readable", async () => {
+  const openDocument = vi.fn();
+  renderWithReads(
+    <DocumentNavigation value={openDocument}>
+      <ReceiptRow
+        changes={[
+          ...changes,
+          { kind: "document", document_id: "d9", title: "Retry report" },
+          {
+            kind: "document",
+            document_id: "d10",
+            title: "Old draft",
+            gone: "deleted",
+          },
+        ]}
+        onMore={() => {}}
+      />
+    </DocumentNavigation>,
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Retry report Created" }),
+  );
+  expect(openDocument).toHaveBeenCalledWith("d9");
+  expect(screen.getByText("Old draft (deleted)")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Old draft/ })).toBeNull();
+});
 
 it("goes to the added notes on their board", async () => {
   show();

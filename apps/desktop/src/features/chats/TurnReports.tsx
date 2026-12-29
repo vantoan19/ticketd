@@ -430,6 +430,21 @@ export function FilesSummary({
   const [all, setAll] = useState(false);
   const id = useId();
   if (item.state === "running" || item.files.length === 0) return null;
+  const [onlyFile] = item.files;
+  if (item.files.length === 1 && onlyFile && onPreview && !commandEdits) {
+    return (
+      <div className="chat-files" data-single="">
+        <ul className="chat-file-list" aria-label="Changed files">
+          <FileRow
+            file={onlyFile}
+            reportId={item.id}
+            onOpen={onOpen}
+            onPreview={onPreview}
+          />
+        </ul>
+      </div>
+    );
+  }
   const summary = filesSummary(item.files);
   const shown = all ? item.files : item.files.slice(0, FIRST_FILES);
   const more = item.files.length - shown.length;
@@ -447,15 +462,12 @@ export function FilesSummary({
         </span>
         <span className="chat-step-words">
           <span className="chat-files-summary-label">{summary.text}</span>
-          {summary.counts && (
-            <>
-              <span aria-hidden> · </span>
-              <span className="chat-file-counts">{summary.counts}</span>
-            </>
-          )}
           {summary.unconfirmed && <> · {summary.unconfirmed}</>}
         </span>
         <Chevron open={open} />
+        {summary.counts && (
+          <span className="chat-file-counts">{summary.counts}</span>
+        )}
       </button>
       {open && (
         <div id={id}>

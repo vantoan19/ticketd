@@ -56,6 +56,9 @@ export type TabsPanelItem = {
   extraContextMenu?: (() => ReactNode) | undefined;
 };
 
+const PREVIEW_HELP =
+  "The next item replaces this preview. Double-click or press Enter to keep it.";
+
 const DOUBLE_TAP_MS = 360;
 const KEYBOARD_STEP = 10;
 const KEYBOARD_FAST_STEP = 40;
@@ -160,6 +163,7 @@ export function TabsPanel({
   newTabControl,
   emptyState,
   panelRef,
+  presentation,
   onKeyDown,
   children,
 }: {
@@ -184,6 +188,7 @@ export function TabsPanel({
   newTabControl?: ReactNode;
   emptyState?: ReactNode;
   panelRef?: React.Ref<HTMLElement>;
+  presentation?: "chat";
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   children?: ReactNode;
 }) {
@@ -415,6 +420,7 @@ export function TabsPanel({
       className="tabs-panel"
       aria-label="Tabs"
       data-tabs-panel=""
+      data-presentation={presentation}
       data-expanded={expanded ? "" : undefined}
       onKeyDown={onKeyDown}
       style={
@@ -424,7 +430,7 @@ export function TabsPanel({
       }
     >
       <span id={`${baseId}-preview`} hidden>
-        Preview tab
+        {presentation === "chat" ? PREVIEW_HELP : "Preview tab"}
       </span>
       {!expanded && (
         <div
@@ -470,6 +476,15 @@ export function TabsPanel({
             const lengthClass = tabLengthClass(tab.title);
             const hasOthers = tabs.length > 1;
             const hasRight = index < tabs.length - 1;
+            const previewHelp = tab.preview && presentation === "chat";
+            const tooltip = previewHelp ? (
+              <>
+                <div>{tab.tooltip ?? tab.title}</div>
+                <div>{PREVIEW_HELP}</div>
+              </>
+            ) : (
+              tab.tooltip
+            );
             const tabTrigger = (
               <button
                 type="button"
@@ -575,10 +590,10 @@ export function TabsPanel({
                     }
                   }}
                 >
-                  {tab.tooltip ? (
+                  {tooltip ? (
                     <Tooltip
-                      content={tab.tooltip}
-                      overflowOnly={!tab.tooltipAlways}
+                      content={tooltip}
+                      overflowOnly={!previewHelp && !tab.tooltipAlways}
                     >
                       {tabTrigger}
                     </Tooltip>

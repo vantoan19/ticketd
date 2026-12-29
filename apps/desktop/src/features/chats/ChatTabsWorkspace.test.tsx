@@ -809,6 +809,17 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       true,
     );
 
+    expect(
+      panel
+        .querySelector('[role="tab"][aria-selected="true"]')
+        ?.getAttribute("aria-describedby"),
+    ).toBeTruthy();
+    expect(
+      within(panel).getByRole("tab", {
+        description: /next item replaces this preview.*press Enter to keep it/,
+      }),
+    ).toBeTruthy();
+
     // Double-clicking keeps it; next file (sent spec.txt) opens beside it
     fireEvent.doubleClick(routerTab);
     expect(routerTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
