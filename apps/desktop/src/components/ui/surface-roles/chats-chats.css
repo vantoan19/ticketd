@@ -146,11 +146,11 @@
 .chat-context-name {
   white-space: nowrap;
 }
-[data-context-count] {
-  color: var(--muted-foreground);
+[data-context-ring] circle:first-child {
+  stroke: var(--group-hairline);
 }
-[data-context-count][data-full] {
-  color: var(--foreground);
+[data-context-ring] circle:last-child {
+  stroke: var(--icon-caution);
 }
 /* The button fades itself (Appear); the strip stays until its exit is done. */
 .chat-jump {
@@ -559,37 +559,21 @@ button.chat-steps:hover .chat-step-command {
   font-size: var(--text-row);
   line-height: var(--text-row-line);
 }
+.chat-composer > .chat-composer-field :is(textarea, .chat-composer-mirror) {
+  font-size: var(--text-conversation, var(--text-row));
+  line-height: var(--text-conversation-line, var(--text-row-line));
+}
 .chat-composer-row .ui-button {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 400;
 }
-/* A Queue waits quietly beside Stop; only sending is the dark action. */
-.chat-send [data-send-mode]:not([data-send-mode="queue"]) {
-  font-weight: 500;
-}
-.chat-send:has([data-send-mode="queue"]) .ui-button {
-  background: var(--recessed);
-  box-shadow: none;
-  color: var(--foreground);
-  opacity: 1;
-}
-.chat-send:has([data-send-mode="queue"]) .ui-button:disabled {
-  color: var(--muted-foreground);
-}
-.chat-send:has([data-send-mode="queue"]) .ui-button:enabled:hover {
-  background: var(--accent);
-}
-.chat-send > [aria-label="More ways to send"] {
-  border-inline-start: 1px solid var(--input);
+.chat-composer-row
+  .ui-button:enabled:is([aria-expanded="true"], [data-state="open"]) {
+  background: var(--ghost-hover);
 }
 .chat-controls > [data-control] {
   color: var(--muted-foreground);
-}
-.chat-send-tip [data-send-mode]:not([data-send-mode="queue"]):disabled {
-  background: var(--recessed);
-  color: var(--muted-foreground);
-  box-shadow: none;
-  opacity: 1;
 }
 .chat-control-effort {
   color: var(--muted-foreground);
@@ -1084,12 +1068,9 @@ button.chat-steps:hover .chat-step-command {
   color: var(--disabled-foreground);
 }
 .chat-queue-head {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   color: var(--muted-foreground);
-}
-.chat-queue[data-single] .chat-queue-head {
-  font-weight: 500;
 }
 .chat-queue ol {
   list-style: none;

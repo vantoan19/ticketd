@@ -1178,9 +1178,9 @@ function PermissionPicker({
   const face = (
     <>
       {(discussion || homeAgentId) && !fullAccess ? (
-        <DesktopIcon name="ShieldCheck" />
+        <DesktopIcon name="ShieldCheck" data-permission-mark="" />
       ) : (
-        <Mark aria-hidden />
+        <Mark aria-hidden data-permission-mark="" />
       )}
       <span className="chat-control-label chat-permission-label">{label}</span>
     </>
