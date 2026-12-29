@@ -36,6 +36,7 @@ import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
 import { workspaceClient } from "@/lib/api/workspace";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
+import { folderConnectorRecovery } from "@/features/settings/plugins/folder-connector-recovery";
 import { ConnectorDetails } from "@/features/settings/plugins/ConnectorDetails";
 import { ShareLinearSignInDialog } from "@/features/settings/plugins/ShareLinearSignInDialog";
 import { ConnectorDialog } from "@/features/settings/plugins/ConnectorDialog";
@@ -433,7 +434,12 @@ export function PluginsPage({
                   <InstalledPluginRow
                     key={plugin.folder.name}
                     plugin={plugin}
-                    connectors={connectors}
+                    connectors={
+                      connectors?.filter(
+                        (connector) =>
+                          connector.plugin_name === plugin.folder.name,
+                      ) ?? null
+                    }
                     onShowFolder={() => void showFolder(plugin)}
                     onOpen={(button) => {
                       folderOpener.current = button;
@@ -494,7 +500,11 @@ export function PluginsPage({
                 : current,
             );
             setFolderDetail(null);
+            setQuery("");
             setFolderAttempt((count) => count + 1);
+            requestAnimationFrame(() =>
+              (addOpener.current ?? dropOpener.current)?.focus(),
+            );
           }}
           onBack={() => {
             setFolderDetail(null);
@@ -705,7 +715,8 @@ function connectorCaptionWithPlugin(connector: PluginConnector) {
   if (!connector.plugin_display_name) return caption;
   const plugin = `From ${connector.plugin_display_name}`;
   if (connector.plugin_changes_pending) return `Stopped · ${plugin}`;
-  return caption === plugin ? caption : `${caption} · ${plugin}`;
+  const label = folderConnectorRecovery(connector)?.status ?? caption;
+  return label === plugin ? label : `${label} · ${plugin}`;
 }
 
 function connectorCaption(connector: PluginConnector) {
@@ -820,7 +831,10 @@ function InstalledPluginRow({
             ? "Removal pending"
             : plugin.changes_pending
               ? "Stopped · Review changes"
-              : (folder.publisher ?? "Publisher not listed")}
+              : (connectors?.map(folderConnectorRecovery).find(Boolean)
+                  ?.status ??
+                folder.publisher ??
+                "Publisher not listed")}
         </DirectoryOpen>
         {folder.servers.length > 0 && (
           <span
@@ -829,13 +843,16 @@ function InstalledPluginRow({
             aria-label="Brings"
           >
             {folder.servers.map(({ name, tickets }) => {
-              const id = `plugin:${folder.name}:${name}`;
               return (
                 <Fragment key={name}>
                   <span>
                     <DesktopIcon name="Plug" size={14} />
-                    {connectors?.find((connector) => connector.id === id)
-                      ?.name ?? name}
+                    {connectors?.find(
+                      (connector) => connector.server_name === name,
+                    )?.name ??
+                      (folder.servers.length === 1
+                        ? folder.display_name
+                        : name)}
                   </span>
                   {tickets && (
                     <span>

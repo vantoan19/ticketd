@@ -1,6 +1,6 @@
 use super::read;
 use crate::source::ExtensionRegistry;
-use std::fs;
+use std::{fs, path::Path};
 
 fn folder(name: &str, servers: &str) -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
@@ -465,6 +465,70 @@ fn development_uses_the_original_folder_and_turning_it_off_requires_changed_file
     let stopped = plugins.develop("acme.develop", false).unwrap();
     assert!(stopped.changes_pending);
     assert!(!stopped.development);
+}
+
+#[test]
+fn a_program_preview_shows_the_managed_and_development_working_folders() {
+    let origin = folder(
+        "acme.launch",
+        r#""local":{"type":"stdio","command":"./serve","args":["file name","${PLUGIN_ROOT}/serve"],"cwd":"./a"}"#,
+    );
+    fs::write(origin.path().join("serve"), "").unwrap();
+    fs::create_dir(origin.path().join("a")).unwrap();
+    fs::create_dir(origin.path().join("b")).unwrap();
+    let storage = tempfile::tempdir().unwrap();
+    let plugins = ExtensionRegistry::new(storage.path().join("extensions")).plugins();
+
+    let prepared = plugins.prepare(origin.path()).unwrap();
+    let preview = prepared.folder().servers[0].program.as_ref().unwrap();
+    assert_eq!(preview.command, "./serve");
+    assert_eq!(preview.cwd.as_deref(), Some("./a"));
+
+    let installed = plugins.add(prepared).unwrap();
+    let listed = plugins.list().unwrap().pop().unwrap();
+    for plugin in [&installed, &listed] {
+        let preview = plugin.folder.servers[0].program.as_ref().unwrap();
+        assert_eq!(
+            Path::new(&preview.command),
+            installed.installed.join("serve")
+        );
+        assert_eq!(
+            preview.cwd.as_deref().map(Path::new),
+            Some(installed.installed.join("a").as_path())
+        );
+        assert_eq!(&preview.args[0], "file name");
+    }
+    let manifest = origin.path().join("mcp.json");
+    let changed = fs::read_to_string(&manifest).unwrap().replace("./a", "./b");
+    fs::write(&manifest, changed).unwrap();
+    assert!(plugins.look().unwrap()[0].changes_pending);
+    let (prepared, review) = plugins.prepare_update("acme.launch").unwrap();
+    let change = review.servers[0].command.as_ref().unwrap();
+    let before = change.before.as_ref().unwrap();
+    let after = change.after.as_ref().unwrap();
+    assert_eq!(before.command, after.command);
+    assert_eq!(before.cwd.as_deref(), Some("./a"));
+    assert_eq!(after.cwd.as_deref(), Some("./b"));
+    let updated = plugins.add(prepared).unwrap();
+    assert_eq!(
+        updated.folder.servers[0]
+            .program
+            .as_ref()
+            .unwrap()
+            .cwd
+            .as_deref()
+            .map(Path::new),
+        Some(updated.installed.join("b").as_path())
+    );
+
+    let development = plugins.develop("acme.launch", true).unwrap();
+    let preview = development.folder.servers[0].program.as_ref().unwrap();
+    let origin = origin.path().canonicalize().unwrap();
+    assert_eq!(Path::new(&preview.command), origin.join("serve"));
+    assert_eq!(
+        preview.cwd.as_deref().map(Path::new),
+        Some(origin.join("b").as_path())
+    );
 }
 
 #[cfg(unix)]

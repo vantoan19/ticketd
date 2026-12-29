@@ -44,6 +44,10 @@ impl PreparedPlugin {
         &self.folder
     }
 
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
     pub fn origin(&self) -> &Path {
         self.copy.source()
     }
@@ -68,6 +72,31 @@ pub struct ApprovedPlugin {
 }
 
 impl ApprovedPlugin {
+    fn with_launch_paths(mut self, registry: &Path) -> Self {
+        let root = &self.installed;
+        let data = super::program_launch::data_path(registry, &self.folder.name.replace('.', "-"));
+        let expand = |value: &str| {
+            super::program_launch::expand(value, &root.to_string_lossy(), &data.to_string_lossy())
+        };
+        for server in &mut self.folder.servers {
+            let Some(program) = &mut server.program else {
+                continue;
+            };
+            if let Some(relative) = program.command.strip_prefix("./") {
+                program.command = root.join(relative).display().to_string();
+            }
+            let cwd = program
+                .cwd
+                .as_deref()
+                .map_or_else(|| root.clone(), |cwd| root.join(expand(cwd)));
+            program.cwd = Some(cwd.display().to_string());
+            for arg in &mut program.args {
+                *arg = expand(arg);
+            }
+        }
+        self
+    }
+
     /// Identifies the exact approved install, including an identical folder added again.
     pub fn approval_id(&self) -> String {
         format!("{}@{}", self.revision, self.generation)
@@ -182,7 +211,6 @@ impl PluginRegistry {
             ));
         }
         folder.warnings.extend(warnings);
-        Self::populate_program_paths(&mut folder, copy.source());
         let revision = folder_digest(copy.path())?;
         Ok(PreparedPlugin {
             registry: self.approved.clone(),
@@ -337,7 +365,11 @@ impl PluginRegistry {
         Ok(ApprovedPlugin {
             folder,
             origin: record.origin,
-            installed,
+            installed: if record.development && !changes_pending {
+                record.origin.clone()
+            } else {
+                installed
+            },
             revision: record.revision,
             development: record.development,
             changes_pending,
@@ -345,7 +377,8 @@ impl PluginRegistry {
             removal_pending: false,
             tool_changes: record.tool_changes,
             generation: record.package,
-        })
+        }
+        .with_launch_paths(&registry))
     }
 
     pub fn look(&self) -> Result<Vec<ApprovedPlugin>, FolderError> {
@@ -376,7 +409,7 @@ impl PluginRegistry {
         }
         record.development = enabled;
         self.write_record(&id, &record)?;
-        let updated = self.read_copy(&registry, &id, false)?;
+        let updated = self.read(&registry, &id)?;
         drop(approval);
         self.end_plugin_wait(name);
         Ok(updated)
@@ -587,27 +620,6 @@ impl PluginRegistry {
                     }
                 }
                 Ok(matches)
-            }
-        }
-    }
-
-    fn populate_program_paths(folder: &mut Folder, origin: &Path) {
-        for server in &mut folder.servers {
-            let Some(program) = &mut server.program else {
-                continue;
-            };
-            if let Some(path) = program.command.strip_prefix("./") {
-                program.command = origin.join(path).display().to_string();
-            }
-            let cwd = match program.cwd.as_deref() {
-                None | Some("${PLUGIN_ROOT}") => Some(origin.to_owned()),
-                Some(path) => path
-                    .strip_prefix("./")
-                    .or_else(|| path.strip_prefix("${PLUGIN_ROOT}/"))
-                    .map(|path| origin.join(path)),
-            };
-            if let Some(cwd) = cwd {
-                program.cwd = Some(cwd.display().to_string());
             }
         }
     }
@@ -843,7 +855,9 @@ impl PluginRegistry {
     }
 
     fn read(&self, registry: &Path, id: &str) -> Result<ApprovedPlugin, FolderError> {
-        self.read_copy(registry, id, false)
+        Ok(self
+            .read_copy(registry, id, false)?
+            .with_launch_paths(registry))
     }
 
     fn installed_matches(&self, registry: &Path, record: &Record) -> io::Result<bool> {
@@ -912,7 +926,7 @@ impl PluginRegistry {
                 io::Error::other("Review the plugin changes in Settings → Plugins.").into(),
             );
         }
-        let folder = if let Some(folder) = &record.removing {
+        let mut folder = if let Some(folder) = &record.removing {
             folder.folder()
         } else if changes_pending {
             if let Some(expected) = record.review {
@@ -928,6 +942,7 @@ impl PluginRegistry {
         } else {
             self.inspect_installed(&installed, &record)?
         };
+        restore_declared_paths(&mut folder, &record.origin);
         if folder.name.replace('.', "-") != id {
             return Err(io::Error::other("The plugin name no longer matches the approval.").into());
         }
@@ -952,8 +967,33 @@ impl PluginRegistry {
     fn inspect_installed(&self, installed: &Path, record: &Record) -> Result<Folder, FolderError> {
         let mut folder = inspect(installed, |_| Ok(false))?;
         folder.warnings.clone_from(&record.warnings);
-        Self::populate_program_paths(&mut folder, &record.origin);
         Ok(folder)
+    }
+}
+
+// Older review snapshots stored paths expanded against the chosen folder.
+fn restore_declared_paths(folder: &mut Folder, origin: &Path) {
+    let relative = |path: &str| {
+        Path::new(path).strip_prefix(origin).ok().map(|path| {
+            format!(
+                "./{}",
+                path.display()
+                    .to_string()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
+            )
+        })
+    };
+    for program in folder
+        .servers
+        .iter_mut()
+        .filter_map(|server| server.program.as_mut())
+    {
+        if let Some(command) = relative(&program.command) {
+            program.command = command;
+        }
+        if let Some(cwd) = program.cwd.as_deref().and_then(relative) {
+            program.cwd = Some(cwd);
+        }
     }
 }
 

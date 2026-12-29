@@ -30,8 +30,10 @@ import { workspaceClient } from "@/lib/api/workspace";
 import {
   PluginFolderContents,
   PluginProgramWarning,
+  programCommand,
 } from "./PluginFolderContents";
 import { PluginRemovalDialog } from "./PluginRemovalDialog";
+import { folderConnectorRecovery } from "./folder-connector-recovery";
 import { pluginByline } from "./plugin-folder-byline";
 
 type Review = { development: boolean } | { update: PluginUpdateReview };
@@ -54,6 +56,7 @@ export function InstalledPluginDetails({
   const [removal, setRemoval] = useState<PluginRemoval | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewAgain, setReviewAgain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [checkMessage, setCheckMessage] = useState<string | null>(null);
@@ -74,11 +77,12 @@ export function InstalledPluginDetails({
     };
   }, []);
   const opener = useRef<HTMLElement | null>(null);
-  const stoppedPrograms = connectors.filter(
-    (connector) => connector.program_stopped,
-  );
-  const firstStopped = stoppedPrograms[0];
-  const stopped = plugin.changes_pending || Boolean(firstStopped);
+  const stoppedConnectors = connectors.flatMap((connector) => {
+    const recovery = folderConnectorRecovery(connector);
+    return recovery ? [{ connector, recovery }] : [];
+  });
+  const firstStopped = stoppedConnectors[0];
+  const shownFailure = failure ?? firstStopped?.recovery.failure;
 
   async function run(action: string, effect: () => Promise<void>) {
     setBusy(true);
@@ -97,10 +101,11 @@ export function InstalledPluginDetails({
     opener.current = button;
     setFailure(null);
     setReview(next);
+    setReviewAgain(false);
     setReviewOpen(true);
   }
 
-  function reviewUpdate(button: HTMLButtonElement) {
+  function reviewUpdate(button: HTMLElement) {
     void run("prepare the plugin update", async () => {
       const update = await pluginFoldersClient.prepareUpdate(
         plugin.folder.name,
@@ -116,15 +121,40 @@ export function InstalledPluginDetails({
 
   function confirm() {
     if (!review) return;
+    if (reviewAgain) {
+      const button = opener.current;
+      if (button) reviewUpdate(button);
+      return;
+    }
     void run("save the plugin approval", async () => {
-      const updated =
-        "update" in review
-          ? await pluginFoldersClient.approve(review.update.id)
-          : await pluginFoldersClient.develop(
-              plugin.folder.name,
-              review.development,
-            );
-      stagedUpdate.current = null;
+      let updated: InstalledPlugin;
+      if ("update" in review) {
+        const { id, revision } = review.update;
+        stagedUpdate.current = null;
+        try {
+          updated = await pluginFoldersClient.approve(id);
+        } catch (reason) {
+          const installed = await pluginFoldersClient.list().catch(() => []);
+          const applied = installed.find(
+            (entry) =>
+              entry.folder.name === plugin.folder.name &&
+              entry.origin === plugin.origin &&
+              entry.revision === revision &&
+              !entry.changes_pending,
+          );
+          if (!applied) {
+            void pluginFoldersClient.cancel(id).catch(() => undefined);
+            setReviewAgain(true);
+            throw reason;
+          }
+          updated = applied;
+        }
+      } else {
+        updated = await pluginFoldersClient.develop(
+          plugin.folder.name,
+          review.development,
+        );
+      }
       setReviewOpen(false);
       onChanged(updated);
     });
@@ -133,17 +163,20 @@ export function InstalledPluginDetails({
   function cancel() {
     if (!review || busy) return;
     void run("cancel the plugin review", async () => {
-      if ("update" in review)
-        await pluginFoldersClient.cancel(review.update.id);
+      if (stagedUpdate.current)
+        await pluginFoldersClient.cancel(stagedUpdate.current);
       stagedUpdate.current = null;
       setReviewOpen(false);
     });
   }
 
   function tryAgain(connector: PluginConnector) {
-    void run("restart the plugin program", async () => {
-      await pluginsClient.retryProgram(connector.id);
-      onChanged();
+    void run("check the plugin connector", async () => {
+      try {
+        await pluginsClient.retryFolderConnector(connector.id);
+      } finally {
+        onChanged();
+      }
     });
   }
 
@@ -153,17 +186,18 @@ export function InstalledPluginDetails({
       label={plugin.folder.display_name}
       icon={Plug}
       titleAccessory={
-        stopped && <StatusLabel tone="attention">Stopped</StatusLabel>
+        (plugin.changes_pending || firstStopped) && (
+          <StatusLabel tone="attention">
+            {plugin.changes_pending ? "Stopped" : firstStopped?.recovery.status}
+          </StatusLabel>
+        )
       }
       lede={
         plugin.removal_pending
           ? "Finish removing this plugin. Its programs and connectors are stopped."
           : plugin.changes_pending
             ? "Its files changed. It stays off until you approve the changes."
-            : (firstStopped?.program_error ??
-              (firstStopped
-                ? "Its program stopped repeatedly. ticketd waits for you to start it again."
-                : pluginByline(plugin.folder)))
+            : (firstStopped?.recovery.message ?? pluginByline(plugin.folder))
       }
       onBack={onBack}
       scrollTitleIntoView
@@ -182,7 +216,7 @@ export function InstalledPluginDetails({
             type="button"
             size="sm"
             disabled={busy}
-            onClick={() => tryAgain(firstStopped)}
+            onClick={() => tryAgain(firstStopped.connector)}
           >
             <DesktopIcon name="RefreshCw" />
             Try again
@@ -209,8 +243,8 @@ export function InstalledPluginDetails({
         )
       }
     >
-      {failure && !reviewOpen && (
-        <FailureAlert size="compact" failure={failure} />
+      {!reviewOpen && shownFailure && (
+        <FailureAlert size="compact" failure={shownFailure} />
       )}
       {checkMessage && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -242,13 +276,11 @@ export function InstalledPluginDetails({
                 />
               }
             />
-            {stoppedPrograms.slice(1).map((connector) => (
+            {stoppedConnectors.slice(1).map(({ connector, recovery }) => (
               <SettingsRow
                 key={connector.id}
                 title={connector.name}
-                description={
-                  connector.program_error ?? "The program stopped repeatedly."
-                }
+                description={recovery.message}
                 trailing={
                   <Button
                     type="button"
@@ -339,7 +371,9 @@ export function InstalledPluginDetails({
           blockedReason={null}
           primaryLabel={
             "update" in review
-              ? "Approve changes"
+              ? reviewAgain
+                ? "Review again"
+                : "Approve changes"
               : review.development
                 ? "Turn on"
                 : "Turn off"
@@ -385,18 +419,7 @@ function PluginChanges({ review }: { review: PluginUpdateReview }) {
                   label="Removed hosts"
                   values={server.removed_hosts}
                 />
-                {server.command && (
-                  <>
-                    <NamedChanges
-                      label="Previous command"
-                      values={commandText(server.command.before)}
-                    />
-                    <NamedChanges
-                      label="New command"
-                      values={commandText(server.command.after)}
-                    />
-                  </>
-                )}
+                {server.command && <ProgramChanges {...server.command} />}
               </div>
             }
           />
@@ -427,12 +450,43 @@ function NamedChanges({ label, values }: { label: string; values: string[] }) {
   );
 }
 
-function commandText(program: PluginProgram | null) {
-  return program
-    ? [
-        [program.command, ...program.args]
-          .map((arg) => JSON.stringify(arg))
-          .join(" "),
-      ]
-    : [];
+function ProgramChanges({
+  before,
+  after,
+}: {
+  before: PluginProgram | null;
+  after: PluginProgram | null;
+}) {
+  const previousCommand = before && programCommand(before);
+  const nextCommand = after && programCommand(after);
+  const previousFolder = before && (before.cwd ?? "./");
+  const nextFolder = after && (after.cwd ?? "./");
+  return (
+    <>
+      {previousCommand !== nextCommand && (
+        <>
+          <NamedChanges
+            label="Previous command"
+            values={previousCommand ? [previousCommand] : []}
+          />
+          <NamedChanges
+            label="New command"
+            values={nextCommand ? [nextCommand] : []}
+          />
+        </>
+      )}
+      {previousFolder !== nextFolder && (
+        <>
+          <NamedChanges
+            label="Previous working folder"
+            values={previousFolder ? [previousFolder] : []}
+          />
+          <NamedChanges
+            label="New working folder"
+            values={nextFolder ? [nextFolder] : []}
+          />
+        </>
+      )}
+    </>
+  );
 }

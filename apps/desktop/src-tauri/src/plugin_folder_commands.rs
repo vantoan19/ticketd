@@ -11,7 +11,7 @@ use ticketd_core::{
     connector_setup::{ConnectorId, FolderConnectorView},
     plugins::{
         ApprovedPlugin, Folder, FolderError, PluginRegistry, PluginReview, PreparedPlugin, Purpose,
-        ServerEntry,
+        ServerEntry, StartError,
     },
 };
 use uuid::Uuid;
@@ -46,10 +46,17 @@ pub(crate) fn find_connector(
         })
 }
 
+#[derive(Serialize)]
+pub(crate) struct FolderConnectorStatus {
+    #[serde(flatten)]
+    view: FolderConnectorView,
+    refresh_failure: Option<BridgeFailure>,
+}
+
 pub(crate) fn connector_views(
     registry: &PluginRegistry,
     operations: &PluginFolderOperations,
-) -> Result<Vec<FolderConnectorView>, BridgeFailure> {
+) -> Result<Vec<FolderConnectorStatus>, BridgeFailure> {
     let plugins = registry.list().map_err(failure)?;
     let workspace = crate::open_workspace()?;
     let mut views = Vec::new();
@@ -57,12 +64,21 @@ pub(crate) fn connector_views(
         for entry in &plugin.folder.servers {
             let mut view = workspace.folder_connector_view(&plugin, entry)?;
             view.plugin_changes_pending = plugin.changes_pending;
-            view.program_error = operations.resume_failures.lock()?.get(&view.id).cloned();
+            let refresh_failure = operations
+                .resume_failures
+                .lock()?
+                .get(&view.id)
+                .filter(|(approval, _)| {
+                    *approval == plugin.approval_id() && !plugin.changes_pending
+                })
+                .map(|(_, failure)| failure.clone());
             view.program_stopped = entry.program.is_some()
                 && !plugin.changes_pending
-                && (view.program_error.is_some()
-                    || registry.program_stopped(&plugin.folder.name, &entry.name, Purpose::Tools));
-            views.push(view);
+                && registry.program_stopped(&plugin.folder.name, &entry.name, Purpose::Tools);
+            views.push(FolderConnectorStatus {
+                view,
+                refresh_failure,
+            });
         }
     }
     Ok(views)
@@ -118,7 +134,7 @@ pub(crate) fn register_approved(
 pub(crate) struct PluginFolderOperations {
     requests: Mutex<VecDeque<PathBuf>>,
     prepared: Mutex<BTreeMap<Uuid, PreparedPlugin>>,
-    pub(crate) resume_failures: Mutex<BTreeMap<String, String>>,
+    resume_failures: Mutex<BTreeMap<String, (String, BridgeFailure)>>,
 }
 
 #[derive(Serialize)]
@@ -126,6 +142,7 @@ struct PluginFolderReview {
     id: Uuid,
     folder: Folder,
     origin: PathBuf,
+    revision: String,
 }
 
 impl PluginFolderOperations {
@@ -185,6 +202,7 @@ fn plugin_folder_prepare(
         id,
         folder: prepared.folder().clone(),
         origin: prepared.origin().to_owned(),
+        revision: prepared.revision().to_owned(),
     };
     operations.prepared.lock()?.insert(id, prepared);
     Ok(result)
@@ -194,6 +212,7 @@ fn plugin_folder_prepare(
 struct PluginUpdateReview {
     id: Uuid,
     changes: PluginReview,
+    revision: String,
 }
 
 #[tauri::command]
@@ -204,8 +223,13 @@ fn plugin_folder_prepare_update(
 ) -> Result<PluginUpdateReview, BridgeFailure> {
     let (prepared, changes) = sources.plugins().prepare_update(&name).map_err(failure)?;
     let id = Uuid::new_v4();
+    let revision = prepared.revision().to_owned();
     operations.prepared.lock()?.insert(id, prepared);
-    Ok(PluginUpdateReview { id, changes })
+    Ok(PluginUpdateReview {
+        id,
+        changes,
+        revision,
+    })
 }
 
 #[tauri::command]
@@ -245,6 +269,9 @@ async fn plugin_folder_approve(
     if approved.changes_pending {
         return Ok(approved);
     }
+    if let Some(previous) = &previous {
+        broker.unregister_plugin_connectors(&previous.folder.name, &previous.approval_id());
+    }
     for entry in &approved.folder.servers {
         let id = ConnectorId::from_plugin(&approved.folder, &entry.name)
             .ok_or("The plugin connector is unavailable.")?;
@@ -263,16 +290,31 @@ async fn plugin_folder_approve(
                 )?)
             })
             .await?;
-            let result = match resume {
-                Ok(true) => refresh_connector(&registry, &approved, entry).await,
-                Ok(false) => Ok(()),
-                Err(error) => Err(error),
-            };
-            if let Err(error) = result {
-                operations
-                    .resume_failures
-                    .lock()?
-                    .insert(id.as_str().into(), error.message);
+            match resume {
+                Ok(true) => {
+                    if refresh_resumed_connector(
+                        &registry,
+                        &approved,
+                        entry,
+                        &operations,
+                        broker.inner(),
+                        changes.0,
+                    )
+                    .await
+                    .is_ok()
+                    {
+                        continue;
+                    }
+                    tracing::warn!("could not refresh an approved plugin connector");
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    operations
+                        .resume_failures
+                        .lock()?
+                        .insert(id.as_str().into(), (approved.approval_id(), error));
+                    continue;
+                }
             }
         }
         let broker = broker.inner().clone();
@@ -290,7 +332,38 @@ async fn plugin_folder_approve(
     Ok(approved)
 }
 
-pub(crate) async fn refresh_connector(
+pub(crate) async fn refresh_resumed_connector(
+    registry: &PluginRegistry,
+    plugin: &ApprovedPlugin,
+    entry: &ServerEntry,
+    operations: &PluginFolderOperations,
+    broker: &Arc<ReadBroker>,
+    changes_recovered: bool,
+) -> Result<(), BridgeFailure> {
+    let id = ConnectorId::from_plugin(&plugin.folder, &entry.name)
+        .ok_or("The plugin connector is unavailable.")?;
+    let result = async {
+        refresh_connector(registry, plugin, entry).await?;
+        let broker = broker.clone();
+        let registry = registry.clone();
+        let plugin = plugin.clone();
+        let entry = entry.clone();
+        blocking(move || register(&broker, &registry, plugin, entry, changes_recovered)).await?
+    }
+    .await;
+    let mut failures = operations.resume_failures.lock()?;
+    match &result {
+        Ok(()) => {
+            failures.remove(id.as_str());
+        }
+        Err(error) => {
+            failures.insert(id.as_str().into(), (plugin.approval_id(), error.clone()));
+        }
+    }
+    result
+}
+
+async fn refresh_connector(
     registry: &PluginRegistry,
     plugin: &ApprovedPlugin,
     entry: &ServerEntry,
@@ -312,7 +385,15 @@ pub(crate) async fn refresh_connector(
         let program = registry
             .program_at_approval(&plugin, &entry.name, Purpose::Tools, sign_in.given())
             .await
-            .map_err(|error| BridgeFailure::rejected(error.to_string()))?;
+            .map_err(|error| {
+                let code = match &error {
+                    StartError::Crashed => "extension_crash_limit",
+                    StartError::Timeout => "sign_in_timeout",
+                    StartError::NotStarted(_) => "unavailable",
+                    StartError::NotApproved | StartError::MissingServer => "connector_changed",
+                };
+                BridgeFailure::coded(code, error.to_string())
+            })?;
         let tools = adapter
             .review_inventory(&program.tools())
             .map_err(|error| {
