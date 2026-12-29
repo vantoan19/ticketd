@@ -295,8 +295,12 @@ function TodayEdit({
     source: { title },
   } = row;
   const original = todo.target.type === "text" ? todo.target.words : undefined;
-  const [words, setWords] = useState(original ?? "");
-  const [note, setNote] = useState(todo.note ?? "");
+  const [initial] = useState(() => ({
+    words: original,
+    note: todo.note ?? "",
+  }));
+  const [words, setWords] = useState(initial.words ?? "");
+  const [note, setNote] = useState(initial.note);
   const editor = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!disabled)
@@ -313,8 +317,8 @@ function TodayEdit({
         const fields = {
           ...(original !== undefined &&
             changedWords &&
-            changedWords !== original && { words: changedWords }),
-          ...(note.trim() !== (todo.note ?? "") && { note }),
+            changedWords !== initial.words && { words: changedWords }),
+          ...(note.trim() !== initial.note && { note }),
         };
         if (!Object.keys(fields).length || (await onEdit(fields))) onClose();
       }}

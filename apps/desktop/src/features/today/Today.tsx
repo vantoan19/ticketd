@@ -138,12 +138,15 @@ function TodayListContent({
     });
   }
 
-  async function undo(requestId: string) {
+  async function undo(requestId: string, undoId: string) {
     if (writing.current || disabledReason) return;
     writing.current = true;
     setBusy(true);
     try {
-      await todayClient.write({ operation: "undo", request_id: requestId });
+      await todayClient.write(
+        { operation: "undo", request_id: requestId },
+        undoId,
+      );
     } finally {
       try {
         await wrote();
@@ -179,9 +182,10 @@ function TodayListContent({
         setExpanded(undefined);
       }
       await wrote();
+      const undoId = crypto.randomUUID();
       status.show({
         message: notice,
-        undo: () => undo(requestId),
+        undo: () => undo(requestId, undoId),
         keyboardUndo: true,
       });
       return true;
