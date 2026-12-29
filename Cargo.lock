@@ -3215,6 +3215,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oauth2"
+version = "5.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.2.17",
+ "http",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "url",
+]
+
+[[package]]
 name = "objc2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4240,6 +4259,7 @@ version = "3.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c873a454021a27fbfcb2f04c63f8d1fae9998d3f0b3eff277795ed78794ffcf"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "bytes",
  "futures",
@@ -4247,6 +4267,7 @@ dependencies = [
  "indexmap 2.14.2",
  "jiff 1.1.1",
  "libc",
+ "oauth2",
  "percent-encoding",
  "pin-project-lite",
  "reqwest",
@@ -4261,6 +4282,7 @@ dependencies = [
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
+ "url",
 ]
 
 [[package]]
@@ -5789,6 +5811,7 @@ name = "ticketd-connectors"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "oauth2",
  "reqwest",
  "rmcp",
  "serde",
@@ -5798,6 +5821,8 @@ dependencies = [
  "thiserror 2.0.21",
  "ticketd-core",
  "tokio",
+ "tracing",
+ "url",
  "uuid",
 ]
 

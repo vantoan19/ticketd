@@ -691,6 +691,7 @@ pub fn run() -> Result<(), tauri::Error> {
         .manage(sources.clone())
         .manage(pull_request_refresh::ForegroundTicket::default())
         .manage(github_commands::GithubSignIns::default())
+        .manage(plugin_connector_commands::BrowserConnectorOperations::default())
         .manage(github_commands::GithubReadinessChecks::default())
         .manage(sync_commands::SyncHost {
             scheduler: std::sync::Arc::clone(&sync),

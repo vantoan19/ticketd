@@ -320,3 +320,81 @@ async fn the_connector_key_stays_out_of_workspace_and_ticket_exports() {
         }
     }
 }
+
+#[tokio::test]
+async fn browser_and_pasted_key_replace_each_other_without_sharing_the_grant() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.ticketd");
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&path, &keychain);
+    let browser = workspace
+        .begin_plugin_connector_browser_sign_in(PluginConnectorId::Linear)
+        .unwrap();
+    let checked_browser = browser
+        .check(ADDRESS, browser_grant(), sign_in("Synthetic").tools)
+        .unwrap();
+    let connected = workspace
+        .complete_plugin_connector_sign_in(checked_browser)
+        .unwrap();
+    assert_eq!(connected.status, PluginConnectorStatus::Connected);
+    assert!(connected.account.is_none());
+    assert!(
+        !serde_json::to_string(&connected)
+            .unwrap()
+            .contains("synthetic-")
+    );
+    assert!(
+        keychain
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .any(|data| data.len() > 2560)
+    );
+    let connected = workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+    assert_eq!(connected.account.unwrap().name, "Casey");
+    let entries = keychain.entries.lock().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.values().next().unwrap(), PLANTED.as_bytes());
+}
+
+#[tokio::test]
+async fn cancelling_before_the_binding_switch_preserves_the_saved_sign_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let keychain = Arc::new(MemoryKeychain::default());
+    let workspace = open(&directory.path().join("workspace.ticketd"), &keychain);
+    workspace
+        .complete_plugin_connector_sign_in(checked(begin(&workspace, PLANTED), "Casey").await)
+        .unwrap();
+    let browser = workspace
+        .begin_plugin_connector_browser_sign_in(PluginConnectorId::Linear)
+        .unwrap()
+        .check(ADDRESS, browser_grant(), sign_in("Synthetic").tools)
+        .unwrap();
+    let failure = workspace
+        .complete_plugin_connector_sign_in_if(browser, || false)
+        .unwrap_err();
+    assert_eq!(failure.bridge_code(), "browser_sign_in_cancelled");
+    let current = workspace.linear_connector().unwrap();
+    assert_eq!(current.account.unwrap().name, "Casey");
+    assert!(!current.uses_browser);
+    let entries = keychain.entries.lock().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.values().next().unwrap(), PLANTED.as_bytes());
+}
+
+fn browser_grant() -> BrowserGrant {
+    BrowserGrant {
+        resource: ADDRESS.into(),
+        token_endpoint: "https://example.com/token".into(),
+        revocation_endpoint: None,
+        client_id: "synthetic-client".into(),
+        client_secret: None,
+        auth_method: BrowserClientAuth::None,
+        access_token: "synthetic-access".repeat(400),
+        refresh_token: Some("synthetic-refresh".into()),
+        expires_at: Some(1_900_000_000),
+    }
+}

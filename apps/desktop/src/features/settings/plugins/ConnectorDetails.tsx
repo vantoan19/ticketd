@@ -79,6 +79,16 @@ export function ConnectorDetails({
           />
         </SettingsList>
       </SettingsSection>
+      {connector.uses_browser &&
+        (status === "connected" || status === "session_only") && (
+          <SettingsSection title="Try in a Chat">
+            <SettingsList>
+              <SettingsRow title="Find the Linear issues assigned to me." />
+              <SettingsRow title="Summarize a Linear project and its latest issues." />
+              <SettingsRow title="Draft a Linear issue for me to review." />
+            </SettingsList>
+          </SettingsSection>
+        )}
       <SettingsSection title="Details">
         <SettingsList>
           {connector.account && (
@@ -90,7 +100,10 @@ export function ConnectorDetails({
               description={connector.account.details}
             />
           )}
-          <SettingsRow title="Sign-in method" description="API key" />
+          <SettingsRow
+            title="Sign-in method"
+            description={connector.uses_browser ? "Browser" : "API key"}
+          />
           {connector.host && (
             <SettingsRow title="Connects to" description={connector.host} />
           )}

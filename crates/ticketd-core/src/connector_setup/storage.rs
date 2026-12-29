@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::Error;
 
-use super::{API_KEY, Binding, ConnectorFailure, Snapshot};
+use super::{API_KEY, BROWSER_GRANT, Binding, ConnectorFailure, Snapshot};
 
 pub(super) fn linear(db: &Connection) -> Result<Snapshot, Error> {
     // Read the revision, account, tool inventory, destination and reference in
@@ -27,7 +27,10 @@ pub(super) fn linear(db: &Connection) -> Result<Snapshot, Error> {
         }
         snapshot.address = Some(address);
         match (field.as_str(), reference, plain) {
-            (API_KEY, Some(reference), None) => {
+            (field @ (API_KEY | BROWSER_GRANT), Some(reference), None)
+                if snapshot.reference.is_none() =>
+            {
+                snapshot.browser = field == BROWSER_GRANT;
                 snapshot.reference =
                     Some(Uuid::parse_str(&reference).map_err(|_| ConnectorFailure::Damaged)?);
             }
@@ -38,13 +41,17 @@ pub(super) fn linear(db: &Connection) -> Result<Snapshot, Error> {
             _ => return Err(ConnectorFailure::Damaged.into()),
         }
     }
-    if snapshot.reference.is_some()
-        != snapshot
-            .binding
-            .as_ref()
-            .is_some_and(|binding| binding.sign_in.is_some())
-        || (snapshot.address.is_some() && snapshot.binding.is_none())
-    {
+    if let Some(binding) = &snapshot.binding {
+        let consistent = match (&binding.sign_in, &binding.browser_tools, snapshot.reference) {
+            (Some(_), None, Some(_)) => !snapshot.browser,
+            (None, Some(_), Some(_)) => snapshot.browser,
+            (None, None, None) => true,
+            _ => false,
+        };
+        if !consistent {
+            return Err(ConnectorFailure::Damaged.into());
+        }
+    } else if snapshot.address.is_some() {
         return Err(ConnectorFailure::Damaged.into());
     }
     Ok(snapshot)
@@ -54,7 +61,7 @@ pub(super) fn replace_linear(
     db: &Connection,
     address: &str,
     binding: &Binding,
-    reference: Option<Uuid>,
+    reference: Option<(&str, Uuid)>,
 ) -> Result<(), Error> {
     db.execute(
         "DELETE FROM connector_sign_ins WHERE connector = 'linear'",
@@ -65,11 +72,11 @@ pub(super) fn replace_linear(
          VALUES ('linear', ?1, 'binding', ?2)",
         params![address, serde_json::to_string(binding)?],
     )?;
-    if let Some(reference) = reference {
+    if let Some((field, reference)) = reference {
         db.execute(
             "INSERT INTO connector_sign_ins (connector, address, field, reference)
              VALUES ('linear', ?1, ?2, ?3)",
-            params![address, API_KEY, reference.to_string()],
+            params![address, field, reference.to_string()],
         )?;
     }
     Ok(())
